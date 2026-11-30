@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  issues:
+    types: [closed, reopened, milestoned, demilestoned]
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: '27,57 * * * *'
+  workflow_dispatch:
+    inputs:
+      resume_tag:
+        description: Tag stabile da riprendere, per esempio v0.1.0
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: grimoria-release-gate
+  queue: max
+
+jobs:
+  gate:
+    name: Identifica la release
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      published: ${{ steps.gate.outputs.published }}
+      tag: ${{ steps.gate.outputs.tag }}
+      sha: ${{ steps.gate.outputs.sha }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verifica il gate con fixture
+        run: python3 -B -m unittest discover -s scripts/tests -p test_release_gate.py
+      - name: Controlla milestone, integrazione e CI
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_TAG: ${{ inputs.resume_tag }}
+        run: python3 scripts/release_gate.py --resume-tag="$RESUME_TAG"
+
+  oci:
+    name: Build e smoke test OCI
+    needs: gate
+    if: needs.gate.outputs.sha != '' && needs.gate.outputs.published == 'false'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Crea l’archivio OCI
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          REVISION: ${{ needs.gate.outputs.sha }}
+        run: |
+          docker buildx build \
+            --platform linux/amd64 --provenance=false --sbom=false \
+            --build-arg "VERSION=$VERSION" --build-arg "REVISION=$REVISION" \
+            --output type=oci,dest=grimoria.oci.tar .
+      - name: Esegui lo smoke test dall’archivio OCI
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          REVISION: ${{ needs.gate.outputs.sha }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+          skopeo copy oci-archive:grimoria.oci.tar docker-daemon:grimoria:release-smoke
+          bash scripts/test-container.sh grimoria:release-smoke "$VERSION" "$REVISION"
+      - name: Conserva l’archivio OCI verificato
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: grimoria-oci
+          path: grimoria.oci.tar
+          if-no-files-found: error
+          compression-level: 0
+
+  desktop:
+    name: Build Studio desktop
+    needs: gate
+    if: needs.gate.outputs.sha != '' && needs.gate.outputs.published == 'false'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yml
+    with:
+      revision: ${{ needs.gate.outputs.sha }}
+      version: ${{ needs.gate.outputs.version }}
+
+  publish:
+    name: Pubblica ${{ needs.gate.outputs.tag }}
+    needs: [gate, oci, desktop]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.sha != '' &&
+      ((needs.gate.outputs.published == 'true' &&
+      needs.oci.result == 'skipped' && needs.desktop.result == 'skipped') ||
+      (needs.gate.outputs.published == 'false' &&
+      needs.oci.result == 'success' && needs.desktop.result == 'success'))
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      actions: read
+      issues: read
+      pull-requests: read
+      contents: write
+      packages: write
+    with:
+      resume_published: ${{ needs.gate.outputs.published == 'true' }}
+      tag: ${{ needs.gate.outputs.tag }}
+      sha: ${{ needs.gate.outputs.sha }}

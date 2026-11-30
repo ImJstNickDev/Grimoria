@@ -1,0 +1,96 @@
+name: Pubblicazione Grimoria
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
+      resume_published:
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Pubblica versione stabile
+    if: github.repository == 'ImJstNickDev/Grimoria' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    concurrency:
+      group: grimoria-publish
+      queue: max
+    permissions:
+      actions: read
+      contents: write
+      issues: read
+      packages: write
+      pull-requests: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_SHA: ${{ inputs.sha }}
+      RESUME_PUBLISHED: ${{ inputs.resume_published }}
+    steps:
+      - name: Verifica il trigger della ripresa
+        if: inputs.resume_published
+        run: test "$GITHUB_EVENT_NAME" = workflow_dispatch
+
+      - name: Checkout di main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scarica l'OCI verificato
+        if: ${{ !inputs.resume_published }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: grimoria-oci
+          path: release-artifacts/oci
+
+      - name: Scarica l'eseguibile Linux verificato
+        if: ${{ !inputs.resume_published }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: grimoria-studio-linux-x86_64
+          path: release-artifacts/grimoria-studio-linux-x86_64
+
+      - name: Scarica l'eseguibile Windows verificato
+        if: ${{ !inputs.resume_published }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: grimoria-studio-windows-x86_64
+          path: release-artifacts/grimoria-studio-windows-x86_64
+
+      - name: Installa Skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+
+      - name: Riverifica il candidato del gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release_gate.py --expected-tag "$RELEASE_TAG" \
+            --expected-sha "$RELEASE_SHA" --resume-tag "$RELEASE_TAG"
+
+      - name: Pubblica immagine e release, poi promuovi latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export REGISTRY_AUTH_FILE="$RUNNER_TEMP/grimoria-registry-auth.json"
+          trap 'rm -f -- "$REGISTRY_AUTH_FILE"' EXIT
+          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          if [[ "$RESUME_PUBLISHED" == "true" ]]; then
+            command=(resume)
+          else
+            command=(publish --archive release-artifacts/oci/grimoria.oci.tar --artifacts release-artifacts)
+          fi
+          python3 scripts/publish-release.py "${command[@]}" \
+            --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" \
+            --registry ghcr.io/imjstnickdev/grimoria --repository "$GITHUB_REPOSITORY"
