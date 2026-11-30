@@ -1,6 +1,7 @@
 """Release orchestration tests. The GitHub adapter is replaced at the network boundary."""
 import importlib.machinery
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -54,6 +55,17 @@ class PublicationTest(unittest.TestCase):
 
     def publish(self):
         release.publish(self.github, self.image, self.assets, TAG, SHA)
+
+    def test_published_provenance_records_version_revision_and_every_binary(self):
+        self.assertEqual(json.loads(self.manifest), {
+            "version": "0.1.0",
+            "revision": SHA,
+            "image_digest": DIGEST,
+            "assets": {
+                asset.path.name: {"digest": asset.digest, "size": asset.size}
+                for asset in self.assets
+            },
+        })
 
     def test_missing_uploaded_asset_leaves_draft_unpublished(self):
         self.github.list_assets.side_effect = [[], self.remote_assets()[:1]]
