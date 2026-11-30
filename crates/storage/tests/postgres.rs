@@ -59,6 +59,24 @@ async fn rejects_modified_migration_history(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn rejects_missing_database_without_retrying(db: PgPool) {
+    let url = db
+        .connect_options()
+        .as_ref()
+        .clone()
+        .database("grimoria_missing_test_db")
+        .to_url_lossy();
+    let result = tokio::time::timeout(Duration::from_secs(2), migrate(url.as_str())).await;
+    match result {
+        Ok(Err(StorageError::Database(sqlx::Error::Database(error)))) => {
+            assert_eq!(error.code().as_deref(), Some("3D000"));
+        }
+        other => panic!("expected a missing database error, got {other:?}"),
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn bounds_readiness_when_the_database_blocks_the_query(db: PgPool) {
     let url = db.connect_options().to_url_lossy();
     migrate(url.as_str()).await.unwrap();

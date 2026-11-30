@@ -171,7 +171,10 @@ class RegistryImage:
         if current is None:
             self.copy(self.source, self.tagged_version)
         elif current != self.digest:
-            raise ReleaseError(f"Refusing to overwrite version tag {self.tagged_version}: {current}")
+            raise ReleaseError(
+                f"Refusing to overwrite version tag {self.tagged_version}: {current}. "
+                "See docs/pubblicazione.md for recovery when the candidate changes."
+            )
         self.pull_version_anonymously()
         print(f"Verified public OCI version {self.version} at {self.digest}", flush=True)
 
@@ -402,7 +405,12 @@ def publish_assets(github, image, assets, tag, sha, body):
     release = find_release(releases, tag) or github.create_draft(tag, sha, body)
     release_id = release["id"]
     if release["draft"]:
-        if release["prerelease"] or release["target_commitish"] != sha or not release["body"].startswith(body):
+        if release["target_commitish"] != sha:
+            raise ReleaseError(
+                f"Existing draft {tag} targets {release['target_commitish']}, candidate is {sha}. "
+                "See docs/pubblicazione.md for recovery when the candidate changes."
+            )
+        if release["prerelease"] or not release["body"].startswith(body):
             raise ReleaseError(f"Existing draft {tag} has different provenance")
         by_name = asset_index(github.list_assets(release_id), (asset.path.name for asset in assets))
         for asset in assets:

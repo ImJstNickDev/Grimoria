@@ -42,6 +42,6 @@ La [procedura di deploy](deploy.md) descrive installazione, aggiornamento e veri
 
 ## Convenzioni di versione e decisioni operative
 
-- Usare una versione comune per server e Studio. Per la prima release stabile della milestone `v0.1`, il tag Git sarà `v0.1.0` e il tag immagine `0.1.0`. Il package pubblico è `ghcr.io/imjstnickdev/grimoria`.
+- Usare una versione comune per server e Studio. La prima release stabile è pubblicata con il tag Git `v0.1.0` e il tag immagine `0.1.0` nel package pubblico `ghcr.io/imjstnickdev/grimoria`.
 - GitHub Actions pubblica il package usando il proprio `GITHUB_TOKEN` con `packages: write` nel job di pubblicazione. Al primo rilascio verificare che un host senza login possa scaricarlo. La CI di Studio costruisce un installer Windows x86-64 e un AppImage Linux x86-64 e avvia i pacchetti su runner dedicati.
 - Definire come ricostruire un'istanza: backup e ripristino coordinati di database, asset e pack privati, inclusi i riferimenti alle versioni usate dalle campagne.

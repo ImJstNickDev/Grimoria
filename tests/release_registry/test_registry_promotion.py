@@ -16,6 +16,10 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from scripts.release_gate import select_candidate
+from scripts.tests.test_publish_release import release
+from scripts.tests.test_release_gate import FIRST, LAST, LATER, FakeGitHub, issue, run
+
 ROOT = Path(__file__).resolve().parents[2]
 PUBLISHER = ROOT / "scripts/publish-release.py"
 REPOSITORY = "grimoria-test/grimoria"
@@ -174,6 +178,55 @@ class Registry:
             raise
 
 
+class ReleaseRepository(FakeGitHub):
+    def __init__(self):
+        super().__init__()
+        self.assets = {}
+        self.latest = None
+        self.fail_finalize = False
+
+    def create_draft(self, tag, sha, body):
+        release_id = len(self.releases) + 1
+        draft = {
+            "id": release_id, "tag_name": tag, "target_commitish": sha,
+            "draft": True, "prerelease": False, "immutable": False, "body": body,
+        }
+        self.releases[tag] = draft
+        self.assets[release_id] = []
+        return draft
+
+    def list_assets(self, release_id):
+        return [asset.copy() for asset in self.assets[release_id]]
+
+    def upload_asset(self, draft, asset):
+        assets = self.assets[draft["id"]]
+        data = asset.path.read_bytes()
+        assets.append({
+            "id": len(assets) + 1, "name": asset.path.name, "state": "uploaded",
+            "digest": digest(data), "size": len(data), "data": data,
+        })
+
+    def get_release(self, release_id):
+        return next(item for item in self.releases.values() if item["id"] == release_id)
+
+    def provenance(self, published):
+        proof = next(
+            asset for asset in self.assets[published["id"]]
+            if asset["name"] == release.PROVENANCE_NAME
+        )
+        return json.loads(proof["data"])
+
+    def finalize(self, release_id, *, make_latest):
+        if self.fail_finalize:
+            raise release.ReleaseError("fixture: GitHub finalization unavailable")
+        draft = self.get_release(release_id)
+        draft.update(draft=False, immutable=True)
+        tag = draft["tag_name"]
+        self.tags[tag] = draft["target_commitish"]
+        if make_latest:
+            self.latest = tag
+
+
 class RegistryPromotionTests(unittest.TestCase):
     def setUp(self):
         self.assertIsNotNone(shutil.which("skopeo"), "Install skopeo to run the registry integration test")
@@ -241,6 +294,94 @@ class RegistryPromotionTests(unittest.TestCase):
         self.publish("stage-oci", self.new)
         self.publish("promote-oci", self.new)
         self.assert_tag("latest", self.new.digest)
+
+    def assert_recovery_uses_the_same_milestone(self, *, oci_staged):
+        directory = self.old.archive.parent
+        repository = ReleaseRepository()
+        history = [LATER, LAST, FIRST]
+
+        def publish_candidate(tag, sha):
+            image = image_fixture(directory, tag[1:], sha)
+            registry = release.RegistryImage(image.archive, self.registry.reference, image.version, sha, True)
+            folder = directory / tag / sha
+            folder.mkdir(parents=True, exist_ok=True)
+            assets = []
+            for name in release.DESKTOP_ASSETS.values():
+                path = folder / name
+                data = f"{name} built at {sha}\n".encode()
+                path.write_bytes(data)
+                assets.append(release.Asset(path, digest(data), len(data)))
+            release.publish(repository, registry, assets, tag, sha)
+            return image.digest
+
+        previous_digest = publish_candidate("v0.0.1", FIRST)
+        original = select_candidate(repository, history)
+        self.assertEqual((original.tag, original.sha), ("v0.1.0", LAST))
+        if oci_staged:
+            repository.fail_finalize = True
+        else:
+            self.registry.set_readonly(True)
+        with self.assertRaises(release.ReleaseError):
+            publish_candidate(original.tag, original.sha)
+        draft = repository.releases[original.tag].copy()
+        assets = repository.list_assets(draft["id"])
+        obsolete_digest = self.registry.manifest_digest(original.version)
+        self.assertEqual(obsolete_digest is not None, oci_staged)
+        self.assertTrue(draft["draft"])
+        self.assertEqual(len(assets), 3)
+        self.assertIsNone(repository.tag_commit(original.tag))
+        self.assert_tag("latest", previous_digest)
+        if oci_staged:
+            repository.fail_finalize = False
+        else:
+            self.registry.set_readonly(False)
+
+        milestone = repository.versions[0]
+        milestone["closed"]["totalCount"] = 3
+        repository.members[1].append(issue(3, LATER))
+        repository.runs[("ci.yml", "push", LATER)] = [run(14, "push", "main", LATER)]
+        repository.jobs[14] = [repository.job("Fondamenta", LATER)]
+        repository.runs[("pr-contract.yml", "pull_request", "3" * 40)] = [
+            run(15, "pull_request", "work-3", "3" * 40)
+        ]
+        repository.jobs[15] = [repository.job("Contratto PR", "3" * 40)]
+        self.assertIsNone(select_candidate(repository, history, expected_tag=original.tag, expected_sha=original.sha))
+        current = select_candidate(repository, history)
+        self.assertEqual((current.tag, current.sha), (original.tag, LATER))
+        with self.assertRaisesRegex(release.ReleaseError, "docs/pubblicazione.md"):
+            publish_candidate(current.tag, current.sha)
+        self.assert_tag("latest", previous_digest)
+
+        milestone["title"] = "v0.1.1"
+        self.assertIsNone(select_candidate(repository, history, resume_tag=original.tag))
+        repository.jobs[11][0]["conclusion"] = "failure"
+        self.assertIsNone(select_candidate(repository, history, resume_tag="v0.1.1"))
+        repository.jobs[11][0]["conclusion"] = "success"
+        replacement = select_candidate(repository, history, resume_tag="v0.1.1")
+        self.assertEqual((replacement.tag, replacement.sha, replacement.milestone), ("v0.1.1", LATER, 1))
+        self.assertEqual((replacement.ci_run, replacement.pr_runs), (14, ((101, 11), (102, 12), (103, 15))))
+        self.assertEqual(
+            select_candidate(repository, history, resume_tag=replacement.tag,
+                             expected_tag=replacement.tag, expected_sha=replacement.sha),
+            replacement,
+        )
+        replacement_digest = publish_candidate(replacement.tag, replacement.sha)
+        self.assert_tag(replacement.version, replacement_digest)
+        self.assert_tag("latest", replacement_digest)
+        self.assertEqual(repository.latest, replacement.tag)
+        self.assertEqual(repository.tag_commit(replacement.tag), LATER)
+        self.assertTrue(repository.releases[replacement.tag]["immutable"])
+        self.assertEqual(repository.releases[original.tag], draft)
+        self.assertEqual(repository.list_assets(draft["id"]), assets)
+        self.assert_tag(original.version, obsolete_digest)
+        self.assert_tag("0.0.1", previous_digest)
+        self.assertIsNone(select_candidate(repository, history))
+
+    def test_recover_after_milestone_moves_with_only_a_draft(self):
+        self.assert_recovery_uses_the_same_milestone(oci_staged=False)
+
+    def test_recover_after_milestone_moves_with_draft_and_oci_tag(self):
+        self.assert_recovery_uses_the_same_milestone(oci_staged=True)
 
 
 if __name__ == "__main__":

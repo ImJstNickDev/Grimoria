@@ -114,6 +114,50 @@ if [[ $content_type != *javascript* ]]; then
   exit 1
 fi
 
+query() {
+  "${compose[@]}" exec -T db psql -v ON_ERROR_STOP=1 -At -U grimoria -d grimoria -c "$1"
+}
+
+await_healthy() {
+  local attempt
+  for ((attempt = 0; attempt < 30; attempt++)); do
+    if docker inspect "$@" | jq -e 'all(.[]; .State.Health.Status == "healthy")' >/dev/null; then
+      return
+    fi
+    sleep 1
+  done
+  echo "I servizi non sono tornati healthy dopo il riavvio" >&2
+  return 1
+}
+
+query 'CREATE TABLE grimoria.smoke_restart (marker text); INSERT INTO grimoria.smoke_restart VALUES ($$persisted$$);'
+history_query='SELECT version, success, checksum, installed_on FROM public._sqlx_migrations ORDER BY version'
+history_before=$(query "$history_query")
+
+for ((restart = 1; restart <= 5; restart++)); do
+  "${compose[@]}" restart
+  if [[ $(timeout 20s docker wait "$migrate_id") != 0 ]]; then
+    echo "La migrazione è fallita dopo il riavvio $restart" >&2
+    exit 1
+  fi
+  await_healthy "$db_id" "$app_id"
+  get /health/ready >/dev/null
+done
+
+"${compose[@]}" restart grimoria
+await_healthy "$app_id"
+get /health/ready >/dev/null
+[[ $(query 'SELECT marker FROM grimoria.smoke_restart') == persisted ]]
+[[ $(query "$history_query") == "$history_before" ]]
+
+if auth_error=$("${compose[@]}" run --rm --no-deps --entrypoint timeout \
+    -e PGPASSWORD=invalid-smoke-password migrate 3s grimoria-server migrate 2>&1) ||
+    [[ $auth_error != *'"28P01"'* ]]; then
+  echo "Le credenziali errate devono far fallire subito il migratore" >&2
+  echo "$auth_error" >&2
+  exit 1
+fi
+
 "${compose[@]}" stop db
 get /health/live >/dev/null
 ready_status=$(get /health/ready --no-fail --output /dev/null --write-out '%{http_code}')
