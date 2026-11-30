@@ -82,7 +82,7 @@ La [matrice del workflow Prova Studio](https://github.com/ImJstNickDev/Grimoria/
 | Ubuntu 24.04 x64 | Tauri 2.13.0 e WebKitGTK 2.52.6, 29 fotogrammi per codec. | Lettura del pixel disponibile con WebGL e WebGL2. Zero discontinuità. [Job Ubuntu Tauri](https://github.com/ImJstNickDev/Grimoria/actions/runs/46532426363/job/142249573058) |
 | Ubuntu 24.04 x64 | Electron 45.5.0 e Chromium 156.0.8078.109, 33 fotogrammi per codec. | Contesti WebGL indisponibili su questo runner. Un salto prima del segnale, zero durante. [Job Ubuntu Electron](https://github.com/ImJstNickDev/Grimoria/actions/runs/46532426363/job/142249572617) |
 
-I rapporti conservano anche i salti durante l’avvio silenzioso, così resta possibile misurarli separatamente dalla continuità del segnale. La grafica osservata su Windows appartiene al renderer virtuale. Restano da provare l’accelerazione del VTT su una GPU fisica, il secondo display e il routing con i dispositivi del tavolo.
+I rapporti conservano anche i salti durante l’avvio silenzioso, così resta possibile misurarli separatamente dalla continuità del segnale. La grafica osservata su Windows appartiene al renderer virtuale. Il riscontro fisico è riportato di seguito. La prova del secondo display prosegue nella [issue #180](https://github.com/ImJstNickDev/Grimoria/issues/180).
 
 ## Riscontro fisico Windows
 

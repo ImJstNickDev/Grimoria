@@ -14,9 +14,11 @@ Dopo che il client web segnala di essersi avviato, Studio salva l’indirizzo ve
 
 Il launcher carica solo tre risorse locali del pacchetto. Il suo preload espone la lettura delle informazioni di Studio e la connessione. Il processo principale accetta entrambi i comandi solo dalla pagina del launcher e dal suo frame principale. Il client dell’istanza usa una seconda finestra Chromium con sandbox e isolamento del contesto, senza preload né Node.js. La finestra blocca i popup e limita la navigazione principale all’origine configurata. Il controllo HTTP usa la rete di Chromium, rifiuta i redirect e usa lo stesso parser della risposta di stato del client Svelte.
 
-Questo pacchetto contiene il percorso minimo delle issue [#9](https://github.com/ImJstNickDev/Grimoria/issues/9) e [#10](https://github.com/ImJstNickDev/Grimoria/issues/10). La prova [#8](https://github.com/ImJstNickDev/Grimoria/issues/8) verifica separatamente le capacità multimediali del runtime. Le funzioni di regia seguono la roadmap.
+Questo pacchetto contiene il percorso minimo delle issue [#9](https://github.com/ImJstNickDev/Grimoria/issues/9) e [#10](https://github.com/ImJstNickDev/Grimoria/issues/10). La [prova multimediale](prova-studio.md) documenta la scelta di Electron e il collaudo delle uscite audio, del video e dell’overlay. Le funzioni di regia seguono la roadmap.
 
 ## Pacchetti e verifica
+
+Per una versione pubblicata, scegliere il pacchetto della piattaforma dalla relativa [release GitHub](https://github.com/ImJstNickDev/Grimoria/releases). Su Windows eseguire l’installer. Su Linux rendere eseguibile l’AppImage prima di avviarla.
 
 | Piattaforma | Pacchetto x86-64 | Ambiente di build e avvio in CI |
 | --- | --- | --- |
