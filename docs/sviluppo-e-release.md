@@ -9,12 +9,14 @@
 
 Tenere insieme DM Studio e server permette di aggiornare con una PR entrambi i lati dello stesso protocollo e compilare separatamente i rispettivi artefatti. La build pubblica usa il formato comune e fixture sintetiche. Un'installazione di gioco importa separatamente i pack privati. Il clone e la CI pubblica devono funzionare senza checkout o credenziali del repository dei manuali. La configurazione proposta tiene i due repository affiancati e indipendenti, senza submodule. Il repository dei manuali risiede solo sul sistema locale.
 
-## Contratto di lavoro fissato da Nico
+## Flusso di sviluppo
 
 1. Tracciare ogni intervento (feature, bug, miglioramento, implementazione, manutenzione) in una issue. Assegnare ogni issue a una milestone di versione, ad esempio `v0.1`.
 2. Lavorare tramite Git e GitHub CLI. Ogni modifica che risolve una o più issue passa da una PR verso `main`. Collegare esplicitamente le issue risolte dalla PR; ad esempio `Closes #42` nel corpo della PR.
 3. Pubblicare una versione solo quando il lavoro di tutte le issue della milestone è completato e integrato.
-4. Al completamento della milestone e dei controlli, avviare automaticamente la release. Nico ha delegato allo sviluppatore la pubblicazione. Le release pubblicate sono immutabili.
+4. Al completamento della milestone e dei controlli, avviare automaticamente la release. Le release pubblicate sono immutabili.
+
+Su `main` il controllo obbligatorio `Contratto PR` consulta le issue che GitHub chiuderà al merge. Richiede almeno una issue di Grimoria e una milestone per ciascuna. Se si assegna una milestone dopo un controllo fallito, rieseguire il job sulla PR.
 
 Per ciascun manuale si apre una issue pubblica con identificatore, obiettivo e criteri verificabili su dati sintetici. Mapping, fonti ed evidenza dettagliata della verifica sono registrati nel Git locale dei manuali. La PR pubblica può riferire esito e copertura con un test sintetico o un breve resoconto pubblico. Le note locali indicano il numero della issue corrispondente.
 
@@ -36,7 +38,7 @@ Il tag di versione (ad esempio `0.1.0`) identifica la build rilasciata. Una corr
 - Solo il servizio di ingresso che espone HTTP e realtime partecipa a `prod-frontend` e alla rete del progetto. La scelta se l'ingresso è servito dall'app o da un componente dedicato resta di implementazione.
 - PostgreSQL e gli altri servizi privati partecipano esclusivamente alla rete di progetto. Non pubblicare le loro porte sull'host. Verificare i collegamenti effettivi sul Compose risolto.
 
-## Da definire quando si prepara la prima milestone
+## Convenzioni di versione e decisioni operative
 
 - Usare una versione comune per server e Studio. Per la prima release stabile della milestone `v0.1`, il tag Git sarà `v0.1.0` e il tag immagine `0.1.0`. L’immagine si chiama `grimoria` su entrambi i registri.
 - Scegliere formato concreto degli artefatti Windows/Linux, architetture supportate, namespace pubblici dei due registri e modalità di autenticazione della CI.

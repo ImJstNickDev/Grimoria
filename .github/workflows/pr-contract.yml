@@ -20,7 +20,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         shell: bash
         run: |
-          issues=$(gh api graphql --paginate --slurp \
+          issues=$(gh api graphql --paginate \
             -f query='
               query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
                 repository(owner: $owner, name: $repo) {
@@ -39,8 +39,8 @@ jobs:
             ' \
             -f owner="${GITHUB_REPOSITORY%%/*}" \
             -f repo="${GITHUB_REPOSITORY#*/}" \
-            -F number="$PR_NUMBER" \
-            --jq '[.[].data.repository.pullRequest.closingIssuesReferences.nodes[]]')
+            -F number="$PR_NUMBER" |
+            jq -s '[.[].data.repository.pullRequest.closingIssuesReferences.nodes[]]')
 
           if ! jq -e 'type == "array" and length > 0' <<<"$issues" >/dev/null; then
             echo 'Collega almeno una issue da chiudere al merge, per esempio con Closes #123.' >&2
