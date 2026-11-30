@@ -1,0 +1,36 @@
+// Injected only when Studio is launched with the local smoke option.
+window.addEventListener('load', async () => {
+  const { invoke } = window.__TAURI__.core;
+  const { server } = window.__GRIMORIA_SMOKE__;
+  const form = document.querySelector('#server-form');
+  const address = document.querySelector('#address');
+  const feedback = document.querySelector('#feedback');
+
+  async function submit(value, expected) {
+    address.value = value;
+    form.requestSubmit();
+    const deadline = Date.now() + 12000;
+    while (feedback.dataset.state === 'pending' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    if (feedback.dataset.state !== expected || !feedback.textContent.trim()) {
+      throw new Error(`Atteso ${expected}, ottenuto ${feedback.dataset.state}: ${feedback.textContent}`);
+    }
+    return feedback.textContent.trim();
+  }
+
+  try {
+    const deadline = Date.now() + 12000;
+    while (document.querySelector('#connect').disabled && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const invalidAddress = await submit('file:///not-a-server', 'error');
+    const unreachableServer = await submit('http://127.0.0.1:0', 'error');
+    const connected = await submit(server, 'success');
+    await invoke('finish_smoke', {
+      result: { invalidAddress, unreachableServer, connected, build: document.querySelector('#studio-build').textContent.trim() },
+    });
+  } catch (error) {
+    await invoke('finish_smoke', { result: { error: String(error) } });
+  }
+}, { once: true });

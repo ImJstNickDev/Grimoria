@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grimoria Studio · Connessione</title>
+  <link rel="stylesheet" href="launcher.css">
+  <script src="launcher.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Grimoria Studio</h1>
+    <form id="server-form" novalidate>
+      <label for="address">Indirizzo del server</label>
+      <div class="controls">
+        <input id="address" name="address" type="text" inputmode="url" spellcheck="false" placeholder="https://grimoria.example" aria-describedby="feedback">
+        <button id="connect" type="submit" disabled>Connetti</button>
+      </div>
+      <p id="feedback" role="status" aria-live="polite"></p>
+    </form>
+    <p id="studio-build" class="build"></p>
+  </main>
+</body>
+</html>

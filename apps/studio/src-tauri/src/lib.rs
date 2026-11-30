@@ -1,0 +1,221 @@
+use std::{
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
+use url::Url;
+
+mod smoke;
+use smoke::Smoke;
+
+#[derive(Deserialize, Serialize)]
+struct Release {
+    version: String,
+    revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    protocol_version: u32,
+    release: Release,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StudioInfo {
+    server: String,
+    version: &'static str,
+    revision: &'static str,
+    configuration_error: Option<String>,
+}
+
+struct Studio {
+    configuration: PathBuf,
+    client: reqwest::Client,
+    next_window: AtomicU64,
+    smoke: Option<Smoke>,
+}
+
+pub fn server_address(input: &str) -> Result<Url, &'static str> {
+    const INVALID: &str =
+        "Indica l’origine del server con http:// o https://, per esempio https://grimoria.example.";
+    let input = input.trim();
+    let (_, address) = input.split_once("://").ok_or(INVALID)?;
+    let authority = address.split('/').next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || input.contains(['\\', '?', '#'])
+        || input.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(INVALID);
+    }
+    let url = Url::parse(input).map_err(|_| INVALID)?;
+    let host = url.host_str().ok_or(INVALID)?.trim_end_matches('.');
+    if !matches!(url.scheme(), "http" | "https")
+        || url.path() != "/"
+        || !matches!(address.split_once('/'), None | Some((_, "")))
+        || matches!(
+            host,
+            "tauri.localhost" | "ipc.localhost" | "asset.localhost"
+        )
+    {
+        return Err(INVALID);
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+fn studio_info(studio: State<'_, Studio>) -> StudioInfo {
+    let (server, configuration_error) = if studio.smoke.is_some() {
+        (String::new(), None)
+    } else {
+        match fs::read_to_string(&studio.configuration) {
+            Ok(server) => (server, None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (String::new(), None),
+            Err(error) => (
+                String::new(),
+                Some(format!(
+                    "Lettura della configurazione non riuscita: {error}"
+                )),
+            ),
+        }
+    };
+    StudioInfo {
+        server,
+        version: env!("GRIMORIA_STUDIO_VERSION"),
+        revision: env!("GRIMORIA_STUDIO_REVISION"),
+        configuration_error,
+    }
+}
+
+async fn read_release(client: &reqwest::Client, server: &Url) -> Result<Release, String> {
+    let mut endpoint = server.clone();
+    endpoint.set_path("/api/v1/status");
+    let mut response = client.get(endpoint).send().await.map_err(|_| {
+        format!("Impossibile raggiungere {server}. Verifica l’indirizzo e la connessione.")
+    })?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Il server ha risposto con HTTP {} al controllo di stato.",
+            response.status().as_u16()
+        ));
+    }
+
+    const INVALID_STATUS: &str = "Il server non ha restituito uno stato Grimoria valido.";
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| INVALID_STATUS)? {
+        if body.len() + chunk.len() > 16 * 1024 {
+            return Err(INVALID_STATUS.into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let status: Status = serde_json::from_slice(&body).map_err(|_| INVALID_STATUS)?;
+    if status.protocol_version != 1 {
+        return Err(format!(
+            "Il protocollo {} non è supportato da questa versione di Studio.",
+            status.protocol_version
+        ));
+    }
+    if status.release.version.trim().is_empty() || status.release.revision.trim().is_empty() {
+        return Err(INVALID_STATUS.into());
+    }
+    Ok(status.release)
+}
+
+fn save_server(configuration: &std::path::Path, server: &Url) -> io::Result<()> {
+    let directory = configuration
+        .parent()
+        .expect("configuration has a parent directory");
+    fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(server.as_str().as_bytes())?;
+    file.persist(configuration)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn connect(
+    studio: State<'_, Studio>,
+    app: tauri::AppHandle,
+    address: String,
+) -> Result<Release, String> {
+    let server = server_address(&address)?;
+    let release = read_release(&studio.client, &server).await?;
+    let identity = studio.next_window.fetch_add(1, Ordering::Relaxed);
+    let root = server.origin();
+    let window = WebviewWindowBuilder::new(
+        &app,
+        format!("server-{identity}"),
+        WebviewUrl::External(server.clone()),
+    )
+    .title(format!("Grimoria Studio · {}", root.ascii_serialization()))
+    .inner_size(1180.0, 800.0)
+    .min_inner_size(640.0, 480.0)
+    .on_navigation(move |url| url.origin() == root)
+    .on_new_window(|_, _| NewWindowResponse::Deny)
+    .build()
+    .map_err(|error| format!("Apertura del client Grimoria non riuscita: {error}"))?;
+    if studio.smoke.is_none() {
+        if let Err(error) = save_server(&studio.configuration, &server) {
+            let _ = window.close();
+            return Err(format!("Salvataggio dell’indirizzo non riuscito: {error}"));
+        }
+    }
+    for (label, old_window) in app.webview_windows() {
+        if label.starts_with("server-") && label != window.label() {
+            let _ = old_window.close();
+        }
+    }
+    Ok(release)
+}
+
+#[tauri::command]
+fn finish_smoke(studio: State<'_, Studio>, result: serde_json::Value) -> Result<(), String> {
+    studio
+        .smoke
+        .as_ref()
+        .ok_or("Verifica non attiva.")?
+        .write_result(result)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![studio_info, connect, finish_smoke])
+        .setup(|app| {
+            let smoke = Smoke::from_args()?;
+            let mut launcher =
+                WebviewWindowBuilder::new(app, "launcher", WebviewUrl::App("index.html".into()))
+                    .title("Grimoria Studio · Connessione")
+                    .inner_size(600.0, 420.0)
+                    .min_inner_size(440.0, 380.0)
+                    .on_navigation(|url| {
+                        matches!(
+                            (url.scheme(), url.host_str()),
+                            ("tauri", Some("localhost")) | ("http", Some("tauri.localhost"))
+                        )
+                    })
+                    .on_new_window(|_, _| NewWindowResponse::Deny);
+            if let Some(smoke) = &smoke {
+                launcher = launcher.initialization_script(smoke.script());
+            }
+            app.manage(Studio {
+                configuration: app.path().app_config_dir()?.join("server-url"),
+                client: reqwest::Client::builder()
+                    .timeout(Duration::from_secs(8))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()?,
+                next_window: AtomicU64::new(0),
+                smoke,
+            });
+            launcher.build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Impossibile avviare Grimoria Studio");
+}
