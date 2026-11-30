@@ -1,6 +1,7 @@
 const { mkdirSync, readFileSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { app, BrowserWindow, ipcMain, protocol, session } = require('electron');
 const { serverAddress, verifyServer } = require('./server.cjs');
 const { requestFrom } = require('./http.cjs');
@@ -31,10 +32,10 @@ app.enableSandbox();
 function smokeArguments() {
   const i = process.argv.indexOf('--smoke');
   if (i < 0) return null;
-  const [server, unavailable, redirected, result, ...extra] = process.argv.slice(i + 1);
-  if (!result || extra.length) throw new Error('Uso: grimoria-studio --smoke URL URL_SENZA_CLIENT URL_REDIRECT FILE');
+  const [server, unavailable, redirected, broken, result, ...extra] = process.argv.slice(i + 1);
+  if (!result || extra.length) throw new Error('Uso: grimoria-studio --smoke URL URL_SENZA_CLIENT URL_REDIRECT URL_JS_FERMO FILE');
   const options = {};
-  for (const [name, input] of Object.entries({ server, unavailable, redirected })) {
+  for (const [name, input] of Object.entries({ server, unavailable, redirected, broken })) {
     const url = serverAddress(input);
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.port === '0') {
       throw new Error('La verifica smoke richiede un server HTTP su 127.0.0.1.');
@@ -88,6 +89,17 @@ function openWindow(options) {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   return window;
+}
+
+async function waitForClientMount(contents) {
+  while (!contents.isDestroyed()) {
+    const ready = await contents.executeJavaScript(
+      "document.getElementById('app')?.dataset.grimoriaReady === 'true'",
+    );
+    if (ready) return;
+    await delay(50);
+  }
+  throw new Error('La finestra del client è stata chiusa.');
 }
 
 function installLauncherHandlers(launcher, connect) {
@@ -168,17 +180,22 @@ async function start() {
       next.webContents.on('will-redirect', redirect);
       let status;
       next.webContents.once('did-navigate', (_event, _url, httpStatusCode) => { status = httpStatusCode; });
-      const loadDeadline = setTimeout(() => {
-        if (!next.isDestroyed()) next.destroy();
-      }, 8000);
-      try {
+      let loadDeadline;
+      const deadline = new Promise((_, reject) => {
+        loadDeadline = setTimeout(() => reject(new Error('Avvio del client scaduto.')), 8000);
+      });
+      const load = async () => {
         await next.loadURL(server.href);
-        if (status < 200 || status >= 300 || status === undefined) throw new Error('HTTP ' + status);
+        if (status === undefined || status < 200 || status >= 300) throw new Error('HTTP ' + status);
+        await waitForClientMount(next.webContents);
+      };
+      try {
+        await Promise.race([load(), deadline]);
         next.webContents.off('will-redirect', redirect);
         next.webContents.on('will-redirect', allowedNavigation);
       } catch {
         if (!next.isDestroyed()) next.destroy();
-        throw new Error('Apertura del client Grimoria non riuscita. Verifica l’indirizzo e la connessione.');
+        throw new Error('Il client web di Grimoria non si è avviato. Verifica l’indirizzo e riprova.');
       } finally {
         clearTimeout(loadDeadline);
       }

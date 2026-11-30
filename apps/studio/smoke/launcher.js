@@ -1,5 +1,5 @@
 // Injected only when Studio is launched with the local smoke option.
-async ({ server, unavailable, redirected }) => {
+async ({ server, unavailable, redirected, broken }) => {
   const form = document.querySelector('#server-form');
   const address = document.querySelector('#address');
   const feedback = document.querySelector('#feedback');
@@ -34,7 +34,8 @@ async ({ server, unavailable, redirected }) => {
     const redirect = await submit(redirected, 'error');
     const connected = await submit(server, 'success');
     const unavailableClient = await submit(unavailable, 'error');
-    return { invalidAddress, unreachableServer, redirect, connected, unavailableClient, build };
+    const brokenClient = await submit(broken, 'error');
+    return { invalidAddress, unreachableServer, redirect, connected, unavailableClient, brokenClient, build };
   } catch (error) {
     return { error: String(error) };
   }

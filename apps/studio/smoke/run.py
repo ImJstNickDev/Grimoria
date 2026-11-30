@@ -43,6 +43,10 @@ class Server(SimpleHTTPRequestHandler):
             if self.server.frontend_status == 404:
                 self.send_error(404)
                 return
+            if self.server.frontend_status == "blank":
+                page = b'<meta name="application-name" content="Grimoria"><div id="app"></div><script type="module" src="/blank.js"></script>'
+                self.respond(200, "text/html; charset=utf-8", page)
+                return
             index = (Path(self.directory) / "index.html").read_bytes()
             if b"</body>" not in index:
                 self.send_error(500, "Fixture could not attach the browser check")
@@ -56,6 +60,8 @@ class Server(SimpleHTTPRequestHandler):
                 "release": {"version": FIXTURE_VERSION, "revision": FIXTURE_REVISION},
             }
             self.respond(200, "application/json", json.dumps(status).encode("utf-8"))
+        elif self.path == "/blank.js" and self.server.frontend_status == "blank":
+            self.respond(200, "text/javascript", b"")
         elif self.path == "/smoke-client.js":
             self.respond(200, "application/javascript", (HERE / "client.js").read_bytes())
         else:
@@ -128,6 +134,8 @@ def check_launcher(process, result_path, version, revision, restore):
         raise TimeoutError("The local Studio window did not finish its retry flow")
 
     print(f"Local Studio window: {result}", flush=True)
+    if "error" in result:
+        raise RuntimeError(result["error"])
     if not result.get("beforeUnloadArmed"):
         raise RuntimeError("The client did not arm a beforeunload listener with user activation")
     if result.get("build") != f"Studio {version} · revisione {revision}":
@@ -145,6 +153,8 @@ def check_launcher(process, result_path, version, revision, restore):
         raise RuntimeError("The launcher did not explain the redirect from a proxy")
     if not result.get("unavailableClient", "").startswith("L’API risponde, ma la pagina web"):
         raise RuntimeError("The launcher did not report a missing frontend despite a valid status API")
+    if not result.get("brokenClient", "").startswith("Il client web di Grimoria non si è avviato"):
+        raise RuntimeError("The launcher accepted a page whose entry module did not start the UI")
     if result.get("connected") != connected:
         raise RuntimeError("The launcher did not recover and render the server version")
 
@@ -163,7 +173,7 @@ def check_client(results):
         raise RuntimeError("The shared client was allowed to open a popup")
 
 
-def launch(server, unavailable, redirected, args, app, directory, restore=False):
+def launch(server, unavailable, redirected, broken, args, app, directory, restore=False):
     profile = "restart" if restore else "first-run"
     result_path = directory / f"{profile}.json"
     environment = os.environ.copy()
@@ -175,10 +185,16 @@ def launch(server, unavailable, redirected, args, app, directory, restore=False)
         environment.pop("WAYLAND_DISPLAY", None)
         for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
             environment[name] = str(directory / profile / name.lower())
+    chromium_log = directory / f"{profile}-chromium.log"
+    if args.platform == "windows":
+        environment["ELECTRON_NO_ATTACH_CONSOLE"] = "1"
+        flags = ["--enable-logging=file", f"--log-file={chromium_log}"]
     output = directory / f"{profile}.log"
     with output.open("wb") as log:
         process = subprocess.Popen(
-            [app, *flags, "--smoke", server.origin, unavailable.origin, redirected.origin, result_path],
+            # Electron's Windows entrypoint rejects positional arguments after a URL
+            # unless the app's arguments follow the native option delimiter.
+            [app, *flags, "--", "--smoke", server.origin, unavailable.origin, redirected.origin, broken.origin, result_path],
             cwd=directory,
             env=environment,
             start_new_session=args.platform == "linux",
@@ -197,6 +213,8 @@ def launch(server, unavailable, redirected, args, app, directory, restore=False)
         finally:
             stop(process, args.platform)
             print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+            if chromium_log.is_file() and process.returncode:
+                print(chromium_log.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
 
 
 def main():
@@ -220,11 +238,12 @@ def main():
         else:
             asset = (args.directory / ARTIFACTS[args.platform]).resolve(strict=True)
             app = executable(args.platform, asset, directory)
-        with fixture(handler) as server, fixture(handler, 404) as unavailable, fixture(handler, 302) as redirected:
-            launch(server, unavailable, redirected, args, app, directory)
+        with (fixture(handler) as server, fixture(handler, 404) as unavailable,
+              fixture(handler, 302) as redirected, fixture(handler, "blank") as broken):
+            launch(server, unavailable, redirected, broken, args, app, directory)
             if (directory / "server-url").read_text(encoding="utf-8") != server.origin:
                 raise RuntimeError("Studio did not keep the previously verified address")
-            launch(server, unavailable, redirected, args, app, directory, restore=True)
+            launch(server, unavailable, redirected, broken, args, app, directory, restore=True)
 
 
 if __name__ == "__main__":
