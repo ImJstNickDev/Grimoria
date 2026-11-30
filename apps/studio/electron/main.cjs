@@ -120,6 +120,23 @@ function installLauncherHandlers(launcher, connect) {
   handle('studio:connect', connect);
 }
 
+async function waitForSmokeClose(result, launcher) {
+  // GUI processes on Windows do not consistently receive a piped stdin.
+  const closeSignal = result + '.close';
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    try {
+      await fs.access(closeSignal);
+      launcher.close();
+      return;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      await delay(50);
+    }
+  }
+  throw new Error('Il collaudo non ha richiesto la chiusura del launcher.');
+}
+
 async function start() {
   const local = session.fromPartition('grimoria-launcher');
   const request = requestFrom(session.fromPartition('grimoria-validation', { cache: false }));
@@ -226,10 +243,7 @@ async function start() {
       `, true);
     }
     await fs.writeFile(smoke.result, JSON.stringify(result));
-    process.stdin.once('data', () => {
-      process.stdin.pause();
-      launcher.close();
-    });
+    await waitForSmokeClose(smoke.result, launcher);
   }
 }
 

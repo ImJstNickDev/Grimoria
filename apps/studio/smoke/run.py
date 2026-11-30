@@ -198,15 +198,13 @@ def launch(server, unavailable, redirected, broken, args, app, directory, restor
             cwd=directory,
             env=environment,
             start_new_session=args.platform == "linux",
-            stdin=subprocess.PIPE,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
         try:
             check_launcher(process, result_path, args.version, args.revision, restore)
             check_client(server.webview_results)
-            process.stdin.write(b"close launcher\n")
-            process.stdin.close()
+            result_path.with_suffix(".json.close").touch()
             if process.wait(timeout=10) != 0:
                 raise RuntimeError("Studio did not exit cleanly when closing the launcher")
             print("Closing the launcher exited Studio with a client beforeunload handler", flush=True)
