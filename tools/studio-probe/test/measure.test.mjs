@@ -14,10 +14,11 @@ function recording(...frequencies) {
 }
 
 test('requires Program and Monitor markers on their own distinct recordings', () => {
-  const program = recording(440);
+  const program = recording(440, 660);
   const monitor = recording(997);
   assert.equal(measureRoutes(program, monitor).status, 'isolated');
   assert.equal(measureRoutes(program, Buffer.alloc(0)).status, 'missing');
   assert.equal(measureRoutes(recording(440, 997), monitor).status, 'bleed');
   assert.equal(measureRoutes(recording(), monitor).status, 'unconfirmed');
+  assert.equal(measureRoutes(recording(440), monitor).status, 'unconfirmed');
 });

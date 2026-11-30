@@ -1,3 +1,5 @@
+import { classifyDiscontinuities } from './continuity.mjs';
+
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function within(promise, message, ms = 5000) {
@@ -108,7 +110,9 @@ function graph(context, destination) {
 function reportBus(bus, context, start) {
   const firstFrame = bus.metrics.firstSignalFrame ?? null;
   const scheduledFrame = Math.round(start * context.sampleRate);
-  return { ...bus.metrics, sampleRate: context.sampleRate, scheduledFrame,
+  const endFrame = Math.round((start + 2.5) * context.sampleRate);
+  const continuity = bus.metrics.discontinuityFrames && classifyDiscontinuities(bus.metrics, scheduledFrame, endFrame);
+  return { ...bus.metrics, sampleRate: context.sampleRate, scheduledFrame, endFrame, continuity,
     firstSignalOffsetMs: firstFrame === null ? null : (firstFrame - scheduledFrame) * 1000 / context.sampleRate,
     baseLatencyMs: context.baseLatency == null ? null : 1000 * context.baseLatency,
     outputLatencyMs: context.outputLatency == null ? null : 1000 * context.outputLatency };
@@ -253,15 +257,17 @@ $('run').addEventListener('click', async () => {
     if (config.mode !== 'physical') devices = await listOutputs(config.virtualInput);
     const selected = { program: $('program').value, monitor: $('monitor').value };
     if (config.mode === 'virtual') {
-      selected.program = devices.outputs.find(({ label }) => label.includes('Grimoria Program'))?.deviceId;
-      selected.monitor = devices.outputs.find(({ label }) => label.includes('Grimoria Monitor'))?.deviceId;
+      const explicit = devices.outputs.filter(({ deviceId }) => deviceId && !['default', 'communications'].includes(deviceId));
+      selected.program = explicit.find(({ label }) => /grimoria[_ ]program/i.test(label))?.deviceId;
+      selected.monitor = explicit.find(({ label }) => /grimoria[_ ]monitor/i.test(label))?.deviceId;
     }
     const report = {
       runtime: globalThis.studioProbeRuntime ?? { shell: 'browser' },
       userAgent: navigator.userAgent,
       devices: { count: devices.outputs.length, labelled: devices.outputs.filter(({ label }) => label).length,
         distinctNonDefault: new Set(devices.outputs.map(({ deviceId }) => deviceId).filter((id) => id && !['default', 'communications'].includes(id))).size,
-        error: devices.error ?? null },
+        error: devices.error ?? null,
+        ...(config.mode === 'virtual' ? { syntheticLabels: devices.outputs.map(({ label }) => label) } : {}) },
       webgl: webgl(),
     };
     const audio = probeAudio(config.mode, selected);
@@ -284,6 +290,7 @@ $('run').addEventListener('click', async () => {
 });
 $('status').textContent = 'Pronto';
 $('run').disabled = false;
+$('run').focus();
 const button = $('run').getBoundingClientRect();
 await post('ready', { x: Math.round(button.x + button.width / 2), y: Math.round(button.y + button.height / 2) });
 if (config.automatic) $('run').click();

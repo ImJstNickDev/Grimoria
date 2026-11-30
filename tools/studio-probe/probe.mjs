@@ -65,6 +65,7 @@ const fixture = new Map([
   ['/probe.js', ['probe.js', 'text/javascript; charset=utf-8']],
   ['/overlay.js', ['overlay.js', 'text/javascript; charset=utf-8']],
   ['/worklet.js', ['worklet.js', 'text/javascript; charset=utf-8']],
+  ['/continuity.mjs', ['continuity.mjs', 'text/javascript; charset=utf-8']],
   ['/probe.mp4', ['probe.mp4', 'video/mp4']],
   ['/probe.webm', ['probe.webm', 'video/webm']],
 ]);
@@ -174,10 +175,10 @@ const loopback = await new Promise((resolve, reject) => {
 let failure = null;
 let obs = { status: 'not-requested' };
 let routing = { status: 'unmeasured' };
+let programCapture;
+let monitorCapture;
+let obsCapture;
 try {
-  let programCapture;
-  let monitorCapture;
-  let obsCapture;
   if (isolated) {
     const sinks = smallCommand('pactl', ['list', 'short', 'sinks']);
     const names = new Set(sinks?.split('\n').map((line) => line.split('\t')[1]));
@@ -215,18 +216,18 @@ try {
     if (ready) {
       const id = smallCommand('xdotool', ['search', '--onlyvisible', '--name', '^Grimoria Studio Probe$'])?.split('\n').at(-1);
       if (!id) throw new Error('Finestra X11 della prova non trovata');
-      smallCommand('xdotool', ['windowfocus', id, 'mousemove', '--window', id, String(ready.x), String(ready.y), 'click', '1']);
+      smallCommand('xdotool', ['windowraise', id, 'windowfocus', '--sync', id, 'mousemove', '--window', id, String(ready.x), String(ready.y), 'click', '1']);
     }
   } else if (!options.automatic) {
     console.log(`Avvia la prova nella finestra. Rapporto: ${output}`);
   }
   submit = await reports.promise;
   await sleep(900);
-  if (programCapture && monitorCapture) routing = measureRoutes(programCapture(), monitorCapture());
-  if (obsCapture) obs.monitorSignal = measureObs(obsCapture());
 } catch (error) {
   failure = error.message;
 } finally {
+  if (programCapture && monitorCapture) routing = measureRoutes(programCapture(), monitorCapture());
+  if (obsCapture) obs.monitorSignal = measureObs(obsCapture());
   server.closeAllConnections();
   server.close();
   for (const child of children.reverse()) child.kill('SIGTERM');
@@ -240,7 +241,7 @@ try {
 const audio = submit?.audio;
 const smoke = Boolean(submit?.runtime?.shell === options.shell && audio?.program?.blocks > 0 && audio?.monitor?.blocks > 0 &&
   audio.program.firstSignalFrame !== null && audio.monitor.firstSignalFrame !== null &&
-  audio.program.discontinuities === 0 && audio.monitor.discontinuities === 0 &&
+  audio.program.continuity?.signalContinuous && audio.monitor.continuity?.signalContinuous &&
   submit.codecs?.some(({ time, width, height, frames, frameCallbacks }) => time >= 0.5 && width > 0 && height > 0 && Math.max(frames ?? 0, frameCallbacks) >= 5) &&
   overlay.shell?.revisions.includes(1));
 const report = {

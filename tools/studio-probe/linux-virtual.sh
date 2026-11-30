@@ -16,25 +16,29 @@ if [[ -z ${GRIMORIA_PARENT_NET_NS-} || $(readlink /proc/self/ns/net) == "$GRIMOR
 fi
 ip link set lo up
 if [[ ${1-} != --dbus ]]; then
-  exec dbus-run-session -- "$probe_dir/linux-virtual.sh" --private --dbus "$@"
+  GRIMORIA_VIRTUAL_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/grimoria-virtual.XXXXXX")
+  export GRIMORIA_VIRTUAL_TEMP
+  trap 'rm -rf -- "$GRIMORIA_VIRTUAL_TEMP"' EXIT
+  export XDG_RUNTIME_DIR="$GRIMORIA_VIRTUAL_TEMP/run" XDG_CONFIG_HOME="$GRIMORIA_VIRTUAL_TEMP/config"
+  export XDG_DATA_HOME="$GRIMORIA_VIRTUAL_TEMP/data" XDG_CACHE_HOME="$GRIMORIA_VIRTUAL_TEMP/cache"
+  export XDG_STATE_HOME="$GRIMORIA_VIRTUAL_TEMP/state"
+  export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR" PULSE_RUNTIME_PATH="$XDG_RUNTIME_DIR/pulse"
+  export PIPEWIRE_REMOTE=pipewire-0 PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native"
+  export GRIMORIA_PROBE_ISOLATED=1 LC_ALL=C GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 NO_AT_BRIDGE=1
+  unset WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP DESKTOP_SESSION
+  mkdir -m 700 -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+  dbus-run-session -- "$probe_dir/linux-virtual.sh" --private --dbus "$@"
+  exit
 fi
 shift
 
-studio_temp=$(mktemp -d "${TMPDIR:-/tmp}/grimoria-virtual.XXXXXX")
+studio_temp=${GRIMORIA_VIRTUAL_TEMP:?}
 studio_services=()
 cleanup() {
   for service in "${studio_services[@]}"; do kill "$service" 2>/dev/null || true; done
   for service in "${studio_services[@]}"; do wait "$service" 2>/dev/null || true; done
-  rm -rf -- "$studio_temp"
 }
 trap cleanup EXIT
-export XDG_RUNTIME_DIR="$studio_temp/run" XDG_CONFIG_HOME="$studio_temp/config"
-export XDG_DATA_HOME="$studio_temp/data" XDG_CACHE_HOME="$studio_temp/cache" XDG_STATE_HOME="$studio_temp/state"
-export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR" PULSE_RUNTIME_PATH="$XDG_RUNTIME_DIR/pulse"
-export PIPEWIRE_REMOTE=pipewire-0 PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native"
-export GRIMORIA_PROBE_ISOLATED=1 LC_ALL=C GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 NO_AT_BRIDGE=1
-unset WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP DESKTOP_SESSION
-mkdir -m 700 -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 
 pipewire >"$studio_temp/pipewire.log" 2>&1 &
 studio_services+=("$!")
@@ -50,12 +54,12 @@ if ! pactl info >/dev/null 2>&1; then
   cat "$studio_temp/pipewire.log" "$studio_temp/wireplumber.log" "$studio_temp/pulse.log" >&2
   exit 1
 fi
-pactl load-module module-null-sink sink_name=grimoria_program 'sink_properties=device.description="Grimoria Program"' >/dev/null
-pactl load-module module-null-sink sink_name=grimoria_monitor 'sink_properties=device.description="Grimoria Monitor"' >/dev/null
-pactl load-module module-null-sink sink_name=grimoria_obs 'sink_properties=device.description="Grimoria OBS"' >/dev/null
+pactl load-module module-null-sink sink_name=grimoria_program 'sink_properties=device.description=Grimoria_Program' >/dev/null
+pactl load-module module-null-sink sink_name=grimoria_monitor 'sink_properties=device.description=Grimoria_Monitor' >/dev/null
+pactl load-module module-null-sink sink_name=grimoria_obs 'sink_properties=device.description=Grimoria_OBS' >/dev/null
 # Chromium filters sink monitor sources out of microphone enumeration.
 pactl load-module module-remap-source source_name=grimoria_input master=grimoria_program.monitor \
-  'source_properties=device.description="Grimoria Synthetic Input"' >/dev/null
+  'source_properties=device.description=Grimoria_Synthetic_Input' >/dev/null
 pactl set-default-sink grimoria_program
 pactl set-default-source grimoria_input
 export PULSE_SINK=grimoria_program PULSE_SOURCE=grimoria_input

@@ -38,7 +38,8 @@ export function measureRoutes(programBytes, monitorBytes) {
   let status = 'unconfirmed';
   if (!program.sampledMs || !monitor.sampledMs) status = 'missing';
   else if (program.markers.monitor.blocksDetected || monitor.markers.program.blocksDetected || monitor.markers.layer.blocksDetected) status = 'bleed';
-  else if (program.markers.program.blocksDetected >= 3 && monitor.markers.monitor.blocksDetected >= 3) status = 'isolated';
+  else if (program.markers.program.blocksDetected >= 3 && program.markers.layer.blocksDetected >= 3 &&
+    monitor.markers.monitor.blocksDetected >= 3) status = 'isolated';
   return { status, program, monitor, sampleRate, markerThreshold, resolutionMs: 100 };
 }
 

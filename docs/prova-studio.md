@@ -2,7 +2,11 @@
 
 La sonda riproduce la stessa scena sintetica in Tauri 2 e in Electron. I due eseguibili aprono la fixture HTTP su `127.0.0.1`, come una UI servita separatamente dal processo desktop. Il risultato orienta la [scelta della shell](https://github.com/ImJstNickDev/Grimoria/issues/8) insieme al collaudo sulle postazioni del tavolo.
 
-## Avvio
+## Avvio su Windows con la sonda portatile
+
+Aprire una [esecuzione del workflow Prova Studio](https://github.com/ImJstNickDev/Grimoria/actions/workflows/studio-probe.yml) relativa alla stessa revisione per entrambe le shell. Scaricare `studio-probe-windows-tauri-portable` e `studio-probe-windows-electron-portable`, estrarre i due archivi in cartelle distinte e avviare `run-physical.cmd` in ciascuna. Gli archivi includono Node, la fixture e il relativo eseguibile desktop. Per Tauri serve Evergreen WebView2, preinstallato nelle postazioni Windows recenti.
+
+## Avvio dal sorgente
 
 Servono Node.js 24, Rust 1.98.0 e, per compilare Tauri, le [dipendenze di sistema ufficiali](https://v2.tauri.app/start/prerequisites/). Su Windows serve il runtime Evergreen WebView2. I due video sintetici sono nel repository e si possono rigenerare con `tools/studio-probe/assets/prepare.sh` e FFmpeg con x264, VP8 e Opus.
 
@@ -20,7 +24,7 @@ La modalità predefinita esegue il grafo a volume zero e riproduce i video silen
 
 ## Due uscite virtuali su Linux
 
-Lo script usa `unshare`, `ip`, Xvfb, `xdotool`, D-Bus, PipeWire, `wireplumber`, `pactl` e `parec`. Richiede namespace utente e di rete non privilegiati, una versione util-linux con `--map-current-user` e `--keep-caps`, WirePlumber 0.5 e un ambiente X11 funzionante sotto Xvfb. Prepara un server PulseAudio privato con tre sink sintetici e apre i monitor di Program e Monitor per misurare il segnale effettivamente arrivato a ciascuno. Rete, audio, bus di sessione e configurazione del test sono temporanei. In questa modalità Electron può aprire brevemente il monitor sintetico predefinito per ottenere l’elenco delle uscite.
+Lo script usa `unshare`, `ip`, Xvfb, `xdotool`, D-Bus, PipeWire, `wireplumber`, `pactl` e `parec`. Richiede namespace utente e di rete non privilegiati, una versione util-linux con `--map-current-user` e `--keep-caps`, WirePlumber 0.5 e un ambiente X11 funzionante sotto Xvfb. Prepara un server PulseAudio privato con tre sink sintetici e apre i monitor di Program e Monitor per misurare il segnale effettivamente arrivato a ciascuno. Rete, audio, bus di sessione e configurazione del test sono temporanei. In questa modalità Electron può aprire brevemente un ingresso sintetico collegato al monitor virtuale per ottenere l’elenco delle uscite.
 
 ```bash
 ./linux-virtual.sh --shell tauri --out results/linux-tauri-virtual.json
@@ -32,26 +36,37 @@ Con `--obs-fixture` serve un'installazione di OBS Studio con obs-websocket 5.x. 
 
 ## Uscite e monitor fisici
 
-Sul sistema da collaudare, collegare due interfacce che il sistema operativo elenca distintamente. Su Windows usare casse collegate via jack e cuffie USB. Collegare un secondo display, se disponibile. Il Dungeon Master può usare `--mode physical` per selezionare le due uscite e avviare i toni. In assenza di due selezioni distinte o di un’API di routing, la prova rimane silenziosa e riporta il percorso scelto. Lanciare entrambe le shell sugli stessi dispositivi.
+Sul sistema da collaudare, collegare due interfacce che il sistema operativo elenca distintamente. Su Windows usare casse collegate via jack e cuffie USB. Collegare un secondo display, se disponibile. Il Dungeon Master seleziona le due uscite, poi preme **Avvia prova** per riprodurre i toni. In assenza di due selezioni distinte o di un’API di routing, la prova rimane silenziosa e riporta il percorso scelto. Lanciare entrambe le shell sugli stessi dispositivi.
+
+Se l’elenco è incompleto, **Autorizza il microfono per elencare le uscite** richiede opzionalmente al runtime di accedere all’ingresso, poi chiude subito le tracce. Il pulsante è disponibile nell’archivio portatile e con `--allow-input-enumeration`. La sonda usa solo le informazioni sui dispositivi.
 
 ```bash
-node probe.mjs --shell tauri --mode physical --out results/tauri-physical.json
-node probe.mjs --shell electron --mode physical --out results/electron-physical.json
+node probe.mjs --shell tauri --mode physical --allow-input-enumeration --out results/tauri-physical.json
+node probe.mjs --shell electron --mode physical --allow-input-enumeration --out results/electron-physical.json
 ```
 
-Per misurare la separazione ripetere la prova con loopback o cattura separata di ogni uscita. Verificare che Program abbia i layer a 440 e 660 Hz, Monitor abbia 997 Hz e che il tono del Monitor sia assente dalle casse. Annotare il modello delle interfacce, sistema operativo, versione runtime, display su cui si è aperto l’overlay ed eventuali interruzioni. Il rapporto della sonda registra i dati del runtime e della fixture. La prova hardware rimane aperta fino a quando sono documentati i due segnali su ciascun sistema target.
+Per misurare la separazione ripetere la prova con loopback o cattura separata di ogni uscita. Verificare che Program abbia i layer a 440 e 660 Hz, Monitor abbia 997 Hz e che il tono del Monitor sia assente dalle casse. Indicare in **Riscontro sul posto** l’esito di Program, Monitor e secondo display e premere **Salva rapporto**. Allegare a [#8](https://github.com/ImJstNickDev/Grimoria/issues/8) `results/tauri-physical.json` e `results/electron-physical.json`, con i modelli delle interfacce e il metodo di cattura se usato. I rapporti esportano conteggi e risultati, con i nomi delle uscite limitati ai dispositivi sintetici nel collaudo virtuale. L’ascolto dichiarato e le misure di loopback sono riscontri distinti. La prova hardware rimane aperta fino a quando sono documentati i segnali su ciascun sistema target.
 
 Per osservare un’istanza locale di OBS già in esecuzione, aggiungere `--obs-port 4455` e impostare `GRIMORIA_OBS_PASSWORD` nell’ambiente. `--obs-input` consente di leggere la modalità di monitoraggio della sorgente indicata. La connessione all’istanza esistente rende disponibili versione e stato leggibile di Program. La prova di transizione automatica è disponibile nel profilo temporaneo Linux.
 
 ## Lettura dei rapporti
 
-- `playback.audio` registra disponibilità delle API, clock condiviso, blocchi del worklet, discontinuità e primo campione sopra soglia rispetto alla programmazione nello stesso clock. `baseLatencyMs` e `outputLatencyMs` sono stime del runtime.
-- `playback.codecs` usa filmati H.264/AAC e VP8/Opus con fotogrammi e pixel effettivamente renderizzati. `audioDecodedBytes` dipende dal runtime.
+- `playback.audio` registra disponibilità delle API, clock condiviso, blocchi del worklet, frame delle discontinuità e primo campione sopra soglia rispetto alla programmazione nello stesso clock. `continuity` distingue i salti prima, durante e dopo l’intervallo schedulato. `baseLatencyMs` e `outputLatencyMs` sono stime del runtime.
+- `playback.codecs` usa filmati H.264/AAC e VP8/Opus con dimensioni, tempo di playback e contatori dei fotogrammi. `audioDecodedBytes` dipende dal runtime.
 - `playback.webgl` verifica lettura di un pixel via WebGL, insieme al nome del renderer quando esposto.
 - `overlay` mostra la revisione osservata dalla seconda finestra e, se presente, dalla Browser Source OBS.
 - `routeMeasurement` usa ampiezza normalizzata per le frequenze attese su finestre da 100 ms. `isolated` richiede i segnali attesi su due registrazioni distinte e assenza di bleed sopra soglia. `bleed`, `unconfirmed` e `missing` evidenziano esiti diversi. L’onset è relativo alla registrazione sul sink software. La latenza completa fino alle casse o alle cuffie richiede misura hardware.
-- `smoke` richiede due bus elaborati senza discontinuità rilevate, almeno un codec con fotogrammi renderizzati e il cambio di revisione nell’overlay. Il confronto delle shell usa anche routing, codec singoli, WebGL e OBS, anche quando il controllo minimo passa.
+- `smoke` richiede due bus elaborati senza discontinuità nell’intervallo schedulato del segnale, almeno un codec con fotogrammi renderizzati e il cambio di revisione nell’overlay. Il confronto delle shell usa anche routing, codec singoli, WebGL e OBS, anche quando il controllo minimo passa.
+
+## Riscontri del 30 novembre 2026
+
+| Ambiente | Riproduzione e overlay | Uscite e grafica |
+| --- | --- | --- |
+| Arch Linux, Tauri 2.13.0 e WebKitGTK 2.54.3 | AudioWorklet con due bus, H.264/AAC e VP8/Opus con fotogrammi e overlay alla revisione 1. | Le due API `setSinkId` sono assenti. I tre toni sono misurati sul sink Program. Il test di lettura dei pixel WebGL e WebGL2 riesce in Xvfb. [Rapporto Linux Tauri](../tools/studio-probe/reports/linux-tauri-obs.json) |
+| Arch Linux, Electron 45.5.0 e Chromium 156.0.8078.109 | AudioWorklet con due bus, i due video e overlay alla revisione 1. | `HTMLMediaElement.setSinkId` separa i layer a 440/660 Hz dal tono Monitor a 997 Hz sul server audio privato. WebGL e WebGL2 non erano disponibili in Xvfb. [Rapporto Linux Electron](../tools/studio-probe/reports/linux-electron-virtual.json) |
+
+Il server privato è PipeWire 1.6.12 con compatibilità PulseAudio. OBS Studio 33.0.3 e obs-websocket 5.7.6 hanno confermato il cambio di Program con lettura dello stato ed evento. L’overlay Browser Source ha mostrato entrambe le revisioni e il tono a 300 Hz è stato misurato sul sink di monitoraggio. Alla richiesta `MONITOR_ONLY` l’API ha restituito `MONITOR_AND_OUTPUT`. La configurazione di solo monitoraggio resta da verificare. I risultati WebGL sotto Xvfb danno evidenza della lettura dei pixel e della disponibilità del contesto in quell’ambiente. L’accelerazione per il VTT va verificata sul display fisico.
 
 ## Decisione sulla shell
 
-La decisione resta su [#8](https://github.com/ImJstNickDev/Grimoria/issues/8). Se un WebView Tauri non espone il routing richiesto, il confronto verificabile è la stessa fixture in Electron nella stessa configurazione. Il collaudo dovrà considerare anche se un adapter audio nativo di Tauri soddisfa la stessa separazione sui due sistemi. La prova della GUI non anticipa i risultati di quell’adapter.
+La decisione resta su [#8](https://github.com/ImJstNickDev/Grimoria/issues/8). Nel confronto della stessa fixture virtuale, Electron è l’alternativa riproducibile per il routing web su Linux. La scelta resta subordinata alla verifica su due uscite fisiche, soprattutto jack e USB su Windows, a OBS sui sistemi target e alla valutazione dell’output nativo candidato per Tauri.
