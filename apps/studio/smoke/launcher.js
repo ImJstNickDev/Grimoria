@@ -1,7 +1,5 @@
 // Injected only when Studio is launched with the local smoke option.
-window.addEventListener('load', async () => {
-  const { invoke } = window.__TAURI__.core;
-  const { server, unavailable, redirected } = window.__GRIMORIA_SMOKE__;
+async ({ server, unavailable, redirected, broken }) => {
   const form = document.querySelector('#server-form');
   const address = document.querySelector('#address');
   const feedback = document.querySelector('#feedback');
@@ -29,18 +27,16 @@ window.addEventListener('load', async () => {
       if (feedback.dataset.state !== 'success') {
         throw new Error(`Connessione automatica non riuscita: ${feedback.textContent}`);
       }
-      await invoke('finish_smoke', { result: { restored: feedback.textContent.trim(), build } });
-      return;
+      return { restored: feedback.textContent.trim(), build };
     }
     const invalidAddress = await submit('file:///not-a-server', 'error');
     const unreachableServer = await submit('http://127.0.0.1:0', 'error');
     const redirect = await submit(redirected, 'error');
     const connected = await submit(server, 'success');
     const unavailableClient = await submit(unavailable, 'error');
-    await invoke('finish_smoke', {
-      result: { invalidAddress, unreachableServer, redirect, connected, unavailableClient, build },
-    });
+    const brokenClient = await submit(broken, 'error');
+    return { invalidAddress, unreachableServer, redirect, connected, unavailableClient, brokenClient, build };
   } catch (error) {
-    await invoke('finish_smoke', { result: { error: String(error) } });
+    return { error: String(error) };
   }
-}, { once: true });
+}

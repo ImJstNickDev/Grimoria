@@ -1,6 +1,0 @@
-{
-  "identifier": "launcher",
-  "description": "Configurazione locale di Grimoria Studio",
-  "webviews": ["launcher"],
-  "permissions": ["allow-studio-info", "allow-connect", "allow-finish-smoke"]
-}

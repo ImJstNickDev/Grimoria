@@ -11,22 +11,13 @@
     await new Promise(resolve => setTimeout(resolve, 100));
   }
 
-  let ipc = 'unavailable';
-  if (window.__TAURI__?.core?.invoke) {
-    try {
-      await Promise.race([
-        window.__TAURI__.core.invoke('studio_info'),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
-      ]);
-      ipc = 'allowed';
-    } catch (error) {
-      ipc = /not allowed|denied|forbidden/i.test(String(error)) ? 'denied' : String(error);
-    }
-  }
+  const ipc = typeof window.grimoriaStudio;
+  const node = [typeof window.require, typeof window.process, typeof window.Buffer];
+  const popupDenied = window.open('/popup') === null;
 
   await fetch('/smoke-webview', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ version, revision, ipc }),
+    body: JSON.stringify({ version, revision, ipc, node, popupDenied }),
   });
 })();

@@ -11,8 +11,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[3]
 STUDIO = ROOT / "apps/studio"
 ARTIFACTS = {
-    "linux": ("appimage", "*.AppImage", "Grimoria-Studio-Linux-x86_64.AppImage"),
-    "windows": ("nsis", "*-setup.exe", "Grimoria-Studio-Windows-x86_64.exe"),
+    "linux": "Grimoria-Studio-Linux-x86_64.AppImage",
+    "windows": "Grimoria-Studio-Windows-x86_64.exe",
 }
 SEMVER = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -30,21 +30,21 @@ def identity(version, revision):
         raise SystemExit(f"Requested Studio revision {revision!r} does not match checkout {head}")
 
 
-def config(path, version):
-    path.write_text(json.dumps({"version": version}), encoding="utf-8")
+def config(path, version, revision):
+    path.write_text(json.dumps({"version": version, "revision": revision}), encoding="utf-8")
 
 
 def stage(directory, platform):
-    bundle, pattern, filename = ARTIFACTS[platform]
-    candidates = sorted((STUDIO / "src-tauri/target/release/bundle" / bundle).glob(pattern))
-    if len(candidates) != 1:
-        raise SystemExit(f"Expected a single {bundle} package, found {candidates}")
+    filename = ARTIFACTS[platform]
+    bundle = STUDIO / "dist" / filename
+    if not bundle.is_file():
+        raise SystemExit(f"Expected a Studio package at {bundle}")
     directory.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(candidates[0], directory / filename)
+    shutil.copy2(bundle, directory / filename)
 
 
 def provenance(directory, platform, version, revision):
-    _, _, filename = ARTIFACTS[platform]
+    filename = ARTIFACTS[platform]
     with (directory / filename).open("rb") as asset:
         digest = hashlib.file_digest(asset, "sha256").hexdigest()
     manifest = {
@@ -76,7 +76,7 @@ def main():
 
     if args.action == "configure":
         identity(args.version, args.revision)
-        config(args.config, args.version)
+        config(args.config, args.version, args.revision)
     elif args.action == "stage":
         stage(args.directory, args.platform)
     else:
