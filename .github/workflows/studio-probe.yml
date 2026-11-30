@@ -83,9 +83,12 @@ jobs:
       - name: Esegui playback su runner Windows
         if: runner.os == 'Windows'
         run: node probe.mjs --shell '${{ matrix.shell }}' --automatic --out results/smoke.json
-      - name: Esegui playback su runner Linux
-        if: runner.os == 'Linux'
-        run: dbus-run-session -- xvfb-run -a node probe.mjs --shell '${{ matrix.shell }}' --x11-click --out results/smoke.json
+      - name: Esegui playback Tauri con interazione X11
+        if: runner.os == 'Linux' && matrix.shell == 'tauri'
+        run: dbus-run-session -- xvfb-run -a node probe.mjs --shell tauri --x11-click --out results/smoke.json
+      - name: Esegui playback Electron con avvio automatico su runner Linux
+        if: runner.os == 'Linux' && matrix.shell == 'electron'
+        run: dbus-run-session -- xvfb-run -a node probe.mjs --shell electron --x11-click --automatic --out results/smoke.json
       - name: Esporta le misure del runner virtuale
         uses: actions/upload-artifact@v6
         if: always()

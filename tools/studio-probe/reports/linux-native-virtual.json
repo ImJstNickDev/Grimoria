@@ -1,0 +1,107 @@
+{
+  "sameDeviceRejected": true,
+  "separate": {
+    "status": "isolated",
+    "program": {
+      "sampledMs": 4500,
+      "markers": {
+        "program": {
+          "peak": 0.1,
+          "onsetMs": 400,
+          "blocksDetected": 31,
+          "gaps": 0
+        },
+        "layer": {
+          "peak": 0.00076,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "monitor": {
+          "peak": 0.00051,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        }
+      }
+    },
+    "monitor": {
+      "sampledMs": 4500,
+      "markers": {
+        "program": {
+          "peak": 0.00064,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "layer": {
+          "peak": 0.00091,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "monitor": {
+          "peak": 0.10014,
+          "onsetMs": 400,
+          "blocksDetected": 31,
+          "gaps": 0
+        }
+      }
+    },
+    "sampleRate": 48000,
+    "markerThreshold": 0.006,
+    "resolutionMs": 100
+  },
+  "aliased": {
+    "status": "bleed",
+    "program": {
+      "sampledMs": 4500,
+      "markers": {
+        "program": {
+          "peak": 0.10043,
+          "onsetMs": 400,
+          "blocksDetected": 31,
+          "gaps": 0
+        },
+        "layer": {
+          "peak": 0.00117,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "monitor": {
+          "peak": 0.10046,
+          "onsetMs": 400,
+          "blocksDetected": 31,
+          "gaps": 0
+        }
+      }
+    },
+    "monitor": {
+      "sampledMs": 4500,
+      "markers": {
+        "program": {
+          "peak": 0,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "layer": {
+          "peak": 0,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "monitor": {
+          "peak": 0,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        }
+      }
+    },
+    "sampleRate": 48000,
+    "markerThreshold": 0.006,
+    "resolutionMs": 100
+  }
+}

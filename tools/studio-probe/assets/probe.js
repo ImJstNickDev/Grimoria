@@ -202,8 +202,10 @@ async function listOutputs(allowInput) {
   if (allowInput && navigator.mediaDevices?.getUserMedia) {
     try {
       // Obtain output metadata after explicit permission. No input samples are retained or read.
-      const stream = await within(navigator.mediaDevices.getUserMedia({ audio: true }), 'Timeout del dispositivo di ingresso');
-      stream.getTracks().forEach((track) => track.stop());
+      const permission = navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+        stream.getTracks().forEach((track) => track.stop());
+      });
+      await within(permission, 'Timeout del dispositivo di ingresso');
     } catch (error) {
       inputError = `${error.name}: ${error.message}`;
     }

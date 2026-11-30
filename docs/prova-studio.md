@@ -20,7 +20,7 @@ node probe.mjs --shell tauri --out results/tauri-smoke.json
 node probe.mjs --shell electron --out results/electron-smoke.json
 ```
 
-La modalità predefinita esegue il grafo a volume zero e riproduce i video silenziati. Un rapporto JSON viene scritto anche se la fixture non completa la prova. Il workflow [Prova Studio](../.github/workflows/studio-probe.yml) avvia le due shell su Windows e Linux e carica il rapporto per ciascun job. La CI hosted verifica runtime, grafo, decodifica e propagazione all’overlay. Su Windows abilita l’avvio automatico per quella singola esecuzione. Su Linux usa un clic X11. Il runner è virtuale e il rapporto lo identifica come tale.
+La modalità predefinita esegue il grafo a volume zero e riproduce i video silenziati. Un rapporto JSON viene scritto anche se la fixture non completa la prova. Il workflow [Prova Studio](../.github/workflows/studio-probe.yml) avvia le due shell su Windows e Linux e carica il rapporto per ciascun job. La CI hosted verifica runtime, grafo, decodifica e propagazione all’overlay. Su Windows e con Electron su Ubuntu abilita l’avvio automatico per il processo di prova. Tauri su Ubuntu usa un clic X11. Entrambe le prove Linux su server audio privato usano un clic X11. Il runner è virtuale e il rapporto lo identifica come tale.
 
 ## Due uscite virtuali su Linux
 
@@ -70,3 +70,5 @@ Il server privato è PipeWire 1.6.12 con compatibilità PulseAudio. OBS Studio 3
 ## Decisione sulla shell
 
 La decisione resta su [#8](https://github.com/ImJstNickDev/Grimoria/issues/8). Nel confronto della stessa fixture virtuale, Electron è l’alternativa riproducibile per il routing web su Linux. La scelta resta subordinata alla verifica su due uscite fisiche, soprattutto jack e USB su Windows, a OBS sui sistemi target e alla valutazione dell’output nativo candidato per Tauri.
+
+Con CPAL 0.17.3 su Linux, due stream nativi distinti hanno separato i toni sui due sink. Il controllo negativo ha rilevato entrambi i toni su una sola uscita. Questa misura copre il tratto dal processo Rust al dispositivo. Trasferire con continuità gli stem del grafo Web Audio a quegli stream richiede ancora un collaudo. [Sonda nativa](../tools/studio-probe/native-output/README.md) · [Misure CPAL](../tools/studio-probe/reports/linux-native-virtual.json).
