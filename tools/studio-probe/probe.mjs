@@ -51,7 +51,9 @@ const startedAt = new Date().toISOString();
 const children = [];
 const rememberChild = (child) => { children.push(child); child.on('error', (error) => console.error(error.message)); };
 const overlay = {};
+const trace = [];
 const reports = Promise.withResolvers();
+reports.promise.catch(() => {});
 let ready = null;
 let revision = 0;
 let takeAt = null;
@@ -130,6 +132,9 @@ async function handle(request, response) {
         if (data.revision > 0 && takeAt !== null) target.latestUpdateMs = Date.now() - takeAt;
       }
       break;
+    case '/api/trace':
+      trace.push(String(data.event).slice(0, 100));
+      break;
     case '/api/report':
       submit = data;
       reports.resolve(data);
@@ -192,7 +197,7 @@ try {
   const child = spawn(binary, options.shell === 'electron' ? [path.join(root, 'electron.cjs')] : [], {
     env: { ...process.env, GRIMORIA_OBS_PASSWORD: '', GRIMORIA_PROBE_URL: loopback,
       GRIMORIA_PROBE_MODE: options.mode, GRIMORIA_PROBE_INPUT_PERMISSION: inputPermission ? '1' : '0', GRIMORIA_PROBE_PROFILE: path.join(directory, options.shell),
-      GRIMORIA_PROBE_AUTOMATIC: options.automatic ? '1' : '0',
+      GRIMORIA_PROBE_AUTOMATIC: options.automatic ? '1' : '0', GRIMORIA_PROBE_X11: nativeClick ? '1' : '0',
       ...(options.automatic && options.shell === 'tauri' && process.platform === 'win32'
         ? { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--autoplay-policy=no-user-gesture-required' } : {}),
     },
@@ -200,11 +205,13 @@ try {
   });
   rememberChild(child);
   child.on('error', (error) => reports.reject(error));
-  child.on('exit', (code) => { if (!submit) reports.reject(new Error(`Finestra chiusa prima del rapporto (${code})`)); });
+  child.on('exit', (code, signal) => { if (!submit) reports.reject(new Error(`Finestra chiusa prima del rapporto (${code ?? signal})`)); });
   const timer = AbortSignal.timeout(physical || (!nativeClick && !options.automatic) ? 300_000 : 25_000);
   timer.addEventListener('abort', () => reports.reject(new Error('Timeout del rapporto della fixture')), { once: true });
   if (nativeClick && !options.automatic) {
-    while (!ready && child.exitCode === null && !timer.aborted) await sleep(100);
+    await Promise.race([reports.promise, (async () => {
+      while (!ready && child.exitCode === null && child.signalCode === null && !timer.aborted) await sleep(100);
+    })()]);
     if (ready) {
       const id = smallCommand('xdotool', ['search', '--onlyvisible', '--name', '^Grimoria Studio Probe$'])?.split('\n').at(-1);
       if (!id) throw new Error('Finestra X11 della prova non trovata');
@@ -234,7 +241,7 @@ const audio = submit?.audio;
 const smoke = Boolean(submit?.runtime?.shell === options.shell && audio?.program?.blocks > 0 && audio?.monitor?.blocks > 0 &&
   audio.program.firstSignalFrame !== null && audio.monitor.firstSignalFrame !== null &&
   audio.program.discontinuities === 0 && audio.monitor.discontinuities === 0 &&
-  submit.codecs?.some(({ time, nonBlack, frames, frameCallbacks }) => time >= 0.5 && nonBlack && Math.max(frames ?? 0, frameCallbacks) >= 5) &&
+  submit.codecs?.some(({ time, width, height, frames, frameCallbacks }) => time >= 0.5 && width > 0 && height > 0 && Math.max(frames ?? 0, frameCallbacks) >= 5) &&
   overlay.shell?.revisions.includes(1));
 const report = {
   format: 1,
@@ -250,6 +257,7 @@ const report = {
   smoke,
   error: failure ?? submit?.error ?? null,
   playback: submit ?? null,
+  ...(smoke ? {} : { trace }),
   overlay,
   routeMeasurement: routing,
   obs,

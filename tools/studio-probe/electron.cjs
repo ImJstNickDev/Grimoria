@@ -1,3 +1,4 @@
+const path = require('node:path');
 const { app, BrowserWindow, screen, session } = require('electron');
 
 const origin = new URL(process.env.GRIMORIA_PROBE_URL);
@@ -5,6 +6,7 @@ if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.po
   throw new Error('Expected a loopback probe URL with an explicit port');
 }
 app.setPath('userData', process.env.GRIMORIA_PROBE_PROFILE);
+if (process.env.GRIMORIA_PROBE_X11 === '1') app.commandLine.appendSwitch('ozone-platform', 'x11');
 const mode = process.env.GRIMORIA_PROBE_MODE;
 const allowInput = mode === 'virtual' || process.env.GRIMORIA_PROBE_INPUT_PERMISSION === '1';
 const automatic = process.env.GRIMORIA_PROBE_AUTOMATIC === '1';
@@ -12,6 +14,10 @@ let main;
 let overlay;
 
 function guard(window) {
+  window.removeMenu();
+  window.webContents.on('did-fail-load', (_event, code, reason) => console.error(`WebView load ${code}: ${reason}`));
+  window.webContents.on('preload-error', (_event, _file, error) => console.error(error.message));
+  window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => console.error(`Renderer ${reason}: ${exitCode}`));
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== origin.origin) event.preventDefault();
@@ -38,23 +44,21 @@ app.whenReady().then(async () => {
     backgroundThrottling: false,
     autoplayPolicy: automatic ? 'no-user-gesture-required' : 'user-gesture-required',
   };
-  overlay = new BrowserWindow({ width: 640, height: 360, show: mode === 'physical', x: bounds.x, y: bounds.y, webPreferences });
-  main = new BrowserWindow({ width: 1000, height: 720, webPreferences });
-  main.on('closed', () => app.quit());
-  guard(overlay);
-  guard(main);
   const metadata = {
     shell: 'electron', electron: process.versions.electron, chromium: process.versions.chrome,
     displays: displays.map(({ bounds, scaleFactor }) => ({ width: bounds.width, height: bounds.height, scale: scaleFactor })),
     secondaryDisplayRequested: mode === 'physical' && Boolean(secondary),
   };
-  // Insert before document scripts run, including on an unusually fast localhost load.
-  await main.webContents.debugger.attach('1.3');
-  await main.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-    source: `globalThis.studioProbeRuntime = ${JSON.stringify(metadata)};`,
-  });
+  overlay = new BrowserWindow({ width: 640, height: 360, show: mode === 'physical', x: bounds.x, y: bounds.y, webPreferences });
+  main = new BrowserWindow({ width: 1000, height: 720, webPreferences: {
+    ...webPreferences,
+    preload: path.join(__dirname, 'electron-preload.cjs'),
+    additionalArguments: [`--grimoria-runtime=${JSON.stringify(metadata)}`],
+  } });
+  main.on('closed', () => app.quit());
+  guard(overlay);
+  guard(main);
   await Promise.all([overlay.loadURL(new URL('/overlay.html', origin).href), main.loadURL(origin.href)]);
-  main.webContents.debugger.detach();
 }).catch((error) => {
   console.error(error);
   app.exit(1);

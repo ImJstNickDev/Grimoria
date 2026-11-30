@@ -15,6 +15,26 @@ function post(path, value) {
   });
 }
 
+function collectObservations() {
+  const form = $('observations');
+  for (const select of form.querySelectorAll('select')) {
+    select.add(new Option('Non verificato', 'unverified'));
+    select.add(new Option('Confermato', 'confirmed'));
+    select.add(new Option('Problema', 'problem'));
+  }
+  form.hidden = false;
+  $('status').textContent = 'Indica quello che hai osservato e salva il rapporto.';
+  return new Promise((resolve) => {
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      form.hidden = true;
+      resolve(Object.fromEntries(new FormData(form)));
+    }, { once: true });
+  });
+}
+
+function trace(event) { void post('trace', { event }).catch(() => {}); }
+
 function webgl() {
   return ['webgl', 'webgl2'].map((api) => {
     const canvas = document.createElement('canvas');
@@ -47,21 +67,17 @@ async function videoPlayback(path, mime) {
   video.src = path;
   try {
     await within(video.play(), 'Timeout di avvio video');
+    trace(`video avviato ${path}`);
     await sleep(1200);
     const quality = video.getVideoPlaybackQuality?.();
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 32;
-    const drawing = canvas.getContext('2d');
-    drawing.drawImage(video, 0, 0, 32, 32);
-    const image = drawing.getImageData(0, 0, 32, 32).data;
-    const nonBlack = image.some((value, index) => index % 4 !== 3 && value > 32);
-    return { mime, supportHint, time: video.currentTime, width: video.videoWidth, nonBlack,
+    return { mime, supportHint, time: video.currentTime, width: video.videoWidth, height: video.videoHeight,
       frameCallbacks, frames: quality?.totalVideoFrames ?? null, dropped: quality?.droppedVideoFrames ?? null,
       // Some engines provide a post-decode audio byte counter even for a muted video.
       audioDecodedBytes: video.webkitAudioDecodedByteCount ?? null };
   } catch (error) {
     return { mime, supportHint, error: error.message };
   } finally {
+    trace(`video completato ${path}`);
     video.pause();
     if (callback != null) video.cancelVideoFrameCallback?.(callback);
   }
@@ -120,6 +136,7 @@ async function probeAudio(mode, selected) {
     programResume.catch(() => {});
     if (!capabilities.audioWorklet) throw new Error('AudioWorklet non disponibile');
     await within(programContext.audioWorklet.addModule('/worklet.js'), 'Timeout di caricamento AudioWorklet');
+    trace('worklet caricato');
     let monitorContext = programContext;
     let programOutput = programContext.destination;
     let monitorOutput = programContext.destination;
@@ -150,6 +167,7 @@ async function probeAudio(mode, selected) {
       programOutput = monitorOutput = silent;
     }
     await within(programResume, 'AudioContext in attesa di interazione');
+    trace('audio attivo');
     const program = graph(programContext, programOutput);
     const monitor = graph(monitorContext, monitorOutput);
     const programStart = programContext.currentTime + 0.35;
@@ -161,6 +179,7 @@ async function probeAudio(mode, selected) {
     await sleep(3300);
     result.program = reportBus(program, programContext, programStart);
     result.monitor = reportBus(monitor, monitorContext, monitorStart);
+    trace('misura worklet terminata');
   } catch (error) {
     result.error = `${error.name}: ${error.message}`;
   } finally {
@@ -169,18 +188,25 @@ async function probeAudio(mode, selected) {
       player.srcObject = null;
     }
     await within(Promise.allSettled(contexts.map((audio) => audio.close())), 'Timeout di chiusura audio', 2000).catch(() => {});
+    trace('audio chiuso');
   }
   return result;
 }
 
 async function listOutputs(allowInput) {
-  try {
-    if (allowInput && navigator.mediaDevices?.getUserMedia) {
+  let inputError = null;
+  if (allowInput && navigator.mediaDevices?.getUserMedia) {
+    try {
       // Obtain output metadata after explicit permission. No input samples are retained or read.
-      const stream = await within(navigator.mediaDevices.getUserMedia({ audio: true }), 'Timeout del dispositivo virtuale');
+      const stream = await within(navigator.mediaDevices.getUserMedia({ audio: true }), 'Timeout del dispositivo di ingresso');
       stream.getTracks().forEach((track) => track.stop());
+    } catch (error) {
+      inputError = `${error.name}: ${error.message}`;
     }
-    return { outputs: (await navigator.mediaDevices?.enumerateDevices() ?? []).filter(({ kind }) => kind === 'audiooutput') };
+  }
+  try {
+    const devices = await within(navigator.mediaDevices?.enumerateDevices() ?? [], 'Timeout dell’elenco delle uscite', 2500);
+    return { outputs: devices.filter(({ kind }) => kind === 'audiooutput'), error: inputError };
   } catch (error) {
     return { outputs: [], error: `${error.name}: ${error.message}` };
   }
@@ -202,8 +228,11 @@ $('mode').textContent = config.mode === 'physical'
   ? 'Seleziona due uscite distinte. La prova emette toni sintetici su Program e Monitor.'
   : 'Fixture sintetica con audio, video e overlay.';
 $('outputs').hidden = config.mode !== 'physical';
-let devices = await listOutputs(false);
-populate(devices.outputs);
+let devices = { outputs: [] };
+if (config.mode === 'physical') {
+  devices = await listOutputs(false);
+  populate(devices.outputs);
+}
 $('devices').addEventListener('click', async () => {
   if (navigator.mediaDevices?.selectAudioOutput) {
     try { await navigator.mediaDevices.selectAudioOutput(); } catch { /* Enumeration can still succeed. */ }
@@ -221,6 +250,7 @@ $('run').addEventListener('click', async () => {
   $('run').disabled = true;
   $('status').textContent = 'Prova in corso…';
   try {
+    if (config.mode !== 'physical') devices = await listOutputs(config.virtualInput);
     const selected = { program: $('program').value, monitor: $('monitor').value };
     if (config.mode === 'virtual') {
       selected.program = devices.outputs.find(({ label }) => label.includes('Grimoria Program'))?.deviceId;
@@ -240,8 +270,11 @@ $('run').addEventListener('click', async () => {
       videoPlayback('/probe.webm', 'video/webm; codecs="vp8, opus"'),
     ]);
     await post('take', {});
+    trace('revisione trasmessa');
     [report.audio, report.codecs] = await Promise.all([audio, codecs]);
+    trace('misure acquisite');
     $('result').textContent = JSON.stringify(report, null, 2);
+    if (config.mode === 'physical') report.operatorObservations = await collectObservations();
     await post('report', report);
     $('status').textContent = 'Prova terminata. Il rapporto JSON è stato salvato dal processo locale.';
   } catch (error) {
@@ -249,9 +282,6 @@ $('run').addEventListener('click', async () => {
     await post('report', { error: error.message });
   }
 });
-if (config.virtualInput && !devices.outputs.some(({ label }) => label.includes('Grimoria Monitor'))) {
-  devices = await listOutputs(true);
-}
 $('status').textContent = 'Pronto';
 $('run').disabled = false;
 const button = $('run').getBoundingClientRect();

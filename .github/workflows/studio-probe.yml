@@ -40,6 +40,11 @@ jobs:
       - name: Prepara il runtime Electron
         if: matrix.shell == 'electron'
         run: npm run prepare:electron
+      - name: Prepara il sandbox Chromium sul runner Linux
+        if: runner.os == 'Linux' && matrix.shell == 'electron'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
       - run: npm test
       - name: Dipendenze Linux
         if: runner.os == 'Linux'
@@ -62,7 +67,7 @@ jobs:
           New-Item -ItemType Directory portable | Out-Null
           Copy-Item (Get-Command node.exe).Source portable/node.exe
           Copy-Item -Recurse -Path assets,node_modules -Destination portable
-          Copy-Item -Path package.json,probe.mjs,measure.mjs,obs.mjs,electron.cjs,run-physical.cmd -Destination portable
+          Copy-Item -Path package.json,probe.mjs,measure.mjs,obs.mjs,electron.cjs,electron-preload.cjs,run-physical.cmd -Destination portable
           Set-Content -Encoding ascii -Path portable/studio-shell.txt -Value $env:PROBE_SHELL
           if ($env:PROBE_SHELL -eq 'tauri') {
             New-Item -ItemType Directory portable/tauri/target/debug | Out-Null

@@ -67,11 +67,11 @@ export async function launchFixture(directory, overlayUrl, mediaPath, rememberCh
       first_load: true, server_enabled: true, server_port: port, alerts_enabled: false,
       auth_required: true, server_password: password,
     }), { mode: 0o600 }),
-    writeFile(path.join(configRoot, 'user.ini'), '[General]\nFirstRun=false\n[Basic]\nProfile=StudioProbe\nProfileDir=StudioProbe\n'),
+    writeFile(path.join(configRoot, 'user.ini'), '[General]\nFirstRun=true\n[Basic]\nProfile=StudioProbe\nProfileDir=StudioProbe\n'),
     writeFile(path.join(profile, 'basic.ini'), '[General]\nName=StudioProbe\n[Audio]\nMonitoringDeviceName=Grimoria OBS\nMonitoringDeviceId=grimoria_obs\n'),
   ]);
   const child = spawn('obs', ['--multi', '--only-bundled-plugins', '--profile', 'StudioProbe',
-    '--disable-missing-files-check', '--studio-mode'], {
+    '--disable-missing-files-check'], {
     env: { ...process.env, XDG_CONFIG_HOME: directory, QT_QPA_PLATFORM: 'xcb' },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
@@ -85,7 +85,9 @@ export async function launchFixture(directory, overlayUrl, mediaPath, rememberCh
   if (!connection) return { status: 'unavailable', reason: `Fixture OBS: ${lastError?.message ?? 'processo terminato'}` };
   const { client, request, report } = connection;
   try {
-    const initial = await request('GetCurrentProgramScene');
+    const initial = await request('GetSceneList');
+    report.programReadable = typeof initial.currentProgramSceneName === 'string';
+    await request('SetStudioModeEnabled', { studioModeEnabled: true });
     const target = 'Grimoria Studio Probe';
     await request('CreateScene', { sceneName: target });
     try {
@@ -100,11 +102,19 @@ export async function launchFixture(directory, overlayUrl, mediaPath, rememberCh
       await request('CreateInput', { sceneName: target, inputName: 'Tono sintetico', inputKind: 'ffmpeg_source',
         inputSettings: { is_local_file: true, local_file: mediaPath, looping: true, restart_on_activate: true }, sceneItemEnabled: true });
       await request('SetInputAudioMonitorType', { inputName: 'Tono sintetico', monitorType: 'OBS_MONITORING_TYPE_MONITOR_ONLY' });
+      report.monitorTypeRequested = 'OBS_MONITORING_TYPE_MONITOR_ONLY';
       report.monitorType = (await request('GetInputAudioMonitorType', { inputName: 'Tono sintetico' })).monitorType;
     } catch (error) {
       report.monitorError = error.message;
     }
     await request('SetCurrentPreviewScene', { sceneName: target });
+    const previewDeadline = Date.now() + 3000;
+    while (true) {
+      const scene = await request('GetCurrentPreviewScene');
+      if ((scene.sceneName ?? scene.currentPreviewSceneName) === target) break;
+      if (Date.now() >= previewDeadline) throw new Error('OBS non ha applicato la scena di prova in Preview');
+      await sleep(100);
+    }
     let eventTimestamp;
     client.on('CurrentProgramSceneChanged', (event) => {
       if (event.sceneName === target) eventTimestamp = Date.now();
@@ -113,10 +123,10 @@ export async function launchFixture(directory, overlayUrl, mediaPath, rememberCh
     await request('TriggerStudioModeTransition');
     const deadline = started + 3500;
     while (eventTimestamp === undefined && Date.now() < deadline) await sleep(50);
-    const current = await request('GetCurrentProgramScene');
+    const current = await request('GetSceneList');
     report.transition = {
       rpcAcknowledged: true,
-      programChanged: (initial.sceneName ?? initial.currentProgramSceneName) !== target && (current.sceneName ?? current.currentProgramSceneName) === target,
+      programChanged: initial.currentProgramSceneName !== target && current.currentProgramSceneName === target,
       sceneEvent: eventTimestamp !== undefined,
       sceneEventMs: eventTimestamp === undefined ? null : eventTimestamp - started,
     };

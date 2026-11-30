@@ -17,21 +17,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or_else(|| configuration_error("GRIMORIA_PROBE_PROFILE is required"))?,
     );
     let version = tauri::webview_version().unwrap_or_else(|error| error.to_string());
-    let metadata = serde_json::json!({"shell": "tauri", "webview": version});
+    let physical = env::var("GRIMORIA_PROBE_MODE").as_deref() == Ok("physical");
     let mut overlay_url = url.clone();
     overlay_url.set_path("/overlay.html");
     let overlay_marker = overlay_url.clone();
     let main_origin = url.origin();
     tauri::Builder::default()
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(overlay_url.clone()))
+            let overlay = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(overlay_url.clone()))
                 .title("Grimoria Studio Probe · Overlay")
                 .data_directory(profile.join("overlay"))
                 .inner_size(640.0, 360.0)
-                .visible(false)
+                .visible(physical)
                 .on_navigation(move |url| url == &overlay_marker)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
+            let monitors = overlay.available_monitors().unwrap_or_default();
+            let primary = overlay.primary_monitor().ok().flatten();
+            let secondary = monitors.iter().find(|monitor| {
+                primary.as_ref().is_some_and(|main| monitor.position() != main.position())
+            });
+            let secondary_position_requested = physical && secondary.is_some_and(|monitor| {
+                overlay.set_position(*monitor.position()).is_ok()
+            });
+            let displays: Vec<_> = monitors.iter().map(|monitor| {
+                serde_json::json!({"width": monitor.size().width, "height": monitor.size().height, "scale": monitor.scale_factor()})
+            }).collect();
+            let metadata = serde_json::json!({"shell": "tauri", "tauri": tauri::VERSION, "webview": version,
+                "displays": displays, "secondaryDisplayRequested": secondary_position_requested});
             WebviewWindowBuilder::new(app, "probe", WebviewUrl::External(url.clone()))
                 .title("Grimoria Studio Probe")
                 .data_directory(profile.join("main"))
