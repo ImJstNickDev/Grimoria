@@ -700,6 +700,7 @@ dependencies = [
  "cssparser",
  "foldhash",
  "html5ever",
+ "memchr",
  "precomputed-hash",
  "selectors",
  "tendril",
@@ -1207,6 +1208,7 @@ dependencies = [
 name = "grimoria-studio"
 version = "0.1.0"
 dependencies = [
+ "dom_query",
  "reqwest",
  "serde",
  "serde_json",

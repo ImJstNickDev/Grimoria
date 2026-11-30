@@ -1,6 +1,7 @@
 """Launch an installed Studio package and check its launcher and the shared UI."""
 
 import argparse
+from contextlib import contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -21,6 +22,8 @@ FIXTURE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
 class Server(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
+
     def respond(self, status, content_type, body):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -31,6 +34,15 @@ class Server(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/":
+            if self.server.frontend_status == 302:
+                self.send_response(302)
+                self.send_header("Location", "/login")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if self.server.frontend_status == 404:
+                self.send_error(404)
+                return
             index = (Path(self.directory) / "index.html").read_bytes()
             if b"</body>" not in index:
                 self.send_error(500, "Fixture could not attach the browser check")
@@ -55,6 +67,21 @@ class Server(SimpleHTTPRequestHandler):
             return
         self.server.webview_results.put(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         self.respond(200, "text/plain", b"ok")
+
+
+@contextmanager
+def fixture(handler, frontend_status=200):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        server.frontend_status = frontend_status
+        server.origin = f"http://127.0.0.1:{server.server_port}/"
+        server.webview_results = Queue()
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def executable(platform, asset, temporary):
@@ -112,6 +139,10 @@ def check_launcher(process, result_path, version, revision, restore):
         raise RuntimeError("The launcher did not explain how to fix an invalid address")
     if not result.get("unreachableServer", "").startswith("Impossibile raggiungere"):
         raise RuntimeError("The launcher did not explain how to fix an unreachable server")
+    if not result.get("redirect", "").startswith("La pagina web reindirizza"):
+        raise RuntimeError("The launcher did not explain the redirect from a proxy")
+    if not result.get("unavailableClient", "").startswith("L’API risponde, ma la pagina web"):
+        raise RuntimeError("The launcher did not report a missing frontend despite a valid status API")
     if result.get("connected") != connected:
         raise RuntimeError("The launcher did not recover and render the server version")
 
@@ -128,10 +159,9 @@ def check_client(results):
         raise RuntimeError("The shared client did not reject local launcher IPC")
 
 
-def launch(server, args, app, directory, restore=False):
+def launch(server, unavailable, redirected, args, app, directory, restore=False):
     profile = "restart" if restore else "first-run"
     result_path = directory / f"{profile}.json"
-    origin = f"http://127.0.0.1:{server.server_port}"
     environment = os.environ.copy()
     if args.platform == "linux":
         # Hosted smoke runners have no user FUSE mount.
@@ -145,7 +175,7 @@ def launch(server, args, app, directory, restore=False):
     output = directory / f"{profile}.log"
     with output.open("wb") as log:
         process = subprocess.Popen(
-            [app, "--smoke", origin, result_path],
+            [app, "--smoke", server.origin, unavailable.origin, redirected.origin, result_path],
             cwd=directory,
             env=environment,
             start_new_session=args.platform == "linux",
@@ -181,19 +211,11 @@ def main():
         else:
             asset = (args.directory / ARTIFACTS[args.platform][2]).resolve(strict=True)
             app = executable(args.platform, asset, directory)
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-            server.webview_results = Queue()
-            thread = Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            try:
-                launch(server, args, app, directory)
-                expected_url = f"http://127.0.0.1:{server.server_port}/"
-                if (directory / "server-url").read_text(encoding="utf-8") != expected_url:
-                    raise RuntimeError("Studio did not persist the verified server address")
-                launch(server, args, app, directory, restore=True)
-            finally:
-                server.shutdown()
-                thread.join()
+        with fixture(handler) as server, fixture(handler, 404) as unavailable, fixture(handler, 302) as redirected:
+            launch(server, unavailable, redirected, args, app, directory)
+            if (directory / "server-url").read_text(encoding="utf-8") != server.origin:
+                raise RuntimeError("Studio did not keep the previously verified address")
+            launch(server, unavailable, redirected, args, app, directory, restore=True)
 
 
 if __name__ == "__main__":
