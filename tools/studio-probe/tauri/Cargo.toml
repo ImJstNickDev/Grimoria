@@ -1,0 +1,13 @@
+[package]
+name = "grimoria-studio-probe"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "=2.8.0"
+
+[dependencies]
+tauri = "=2.13.0"
+serde_json = "1"
+
+[workspace]

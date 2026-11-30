@@ -1,0 +1,11 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101923; color: #e6edf2; }
+body { margin: 0; }
+main { max-width: 860px; padding: 2rem; margin: auto; }
+button, select { font: inherit; margin: 0.25rem 0.5rem 0.25rem 0; padding: 0.4rem; }
+label { display: inline-block; }
+select { max-width: 24rem; }
+video { width: min(320px, 100%); background: #213447; margin-right: 1rem; }
+pre { overflow: auto; font-size: 0.8rem; }
+.overlay { min-height: 100vh; display: grid; align-content: end; background: transparent; }
+.overlay strong { margin: 1rem; width: fit-content; padding: 0.75rem 1rem; border: 2px solid #74d6be; background: #152431; color: #e6edf2; }
+.overlay[data-active="true"] strong { background: #206359; }

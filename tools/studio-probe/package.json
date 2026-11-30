@@ -1,0 +1,15 @@
+{
+  "name": "@grimoria/studio-probe",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node probe.mjs",
+    "prepare:electron": "node -p \"require('electron')\"",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "obs-websocket-js": "5.0.8"
+  }
+}

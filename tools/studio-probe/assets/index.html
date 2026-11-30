@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grimoria Studio Probe</title>
+  <link rel="stylesheet" href="/probe.css">
+  <script type="module" src="/probe.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Grimoria Studio Probe</h1>
+    <p id="mode"></p>
+    <div id="outputs" hidden>
+      <button id="devices" type="button">Aggiorna uscite</button>
+      <button id="inputPermission" type="button" hidden>Autorizza il microfono per elencare le uscite</button>
+      <label>Program <select id="program"></select></label>
+      <label>Monitor <select id="monitor"></select></label>
+    </div>
+    <p><button id="run" type="button" disabled>Avvia prova</button></p>
+    <div id="preview"></div>
+    <p id="status" role="status">Caricamento</p>
+    <pre id="result"></pre>
+  </main>
+</body>
+</html>
