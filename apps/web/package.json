@@ -1,0 +1,25 @@
+{
+  "name": "@grimoria/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test test/*.test.js",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@fontsource/dm-sans": "5.3.0",
+    "@fontsource/instrument-serif": "5.3.0",
+    "@grimoria/protocol": "0.1.0",
+    "svelte": "5.59.2"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@types/node": "^24.0.0",
+    "svelte-check": "4.7.9",
+    "typescript": "5.9.3",
+    "vite": "8.4.0"
+  }
+}

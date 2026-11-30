@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust e PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: grimoria
+          POSTGRES_PASSWORD: grimoria_test
+          POSTGRES_DB: grimoria_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U grimoria -d grimoria_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+      - name: Testa lo storage PostgreSQL
+        env:
+          DATABASE_URL: postgresql://grimoria:grimoria_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/grimoria_test
+        run: cargo test --locked -p grimoria-storage --test postgres -- --ignored
+
+  web:
+    name: Client web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: test -s apps/web/dist/index.html
+
+  image:
+    name: Immagine OCI
+    runs-on: ubuntu-latest
+    env:
+      CI_IMAGE: grimoria:ci
+      CI_VERSION: 0.0.0-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Costruisci l'immagine
+        run: |
+          docker build \
+            --build-arg "VERSION=$CI_VERSION" \
+            --build-arg "REVISION=$GITHUB_SHA" \
+            --tag "$CI_IMAGE" .
+      - name: Avvia e verifica l'immagine
+        run: scripts/test-container.sh "$CI_IMAGE" "$CI_VERSION" "$GITHUB_SHA"
+
+  foundations:
+    # Mantieni questo nome per la protezione di main.
+    name: Fondamenta
+    runs-on: ubuntu-latest
+    permissions: {}
+    needs: [rust, web, image]
+    if: always()
+    steps:
+      - name: Richiedi la riuscita di tutti i job
+        env:
+          RUST_RESULT: ${{ needs.rust.result }}
+          WEB_RESULT: ${{ needs.web.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+        shell: bash
+        run: |
+          printf 'Rust e PostgreSQL: %s\nClient web: %s\nImmagine OCI: %s\n' \
+            "$RUST_RESULT" "$WEB_RESULT" "$IMAGE_RESULT"
+          [[ "$RUST_RESULT" == success && "$WEB_RESULT" == success && "$IMAGE_RESULT" == success ]]

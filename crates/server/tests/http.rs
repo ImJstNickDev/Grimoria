@@ -1,0 +1,104 @@
+use std::fs;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+    response::Response,
+};
+use grimoria_protocol::ReleaseInfo;
+use grimoria_server::{application::StatusService, http::router};
+use grimoria_storage::pool;
+use serde_json::Value;
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+async fn test_router() -> (Router, TempDir) {
+    let web = tempfile::tempdir().unwrap();
+    fs::write(web.path().join("index.html"), "<h1>Grimoria</h1>").unwrap();
+    fs::write(web.path().join("sw.js"), "// fixture").unwrap();
+    let database = pool("postgresql://test@localhost/grimoria").unwrap();
+    database.close().await;
+    let status = StatusService::new(ReleaseInfo {
+        version: "2.3.4".into(),
+        revision: "example-commit".into(),
+    });
+
+    (router(status, database, web.path()), web)
+}
+
+async fn request(app: Router, method: Method, path: &str) -> Response {
+    app.oneshot(
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn json_body(response: Response) -> Value {
+    let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn diagnostic_status_is_available_when_the_database_is_unavailable() {
+    let (app, _web) = test_router().await;
+    let response = request(app.clone(), Method::GET, "/api/v1/status").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+
+    let status = json_body(response).await;
+    assert_eq!(status["protocolVersion"], 1);
+    assert_eq!(status["release"]["version"], "2.3.4");
+    assert_eq!(status["release"]["revision"], "example-commit");
+    let correlation_id = status["correlationId"].as_str().unwrap();
+    assert!(!correlation_id.is_empty());
+
+    let next_status = json_body(request(app, Method::GET, "/api/v1/status").await).await;
+    assert_ne!(next_status["correlationId"], correlation_id);
+}
+
+#[tokio::test]
+async fn api_path_and_method_errors_use_the_api_contract() {
+    let (app, _web) = test_router().await;
+    let response = request(app.clone(), Method::POST, "/api/v1/status").await;
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+    let wrong_method = json_body(response).await;
+    assert_eq!(wrong_method["protocolVersion"], 1);
+    assert_eq!(wrong_method["error"]["code"], "method_not_allowed");
+    assert!(!wrong_method["correlationId"].as_str().unwrap().is_empty());
+
+    let response = request(app, Method::GET, "/api/v2/status").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_body(response).await["error"]["code"], "not_found");
+}
+
+#[tokio::test]
+async fn liveness_remains_independent_of_database_readiness() {
+    let (app, _web) = test_router().await;
+    let live = request(app.clone(), Method::GET, "/health/live").await;
+    let ready = request(app, Method::GET, "/health/ready").await;
+
+    assert_eq!(live.status(), StatusCode::OK);
+    assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn runtime_web_directory_serves_the_shell_and_revalidates_its_worker() {
+    let (app, _web) = test_router().await;
+    let index = request(app.clone(), Method::GET, "/").await;
+    assert_eq!(index.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(index.into_body(), 1024).await.unwrap(),
+        "<h1>Grimoria</h1>"
+    );
+
+    let worker = request(app, Method::GET, "/sw.js").await;
+    assert_eq!(worker.status(), StatusCode::OK);
+    assert_eq!(worker.headers()[header::CACHE_CONTROL], "no-cache");
+}

@@ -1,10 +1,10 @@
 # Grimoria · specifiche e roadmap
 
-Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il loro gruppo. Il caso principale è il tavolo in presenza, con un tablet per giocatore e la postazione di regia del DM. Gli stessi client devono permettere anche la partecipazione da remoto al server del gruppo. Questo orienta due scelte pratiche: in sala il mix comune può uscire da una sola cassa e ciascun tablet riceve la vista del proprio personaggio. Codex cura implementazione e flusso di sviluppo. Il software di sistema è destinato a un repository pubblico. Il nome della piattaforma è Grimoria.
+Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il loro gruppo. Il caso principale è il tavolo in presenza, con un tablet per giocatore e la postazione di regia del DM. Gli stessi client devono permettere anche la partecipazione da remoto al server del gruppo. Questo orienta due scelte pratiche: in sala il mix comune può uscire da una sola cassa e ciascun tablet riceve la vista del proprio personaggio. Codex cura implementazione e flusso di sviluppo. Il sistema viene sviluppato nel repository pubblico Grimoria.
 
 ## Dove riprendere
 
-**Punto di ripresa.** Il progetto è al bootstrap. La prima milestone di implementazione è [v0.1](https://github.com/ImJstNickDev/Grimoria/milestone/1): workspace, contratti, prima build end-to-end e distribuzione. L'avvio dell'implementazione attende il via libera di Nico. Le prove al tavolo avverranno quando il gruppo giudicherà il sistema pronto, indipendentemente dal numero di versione.
+È in sviluppo la [v0.1](https://github.com/ImJstNickDev/Grimoria/milestone/1). Comprende la prima connessione tra client e server, il collaudo desktop e la distribuzione. Le issue e le PR della milestone indicano quali parti sono già integrate. Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
