@@ -1,0 +1,58 @@
+name: Verifica pull request
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  issues: read
+  pull-requests: read
+
+jobs:
+  contract:
+    name: Contratto PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verifica le issue collegate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          issues=$(gh api graphql --paginate --slurp \
+            -f query='
+              query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    closingIssuesReferences(first: 100, after: $endCursor) {
+                      pageInfo { hasNextPage endCursor }
+                      nodes {
+                        number
+                        repository { nameWithOwner }
+                        milestone { number }
+                      }
+                    }
+                  }
+                }
+              }
+            ' \
+            -f owner="${GITHUB_REPOSITORY%%/*}" \
+            -f repo="${GITHUB_REPOSITORY#*/}" \
+            -F number="$PR_NUMBER" \
+            --jq '[.[].data.repository.pullRequest.closingIssuesReferences.nodes[]]')
+
+          if ! jq -e 'type == "array" and length > 0' <<<"$issues" >/dev/null; then
+            echo 'Collega almeno una issue da chiudere al merge, per esempio con Closes #123.' >&2
+            exit 1
+          fi
+
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+            all(.[]; (.repository.nameWithOwner | ascii_downcase) == ($repo | ascii_downcase)
+              and .milestone != null)
+          ' <<<"$issues" >/dev/null; then
+            echo 'Tutte le issue da chiudere devono appartenere a questo repository e avere una milestone.' >&2
+            exit 1
+          fi
+
+          echo 'Le issue collegate appartengono al repository e hanno una milestone.'

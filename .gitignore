@@ -1,0 +1,14 @@
+# Esportazioni di conversazioni e materiali di lavoro locali
+/*-export.zip
+/materiali/
+/private/
+
+# Configurazione locale
+.env
+.env.*
+!.env.example
+
+# Output di compilazione
+node_modules/
+target/
+dist/
