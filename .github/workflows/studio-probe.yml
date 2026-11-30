@@ -1,0 +1,102 @@
+name: Prova Studio
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/studio-probe.yml'
+      - 'tools/studio-probe/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/studio-probe.yml'
+      - 'tools/studio-probe/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playback:
+    name: ${{ matrix.os }} · ${{ matrix.shell }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        shell: [tauri, electron]
+    defaults:
+      run:
+        working-directory: tools/studio-probe
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/studio-probe/package-lock.json
+      - name: Dipendenze runtime e test
+        run: npm ci --no-audit --no-fund
+      - name: Prepara il runtime Electron
+        if: matrix.shell == 'electron'
+        run: npm run prepare:electron
+      - name: Prepara il sandbox Chromium sul runner Linux
+        if: runner.os == 'Linux' && matrix.shell == 'electron'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - run: npm test
+      - name: Dipendenze Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool dbus-x11 libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev libasound2t64 gstreamer1.0-libav gstreamer1.0-plugins-good
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6 # 1.98.0
+        if: matrix.shell == 'tauri'
+        with:
+          toolchain: '1.98.0'
+      - name: Compila Tauri con lockfile
+        if: matrix.shell == 'tauri'
+        run: cargo build --locked --manifest-path tauri/Cargo.toml
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+      - name: Prepara la sonda Windows portatile
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PROBE_SHELL: ${{ matrix.shell }}
+        run: |
+          New-Item -ItemType Directory portable | Out-Null
+          Copy-Item (Get-Command node.exe).Source portable/node.exe
+          Copy-Item -Recurse -Path assets,node_modules -Destination portable
+          Copy-Item -Path package.json,probe.mjs,measure.mjs,obs.mjs,electron.cjs,electron-preload.cjs,run-physical.cmd -Destination portable
+          Set-Content -Encoding ascii -Path portable/studio-shell.txt -Value $env:PROBE_SHELL
+          if ($env:PROBE_SHELL -eq 'tauri') {
+            New-Item -ItemType Directory portable/tauri/target/debug | Out-Null
+            Copy-Item tauri/target/debug/grimoria-studio-probe.exe portable/tauri/target/debug/
+          }
+      - name: Esporta la sonda Windows per il collaudo fisico
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: studio-probe-windows-${{ matrix.shell }}-portable
+          path: tools/studio-probe/portable/
+          retention-days: 7
+      - name: Esegui playback su runner Windows
+        if: runner.os == 'Windows'
+        run: node probe.mjs --shell '${{ matrix.shell }}' --automatic --out results/smoke.json
+      - name: Esegui playback Tauri con interazione X11
+        if: runner.os == 'Linux' && matrix.shell == 'tauri'
+        run: dbus-run-session -- xvfb-run -a node probe.mjs --shell tauri --x11-click --out results/smoke.json
+      - name: Esegui playback Electron con avvio automatico su runner Linux
+        if: runner.os == 'Linux' && matrix.shell == 'electron'
+        run: dbus-run-session -- xvfb-run -a node probe.mjs --shell electron --x11-click --automatic --out results/smoke.json
+      - name: Esporta le misure del runner virtuale
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: studio-probe-${{ matrix.os }}-${{ matrix.shell }}
+          path: tools/studio-probe/results/smoke.json
+          if-no-files-found: warn

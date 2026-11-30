@@ -1,0 +1,11 @@
+{
+  "productName": "Grimoria Studio Probe",
+  "version": "0.1.0",
+  "identifier": "org.grimoria.studioprobe",
+  "app": {
+    "windows": []
+  },
+  "bundle": {
+    "active": false
+  }
+}

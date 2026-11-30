@@ -1,0 +1,242 @@
+{
+  "format": 1,
+  "startedAt": "2026-11-30T22:55:58.568Z",
+  "environment": {
+    "platform": "linux",
+    "os": "7.3.6-zen1-2-zen",
+    "arch": "x64",
+    "node": "v24.20.0",
+    "runner": null,
+    "mode": "virtual",
+    "audioServer": "PulseAudio (on PipeWire 1.6.12)",
+    "automatedAutoplay": false
+  },
+  "fixture": {
+    "probe.css": "7bafa7426fdede4b3435295509d00f1e80997a4517c433106395bd5908de1396",
+    "probe.js": "d65ba8404c18d76d017b23b9a1729b69dcaec49d89c6e4e6dd56c7e0adcfa861",
+    "probe.mp4": "99af34200424d1fafd894ce7307f7b7614e07f4f6aa511fc82f6f033c87b57ba",
+    "probe.webm": "2eb51bcae288dba499d3781ecbb444299a55dacfa23ba70b8050b29cfcbf8293"
+  },
+  "runtime": "tauri",
+  "smoke": true,
+  "error": null,
+  "playback": {
+    "runtime": {
+      "displays": [
+        {
+          "height": 900,
+          "scale": 1,
+          "width": 1280
+        }
+      ],
+      "secondaryDisplayRequested": false,
+      "shell": "tauri",
+      "tauri": "2.13.0",
+      "webview": "2.54.3"
+    },
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+    "devices": {
+      "count": 0,
+      "labelled": 0,
+      "distinctNonDefault": 0,
+      "error": null,
+      "syntheticLabels": []
+    },
+    "webgl": [
+      {
+        "api": "webgl",
+        "available": true,
+        "pixel": [
+          0,
+          127,
+          255,
+          255
+        ],
+        "renderer": "Apple GPU"
+      },
+      {
+        "api": "webgl2",
+        "available": true,
+        "pixel": [
+          0,
+          127,
+          255,
+          255
+        ],
+        "renderer": "Apple GPU"
+      }
+    ],
+    "audio": {
+      "capabilities": {
+        "secureContext": true,
+        "audioWorklet": true,
+        "elementSetSinkId": false,
+        "contextSetSinkId": false,
+        "selectAudioOutput": false
+      },
+      "mode": "virtual",
+      "route": "virtual-default",
+      "sharedClock": true,
+      "program": {
+        "blocks": 1110,
+        "firstSignalFrame": 22624,
+        "peak": 0.1285267174243927,
+        "discontinuities": 0,
+        "discontinuityFrames": [],
+        "sampleRate": 44100,
+        "scheduledFrame": 22603,
+        "endFrame": 132853,
+        "continuity": {
+          "beforeSignal": 0,
+          "duringSignal": 0,
+          "afterSignal": 0,
+          "signalContinuous": true
+        },
+        "firstSignalOffsetMs": 0.47619047619047616,
+        "baseLatencyMs": 11.609977324263038,
+        "outputLatencyMs": 67.334
+      },
+      "monitor": {
+        "blocks": 1110,
+        "firstSignalFrame": 22653,
+        "peak": 0.05000000074505806,
+        "discontinuities": 0,
+        "discontinuityFrames": [],
+        "sampleRate": 44100,
+        "scheduledFrame": 22603,
+        "endFrame": 132853,
+        "continuity": {
+          "beforeSignal": 0,
+          "duringSignal": 0,
+          "afterSignal": 0,
+          "signalContinuous": true
+        },
+        "firstSignalOffsetMs": 1.1337868480725624,
+        "baseLatencyMs": 11.609977324263038,
+        "outputLatencyMs": 67.334
+      }
+    },
+    "codecs": [
+      {
+        "mime": "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"",
+        "supportHint": "probably",
+        "time": 1.206889,
+        "width": 320,
+        "height": 180,
+        "frameCallbacks": 29,
+        "frames": 29,
+        "dropped": 0,
+        "audioDecodedBytes": null
+      },
+      {
+        "mime": "video/webm; codecs=\"vp8, opus\"",
+        "supportHint": "probably",
+        "time": 1.202231,
+        "width": 320,
+        "height": 180,
+        "frameCallbacks": 29,
+        "frames": 29,
+        "dropped": 0,
+        "audioDecodedBytes": null
+      }
+    ]
+  },
+  "overlay": {
+    "obs": {
+      "revisions": [
+        0,
+        1
+      ],
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.8127.89 OBS/33.0.3 Safari/537.36",
+      "latestUpdateMs": 136
+    },
+    "shell": {
+      "revisions": [
+        0,
+        1
+      ],
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "latestUpdateMs": 48
+    }
+  },
+  "routeMeasurement": {
+    "status": "bleed",
+    "program": {
+      "sampledMs": 8000,
+      "markers": {
+        "program": {
+          "peak": 0.09014,
+          "onsetMs": 4200,
+          "blocksDetected": 25,
+          "gaps": 0
+        },
+        "layer": {
+          "peak": 0.04531,
+          "onsetMs": 4800,
+          "blocksDetected": 19,
+          "gaps": 0
+        },
+        "monitor": {
+          "peak": 0.05033,
+          "onsetMs": 4200,
+          "blocksDetected": 25,
+          "gaps": 0
+        }
+      }
+    },
+    "monitor": {
+      "sampledMs": 8000,
+      "markers": {
+        "program": {
+          "peak": 0,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "layer": {
+          "peak": 0,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        },
+        "monitor": {
+          "peak": 0,
+          "onsetMs": null,
+          "blocksDetected": 0,
+          "gaps": null
+        }
+      }
+    },
+    "sampleRate": 48000,
+    "markerThreshold": 0.006,
+    "resolutionMs": 100
+  },
+  "obs": {
+    "status": "connected",
+    "obsVersion": "33.0.3",
+    "obsWebSocketVersion": "5.7.6",
+    "rpcVersion": 1,
+    "platform": "arch",
+    "programReadable": true,
+    "browserSource": true,
+    "monitorTypeRequested": "OBS_MONITORING_TYPE_MONITOR_ONLY",
+    "monitorType": "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT",
+    "transition": {
+      "rpcAcknowledged": true,
+      "programChanged": true,
+      "sceneEvent": true,
+      "sceneEventMs": 324
+    },
+    "monitorSignal": {
+      "sampledMs": 7900,
+      "markers": {
+        "media": {
+          "peak": 0.12496,
+          "onsetMs": 1400,
+          "blocksDetected": 65,
+          "gaps": 0
+        }
+      }
+    }
+  }
+}

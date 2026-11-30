@@ -1,0 +1,169 @@
+{
+  "format": 1,
+  "startedAt": "2026-11-30T23:01:49.049Z",
+  "environment": {
+    "platform": "win32",
+    "os": "10.0.26100",
+    "arch": "x64",
+    "node": "v24.22.3",
+    "runner": "github-hosted",
+    "mode": "smoke",
+    "audioServer": null,
+    "automatedAutoplay": true
+  },
+  "fixture": {
+    "probe.css": "4ad694619cbb1c8c94dabe06937c5b0d12aa104d6d7486b360fd7c7627097ad6",
+    "probe.js": "c377f34de569dbb1535adb0410223887765bf77fbc8b712e793c0dc29ef134ff",
+    "probe.mp4": "99af34200424d1fafd894ce7307f7b7614e07f4f6aa511fc82f6f033c87b57ba",
+    "probe.webm": "2eb51bcae288dba499d3781ecbb444299a55dacfa23ba70b8050b29cfcbf8293"
+  },
+  "runtime": "tauri",
+  "smoke": true,
+  "error": null,
+  "playback": {
+    "runtime": {
+      "displays": [
+        {
+          "height": 768,
+          "scale": 1,
+          "width": 1024
+        }
+      ],
+      "secondaryDisplayRequested": false,
+      "shell": "tauri",
+      "tauri": "2.13.0",
+      "webview": "157.0.4341.60"
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+    "devices": {
+      "count": 0,
+      "labelled": 0,
+      "distinctNonDefault": 0,
+      "error": null
+    },
+    "webgl": [
+      {
+        "api": "webgl",
+        "available": true,
+        "pixel": [
+          0,
+          128,
+          255,
+          255
+        ],
+        "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+      },
+      {
+        "api": "webgl2",
+        "available": true,
+        "pixel": [
+          0,
+          128,
+          255,
+          255
+        ],
+        "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+      }
+    ],
+    "audio": {
+      "capabilities": {
+        "secureContext": true,
+        "audioWorklet": true,
+        "elementSetSinkId": true,
+        "contextSetSinkId": true,
+        "selectAudioOutput": false
+      },
+      "mode": "smoke",
+      "route": "silent",
+      "sharedClock": true,
+      "program": {
+        "blocks": 1140,
+        "firstSignalFrame": 16864,
+        "peak": 0.1285266876220703,
+        "discontinuities": 1,
+        "discontinuityFrames": [
+          {
+            "expected": 1024,
+            "actual": 1536
+          }
+        ],
+        "sampleRate": 44100,
+        "scheduledFrame": 16843,
+        "endFrame": 127093,
+        "continuity": {
+          "beforeSignal": 1,
+          "duringSignal": 0,
+          "afterSignal": 0,
+          "signalContinuous": true
+        },
+        "firstSignalOffsetMs": 0.47619047619047616,
+        "baseLatencyMs": 10,
+        "outputLatencyMs": 32
+      },
+      "monitor": {
+        "blocks": 1140,
+        "firstSignalFrame": 16893,
+        "peak": 0.05000000074505806,
+        "discontinuities": 1,
+        "discontinuityFrames": [
+          {
+            "expected": 1024,
+            "actual": 1536
+          }
+        ],
+        "sampleRate": 44100,
+        "scheduledFrame": 16843,
+        "endFrame": 127093,
+        "continuity": {
+          "beforeSignal": 1,
+          "duringSignal": 0,
+          "afterSignal": 0,
+          "signalContinuous": true
+        },
+        "firstSignalOffsetMs": 1.1337868480725624,
+        "baseLatencyMs": 10,
+        "outputLatencyMs": 32
+      }
+    },
+    "codecs": [
+      {
+        "mime": "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"",
+        "supportHint": "probably",
+        "time": 1.160058,
+        "width": 320,
+        "height": 180,
+        "frameCallbacks": 28,
+        "frames": 32,
+        "dropped": 0,
+        "audioDecodedBytes": 12014
+      },
+      {
+        "mime": "video/webm; codecs=\"vp8, opus\"",
+        "supportHint": "probably",
+        "time": 1.140128,
+        "width": 320,
+        "height": 180,
+        "frameCallbacks": 21,
+        "frames": 32,
+        "dropped": 0,
+        "audioDecodedBytes": 14378
+      }
+    ]
+  },
+  "overlay": {
+    "shell": {
+      "revisions": [
+        0,
+        1
+      ],
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+      "latestUpdateMs": 8
+    }
+  },
+  "routeMeasurement": {
+    "status": "unmeasured"
+  },
+  "obs": {
+    "status": "not-requested"
+  }
+}
