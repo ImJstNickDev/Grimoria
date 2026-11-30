@@ -25,10 +25,10 @@ Per ciascun manuale si apre una issue pubblica con identificatore, obiettivo e c
 | Destinazione | Artefatto | Criterio di completamento |
 | --- | --- | --- |
 | GitHub Releases | Distribuzione eseguibile di DM Studio per Windows e Linux | Entrambi gli artefatti appartengono alla versione pubblicata. Attivare l'immutabilità di tag e allegati. |
-| GitHub Container Registry e Docker Hub | Immagine pubblica del sistema | Stessa build disponibile su entrambi i registri con tag di versione stabile e alias mobile `latest`. |
+| GitHub Container Registry | Immagine pubblica `ghcr.io/imjstnickdev/grimoria` | Tag di versione stabile e alias mobile `latest`, scaricabili anonimamente. |
 | Deploy di produzione | `compose.yaml` | Usa `image:` con `latest` di default e accetta un tag di versione esplicito. Nessuna compilazione del progetto sull'host. |
 
-**Pipeline proposta.** Individuare la milestone completata e associare la versione a un preciso commit di `main`. Eseguire i controlli, costruire gli artefatti desktop e l'immagine dallo stesso commit, preparare la release in bozza, caricare e verificare gli artefatti. Pubblicare i tag di versione su entrambi i registri e rendere definitiva la release prima di promuovere `latest`. Un retry dopo un errore parziale deve poter completare i passaggi mancanti per la stessa versione. Serializzare la promozione dei tag per evitare che un retry di una versione precedente arretri `latest`. Questi passaggi definiscono il risultato atteso, il workflow Actions è ancora da implementare.
+**Pipeline proposta.** Individuare la milestone completata e associare la versione a un preciso commit di `main`. Eseguire i controlli, costruire gli artefatti desktop e l'immagine dallo stesso commit, preparare la release in bozza, caricare e verificare gli artefatti. Pubblicare e verificare il tag di versione su GHCR. Rendere definitiva la release GitHub prima di promuovere `latest` alla stessa immagine. Un retry dopo un errore parziale deve poter completare i passaggi mancanti per la stessa versione. Serializzare la promozione dei tag per evitare che un retry di una versione precedente arretri `latest`. Questi passaggi definiscono il risultato atteso, il workflow Actions è ancora da implementare.
 
 Il tag di versione (ad esempio `0.1.0`) identifica la build rilasciata. Una correzione produce una nuova versione. `latest` segue l'ultima release stabile. Il Compose di produzione usa i tag direttamente. La pubblicazione aggiorna i registri; per applicare un aggiornamento a un host già in esecuzione il flusso previsto è `docker compose pull` seguito da `docker compose up -d`. L'eventuale aggiornamento automatico dell'host è una decisione separata.
 
@@ -40,6 +40,6 @@ Il tag di versione (ad esempio `0.1.0`) identifica la build rilasciata. Una corr
 
 ## Convenzioni di versione e decisioni operative
 
-- Usare una versione comune per server e Studio. Per la prima release stabile della milestone `v0.1`, il tag Git sarà `v0.1.0` e il tag immagine `0.1.0`. L’immagine si chiama `grimoria` su entrambi i registri.
-- Scegliere formato concreto degli artefatti Windows/Linux, architetture supportate, namespace pubblici dei due registri e modalità di autenticazione della CI.
+- Usare una versione comune per server e Studio. Per la prima release stabile della milestone `v0.1`, il tag Git sarà `v0.1.0` e il tag immagine `0.1.0`. Il package pubblico è `ghcr.io/imjstnickdev/grimoria`.
+- GitHub Actions pubblica il package usando il proprio `GITHUB_TOKEN` con `packages: write` nel job di pubblicazione. Al primo rilascio verificare che un host senza login possa scaricarlo. I formati e le architetture degli eseguibili Windows e Linux vengono qualificati con la CI desktop.
 - Definire come ricostruire un'istanza: backup e ripristino coordinati di database, asset e pack privati, inclusi i riferimenti alle versioni usate dalle campagne.
