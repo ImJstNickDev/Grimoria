@@ -214,7 +214,7 @@ try {
       while (!ready && child.exitCode === null && child.signalCode === null && !timer.aborted) await sleep(100);
     })()]);
     if (ready) {
-      const id = smallCommand('xdotool', ['search', '--onlyvisible', '--name', '^Grimoria Studio Probe$'])?.split('\n').at(-1);
+      const id = smallCommand('xdotool', ['search', '--sync', '--onlyvisible', '--name', '^Grimoria Studio Probe$'])?.split('\n').at(-1);
       if (!id) throw new Error('Finestra X11 della prova non trovata');
       smallCommand('xdotool', ['windowraise', id, 'windowfocus', '--sync', id, 'mousemove', '--window', id, String(ready.x), String(ready.y), 'click', '1']);
     }

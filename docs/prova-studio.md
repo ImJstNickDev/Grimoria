@@ -67,6 +67,19 @@ Per osservare un’istanza locale di OBS già in esecuzione, aggiungere `--obs-p
 
 Il server privato è PipeWire 1.6.12 con compatibilità PulseAudio. OBS Studio 33.0.3 e obs-websocket 5.7.6 hanno confermato il cambio di Program con lettura dello stato ed evento. L’overlay Browser Source ha mostrato entrambe le revisioni e il tono a 300 Hz è stato misurato sul sink di monitoraggio. Alla richiesta `MONITOR_ONLY` l’API ha restituito `MONITOR_AND_OUTPUT`. La configurazione di solo monitoraggio resta da verificare. I risultati WebGL sotto Xvfb danno evidenza della lettura dei pixel e della disponibilità del contesto in quell’ambiente. L’accelerazione per il VTT va verificata sul display fisico.
 
+## Riscontri dei runner CI
+
+La [matrice del workflow Prova Studio](https://github.com/ImJstNickDev/Grimoria/actions/runs/46532426363) ha completato tutte le quattro prove. Ogni job ha renderizzato entrambi i video, elaborato i due bus nell’intervallo schedulato e osservato la revisione 1 dell’overlay. I test su runner hosted sono stati eseguiti a volume zero.
+
+| Runner | Runtime e video | Grafica e continuità |
+| --- | --- | --- |
+| Windows Server 2025 x64, build 26100 | Tauri 2.13.0 e WebView2 157.0.4341.60, 32 fotogrammi per codec. | WebGL e WebGL2 leggono il pixel via ANGLE su Microsoft Basic Render Driver. Un salto di 512 frame prima del segnale, zero durante. [Job Windows Tauri](https://github.com/ImJstNickDev/Grimoria/actions/runs/46532426363/job/142249572989) · [Rapporto](../tools/studio-probe/reports/windows-ci-tauri.json) |
+| Windows Server 2025 x64, build 26100 | Electron 45.5.0 e Chromium 156.0.8078.109, 33 fotogrammi per codec. | WebGL e WebGL2 leggono il pixel con lo stesso renderer virtuale. Un salto di 512 frame prima del segnale, zero durante. [Job Windows Electron](https://github.com/ImJstNickDev/Grimoria/actions/runs/46532426363/job/142249573157) · [Rapporto](../tools/studio-probe/reports/windows-ci-electron.json) |
+| Ubuntu 24.04 x64 | Tauri 2.13.0 e WebKitGTK 2.52.6, 29 fotogrammi per codec. | Lettura del pixel disponibile con WebGL e WebGL2. Zero discontinuità. [Job Ubuntu Tauri](https://github.com/ImJstNickDev/Grimoria/actions/runs/46532426363/job/142249573058) |
+| Ubuntu 24.04 x64 | Electron 45.5.0 e Chromium 156.0.8078.109, 33 fotogrammi per codec. | Contesti WebGL indisponibili su questo runner. Un salto prima del segnale, zero durante. [Job Ubuntu Electron](https://github.com/ImJstNickDev/Grimoria/actions/runs/46532426363/job/142249572617) |
+
+I rapporti conservano anche i salti durante l’avvio silenzioso, così resta possibile misurarli separatamente dalla continuità del segnale. La grafica osservata su Windows appartiene al renderer virtuale. Restano da provare l’accelerazione del VTT su una GPU fisica, il secondo display e il routing con i dispositivi del tavolo.
+
 ## Decisione sulla shell
 
 La decisione resta su [#8](https://github.com/ImJstNickDev/Grimoria/issues/8). Nel confronto della stessa fixture virtuale, Electron è l’alternativa riproducibile per il routing web su Linux. La scelta resta subordinata alla verifica su due uscite fisiche, soprattutto jack e USB su Windows, a OBS sui sistemi target e alla valutazione dell’output nativo candidato per Tauri.
