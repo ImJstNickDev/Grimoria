@@ -1,0 +1,8 @@
+[features]
+multi_agent_v2 = true
+
+[agents]
+# Codex conta qui i subagenti. Con il coordinatore il totale è 20.
+max_concurrent_threads_per_session = 19
+default_subagent_model = "gpt-6.2-sol"
+default_subagent_reasoning_effort = "medium"
