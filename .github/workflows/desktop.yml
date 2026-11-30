@@ -1,0 +1,179 @@
+name: Pacchetti e smoke test di Grimoria Studio
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      version:
+        description: Versione SemVer di Studio senza prefisso v
+        required: true
+        type: string
+      revision:
+        description: SHA completo del commit da compilare
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  GRIMORIA_STUDIO_VERSION: ${{ inputs.version || '0.1.0-dev' }}
+  GRIMORIA_STUDIO_REVISION: ${{ inputs.revision || github.sha }}
+
+jobs:
+  shared-client:
+    name: Frontend condiviso per lo smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.GRIMORIA_STUDIO_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.20.0'
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-smoke-shared-client
+          path: apps/web/dist/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  package:
+    name: Pacchetto Studio (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-22.04
+            bundle: appimage
+          - platform: windows
+            runner: windows-2025
+            bundle: nsis
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.GRIMORIA_STUDIO_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.20.0'
+      - uses: actions/setup-python@7f4fc3e22c37d6ff65e88745f38bd3157c663f7c # v4.9.1
+        with:
+          python-version: '3.12'
+      - name: Dipendenze di compilazione Linux
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev libxdo-dev libx11-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
+      - name: Scarica e verifica AppRun
+        if: matrix.platform == 'linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export XDG_CACHE_HOME="$RUNNER_TEMP/grimoria-tools"
+          printf 'XDG_CACHE_HOME=%s\n' "$XDG_CACHE_HOME" >> "$GITHUB_ENV"
+          bash apps/studio/smoke/prepare-apprun.sh
+      - name: Toolchain Rust
+        run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt
+      - name: Verifica indirizzi e prepara i metadati
+        run: |
+          cargo +1.98.0 fmt --manifest-path apps/studio/src-tauri/Cargo.toml --check
+          cargo +1.98.0 test --locked --manifest-path apps/studio/src-tauri/Cargo.toml --release
+          python apps/studio/smoke/artifact.py configure --config apps/studio/build-version.json --version "$GRIMORIA_STUDIO_VERSION" --revision "$GRIMORIA_STUDIO_REVISION"
+      - name: Compila e impacchetta Studio
+        working-directory: apps/studio
+        env:
+          RUSTUP_TOOLCHAIN: '1.98.0'
+          BUNDLE: ${{ matrix.bundle }}
+        run: npm exec --yes --package=@tauri-apps/cli@2.13.0 -- tauri build --ci --bundles "$BUNDLE" --config build-version.json -- --locked
+      - name: Raccogli il pacchetto da verificare
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: python apps/studio/smoke/artifact.py stage --platform "$PLATFORM" --directory desktop-package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-smoke-package-${{ matrix.platform }}
+          path: desktop-package/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+          compression-level: 0
+
+  smoke:
+    name: Avvio pacchetto Studio (${{ matrix.platform }})
+    needs: [shared-client, package]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-22.04
+          - platform: windows
+            runner: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.GRIMORIA_STUDIO_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@7f4fc3e22c37d6ff65e88745f38bd3157c663f7c # v4.9.1
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: studio-smoke-shared-client
+          path: desktop-web
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: studio-smoke-package-${{ matrix.platform }}
+          path: desktop-package
+      - name: Dipendenze runtime e schermo virtuale Linux
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libgtk-3-0 xvfb xauth dbus-x11
+      - name: Avvia e verifica AppImage
+        if: matrix.platform == 'linux'
+        run: >-
+          dbus-run-session -- xvfb-run -a python apps/studio/smoke/run.py
+          --platform linux --directory desktop-package --web desktop-web
+          --version "$GRIMORIA_STUDIO_VERSION" --revision "$GRIMORIA_STUDIO_REVISION"
+      - name: Installa e verifica Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: >-
+          python apps/studio/smoke/run.py
+          --platform windows --directory desktop-package --web desktop-web
+          --version $env:GRIMORIA_STUDIO_VERSION --revision $env:GRIMORIA_STUDIO_REVISION
+      - name: Registra la provenienza del pacchetto verificato
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: >-
+          python apps/studio/smoke/artifact.py provenance
+          --platform "$PLATFORM" --directory desktop-package
+          --version "$GRIMORIA_STUDIO_VERSION" --revision "$GRIMORIA_STUDIO_REVISION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: grimoria-studio-${{ matrix.platform }}-x86_64
+          path: desktop-package/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
