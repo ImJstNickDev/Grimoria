@@ -40,6 +40,10 @@ impl Smoke {
         )
     }
 
+    pub fn configuration_path(&self) -> PathBuf {
+        self.result.with_file_name("server-url")
+    }
+
     pub fn write_result(&self, result: serde_json::Value) -> Result<(), String> {
         fs::write(&self.result, result.to_string()).map_err(|error| error.to_string())
     }

@@ -24,11 +24,19 @@ window.addEventListener('load', async () => {
     while (document.querySelector('#connect').disabled && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 50));
     }
+    const build = document.querySelector('#studio-build').textContent.trim();
+    if (address.value === server) {
+      if (feedback.dataset.state !== 'success') {
+        throw new Error(`Connessione automatica non riuscita: ${feedback.textContent}`);
+      }
+      await invoke('finish_smoke', { result: { restored: feedback.textContent.trim(), build } });
+      return;
+    }
     const invalidAddress = await submit('file:///not-a-server', 'error');
     const unreachableServer = await submit('http://127.0.0.1:0', 'error');
     const connected = await submit(server, 'success');
     await invoke('finish_smoke', {
-      result: { invalidAddress, unreachableServer, connected, build: document.querySelector('#studio-build').textContent.trim() },
+      result: { invalidAddress, unreachableServer, connected, build },
     });
   } catch (error) {
     await invoke('finish_smoke', { result: { error: String(error) } });

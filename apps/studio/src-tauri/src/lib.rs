@@ -7,6 +7,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
 use url::Url;
 
@@ -19,12 +20,7 @@ struct Release {
     revision: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Status {
-    protocol_version: u32,
-    release: Release,
-}
+const INVALID_STATUS: &str = "Il server non ha restituito uno stato Grimoria valido.";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,19 +68,15 @@ pub fn server_address(input: &str) -> Result<Url, &'static str> {
 
 #[tauri::command]
 fn studio_info(studio: State<'_, Studio>) -> StudioInfo {
-    let (server, configuration_error) = if studio.smoke.is_some() {
-        (String::new(), None)
-    } else {
-        match fs::read_to_string(&studio.configuration) {
-            Ok(server) => (server, None),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (String::new(), None),
-            Err(error) => (
-                String::new(),
-                Some(format!(
-                    "Lettura della configurazione non riuscita: {error}"
-                )),
-            ),
-        }
+    let (server, configuration_error) = match fs::read_to_string(&studio.configuration) {
+        Ok(server) => (server, None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (String::new(), None),
+        Err(error) => (
+            String::new(),
+            Some(format!(
+                "Lettura della configurazione non riuscita: {error}"
+            )),
+        ),
     };
     StudioInfo {
         server,
@@ -97,9 +89,15 @@ fn studio_info(studio: State<'_, Studio>) -> StudioInfo {
 async fn read_release(client: &reqwest::Client, server: &Url) -> Result<Release, String> {
     let mut endpoint = server.clone();
     endpoint.set_path("/api/v1/status");
-    let mut response = client.get(endpoint).send().await.map_err(|_| {
-        format!("Impossibile raggiungere {server}. Verifica l’indirizzo e la connessione.")
-    })?;
+    let mut response = client
+        .get(endpoint)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .header(reqwest::header::CACHE_CONTROL, "no-store")
+        .send()
+        .await
+        .map_err(|_| {
+            format!("Impossibile raggiungere {server}. Verifica l’indirizzo e la connessione.")
+        })?;
     if !response.status().is_success() {
         return Err(format!(
             "Il server ha risposto con HTTP {} al controllo di stato.",
@@ -107,7 +105,6 @@ async fn read_release(client: &reqwest::Client, server: &Url) -> Result<Release,
         ));
     }
 
-    const INVALID_STATUS: &str = "Il server non ha restituito uno stato Grimoria valido.";
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| INVALID_STATUS)? {
         if body.len() + chunk.len() > 16 * 1024 {
@@ -115,17 +112,33 @@ async fn read_release(client: &reqwest::Client, server: &Url) -> Result<Release,
         }
         body.extend_from_slice(&chunk);
     }
-    let status: Status = serde_json::from_slice(&body).map_err(|_| INVALID_STATUS)?;
-    if status.protocol_version != 1 {
+    parse_release(&body)
+}
+
+fn parse_release(body: &[u8]) -> Result<Release, String> {
+    let mut envelope: Map<String, Value> =
+        serde_json::from_slice(body).map_err(|_| INVALID_STATUS)?;
+    let protocol_version = envelope
+        .get("protocolVersion")
+        .and_then(Value::as_f64)
+        .filter(|number| (1.0..=f64::from(u32::MAX)).contains(number) && number.fract() == 0.0)
+        .ok_or(INVALID_STATUS)? as u32;
+    if protocol_version != 1 {
         return Err(format!(
-            "Il protocollo {} non è supportato da questa versione di Studio.",
-            status.protocol_version
+            "Il protocollo {protocol_version} non è supportato da questa versione di Studio."
         ));
     }
-    if status.release.version.trim().is_empty() || status.release.revision.trim().is_empty() {
+    let correlation_id = envelope.get("correlationId").and_then(Value::as_str);
+    if envelope.contains_key("error") || correlation_id.is_none_or(|id| id.trim().is_empty()) {
         return Err(INVALID_STATUS.into());
     }
-    Ok(status.release)
+
+    let release = envelope.remove("release").ok_or(INVALID_STATUS)?;
+    let release: Release = serde_json::from_value(release).map_err(|_| INVALID_STATUS)?;
+    if release.version.trim().is_empty() || release.revision.trim().is_empty() {
+        return Err(INVALID_STATUS.into());
+    }
+    Ok(release)
 }
 
 fn save_server(configuration: &std::path::Path, server: &Url) -> io::Result<()> {
@@ -161,11 +174,9 @@ async fn connect(
     .on_new_window(|_, _| NewWindowResponse::Deny)
     .build()
     .map_err(|error| format!("Apertura del client Grimoria non riuscita: {error}"))?;
-    if studio.smoke.is_none() {
-        if let Err(error) = save_server(&studio.configuration, &server) {
-            let _ = window.close();
-            return Err(format!("Salvataggio dell’indirizzo non riuscito: {error}"));
-        }
+    if let Err(error) = save_server(&studio.configuration, &server) {
+        let _ = window.close();
+        return Err(format!("Salvataggio dell’indirizzo non riuscito: {error}"));
     }
     for (label, old_window) in app.webview_windows() {
         if label.starts_with("server-") && label != window.label() {
@@ -204,8 +215,12 @@ pub fn run() {
             if let Some(smoke) = &smoke {
                 launcher = launcher.initialization_script(smoke.script());
             }
+            let configuration = match &smoke {
+                Some(smoke) => smoke.configuration_path(),
+                None => app.path().app_config_dir()?.join("server-url"),
+            };
             app.manage(Studio {
-                configuration: app.path().app_config_dir()?.join("server-url"),
+                configuration,
                 client: reqwest::Client::builder()
                     .timeout(Duration::from_secs(8))
                     .redirect(reqwest::redirect::Policy::none())
@@ -213,9 +228,49 @@ pub fn run() {
                 next_window: AtomicU64::new(0),
                 smoke,
             });
-            launcher.build()?;
+            let launcher = launcher.build()?;
+            let handle = app.handle().clone();
+            launcher.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    handle.exit(0);
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("Impossibile avviare Grimoria Studio");
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{INVALID_STATUS, parse_release};
+
+    #[test]
+    fn validates_the_status_envelope_before_accepting_a_release() {
+        let payload = br#"{"protocolVersion":1,"correlationId":"r123","release":{"version":"0.1.0","revision":"7dacc"}}"#;
+        let release = parse_release(payload).unwrap();
+        assert_eq!(release.version, "0.1.0");
+        assert_eq!(release.revision, "7dacc");
+        let invalid = [
+            r#"{"protocolVersion":1,"release":{"version":"0.1.0","revision":"7dacc"}}"#,
+            r#"{"protocolVersion":0,"correlationId":"r123","release":{"version":"0.1.0","revision":"7dacc"}}"#,
+            r#"{"protocolVersion":1,"correlationId":"r123","release":{"version":"0.1.0","revision":"7dacc"},"error":null}"#,
+            r#"{"protocolVersion":1,"correlationId":"  ","release":{"version":"0.1.0","revision":"7dacc"}}"#,
+        ];
+        for payload in invalid {
+            assert_eq!(
+                parse_release(payload.as_bytes()).err().unwrap(),
+                INVALID_STATUS
+            );
+        }
+    }
+
+    #[test]
+    fn detects_an_unknown_protocol_before_reading_version_specific_fields() {
+        let payload = br#"{"protocolVersion":2,"otherShape":{}}"#;
+        assert_eq!(
+            parse_release(payload).err().unwrap(),
+            "Il protocollo 2 non è supportato da questa versione di Studio."
+        );
+    }
 }

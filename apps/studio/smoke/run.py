@@ -62,7 +62,9 @@ def executable(platform, asset, temporary):
         asset.chmod(asset.stat().st_mode | 0o111)
         return asset
     installation = temporary / "studio"
-    subprocess.run([asset, "/S", f"/D={installation}"], check=True, timeout=180)
+    # NSIS consumes the unquoted tail after /D= as the installation directory.
+    command = subprocess.list2cmdline([str(asset), "/S"]) + f" /D={installation}"
+    subprocess.run(command, check=True, timeout=180)
     app = installation / "grimoria-studio.exe"
     if not app.is_file():
         raise RuntimeError(f"NSIS did not install {app}; installed files: {list(installation.glob('*'))}")
@@ -84,7 +86,7 @@ def stop(process, platform):
         process.wait(timeout=10)
 
 
-def check_launcher(process, result_path, version, revision):
+def check_launcher(process, result_path, version, revision, restore):
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:
@@ -99,14 +101,19 @@ def check_launcher(process, result_path, version, revision):
         raise TimeoutError("The local Studio window did not finish its retry flow")
 
     print(f"Local Studio window: {result}", flush=True)
+    if result.get("build") != f"Studio {version} · revisione {revision}":
+        raise RuntimeError("The running Studio build did not identify the expected revision/version")
+    connected = f"Server {FIXTURE_VERSION} · revisione {FIXTURE_REVISION}"
+    if restore:
+        if result.get("restored") != connected:
+            raise RuntimeError("Studio did not reconnect using the saved address")
+        return
     if not result.get("invalidAddress", "").startswith("Indica l’origine del server"):
         raise RuntimeError("The launcher did not explain how to fix an invalid address")
     if not result.get("unreachableServer", "").startswith("Impossibile raggiungere"):
         raise RuntimeError("The launcher did not explain how to fix an unreachable server")
-    if result.get("connected") != f"Server {FIXTURE_VERSION} · revisione {FIXTURE_REVISION}":
+    if result.get("connected") != connected:
         raise RuntimeError("The launcher did not recover and render the server version")
-    if result.get("build") != f"Studio {version} · revisione {revision}":
-        raise RuntimeError("The running Studio build did not identify the expected revision/version")
 
 
 def check_client(results):
@@ -121,18 +128,21 @@ def check_client(results):
         raise RuntimeError("The shared client did not reject local launcher IPC")
 
 
-def launch(server, args, app, directory):
-    result_path = directory / "launcher.json"
+def launch(server, args, app, directory, restore=False):
+    profile = "restart" if restore else "first-run"
+    result_path = directory / f"{profile}.json"
     origin = f"http://127.0.0.1:{server.server_port}"
     environment = os.environ.copy()
     if args.platform == "linux":
         # Hosted smoke runners have no user FUSE mount.
         environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+        environment["GDK_BACKEND"] = "x11"
+        environment.pop("WAYLAND_DISPLAY", None)
         for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            environment[name] = str(directory / name.lower())
+            environment[name] = str(directory / profile / name.lower())
     else:
-        environment["WEBVIEW2_USER_DATA_FOLDER"] = str(directory / "webview2")
-    output = directory / "studio.log"
+        environment["WEBVIEW2_USER_DATA_FOLDER"] = str(directory / profile / "webview2")
+    output = directory / f"{profile}.log"
     with output.open("wb") as log:
         process = subprocess.Popen(
             [app, "--smoke", origin, result_path],
@@ -143,7 +153,7 @@ def launch(server, args, app, directory):
             stderr=subprocess.STDOUT,
         )
         try:
-            check_launcher(process, result_path, args.version, args.revision)
+            check_launcher(process, result_path, args.version, args.revision, restore)
             check_client(server.webview_results)
         finally:
             stop(process, args.platform)
@@ -177,6 +187,10 @@ def main():
             thread.start()
             try:
                 launch(server, args, app, directory)
+                expected_url = f"http://127.0.0.1:{server.server_port}/"
+                if (directory / "server-url").read_text(encoding="utf-8") != expected_url:
+                    raise RuntimeError("Studio did not persist the verified server address")
+                launch(server, args, app, directory, restore=True)
             finally:
                 server.shutdown()
                 thread.join()

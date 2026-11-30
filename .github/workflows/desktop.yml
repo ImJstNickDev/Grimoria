@@ -43,7 +43,8 @@ jobs:
           name: studio-smoke-shared-client
           path: apps/web/dist/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
+          overwrite: true
 
   package:
     name: Pacchetto Studio (${{ matrix.platform }})
@@ -100,7 +101,8 @@ jobs:
           name: studio-smoke-package-${{ matrix.platform }}
           path: desktop-package/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
+          overwrite: true
           compression-level: 0
 
   smoke:
@@ -165,4 +167,5 @@ jobs:
           name: grimoria-studio-${{ matrix.platform }}-x86_64
           path: desktop-package/
           if-no-files-found: error
+          overwrite: true
           compression-level: 0
