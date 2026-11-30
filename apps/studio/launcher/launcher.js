@@ -1,4 +1,4 @@
-const { invoke } = window.__TAURI__.core;
+const studio = window.grimoriaStudio;
 const form = document.querySelector('#server-form');
 const address = document.querySelector('#address');
 const button = document.querySelector('#connect');
@@ -18,10 +18,10 @@ form.addEventListener('submit', async event => {
   button.disabled = true;
   showFeedback('pending', 'Verifica del server in corso…');
   try {
-    const release = await invoke('connect', { address: address.value });
+    const release = await studio.connect(address.value);
     showFeedback('success', `Server ${release.version} · revisione ${release.revision}`);
   } catch (error) {
-    showFeedback('error', String(error));
+    showFeedback('error', error.message ?? String(error));
     address.focus();
     address.select();
   } finally {
@@ -32,7 +32,7 @@ form.addEventListener('submit', async event => {
 
 async function initialize() {
   try {
-    const info = await invoke('studio_info');
+    const info = await studio.info();
     build.textContent = `Studio ${info.version} · revisione ${info.revision}`;
     address.value = info.server;
     button.disabled = false;
