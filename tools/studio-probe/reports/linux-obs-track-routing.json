@@ -1,0 +1,98 @@
+{
+  "format": 1,
+  "environment": {
+    "platform": "linux",
+    "mode": "virtual",
+    "fixture": "probe.mp4"
+  },
+  "method": {
+    "audioTrack": 1,
+    "recordingCodec": "AAC",
+    "markerHz": 300,
+    "sampleRate": 48000,
+    "resolutionMs": 100,
+    "markerThreshold": 0.006
+  },
+  "obs": {
+    "status": "connected",
+    "obsVersion": "33.0.3",
+    "obsWebSocketVersion": "5.7.6",
+    "rpcVersion": 1,
+    "platform": "arch",
+    "programReadable": true,
+    "browserSource": true,
+    "monitorTypeRequested": "OBS_MONITORING_TYPE_MONITOR_ONLY",
+    "monitorType": "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT",
+    "transition": {
+      "rpcAcknowledged": true,
+      "programChanged": true,
+      "sceneEvent": true,
+      "sceneEventMs": 316
+    },
+    "baseline": {
+      "tracks": {
+        "1": true,
+        "2": true,
+        "3": true,
+        "4": true,
+        "5": true,
+        "6": true
+      },
+      "monitor": {
+        "sampledMs": 3600,
+        "markers": {
+          "media": {
+            "peak": 0.12495,
+            "onsetMs": 0,
+            "blocksDetected": 36,
+            "gaps": 0
+          }
+        }
+      },
+      "recording": {
+        "sampledMs": 2000,
+        "markers": {
+          "media": {
+            "peak": 0.12494,
+            "onsetMs": 0,
+            "blocksDetected": 20,
+            "gaps": 0
+          }
+        }
+      }
+    },
+    "monitorTypeAfterTrackChange": "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT",
+    "monitorOnly": {
+      "tracks": {
+        "1": false,
+        "2": false,
+        "3": false,
+        "4": false,
+        "5": false,
+        "6": false
+      },
+      "monitor": {
+        "sampledMs": 3600,
+        "markers": {
+          "media": {
+            "peak": 0.12497,
+            "onsetMs": 0,
+            "blocksDetected": 36,
+            "gaps": 0
+          }
+        }
+      },
+      "recording": {
+        "sampledMs": 2100,
+        "markers": {
+          "media": {
+            "peak": 0,
+            "onsetMs": null,
+            "blocksDetected": 0,
+            "gaps": null
+          }
+        }
+      }
+    }
+  }
+}
