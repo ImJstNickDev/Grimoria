@@ -5,10 +5,10 @@ Studio usa Tauri 2 per avviare il client Svelte servito dall’istanza di Grimor
 ## Avvio e correzione dell’indirizzo
 
 1. Avviare **Grimoria Studio** e inserire l’origine dell’istanza, per esempio `https://grimoria.example` oppure `http://127.0.0.1:8080` per lo sviluppo locale.
-2. Selezionare **Connetti**. Studio verifica `GET /api/v1/status`, mostra versione e revisione del server e apre il frontend se l’istanza risponde con il protocollo 1.
+2. Selezionare **Connetti**. Studio verifica `GET /api/v1/status` e la pagina web. Mostra versione e revisione del server e apre il frontend quando l’istanza risponde con il protocollo 1 e serve la pagina Grimoria con il suo modulo JavaScript.
 3. Se la verifica fallisce, correggere l’indirizzo nella finestra **Connessione** e selezionare di nuovo **Connetti**. La finestra resta disponibile dalla barra delle applicazioni dopo l’apertura del client. Chiuderla termina Studio.
 
-Studio salva l’ultimo indirizzo verificato nella configurazione dell’utente, nel file `dev.grimoria.studio/server-url`, e lo riprova al prossimo avvio. Il salvataggio avviene solo dopo la verifica dell’API e l’apertura della finestra. Sul server l’applicazione web deve essere disponibile dalla radice della stessa origine dell’API.
+Studio salva l’ultimo indirizzo verificato nella configurazione dell’utente, nel file `dev.grimoria.studio/server-url`, e lo riprova al prossimo avvio. Se si prova un altro indirizzo e la verifica fallisce, Studio conserva la finestra e l’indirizzo salvato in precedenza. La radice dell’origine deve servire la pagina HTML con il metadato `application-name` impostato a `Grimoria` e il modulo JavaScript dichiarato dalla pagina deve rispondere sulla stessa origine. In presenza di un reindirizzamento del proxy, usare l’origine finale da cui l’API e il client rispondono direttamente.
 
 ## Confine nativo
 
@@ -25,7 +25,7 @@ Questo uso di Tauri dimostra il percorso desktop minimo delle issue [#9](https:/
 
 Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa un workspace Cargo dedicato con lockfile e Rust `1.98.0`, Tauri CLI `2.13.0` e il client web costruito con il lockfile npm. Il workflow riutilizzabile richiede `version` (SemVer senza prefisso `v`) e `revision` (SHA completo). Le esecuzioni PR e `main` usano `0.1.0-dev` e lo SHA del checkout.
 
-I job di smoke scaricano il pacchetto e il frontend da runner separati. Eseguono il vero launcher, verificano due errori di connessione e il recupero con l’indirizzo corretto. Controllano versione e revisione dello Studio, poi interrogano il DOM renderizzato dal client condiviso e verificano che la sua WebView rifiuti il comando nativo del launcher. Riavviano il pacchetto e verificano la connessione automatica con l’indirizzo salvato. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
+I job di smoke scaricano il pacchetto e il frontend da runner separati. Eseguono il vero launcher e verificano indirizzo invalido, server irraggiungibile, reindirizzamento della pagina e frontend assente anche quando l’API risponde. Controllano versione e revisione di Studio, poi interrogano il DOM renderizzato dal client condiviso e verificano che la sua WebView rifiuti il comando nativo del launcher. Riavviano il pacchetto e verificano la connessione automatica con l’indirizzo salvato. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
 
 I job caricano `grimoria-studio-linux-x86_64` e `grimoria-studio-windows-x86_64` solo dopo il rispettivo smoke. Ogni artifact include il pacchetto, `SHA256SUMS` e `build.json` con piattaforma, versione, SHA sorgente, nome del pacchetto e SHA-256. I file sono destinati alla pipeline di pubblicazione.
 

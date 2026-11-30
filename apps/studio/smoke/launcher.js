@@ -1,7 +1,7 @@
 // Injected only when Studio is launched with the local smoke option.
 window.addEventListener('load', async () => {
   const { invoke } = window.__TAURI__.core;
-  const { server } = window.__GRIMORIA_SMOKE__;
+  const { server, unavailable, redirected } = window.__GRIMORIA_SMOKE__;
   const form = document.querySelector('#server-form');
   const address = document.querySelector('#address');
   const feedback = document.querySelector('#feedback');
@@ -34,9 +34,11 @@ window.addEventListener('load', async () => {
     }
     const invalidAddress = await submit('file:///not-a-server', 'error');
     const unreachableServer = await submit('http://127.0.0.1:0', 'error');
+    const redirect = await submit(redirected, 'error');
     const connected = await submit(server, 'success');
+    const unavailableClient = await submit(unavailable, 'error');
     await invoke('finish_smoke', {
-      result: { invalidAddress, unreachableServer, connected, build },
+      result: { invalidAddress, unreachableServer, redirect, connected, unavailableClient, build },
     });
   } catch (error) {
     await invoke('finish_smoke', { result: { error: String(error) } });

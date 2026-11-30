@@ -12,6 +12,7 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, webview::NewWindow
 use url::Url;
 
 mod smoke;
+mod web;
 use smoke::Smoke;
 
 #[derive(Deserialize, Serialize)]
@@ -89,7 +90,7 @@ fn studio_info(studio: State<'_, Studio>) -> StudioInfo {
 async fn read_release(client: &reqwest::Client, server: &Url) -> Result<Release, String> {
     let mut endpoint = server.clone();
     endpoint.set_path("/api/v1/status");
-    let mut response = client
+    let response = client
         .get(endpoint)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CACHE_CONTROL, "no-store")
@@ -98,6 +99,9 @@ async fn read_release(client: &reqwest::Client, server: &Url) -> Result<Release,
         .map_err(|_| {
             format!("Impossibile raggiungere {server}. Verifica l’indirizzo e la connessione.")
         })?;
+    if response.status().is_redirection() {
+        return Err("Il controllo di stato reindirizza la richiesta. Usa l’indirizzo finale dell’istanza che espone direttamente l’API.".into());
+    }
     if !response.status().is_success() {
         return Err(format!(
             "Il server ha risposto con HTTP {} al controllo di stato.",
@@ -105,14 +109,21 @@ async fn read_release(client: &reqwest::Client, server: &Url) -> Result<Release,
         ));
     }
 
+    let body = read_bytes(response, 16 * 1024)
+        .await
+        .ok_or(INVALID_STATUS)?;
+    parse_release(&body)
+}
+
+async fn read_bytes(mut response: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| INVALID_STATUS)? {
-        if body.len() + chunk.len() > 16 * 1024 {
-            return Err(INVALID_STATUS.into());
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if body.len() + chunk.len() > limit {
+            return None;
         }
         body.extend_from_slice(&chunk);
     }
-    parse_release(&body)
+    Some(body)
 }
 
 fn parse_release(body: &[u8]) -> Result<Release, String> {
@@ -160,9 +171,10 @@ async fn connect(
 ) -> Result<Release, String> {
     let server = server_address(&address)?;
     let release = read_release(&studio.client, &server).await?;
+    web::verify_page(&studio.client, &server).await?;
     let identity = studio.next_window.fetch_add(1, Ordering::Relaxed);
     let root = server.origin();
-    let window = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         &app,
         format!("server-{identity}"),
         WebviewUrl::External(server.clone()),
@@ -171,9 +183,18 @@ async fn connect(
     .inner_size(1180.0, 800.0)
     .min_inner_size(640.0, 480.0)
     .on_navigation(move |url| url.origin() == root)
-    .on_new_window(|_, _| NewWindowResponse::Deny)
-    .build()
-    .map_err(|error| format!("Apertura del client Grimoria non riuscita: {error}"))?;
+    .on_new_window(|_, _| NewWindowResponse::Deny);
+    #[cfg(target_os = "windows")]
+    // Wry maps custom protocols to scheme://<protocol>.* on WebView2.
+    let builder = builder.use_https_scheme(
+        server.scheme() == "http"
+            && server
+                .host_str()
+                .is_some_and(|host| host.starts_with("tauri.") || host.starts_with("ipc.")),
+    );
+    let window = builder
+        .build()
+        .map_err(|error| format!("Apertura del client Grimoria non riuscita: {error}"))?;
     if let Err(error) = save_server(&studio.configuration, &server) {
         let _ = window.close();
         return Err(format!("Salvataggio dell’indirizzo non riuscito: {error}"));
