@@ -1,0 +1,18 @@
+{
+  "status": {
+    "protocolVersion": 1,
+    "correlationId": "e566fd10-0116-410e-bf8c-f27aabfcb57f",
+    "release": {
+      "version": "0.1.0",
+      "revision": "0123456789abcdef0123456789abcdef01234567"
+    }
+  },
+  "error": {
+    "protocolVersion": 1,
+    "correlationId": "ab36da77-05c3-4f4e-9f32-42b00a5f3b79",
+    "error": {
+      "code": "method_not_allowed",
+      "message": "Method not allowed"
+    }
+  }
+}

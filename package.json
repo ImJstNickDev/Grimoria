@@ -1,0 +1,18 @@
+{
+  "name": "grimoria",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/protocol"
+  ],
+  "engines": {
+    "node": "^24.20.0"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @grimoria/web",
+    "check": "npm run check -w @grimoria/web",
+    "test": "npm test --workspaces",
+    "build": "npm run build -w @grimoria/web"
+  }
+}

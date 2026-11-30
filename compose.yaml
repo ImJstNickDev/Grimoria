@@ -1,0 +1,57 @@
+x-grimoria-image: &grimoria-image ${GRIMORIA_IMAGE:-ghcr.io/imjstnickdev/grimoria:latest}
+x-grimoria-database: &grimoria-database
+  DATABASE_URL: postgresql://grimoria@db:5432/grimoria
+  PGPASSWORD: ${GRIMORIA_DB_PASSWORD:?Impostare GRIMORIA_DB_PASSWORD}
+
+services:
+  grimoria:
+    image: *grimoria-image
+    environment: *grimoria-database
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "--noproxy", "*", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8080/health/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    networks:
+      - prod-frontend
+      - backend
+    restart: unless-stopped
+
+  migrate:
+    image: *grimoria-image
+    command: ["migrate"]
+    environment: *grimoria-database
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: grimoria
+      POSTGRES_USER: grimoria
+      POSTGRES_PASSWORD: ${GRIMORIA_DB_PASSWORD:?Impostare GRIMORIA_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "grimoria", "-d", "grimoria"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+
+networks:
+  prod-frontend:
+    external: true
+  backend:
+    internal: true

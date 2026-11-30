@@ -1,0 +1,384 @@
+:root {
+  font-family: 'DM Sans', system-ui, sans-serif;
+  color: #f7eee8;
+  color-scheme: dark;
+  background: #14121b;
+  font-synthesis: none;
+  --surface: #201c2a;
+  --border: #403648;
+  --muted: #c9bdcc;
+  --gold: #f5bb89;
+  --heading: 'Instrument Serif', Georgia, serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 280px;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 68% 28%, #242031 0%, #14121b 64%);
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button[aria-disabled=true] {
+  cursor: wait;
+}
+
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #ffe4b9;
+  outline-offset: 4px;
+}
+
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  max-width: 72rem;
+  min-height: 6rem;
+  padding: 1rem clamp(1.25rem, 5vw, 4rem);
+  margin: 0 auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  font: 2rem/1 var(--heading);
+}
+
+.brand img {
+  border-radius: .6rem;
+  border: 1px solid #5b4449;
+}
+
+.install,
+.retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  min-height: 3rem;
+  padding: .55rem 1rem;
+  border-radius: .55rem;
+  font-size: .91rem;
+  font-weight: 600;
+}
+
+.install {
+  border: 1px solid #584b61;
+  color: #f9eae1;
+  background: #1c1824;
+}
+
+.install:hover {
+  background: #2e2638;
+}
+
+.download-icon {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-top: 0;
+  border-radius: 0 0 3px 3px;
+  transform: scaleY(.65);
+}
+
+.download-icon::before,
+.download-icon::after {
+  position: absolute;
+  left: 50%;
+  content: '';
+}
+
+.download-icon::before {
+  top: -4px;
+  width: 1px;
+  height: 12px;
+  background: currentColor;
+}
+
+.download-icon::after {
+  top: 1px;
+  width: 5px;
+  height: 5px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateX(-45%) rotate(45deg);
+}
+
+main {
+  max-width: 68rem;
+  margin: clamp(1rem, 8vh, 6rem) auto 0;
+  padding: 0 clamp(1.25rem, 5vw, 4rem) 2rem;
+}
+
+.install-help,
+.status-card,
+.technical {
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+}
+
+.install-help {
+  margin-bottom: 1rem;
+  background: var(--surface);
+  padding: 1.25rem 1.5rem;
+}
+
+.install-help h2 {
+  margin: 0;
+  font: 1.7rem var(--heading);
+}
+
+.install-help p {
+  margin: .55rem 0 0;
+  color: var(--muted);
+}
+
+.status-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(1.5rem, 5vw, 3.25rem);
+  background:
+    radial-gradient(ellipse at 83% 18%, #38283c 0%, transparent 46%),
+    linear-gradient(140deg, #24202f 0%, #1c1926 100%);
+  box-shadow: 0 1.4rem 5rem #100d18a6;
+}
+
+.intro {
+  position: relative;
+  display: grid;
+  align-content: center;
+  max-width: 68%;
+  min-height: clamp(9rem, 24vw, 15.5rem);
+  padding-bottom: 2rem;
+}
+
+h1 {
+  margin: 0;
+  font: clamp(3.2rem, 7vw, 6.25rem)/.97 var(--heading);
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+
+.ornament {
+  position: absolute;
+  z-index: -1;
+  top: 3%;
+  right: 3%;
+  display: grid;
+  place-items: center;
+  width: clamp(11rem, 28vw, 19rem);
+  aspect-ratio: 1;
+  color: #b47c786b;
+  pointer-events: none;
+}
+
+.orbit {
+  position: absolute;
+  inset: 5%;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.orbit-outer {
+  border-style: dotted;
+}
+
+.orbit-inner {
+  inset: 13%;
+}
+
+.orbit-vertical {
+  inset: 3% 29%;
+  transform: rotate(38deg);
+}
+
+.ornament img {
+  width: 83%;
+  height: auto;
+  mask-image: radial-gradient(circle closest-side, #000 48%, transparent 96%);
+}
+
+.result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .9rem 1.25rem;
+  min-height: 6.3rem;
+  padding: 1.25rem 1.4rem;
+  border: 1px solid #54435b;
+  border-radius: .75rem;
+  background: #181520;
+}
+
+.result-label {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  margin: 0;
+  color: #e4d7ec;
+  font-size: 1.07rem;
+  font-weight: 600;
+}
+
+.result-label.ready {
+  color: #a7e6c6;
+}
+
+.result-label.issue {
+  color: #ffcb99;
+}
+
+.status-dot {
+  flex: 0 0 .58rem;
+  width: .58rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 .23rem color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.result-detail {
+  margin: .3rem 0 0;
+  color: var(--muted);
+  font-size: .91rem;
+  line-height: 1.45;
+}
+
+.retry {
+  flex: 0 0 auto;
+  min-width: 10rem;
+  border: 1px solid #ffd1a6;
+  color: #261b22;
+  background: #f3bb89;
+}
+
+.retry:hover {
+  background: #ffd1a6;
+}
+
+.retry[aria-disabled=true] {
+  color: #ede3e9;
+  border-color: #5b4b62;
+  background: #3b2f45;
+}
+
+.refresh-icon {
+  font: 1.25rem/1 system-ui, sans-serif;
+}
+
+.facts,
+.technical dl {
+  display: grid;
+  margin: 0;
+  gap: 1rem;
+}
+
+.facts {
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+  margin-top: 1.55rem;
+}
+
+dt {
+  margin-bottom: .28rem;
+  color: var(--muted);
+  font-size: .83rem;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.technical {
+  margin-top: 1rem;
+  background: #1b1823;
+}
+
+.technical summary {
+  min-height: 3rem;
+  padding: .8rem 1.1rem;
+  border-radius: .8rem;
+  cursor: pointer;
+  font-size: .92rem;
+}
+
+.technical summary::marker {
+  color: var(--gold);
+}
+
+.technical dl {
+  padding: .2rem 1.1rem 1.2rem;
+}
+
+.technical code {
+  font-size: .9rem;
+}
+
+.offline-info {
+  margin: 1rem 0 0;
+  color: var(--muted);
+  font-size: .85rem;
+  text-align: center;
+}
+
+@media (max-width: 40rem) {
+  .masthead {
+    min-height: 4.65rem;
+  }
+
+  .brand {
+    font-size: 1.7rem;
+    gap: .55rem;
+  }
+
+  .brand img {
+    width: 32px;
+    height: 32px;
+  }
+
+  .intro {
+    max-width: 100%;
+    min-height: 0;
+    padding: 3.4rem 0 2.4rem;
+  }
+
+  .ornament {
+    top: .7rem;
+    right: .6rem;
+    width: 7rem;
+  }
+
+  .result {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 1rem;
+  }
+
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .facts > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (forced-colors: active) {
+  .status-dot {
+    border: 1px solid ButtonText;
+  }
+}

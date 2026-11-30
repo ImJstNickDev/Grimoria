@@ -35,8 +35,10 @@ Il tag di versione (ad esempio `0.1.0`) identifica la build rilasciata. Una corr
 ## Topologia Docker di produzione
 
 - La rete `prod-frontend` esiste già sull'host ed è dichiarata con `external: true` nel Compose.
-- Solo il servizio di ingresso che espone HTTP e realtime partecipa a `prod-frontend` e alla rete del progetto. La scelta se l'ingresso è servito dall'app o da un componente dedicato resta di implementazione.
-- PostgreSQL e gli altri servizi privati partecipano esclusivamente alla rete di progetto. Non pubblicare le loro porte sull'host. Verificare i collegamenti effettivi sul Compose risolto.
+- Il servizio `grimoria` partecipa a `prod-frontend` e alla rete interna `backend`. Il proxy dell'host raggiunge il servizio all'indirizzo `http://grimoria:8080`.
+- PostgreSQL 18 e il servizio di migrazione usano soltanto `backend`. PostgreSQL conserva i dati in un volume Docker e le sue porte restano interne. Il Compose attende il completamento delle migrazioni prima di avviare Grimoria.
+
+La [procedura di deploy](deploy.md) descrive installazione, aggiornamento e verifica locale dell'immagine.
 
 ## Convenzioni di versione e decisioni operative
 
