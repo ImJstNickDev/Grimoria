@@ -1,0 +1,141 @@
+{
+  "format": 1,
+  "probeRevision": "26c7adbbf286aac3813ca56b4f93d3e2a7c4c438",
+  "portableBuildRun": 46532090067,
+  "environment": {
+    "platform": "win32",
+    "os": "10.0.26200",
+    "arch": "x64",
+    "mode": "physical",
+    "automatedAutoplay": false
+  },
+  "fixture": {
+    "probe.css": "4ad694619cbb1c8c94dabe06937c5b0d12aa104d6d7486b360fd7c7627097ad6",
+    "probe.js": "f41a9f58f185e33dce4318b5c6ef10f6338f105fc08fac8fefa151f6c1fb4eaf",
+    "probe.mp4": "99af34200424d1fafd894ce7307f7b7614e07f4f6aa511fc82f6f033c87b57ba",
+    "probe.webm": "2eb51bcae288dba499d3781ecbb444299a55dacfa23ba70b8050b29cfcbf8293"
+  },
+  "runtime": {
+    "shell": "electron",
+    "electron": "45.5.0",
+    "chromium": "156.0.8078.109"
+  },
+  "playback": {
+    "distinctOutputDevices": 3,
+    "audio": {
+      "route": "media-element",
+      "capabilities": {
+        "secureContext": true,
+        "audioWorklet": true,
+        "elementSetSinkId": true,
+        "contextSetSinkId": true,
+        "selectAudioOutput": false
+      },
+      "sharedClock": true,
+      "program": {
+        "blocks": 1230,
+        "firstSignalFrame": 17847,
+        "peak": 0.12853099405765533,
+        "discontinuities": 0,
+        "discontinuityFrames": [],
+        "sampleRate": 48000,
+        "scheduledFrame": 17824,
+        "endFrame": 137824,
+        "continuity": {
+          "beforeSignal": 0,
+          "duringSignal": 0,
+          "afterSignal": 0,
+          "signalContinuous": true
+        },
+        "firstSignalOffsetMs": 0.4791666666666667,
+        "baseLatencyMs": 10,
+        "outputLatencyMs": 47
+      },
+      "monitor": {
+        "blocks": 1230,
+        "firstSignalFrame": 17879,
+        "peak": 0.05000000074505806,
+        "discontinuities": 0,
+        "discontinuityFrames": [],
+        "sampleRate": 48000,
+        "scheduledFrame": 17824,
+        "endFrame": 137824,
+        "continuity": {
+          "beforeSignal": 0,
+          "duringSignal": 0,
+          "afterSignal": 0,
+          "signalContinuous": true
+        },
+        "firstSignalOffsetMs": 1.1458333333333333,
+        "baseLatencyMs": 10,
+        "outputLatencyMs": 47
+      }
+    },
+    "codecs": [
+      {
+        "mime": "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"",
+        "supportHint": "probably",
+        "time": 1.229516,
+        "width": 320,
+        "height": 180,
+        "frameCallbacks": 26,
+        "frames": 34,
+        "dropped": 0,
+        "audioDecodedBytes": 12729
+      },
+      {
+        "mime": "video/webm; codecs=\"vp8, opus\"",
+        "supportHint": "probably",
+        "time": 1.241653,
+        "width": 320,
+        "height": 180,
+        "frameCallbacks": 24,
+        "frames": 34,
+        "dropped": 0,
+        "audioDecodedBytes": 15584
+      }
+    ],
+    "webgl": [
+      {
+        "api": "webgl",
+        "available": true,
+        "pixel": [
+          0,
+          128,
+          255,
+          255
+        ]
+      },
+      {
+        "api": "webgl2",
+        "available": true,
+        "pixel": [
+          0,
+          128,
+          255,
+          255
+        ]
+      }
+    ],
+    "overlay": {
+      "revisions": [
+        0,
+        1
+      ],
+      "displayCount": 1
+    }
+  },
+  "routingObservation": {
+    "method": "operator-listening",
+    "programConnection": "headphones-via-jack",
+    "monitorConnection": "headphones-via-usb",
+    "observations": {
+      "program": "confirmed",
+      "monitor": "confirmed",
+      "overlay": "unverified"
+    },
+    "recording": "unmeasured"
+  },
+  "obs": "not-requested",
+  "smoke": true
+}
