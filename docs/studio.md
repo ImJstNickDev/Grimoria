@@ -1,6 +1,6 @@
 # Grimoria Studio v0.1
 
-Studio usa Tauri 2 per avviare il client Svelte servito dall’istanza di Grimoria. La finestra **Connessione** è inclusa nel pacchetto e permette di impostare il server anche senza connettività. Il client web si apre in una seconda finestra e continua a usare le stesse API e la stessa interfaccia del browser.
+Studio usa Electron 45.5.0 per avviare il client Svelte servito dall’istanza di Grimoria. La finestra **Connessione** è inclusa nel pacchetto e permette di impostare il server anche senza connettività. Il client web si apre in una seconda finestra e continua a usare le stesse API e la stessa interfaccia del browser.
 
 ## Avvio e correzione dell’indirizzo
 
@@ -12,37 +12,44 @@ Studio salva l’ultimo indirizzo verificato nella configurazione dell’utente,
 
 ## Confine nativo
 
-Il launcher usa risorse incluse nel pacchetto e ha una capability Tauri locale con i soli comandi necessari alla connessione, ai metadati e al collaudo. La WebView che apre il client dell’istanza può navigare nella sua origine. Tauri rifiuta i popup e le chiamate IPC native da quella finestra. Il launcher non carica risorse web dall’istanza. Il controllo HTTP segue la fiducia TLS del sistema e rifiuta i reindirizzamenti dell’endpoint di stato.
+Il launcher carica solo tre risorse locali del pacchetto. Il suo preload espone la lettura delle informazioni di Studio e la connessione. Il processo principale accetta entrambi i comandi solo dalla pagina del launcher e dal suo frame principale. Il client dell’istanza usa una seconda finestra Chromium con sandbox e isolamento del contesto, senza preload né Node.js. La finestra blocca i popup e limita la navigazione principale all’origine configurata. Il controllo HTTP usa la rete di Chromium, rifiuta i redirect e usa lo stesso parser della risposta di stato del client Svelte.
 
-Questo uso di Tauri dimostra il percorso desktop minimo delle issue [#9](https://github.com/ImJstNickDev/Grimoria/issues/9) e [#10](https://github.com/ImJstNickDev/Grimoria/issues/10). Le verifiche multimediali, OBS, multi-monitor e routing audio della [#8](https://github.com/ImJstNickDev/Grimoria/issues/8) restano necessarie per la scelta del runtime del futuro Studio di regia.
+Questo pacchetto contiene il percorso minimo delle issue [#9](https://github.com/ImJstNickDev/Grimoria/issues/9) e [#10](https://github.com/ImJstNickDev/Grimoria/issues/10). La prova [#8](https://github.com/ImJstNickDev/Grimoria/issues/8) verifica separatamente le capacità multimediali del runtime. Le funzioni di regia seguono la roadmap.
 
 ## Pacchetti e verifica
 
 | Piattaforma | Pacchetto x86-64 | Ambiente di build e avvio in CI |
 | --- | --- | --- |
-| Linux | `Grimoria-Studio-Linux-x86_64.AppImage` | Ubuntu 22.04, GTK 3 e WebKitGTK 4.1. La CI avvia l’AppImage tramite estrazione e Xvfb. Per avviarla dal file manager rendere eseguibile il file. |
-| Windows | `Grimoria-Studio-Windows-x86_64.exe` | Windows Server 2025 x64. La CI installa il pacchetto NSIS, poi avvia l’eseguibile installato con Microsoft Edge WebView2. |
+| Linux | `Grimoria-Studio-Linux-x86_64.AppImage` | Ubuntu 22.04 e Xvfb. La CI esegue l’AppImage estratta con la sandbox Chromium attiva. Per avviarla dal file manager rendere eseguibile il file. |
+| Windows | `Grimoria-Studio-Windows-x86_64.exe` | Windows Server 2025 x64. La CI installa il pacchetto NSIS, poi avvia l’eseguibile installato con il Chromium incluso nel pacchetto. |
 
-Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa un workspace Cargo dedicato con lockfile e Rust `1.98.0`, Tauri CLI `2.13.0` e il client web costruito con il lockfile npm. Il workflow riutilizzabile richiede `version` (SemVer senza prefisso `v`) e `revision` (SHA completo). Le esecuzioni PR e `main` usano `0.1.0-dev` e lo SHA del checkout.
+Su Linux l’AppImage richiede che il sistema consenta i namespace utente a Chromium. Le distribuzioni con restrizioni specifiche, tra cui Ubuntu 24.04 con AppArmor, richiedono una qualifica separata. [Note di rilascio di Ubuntu 24.04](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
 
-I job di smoke scaricano il pacchetto e il frontend da runner separati. Eseguono il vero launcher e verificano indirizzo invalido, server irraggiungibile, reindirizzamento della pagina e frontend assente anche quando l’API risponde. Controllano versione e revisione di Studio, poi interrogano il DOM renderizzato dal client condiviso e verificano che la sua WebView rifiuti il comando nativo del launcher. Riavviano il pacchetto e verificano la connessione automatica con l’indirizzo salvato. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
+Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa Node `24.20.0`, Electron `45.5.0`, electron-builder `26.18.0` e due lockfile npm. Studio include JavaScript generato durante il build dal pacchetto TypeScript condiviso `@grimoria/protocol`. Il workflow riutilizzabile richiede `version` (SemVer senza prefisso `v`) e `revision` (SHA completo). Le esecuzioni PR e `main` usano `0.1.0-dev` e lo SHA del checkout.
+
+I job di smoke scaricano il pacchetto e il frontend da runner separati. Eseguono il vero launcher e verificano indirizzo invalido, server irraggiungibile, reindirizzamento della pagina e frontend assente anche quando l’API risponde. Controllano versione e revisione di Studio, poi interrogano il DOM renderizzato dal client condiviso e verificano che la finestra del client non esponga né l’API del launcher né Node.js e blocchi i popup. Chiudono il launcher con un handler `beforeunload` attivo nella pagina del server, verificano l’uscita di Studio e riavviano il pacchetto per verificare la connessione automatica con l’indirizzo salvato. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
 
 I job caricano `grimoria-studio-linux-x86_64` e `grimoria-studio-windows-x86_64` solo dopo il rispettivo smoke. Ogni artifact include il pacchetto, `SHA256SUMS` e `build.json` con piattaforma, versione, SHA sorgente, nome del pacchetto e SHA-256. I file sono destinati alla pipeline di pubblicazione.
 
 ## Sviluppo locale
 
-Dalla radice del monorepo, con le dipendenze native della piattaforma e la toolchain Rust del progetto:
+Dalla radice del monorepo, con Node `24.20.0`:
 
 ```sh
 npm ci
 npm run build
-cargo build --locked --manifest-path apps/studio/src-tauri/Cargo.toml
+npm ci --prefix apps/studio
+npm --prefix apps/studio start
 ```
 
-Il binario di sviluppo si trova in `apps/studio/src-tauri/target/debug/`. Il comando seguente prova l’avvio e il percorso di recupero con WebKitGTK da un display virtuale Linux:
+Per impacchettare Studio ed eseguire lo smoke su Linux con Xvfb:
 
 ```sh
+revision="$(git rev-parse HEAD)"
+python3 apps/studio/smoke/artifact.py configure \
+  --config apps/studio/build-version.json --version 0.1.0-dev --revision "$revision"
+npm --prefix apps/studio run package -- --linux
 dbus-run-session -- xvfb-run -a python3 apps/studio/smoke/run.py \
-  --platform linux --binary apps/studio/src-tauri/target/debug/grimoria-studio \
-  --web apps/web/dist --version 0.1.0-dev --revision locale
+  --platform linux --directory apps/studio/dist --web apps/web/dist \
+  --version 0.1.0-dev --revision "$revision"
 ```

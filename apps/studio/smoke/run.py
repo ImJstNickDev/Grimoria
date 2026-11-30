@@ -128,6 +128,8 @@ def check_launcher(process, result_path, version, revision, restore):
         raise TimeoutError("The local Studio window did not finish its retry flow")
 
     print(f"Local Studio window: {result}", flush=True)
+    if not result.get("beforeUnloadArmed"):
+        raise RuntimeError("The client did not arm a beforeunload listener with user activation")
     if result.get("build") != f"Studio {version} · revisione {revision}":
         raise RuntimeError("The running Studio build did not identify the expected revision/version")
     connected = f"Server {FIXTURE_VERSION} · revisione {FIXTURE_REVISION}"
@@ -155,36 +157,43 @@ def check_client(results):
     print(f"Shared Studio WebView: {result}", flush=True)
     if result.get("version") != FIXTURE_VERSION or result.get("revision") != FIXTURE_REVISION:
         raise RuntimeError("The shared client did not render the requested server release")
-    if result.get("ipc") not in {"denied", "unavailable"}:
-        raise RuntimeError("The shared client did not reject local launcher IPC")
+    if result.get("ipc") != "undefined" or result.get("node") != ["undefined"] * 3:
+        raise RuntimeError("The shared client exposed native launcher IPC or Node.js")
+    if not result.get("popupDenied"):
+        raise RuntimeError("The shared client was allowed to open a popup")
 
 
 def launch(server, unavailable, redirected, args, app, directory, restore=False):
     profile = "restart" if restore else "first-run"
     result_path = directory / f"{profile}.json"
     environment = os.environ.copy()
+    flags = []
     if args.platform == "linux":
         # Hosted smoke runners have no user FUSE mount.
         environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-        environment["GDK_BACKEND"] = "x11"
+        flags = ["--ozone-platform=x11"]
         environment.pop("WAYLAND_DISPLAY", None)
         for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
             environment[name] = str(directory / profile / name.lower())
-    else:
-        environment["WEBVIEW2_USER_DATA_FOLDER"] = str(directory / profile / "webview2")
     output = directory / f"{profile}.log"
     with output.open("wb") as log:
         process = subprocess.Popen(
-            [app, "--smoke", server.origin, unavailable.origin, redirected.origin, result_path],
+            [app, *flags, "--smoke", server.origin, unavailable.origin, redirected.origin, result_path],
             cwd=directory,
             env=environment,
             start_new_session=args.platform == "linux",
+            stdin=subprocess.PIPE,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
         try:
             check_launcher(process, result_path, args.version, args.revision, restore)
             check_client(server.webview_results)
+            process.stdin.write(b"close launcher\n")
+            process.stdin.close()
+            if process.wait(timeout=10) != 0:
+                raise RuntimeError("Studio did not exit cleanly when closing the launcher")
+            print("Closing the launcher exited Studio with a client beforeunload handler", flush=True)
         finally:
             stop(process, args.platform)
             print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
@@ -209,7 +218,7 @@ def main():
         if args.binary:
             app = args.binary.resolve(strict=True)
         else:
-            asset = (args.directory / ARTIFACTS[args.platform][2]).resolve(strict=True)
+            asset = (args.directory / ARTIFACTS[args.platform]).resolve(strict=True)
             app = executable(args.platform, asset, directory)
         with fixture(handler) as server, fixture(handler, 404) as unavailable, fixture(handler, 302) as redirected:
             launch(server, unavailable, redirected, args, app, directory)

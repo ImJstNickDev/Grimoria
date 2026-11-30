@@ -1,0 +1,62 @@
+{
+  "name": "grimoria-studio",
+  "version": "0.1.0-dev",
+  "private": true,
+  "description": "Client desktop di Grimoria",
+  "author": "Grimoria",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "package": "electron-builder --x64 --publish never",
+    "prestart": "node electron/prepare-protocol.cjs",
+    "pretest": "node electron/prepare-protocol.cjs",
+    "prepackage": "node electron/prepare-protocol.cjs"
+  },
+  "dependencies": {
+    "parse5": "8.1.1"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "dev.grimoria.studio",
+    "productName": "Grimoria Studio",
+    "executableName": "grimoria-studio",
+    "files": [
+      "electron/**",
+      "!electron/prepare-protocol.cjs",
+      "launcher/**",
+      "smoke/launcher.js",
+      "build-version.json"
+    ],
+    "linux": {
+      "target": "AppImage",
+      "category": "Game",
+      "icon": "icons/icon.png",
+      "artifactName": "Grimoria-Studio-Linux-x86_64.AppImage",
+      "executableArgs": [],
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "icons/icon.ico",
+      "artifactName": "Grimoria-Studio-Windows-x86_64.exe"
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    }
+  },
+  "engines": {
+    "node": "^24.20.0"
+  },
+  "desktopName": "dev.grimoria.studio.desktop"
+}

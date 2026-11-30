@@ -8,6 +8,7 @@ Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
+| Studio v0.1, launcher e pacchetti desktop | [Grimoria Studio](studio.md) | Launcher locale, client web condiviso e separazione delle API native. |
 | Account, campagne, realtime, piattaforme client, integrazione OBS | [Architettura](architettura.md) | Il server valida i comandi e costruisce la vista autorizzata per ciascun destinatario. |
 | Manuali, homebrew, regole, scelta e progressione del personaggio | [Compendium e builder](compendium.md) | La scheda deve poter risalire al contenuto e alla versione effettivamente scelti. |
 | RTDungeon, scheda in partita, VTT, regia, audio e presentazioni | [Sessione di gioco](sessione.md) | Il DM decide cosa entra in diretta, chi lo riceve e cosa può modificare il giocatore. |

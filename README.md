@@ -40,6 +40,7 @@ I test d’integrazione dello storage richiedono un ruolo PostgreSQL di collaudo
 - [Specifiche di sviluppo](docs/README.md): architettura, Compendium, Character Builder e sessione di gioco.
 - [Milestone](https://github.com/ImJstNickDev/Grimoria/milestones): obiettivi e issue assegnate a ciascuna versione.
 - [Installazione con Docker Compose](docs/deploy.md) e prova dell’immagine OCI.
+- [Grimoria Studio per Windows e Linux](docs/studio.md) e istruzioni di avvio e collaudo.
 - [Sviluppo, release e deploy](docs/sviluppo-e-release.md): flusso issue → PR → `main`, release immutabili, distribuzione desktop e immagini Docker.
 
 Il repository pubblico raccoglie il sistema e il formato dei Content Pack. I test usano fixture sintetiche. I materiali dei manuali e i relativi mapping sono gestiti in un repository Git locale indipendente.
