@@ -1,0 +1,222 @@
+"""Launch an installed Studio package and check its launcher and the shared UI."""
+
+import argparse
+from contextlib import contextmanager
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from queue import Empty, Queue
+import signal
+import subprocess
+import tempfile
+from threading import Thread
+import time
+
+from artifact import ARTIFACTS
+
+HERE = Path(__file__).resolve().parent
+FIXTURE_VERSION = "9.8.7-smoke"
+FIXTURE_REVISION = "0123456789abcdef0123456789abcdef01234567"
+
+
+class Server(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
+
+    def respond(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/":
+            if self.server.frontend_status == 302:
+                self.send_response(302)
+                self.send_header("Location", "/login")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if self.server.frontend_status == 404:
+                self.send_error(404)
+                return
+            index = (Path(self.directory) / "index.html").read_bytes()
+            if b"</body>" not in index:
+                self.send_error(500, "Fixture could not attach the browser check")
+                return
+            html = index.replace(b"</body>", b'<script src="/smoke-client.js" defer></script></body>', 1)
+            self.respond(200, "text/html; charset=utf-8", html)
+        elif self.path == "/api/v1/status":
+            status = {
+                "protocolVersion": 1,
+                "correlationId": "e566fd10-0116-410e-bf8c-f27aabfcb57f",
+                "release": {"version": FIXTURE_VERSION, "revision": FIXTURE_REVISION},
+            }
+            self.respond(200, "application/json", json.dumps(status).encode("utf-8"))
+        elif self.path == "/smoke-client.js":
+            self.respond(200, "application/javascript", (HERE / "client.js").read_bytes())
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        if self.path != "/smoke-webview":
+            self.send_error(404)
+            return
+        self.server.webview_results.put(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.respond(200, "text/plain", b"ok")
+
+
+@contextmanager
+def fixture(handler, frontend_status=200):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        server.frontend_status = frontend_status
+        server.origin = f"http://127.0.0.1:{server.server_port}/"
+        server.webview_results = Queue()
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def executable(platform, asset, temporary):
+    if platform == "linux":
+        asset.chmod(asset.stat().st_mode | 0o111)
+        return asset
+    installation = temporary / "studio"
+    # NSIS consumes the unquoted tail after /D= as the installation directory.
+    command = subprocess.list2cmdline([str(asset), "/S"]) + f" /D={installation}"
+    subprocess.run(command, check=True, timeout=180)
+    app = installation / "grimoria-studio.exe"
+    if not app.is_file():
+        raise RuntimeError(f"NSIS did not install {app}; installed files: {list(installation.glob('*'))}")
+    return app
+
+
+def stop(process, platform):
+    if platform == "linux":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+    elif process.poll() is None:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], check=False, timeout=30)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=10)
+
+
+def check_launcher(process, result_path, version, revision, restore):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"Studio exited before completing smoke: {process.returncode}")
+        try:
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            time.sleep(0.1)
+            continue
+        break
+    else:
+        raise TimeoutError("The local Studio window did not finish its retry flow")
+
+    print(f"Local Studio window: {result}", flush=True)
+    if result.get("build") != f"Studio {version} · revisione {revision}":
+        raise RuntimeError("The running Studio build did not identify the expected revision/version")
+    connected = f"Server {FIXTURE_VERSION} · revisione {FIXTURE_REVISION}"
+    if restore:
+        if result.get("restored") != connected:
+            raise RuntimeError("Studio did not reconnect using the saved address")
+        return
+    if not result.get("invalidAddress", "").startswith("Indica l’origine del server"):
+        raise RuntimeError("The launcher did not explain how to fix an invalid address")
+    if not result.get("unreachableServer", "").startswith("Impossibile raggiungere"):
+        raise RuntimeError("The launcher did not explain how to fix an unreachable server")
+    if not result.get("redirect", "").startswith("La pagina web reindirizza"):
+        raise RuntimeError("The launcher did not explain the redirect from a proxy")
+    if not result.get("unavailableClient", "").startswith("L’API risponde, ma la pagina web"):
+        raise RuntimeError("The launcher did not report a missing frontend despite a valid status API")
+    if result.get("connected") != connected:
+        raise RuntimeError("The launcher did not recover and render the server version")
+
+
+def check_client(results):
+    try:
+        result = results.get(timeout=40)
+    except Empty as error:
+        raise TimeoutError("The shared client did not report from its Studio WebView") from error
+    print(f"Shared Studio WebView: {result}", flush=True)
+    if result.get("version") != FIXTURE_VERSION or result.get("revision") != FIXTURE_REVISION:
+        raise RuntimeError("The shared client did not render the requested server release")
+    if result.get("ipc") not in {"denied", "unavailable"}:
+        raise RuntimeError("The shared client did not reject local launcher IPC")
+
+
+def launch(server, unavailable, redirected, args, app, directory, restore=False):
+    profile = "restart" if restore else "first-run"
+    result_path = directory / f"{profile}.json"
+    environment = os.environ.copy()
+    if args.platform == "linux":
+        # Hosted smoke runners have no user FUSE mount.
+        environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+        environment["GDK_BACKEND"] = "x11"
+        environment.pop("WAYLAND_DISPLAY", None)
+        for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+            environment[name] = str(directory / profile / name.lower())
+    else:
+        environment["WEBVIEW2_USER_DATA_FOLDER"] = str(directory / profile / "webview2")
+    output = directory / f"{profile}.log"
+    with output.open("wb") as log:
+        process = subprocess.Popen(
+            [app, "--smoke", server.origin, unavailable.origin, redirected.origin, result_path],
+            cwd=directory,
+            env=environment,
+            start_new_session=args.platform == "linux",
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            check_launcher(process, result_path, args.version, args.revision, restore)
+            check_client(server.webview_results)
+        finally:
+            stop(process, args.platform)
+            print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--platform", required=True, choices=ARTIFACTS)
+    package = parser.add_mutually_exclusive_group(required=True)
+    package.add_argument("--directory", type=Path, help="directory containing the release artifact")
+    package.add_argument("--binary", type=Path, help="run an unbundled local build during development")
+    parser.add_argument("--web", type=Path, required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--revision", required=True)
+    args = parser.parse_args()
+
+    if not (args.web / "index.html").is_file():
+        raise FileNotFoundError(f"Build the shared client before smoke: {args.web / 'index.html'}")
+    handler = partial(Server, directory=args.web.resolve())
+    with tempfile.TemporaryDirectory(prefix="grimoria-studio-") as temporary:
+        directory = Path(temporary).resolve()
+        if args.binary:
+            app = args.binary.resolve(strict=True)
+        else:
+            asset = (args.directory / ARTIFACTS[args.platform][2]).resolve(strict=True)
+            app = executable(args.platform, asset, directory)
+        with fixture(handler) as server, fixture(handler, 404) as unavailable, fixture(handler, 302) as redirected:
+            launch(server, unavailable, redirected, args, app, directory)
+            if (directory / "server-url").read_text(encoding="utf-8") != server.origin:
+                raise RuntimeError("Studio did not keep the previously verified address")
+            launch(server, unavailable, redirected, args, app, directory, restore=True)
+
+
+if __name__ == "__main__":
+    main()
