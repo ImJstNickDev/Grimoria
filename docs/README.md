@@ -8,6 +8,8 @@ La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) ha dis
 
 La [v0.3.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.3.0) ha introdotto i Content Pack, le release per campagna e l’editor homebrew. La [qualifica dei manuali](../contracts/compendium/manual-verification.md) riporta i conteggi e le lingue disponibili. La v0.4 collega la scheda alle scelte e alle revisioni del Compendium. I due percorsi di ingresso, l’avanzamento narrativo e gli interventi del Dungeon Master sono descritti in [Compendium e Character Builder](compendium.md). Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
 
+Il prossimo intervento è la [creazione guidata in undici tappe](compendium.md#creazione-guidata-prevista-per-la-v041) della [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12). La v0.5 introduce la [navigazione sul tablet del giocatore](sessione.md#esperienza-durante-la-sessione) con Scheda, Mappa, RTDungeon e Live. Le presentazioni in Live arrivano con la v0.6 e la Mappa VTT con la v0.8. [Navigazione del giocatore su GitHub](https://github.com/ImJstNickDev/Grimoria/issues/276).
+
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
 | Studio, launcher e pacchetti desktop | [Grimoria Studio](studio.md) | Launcher locale, client web condiviso e separazione delle API native. |
@@ -28,7 +30,8 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.2.1](https://github.com/ImJstNickDev/Grimoria/milestone/11) | Revisione visiva di accesso, campagne e launcher di Studio. |
 | [v0.3](https://github.com/ImJstNickDev/Grimoria/milestone/3) | Compendium, dieci manuali, traduzioni e homebrew. |
 | [v0.4](https://github.com/ImJstNickDev/Grimoria/milestone/4) | Rules Engine, builder, trascrizione e avanzamento. |
-| [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
+| [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12) | Creazione guidata a tappe, aumenti di caratteristica, selezione degli incantesimi e acquisti iniziali. |
+| [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Navigazione sul tablet, scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, Co-DM e presentazioni sincronizzate. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |
 | [v0.8](https://github.com/ImJstNickDev/Grimoria/milestone/8) | Mappe, movimento, visibilità, token e incantesimi sul VTT. |
