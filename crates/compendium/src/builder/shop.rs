@@ -4,7 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 use super::{Catalog, CatalogEntry, Diagnostic, EntryRef, choices::is_equipment};
 
@@ -62,7 +62,7 @@ pub struct PurchaseInput {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShopPrice {
-    pub amount: f64,
+    pub amount: Number,
     pub currency: Coin,
     pub original_amount: String,
     pub lot_copper: u64,

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { catalogName, referenceKey } from '../api';
-  import type { ChoiceReplacement, EntryRef, ReplacementView, SpellPurpose } from '../api';
+  import type { ChoiceReplacement, ChoiceView, EntryRef, ReplacementView, SpellPurpose } from '../api';
   import ChoiceTree from './ChoiceTree.svelte';
   import EntryDetails from './EntryDetails.svelte';
   import {
@@ -31,7 +31,7 @@
   const pactSlots = $derived(slots.filter(slot => slot.key === 'pact-magic.slots'));
   const locked = $derived(disabled || pending || !evaluation);
   const replaceLabel = 'Sostituzione di un incantesimo';
-  const overall = $derived(choiceQuota(spellChoices, input.choices));
+  const overall = $derived(activeQuota(spellChoices));
 
   type SpellLink = {name: string; entry: EntryRef; spellLevel?: number | null};
   let originals = $state<Record<string, string>>({});
@@ -56,7 +56,7 @@
   const eligible = $derived(eligibleSpellOptions(available, query));
   const pickerRanks = $derived([...new Set(eligible.map(option => option.spellLevel ?? null))].sort(compareSpellRanks));
   const chosenReplacement = $derived(activeReplacement ? input.replacements?.[activeReplacement.id]?.newOption : undefined);
-  const pickerQuota = $derived(activePool ? choiceQuota(activePool.choices, input.choices) : undefined);
+  const pickerQuota = $derived(activePool ? activeQuota(activePool.choices) : undefined);
   const pickerLabel = $derived(activePool?.label ?? replaceLabel);
   const replacementChanges = $derived(new Map(
     (evaluation?.appliedReplacements ?? []).flatMap(change => {
@@ -90,7 +90,7 @@
       const valid = ids.filter(id => availableIds.has(id));
       return ids.length > valid.length ? [{choice, valid}] : [];
     });
-    const quota = choiceQuota(pool.choices, input.choices);
+    const quota = activeQuota(pool.choices);
     return {pool, ranks, chosen, stale, quota};
   }));
   const mainRanks = $derived([...new Set([
@@ -100,7 +100,7 @@
     .map(choice => ({
       key: referenceKey(choice.source),
       name: sourceName(choice),
-      quota: choiceQuota(spellChoices.filter(other => referenceKey(other.source) === referenceKey(choice.source)), input.choices),
+      quota: activeQuota(spellChoices.filter(other => referenceKey(other.source) === referenceKey(choice.source))),
     })));
 
   function candidateKey(choiceId: string, optionId: string) {
@@ -116,11 +116,31 @@
       grant.ownerKey === referenceKey(source) && referenceKey(grant.entry) === referenceKey(entry));
   }
 
+  function activeQuota(choices: readonly ChoiceView[]) {
+    const quota = choiceQuota(choices, input.choices);
+    let released = 0;
+    if (grants.some(grant => grant.releasesPreparation)) {
+      for (const choice of choices) {
+        if (choice.spellPurpose !== 'prepared') continue;
+        const ids = input.choices[choice.id] ?? [];
+        for (const option of choice.options) {
+          if (!option.available || !option.entry || !ids.includes(option.id)) continue;
+          const current = effectiveSpell(choice.id, {...option, entry: option.entry});
+          if (isReleasedPreparation(choice.source, choice.spellPurpose, current.entry)) released++;
+        }
+      }
+    }
+    return {...quota, selected: quota.selected - released, maximum: quota.maximum - released};
+  }
+
   function acquisition(choice: {source: EntryRef; level: number}) {
-    const step = evaluation?.levels.find(level => level.level === choice.level);
-    if (step && (choice.source.entryId.startsWith('class.') || choice.source.entryId.startsWith('subclass.'))) {
-      return step.classLevel === step.level ? `Livello di classe ${step.classLevel}`
-        : `Livello di classe ${step.classLevel} · personaggio ${step.level}`;
+    const levels = evaluation?.levels ?? [];
+    const step = choice.source.entryId.startsWith('class.')
+      ? levels.slice().reverse().find(level => level.level <= choice.level && referenceKey(level.class) === referenceKey(choice.source))
+      : choice.source.entryId.startsWith('subclass.') ? levels.find(level => level.level === choice.level) : undefined;
+    if (step) {
+      return step.classLevel === choice.level ? `Livello di classe ${step.classLevel}`
+        : `Livello di classe ${step.classLevel} · personaggio ${choice.level}`;
     }
     return `Livello del personaggio ${choice.level}`;
   }

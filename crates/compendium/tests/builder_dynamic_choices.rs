@@ -504,6 +504,30 @@ fn a_later_automatic_spell_frees_its_historical_preparation_slot() {
         resolved.retained_choices[&original],
         [automatic.reference.key()]
     );
+
+    // A prior release allowed the duplicate. Reading that frozen history
+    // keeps it intact, and the next voluntary level can recover the slot once.
+    build.choices.remove(&refill_id);
+    let legacy = grimoria_compendium::builder::evaluate_advancement(&catalog, &build, 2);
+    assert!(!legacy.choices.iter().any(|row| row.id == refill_id));
+    assert!(!legacy.always_prepared_spells[0].releases_preparation);
+    build.classes.push(caster.reference.clone());
+    let new_level = grimoria_compendium::builder::evaluate_advancement(&catalog, &build, 2);
+    let recovered = new_level
+        .choices
+        .iter()
+        .find(|row| row.level == 3 && row.min == 1)
+        .expect("older confirmed build can recover its slot at the next level");
+    build
+        .choices
+        .insert(recovered.id.clone(), vec![filler.reference.key()]);
+    build.classes.push(caster.reference.clone());
+    let next = grimoria_compendium::builder::evaluate_advancement(&catalog, &build, 3);
+    assert_eq!(
+        next.retained_choices[&recovered.id],
+        [filler.reference.key()]
+    );
+    assert!(!next.choices.iter().any(|row| row.level == 4));
 }
 
 #[test]
@@ -819,7 +843,10 @@ fn a_prepared_swap_uses_the_same_class_list_and_excludes_cantrips_and_owned_spel
                 "cantrips": {"target": "progression.demo.cantrips"},
                 "prepared": {"target": "progression.demo.prepared"},
                 "preparedReplacement": true,
-                "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
+                "slots": [
+                    {"level": 1, "progression": {"target": "progression.demo.slots"}},
+                    {"level": 2, "progression": {"target": "progression.demo.higher"}}
+                ]
             }
         }),
     );
@@ -836,6 +863,7 @@ fn a_prepared_swap_uses_the_same_class_list_and_excludes_cantrips_and_owned_spel
         track("progression.demo.cantrips", &[1, 1]),
         track("progression.demo.prepared", &[1, 1]),
         track("progression.demo.slots", &[2, 3]),
+        track("progression.demo.higher", &[0, 1]),
     ];
     let mut build = BuilderInput {
         classes: vec![class.reference.clone(), class.reference],
@@ -858,7 +886,13 @@ fn a_prepared_swap_uses_the_same_class_list_and_excludes_cantrips_and_owned_spel
         replacement.candidates[0].options[0].entry.as_ref(),
         Some(&motion.reference)
     );
-    assert_eq!(replacement.options.len(), 2);
+    assert_eq!(replacement.options.len(), 3);
+    assert!(
+        replacement
+            .options
+            .iter()
+            .any(|option| option.spell_level == Some(2) && option.available)
+    );
     assert!(
         replacement
             .options

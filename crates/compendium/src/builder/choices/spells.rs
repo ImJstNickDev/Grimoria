@@ -71,14 +71,29 @@ impl<'a> Evaluation<'a> {
     pub(super) fn add_preparation_refills(&mut self) {
         let mut refills = Vec::new();
         for (reference, automatic) in &mut self.always_prepared {
-            let track = format!(
-                "{}/{}",
-                reference.key(),
-                dynamic_choices::PREPARED_SELECTION
-            );
+            let Some(&class_level) = self.class_levels.get(reference) else {
+                continue;
+            };
+            let class_key = reference.key();
+            let track = format!("{}/{}", class_key, dynamic_choices::PREPARED_SELECTION);
             let Some(choices) = self.tracks.get_mut(&track) else {
                 continue;
             };
+            let scope = format!(
+                "levels/{class_key}/{class_level}/preparation/{}",
+                self.level
+            );
+            if self.replay && self.level <= self.baseline {
+                // Replay a recovery already recorded by newer builds. An older
+                // frozen sheet can reclaim the slot at its first new level.
+                let id = format!(
+                    "{class_key}/{scope}/{}",
+                    dynamic_choices::PREPARATION_REFILL
+                );
+                if self.input.choices.get(&id).is_none_or(Vec::is_empty) {
+                    continue;
+                }
+            }
             let mut released = BTreeSet::new();
             for (entry, grants) in automatic {
                 if choices.remove(entry) {
@@ -89,15 +104,12 @@ impl<'a> Evaluation<'a> {
                 }
             }
             if !released.is_empty() {
-                refills.push((reference.clone(), track, released));
+                refills.push((reference.clone(), track, scope, class_level, released));
             }
         }
 
-        for (class, track, released) in refills {
+        for (class, track, scope, class_level, released) in refills {
             let Some(owner) = self.catalog.get(&class) else {
-                continue;
-            };
-            let Some(&class_level) = self.class_levels.get(&class) else {
                 continue;
             };
             // Keep the earlier choices in history. The automatic spell can no
@@ -115,11 +127,6 @@ impl<'a> Evaluation<'a> {
                 class_level,
                 released.len(),
                 &track,
-            );
-            let scope = format!(
-                "levels/{}/{class_level}/preparation/{}",
-                class.key(),
-                self.level
             );
             self.add_choice(owner, &scope, &definition);
         }

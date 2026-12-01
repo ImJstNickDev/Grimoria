@@ -391,8 +391,15 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
     }
     await increase.tap();
     await page.getByText(/1\s+\/\s+27\s+punti spesi/u).waitFor();
+    const abilitiesHeading = stepTitle(page, 'Punteggi di caratteristica');
+    await abilitiesHeading.evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    assert.ok(await page.evaluate(() => window.scrollY > 0));
+    for (const name of ['Indietro', 'Salva bozza', 'Avanti']) {
+      const bounds = await button(wizardNav(page), name).boundingBox();
+      assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 801, `${name}: visibile durante lo scorrimento a 360 × 800`);
+    }
     await inspectLayout(page, '09-caratteristiche-mobile', {
-      anchor: heading(page, 'Punteggi di caratteristica'), viewportOnly: true,
+      anchor: abilitiesHeading, viewportOnly: true,
     });
     await page.setViewportSize({ width: 820, height: 1180 });
     await chooseScores(page);
@@ -510,6 +517,8 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     const secondRank = 'Incantesimi di 2° livello';
     const { picker: pooledBook, opener: pooledOpener } = await openSpellPicker(page, 'Da aggiungere al libro', 'touch', secondRank);
     assert.deepEqual(await pooledBook.getByRole('heading', { level: 4 }).allTextContents(), [firstRank, secondRank]);
+    assert.equal(await field(pooledBook, 'Gruppo di acquisizione').isVisible(), false);
+    await inspectLayout(page, '12b-incantesimi-per-livello-tablet', { viewportOnly: true });
     const lowerPick = pooledBook.getByRole('listitem').filter({ has: button(page, 'Sigillo di carta') });
     await lowerPick.getByText('Livello di classe 3', { exact: true }).waitFor();
     await button(lowerPick, 'Aggiungi Sigillo di carta').tap();
@@ -1265,7 +1274,8 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     assert.equal(await oldCatalog.ready.promise, 200);
     const lockPath = `${path}/catalog/lock`;
     const { value: lock } = await dm.request(lockPath);
-    const reduced = lock.releaseIds.filter(id => id !== releases['qa.atlas']);
+    const retired = new Set([releases['qa.atlas'], releases['qa.estuary']]);
+    const reduced = lock.releaseIds.filter(id => !retired.has(id));
     const changeLock = (releaseIds, expectedReleaseIds) => dm.request(lockPath, {
       method: 'PUT', body: { ruleset: '2024', releaseIds, expectedReleaseIds },
     });
@@ -1274,7 +1284,10 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
       await releasePreview(oldCatalog);
       assert.equal(await lineage.count(), 0);
     } finally {
-      await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, reduced));
+      const { value: current } = await dm.request(lockPath);
+      if (current.releaseIds.length !== lock.releaseIds.length) {
+        await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, current.releaseIds));
+      }
     }
 
     await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });

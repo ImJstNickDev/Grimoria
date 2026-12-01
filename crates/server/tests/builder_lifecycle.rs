@@ -468,6 +468,45 @@ async fn discard_requires_the_creation_visit_and_preserves_a_concurrent_save_or_
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn canonically_persists_structured_profile_ages(db: PgPool) {
+    let fixture = Fixture::new(&db).await;
+    let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"guided","name":"Cenerino"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let path = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    let mut revision = draft["revision"].as_i64().unwrap();
+    for (number, age) in [("0e999999999999999999999999", 0), ("1.0", 1), ("1e0", 1)] {
+        let body = format!(
+            r#"{{"revision":{revision},"name":"Cenerino","build":{{"profile":{{"age":{{"value":{number},"unit":"year"}}}}}}}}"#
+        );
+        let (status, saved) = request(
+            &fixture.app,
+            &fixture.player,
+            Method::PUT,
+            &path,
+            serde_json::from_str(&body).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{number}: {saved}");
+        revision = saved["revision"].as_i64().unwrap();
+        let (status, reopened) =
+            request(&fixture.app, &fixture.player, Method::GET, &path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{reopened}");
+        let expected = json!({"value":age,"unit":"year"});
+        assert_eq!(saved["build"]["profile"]["age"], expected);
+        assert_eq!(reopened["build"]["profile"]["age"], expected);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn character_profile_survives_draft_reopening_and_respects_sheet_visibility(db: PgPool) {
     let fixture = Fixture::new(&db).await;
     let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
@@ -1867,6 +1906,9 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             entry("currency.shop.copper","Copper","dm",json!({"symbol":"CP","exchange":{"amount":0.01,"currency":{"target":"currency.shop.gold"}}})),
             entry("currency.shop.trade-token","Trade token","public",json!({"symbol":"tok"})),
             entry("currency.shop.exchange-hidden","Workshop copper","public",json!({"symbol":"cp","exchange":{"amount":0.1,"currency":{"target":"currency.shop.hidden"}}})),
+            entry("currency.shop.rounded-exchange","Nonstandard copper","public",json!({
+                "symbol":"cp","exchange":{"amount":decimal("0.01000000000000000001"),"currency":{"target":"currency.shop.gold"}}
+            })),
             entry("currency.shop.hidden","Hidden money","dm",json!({"symbol":"SP"})),
             entry("item.shop.rope","Rope","public",json!({"cost":{"amount":3,"currency":{"target":"currency.shop.gold"}}})),
             entry("item.shop.bullet","Bullet","public",json!({"cost":{"amount":0.2,"currency":{"target":"currency.shop.copper"}}})),
@@ -1876,6 +1918,9 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             entry("item.shop.precise","Ziggurat","public",json!({"cost":{"amount":decimal("80000000000000.01"),"currency":{"target":"currency.shop.gold"}}})),
             entry("item.shop.maximum","Zodiac","public",json!({"cost":{"amount":decimal("90071992547409.91"),"currency":{"target":"currency.shop.gold"}}})),
             entry("item.shop.overflow","Zoo","public",json!({"cost":{"amount":decimal("90071992547409.92"),"currency":{"target":"currency.shop.gold"}}})),
+            entry("item.shop.rounded-exchange","Nonstandard fare","public",json!({
+                "cost":{"amount":3,"currency":{"target":"currency.shop.rounded-exchange"}}
+            })),
             entry("item.shop.secret","Secret Object","dm",json!({"cost":{"amount":1,"currency":{"target":"currency.shop.gold"}}})),
             entry("item.shop.sealed-price","Sealed Price","public",json!({"cost":{"amount":1,"currency":{"target":"currency.shop.hidden"}}}))
         ]
@@ -1898,7 +1943,11 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{lock}");
-    for item in ["item.shop.bullet", "item.shop.exchange-hidden"] {
+    for item in [
+        "item.shop.bullet",
+        "item.shop.exchange-hidden",
+        "item.shop.rounded-exchange",
+    ] {
         let (status, detail) = request(
             &fixture.app,
             &fixture.player,
@@ -2064,6 +2113,10 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{quote}");
+    assert_eq!(
+        quote["evaluation"]["shop"]["purchases"][0]["price"]["amount"].to_string(),
+        "80000000000000.01"
+    );
     assert_eq!(quote["evaluation"]["complete"], true, "{quote}");
     assert_eq!(
         quote["evaluation"]["shop"]["purchases"][0]["price"]["originalAmount"],

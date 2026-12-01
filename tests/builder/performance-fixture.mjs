@@ -47,7 +47,7 @@ async function setupDraft(environment, actor, name, classId, speciesId, wizardSt
   const { path, ref } = environment;
   const draft = await createDraft(actor, path, { mode: 'guided' });
   const build = {
-    species: ref(speciesId), background: ref(content.chartmaker), classes: [ref(classId)],
+    species: ref(speciesId), background: ref(content.foldsmith), classes: [ref(classId)],
     abilities: { method: 'standard-array', scores: standardScores }, choices: {},
   };
   return saveDraft(actor, path, draft, { name, build, wizardStep });

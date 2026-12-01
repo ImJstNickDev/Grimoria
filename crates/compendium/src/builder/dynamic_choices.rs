@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::{Catalog, CatalogEntry, EntryRef, SpellPurpose, progression};
 
 pub(super) const PREPARED_SELECTION: &str = "spells-prepared";
+pub(super) const PREPARATION_REFILL: &str = "spells-preparation-refill";
 
 pub(super) fn spell_level(entry: &CatalogEntry) -> Option<u8> {
     if entry.kind == "spell" {
@@ -303,7 +304,7 @@ pub(super) fn restore_preparation(
         .map(|_| format!("{}/spellbook", owner.reference.key()));
     let options = spell_options(&spells, 1..=ceiling, track, book.as_deref(), true);
     let mut choice = group(
-        "spells-preparation-refill",
+        PREPARATION_REFILL,
         "Riassegna la preparazione",
         count as u64,
         options,
