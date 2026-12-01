@@ -43,7 +43,8 @@
     <ProgressionPreview {campaignId} {catalogRevision} reference={option.entry} classLevel={progress.classLevel} unlock={progress.unlock} />
   {:else if option.entry}
     <EntryDetails {campaignId} {catalogRevision} reference={option.entry} showMetadata={!dialog} readDetails={previewReader?.read} />
-  {:else if description}
+  {/if}
+  {#if description && description.trim() !== loadedPreview?.text.trim()}
     <p class="option-description">{description}</p>
   {/if}
 {/snippet}

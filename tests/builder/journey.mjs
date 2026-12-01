@@ -92,13 +92,18 @@ async function openSheet(page, name, touch = false) {
   await heading(page, name).waitFor();
 }
 
-async function action(page, method, pathname, status, run) {
-  const [response] = await Promise.all([
-    page.waitForResponse(response => response.request().method() === method && new URL(response.url()).pathname === `/api/v1${pathname}`),
-    run(),
-  ]);
-  assert.equal(response.status(), status, `${method} ${pathname}: ${await response.text()}`);
-  return response.json();
+async function action(page, method, pathname, status, run, { readBody = true } = {}) {
+  const response = page.waitForResponse(result =>
+    result.request().method() === method && new URL(result.url()).pathname === `/api/v1${pathname}`,
+  ).then(async result => {
+    if (result.status() !== status) {
+      const body = await result.text().catch(() => '');
+      assert.equal(result.status(), status, `${method} ${pathname}: ${body}`);
+    }
+    return readBody ? result.json() : undefined;
+  });
+  const [value] = await Promise.all([response, run()]);
+  return value;
 }
 
 async function screenshot(page, label, { anchor, viewportOnly = false, preserveScroll = false } = {}) {
@@ -249,6 +254,14 @@ async function selectKitWithDelayedResponse(page, draftPath, source, name) {
   };
   await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
   await page.route(routeMatches, handler, { times: 1 });
+  const review = await source.evaluateHandle(el => {
+    let seen = false;
+    const observer = new MutationObserver(() => {
+      seen ||= [...el.querySelectorAll('small')].some(label => label.textContent.trim() === 'Da rivedere');
+    });
+    observer.observe(el, { subtree: true, childList: true, characterData: true });
+    return { flashed: () => seen, observer };
+  });
   try {
     await choice(source, name).tap();
     assert.equal(await pending.promise, 200);
@@ -259,6 +272,11 @@ async function selectKitWithDelayedResponse(page, draftPath, source, name) {
     deliver.resolve();
   }
   await assertCollapsedKit(source, name);
+  assert.equal(await review.evaluate(probe => {
+    probe.observer.disconnect();
+    return probe.flashed();
+  }), false, 'Nessun lampeggio di revisione per una scelta valida');
+  await review.dispose();
 }
 
 async function consultCompendium(page, mode, read) {
@@ -1346,7 +1364,7 @@ async function desktopWeaponPreview(actor, draft) {
     await resumeWizard(page, draft);
     await moveToStep(page, 'Opzioni');
     const option = page.locator('.step-option').filter({ hasText: 'Lancia da rete' });
-    await option.getByText('Lancia da rete', { exact: true }).hover();
+    await option.hover({ position: { x: 16, y: 16 } });
     const tooltip = page.getByRole('tooltip').filter({ hasText: 'Maestria · Sospinta' });
     await tooltip.getByText(/Il colpo spinge il bersaglio verso il mare/u).waitFor();
     await tooltip.getByText('Galleggiante', { exact: false }).waitFor();
@@ -1378,7 +1396,7 @@ async function desktopOriginOverlay(actor, draft) {
     const tooltip = page.getByRole('tooltip').filter({ hasText: 'I suoi fari segnalano la via verso l’isola.' });
     const dialog = page.getByRole('dialog', { name: 'Gente dei fari', exact: true });
     const option = choice(page, 'Gente dei fari');
-    await page.locator('.choice-card').filter({ has: option }).locator('.choice-name').hover();
+    await page.locator('.choice-card').filter({ has: option }).hover({ position: { x: 16, y: 16 } });
     await tooltip.waitFor();
     assert.equal(await dialog.count(), 0);
     assert.deepEqual(await choiceGridState(page), before);
@@ -1752,13 +1770,14 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
       method: 'PUT', body: { ruleset: '2024', releaseIds, expectedReleaseIds },
     });
     try {
-      await action(page, 'GET', draftPath, 200, () => changeLock(reduced, lock.releaseIds));
+      await action(page, 'GET', draftPath, 200, () => changeLock(reduced, lock.releaseIds), { readBody: false });
       await releasePreview(oldCatalog);
+      await saltCard.waitFor();
       assert.equal(await lineage.count(), 0);
     } finally {
       const { value: current } = await dm.request(lockPath);
       if (current.releaseIds.length !== lock.releaseIds.length) {
-        await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, current.releaseIds));
+        await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, current.releaseIds), { readBody: false });
       }
     }
 
@@ -1798,7 +1817,7 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     const revealPath = `${path}/catalog/entries/${content.secretGlass}/revelations/${challenger.id}?releaseId=${releases['qa.atlas']}`;
     const secretName = 'Lente della carta segreta';
     const secretDetail = page.getByText('Mostra una seconda carta.', { exact: true });
-    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'PUT', body: {}, status: 204 }));
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'PUT', body: {}, status: 204 }), { readBody: false });
     await moveToStep(page, 'Equipaggiamento e acquisti');
     await field(page, 'Cerca nel catalogo').fill(secretName);
     await button(page, `Dettagli di ${secretName}`).click();
@@ -1806,7 +1825,7 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     const beforeConceal = holdPreview();
     await button(page, `Aggiungi ${secretName}`).click();
     assert.equal(await beforeConceal.ready.promise, 200);
-    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'DELETE', status: 204 }));
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'DELETE', status: 204 }), { readBody: false });
     await releasePreview(beforeConceal);
     assert.equal(await secretDetail.count(), 0);
     assert.equal(await page.getByText(secretName, { exact: true }).count(), 0);

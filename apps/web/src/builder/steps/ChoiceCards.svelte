@@ -175,7 +175,7 @@
     min-width: 0;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    align-content: center;
+    align-content: start;
     align-items: center;
     gap: .25rem .5rem;
     padding: .75rem .75rem .25rem;
@@ -188,7 +188,15 @@
   .choice-check { margin-inline-end: .25em; }
   .choice-unavailable { display: block; }
   .selected .choice-status { color: var(--gold); }
-  .choice-detail { position: relative; z-index: 1; grid-column: 2; grid-row: 2; align-self: end; padding-inline-end: .25rem; }
+  .choice-detail {
+    position: relative;
+    z-index: 1;
+    grid-column: 2;
+    grid-row: 2;
+    align-self: end;
+    padding-inline-end: .5rem;
+    padding-block-end: .25rem;
+  }
   @media (max-width: 31rem) {
     .choice-index-grid, .choice-index-grid.illustrated { grid-template-columns: minmax(0, 1fr); }
     .choice-card.illustrated { grid-template-columns: 4.75rem minmax(0, 1fr) auto; }
