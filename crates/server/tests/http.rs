@@ -121,3 +121,46 @@ async fn runtime_web_directory_serves_the_shell_and_revalidates_its_worker() {
     assert_eq!(worker.status(), StatusCode::OK);
     assert_eq!(worker.headers()[header::CACHE_CONTROL], "no-cache");
 }
+
+#[tokio::test]
+async fn mutable_shell_is_served_even_after_a_newer_image_was_cached() {
+    let (app, web) = test_router().await;
+    fs::create_dir(web.path().join("assets")).unwrap();
+    fs::write(
+        web.path().join("assets/index-abc123.js"),
+        "// fingerprinted",
+    )
+    .unwrap();
+    let conditional_request = |path| {
+        Request::builder()
+            .uri(path)
+            .header(header::IF_MODIFIED_SINCE, "Fri, 01 Jan 2100 00:00:00 GMT")
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    for (path, expected) in [
+        ("/", "<h1>Grimoria</h1>"),
+        ("/index.html", "<h1>Grimoria</h1>"),
+        ("/sw.js", "// fixture"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(conditional_request(path))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        assert!(!response.headers().contains_key(header::LAST_MODIFIED));
+        assert_eq!(
+            to_bytes(response.into_body(), 1024).await.unwrap(),
+            expected
+        );
+    }
+
+    let asset_path = "/assets/index-abc123.js";
+    let asset = request(app.clone(), Method::GET, asset_path).await;
+    assert!(asset.headers().contains_key(header::LAST_MODIFIED));
+    let cached = app.oneshot(conditional_request(asset_path)).await.unwrap();
+    assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+}
