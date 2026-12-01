@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { catalogBatchJourney } from './catalog-batch.test.mjs';
+import { catalogLoadingJourney } from './catalog-loading.mjs';
 import { guidedExitJourney } from './exit-journey.mjs';
 import {
   conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney,
@@ -30,6 +31,10 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
     assert.ok(catalog.entries.every(entry => entry.source !== 'leggio2014'));
     await player.request(`${path}/catalog/entries/${content.olderClass}`, { status: 404 });
     await player.request(`${path}/catalog/entries/${content.olderSpecies}`, { status: 404 });
+  });
+
+  await t.test('l’apertura non scarica le pagine di armature e scudi e mantiene i riferimenti puntuali', async t => {
+    await catalogLoadingJourney(environment, message => t.diagnostic(message));
   });
 
   await t.test('le miniature autorizzate si caricano dal pack e seguono il lock dei manuali', async () => {

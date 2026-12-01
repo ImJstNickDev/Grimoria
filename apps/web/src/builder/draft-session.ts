@@ -75,7 +75,7 @@ function sameSpeciesChoices(current: BuildInput['choices'] | undefined, evaluate
 }
 
 export function wizardNavigation(step: WizardStep, build: BuildInput | undefined,
-  evaluation: Evaluation | null, evaluatedBuild: BuildInput | null) {
+  evaluation: Evaluation | null, evaluatedBuild: BuildInput | null, choicesPending = false) {
   // An older preview can still confirm a branch if its inputs match the working draft.
   const lineageConfirmed = evaluation && evaluatedBuild && sameEntry(build?.species, evaluatedBuild.species)
     && sameSpeciesChoices(build?.choices, evaluatedBuild.choices);
@@ -83,9 +83,12 @@ export function wizardNavigation(step: WizardStep, build: BuildInput | undefined
   const evaluatedClasses = evaluatedBuild?.classes ?? [];
   const subclassConfirmed = evaluation && classes.length === evaluatedClasses.length
     && classes.every((reference, index) => sameEntry(reference, evaluatedClasses[index]));
-  const lineage = !build?.species ? false : lineageConfirmed ? hasLineageStep(evaluation) : null;
-  const subclass = !classes.length ? false : subclassConfirmed ? hasSubclassStep(evaluation) : null;
-  const steps = wizardPath(lineage ?? hasLineageStep(evaluation), subclass ?? hasSubclassStep(evaluation), step);
+  const knownLineage = hasLineageStep(evaluation);
+  const knownSubclass = hasSubclassStep(evaluation);
+  // During a preview, changed prerequisites can open a previously absent step.
+  const lineage = !build?.species ? false : lineageConfirmed && (!choicesPending || knownLineage) ? knownLineage : null;
+  const subclass = !classes.length ? false : subclassConfirmed && (!choicesPending || knownSubclass) ? knownSubclass : null;
+  const steps = wizardPath(lineage ?? knownLineage, subclass ?? knownSubclass, step);
   const index = steps.findIndex(item => item.id === step);
   const fallback: WizardStep | undefined = step === 'lineage' && lineage === false ? 'species'
     : step === 'subclass' && subclass === false ? 'class' : undefined;

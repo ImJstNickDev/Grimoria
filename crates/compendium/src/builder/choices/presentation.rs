@@ -101,8 +101,15 @@ impl<'a> Evaluation<'a> {
             || (group.step.is_none()
                 && group.equipment != Some(false)
                 && inferred == Some(ChoiceStep::Equipment));
+        let lineage = !equipment
+            && root == Some("species")
+            && group.step.is_none_or(|step| step == ChoiceStep::Species)
+            && !group.options.is_empty()
+            && group.options.iter().all(is_lineage_option);
         let step = if equipment {
             ChoiceStep::Equipment
+        } else if lineage {
+            ChoiceStep::Species
         } else {
             group.step.unwrap_or_else(|| {
                 if let Some(step) = inferred.filter(|step| *step != ChoiceStep::Equipment) {
@@ -119,10 +126,6 @@ impl<'a> Evaluation<'a> {
                 }
             })
         };
-        let lineage = root == Some("species")
-            && step == ChoiceStep::Species
-            && !group.options.is_empty()
-            && group.options.iter().all(is_lineage_option);
         Presentation {
             step,
             equipment,

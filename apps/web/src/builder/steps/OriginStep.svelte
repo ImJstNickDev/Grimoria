@@ -32,12 +32,13 @@
       problem: step === 'background' && !available && eligibilityProblem ? diagnosticLabel(eligibilityProblem) : undefined,
     })));
   const originChoices = $derived(!pending ? evaluation?.choices.filter(choice => sameEntry(choice.source, reference)) ?? [] : []);
-  const choices = $derived(originChoices.filter(choice => !choice.lineage && choice.step === step && !equipmentChoice(choice, evaluation?.choices ?? [])));
+  const sourceChoices = $derived(originChoices.filter(choice => choice.step === step && !equipmentChoice(choice, evaluation?.choices ?? [])));
+  const choices = $derived(sourceChoices.filter(choice => !choice.lineage));
   const otherChoices = $derived(originChoices.filter(choice => !choice.lineage
     && (choice.step !== step || equipmentChoice(choice, evaluation?.choices ?? []))));
-  const lineage = $derived(originChoices.filter(choice => choice.lineage).flatMap(choice => choice.options
+  const relatedEntries = $derived(sourceChoices.flatMap(choice => choice.options
     .flatMap(option => option.entry && evaluation?.retainedChoices[choice.id]?.includes(option.id) ? [option.entry] : [])));
-  const targets = $derived(reference ? [reference, ...lineage] : []);
+  const targets = $derived(reference ? [reference, ...relatedEntries] : []);
   const grants = $derived(!pending ? (evaluation?.grants ?? []).filter(grant => targets.some(target => {
     return sameEntry(grant.source, target) || grant.alsoGrantedBy?.some(origin => sameEntry(origin.source, target));
   })) : []);

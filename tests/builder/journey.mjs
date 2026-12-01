@@ -308,6 +308,9 @@ async function selectKitWithDelayedResponse(page, draftPath, source, name) {
     assert.equal(await source.getByText('Da rivedere', { exact: true }).count(), 0);
     assert.equal(await kitToggle(source).getAttribute('aria-expanded'), 'true');
     await screenshot(page, 'equipaggiamento-scelta-in-attesa', { anchor: source, viewportOnly: true });
+    await kitToggle(source).tap();
+    await assertCollapsedKit(source, name, 'In verifica');
+    await kitToggle(source).tap();
   } finally {
     deliver.resolve();
   }
@@ -573,7 +576,13 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await selectCard(page, 'Gente di sale', 'touch');
     await moveToStep(page, 'Livello', 'touch');
     await page.getByText('Passo 2 di 13', { exact: true }).waitFor();
-    await moveToStep(page, 'Specie', 'touch');
+    const saltDraft = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
+    const staleLineage = await saveDraft(prepared, path, saltDraft, { wizardStep: 'lineage' });
+    await resumeWizard(page, staleLineage, true);
+    await stepTitle(page, 'Specie').waitFor();
+    await page.getByRole('status').filter({ hasText: 'La specie attuale non richiede la scelta di un lignaggio.' }).waitFor();
+    const { value: unchangedLineage } = await prepared.request(draftPath);
+    assert.deepEqual([unchangedLineage.wizardStep, unchangedLineage.revision], ['lineage', staleLineage.revision]);
     await selectCard(page, 'Gente delle vele', 'touch');
     await moveToStep(page, lineageStep, 'touch');
     const lineage = choice(page, 'Sangue di foschia');
@@ -690,7 +699,7 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     assert.equal(await backgroundKitToggle.getAttribute('aria-expanded'), 'true');
     await classKitToggle.tap();
     await assertCollapsedKit(classKit, 'Nessuna scelta');
-    assert.equal(await choice(classKit, 'Fondo per il viaggio').count(), 0);
+    await choice(classKit, 'Fondo per il viaggio').waitFor({ state: 'hidden' });
     assert.equal(await backgroundKitToggle.getAttribute('aria-expanded'), 'true');
     await classKitToggle.tap();
     await selectKitWithDelayedResponse(page, draftPath, classKit, 'Fondo per il viaggio');
@@ -984,8 +993,10 @@ export async function publishedDraftJourney({ path, dm, challenger, publishedBui
       assert.equal(before.wizardStep, draft.wizardStep);
       for (const [key, value] of Object.entries(draft.build)) assert.deepEqual(before.build[key], value, key);
       await resumeWizard(page, draft);
-      await stepTitle(page, stepNames[draft.wizardStep]).waitFor();
-      await page.getByText(stepPosition(stepNames[draft.wizardStep]), { exact: true }).waitFor();
+      const currentStep = stepNames[draft.wizardStep];
+      await stepTitle(page, currentStep).waitFor();
+      const pathWithSubclass = steps.filter(name => name !== lineageStep);
+      await page.getByText(`Passo ${pathWithSubclass.indexOf(currentStep) + 1} di 13`, { exact: true }).waitFor();
       if (draft.wizardStep === 'class') {
         assert.equal(await choice(page, 'Lettore delle secche').isChecked(), true);
         await moveToStep(page, 'Sottoclasse', 'keyboard');
@@ -1341,12 +1352,12 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
     await styleDetails.getByText('Mantieni l’equilibrio sui moli quando sale la marea.', { exact: true }).waitFor();
     await button(styleDetails, 'Chiudi').tap();
     await assertFocus(tideDetails);
-    await assertCardSelection(tideStyle, 'Selezione attuale', false);
+    await assertCardSelection(tideStyle, 'Selezionata', false);
     await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(tideStyle, 'touch'));
-    await assertCardSelection(tideStyle, 'Selezione attuale', true);
+    await assertCardSelection(tideStyle, 'Selezionata', true);
     await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(foamStyle, 'keyboard'));
-    await assertCardSelection(foamStyle, 'Selezione attuale', true);
-    await assertCardSelection(tideStyle, 'Selezione attuale', false);
+    await assertCardSelection(foamStyle, 'Selezionata', true);
+    await assertCardSelection(tideStyle, 'Selezionata', false);
 
     await moveToStep(page, 'Competenze e lingue', 'touch');
     const languages = groupName => page.getByRole('group', { name: groupName, exact: true });
@@ -1683,7 +1694,12 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
     }), [320, 320]);
     assert.equal(await page.evaluate(async url => Boolean(await caches.match(url)), response.url()), false);
     assert.equal(await illustratedChoice.getAttribute('aria-labelledby') !== null, true);
-    assert.match(await illustratedChoice.getAttribute('aria-describedby'), /-source$/u);
+    const descriptions = await illustratedChoice.evaluate(input => input.getAttribute('aria-describedby').split(' ')
+      .map(id => document.getElementById(id)?.textContent.trim()));
+    assert.ok(descriptions.includes('Synthetic Bank · 2024'), 'Il nome del manuale descrive la scelta');
+    assert.deepEqual(await speciesChoices.getByRole('heading', { level: 3 }).allTextContents(), [
+      'Synthetic Handbook 2024 · 2024', 'Synthetic Atlas · 2024', 'Synthetic Bank · 2024',
+    ]);
     await placeholder.waitFor();
 
     await portraits.nth(1).waitFor();
@@ -1938,6 +1954,14 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     await releasePreview(beforeSave);
     await moveToStep(page, lineageStep);
     await lineage.waitFor();
+    await moveToStep(page, 'Livello');
+    const levelPreview = holdPreview();
+    await chooseLevel(page, 2);
+    assert.equal(await levelPreview.ready.promise, 200);
+    await moveToStep(page, lineageStep);
+    await releasePreview(levelPreview);
+    await moveToStep(page, 'Livello');
+    await action(page, 'POST', evaluatePath, 200, () => chooseLevel(page, 1));
     await moveToStep(page, 'Specie');
     await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await button(page, 'Salva bozza').isDisabled(), true);

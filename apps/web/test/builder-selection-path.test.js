@@ -71,7 +71,7 @@ test('a species change waits for its own evaluation before advancing past a poss
 
 test('subclass navigation reuses a confirmed allocation while an unrelated edit is pending', () => {
   const updated = {...draft.build, choices: {language: ['signs']}};
-  const sameAllocation = wizardNavigation('class', updated, evaluation, draft.build);
+  const sameAllocation = wizardNavigation('class', updated, evaluation, draft.build, true);
   assert.equal(sameAllocation.waiting, false);
   assert.equal(sameAllocation.next.id, 'subclass');
   const lowerLevel = {...updated, classes: [classRef]};
@@ -81,7 +81,7 @@ test('subclass navigation reuses a confirmed allocation while an unrelated edit 
 test('going back from Level keeps a confirmed lineage through edits from another origin', () => {
   const report = {...evaluation, choices: [lineage, group]};
   const edited = {...draft.build, choices: {'wordbook@example@1.0.0@1/character-languages/initial': ['signals']}};
-  const path = wizardNavigation('level', edited, report, draft.build);
+  const path = wizardNavigation('level', edited, report, draft.build, true);
   assert.equal(path.previous.id, 'lineage');
   assert.equal(path.phase, 3);
 });
@@ -90,6 +90,12 @@ test('a species choice that could open nested lineages has to finish evaluating 
   const groupId = 'species.lantern@example@1.0.0@1/species/inheritance';
   const updated = {...draft.build, choices: {[groupId]: ['torch']}};
   assert.equal(wizardNavigation('species', updated, evaluation, draft.build).waiting, true);
+});
+
+test('a pending prerequisite change cannot skip a subclass that was previously unavailable', () => {
+  const noUnlock = {...evaluation, choices: []};
+  const updated = {...draft.build, abilities: {method: 'standard-array', scores: {wis: 14}}};
+  assert.equal(wizardNavigation('class', updated, noUnlock, draft.build, true).waiting, true);
 });
 
 test('an optional saved step remains visible while loading and returns to its parent once unavailable', () => {

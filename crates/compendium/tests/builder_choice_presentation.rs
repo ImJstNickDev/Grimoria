@@ -137,7 +137,12 @@ fn lineage_classification_survives_catalog_filtering_without_exposing_hidden_opt
             {"id":"branch", "label":"Generic label", "min":1, "max":1,
              "options":[{"id":"private-branch", "entry":{"target":"lineage.demo.hidden"}}]},
             {"id":"grant", "min":0, "max":1,
-             "options":[{"id":"grant", "grants":[{"kind":"entry", "entry":{"target":"lineage.demo.shore"}}]}]},
+             "options":[{"id":"grant", "grants":[
+                 {"kind":"entry", "entry":{"target":"lineage.demo.shore"}},
+                 {"kind":"entry", "entry":{"target":"spell.demo.tide"}}
+             ]}]},
+            {"id":"explicit", "min":0, "max":1, "step":"options",
+             "options":[{"id":"trial", "entry":{"target":"lineage.demo.shore"}}]},
             {"id":"lineage", "min":0, "max":1, "step":"species",
              "options":[{"id":"other", "grants":[{"kind":"rule", "description":"Generic rule"}]}]}
         ]}),
@@ -147,7 +152,9 @@ fn lineage_classification_survives_catalog_filtering_without_exposing_hidden_opt
         ..Default::default()
     };
     let lineage = entry("lineage.demo.shore", json!({}));
-    let result = serde_json::to_value(evaluate(&[species, lineage.clone()], &input)).unwrap();
+    let spell = entry("spell.demo.tide", json!({"level": 0}));
+    let result =
+        serde_json::to_value(evaluate(&[species, lineage.clone(), spell], &input)).unwrap();
     let hidden = choice(&result, "/branch");
     assert_eq!(hidden["lineage"], true);
     assert_eq!(hidden["options"], json!([]));
@@ -159,7 +166,11 @@ fn lineage_classification_survives_catalog_filtering_without_exposing_hidden_opt
 
     let grant = choice(&result, "/grant");
     assert_eq!(grant["lineage"], true);
+    assert_eq!(grant["step"], "species");
     assert_eq!(grant["options"][0]["entry"], json!(lineage.reference));
+    let explicit = choice(&result, "/explicit");
+    assert!(explicit.get("lineage").is_none());
+    assert_eq!(explicit["step"], "options");
     assert!(choice(&result, "/lineage").get("lineage").is_none());
 }
 

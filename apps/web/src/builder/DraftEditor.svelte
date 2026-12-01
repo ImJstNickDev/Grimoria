@@ -45,11 +45,12 @@
   const freshTranscription = newTranscription();
   const dataRequests = latestRequest();
   const catalogRequests = latestRequest();
-  const nameRequests = latestRequest();
   const previews = latestRequest();
+  const catalogKinds = ['class', 'species', 'background'];
   const quantityDebounceMs = 120;
   const reauthorizationStatuses = [401, 403, 404];
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let nameRequest: {controller: AbortController; requested: Set<string>} | undefined;
   let disposed = false;
   let refreshAfterWrite = false;
   let heading = $state<HTMLHeadingElement>();
@@ -84,7 +85,6 @@
   const wizard = $derived(session.wizard?.draftId === draftId ? session.wizard : null);
   const wizardStep = $derived(wizard?.step ?? 'species');
   const confirmed = $derived(confirmation?.evaluation ?? null);
-  const navigation = $derived(wizardNavigation(wizardStep, work?.build, confirmed, confirmation?.build ?? null));
   const wizardDirty = $derived(hasUnsavedWizardStep(wizard));
   const workToKeep = $derived(Boolean(work?.dirty || wizardDirty || provisional || !profileValid));
   let skippedStep = $state<'lineage' | 'subclass'>();
@@ -113,6 +113,8 @@
   const previewing = $derived(previewKind !== null);
   const busy = $derived(!ownsDraft || writing !== null || conflict);
   const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict);
+  const navigation = $derived(wizardNavigation(wizardStep, work?.build, confirmed, confirmation?.build ?? null,
+    pending && previewKind !== 'purchase-quantity'));
   const originReview = $derived(loadedOriginReview || evaluation?.originChoicesNeedReview === true);
   const noActiveSlot = $derived(Boolean(activeCharacterId && activeCharacterId !== draft?.legacyCharacterId));
   const canActivate = $derived(
@@ -210,15 +212,12 @@
 
   async function loadCatalog() {
     const context = scope;
+    clearCatalog();
     const request = catalogRequests.begin();
+    nameRequest = {controller: new AbortController(), requested: new Set()};
     catalogLoading = true;
-    nameRequests.cancel();
-    catalog = [];
-    referenceLabels = [];
-    catalogError = '';
     try {
-      const kinds = draft?.mode === 'transcription' ? ['class', 'species', 'background'] : ['class', 'species', 'background', 'armor', 'shield'];
-      const entries = await readCatalogKinds(campaignId, kinds, request.signal);
+      const entries = await readCatalogKinds(campaignId, catalogKinds, request.signal);
       if (request.current() && scope === context) catalog = entries;
     } catch (error) {
       if (!request.current() || scope !== context) return;
@@ -230,28 +229,45 @@
   }
 
   $effect(() => {
-    const report = confirmed;
+    const evaluated = confirmation;
     const source = catalog;
+    const loading = catalogLoading;
     const transcription = draft?.mode === 'transcription' ? work?.transcription : null;
-    const refs = transcription ? transcriptionReferences(transcription) : report?.references
-      ?? report?.grants.flatMap(grant => grant.benefit.entry ? [grant.source, grant.benefit.entry] : [grant.source]);
-    if (refs?.length) untrack(() => void resolveReferenceLabels(refs, source));
-    return () => nameRequests.cancel();
+    const report = evaluated?.evaluation;
+    const reportRefs = report?.references ?? report?.grants.flatMap(grant => grant.benefit.entry ? [grant.source, grant.benefit.entry] : [grant.source]);
+    const refs = transcription ? transcriptionReferences(transcription) : evaluated ? [
+      ...(reportRefs ?? []),
+      // The report may omit equipped entries that need review or purchases from an invalid cart.
+      ...(evaluated.build.equipped ?? []),
+      ...(evaluated.build.purchases?.map(row => row.entry) ?? []),
+    ] : [];
+    const needed = loading ? refs.filter(ref => !catalogKinds.includes(ref.entryId.split('.', 1)[0])) : refs;
+    if (needed.length) untrack(() => void resolveReferenceLabels(needed, source));
   });
 
   async function resolveReferenceLabels(refs: EntryRef[], primary: CatalogOption[]) {
     const context = scope;
-    const request = nameRequests.begin();
-    const known = new Set([...primary, ...referenceLabels].map(option => referenceKey(option.reference)));
+    const request = nameRequest;
+    if (!request) return;
+    const known = new Set(primary.map(option => referenceKey(option.reference)));
     const distinct = new Map(refs.map(ref => [referenceKey(ref), ref]));
-    const results = await Promise.allSettled([...distinct].filter(([key]) => !known.has(key)).map(async ([, reference]) => {
-      const {id, packId, version, revision, kind, name, source, sourceName, edition, family, data} = await readEntry(campaignId, reference, undefined, request.signal);
-      if (id !== reference.entryId || packId !== reference.packId || version !== reference.packVersion || revision !== reference.revision) return null;
-      const proficiencyCategory = kind === 'proficiency' && typeof data.category === 'string' ? data.category : undefined;
-      return {reference, kind, name, source, sourceName, edition, family, selectable: false, proficiencyCategory};
+    const missing = [...distinct].filter(([key]) => !known.has(key) && !request.requested.has(key));
+    const results = await Promise.all(missing.map(async ([key, reference]) => {
+      request.requested.add(key);
+      try {
+        const {id, packId, version, revision, kind, name, source, sourceName, edition, family, data, price} =
+          await readEntry(context.campaignId, reference, undefined, request.controller.signal);
+        if (id !== reference.entryId || packId !== reference.packId || version !== reference.packVersion || revision !== reference.revision) return null;
+        const proficiencyCategory = kind === 'proficiency' && typeof data.category === 'string' ? data.category : undefined;
+        return {reference, kind, name, source, sourceName, edition, family, selectable: false, proficiencyCategory,
+          price: price && 'currency' in price ? price : undefined};
+      } catch (error) {
+        if (!reauthorizationStatuses.includes(errorStatus(error) ?? 0)) request.requested.delete(key);
+        return null;
+      }
     }));
-    if (!request.current() || scope !== context) return;
-    const entries = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+    if (request !== nameRequest || scope !== context) return;
+    const entries = results.filter(entry => entry !== null);
     if (entries.length) referenceLabels = [...referenceLabels, ...entries];
   }
 
@@ -318,7 +334,8 @@
 
   function clearCatalog() {
     catalogRequests.cancel();
-    nameRequests.cancel();
+    nameRequest?.controller.abort();
+    nameRequest = undefined;
     catalog = [];
     referenceLabels = [];
     catalogLoading = false;
@@ -573,8 +590,7 @@
   onDestroy(() => {
     disposed = true;
     dataRequests.cancel();
-    catalogRequests.cancel();
-    nameRequests.cancel();
+    clearCatalog();
     cancelPreview();
   });
 </script>
