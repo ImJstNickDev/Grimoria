@@ -126,7 +126,7 @@ La [v0.4.2 in progettazione](piano-builder-v0.4.2.md) conserva i numeri delle ta
 
 La creazione guidata segue le regole 2024 e usa le release attive nel Compendium di campagna. Il Dungeon Master può attivare il PHB 2024 insieme ai supplementi 5e adottati dal gruppo. Con il PHB 2024 attivo, il PHB 2014 resta escluso dalla selezione di campagna. Se il Dungeon Master deve ancora attivare i manuali, il Builder attende una fonte di campagna per proporne le opzioni.
 
-L’aggiornamento dei manuali è facoltativo. Per adottare una release più recente, l’Owner la controlla e la installa da **Manuali**. Il Dungeon Master la seleziona dal **Compendium** della campagna. Le schede continuano a usare le revisioni fissate e possono essere migrate singolarmente dopo aver confrontato le modifiche. [Istruzioni di aggiornamento](deploy.md#aggiornare-alla-v041)
+L’aggiornamento dei manuali è facoltativo. Per adottare una release più recente, l’Owner la controlla e la installa da **Manuali**. Il Dungeon Master la seleziona dal **Compendium** della campagna. Le schede continuano a usare le revisioni fissate e possono essere migrate singolarmente dopo aver confrontato le modifiche. [Istruzioni di aggiornamento](deploy.md#aggiornare-alla-v042)
 
 Il pacchetto può rappresentare una scelta di due competenze nel campo `choices`. Le tre abilità di questo esempio sono voci dello stesso catalogo. Il campo facoltativo `step` assegna la scelta a una tappa quando i benefici da soli non ne identificano la collocazione. Le release già installate continuano a usare i tipi delle voci e dei benefici dichiarati.
 
