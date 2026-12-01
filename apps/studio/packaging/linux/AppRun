@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+# electron-builder stages this file in place of its generated AppRun.
+# Keep Chromium responsible for starting its own sandbox.
+reject_unsandboxed_launch() {
+    printf '%s\n' 'Grimoria Studio richiede la sandbox di Chromium.' >&2
+    exit 1
+}
+
+# Electron disables its sandbox when this variable is present, even if it is empty.
+if [ "${ELECTRON_DISABLE_SANDBOX+x}" = x ]; then
+    reject_unsandboxed_launch
+fi
+
+for argument do
+    case "$argument" in
+        --no-sandbox|--no-sandbox=*|-no-sandbox|-no-sandbox=*)
+            reject_unsandboxed_launch
+            ;;
+    esac
+done
+
+if [ -n "${APPIMAGE_EXIT_AFTER_INSTALL:-}" ]; then
+    exit 0
+fi
+
+if [ -z "${APPDIR:-}" ]; then
+    # Support running AppRun directly from an extracted AppImage.
+    case "$0" in
+        */*) directory=${0%/*} ;;
+        *) directory=. ;;
+    esac
+    APPDIR=$(CDPATH='' cd -- "${directory:-/}" && pwd -P)
+fi
+export APPDIR
+export PATH="$APPDIR:$APPDIR/usr/sbin${PATH:+:$PATH}"
+export XDG_DATA_DIRS="$APPDIR/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}:/usr/share/gnome:/usr/local/share:/usr/share"
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
+
+exec "$APPDIR/grimoria-studio" "$@"

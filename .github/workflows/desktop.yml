@@ -133,7 +133,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-3-0 libnss3 libasound2 xvfb xauth dbus-x11
-      - name: Avvia e verifica AppImage
+      - name: Verifica AppImage con sandbox e senza unshare nel PATH
         if: matrix.platform == 'linux'
         run: >-
           dbus-run-session -- xvfb-run -a python apps/studio/smoke/run.py

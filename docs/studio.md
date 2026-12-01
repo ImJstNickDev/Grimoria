@@ -28,10 +28,10 @@ Per una versione pubblicata, scegliere il pacchetto della piattaforma dalla rela
 
 | Piattaforma | Pacchetto x86-64 | Ambiente di build e avvio in CI |
 | --- | --- | --- |
-| Linux | `Grimoria-Studio-Linux-x86_64.AppImage` | Ubuntu 22.04 e Xvfb. La CI esegue l’AppImage estratta con la sandbox Chromium attiva. Per avviarla dal file manager rendere eseguibile il file. |
+| Linux | `Grimoria-Studio-Linux-x86_64.AppImage` | Ubuntu 22.04 e Xvfb. La CI avvia il file AppImage in modalità di estrazione ed esecuzione, con un ambiente utente temporaneo e un `PATH` senza `unshare`. |
 | Windows | `Grimoria-Studio-Windows-x86_64.exe` | Windows Server 2025 x64. La CI installa il pacchetto NSIS, poi avvia l’eseguibile installato con il Chromium incluso nel pacchetto. |
 
-Su Linux l’AppImage richiede che il sistema consenta i namespace utente a Chromium. Le distribuzioni con restrizioni specifiche, tra cui Ubuntu 24.04 con AppArmor, richiedono una qualifica separata. [Note di rilascio di Ubuntu 24.04](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
+Su Linux l’AppImage richiede che il sistema consenta i namespace utente a Chromium per attivare la sandbox. Il comando `unshare` è facoltativo e può servire per una verifica di base con `unshare -Ur true`. Le distribuzioni con restrizioni specifiche, tra cui Ubuntu 24.04 con AppArmor, richiedono una qualifica separata. [Note di rilascio di Ubuntu 24.04](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
 
 Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa Node `24.20.0`, Electron `45.5.0`, electron-builder `26.18.0` e due lockfile npm. Studio include JavaScript generato durante il build dal pacchetto TypeScript condiviso `@grimoria/protocol`. Il workflow riutilizzabile richiede `version` (SemVer senza prefisso `v`) e `revision` (SHA completo). Le esecuzioni PR e `main` usano `0.1.0-dev` e lo SHA del checkout.
 

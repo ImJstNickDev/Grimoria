@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -190,32 +191,77 @@ def check_client(results, studio_version):
         raise RuntimeError("The shared client was allowed to open a popup")
 
 
-def linux_environment(environment, home):
+def launch_environment(args, directory):
+    environment = os.environ.copy()
+    if args.platform == "windows":
+        environment["ELECTRON_NO_ATTACH_CONSOLE"] = "1"
+        return environment
+
+    home = directory / "home"
     profile_paths = {
-        "HOME": home, "XDG_CONFIG_HOME": home / "config", "XDG_CACHE_HOME": home / "cache",
-        "XDG_DATA_HOME": home / "data", "XDG_STATE_HOME": home / "state", "XDG_RUNTIME_DIR": home / "runtime",
+        "HOME": home,
+        "XDG_CONFIG_HOME": home / "config",
+        "XDG_CACHE_HOME": home / "cache",
+        "XDG_DATA_HOME": home / "data",
+        "XDG_STATE_HOME": home / "state",
+        "XDG_RUNTIME_DIR": home / "runtime",
+        "TMPDIR": directory / "tmp",
     }
-    for name, directory in profile_paths.items():
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        environment[name] = str(directory)
-    environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    for name, location in profile_paths.items():
+        location.mkdir(mode=0o700)
+        environment[name] = str(location)
     environment["XDG_SESSION_TYPE"] = "x11"
     environment.pop("WAYLAND_DISPLAY", None)
     environment.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+    if args.directory:
+        # Exercise the shipped AppRun with a PATH that has no unshare.
+        commands = directory / "bin"
+        commands.mkdir()
+        for name in ("bash", "true", "fusermount3"):
+            if program := shutil.which(name):
+                (commands / name).symlink_to(Path(program).resolve())
+        environment["PATH"] = str(commands)
+        # Hosted smoke runners have no user FUSE mount.
+        for name in ("APPDIR", "APPIMAGE", "APPIMAGE_EXIT_AFTER_INSTALL", "ELECTRON_DISABLE_SANDBOX"):
+            environment.pop(name, None)
+        environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    return environment
+
+
+def check_appimage_rejects_unsandboxed_launch(app, directory, environment):
+    probes = [
+        (["--no-sandbox"], environment, "--no-sandbox"),
+        ([], {**environment, "ELECTRON_DISABLE_SANDBOX": "0"}, "ELECTRON_DISABLE_SANDBOX=0"),
+    ]
+    for flags, env, bypass in probes:
+        with tempfile.TemporaryFile() as output:
+            process = subprocess.Popen(
+                [app, "--ozone-platform=x11", *flags],
+                cwd=directory,
+                env=env,
+                start_new_session=True,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                status = process.wait(timeout=30)
+            finally:
+                stop(process, "linux")
+            output.seek(0)
+            diagnostic = output.read().decode("utf-8", errors="replace")
+        if status != 1 or "Grimoria Studio richiede la sandbox di Chromium." not in diagnostic.splitlines():
+            raise RuntimeError(f"AppRun did not reject {bypass}: exit {status}, output {diagnostic!r}")
+        print(f"AppRun rejected {bypass} before starting Electron", flush=True)
 
 
 @contextmanager
-def launch(server, unavailable, redirected, broken, args, app, directory, profile, label, restore=False):
+def launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, label, restore=False):
     result_path = directory / f"{label}.json"
-    environment = os.environ.copy()
     flags = [f"--user-data-dir={profile}"]
     if args.platform == "linux":
-        # Hosted smoke runners have no user FUSE mount.
-        linux_environment(environment, directory / "home")
         flags.append("--ozone-platform=x11")
     chromium_log = directory / f"{label}-chromium.log"
     if args.platform == "windows":
-        environment["ELECTRON_NO_ATTACH_CONSOLE"] = "1"
         flags += ["--enable-logging=file", f"--log-file={chromium_log}"]
     output = directory / f"{label}.log"
     with output.open("wb") as log:
@@ -273,28 +319,31 @@ def main():
         else:
             asset = (args.directory / ARTIFACTS[args.platform]).resolve(strict=True)
             app = executable(args.platform, asset, directory)
+        environment = launch_environment(args, directory)
         profile = directory / "first profile"
         other_profile = directory / "second profile"
         with (fixture(handler) as server, fixture(handler) as other, fixture(handler, 404) as unavailable,
               fixture(handler, 302) as redirected, fixture(handler, "blank") as broken):
             other_profile.mkdir()
             (other_profile / "server-url").write_text(other.origin, encoding="utf-8")
-            with launch(server, unavailable, redirected, broken, args, app, directory, profile, "first-run"):
-                with launch(other, unavailable, redirected, broken, args, app, directory,
+            with launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, "first-run"):
+                with launch(other, unavailable, redirected, broken, args, app, directory, environment,
                             other_profile, "concurrent", restore=True):
                     pass
             if (profile / "server-url").read_text(encoding="utf-8") != server.origin:
                 raise RuntimeError("Studio did not keep the previously verified address")
-            with launch(server, unavailable, redirected, broken, args, app, directory, profile, "restart", restore=True):
+            with launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, "restart", restore=True):
                 pass
             snapshot = profile_snapshot(profile)
-            with launch(other, unavailable, redirected, broken, args, app, directory,
+            with launch(other, unavailable, redirected, broken, args, app, directory, environment,
                         other_profile, "isolated", restore=True):
                 pass
             if profile_snapshot(profile) != snapshot:
                 raise RuntimeError("Starting another Studio profile changed the first profile")
             if args.platform == "linux" and (directory / "home/config/dev.grimoria.studio").exists():
                 raise RuntimeError("Studio used the default Linux profile despite an explicit profile path")
+        if args.platform == "linux" and args.directory:
+            check_appimage_rejects_unsandboxed_launch(app, directory, environment)
 
 
 if __name__ == "__main__":

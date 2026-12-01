@@ -110,6 +110,9 @@ class FakeGitHub:
     def published_release(self, tag):
         return self.releases.get(tag)
 
+    def list_releases(self):
+        return self.releases.values()
+
     def provenance(self, release):
         return release["provenance"]
 
@@ -131,6 +134,16 @@ class ReleaseGateTests(unittest.TestCase):
     def select(self, **kwargs):
         with redirect_stdout(StringIO()):
             return select_candidate(self.github, self.history, **kwargs)
+
+    def publish_previous(self, tag, sha):
+        self.github.tags[tag] = sha
+        self.github.releases[tag] = {
+            "draft": False,
+            "prerelease": False,
+            "immutable": True,
+            "tag_name": tag,
+            "provenance": {"revision": sha, "version": tag[1:]},
+        }
 
     def test_selects_final_integrated_issue_not_newer_main_head(self):
         result = self.select()
@@ -310,6 +323,35 @@ class ReleaseGateTests(unittest.TestCase):
             self.select(expected_tag="v0.1.0", expected_sha=LAST).sha, LAST
         )
         self.assertIsNone(self.select(expected_tag="v0.1.0", expected_sha=LATER))
+
+    def test_candidate_older_than_latest_stable_commit_is_rejected(self):
+        self.github.versions = [self.github.milestone(1, "v0.3", 2)]
+        # A release still constrains ancestry after its milestone is renamed.
+        self.publish_previous("v0.2.0", LATER)
+        self.github.releases["v0.4.0"] = {"tag_name": "v0.4.0", "draft": True, "prerelease": False}
+        self.github.releases["v0.5.0"] = {"tag_name": "v0.5.0", "draft": False, "prerelease": True}
+        for options in ({}, {"expected_tag": "v0.3.0", "expected_sha": LAST}):
+            with self.subTest(options=options), self.assertRaisesRegex(GateError, "v0.2.0"):
+                self.select(**options)
+
+    def test_descendant_of_latest_stable_commit_remains_releasable(self):
+        self.github.versions = [self.github.milestone(1, "v0.3", 2)]
+        self.publish_previous("v0.2.0", FIRST)
+        candidate = self.select(expected_tag="v0.3.0", expected_sha=LAST)
+        self.assertEqual((candidate.tag, candidate.sha), ("v0.3.0", LAST))
+        self.assertEqual(candidate.ci_run, 13)
+
+    def test_lower_version_can_be_released_or_resumed_without_becoming_latest(self):
+        self.publish_previous("v0.10.0", LATER)
+        self.assertEqual(self.select().tag, "v0.1.0")
+        self.publish_previous("v0.1.0", LAST)
+        self.assertTrue(self.select(resume_tag="v0.1.0").published)
+
+    def test_resume_of_highest_version_cannot_promote_older_source(self):
+        self.publish_previous("v0.2.0", LATER)
+        self.publish_previous("v0.3.0", LAST)
+        with self.assertRaisesRegex(GateError, "v0.2.0"):
+            self.select(resume_tag="v0.3.0")
 
     def test_version_collision_fails_closed(self):
         self.github.versions.append(self.github.milestone(2, "v0.1.0", 1))

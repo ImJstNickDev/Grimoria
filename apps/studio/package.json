@@ -38,6 +38,9 @@
       "icon": "icons/icon.png",
       "artifactName": "Grimoria-Studio-Linux-x86_64.AppImage",
       "executableArgs": [],
+      "extraFiles": [
+        { "from": "packaging/linux/AppRun", "to": "AppRun" }
+      ],
       "syncDesktopName": true
     },
     "win": {

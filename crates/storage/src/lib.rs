@@ -1,4 +1,4 @@
-use std::{sync::LazyLock, time::Duration};
+use std::{io::ErrorKind, sync::LazyLock, time::Duration};
 
 pub use sqlx::PgPool;
 use sqlx::{
@@ -7,7 +7,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use thiserror::Error;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
     let mut migrator = sqlx::migrate!();
@@ -15,7 +15,8 @@ static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
     migrator.dangerous_set_table_name("public._sqlx_migrations");
     migrator
 });
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(250);
 const READINESS_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Error)]
@@ -42,15 +43,56 @@ pub fn pool(database_url: &str) -> Result<PgPool, StorageError> {
 pub async fn migrate(database_url: &str) -> Result<(), StorageError> {
     let options = connect_options(database_url)?;
     // Use a dedicated connection so PostgreSQL releases the lock even after a migration error.
-    let mut connection = timeout(CONNECT_TIMEOUT, options.connect())
-        .await
-        .map_err(|_| StorageError::Timeout)?
-        .map_err(StorageError::Database)?;
+    let mut connection = connect_for_migration(&options).await?;
     MIGRATOR
         .run(&mut connection)
         .await
         .map_err(StorageError::Migration)?;
     validate_schema(&mut connection).await
+}
+
+async fn connect_for_migration(options: &PgConnectOptions) -> Result<PgConnection, StorageError> {
+    let deadline = Instant::now() + CONNECT_TIMEOUT;
+    loop {
+        match timeout_at(deadline, options.connect()).await {
+            Ok(Ok(connection)) => return Ok(connection),
+            Ok(Err(error))
+                if retryable_connect_error(&error)
+                    && Instant::now() + CONNECT_RETRY_DELAY < deadline =>
+            {
+                sleep(CONNECT_RETRY_DELAY).await;
+            }
+            Ok(Err(error)) => return Err(StorageError::Database(error)),
+            Err(_) => return Err(StorageError::Timeout),
+        }
+    }
+}
+
+fn retryable_connect_error(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Io(error) => match error.kind() {
+            ErrorKind::ConnectionRefused
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::NetworkUnreachable
+            | ErrorKind::HostUnreachable
+            | ErrorKind::BrokenPipe
+            | ErrorKind::TimedOut
+            | ErrorKind::UnexpectedEof => true,
+            ErrorKind::PermissionDenied
+            | ErrorKind::InvalidInput
+            | ErrorKind::InvalidData
+            | ErrorKind::Unsupported => false,
+            // Docker DNS may briefly lose the service name during a restart.
+            // The resolver can report an opaque I/O error with no OS error number.
+            _ => error.raw_os_error().is_none(),
+        },
+        // admin_shutdown, crash_shutdown and cannot_connect_now.
+        sqlx::Error::Database(error) => {
+            matches!(error.code().as_deref(), Some("57P01" | "57P02" | "57P03"))
+        }
+        _ => false,
+    }
 }
 
 /// Check the live database with a deadline covering connection acquisition and queries.
