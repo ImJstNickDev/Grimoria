@@ -263,6 +263,31 @@
             "quantity": {
               "type": "integer",
               "minimum": 1
+            },
+            "preparedFor": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": ["class"]
+                }
+              },
+              "required": ["target"],
+              "additionalProperties": false
+            }
+          },
+          "if": { "required": ["preparedFor"] },
+          "then": {
+            "properties": {
+              "entry": {
+                "properties": {
+                  "target": {
+                    "pattern": "^spell\\.",
+                    "x-target-kinds": ["spell"]
+                  }
+                }
+              }
             }
           },
           "additionalProperties": false,
@@ -448,6 +473,25 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160
+        },
+        "step": {
+          "type": "string",
+          "enum": [
+            "species",
+            "class",
+            "background",
+            "abilities",
+            "features",
+            "proficiencies",
+            "options",
+            "hp",
+            "spells",
+            "equipment",
+            "profile"
+          ]
+        },
+        "equipment": {
+          "type": "boolean"
         },
         "min": {
           "type": "integer",

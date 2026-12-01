@@ -94,6 +94,7 @@ impl From<Row> for ResolvedEntry {
             reference: reference.clone(),
             kind: row.kind.clone(),
             name: row.name.clone(),
+            edition: row.edition.clone(),
             data: row.data,
             relations: row.relations.0,
             dependencies: row.dependencies.0,
@@ -228,6 +229,7 @@ pub(super) struct CatalogQuery {
     q: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
+    purchasable: Option<bool>,
 }
 
 pub(super) async fn list(
@@ -258,6 +260,7 @@ pub(super) async fn list(
         .bind(q)
         .bind(i64::from(query.offset.unwrap_or_default()))
         .bind(i64::from(limit))
+        .bind(query.purchasable.unwrap_or_default())
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;

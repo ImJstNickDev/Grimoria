@@ -353,8 +353,20 @@ async fn campaign_catalog_is_scoped_localized_and_stable_across_lock_changes(db:
         .await["id"],
         legacy
     );
-    let detail = get(&app, &player, &format!("{base}/entries/{open}")).await;
+    let detail = get(
+        &app,
+        &player,
+        &format!("{base}/entries/{open}?includeLinks=true"),
+    )
+    .await;
     assert_eq!(detail["relations"], json!([]));
+    assert_eq!(
+        detail["links"],
+        json!([{
+            "target": retiring, "releaseId": first, "revision": 1, "name": "Earlier record",
+            "packId": "fixture.mixed", "packVersion": "1.0.0"
+        }])
+    );
     assert_eq!(detail["data"]["references"], json!([]));
     let choice = &detail["data"]["choices"][0];
     assert_eq!(
@@ -439,6 +451,26 @@ async fn campaign_catalog_is_scoped_localized_and_stable_across_lock_changes(db:
         "Earlier record"
     );
     assert_eq!(get(&app, &owner, &historic).await["revision"], 1);
+    let pinned_pack =
+        format!("{base}/entries/{retiring}?packId=fixture.mixed&packVersion=1.0.0&revision=1");
+    assert_eq!(
+        get(&app, &player, &pinned_pack).await["releaseId"],
+        json!(first)
+    );
+    assert_eq!(
+        request(&app, &peer, Method::GET, &pinned_pack, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let wrong_pack_version =
+        format!("{base}/entries/{retiring}?packId=fixture.mixed&packVersion=2.0.0&revision=1");
+    assert_eq!(
+        request(&app, &player, Method::GET, &wrong_pack_version, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(get(&app, &peer, &language_url).await["language"], "en");
     assert_eq!(
         request(&app, &peer, Method::GET, &historic, Value::Null)

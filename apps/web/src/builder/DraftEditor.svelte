@@ -9,10 +9,14 @@
     type CatalogOption, type Draft, type DraftChanges, type EntryRef, type Evaluation,
   } from './api';
   import DraftArmorPolicy from './DraftArmorPolicy.svelte';
-  import { draftModeLabel, draftOnRefresh, pruneTranscription, transcriptionReferences, type BuilderSession, type DraftBuffer } from './draft-session';
+  import {
+    draftModeLabel, draftOnRefresh, hasUnsavedWizardStep, pruneTranscription, transcriptionReferences,
+    trimBuildLevels, unretainedChoices, wizardOnRefresh, type BuilderSession, type DraftBuffer,
+  } from './draft-session';
   import GuidedBuilder from './GuidedBuilder.svelte';
-  import RulesSummary from './RulesSummary.svelte';
+  import { isMulticlass } from './origin-progression';
   import RuleOverrides from './RuleOverrides.svelte';
+  import type { WizardStep } from './step-types';
   import Transcription from './Transcription.svelte';
   import TranscriptionIdentity from './TranscriptionIdentity.svelte';
   import { newTranscription } from './transcription';
@@ -54,21 +58,36 @@
   let previewing = $state(false);
   let writing = $state<'save' | 'activate' | null>(null);
   let refreshPreview = $state(0);
+  let loadedOriginReview = $state(false);
   const work = $derived(session.buffer?.draftId === draftId ? session.buffer : null);
+  const wizard = $derived(session.wizard?.draftId === draftId ? session.wizard : null);
+  const wizardStep = $derived(wizard?.step ?? 'species');
+  const wizardDirty = $derived(hasUnsavedWizardStep(wizard));
+  const multiclass = $derived(work?.multiclass ?? Boolean(work && (
+    isMulticlass(work.build.classes) || (work.build.classes.length > 0 && work.build.classes.length < work.targetLevel)
+  )));
   const options = $derived([...new Map([...referenceLabels, ...catalog].map(option => [referenceKey(option.reference), option])).values()]);
   const ownsDraft = $derived(draft?.accountId === accountId && !isDm);
   const nameInput = $derived(validateTextInput(work?.name ?? '', 100, false));
   const busy = $derived(!ownsDraft || writing !== null || conflict);
+  const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict);
+  const originReview = $derived(loadedOriginReview || evaluation?.originChoicesNeedReview === true);
   const noActiveSlot = $derived(Boolean(activeCharacterId && activeCharacterId !== draft?.legacyCharacterId));
   const canActivate = $derived(
     !!work && !busy && !reading && !previewing && !previewProblem && !noActiveSlot && !!nameInput.value && !nameInput.error
-    && (draft?.mode === 'transcription' || (evaluation?.complete === true && work.build.classes.length === work.targetLevel)),
+    && (draft?.mode === 'transcription' || (wizardStep === 'profile'
+      && evaluation?.complete === true && work.build.classes.length === work.targetLevel)),
+  );
+  const canSave = $derived(
+    !!work && !busy && !reading && !nameInput.error
+    && (work.dirty || wizardDirty),
   );
 
   function accept(next: Draft, discardEdits = false) {
     if (draft && next.revision < draft.revision) return;
     if (next.characterId) {
       session.buffer = null;
+      session.wizard = null;
       onOpenSheet(next.characterId);
       return;
     }
@@ -77,6 +96,9 @@
     session.buffer = buffer;
     conflict = conflicted;
     evaluation = next.evaluation ?? null;
+    loadedOriginReview = next.evaluation?.originChoicesNeedReview === true || (!discardEdits && loadedOriginReview);
+    previewing = next.mode === 'guided' && buffer.dirty && !conflicted;
+    if (!conflicted) session.wizard = wizardOnRefresh(discardEdits ? null : wizard, next);
   }
 
   async function checkLocalReferences(buffer: DraftBuffer, signal: AbortSignal) {
@@ -85,7 +107,7 @@
     const distinct = new Map(transcriptionReferences(original).map(ref => [referenceKey(ref), ref]));
     const results = await Promise.all([...distinct].map(async ([key, ref]) => {
       try {
-        const detail = await readEntry(campaignId, ref, 'it', signal);
+        const detail = await readEntry(campaignId, ref, undefined, signal);
         return detail.packId === ref.packId && detail.version === ref.packVersion && detail.revision === ref.revision ? key : null;
       } catch (error) {
         if ([403, 404].includes(errorStatus(error) ?? 0)) return null;
@@ -122,6 +144,7 @@
       evaluation = null;
       if ([401, 403, 404].includes(errorStatus(error) ?? 0)) {
         session.buffer = null;
+        session.wizard = null;
         catalog = [];
       }
       failure = builderError(error, 'La bozza non è disponibile.');
@@ -161,9 +184,10 @@
     const known = new Set([...primary, ...referenceLabels].map(option => referenceKey(option.reference)));
     const distinct = new Map(refs.map(ref => [referenceKey(ref), ref]));
     const results = await Promise.allSettled([...distinct].filter(([key]) => !known.has(key)).map(async ([, reference]) => {
-      const {id, packId, version, revision, kind, name, source, sourceName, edition} = await readEntry(campaignId, reference, 'it', request.signal);
+      const {id, packId, version, revision, kind, name, source, sourceName, edition, data} = await readEntry(campaignId, reference, undefined, request.signal);
       if (id !== reference.entryId || packId !== reference.packId || version !== reference.packVersion || revision !== reference.revision) return null;
-      return {reference, kind, name, source, sourceName, edition};
+      const proficiencyCategory = kind === 'proficiency' && typeof data.category === 'string' ? data.category : undefined;
+      return {reference, kind, name, source, sourceName, edition, selectable: false, proficiencyCategory};
     }));
     if (!request.current()) return;
     const entries = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
@@ -191,7 +215,7 @@
     return {
       revision: buffer.revision, name: buffer.name, build: buffer.build,
       targetLevel: buffer.targetLevel, transcription: draft?.mode === 'transcription' ? (buffer.transcription ?? freshTranscription) : undefined,
-      policy: buffer.policy,
+      policy: buffer.policy, multiclass: buffer.multiclass,
     };
   }
 
@@ -233,14 +257,25 @@
     };
   });
 
-  function changeTargetLevel(targetLevel: number) {
-    if (!work) return;
-    update({targetLevel, build: {...work.build, classes: work.build.classes.slice(0, targetLevel)}});
+  function changeTargetLevel(targetLevel: number, build = work?.build) {
+    if (!build || !Number.isInteger(targetLevel) || targetLevel < 1 || targetLevel > 20) return;
+    update({targetLevel, build: trimBuildLevels(build, targetLevel)});
+  }
+
+  function changeWizardStep(step: WizardStep) {
+    if (!wizard || writing !== null || reading) return;
+    session.wizard = {...wizard, step};
+    notice = '';
+  }
+
+  function changeMulticlass(multiclass: boolean, build = work?.build) {
+    if (!build) return;
+    update({multiclass, build});
   }
 
   async function write(activate: boolean) {
     const buffer = work;
-    if (!buffer || busy || reading || nameInput.error || (activate && !canActivate)) return;
+    if (!buffer || !(activate ? canActivate : canSave)) return;
     if (activate && transcriptionForm && !transcriptionForm.reportValidity()) return;
     writing = activate ? 'activate' : 'save';
     problem = '';
@@ -251,19 +286,27 @@
     previewing = false;
     try {
       let version = buffer.revision;
-      if (buffer.dirty || (activate && draft?.mode === 'transcription' && !buffer.transcription)) {
-        const saved = await saveDraft(campaignId, draftId, changes(buffer));
+      const stepToSave = draft?.mode === 'guided' ? wizardStep : undefined;
+      if (buffer.dirty || wizardDirty || (activate && draft?.mode === 'transcription' && !buffer.transcription)) {
+        const saved = await saveDraft(campaignId, draftId, {...changes(buffer), wizardStep: stepToSave});
         version = saved.revision;
         if (disposed) return;
+        const dropped = saved.evaluation ? unretainedChoices(buffer.build, saved.evaluation).length : 0;
+        if (dropped && !activate) {
+          notice = dropped === 1
+            ? 'Bozza salvata. Una scelta incompatibile è stata rimossa.'
+            : 'Bozza salvata. Le scelte incompatibili sono state rimosse.';
+        }
         accept(saved, true);
       }
       if (activate) {
         const sheet = await activateDraft(campaignId, draftId, version);
         if (disposed) return;
         session.buffer = null;
+        session.wizard = null;
         onOpenSheet(sheet.id);
         onUpdate();
-      } else {
+      } else if (!notice) {
         notice = 'Bozza salvata.';
       }
     } catch (error) {
@@ -285,8 +328,9 @@
 
   function leave() {
     if (writing !== null) return;
-    if (work?.dirty && !window.confirm('Vuoi tornare all’elenco e scartare le modifiche non salvate?')) return;
+    if ((work?.dirty || wizardDirty) && !window.confirm('Vuoi tornare all’elenco e scartare le modifiche non salvate?')) return;
     session.buffer = null;
+    session.wizard = null;
     onBack();
   }
 
@@ -302,8 +346,10 @@
   });
 </script>
 
-<section class="builder-workspace" aria-labelledby={uid + '-title'}
-  data-pwa-update-blocked={work?.dirty || writing !== null ? '' : undefined}>
+<section class="builder-workspace" class:builder-guided={draft?.mode === 'guided'} aria-labelledby={uid + '-title'}
+  data-builder-editor
+  data-pwa-update-blocked={work?.dirty || wizardDirty || writing !== null ? '' : undefined}
+  data-builder-writing={writing !== null ? '' : undefined}>
   <button type="button" class="campaign-back" onclick={leave} disabled={writing !== null}><span aria-hidden="true">←</span> Tutti i personaggi</button>
   <header class="builder-header">
     <h3 id={uid + '-title'} tabindex="-1" bind:this={heading}>{draft ? draftModeLabel[draft.mode] : 'Bozza personaggio'}</h3>
@@ -328,26 +374,35 @@
       </div>
     {/if}
     {#if draft.mode === 'guided'}
-      <div class="builder-editor-grid">
-        <div class="builder-sections">
-          <GuidedBuilder name={work.name} input={work.build} targetLevel={work.targetLevel} {evaluation} {options} {busy}
-            onName={(name) => update({name})} onChange={(build) => update({build})} onTargetLevel={changeTargetLevel} />
-          <DraftArmorPolicy policy={work.policy ?? {}} {evaluation} disabled={busy} onChange={(policy) => update({policy})} />
-          {#if isDm}
+      <GuidedBuilder {campaignId} catalogRevision={revision} name={work.name} input={work.build}
+        targetLevel={work.targetLevel} {multiclass} {evaluation} {options} {originReview}
+        disabled={busy} {pending} step={wizardStep} navigationDisabled={reading || writing !== null}
+        onStep={changeWizardStep} onName={(name) => update({name})} onChange={(build) => update({build})}
+        onTargetLevel={changeTargetLevel} onMulticlass={changeMulticlass}>
+        {#snippet armor()}
+          <DraftArmorPolicy policy={work.policy ?? {}} {evaluation} disabled={busy} {pending} onChange={(policy) => update({policy})} />
+        {/snippet}
+        {#snippet overrides()}
+          {#if isDm && draft}
             <RuleOverrides {campaignId} {draftId} revision={draft.revision} {isDm} mode={draft.evaluation?.armorClassPolicy?.mode}
-              disabled={reading || writing !== null} onUpdate={(next) => accept(next, true)} />
+              disabled={reading || writing !== null} onUpdate={(next) => accept(next)} />
           {/if}
-        </div>
-        <section class="builder-card builder-summary" aria-labelledby={uid + '-summary'}>
-          <h4 id={uid + '-summary'}>Riepilogo</h4>
+        {/snippet}
+        {#snippet feedback()}
           {#if previewing}<p role="status" class="campaign-muted">Aggiornamento delle scelte…</p>{/if}
           {#if previewProblem}
             <p class="campaign-problem" role="alert">{previewProblem}</p>
             <div class="campaign-actions"><button type="button" onclick={() => refreshPreview += 1}>Ricalcola</button></div>
           {/if}
-          <RulesSummary {evaluation} catalog={options} />
-        </section>
-      </div>
+          {@render writeFeedback(wizardStep === 'profile')}
+        {/snippet}
+        {#snippet save()}
+          {#if ownsDraft}{@render saveButton()}{/if}
+        {/snippet}
+        {#snippet activate()}
+          {#if ownsDraft}{@render activateButton()}{/if}
+        {/snippet}
+      </GuidedBuilder>
     {:else}
       <div class="campaign-form builder-card">
         <label for={uid + '-transcribed-name'}>Nome del personaggio</label>
@@ -362,17 +417,31 @@
         <Transcription bind:value={() => work?.transcription ?? freshTranscription, (transcription) => update({transcription})}
           references={options} disabled={busy} {searchReferences} />
       </form>
-    {/if}
-    {#if ownsDraft}
-      <footer class="builder-footer">
-        {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
-        {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
-        {#if noActiveSlot}<p class="campaign-muted">Hai già un personaggio attivo. Puoi salvare questa bozza.</p>{/if}
-        <div class="campaign-actions">
-          <button type="button" disabled={busy || reading || !work.dirty || Boolean(nameInput.error)} onclick={() => write(false)}>{writing === 'save' ? 'Salvataggio…' : 'Salva bozza'}</button>
-          <button type="button" class="campaign-primary" disabled={!canActivate} onclick={() => write(true)}>{writing === 'activate' ? 'Attivazione…' : draft.legacyCharacterId ? 'Conferma scheda' : 'Attiva personaggio'}</button>
-        </div>
-      </footer>
+      {#if ownsDraft}
+        <footer class="builder-footer">
+          {@render writeFeedback(true)}
+          <div class="campaign-actions">
+            {@render saveButton()}
+            {@render activateButton()}
+          </div>
+        </footer>
+      {/if}
     {/if}
   {/if}
 </section>
+
+{#snippet writeFeedback(showActiveSlot: boolean)}
+  {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+  {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
+  {#if showActiveSlot && ownsDraft && noActiveSlot}<p class="campaign-muted">Hai già un personaggio attivo. Puoi salvare questa bozza.</p>{/if}
+{/snippet}
+
+{#snippet saveButton()}
+  <button type="button" disabled={!canSave} onclick={() => write(false)}>{writing === 'save' ? 'Salvataggio…' : 'Salva bozza'}</button>
+{/snippet}
+
+{#snippet activateButton()}
+  <button type="button" class="campaign-primary" disabled={!canActivate} onclick={() => write(true)}>
+    {writing === 'activate' ? 'Attivazione…' : draft?.legacyCharacterId ? 'Conferma scheda' : 'Attiva personaggio'}
+  </button>
+{/snippet}

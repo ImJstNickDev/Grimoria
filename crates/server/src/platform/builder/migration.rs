@@ -408,6 +408,12 @@ fn remap_build(build: &mut BuilderInput, mapping: &Mapping) -> Result<()> {
         .chain(&mut build.background)
         .chain(&mut build.classes)
         .chain(&mut build.equipped)
+        .chain(
+            build
+                .purchases
+                .iter_mut()
+                .map(|purchase| &mut purchase.entry),
+        )
     {
         remap_ref(reference, mapping);
     }
@@ -543,9 +549,15 @@ async fn apply(
             .filter(|reference| !mapping.contains_key(*reference))
             .cloned()
             .collect();
-        let report =
-            policy::evaluate_for_sheet(&mut tx, campaign, character, &catalog, &sheet.build.0)
-                .await?;
+        let report = policy::evaluate_for_sheet(
+            &mut tx,
+            campaign,
+            character,
+            &catalog,
+            &sheet.build.0,
+            sheet.evaluation.as_ref(),
+        )
+        .await?;
         if !report.result.complete
             || report.result.retained_choices != sheet.build.0.choices
             || report.result.retained_replacements != sheet.build.0.replacements

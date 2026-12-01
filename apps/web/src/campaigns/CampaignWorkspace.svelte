@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
   import RulePolicy from '../builder/RulePolicy.svelte';
-  import { newBuilderSession } from '../builder/draft-session';
+  import { hasUnsavedWizardStep, newBuilderSession } from '../builder/draft-session';
   import Assets from '../assets/Assets.svelte';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
   import type { LiveClient, LiveState } from '../live/client';
@@ -58,7 +58,8 @@
   let focusedTitle = false;
   const requests = latestRequest();
 
-  const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft) || builderSession.buffer?.dirty);
+  const builderDirty = $derived(builderSession.buffer?.dirty || hasUnsavedWizardStep(builderSession.wizard));
+  const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft) || builderDirty);
   const builderAvailable = $derived(modules.some(module => module.id === 'character-builder' && module.available));
   const pages = $derived(campaign ? campaignPages(campaign, modules) : []);
   const sectionName = $derived(pages.find(page => page.id === currentPage)?.label);
@@ -131,23 +132,32 @@
       window.confirm('Vuoi uscire dal Compendium e scartare le modifiche non salvate?');
   }
 
-  function canLeavePage() {
+  function canLeavePage(next?: CampaignPage) {
     if (!canLeaveCatalog()) return false;
-    if (currentPage !== 'characters') return true;
-    if (builderSession.buffer?.dirty || characterPanel?.querySelector('[data-pwa-update-blocked]')) {
+    if (characterPanel?.querySelector('[data-builder-writing]')) return false;
+    if (next === 'characters') return true;
+    if (next === 'compendium' && currentPage === 'characters' && builderSession.wizard
+      && !characterPanel?.querySelector('[data-pwa-update-blocked]:not([data-builder-editor])')) return true;
+    const pendingCharacters = currentPage === 'characters' && characterPanel?.querySelector('[data-pwa-update-blocked]');
+    if (builderDirty || pendingCharacters) {
       if (!window.confirm('Vuoi uscire da Personaggi e scartare le modifiche non salvate?')) return false;
       builderSession.buffer = null;
+      builderSession.wizard = null;
     }
     return true;
   }
 
   async function navigate(page: CampaignPage) {
-    if (page !== currentPage && !canLeavePage()) return;
+    if (page !== currentPage && !canLeavePage(page)) return;
     currentPage = page;
     problem = '';
     confirmingEnd = false;
     await tick();
     pageTitle?.focus();
+  }
+
+  function beforeUnload(event: BeforeUnloadEvent) {
+    if (builderDirty) event.preventDefault();
   }
 
   function openCharacterFromCatalog(id: string) {
@@ -251,7 +261,10 @@
   });
 </script>
 
-<section class="campaign-workspace" data-density={density} data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}>
+<svelte:window onbeforeunload={beforeUnload} />
+
+<section class="campaign-workspace" data-density={density} data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}
+  data-builder-dirty={builderDirty ? '' : undefined}>
   <button type="button" class="campaign-back" onclick={() => { if (canLeavePage()) onBack(); }}><span aria-hidden="true">←</span> Tutte le campagne</button>
   {#if campaign}
     <header class="campaign-heading workspace-heading">

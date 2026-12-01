@@ -22,6 +22,10 @@
   overflow-wrap: anywhere;
 }
 
+.builder-guided > .builder-header h3 {
+  font: 600 .95rem/1.3 var(--text);
+}
+
 .builder-card {
   min-width: 0;
   padding: var(--campaign-inset, 1rem);
@@ -47,14 +51,6 @@
 .builder-section-title {
   margin: 0 0 .65rem;
   font: 1.55rem/1.12 var(--heading);
-}
-
-.builder-editor-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1.1rem;
-  align-items: start;
-  min-width: 0;
 }
 
 .builder-card > p,
@@ -196,16 +192,6 @@
 
 .builder-section {
   min-width: 0;
-}
-
-@media (min-width: 73rem) {
-  .builder-editor-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(16rem, .63fr);
-  }
-  .builder-summary {
-    position: sticky;
-    top: 1rem;
-  }
 }
 
 .builder-description {

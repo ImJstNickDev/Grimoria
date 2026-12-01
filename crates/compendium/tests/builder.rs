@@ -104,6 +104,14 @@ fn authorized_pack() -> Vec<CatalogEntry> {
             },
             kind: entry.kind,
             name: entry.translations["en"].name.clone(),
+            edition: pack
+                .manifest
+                .sources
+                .iter()
+                .find(|source| source.id == entry.source)
+                .unwrap()
+                .edition
+                .clone(),
             data: entry.data,
             relations: entry.relations,
             dependencies: BTreeMap::new(),

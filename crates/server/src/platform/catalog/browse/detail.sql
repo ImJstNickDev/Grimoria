@@ -16,6 +16,14 @@ SELECT e.release_id, l.summary, l.description, e.entry,
                                   'name',target.summary->'name','language',target.summary->'language')
         FROM edges CROSS JOIN LATERAL grimoria.catalog_localized_entry(target_release_id,target_entry_id,$7) target
         WHERE left(kind,1)<>'/' ORDER BY kind,target_entry_id
-    )) AS relations
+    )) AS relations,
+    CASE WHEN $10::bool THEN to_jsonb(ARRAY(
+        SELECT jsonb_build_object('target',edge.target_entry_id,'releaseId',edge.target_release_id,
+                                  'revision',edge.revision,'name',target.summary->'name',
+                                  'packId',target.summary->'packId','packVersion',target.summary->'version')
+        FROM (SELECT DISTINCT target_entry_id,target_release_id,revision FROM edges) edge
+        CROSS JOIN LATERAL grimoria.catalog_localized_entry(edge.target_release_id,edge.target_entry_id,$7) target
+        ORDER BY edge.target_entry_id,edge.target_release_id
+    )) ELSE '[]'::jsonb END AS links
 FROM chosen c JOIN grimoria.catalog_entries e USING(release_id,entry_id)
 CROSS JOIN LATERAL grimoria.catalog_localized_entry(c.release_id,c.entry_id,$7) l

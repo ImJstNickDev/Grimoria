@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
-import { confirmLegacySheet, guidedJourney, publishDefinition, responsiveSheets } from './journey.mjs';
+import {
+  confirmLegacySheet, guidedJourney, preparedGuidedJourney, publishDefinition,
+  responsiveSheets, resumeLegacyGuidedJourney, simpleGuidedJourney,
+} from './journey.mjs';
 import {
   activateDraft, content, createDraft, draftChoice, physicalScores, provision, readSheet, saveDraft, woundedState,
 } from './support.mjs';
 
-test('Character Builder con PostgreSQL e pack sintetici', { timeout: 180_000 }, async t => {
+test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, async t => {
   const browser = await chromium.launch({ executablePath: process.env.GRIMORIA_BUILDER_BROWSER });
   t.after(() => browser.close());
   const environment = await provision(browser);
@@ -24,6 +27,18 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 180_000 }, 
 
   await t.test('il client riapre la bozza, attiva la scheda e sale di livello dopo lo sblocco', async () => {
     await guidedJourney(environment);
+  });
+
+  await t.test('una classe singola senza magia salva prima del profilo e completa tre livelli su tablet', async () => {
+    await simpleGuidedJourney(environment);
+  });
+
+  await t.test('lignaggio, libro, preparazione e carrello rimangono coerenti orientando il tablet', async () => {
+    await preparedGuidedJourney(environment);
+  });
+
+  await t.test('la bozza in formato v0.4 riprende la distribuzione multiclasse e completa il livello 8', async () => {
+    await resumeLegacyGuidedJourney(environment);
   });
 
   await t.test('ricostruisce sette livelli multiclasse, usa homebrew e applica le modalità di CA', async () => {

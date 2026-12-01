@@ -133,6 +133,7 @@ struct LockedSheet {
     mode: String,
     build: sqlx::types::Json<BuilderInput>,
     state: Value,
+    origin_rules: Option<String>,
 }
 
 struct Command<'a> {
@@ -157,7 +158,8 @@ impl<'a> Command<'a> {
             return Err(Problem::forbidden());
         }
         let sheet = sqlx::query_as(
-            "SELECT c.account_id, c.status, s.revision, s.mode, s.build, s.state
+            "SELECT c.account_id, c.status, s.revision, s.mode, s.build, s.state,
+                    s.evaluation->>'originRules' AS origin_rules
             FROM grimoria.characters c JOIN grimoria.character_sheets s
                 ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
             WHERE c.campaign_id = $1 AND c.id = $2

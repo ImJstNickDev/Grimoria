@@ -1,6 +1,6 @@
 {
   "name": "@grimoria/web",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,12 +12,14 @@
   "dependencies": {
     "@fontsource/dm-sans": "5.3.0",
     "@fontsource/instrument-serif": "5.3.0",
-    "@grimoria/protocol": "0.4.0",
+    "@grimoria/protocol": "0.4.1",
+    "markdown-it": "15.0.3",
     "socket.io-client": "4.8.3",
     "svelte": "5.59.2"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@types/markdown-it": "14.2.0",
     "@types/node": "^24.0.0",
     "svelte-check": "4.7.9",
     "typescript": "5.9.3",

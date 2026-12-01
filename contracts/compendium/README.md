@@ -53,6 +53,7 @@ Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo co
 
 Il campo facoltativo `spellcasting` definisce le scelte a partire da progressioni cumulative `cantrips`, `prepared` e `spellbook`. A ciascun livello il Builder chiede le nuove selezioni dovute all’aumento della progressione. Gli incantesimi del libro e quelli preparati occupano gruppi distinti. Se esiste un libro, la preparazione usa gli incantesimi già scelti al suo interno, compresi quelli aggiunti nello stesso livello.
 
+- Una concessione `{"kind":"entry","entry":{"target":"spell.esempio.luce"},"preparedFor":{"target":"class.esempio.custode"}}` rende l’incantesimo sempre preparato per la classe indicata. Non occupa un posto nella preparazione né offre un duplicato tra le nuove selezioni e sostituzioni di quella classe. Il libro e le liste delle altre classi seguono le proprie regole. Le concessioni senza `preparedFor` mantengono il comportamento precedente.
 - `preparedReplacement: true` consente di sostituire un incantesimo preparato a partire dall’avanzamento successivo alla prima preparazione. Il nuovo incantesimo rispetta la lista, gli slot e l’eventuale libro della classe o sottoclasse.
 - `slots` associa il livello dello slot alla relativa `progression`. Per `pact` si usano le due progressioni `count` e `level`. Le scelte di una classe usano il proprio limite di livello degli incantesimi.
 - `contribution` esprime il `divisor` e l’arrotondamento `rounding` (`up` o `down`) con cui la classe contribuisce agli slot condivisi in una scheda multiclasse.

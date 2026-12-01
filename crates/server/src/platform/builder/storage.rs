@@ -120,6 +120,7 @@ pub(super) async fn sheet(
             report[field] = Value::Array(Vec::new());
         }
     }
+    let profile = super::profile::take_from_build(&mut build);
     let projection = projection::visible(
         tx,
         campaign,
@@ -136,6 +137,9 @@ pub(super) async fn sheet(
     let restricts_build =
         projection.restricts_any(std::iter::once(&build).chain(evaluation.iter()));
     projection.redact(&mut build);
+    if let Some(profile) = profile {
+        build["profile"] = profile;
+    }
     projection.redact(&mut state);
     if let Some(report) = &mut evaluation {
         if restricts_build {
@@ -147,6 +151,12 @@ pub(super) async fn sheet(
         projection.redact_report(report);
     }
     for event in &mut history {
+        if let Some(shop) = event.details.get("startingShop")
+            && projection.restricts_any([shop])
+            && let Some(details) = event.details.as_object_mut()
+        {
+            details.remove("startingShop");
+        }
         projection.redact(&mut event.details);
     }
     Ok(Sheet {

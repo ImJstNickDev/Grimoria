@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{Catalog, CatalogEntry, EntryRef, progression};
 
-const PREPARED_SELECTION: &str = "spells-prepared";
+pub(super) const PREPARED_SELECTION: &str = "spells-prepared";
 
 fn rows<'a>(object: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     object[key].as_array().into_iter().flatten()
@@ -129,6 +129,7 @@ fn spell_options(
     ranks: std::ops::RangeInclusive<u64>,
     track: &str,
     required_track: Option<&str>,
+    exclude_always_prepared: bool,
 ) -> Vec<Value> {
     spells
         .iter()
@@ -139,6 +140,9 @@ fn spell_options(
             }
             let mut choice = option(entry);
             choice["excludeTrack"] = json!(track);
+            if exclude_always_prepared {
+                choice["excludeAlwaysPrepared"] = json!(true);
+            }
             if let Some(required_track) = required_track {
                 choice["requiresTrack"] = json!(required_track);
             }
@@ -182,8 +186,9 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
         } else {
             1..=ceiling
         };
-        let options = spell_options(&spells, ranks, &track, book.as_deref());
+        let options = spell_options(&spells, ranks, &track, book.as_deref(), field == "prepared");
         let mut choice = group(id, label, count, options);
+        choice["step"] = json!("spells");
         choice["selectionTrack"] = json!(track);
         choices.push(choice);
     }
@@ -209,7 +214,7 @@ pub(crate) fn spell_replacements(
     let book = declaration
         .get("spellbook")
         .map(|_| format!("{scope}/spellbook"));
-    let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref());
+    let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref(), true);
     vec![json!({
         "id": PREPARED_SELECTION,
         "kind": "spell",

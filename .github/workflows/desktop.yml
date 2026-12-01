@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  GRIMORIA_STUDIO_VERSION: ${{ inputs.version || '0.4.0-dev' }}
+  GRIMORIA_STUDIO_VERSION: ${{ inputs.version || '0.4.1-dev' }}
   GRIMORIA_STUDIO_REVISION: ${{ inputs.revision || github.sha }}
 
 jobs:

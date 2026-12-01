@@ -8,6 +8,7 @@
     builderError, readCatalogKinds, readSheet, referenceKey, type CatalogOption, type Sheet, type SheetReference,
   } from './api';
   import AdvancementBuilder from './AdvancementBuilder.svelte';
+  import CharacterProfile from './CharacterProfile.svelte';
   import LifecycleControls from './LifecycleControls.svelte';
   import MigrationControls from './MigrationControls.svelte';
   import RulesSummary from './RulesSummary.svelte';
@@ -123,7 +124,7 @@
       entryHeading?.focus();
     }
     try {
-      const detail = await readEntry(campaignId, pin, 'it', request.signal);
+      const detail = await readEntry(campaignId, pin, undefined, request.signal);
       if (request.current()) entry = detail;
     } catch (error) {
       if (request.current()) entryFailure = builderError(error, 'La voce del Compendium non è disponibile.');
@@ -189,6 +190,9 @@
       {/if}
       <SheetState {campaignId} {sheet} {isDm} />
     </div>
+    {#if sheet.build.profile}
+      <CharacterProfile profile={sheet.build.profile} />
+    {/if}
     {#if sheet.references.length}
       <section class="builder-card" aria-labelledby={uid + '-references'}>
         <h4 id={uid + '-references'}>Riferimenti al Compendium</h4>

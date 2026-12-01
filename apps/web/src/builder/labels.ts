@@ -1,4 +1,4 @@
-import type { Ability, AbilityMethod, Diagnostic } from './api';
+import type { Ability, AbilityMethod, ChoiceOption, Diagnostic } from './api';
 
 export const abilityLabels = {
   str: 'Forza', dex: 'Destrezza', con: 'Costituzione', int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma',
@@ -11,6 +11,18 @@ export const abilityAbbreviations = {
 export const abilityMethods = {
   'point-buy': 'Point buy', 'standard-array': 'Serie standard', 'physical-rolls': 'Dadi fisici',
 } satisfies Record<AbilityMethod, string>;
+
+export function abilityChoiceLabel(option: ChoiceOption) {
+  if (!/^ability(?:[- ]|$)/i.test(option.name)) return option.name;
+  const increases = (option.benefits ?? []).flatMap(({modifier}) => {
+    if (!modifier || !modifier.stat.startsWith('ability.') || modifier.operation !== 'add' || modifier.value <= 0) return [];
+    const ability = modifier.stat.slice('ability.'.length);
+    if (!Object.hasOwn(abilityLabels, ability)) return [];
+    return [`${abilityLabels[ability as Ability]} +${modifier.value}`];
+  });
+  if (increases.length) return increases.join(', ');
+  return option.pendingChoices?.length ? 'Distribuisci gli aumenti' : option.name;
+}
 
 const diagnostics: Record<string, string> = {
   invalid_standard_array: 'Assegna ogni valore della serie standard una sola volta.',

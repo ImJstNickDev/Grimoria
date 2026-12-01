@@ -147,6 +147,12 @@ impl Projection {
     }
 
     pub(super) fn redact_report(&self, report: &mut Value) {
+        if let Some(shop) = report.get("shop")
+            && self.restricts_any([shop])
+            && let Some(report) = report.as_object_mut()
+        {
+            report.remove("shop");
+        }
         let blocked_maxima: BTreeSet<_> = report["stats"]["resources"]
             .as_array()
             .into_iter()

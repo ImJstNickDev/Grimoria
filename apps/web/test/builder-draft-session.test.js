@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftOnRefresh, pruneTranscription } from '../src/builder/draft-session.ts';
+import {
+  draftOnRefresh, hasUnsavedWizardStep, pruneTranscription, resolveWizardStep,
+  trimBuildLevels, unretainedChoices, wizardIssues, wizardOnRefresh,
+} from '../src/builder/draft-session.ts';
 
 const current = {draftId: 'draft-1', revision: 3, name: 'Fiamma', dirty: true};
 
@@ -31,6 +34,70 @@ test('a clean draft takes the latest authorized revision', () => {
 test('a fresh draft can open with the database default empty build', () => {
   const {buffer} = draftOnRefresh(null, {...remote(1), build: {}});
   assert.deepEqual(buffer.build, {classes: [], choices: {}});
+});
+
+const species = {packId: 'pubblico', packVersion: '1.0.0', entryId: 'species.elfo', revision: 1};
+const background = {...species, entryId: 'background.accolito'};
+const initialClass = {...species, entryId: 'class.guerriero'};
+const build = {species, background, classes: [initialClass], abilities: {method: 'standard-array'}, choices: {}};
+
+test('a saved wizard step takes precedence over incomplete selections', () => {
+  assert.equal(resolveWizardStep({...remote(4), wizardStep: 'equipment'}), 'equipment');
+});
+
+test('only navigation away from the persisted or inferred starting step is unsaved', () => {
+  const legacy = {...remote(4), mode: 'guided', build: {...build, background: null}};
+  const first = wizardOnRefresh(null, legacy);
+  assert.equal(first.step, 'background');
+  assert.equal(hasUnsavedWizardStep(first), false);
+  assert.equal(hasUnsavedWizardStep({...first, step: 'abilities'}), true);
+});
+
+test('refresh preserves an unsaved step until it is saved or the draft changes', () => {
+  const position = {draftId: 'draft-1', step: 'equipment', savedStep: 'class'};
+  const draft = {...remote(4), mode: 'guided', wizardStep: 'abilities'};
+  assert.deepEqual(wizardOnRefresh(position, draft), {...position, savedStep: 'abilities'});
+  const saved = wizardOnRefresh(position, {...draft, wizardStep: 'equipment'});
+  assert.equal(hasUnsavedWizardStep(saved), false);
+  assert.equal(wizardOnRefresh(position, {...draft, id: 'draft-2'}).step, 'abilities');
+  assert.equal(wizardOnRefresh(position, {...draft, mode: 'transcription'}), null);
+});
+
+test('a fresh or partial legacy wizard resumes at the first core selection still missing', () => {
+  assert.equal(resolveWizardStep({...remote(1), build: {}}), 'species');
+  assert.equal(resolveWizardStep({...remote(4), build: {...build, background: null}}), 'background');
+  assert.equal(resolveWizardStep({...remote(4), build, targetLevel: 2}), 'class');
+});
+
+test('a legacy wizard with core selections resumes at the earliest unresolved choice', () => {
+  const choice = {id: 'language', step: 'proficiencies', min: 1};
+  const equipmentIssue = {code: 'unavailable', path: '/equipped/0', message: 'Oggetto indisponibile.'};
+  const evaluation = {choices: [choice], retainedChoices: {}, issues: [equipmentIssue]};
+  assert.equal(resolveWizardStep({...remote(4), build, evaluation}), 'proficiencies');
+  assert.equal(resolveWizardStep({...remote(4), build, evaluation: {...evaluation, retainedChoices: {language: ['a']}}}), 'equipment');
+  assert.equal(resolveWizardStep({...remote(4), build, evaluation: {choices: [], issues: []}}), 'profile');
+  assert.equal(resolveWizardStep({...remote(4), build,
+    evaluation: {choices: [], issues: [], originChoicesNeedReview: true}}), 'abilities');
+});
+
+test('choice and replacement problems lead to their own wizard step', () => {
+  const languageIssue = {code: 'invalid_choice', path: 'species.ref/language/old', message: 'Lingua indisponibile.'};
+  const replacementIssue = {code: 'invalid_replacement', path: 'class.ref/replacement-spell', message: 'Sostituzione non valida.'};
+  const issues = wizardIssues({choices: [{id: 'species.ref/language', step: 'proficiencies'}],
+    replacements: [{id: 'class.ref/replacement-spell', kind: 'spell'}], issues: [replacementIssue, languageIssue]});
+  assert.deepEqual(issues.get('proficiencies'), [languageIssue]);
+  assert.deepEqual(issues.get('spells'), [replacementIssue]);
+});
+
+test('choices to revisit are named when the group remains and counted when it disappeared', () => {
+  const selected = {...build, choices: {stillValid: ['a'], language: ['b', 'c'], oldGroup: ['d']}};
+  const evaluation = {retainedChoices: {stillValid: ['a'], language: ['b']}, choices: [{id: 'language', label: 'Lingue'}]};
+  assert.deepEqual(unretainedChoices(selected, evaluation), [{id: 'language', label: 'Lingue'}, {id: 'oldGroup'}]);
+});
+
+test('lowering the target level keeps physical rolls from the surviving levels', () => {
+  const rolled = {...build, classes: [initialClass, initialClass, initialClass], hpRolls: {2: 3, 3: 7}};
+  assert.deepEqual(trimBuildLevels(rolled, 2), {...rolled, classes: [initialClass, initialClass], hpRolls: {2: 3}});
 });
 
 test('withdrawing a reference removes linked row content and preserves independent edits', () => {

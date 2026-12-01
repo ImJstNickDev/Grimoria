@@ -104,7 +104,7 @@ Se un oggetto già posseduto manca nel Compendium, il giocatore ne registra nome
 
 La v0.4.0 conserva in bozza specie, background, punteggi e classe presa a ciascun livello. Una modifica a monte rivaluta le scelte dipendenti. Il riepilogo distingue opzioni ancora da scegliere, requisiti e concessioni. I pacchetti possono dichiarare sostituzioni di talenti o incantesimi a specifici livelli. Le regole di multiclasse si applicano quando cambia la classe scelta nella progressione.
 
-### Creazione guidata prevista per la v0.4.1
+### Creazione guidata in undici tappe
 
 La [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12) organizza la creazione guidata in undici tappe. Il riferimento funzionale è AideDD. Sul tablet il giocatore vede la tappa corrente, le scelte da completare e le frecce Avanti e Indietro. Può salvare la bozza prima di scegliere un nome. Al ritorno a una tappa precedente, il giocatore può cambiare le proprie scelte. Il server rivaluta le dipendenze, conserva le selezioni ancora valide e indica quelle da rifare. La bozza riaperta mantiene il lavoro già salvato.
 
@@ -122,11 +122,18 @@ La [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12) organizza la 
 
 La v0.4.0 gestisce già le progressioni, le scelte a più livelli, i lignaggi, le concessioni dei kit e la scelta degli incantesimi quando dichiarati dai pacchetti. La v0.4.1 introduce il percorso sopra, la compatibilità 2024 per gli aumenti d’origine, gli acquisti iniziali e il profilo. Le scelte specifiche, come la stagione o le specialità, richiedono dichiarazioni nei pacchetti. I dettagli di ogni voce si aprono dalla revisione autorizzata del Compendium.
 
-Il pacchetto può rappresentare una scelta di due competenze nel campo `choices`. Le tre abilità di questo esempio sono voci dello stesso catalogo.
+La creazione guidata segue le regole 2024 e usa le release attive nel Compendium di campagna. Il Dungeon Master può attivare il PHB 2024 insieme ai supplementi 5e adottati dal gruppo. Con il PHB 2024 attivo, il PHB 2014 resta escluso dalla selezione di campagna. Se il Dungeon Master deve ancora attivare i manuali, il Builder attende una fonte di campagna per proporne le opzioni.
+
+L’aggiornamento dei manuali è facoltativo. Per adottare una release più recente, l’Owner la controlla e la installa da **Manuali**. Il Dungeon Master la seleziona dal **Compendium** della campagna. Le schede continuano a usare le revisioni fissate e possono essere migrate singolarmente dopo aver confrontato le modifiche. [Istruzioni di aggiornamento](deploy.md#aggiornare-alla-v041)
+
+Il pacchetto può rappresentare una scelta di due competenze nel campo `choices`. Le tre abilità di questo esempio sono voci dello stesso catalogo. Il campo facoltativo `step` assegna la scelta a una tappa quando i benefici da soli non ne identificano la collocazione. Le release già installate continuano a usare i tipi delle voci e dei benefici dichiarati.
+
+Per un gruppo di rami della dotazione iniziale, `equipment: true` rende la stessa scelta disponibile in Opzioni e in Equipaggiamento. Ogni ramo usa `grants` per indicare oggetti e monete con la relativa `quantity` e può usare `choices` per componenti da scegliere. Il Builder risolve i dettagli dei rami sulle revisioni autorizzate per il personaggio.
 
 ```json
 {
   "id": "competenze",
+  "step": "proficiencies",
   "min": 2,
   "max": 2,
   "options": [

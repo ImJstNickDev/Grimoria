@@ -67,10 +67,14 @@
     return Boolean(changingSection?.querySelector('[data-pwa-update-blocked]'));
   }
 
-  function canDiscardSection() {
+  function canDiscardSection(signOut = false) {
     if (creatingInvite) return false;
+    if (signOut && content?.querySelector('[data-builder-writing]')) return false;
     if (changingSection?.querySelector('[data-uncopied-invite]')) {
       return window.confirm('Vuoi uscire da questa sezione? Il link di registrazione e le eventuali modifiche non salvate andranno persi.');
+    }
+    if (signOut && content?.querySelector('[data-builder-dirty]')) {
+      return window.confirm('Vuoi uscire dall’account e scartare le modifiche non salvate?');
     }
     return !hasUnsavedChanges() || window.confirm('Vuoi scartare le modifiche non salvate in questa sezione?');
   }
@@ -137,7 +141,7 @@
       {@render navigation(true)}
     </details>
     <div class="workspace-user">
-      <button class="shell-button" type="button" onclick={() => { if (canDiscardSection()) onSignOut(); }} disabled={signingOut || creatingInvite}>
+      <button class="shell-button" type="button" onclick={() => { if (canDiscardSection(true)) onSignOut(); }} disabled={signingOut || creatingInvite}>
         {signingOut ? 'Uscita…' : 'Esci'}
       </button>
     </div>

@@ -22,6 +22,15 @@ export const content = {
   embers: 'resource.fanale.sparks',
   foldsmith: 'background.molo.foldsmith',
   copperBox: 'item.molo.copper-box',
+  veilfolk: 'species.atlante.veilfolk',
+  mist: 'lineage.atlante.mist',
+  inkstitcher: 'class.atlante.inkstitcher',
+  pageLight: 'spell.atlante.spark',
+  fold: 'spell.atlante.fold',
+  unbookedSpell: 'spell.atlante.seal',
+  secretSpell: 'spell.atlante.secret',
+  mapGlass: 'item.atlante.mapglass',
+  secretGlass: 'item.atlante.secret-glass',
 };
 
 export const standardScores = { str: 8, dex: 14, con: 13, int: 12, wis: 15, cha: 10 };
@@ -55,54 +64,100 @@ async function invite(owner, actor, path, username, name, role = 'player') {
   return account.id;
 }
 
-export async function provision(browser) {
+const actors = [
+  ['dm', 'dm-port', 'Il Dungeon Master', 'dm'],
+  ['player', 'player-guided', 'Edda del Porto'],
+  ['transcriber', 'player-transcribe', 'Tito delle Secche'],
+  ['reconstruction', 'player-reconstruct', 'Ada del Molo'],
+  ['challenger', 'player-concurrency', 'Nora del Sale'],
+  ['simple', 'player-simple', 'Ivo delle Rive'],
+  ['prepared', 'player-prepared', 'Nerea delle Correnti'],
+  ['oldBuilder', 'player-v040', 'Leda dei Due Ponti'],
+];
+
+export async function provision(browser, { legacyOnly = false } = {}) {
+  const previous = process.env.GRIMORIA_BUILDER_LEGACY_STATE
+    ? JSON.parse(await readFile(process.env.GRIMORIA_BUILDER_LEGACY_STATE, 'utf8'))
+    : null;
   const ownerContext = await browser.newContext({ baseURL: origin });
   const owner = api(ownerContext);
-  await owner('/setup', {
-    method: 'POST', status: 201,
-    body: { token: process.env.GRIMORIA_BUILDER_TEST_TOKEN, username: 'owner-synthetic', name: 'Owner sintetico', password },
-  });
-  const { value: campaign } = await owner('/campaigns', { method: 'POST', status: 201, body: { name: campaignName } });
-  const path = `/campaigns/${campaign.id}`;
-
-  const packs = await Promise.all(['handbooks', 'supplement', 'homebrew'].map(async name =>
+  const username = 'owner-synthetic';
+  let path = previous?.path;
+  if (previous) {
+    await owner('/auth/login', { method: 'POST', body: { username, password } });
+  } else {
+    await owner('/setup', {
+      method: 'POST', status: 201,
+      body: { token: process.env.GRIMORIA_BUILDER_TEST_TOKEN, username, name: 'Owner sintetico', password },
+    });
+    const { value: campaign } = await owner('/campaigns', { method: 'POST', status: 201, body: { name: campaignName } });
+    path = `/campaigns/${campaign.id}`;
+  }
+  const packNames = ['handbooks', 'supplement', 'homebrew'];
+  if (!legacyOnly) packNames.push('atlas');
+  const packs = await Promise.all(packNames.map(async name =>
     JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'))));
-  const releases = {};
+  const releases = { ...previous?.releases };
   const references = {};
   for (const pack of packs) {
-    const { value: installed } = await owner('/admin/catalog/install', { method: 'POST', body: pack });
-    assert.equal(installed.status, 'installed');
-    releases[installed.packId] = installed.releaseId;
+    const { id: packId, version: packVersion } = pack.manifest;
+    if (!releases[packId]) {
+      const { value: installed } = await owner('/admin/catalog/install', { method: 'POST', body: pack });
+      assert.equal(installed.status, 'installed');
+      releases[packId] = installed.releaseId;
+    }
     for (const { id, revision } of pack.entries) {
-      references[id] = { packId: installed.packId, packVersion: installed.version, entryId: id, revision };
+      references[id] = { packId, packVersion, entryId: id, revision };
     }
   }
-  async function actor(username, name, role) {
-    const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 } });
+  const sessions = Object.fromEntries(await Promise.all(actors.map(async ([key, username, name, role]) => {
+    const tablet = key === 'prepared' || key === 'simple';
+    const context = await browser.newContext({
+      baseURL: origin, viewport: tablet ? { width: 820, height: 1180 } : { width: 1440, height: 900 },
+      hasTouch: tablet, isMobile: tablet,
+    });
     const request = api(context);
-    const id = await invite(owner, request, path, username, name, role);
-    return { id, username, context, request };
-  }
-
-  const [dm, player, transcriber, reconstruction, challenger] = await Promise.all([
-    actor('dm-port', 'Il Dungeon Master', 'dm'),
-    actor('player-guided', 'Edda del Porto'),
-    actor('player-transcribe', 'Tito delle Secche'),
-    actor('player-reconstruct', 'Ada del Molo'),
-    actor('player-concurrency', 'Nora del Sale'),
-  ]);
+    const id = previous
+      ? (await request('/auth/login', { method: 'POST', body: { username, password } })).value.id
+      : await invite(owner, request, path, username, name, role);
+    return [key, { id, username, context, request }];
+  })));
+  const { dm, transcriber, oldBuilder } = sessions;
 
   // Create a sheetless character through the original roster before the Builder is enabled.
-  const { value: legacy } = await transcriber.request(`${path}/characters`, {
-    method: 'POST', status: 201, body: { name: 'Tito delle Secche' },
-  });
-  await transcriber.request(`${path}/characters/${legacy.id}/activate`, { method: 'POST', body: {} });
+  let legacy = previous?.legacy;
+  if (!legacy) {
+    ({ value: legacy } = await transcriber.request(`${path}/characters`, {
+      method: 'POST', status: 201, body: { name: 'Tito delle Secche' },
+    }));
+    await transcriber.request(`${path}/characters/${legacy.id}/activate`, { method: 'POST', body: {} });
+  }
 
   const { value: lock } = await dm.request(`${path}/catalog/lock`, {
-    method: 'PUT', body: { ruleset: '2024', releaseIds: Object.values(releases), expectedReleaseIds: [] },
+    method: 'PUT', body: {
+      ruleset: '2024', releaseIds: Object.values(releases), expectedReleaseIds: Object.values(previous?.releases ?? {}),
+    },
   });
   assert.deepEqual(new Set(lock.releaseIds), new Set(Object.values(releases)));
-  return { path, releases, dm, player, transcriber, reconstruction, challenger, legacy, ref: id => references[id] };
+  const ref = id => references[id];
+  const oldDraft = previous?.oldDraft ?? await seedOldDraft(oldBuilder, path, ref);
+  return { path, releases, ...sessions, legacy, oldDraft, ref };
+}
+
+async function seedOldDraft(actor, path, ref) {
+  const draft = await createDraft(actor, path, { mode: 'guided' });
+  const build = {
+    species: ref(content.saltfolk), background: ref(content.foldsmith),
+    classes: [...Array(6).fill(ref(content.lamplighter)), ref(content.sounder)],
+    abilities: { method: 'standard-array', scores: standardScores }, choices: {},
+  };
+  const updated = await saveDraft(actor, path, draft, { name: 'Leda dei Due Ponti', targetLevel: 7, build });
+  build.choices = {
+    [draftChoice(updated.evaluation, 'signals').id]: ['soundings', 'signals'],
+    [draftChoice(updated.evaluation, 'warm-wick').id]: ['warm-wick'],
+  };
+  const saved = await saveDraft(actor, path, updated, { build });
+  return { id: saved.id, name: saved.name, revision: saved.revision, targetLevel: saved.targetLevel, build };
 }
 
 export function createDraft(actor, path, data) {
