@@ -8,6 +8,8 @@ Studio usa Electron 45.5.0 per avviare il client Svelte servito dall’istanza d
 2. Selezionare **Connetti**. Studio verifica `GET /api/v1/status` e la pagina web. Apre il frontend quando l’istanza risponde con il protocollo 1 e serve la pagina Grimoria con il suo modulo JavaScript.
 3. Per modificare l’indirizzo dal client, scegliere **Studio → Cambia server…** oppure premere `Ctrl+,`. Se la verifica fallisce, correggere l’indirizzo e riprovare. **Torna al client**, `Esc` e la chiusura di **Connessione** riportano all’ultimo client aperto e annullano l’eventuale verifica in corso.
 
+Nella finestra **Connessione**, premere `Ctrl++` o `Ctrl+=` per ingrandire, `Ctrl+−` per ridurre e `Ctrl+0` per tornare al 100%. Funzionano anche i tasti del tastierino numerico. Con `Tab` si passa tra l’indirizzo, le azioni e il messaggio di connessione. Lo zoom si applica alla finestra locale.
+
 Dopo l’avvio del client, Studio salva l’indirizzo verificato e lo riprova al successivo avvio. Un secondo avvio con lo stesso profilo ripristina la finestra attiva anche se è minimizzata. Chiudendo il client, o chiudendo **Connessione** prima di una connessione riuscita, si esce da Studio.
 
 Con un server v0.2, accedere con lo stesso account usato nel browser. Su una nuova istanza, l’amministratore genera il token sul server e può usarlo anche dalla schermata iniziale aperta in Studio. Per il server del gruppo usare l’origine HTTPS configurata sul proxy. [Primo accesso e inviti](deploy.md#primo-accesso-e-inviti)
