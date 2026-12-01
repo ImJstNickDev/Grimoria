@@ -17,3 +17,27 @@ Il Lantern Atlas e le sue varianti sono pack inventati. Le prove installano rele
 | [#78](https://github.com/ImJstNickDev/Grimoria/issues/78) | Un talento supplementare conserva prerequisiti tipizzati di livello e caratteristica, la propria revisione e un riferimento alla revisione esatta della classe richiesta. |
 
 Dalla radice del progetto, eseguire le prove del convertitore e del rapporto con `cargo test --locked -p grimoria-compendium --test import_cli`. Con `DATABASE_URL` configurato per PostgreSQL 18 e un ruolo che può creare i database di test, eseguire gli scenari di campagna con `cargo test --locked -p grimoria-server --test catalog_browse manuals:: -- --ignored`.
+
+## Esito aggregato della qualifica locale
+
+I dieci pack hanno superato la validazione offline con le dipendenze fissate. I conteggi si riferiscono alle voci canoniche confrontate con l’inventario. I pack ausiliari per i riferimenti e il confronto tra stampe sono fuori dal totale.
+
+| Issue e manuale | Voci in inglese | Italiano verificato | Fallback in inglese | Citazioni testuali | Illustrazioni |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #69 · Player’s Handbook 2024 | 2.706 | 36 | 2.670 | 14 | 0 |
+| #70 · Dungeon Master’s Guide | 2.257 | 0 | 2.257 | 220 | 36 |
+| #71 · Monster Manual | 1.479 | 0 | 1.479 | 64 | 0 |
+| #72 · Xanathar’s Guide to Everything | 953 | 0 | 953 | 387 | 0 |
+| #73 · Tasha’s Cauldron of Everything | 1.109 | 0 | 1.109 | 164 | 6 |
+| #74 · Monsters of the Multiverse | 1.090 | 0 | 1.090 | 68 | 4 |
+| #75 · The Book of Many Things | 897 | 0 | 897 | 196 | 0 |
+| #76 · Eberron: Forge of the Artificer | 621 | 0 | 621 | 9 | 21 |
+| #77 · Fizban’s Treasury of Dragons | 954 | 0 | 954 | 333 | 0 |
+| #78 · Glory of the Giants | 718 | 0 | 718 | 193 | 0 |
+| **Totale** | **12.784** | **36** | **12.748** | **1.648** | **67** |
+
+L’audit bilingue resta incompleto. Il Compendium mostra il testo inglese e la lingua servita quando manca una traduzione italiana allineata alla revisione. I riferimenti tipizzati si risolvono nel catalogo delle release esaminate. Le citazioni testuali conservano i rimandi a fonti esterne o contesti fuori catalogo e i rinvii che introdurrebbero una dipendenza circolare.
+
+La revisione di 44 casi aggiuntivi nel Player’s Handbook 2024 e in Xanathar’s Guide to Everything ha identificato 17 aree con forma, misura e origine sufficienti per compilare i campi del VTT. I 27 casi restanti conservano la descrizione del libro. Fra questi rientrano l’illuminazione, le aree multiple e gli effetti il cui punto d’origine dipende da un’azione successiva.
+
+Inventari, revisioni delle fonti e rapporti dettagliati sono custoditi nel repository locale dei manuali.
