@@ -1345,6 +1345,7 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
     assert.equal(await weapon.isChecked(), false);
     const picked = await action(page, 'POST', evaluatePath, 200, () => weapon.tap());
     assert.deepEqual(picked.evaluation.stats.weaponMasteries.map(mastered => mastered.entry.entryId), ['weapon.costa.net-spear']);
+    await revokeWeaponBeforeSnapshot(actor, stored, path, installed.releaseId, nextReleases, setLock);
   } catch (error) {
     await screenshot(page, 'errore-card-selezione').catch(() => {});
     throw error;
@@ -1354,16 +1355,39 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
   }
 }
 
-async function desktopWeaponPreview(actor, draft) {
+async function inspectOptionsBeforeSnapshot(actor, draft, inspect) {
   const context = await actor.context.browser().newContext({
     baseURL: origin, storageState: await actor.context.storageState(), viewport: { width: 1180, height: 900 },
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
+  const releaseHandshake = Promise.withResolvers();
+  const isInitialHandshake = url => url.pathname === '/socket.io/'
+    && url.searchParams.get('transport') === 'polling' && !url.searchParams.has('sid');
+  await page.route(isInitialHandshake, async route => {
+    await releaseHandshake.promise;
+    await route.continue();
+  }, { times: 1 });
   try {
-    await resumeWizard(page, draft);
+    await Promise.all([
+      page.waitForRequest(request => isInitialHandshake(new URL(request.url()))),
+      resumeWizard(page, draft),
+    ]);
     await moveToStep(page, 'Opzioni');
+    await page.evaluate(() => document.fonts.ready);
+    await inspect(page, () => releaseHandshake.resolve());
+  } finally {
+    releaseHandshake.resolve();
+    await context.close();
+  }
+}
+
+async function desktopWeaponPreview(actor, draft) {
+  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake) => {
     const option = page.locator('.step-option').filter({ hasText: 'Lancia da rete' });
+    // Keep the first campaign snapshot pending until the player is already inspecting a card.
+    await option.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, Math.min(120, document.documentElement.scrollHeight - window.innerHeight)));
     await option.hover({ position: { x: 16, y: 16 } });
     const tooltip = page.getByRole('tooltip').filter({ hasText: 'Maestria · Sospinta' });
     await tooltip.getByText(/Il colpo spinge il bersaglio verso il mare/u).waitFor();
@@ -1371,11 +1395,58 @@ async function desktopWeaponPreview(actor, draft) {
     await tooltip.locator('.weapon-art > span').waitFor();
     assert.equal(await option.locator('input').isChecked(), false);
     await screenshot(page, 'maestria-arma-anteprima-desktop', { viewportOnly: true, preserveScroll: true });
+
+    const pointer = await option.evaluate(el => {
+      const { x, y } = el.getBoundingClientRect();
+      return { x: x + 17, y: y + 17 };
+    });
+    const view = () => option.evaluate((el, point) => ({
+      scroll: window.scrollY,
+      hoveredCard: el.contains(document.elementFromPoint(point.x, point.y)),
+      selection: el.querySelector('input').checked,
+    }), pointer);
+    const before = await view();
+    assert.ok(before.scroll > 0 && before.hoveredCard, 'La scelta è già in consultazione con pagina scorsa');
+    releaseHandshake();
+    await page.getByText('Diretta sincronizzata', { exact: true }).waitFor({ state: 'attached' });
+    await option.waitFor();
+    const after = await view();
+    await screenshot(page, 'maestria-dopo-sincronizzazione-desktop', { viewportOnly: true, preserveScroll: true });
+    assert.deepEqual(after, before, 'La prima sincronizzazione mantiene posizione, carta puntata e scelta');
+    await tooltip.getByText(/Il colpo spinge il bersaglio verso il mare/u).waitFor();
     await page.keyboard.press('Escape');
     await tooltip.waitFor({ state: 'hidden' });
-  } finally {
-    await context.close();
-  }
+  });
+}
+
+async function revokeWeaponBeforeSnapshot(actor, draft, path, releaseId, releaseIds, setLock) {
+  const reduced = releaseIds.filter(release => release !== releaseId);
+  const description = 'Il colpo spinge il bersaglio verso il mare.';
+  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake) => {
+    const option = page.locator('.step-option').filter({ hasText: 'Lancia da rete' });
+    const details = button(option, 'Dettagli di Lancia da rete');
+    const tooltip = page.getByRole('tooltip').filter({ hasText: description });
+    const dialog = page.getByRole('dialog', { name: 'Lancia da rete', exact: true });
+    await option.hover({ position: { x: 16, y: 16 } });
+    await tooltip.waitFor();
+    await details.click();
+    await dialog.getByText(description, { exact: true }).waitFor();
+    await setLock(reduced, releaseIds);
+    try {
+      await actor.request(`${path}/catalog/entries/weapon.costa.net-spear?releaseId=${releaseId}&revision=1`, { status: 404 });
+      assert.equal(await dialog.isVisible(), true, 'La nuova autorizzazione non è ancora arrivata al browser');
+      releaseHandshake();
+      await page.getByText('Diretta sincronizzata', { exact: true }).waitFor({ state: 'attached' });
+      await dialog.waitFor({ state: 'hidden' });
+      await stepTitle(page, 'Opzioni').waitFor();
+      await option.waitFor({ state: 'detached' });
+      assert.equal(await tooltip.count(), 0);
+      assert.equal(await page.getByText(description, { exact: true }).count(), 0);
+      await screenshot(page, 'maestria-revocata-prima-sincronizzazione', { viewportOnly: true, preserveScroll: true });
+    } finally {
+      await setLock(releaseIds, reduced);
+    }
+  });
 }
 
 async function desktopOriginOverlay(actor, draft) {
