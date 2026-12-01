@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { catalogName, referenceKey } from '../api';
   import type { ChoiceOption, ChoiceView, EntryRef } from '../api';
   import { legacyLanguageRuleLabel } from '../../catalog/legacy-labels';
@@ -15,10 +16,10 @@
     Omit<StepProps, 'evaluation'> & {choices: ChoiceView[]; groupBySource?: boolean; dialogDetails?: boolean} = $props();
   let inspected = $state<string>();
   const roots = $derived(choices.filter(choice => !choices.some(parent => parent.id === choice.parentChoiceId)));
-  const reader = $derived.by(() => {
-    void catalogRevision;
-    return dialogDetails ? createChoiceEntryReader(campaignId) : undefined;
-  });
+  const authorization = $derived.by(() => dialogDetails ? `${campaignId}/${catalogRevision}` : undefined);
+  const reader = $derived.by(() => authorization !== undefined
+    ? createChoiceEntryReader(untrack(() => campaignId))
+    : undefined);
   $effect(() => {
     const currentReader = reader;
     return () => currentReader?.dispose();

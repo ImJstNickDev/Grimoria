@@ -1387,33 +1387,56 @@ async function inspectOptionsBeforeSnapshot(actor, draft, inspect) {
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const releaseHandshake = Promise.withResolvers();
+  const releaseCatalog = Promise.withResolvers();
   const isInitialHandshake = url => url.pathname === '/socket.io/'
     && url.searchParams.get('transport') === 'polling' && !url.searchParams.has('sid');
-  await page.route(isInitialHandshake, async route => {
-    await releaseHandshake.promise;
-    await route.continue();
-  }, { times: 1 });
+  const isClassCatalog = url => url.pathname.endsWith('/builder/catalog') && url.searchParams.get('kind') === 'class';
+  let closing = false;
+  const hold = (match, gate) => page.route(match, async route => {
+    await gate.promise;
+    if (!closing) await route.continue().catch(() => {});
+  });
+  await hold(isInitialHandshake, releaseHandshake);
+  await hold(isClassCatalog, releaseCatalog);
   try {
     await Promise.all([
       page.waitForRequest(request => isInitialHandshake(new URL(request.url()))),
+      page.waitForRequest(request => isClassCatalog(new URL(request.url()))),
       resumeWizard(page, draft),
     ]);
     await moveToStep(page, 'Opzioni');
     await page.evaluate(() => document.fonts.ready);
-    await inspect(page, () => releaseHandshake.resolve());
+    await inspect(page, () => releaseHandshake.resolve(), async () => {
+      const received = page.waitForResponse(response => isClassCatalog(new URL(response.url())));
+      releaseCatalog.resolve();
+      const response = await received;
+      assert.equal(response.status(), 200);
+      assert.equal(await response.finished(), null);
+    });
   } finally {
+    closing = true;
     releaseHandshake.resolve();
+    releaseCatalog.resolve();
     await context.close();
   }
 }
 
 async function desktopWeaponPreview(actor, draft) {
-  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake) => {
+  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake, finishCatalog) => {
     const option = page.locator('.step-option').filter({ hasText: 'Lancia da rete' });
     // Keep the first campaign snapshot pending until the player is already inspecting a card.
     await option.scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollTo(0, Math.min(120, document.documentElement.scrollHeight - window.innerHeight)));
     await option.hover({ position: { x: 16, y: 16 } });
+    // Completing a catalog read during hover must preserve the option's detail control.
+    const details = await button(option, 'Dettagli di Lancia da rete').elementHandle();
+    try {
+      await finishCatalog();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await details.evaluate(el => el.isConnected), true, 'La lettura del catalogo lascia montato il controllo');
+    } finally {
+      await details.dispose();
+    }
     const tooltip = page.getByRole('tooltip').filter({ hasText: 'Maestria · Sospinta' });
     await tooltip.getByText(/Il colpo spinge il bersaglio verso il mare/u).waitFor();
     await tooltip.getByText('Galleggiante', { exact: false }).waitFor();
@@ -1432,6 +1455,7 @@ async function desktopWeaponPreview(actor, draft) {
     }), pointer);
     const before = await view();
     assert.ok(before.scroll > 0 && before.hoveredCard, 'La scelta è già in consultazione con pagina scorsa');
+    await page.getByText('Collegamento alla diretta…', { exact: true }).waitFor({ state: 'attached' });
     releaseHandshake();
     await page.getByText('Diretta sincronizzata', { exact: true }).waitFor({ state: 'attached' });
     await option.waitFor();
@@ -1447,7 +1471,8 @@ async function desktopWeaponPreview(actor, draft) {
 async function revokeWeaponBeforeSnapshot(actor, draft, path, releaseId, releaseIds, setLock) {
   const reduced = releaseIds.filter(release => release !== releaseId);
   const description = 'Il colpo spinge il bersaglio verso il mare.';
-  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake) => {
+  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake, finishCatalog) => {
+    await finishCatalog();
     const option = page.locator('.step-option').filter({ hasText: 'Lancia da rete' });
     const details = button(option, 'Dettagli di Lancia da rete');
     const tooltip = page.getByRole('tooltip').filter({ hasText: description });

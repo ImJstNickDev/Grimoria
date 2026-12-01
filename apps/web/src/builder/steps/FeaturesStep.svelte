@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { legacyLanguageRuleLabel } from '../../catalog/legacy-labels';
   import AdvancementReplacements from '../AdvancementReplacements.svelte';
   import { catalogName, referenceKey } from '../api';
@@ -19,9 +20,10 @@
     classRows.some(row => sameEntry(row.class, choice.source)) &&
     (choice.subclass ?? choice.options.some(option => option.entry?.entryId.startsWith('subclass.')))) ?? []);
   const featureChoices = $derived(evaluation?.choices.filter(choice => choice.step === 'features') ?? []);
+  const authorization = $derived.by(() => `${campaignId}/${catalogRevision}`);
   const styleReader = $derived.by(() => {
-    void catalogRevision;
-    return createChoiceEntryReader(campaignId);
+    void authorization;
+    return createChoiceEntryReader(untrack(() => campaignId));
   });
   $effect(() => {
     const currentReader = styleReader;
