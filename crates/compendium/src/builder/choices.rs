@@ -1961,7 +1961,10 @@ impl<'a> Evaluation<'a> {
         }
         // A subclass can grant always-prepared spells at this same level. Resolve those
         // grants before accepting optional preparation, which must not spend that quota.
-        let new_preparations = preparation.as_ref().and_then(|choice| choice["min"].as_u64()).unwrap_or_default();
+        let new_preparations = preparation
+            .as_ref()
+            .and_then(|choice| choice["min"].as_u64())
+            .unwrap_or_default();
         self.add_preparation_refills(&class.reference, new_preparations as usize);
         if let Some(definition) = preparation {
             self.add_choice(class, &scope, &definition);
