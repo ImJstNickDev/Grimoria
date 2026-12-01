@@ -24,7 +24,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
 
   // Cache only the public shell. API calls always reach the server.
-  const path = request.mode === 'navigate' && url.pathname === '/' ? '/' : url.pathname;
+  const path = request.mode === 'navigate' && url.pathname === '/index.html' ? '/' : url.pathname;
   if (!assetPaths.has(path)) return;
 
   event.respondWith((async () => {

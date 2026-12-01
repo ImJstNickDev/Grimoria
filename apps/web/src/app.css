@@ -28,6 +28,11 @@ button {
 }
 
 button[aria-disabled=true] {
+  cursor: not-allowed;
+}
+
+.install[aria-disabled=true],
+.retry.checking {
   cursor: wait;
 }
 
@@ -320,8 +325,15 @@ dd {
   color: var(--gold);
 }
 
-.technical dl {
-  padding: .2rem 1.1rem 1.2rem;
+.technical dl,
+.technical-empty {
+  padding: .55rem 1.1rem 1.2rem;
+}
+
+.technical-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: .91rem;
 }
 
 .technical code {

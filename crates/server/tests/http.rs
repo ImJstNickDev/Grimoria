@@ -73,9 +73,28 @@ async fn api_path_and_method_errors_use_the_api_contract() {
     assert_eq!(wrong_method["error"]["code"], "method_not_allowed");
     assert!(!wrong_method["correlationId"].as_str().unwrap().is_empty());
 
-    let response = request(app, Method::GET, "/api/v2/status").await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(json_body(response).await["error"]["code"], "not_found");
+    for (method, path) in [
+        (Method::GET, "/api"),
+        (Method::GET, "/api/"),
+        (Method::POST, "/api/"),
+        (Method::GET, "/api/v2/status"),
+    ] {
+        let response = request(app.clone(), method, path).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json"),
+            "{path}"
+        );
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = json_body(response).await;
+        assert_eq!(body["protocolVersion"], 1);
+        assert_eq!(body["error"]["code"], "not_found");
+        assert!(!body["correlationId"].as_str().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

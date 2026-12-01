@@ -67,6 +67,12 @@ button:disabled {
   opacity: .7;
 }
 
+#cancel {
+  background: #252033;
+  border-color: #6d6082;
+  color: inherit;
+}
+
 input:focus-visible,
 button:focus-visible {
   outline: 2px solid #f4d493;

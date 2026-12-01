@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 from functools import partial
+from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -72,7 +73,9 @@ class Server(SimpleHTTPRequestHandler):
         if self.path != "/smoke-webview":
             self.send_error(404)
             return
-        self.server.webview_results.put(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        result = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        result["requestUserAgent"] = self.headers.get("User-Agent", "")
+        self.server.webview_results.put(result)
         self.respond(200, "text/plain", b"ok")
 
 
@@ -141,6 +144,8 @@ def check_launcher(process, result_path, version, revision, restore):
         raise RuntimeError("The client did not arm a beforeunload listener with user activation")
     if result.get("build") != f"Studio {version} · revisione {revision}":
         raise RuntimeError("The running Studio build did not identify the expected revision/version")
+    if not result.get("onlyClientVisible"):
+        raise RuntimeError("Studio kept another window visible after connecting")
     connected = f"Server {FIXTURE_VERSION} · revisione {FIXTURE_REVISION}"
     if restore:
         if result.get("restored") != connected:
@@ -158,9 +163,14 @@ def check_launcher(process, result_path, version, revision, restore):
         raise RuntimeError("The launcher accepted a page whose entry module did not start the UI")
     if result.get("connected") != connected:
         raise RuntimeError("The launcher did not recover and render the server version")
+    for key in ("onlyLauncherVisible", "retainedClient", "cancelled", "replacedClient"):
+        if not result.get(key):
+            raise RuntimeError(f"Switching server failed the window lifecycle check: {key}")
+    if result.get("reconnected") != connected:
+        raise RuntimeError("Studio did not reconnect after returning from the editor")
 
 
-def check_client(results):
+def check_client(results, studio_version):
     try:
         result = results.get(timeout=40)
     except Empty as error:
@@ -170,22 +180,39 @@ def check_client(results):
         raise RuntimeError("The shared client did not render the requested server release")
     if result.get("ipc") != "undefined" or result.get("node") != ["undefined"] * 3:
         raise RuntimeError("The shared client exposed native launcher IPC or Node.js")
+    token = f"GrimoriaStudio/{studio_version}"
+    if any(token not in result.get(key, "").split() for key in ("userAgent", "requestUserAgent")):
+        raise RuntimeError("The remote browser session did not identify itself as the expected Studio version")
+    if not result.get("serviceWorkerActive"):
+        raise RuntimeError("The web fixture did not activate its service worker")
+    if result.get("install") or result.get("installHelpVisible") or result.get("offlinePromise"):
+        raise RuntimeError("Studio displayed PWA installation or offline availability messaging")
     if not result.get("popupDenied"):
         raise RuntimeError("The shared client was allowed to open a popup")
 
 
 def launch_environment(args, directory):
     environment = os.environ.copy()
-    if args.platform != "linux":
+    if args.platform == "windows":
         environment["ELECTRON_NO_ATTACH_CONSOLE"] = "1"
         return environment
 
-    for name in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
-                 "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"):
-        isolated = directory / name.lower()
-        isolated.mkdir(mode=0o700)
-        environment[name] = str(isolated)
+    home = directory / "home"
+    profile_paths = {
+        "HOME": home,
+        "XDG_CONFIG_HOME": home / "config",
+        "XDG_CACHE_HOME": home / "cache",
+        "XDG_DATA_HOME": home / "data",
+        "XDG_STATE_HOME": home / "state",
+        "XDG_RUNTIME_DIR": home / "runtime",
+        "TMPDIR": directory / "tmp",
+    }
+    for name, location in profile_paths.items():
+        location.mkdir(mode=0o700)
+        environment[name] = str(location)
+    environment["XDG_SESSION_TYPE"] = "x11"
     environment.pop("WAYLAND_DISPLAY", None)
+    environment.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
     if args.directory:
         # Exercise the shipped AppRun with a PATH that has no unshare.
         commands = directory / "bin"
@@ -227,16 +254,16 @@ def check_appimage_rejects_unsandboxed_launch(app, directory, environment):
         print(f"AppRun rejected {bypass} before starting Electron", flush=True)
 
 
-def launch(server, unavailable, redirected, broken, args, app, directory, environment, restore=False):
-    profile = "restart" if restore else "first-run"
-    result_path = directory / f"{profile}.json"
-    flags = []
+@contextmanager
+def launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, label, restore=False):
+    result_path = directory / f"{label}.json"
+    flags = [f"--user-data-dir={profile}"]
     if args.platform == "linux":
-        flags = ["--ozone-platform=x11"]
-    chromium_log = directory / f"{profile}-chromium.log"
+        flags.append("--ozone-platform=x11")
+    chromium_log = directory / f"{label}-chromium.log"
     if args.platform == "windows":
-        flags = ["--enable-logging=file", f"--log-file={chromium_log}"]
-    output = directory / f"{profile}.log"
+        flags += ["--enable-logging=file", f"--log-file={chromium_log}"]
+    output = directory / f"{label}.log"
     with output.open("wb") as log:
         process = subprocess.Popen(
             # Electron's Windows entrypoint rejects positional arguments after a URL
@@ -250,16 +277,25 @@ def launch(server, unavailable, redirected, broken, args, app, directory, enviro
         )
         try:
             check_launcher(process, result_path, args.version, args.revision, restore)
-            check_client(server.webview_results)
+            for _ in range(2 if restore else 3):
+                check_client(server.webview_results, args.version)
+            yield
             result_path.with_suffix(".json.close").touch()
             if process.wait(timeout=10) != 0:
                 raise RuntimeError("Studio did not exit cleanly when closing the launcher")
-            print("Closing the launcher exited Studio with a client beforeunload handler", flush=True)
+            print("Closing the client exited Studio with a beforeunload handler", flush=True)
         finally:
             stop(process, args.platform)
             print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
             if chromium_log.is_file() and process.returncode:
                 print(chromium_log.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+
+
+def profile_snapshot(profile):
+    return {
+        file.relative_to(profile): sha256(file.read_bytes()).digest()
+        for file in profile.rglob("*") if file.is_file() and not file.is_symlink()
+    }
 
 
 def main():
@@ -284,12 +320,28 @@ def main():
             asset = (args.directory / ARTIFACTS[args.platform]).resolve(strict=True)
             app = executable(args.platform, asset, directory)
         environment = launch_environment(args, directory)
-        with (fixture(handler) as server, fixture(handler, 404) as unavailable,
+        profile = directory / "first profile"
+        other_profile = directory / "second profile"
+        with (fixture(handler) as server, fixture(handler) as other, fixture(handler, 404) as unavailable,
               fixture(handler, 302) as redirected, fixture(handler, "blank") as broken):
-            launch(server, unavailable, redirected, broken, args, app, directory, environment)
-            if (directory / "server-url").read_text(encoding="utf-8") != server.origin:
+            other_profile.mkdir()
+            (other_profile / "server-url").write_text(other.origin, encoding="utf-8")
+            with launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, "first-run"):
+                with launch(other, unavailable, redirected, broken, args, app, directory, environment,
+                            other_profile, "concurrent", restore=True):
+                    pass
+            if (profile / "server-url").read_text(encoding="utf-8") != server.origin:
                 raise RuntimeError("Studio did not keep the previously verified address")
-            launch(server, unavailable, redirected, broken, args, app, directory, environment, restore=True)
+            with launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, "restart", restore=True):
+                pass
+            snapshot = profile_snapshot(profile)
+            with launch(other, unavailable, redirected, broken, args, app, directory, environment,
+                        other_profile, "isolated", restore=True):
+                pass
+            if profile_snapshot(profile) != snapshot:
+                raise RuntimeError("Starting another Studio profile changed the first profile")
+            if args.platform == "linux" and (directory / "home/config/dev.grimoria.studio").exists():
+                raise RuntimeError("Studio used the default Linux profile despite an explicit profile path")
         if args.platform == "linux" and args.directory:
             check_appimage_rejects_unsandboxed_launch(app, directory, environment)
 

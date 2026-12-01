@@ -1,8 +1,9 @@
-const { mkdirSync, readFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs');
+const { once } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { app, BrowserWindow, ipcMain, protocol, session } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, protocol, session } = require('electron');
 const { serverAddress, verifyServer } = require('./server.cjs');
 const { requestFrom } = require('./http.cjs');
 
@@ -46,11 +47,16 @@ function smokeArguments() {
 }
 
 const smoke = smokeArguments();
-const appConfig = path.join(app.getPath('appData'), 'dev.grimoria.studio');
-const userData = smoke ? smoke.result + '-profile' : appConfig;
-const configuration = path.join(smoke ? path.dirname(smoke.result) : appConfig, 'server-url');
+const requestedProfile = app.commandLine.getSwitchValue('user-data-dir');
+if (app.commandLine.hasSwitch('user-data-dir') && !requestedProfile.trim()) {
+  throw new Error('Indica un percorso per --user-data-dir.');
+}
+const defaultProfile = path.join(app.getPath('appData'), 'dev.grimoria.studio');
+const userData = requestedProfile ? path.resolve(requestedProfile) : smoke ? smoke.result + '-profile' : defaultProfile;
+const configuration = path.join(userData, 'server-url');
 mkdirSync(userData, { recursive: true, mode: 0o700 });
 app.setPath('userData', userData);
+app.setPath('sessionData', userData);
 
 function buildInfo() {
   try {
@@ -71,19 +77,24 @@ async function studioInfo() {
   }
 }
 
-async function saveServer(server) {
-  const directory = await fs.mkdtemp(path.join(path.dirname(configuration), '.server-url-'));
+function saveServer(server) {
+  const directory = mkdtempSync(path.join(path.dirname(configuration), '.server-url-'));
   const temporary = path.join(directory, 'server-url');
   try {
-    await fs.writeFile(temporary, server.href, { mode: 0o600 });
-    await fs.rename(temporary, configuration);
+    writeFileSync(temporary, server.href, { mode: 0o600 });
+    renameSync(temporary, configuration);
   } finally {
-    await fs.rm(directory, { recursive: true, force: true }).catch(error => console.error(error));
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      console.error(error);
+    }
   }
 }
 
 function openWindow(options) {
-  const window = new BrowserWindow(options);
+  const icon = process.platform === 'linux' ? path.join(ROOT, 'icons', 'icon.png') : undefined;
+  const window = new BrowserWindow({ ...options, icon });
   window.removeMenu();
   window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -102,7 +113,7 @@ async function waitForClientMount(contents) {
   throw new Error('La finestra del client è stata chiusa.');
 }
 
-function installLauncherHandlers(launcher, connect) {
+function installLauncherHandlers(launcher, connect, cancel) {
   function handle(channel, action) {
     ipcMain.handle(channel, async (event, ...args) => {
       if (event.sender !== launcher.webContents || event.senderFrame !== launcher.webContents.mainFrame ||
@@ -118,16 +129,17 @@ function installLauncherHandlers(launcher, connect) {
   }
   handle('studio:info', studioInfo);
   handle('studio:connect', connect);
+  handle('studio:cancel', cancel);
 }
 
-async function waitForSmokeClose(result, launcher) {
+async function waitForSmokeClose(result, getWindow) {
   // GUI processes on Windows do not consistently receive a piped stdin.
   const closeSignal = result + '.close';
   const deadline = Date.now() + 60000;
   while (Date.now() < deadline) {
     try {
       await fs.access(closeSignal);
-      launcher.close();
+      getWindow().close();
       return;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -142,6 +154,7 @@ async function start() {
   const request = requestFrom(session.fromPartition('grimoria-validation', { cache: false }));
   // Each validated instance gets normal browser storage keyed by its web origin.
   const web = session.fromPartition('persist:grimoria-web');
+  web.setUserAgent(`${web.getUserAgent()} GrimoriaStudio/${buildInfo().version}`);
   for (const isolated of [local, web]) {
     isolated.setPermissionCheckHandler(() => false);
     isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -164,26 +177,75 @@ async function start() {
   });
   launcher.webContents.on('will-frame-navigate', event => event.preventDefault());
   launcher.webContents.on('will-redirect', event => event.preventDefault());
-  launcher.on('closed', () => {
-    // Closing the launcher closes Studio even if the server page requests beforeunload.
+  let activeWindow = launcher;
+  let client;
+  let connectedServer;
+  let connecting;
+
+  function show(window) {
+    if (activeWindow !== window && !activeWindow.isDestroyed()) activeWindow.hide();
+    activeWindow = window;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
+
+  function exitStudio() {
+    // The remote page cannot keep the desktop application open via beforeunload.
     for (const window of BrowserWindow.getAllWindows()) window.destroy();
     app.quit();
-  });
+  }
 
-  let client;
-  let connecting = false;
+  function editConnection() {
+    launcher.webContents.send('studio:edit', connectedServer.href);
+    show(launcher);
+  }
+
+  function cancelConnection() {
+    if (!client || activeWindow !== launcher) return;
+    connecting?.controller.abort(new Error('Connessione annullata.'));
+    if (connecting?.window && !connecting.window.isDestroyed()) connecting.window.destroy();
+    connecting = undefined;
+    show(client);
+  }
+
+  const clientMenu = Menu.buildFromTemplate([{
+    label: '&Studio',
+    submenu: [
+      { id: 'connect', label: '&Cambia server…', accelerator: 'CommandOrControl+,', click: editConnection },
+      { type: 'separator' },
+      { label: '&Esci', accelerator: 'CommandOrControl+Q', click: exitStudio },
+    ],
+  }]);
+
+  launcher.on('close', event => {
+    event.preventDefault();
+    if (client) cancelConnection();
+    else exitStudio();
+  });
+  app.on('second-instance', () => {
+    if (!activeWindow.isDestroyed()) show(activeWindow);
+  });
   installLauncherHandlers(launcher, async address => {
     if (connecting) throw new Error('Verifica del server già in corso.');
-    connecting = true;
+    const attempt = { controller: new AbortController() };
+    const { signal } = attempt.controller;
+    connecting = attempt;
     try {
       const server = serverAddress(address);
-      const release = await verifyServer(server, request);
+      const release = await verifyServer(server, (url, options) => {
+        signal.throwIfAborted();
+        return request(url, { ...options, signal: AbortSignal.any([options.signal, signal]) });
+      });
+      signal.throwIfAborted();
       const next = openWindow({
         title: `Grimoria Studio · ${server.origin}`,
         width: 1180, height: 800, minWidth: 640, minHeight: 480,
         show: false,
         webPreferences: { ...SANDBOX, session: web },
       });
+      attempt.window = next;
+      next.setMenu(clientMenu);
       const allowedNavigation = event => {
         const target = URL.parse(event.url);
         if (!target || !['https:', 'http:'].includes(target.protocol) ||
@@ -216,39 +278,73 @@ async function start() {
       } finally {
         clearTimeout(loadDeadline);
       }
+      signal.throwIfAborted();
       // A server-side load failure must not replace the previous instance or settings.
       try {
-        await saveServer(server);
+        saveServer(server);
       } catch (error) {
         next.destroy();
         throw new Error(`Salvataggio dell’indirizzo non riuscito: ${error.message}`);
       }
-      if (client && !client.isDestroyed()) client.destroy();
+      const previous = client;
       client = next;
-      next.show();
+      connectedServer = server;
+      next.on('close', event => {
+        event.preventDefault();
+        exitStudio();
+      });
+      show(next);
+      previous?.destroy();
       return release;
     } finally {
-      connecting = false;
+      if (connecting === attempt) connecting = undefined;
     }
-  });
+  }, cancelConnection);
 
   await launcher.loadURL(LAUNCHER);
   if (smoke) {
     const source = await fs.readFile(path.join(ROOT, 'smoke', 'launcher.js'), 'utf8');
-    const result = await launcher.webContents.executeJavaScript(`(${source})(${JSON.stringify(smoke.options)})`);
+    const step = phase => launcher.webContents.executeJavaScript(
+      `(${source})(${JSON.stringify(smoke.options)}, ${JSON.stringify(phase)})`,
+    );
+    const onlyVisible = window => {
+      const visible = BrowserWindow.getAllWindows().filter(candidate => candidate.isVisible());
+      return visible.length === 1 && visible[0] === window;
+    };
+    const result = await step('initial');
     if (client && !client.isDestroyed()) {
+      result.onlyClientVisible = onlyVisible(client);
+      if (!result.restored) {
+        const previous = client;
+        const menuItem = clientMenu.getMenuItemById('connect');
+        menuItem.click({}, client, client.webContents);
+        result.onlyLauncherVisible = onlyVisible(launcher);
+        Object.assign(result, await step('failed-switch'));
+        result.retainedClient = client === previous && !previous.isDestroyed();
+        const hidden = once(launcher, 'hide', { signal: AbortSignal.timeout(2000) });
+        await step('cancel');
+        await hidden;
+        result.cancelled = client === previous && onlyVisible(previous);
+        menuItem.click({}, client, client.webContents);
+        Object.assign(result, await step('replace'));
+        result.replacedClient = client !== previous && previous.isDestroyed() && onlyVisible(client);
+      }
+      await client.webContents.executeJavaScript('window.studioSmokeReport');
+      const reloaded = once(client.webContents, 'did-finish-load');
+      client.webContents.reload();
+      await reloaded;
+      await client.webContents.executeJavaScript('window.studioSmokeReport');
       result.beforeUnloadArmed = await client.webContents.executeJavaScript(`
         window.addEventListener('beforeunload', event => event.preventDefault());
         navigator.userActivation.hasBeenActive;
       `, true);
     }
     await fs.writeFile(smoke.result, JSON.stringify(result));
-    await waitForSmokeClose(smoke.result, launcher);
+    await waitForSmokeClose(smoke.result, () => activeWindow);
   }
 }
 
 if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', () => BrowserWindow.getAllWindows().at(-1)?.focus());
   app.whenReady().then(start).catch(error => {
     console.error(error);
     app.exit(1);

@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { getInstallContext } from './install-context';
+  import { createNetworkMonitor } from './network-monitor';
   import { checkServer, type ServerCheck } from './status-client';
 
   interface InstallPrompt extends Event {
-    prompt(): Promise<{ outcome: 'accepted' | 'dismissed' }>;
+    prompt(): Promise<unknown>;
   }
 
   let serverCheck = $state<ServerCheck>();
@@ -11,14 +13,23 @@
   let browserOffline = $state(false);
   let checkedAt = $state<Date>();
   let installPrompt = $state<InstallPrompt>();
+  let promptingInstall = $state(false);
   let installed = $state(false);
+  let standalone = $state(false);
   let installationHelp = $state(false);
   let offlineReady = $state(false);
-  let stopped = false;
 
   const timeFormatter = new Intl.DateTimeFormat('it-IT', { timeStyle: 'medium' });
+  const installContext = getInstallContext(navigator);
+  const isStudio = installContext === 'studio';
+  const canOfferInstallation = $derived(!isStudio && !standalone && !installed);
+  const showManualInstall = $derived(canOfferInstallation && !installPrompt && installContext !== 'browser');
 
   function describe(result: ServerCheck | undefined, offline: boolean) {
+    if (offline) {
+      return { label: 'Dispositivo offline', detail: 'Ricollegati alla rete per verificare il server.', tone: 'issue' };
+    }
+
     switch (result?.kind) {
       case 'ready':
         return { label: 'Server raggiungibile', tone: 'ready' };
@@ -26,14 +37,14 @@
         return { label: 'Errore del server', detail: `Il controllo ha ricevuto una risposta HTTP ${result.statusCode}.`, tone: 'issue' };
       case 'unsupported-version':
         return { label: 'Protocollo incompatibile', detail: `Il server usa il protocollo ${result.version}, incompatibile con questa versione di Grimoria.`, tone: 'issue' };
+      case 'redirect':
+        return { label: 'Richiesta reindirizzata', detail: 'Il controllo di stato ha ricevuto un reindirizzamento. Verifica l’indirizzo dell’istanza e la configurazione del proxy per l’API.', tone: 'issue' };
       case 'invalid-response':
         return { label: 'Risposta non valida', detail: 'La risposta ricevuta non rispetta il protocollo di Grimoria.', tone: 'issue' };
       case 'timeout':
         return { label: 'Tempo scaduto', detail: 'Il server non ha risposto entro il limite della verifica.', tone: 'issue' };
       case 'unreachable':
-        return offline
-          ? { label: 'Dispositivo offline', detail: 'Ricollegati alla rete per verificare il server.', tone: 'issue' }
-          : { label: 'Server irraggiungibile', detail: 'Controlla la rete e la disponibilità del server. La verifica ripartirà automaticamente.', tone: 'issue' };
+        return { label: 'Server irraggiungibile', detail: 'Controlla la rete e la disponibilità del server. La verifica ripartirà automaticamente.', tone: 'issue' };
       default:
         return { label: 'Connessione in verifica', detail: 'Attendiamo la risposta del server.', tone: 'checking' };
     }
@@ -41,50 +52,50 @@
 
   const connection = $derived(describe(serverCheck, browserOffline));
   const release = $derived(serverCheck?.kind === 'ready' ? serverCheck.status.release : undefined);
+  const incompatible = $derived(serverCheck?.kind === 'unsupported-version' ? serverCheck : undefined);
   const correlationId = $derived(
     serverCheck?.kind === 'ready' ? serverCheck.status.correlationId
-      : serverCheck?.kind === 'http-error' ? serverCheck.correlationId : undefined,
+      : serverCheck?.kind === 'http-error' ? serverCheck.correlationId : incompatible?.correlationId,
   );
 
-  async function refresh() {
-    if (checking) return;
-
-    checking = true;
-    const result = await checkServer();
-
-    if (stopped) return;
-
-    browserOffline = !navigator.onLine;
-    serverCheck = result;
-    checkedAt = new Date();
-    checking = false;
-  }
+  const monitor = createNetworkMonitor({
+    check: (signal) => checkServer(undefined, undefined, signal),
+    onChange: (state) => {
+      browserOffline = state.browserOffline;
+      checking = state.checking;
+      serverCheck = state.serverCheck;
+      checkedAt = state.checkedAt;
+    },
+  });
 
   async function install() {
-    if (installPrompt) {
-      const prompt = installPrompt;
-      installPrompt = undefined;
+    const prompt = installPrompt;
+    if (!prompt || promptingInstall) return;
 
-      try {
-        const { outcome } = await prompt.prompt();
-        installed = outcome === 'accepted';
-        if (installed) return;
-      } catch {
-        // A browser can withdraw an installation prompt before it opens.
-      }
+    promptingInstall = true;
+    try {
+      await prompt.prompt();
+    } catch {
+      // The browser may withdraw the prompt before it opens.
+    } finally {
+      if (installPrompt === prompt) installPrompt = undefined;
+      promptingInstall = false;
     }
-
-    installationHelp = !installationHelp;
   }
 
   onMount(() => {
-    const standalone = window.matchMedia('(display-mode: standalone)');
-    installed = standalone.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
-    browserOffline = !navigator.onLine;
+    const displayMode = window.matchMedia('(display-mode: standalone)');
+
+    function updateDisplayMode() {
+      standalone = displayMode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    }
 
     function captureInstall(event: Event) {
+      const prompt = event as InstallPrompt;
+      if (!canOfferInstallation || typeof prompt.prompt !== 'function') return;
+
       event.preventDefault();
-      installPrompt = event as InstallPrompt;
+      installPrompt = prompt;
     }
 
     function finishInstall() {
@@ -94,18 +105,19 @@
     }
 
     function resumeChecks() {
-      if (!document.hidden) void refresh();
+      if (!document.hidden) void monitor.refresh();
     }
 
     function updateNetwork() {
-      browserOffline = !navigator.onLine;
-      resumeChecks();
+      monitor.setOnline(navigator.onLine);
     }
 
     function updateWorkerState() {
       offlineReady = navigator.serviceWorker.controller !== null;
     }
 
+    updateDisplayMode();
+    displayMode.addEventListener('change', updateDisplayMode);
     window.addEventListener('beforeinstallprompt', captureInstall);
     window.addEventListener('appinstalled', finishInstall);
     window.addEventListener('online', updateNetwork);
@@ -121,11 +133,13 @@
     }
 
     const timer = setInterval(resumeChecks, 8_000);
-    void refresh();
+    updateNetwork();
+    void monitor.refresh();
 
     return () => {
-      stopped = true;
+      monitor.stop();
       clearInterval(timer);
+      displayMode.removeEventListener('change', updateDisplayMode);
       window.removeEventListener('beforeinstallprompt', captureInstall);
       window.removeEventListener('appinstalled', finishInstall);
       window.removeEventListener('online', updateNetwork);
@@ -141,23 +155,35 @@
     <img src="/icons/grimoria-192.png" width="38" height="38" alt="" />
     <span>Grimoria</span>
   </div>
-  {#if !installed}
-    <button class="install" onclick={install} aria-expanded={installationHelp} aria-controls="install-help">
+  {#if canOfferInstallation && installPrompt}
+    <button class="install" onclick={install} aria-disabled={promptingInstall}>
       <span class="download-icon" aria-hidden="true"></span>
       Installa app
+    </button>
+  {:else if showManualInstall}
+    <button class="install" onclick={() => installationHelp = !installationHelp} aria-expanded={installationHelp} aria-controls="install-help">
+      <span class="download-icon" aria-hidden="true"></span>
+      Come installare
     </button>
   {/if}
 </header>
 
 <main>
-  <section id="install-help" class="install-help" hidden={!installationHelp || installed} aria-labelledby="install-title">
-    <h2 id="install-title">Aggiungi Grimoria al dispositivo</h2>
-    <p>Su iPad, apri Grimoria in Safari e seleziona <strong>Condividi</strong> e <strong>Aggiungi alla schermata Home</strong>.</p>
-    <p>Su Android o computer, cerca <strong>Installa app</strong> nel menu del browser.</p>
-    {#if !offlineReady}
-      <p>Per installare l’app e riaprire la schermata offline, usa un indirizzo HTTPS attendibile.</p>
-    {/if}
-  </section>
+  {#if showManualInstall}
+    <section id="install-help" class="install-help" hidden={!installationHelp} aria-labelledby="install-title">
+      <h2 id="install-title">Aggiungere Grimoria al dispositivo</h2>
+      {#if installContext === 'home-screen'}
+        <p>Se vuoi aggiungere Grimoria alla schermata Home, apri <strong>Condividi</strong> e scegli <strong>Aggiungi alla schermata Home</strong>. Se disponibile, attiva <strong>Apri come app web</strong>.</p>
+      {:else if installContext === 'safari-dock'}
+        <p>Se vuoi aggiungere Grimoria al Dock, apri <strong>Condividi</strong> e scegli <strong>Aggiungi al Dock</strong> se l’opzione è disponibile.</p>
+      {:else if installContext === 'firefox-android'}
+        <p>Se vuoi aggiungere Grimoria alla schermata Home, apri il menu di Firefox e scegli <strong>Installa</strong> se l’opzione è disponibile.</p>
+      {/if}
+      {#if !window.isSecureContext}
+        <p>Per riaprire la schermata offline, accedi all’istanza con un indirizzo HTTPS attendibile.</p>
+      {/if}
+    </section>
+  {/if}
 
   <section class="status-card" aria-labelledby="page-title">
     <div class="intro">
@@ -181,7 +207,7 @@
           <p class="result-detail">{connection.detail}</p>
         {/if}
       </div>
-      <button class="retry" onclick={refresh} aria-disabled={checking}>
+      <button class="retry" class:checking onclick={monitor.refresh} aria-disabled={checking || browserOffline}>
         <span class="refresh-icon" aria-hidden="true">↻</span>
         {checking ? 'Verifica in corso' : 'Verifica ora'}
       </button>
@@ -209,12 +235,17 @@
     </dl>
   </section>
 
-  {#if release || correlationId}
-    <details class="technical">
-      <summary>Dettagli della risposta</summary>
+  <details class="technical">
+    <summary>Dettagli della risposta</summary>
+    {#if release || correlationId || incompatible}
       <dl>
         {#if serverCheck?.kind === 'ready'}
           <div><dt>Protocollo</dt><dd>{serverCheck.status.protocolVersion}</dd></div>
+        {:else if incompatible}
+          <div><dt>Protocollo ricevuto</dt><dd>{incompatible.version}</dd></div>
+          {#if incompatible.statusCode}
+            <div><dt>Stato HTTP</dt><dd>{incompatible.statusCode}</dd></div>
+          {/if}
         {/if}
         {#if release}
           <div><dt>Revisione</dt><dd><code id="server-revision">{release.revision}</code></dd></div>
@@ -223,10 +254,12 @@
           <div><dt>ID richiesta</dt><dd><code>{correlationId}</code></dd></div>
         {/if}
       </dl>
-    </details>
-  {/if}
+    {:else}
+      <p class="technical-empty">Nessun dettaglio disponibile per la verifica corrente.</p>
+    {/if}
+  </details>
 
-  {#if offlineReady}
+  {#if offlineReady && !isStudio}
     <p class="offline-info">Puoi riaprire questa schermata anche senza connessione.</p>
   {/if}
 </main>
