@@ -303,10 +303,18 @@ async function start() {
 
   await launcher.loadURL(LAUNCHER);
   if (smoke) {
-    const source = await fs.readFile(path.join(ROOT, 'smoke', 'launcher.js'), 'utf8');
+    const [launcherSource, clientSource] = await Promise.all(['launcher.js', 'client.js'].map(file =>
+      fs.readFile(path.join(ROOT, 'smoke', file), 'utf8'),
+    ));
     const step = phase => launcher.webContents.executeJavaScript(
-      `(${source})(${JSON.stringify(smoke.options)}, ${JSON.stringify(phase)})`,
+      `(${launcherSource})(${JSON.stringify(smoke.options)}, ${JSON.stringify(phase)})`,
     );
+    const reportClient = contents => {
+      if (contents.getURL() !== smoke.options.server) {
+        throw new Error('Il client non è sulla pagina del collaudo.');
+      }
+      return contents.executeJavaScript(clientSource);
+    };
     const onlyVisible = window => {
       const visible = BrowserWindow.getAllWindows().filter(candidate => candidate.isVisible());
       return visible.length === 1 && visible[0] === window;
@@ -314,6 +322,7 @@ async function start() {
     const result = await step('initial');
     if (client && !client.isDestroyed()) {
       result.onlyClientVisible = onlyVisible(client);
+      await reportClient(client.webContents);
       if (!result.restored) {
         const previous = client;
         const menuItem = clientMenu.getMenuItemById('connect');
@@ -328,12 +337,12 @@ async function start() {
         menuItem.click({}, client, client.webContents);
         Object.assign(result, await step('replace'));
         result.replacedClient = client !== previous && previous.isDestroyed() && onlyVisible(client);
+        await reportClient(client.webContents);
       }
-      await client.webContents.executeJavaScript('window.studioSmokeReport');
       const reloaded = once(client.webContents, 'did-finish-load');
       client.webContents.reload();
       await reloaded;
-      await client.webContents.executeJavaScript('window.studioSmokeReport');
+      await reportClient(client.webContents);
       result.beforeUnloadArmed = await client.webContents.executeJavaScript(`
         window.addEventListener('beforeunload', event => event.preventDefault());
         navigator.userActivation.hasBeenActive;

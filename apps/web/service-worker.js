@@ -35,7 +35,7 @@ self.addEventListener('activate', (event) => {
 async function promoteShell() {
   const cacheNames = await caches.keys();
   const cache = await caches.open(cacheName);
-  for (const [index, name] of cacheNames.entries()) {
+  for (const name of cacheNames.slice().reverse()) {
     if (!name.startsWith(buildStagingPrefix)) continue;
     const staging = await caches.open(name);
     const requests = await staging.keys();
@@ -44,14 +44,18 @@ async function promoteShell() {
     await Promise.all(requests.map(async (request) => {
       await cache.put(request, await staging.match(request));
     }));
-    // The first complete stage contains these exact bytes. Keep anything created later,
-    // including a concurrent rollback to this build, because another worker may need it.
-    await Promise.all(cacheNames.slice(0, index + 1)
-      .filter((name) => name.startsWith(stagingPrefix))
-      .map((name) => caches.delete(name)));
+    await discardStages(cacheNames);
     return;
   }
   if ((await cache.keys()).length !== assets.length) throw new Error('Missing staged Grimoria shell');
+  await discardStages(cacheNames);
+}
+
+async function discardStages(cacheNames) {
+  // Check the registration after listing the caches. An install that starts later uses a
+  // fresh stage name outside this snapshot, even when deploying the same bytes again.
+  if (self.registration.installing || self.registration.waiting) return;
+  await Promise.all(cacheNames.filter((name) => name.startsWith(stagingPrefix)).map((name) => caches.delete(name)));
 }
 
 self.addEventListener('message', (event) => {
@@ -73,6 +77,8 @@ function collectShellCaches() {
   collecting ??= (async () => {
     while (collectAgain) {
       collectAgain = false;
+      const keys = await caches.keys();
+      if (self.serviceWorker.state === 'activated') await discardStages(keys);
       const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
         .filter((client) => ['/', '/index.html'].includes(new URL(client.url).pathname));
       const inUse = new Set([cacheName]);
@@ -88,7 +94,6 @@ function collectShellCaches() {
       }
       for (const client of windows) inUse.add(clientShells.get(client.id));
 
-      const keys = await caches.keys();
       await Promise.all(keys
         .filter((key) => shellPattern.test(key) && !inUse.has(key))
         .map((key) => caches.delete(key)));
