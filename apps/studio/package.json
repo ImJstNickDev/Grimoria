@@ -30,6 +30,7 @@
       "launcher/**",
       "icons/icon.png",
       "smoke/launcher.js",
+      "smoke/client.js",
       "build-version.json"
     ],
     "linux": {

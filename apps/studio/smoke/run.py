@@ -18,7 +18,6 @@ import time
 
 from artifact import ARTIFACTS
 
-HERE = Path(__file__).resolve().parent
 FIXTURE_VERSION = "9.8.7-smoke"
 FIXTURE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
@@ -49,12 +48,9 @@ class Server(SimpleHTTPRequestHandler):
                 page = b'<meta name="application-name" content="Grimoria"><div id="app"></div><script type="module" src="/blank.js"></script>'
                 self.respond(200, "text/html; charset=utf-8", page)
                 return
+            # The worker verifies the exact bytes emitted by the web build.
             index = (Path(self.directory) / "index.html").read_bytes()
-            if b"</body>" not in index:
-                self.send_error(500, "Fixture could not attach the browser check")
-                return
-            html = index.replace(b"</body>", b'<script src="/smoke-client.js" defer></script></body>', 1)
-            self.respond(200, "text/html; charset=utf-8", html)
+            self.respond(200, "text/html; charset=utf-8", index)
         elif self.path == "/api/v1/status":
             status = {
                 "protocolVersion": 1,
@@ -64,8 +60,6 @@ class Server(SimpleHTTPRequestHandler):
             self.respond(200, "application/json", json.dumps(status).encode("utf-8"))
         elif self.path == "/blank.js" and self.server.frontend_status == "blank":
             self.respond(200, "text/javascript", b"")
-        elif self.path == "/smoke-client.js":
-            self.respond(200, "application/javascript", (HERE / "client.js").read_bytes())
         else:
             super().do_GET()
 

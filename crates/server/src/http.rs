@@ -2,17 +2,15 @@ use std::path::Path;
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Request, State},
     http::{HeaderValue, StatusCode, header},
-    response::IntoResponse,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{any, get},
 };
 use grimoria_protocol::{ApiError, ErrorResponse, STATUS_PATH};
 use grimoria_storage::{PgPool, check_ready};
-use tower_http::{
-    services::{ServeDir, ServeFile},
-    set_header::SetResponseHeaderLayer,
-};
+use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
 use crate::application::StatusService;
@@ -38,16 +36,24 @@ pub fn router(status: StatusService, database: PgPool, web_dir: &Path) -> Router
         .route_service("/", ServeFile::new(web_dir.join("index.html")))
         .route_service("/index.html", ServeFile::new(web_dir.join("index.html")))
         .route_service("/sw.js", ServeFile::new(web_dir.join("sw.js")))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-cache"),
-        ));
+        .layer(middleware::from_fn(revalidate_shell));
 
     diagnostics
         .merge(health)
         .merge(platform)
         .merge(shell)
         .fallback_service(ServeDir::new(web_dir))
+}
+
+async fn revalidate_shell(mut request: Request, next: Next) -> Response {
+    // A rollback can serve a different shell with an older filesystem timestamp.
+    request.headers_mut().remove(header::IF_MODIFIED_SINCE);
+    let mut response = next.run(request).await;
+    response.headers_mut().remove(header::LAST_MODIFIED);
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
 }
 
 async fn get_status(State(status): State<StatusService>) -> impl IntoResponse {

@@ -1,6 +1,5 @@
-// The fixture injects this script into the built shared client, so the real UI
-// still performs the status request and renders the response itself.
-window.studioSmokeReport = (async () => {
+// Executed by the local Studio smoke driver without changing the web build.
+(async () => {
   const deadline = Date.now() + 20000;
   let version;
   let revision;

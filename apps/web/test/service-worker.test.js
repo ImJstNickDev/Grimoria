@@ -14,6 +14,8 @@ const worker = readFileSync(new URL('../service-worker.js', import.meta.url), 'u
 
 function fixture() {
   const listeners = new Map();
+  const registration = { installing: {}, waiting: null };
+  const activeWorker = { state: 'activating' };
   const caches = new Map([
     [current, new Map([['/', new Response('current document')], ['/icons/grimoria-192.png', new Response('current icon')]])],
     [previous, new Map([['/', new Response('old document')], ['/icons/grimoria-192.png', new Response('old icon')], ['/assets/old-asset.js', new Response('old asset')]])],
@@ -50,6 +52,8 @@ function fixture() {
     __SHELL_INTEGRITY__: { '/': 'sha256-fixture', '/icons/grimoria-192.png': 'sha256-fixture' },
     self: {
       location: { origin },
+      registration,
+      serviceWorker: activeWorker,
       clients: { matchAll: async () => clients.slice(), claim: async () => {} },
       addEventListener(type, listener) { listeners.set(type, listener); },
     },
@@ -71,7 +75,7 @@ function fixture() {
     URL,
   });
 
-  return { intercept, message, clients, caches, lifecycle };
+  return { intercept, message, clients, caches, lifecycle, registration, activeWorker };
 }
 
 test('loads the active document, keeps assets pinned to the old document and bypasses API data', async () => {
@@ -101,13 +105,30 @@ test('reclaims the old shell after its last tab leaves without deleting a staged
 });
 
 
-test('removes stages predating activation while preserving a subsequent worker stage', async () => {
-  const { caches, lifecycle } = fixture();
+test('reclaims superseded stages after rollback to an identical staged build', async () => {
+  const { caches, lifecycle, registration } = fixture();
+  caches.set(staging, new Map([['/', new Response('superseded document')], ['/icons/grimoria-192.png', new Response('superseded icon')]]));
+  caches.set(laterDuplicate, new Map([['/', new Response('completed document')], ['/icons/grimoria-192.png', new Response('completed icon')]]));
+  registration.installing = null;
+
   await lifecycle('activate');
   assert.equal(await caches.get(current).get('/').text(), 'completed document');
   assert.ok(caches.has(previous), 'an unknown live tab may still be using the old shell');
-  assert.ok(!caches.has(earlierStage));
-  assert.ok(!caches.has(currentStage));
+  assert.deepEqual([...caches.keys()].filter((name) => name.startsWith('grimoria-pwa-stage-')), []);
+});
+
+test('keeps stages during a concurrent install and reclaims them after it ends', async () => {
+  const { caches, lifecycle, registration, activeWorker, clients, message } = fixture();
+  await lifecycle('activate');
+  assert.equal(await caches.get(current).get('/').text(), 'completed document');
   assert.ok(caches.has(staging), 'an installing worker can still own this stage');
   assert.ok(caches.has(laterDuplicate), 'a later rollback may be staging this same build');
+
+  activeWorker.state = 'activated';
+  const report = () => message(clients[0], { type: 'GRIMORIA_SHELL_STATUS', shell: current });
+  await report();
+  assert.ok(caches.has(laterDuplicate));
+  registration.installing = null;
+  await report();
+  assert.deepEqual([...caches.keys()].filter((name) => name.startsWith('grimoria-pwa-stage-')), []);
 });
