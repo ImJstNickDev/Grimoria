@@ -1,0 +1,53 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "qa.homebrew",
+    "name": "Tales from the Copper Pier",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "molo",
+        "name": "Synthetic Homebrew",
+        "edition": "system",
+        "family": "copper-pier"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "background.molo.foldsmith",
+      "kind": "background",
+      "source": "molo",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Copper Foldsmith", "description": "You fold thin sheets into tins that remember a tune."},
+        "it": {"name": "Piegatore del molo", "description": "Pieghi lamine in scatole che ricordano una melodia."}
+      },
+      "data": {
+        "equipment": [{"target": "item.molo.copper-box"}]
+      },
+      "relations": []
+    },
+    {
+      "id": "item.molo.copper-box",
+      "kind": "item",
+      "source": "molo",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Whistling Copper Box", "description": "Only a folded page can open this copper box."},
+        "it": {"name": "Scatola di rame fischiante", "description": "Solo un foglio piegato può aprire questa scatola di rame."}
+      },
+      "data": {
+        "weightLb": 1
+      },
+      "relations": []
+    }
+  ]
+}
