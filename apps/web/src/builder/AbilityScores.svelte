@@ -224,12 +224,15 @@
     min-width: 2.75rem;
     min-height: 2.75rem;
     padding: .4rem;
+    border-color: var(--border);
+    background: var(--bg);
     font-size: 1.25rem;
   }
 
+  .point-buy button:hover:not(:disabled) { border-color: var(--gold); }
   .point-buy-value { display: grid; text-align: center; }
   .point-buy-value strong { font-size: 1.2rem; }
-  .point-buy-value small { color: var(--muted); line-height: 1.2; }
+  .point-buy-value small { color: var(--muted); line-height: 1.2; white-space: nowrap; }
 
   .increases ul { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; }
   .increases li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .4rem; overflow-wrap: anywhere; font-size: .88rem; }
@@ -265,5 +268,7 @@
     .ability-table tbody :where(td, th) { padding: 0; border: 0; text-align: left; }
     .ability-name { grid-column: 1 / -1; }
     .measure { display: block; margin-block-end: .15rem; }
+    .point-buy { gap: .25rem; }
+    .point-buy-value small { font-size: .73rem; }
   }
 </style>
