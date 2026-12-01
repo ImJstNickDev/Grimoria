@@ -1,105 +1,105 @@
 # Architettura della piattaforma
 
-Questo documento descrive i confini tra piattaforma, client e integrazioni locali. È una base di lavoro da aggiornare in questo file quando una decisione viene confermata o una prova cambia la proposta.
+Questo documento descrive i confini tra piattaforma, client e integrazioni locali. Il [riferimento Platform Core v0.2](platform-core.md) documenta i contratti da riusare nel codice. Qui restano la visione d’insieme e le proposte per le funzionalità successive.
 
 ## Requisiti espliciti del gruppo
 
-- Il player usa un tablet. Le azioni del DM possono aggiornare in tempo reale l’esperienza del player e le azioni del player possono aggiornare quella del DM.
-- L’istanza è privata per il gruppo. Al primo avvio viene registrato l’Owner che amministra l’istanza e invita gli utenti. Un utente può creare una campagna e diventarne DM. Il DM invita player e altri DM. Il player ammesso può creare la propria scheda e configurare il nome esposto agli altri.
-- Il DM decide campo per campo quali modifiche della scheda delegare. I player usano, scartano e trasferiscono risorse secondo i permessi, mentre il DM può assegnare oggetti e valuta. Le rivelazioni selettive per personaggio sono richieste fin dall’inizio.
-- Il DM mantiene l’autorità sul gioco. Le operazioni preparabili restano in anteprima finché il DM le manda in diretta. Le azioni immediate continuano a funzionare in realtime. È richiesta un’integrazione con OBS, con il backend sul server e OBS sul PC del DM.
+- Il giocatore usa un tablet. Le azioni del Dungeon Master possono aggiornare in tempo reale l’esperienza del giocatore e viceversa.
+- L’istanza è privata per il gruppo. Al primo avvio viene registrato l’Owner che amministra l’istanza e invita gli utenti. Un utente può creare una campagna e ottenervi il ruolo di Dungeon Master. Il Dungeon Master invita giocatori e altri Dungeon Master. Il giocatore ammesso può creare la propria scheda e configurare il nome esposto agli altri.
+- Il Dungeon Master decide campo per campo quali modifiche della scheda delegare. I giocatori usano, scartano e trasferiscono risorse secondo i permessi. Il Dungeon Master può assegnare oggetti e valuta. Le rivelazioni selettive per personaggio sono richieste fin dall’inizio.
+- Il Dungeon Master mantiene l’autorità sul gioco. Le operazioni preparabili restano in anteprima finché il Dungeon Master le manda in diretta. Le azioni immediate continuano a funzionare in realtime. È richiesta un’integrazione con OBS, con il backend sul server e OBS sul PC del Dungeon Master.
 
-I meccanismi che seguono descrivono l’architettura proposta nel brainstorming. I casi di verifica in fondo traducono la proposta in comportamenti osservabili. Il [collaudo della shell desktop](prova-studio.md) documenta la scelta per v0.1. Per i comportamenti dei moduli e per il catalogo dei contenuti, vedi [Sessione di gioco](sessione.md) e [Compendium](compendium.md).
+Il [collaudo della shell desktop](prova-studio.md) documenta la scelta per v0.1. Per i comportamenti dei moduli di gioco e il catalogo dei contenuti, vedi [Sessione di gioco](sessione.md) e [Compendium](compendium.md).
 
 ## Topologia e confini
 
-Il backend è un monolite modulare e mantiene lo stato ufficiale. Un client invia comandi al server, che autentica l’attore, verifica ambito, permessi e precondizioni, applica la modifica e invia a ogni destinatario la proiezione autorizzata. I client comunicano attraverso il backend. Le regole di D&D possono offrire suggerimenti o automatismi correggibili dal DM. Gli invarianti dei dati e l’autorizzazione restano responsabilità del server.
+Il backend è un monolite modulare e mantiene lo stato ufficiale. Un client invia comandi al server, che autentica l’attore, verifica ambito, permessi e precondizioni, applica la modifica e costruisce la proiezione autorizzata per ogni destinatario. I client comunicano attraverso il backend. Le regole di D&D potranno offrire suggerimenti o automatismi correggibili dal Dungeon Master. Gli invarianti dei dati e l’autorizzazione restano responsabilità del server.
 
 | Superficie | Responsabilità proposta |
 | --- | --- |
 | Player PWA | Partecipazione in presenza come caso principale, con supporto alle sessioni da remoto. La proposta prevede l’installazione via browser su tablet Android e iPadOS e l’accesso anche da browser desktop. Azioni e contenuti dipendono da utente e personaggio attivo. |
-| DM Web | Preparazione e conduzione della campagna dal browser, compresi i controlli di un Bridge già collegato quando l’utente è autorizzato. |
-| DM Studio desktop | Stessa superficie applicativa del DM con accesso al runtime locale, hotkey globali, output audio nativo, finestre multi-monitor e cache più ampia. I target di distribuzione sono Windows e Linux. |
+| Web del Dungeon Master | Preparazione e conduzione della campagna dal browser, compresi i controlli di un Bridge già collegato quando l’utente è autorizzato. |
+| Grimoria Studio | Stessa superficie applicativa del Dungeon Master con accesso al runtime locale, hotkey globali, output audio nativo, finestre multi-monitor e cache più ampia. I target di distribuzione sono Windows e Linux. |
 | Admin Web | Configurazione dell’istanza, utenti, inviti, moduli, Content Pack, dispositivi e integrazioni secondo i permessi di istanza. |
 | Client di output | Renderizzazione in sola lettura per una funzione e un pubblico specifici, ad esempio un display da tavolo o una Browser Source di OBS. |
 | Server centrale | Identità, autorizzazione, stato, persistenza, orchestrazione e distribuzione dei dati. Registra target di output e distingue stato pubblicato da stato effettivo. |
 | Local Bridge | Identità del dispositivo, connessione in uscita e adapter verso programmi e apparati locali. |
 
-La codebase Svelte condivide componenti, accesso alle API, protocollo realtime e moduli tra Web e desktop. I moduli frontend interrogano un’astrazione di piattaforma per le capability native. L’editor e la preparazione restano disponibili sul Web. Le azioni che richiedono un dispositivo fisico possono raggiungerlo attraverso il Bridge autorizzato.
+La codebase Svelte condivide componenti, accesso alle API, protocollo realtime e moduli tra Web e desktop. Nella topologia proposta, i moduli frontend interrogano un’astrazione di piattaforma per le capability native. L’editor e la preparazione restano disponibili sul Web. Le azioni che richiedono un dispositivo fisico possono raggiungerlo attraverso il Bridge autorizzato.
 
 ## Istanza, campagna e accesso
 
-- **Istanza** è l’installazione. **Utente** è l’account personale. Owner, Administrator delegato e User operano a livello di istanza.
-- **Campagna** è persistente. **Membership** associa un utente alla campagna e ai relativi ruoli. Il creatore è Campaign Owner e DM. Trasferimento della proprietà ed eliminazione sono privilegi aggiuntivi proposti per il Campaign Owner. Il Co-DM usa lo stesso ruolo di gioco del Dungeon Master per le operazioni ordinarie. Lo Spectator è un’ipotesi futura.
-- **Personaggio** appartiene a una campagna e ha i propri controller autorizzati. **Sessione di gioco** è una partita della campagna. **Connessione** è una presenza di un client o di un dispositivo, distinta dall’account e dalla sessione di gioco. Un utente può avere ruoli diversi in campagne diverse. Ogni giocatore può avere un solo personaggio giocabile attivo per campagna e controllare i token delle creature che gli vengono affidate. I personaggi archiviati rimangono consultabili secondo i permessi.
-- I privilegi tecnici dell’Owner di istanza e i privilegi narrativi del DM hanno ambiti distinti. Una capability di istanza da sola non abilita la lettura delle informazioni riservate di una campagna.
+- **Istanza** è l’installazione. **Utente** è l’account personale. I ruoli di istanza sono Owner, Admin e Member.
+- **Campagna** è persistente. **Membership** associa un utente alla campagna e al ruolo di Dungeon Master o giocatore. Il creatore è Campaign Owner e riceve il ruolo di Dungeon Master. Trasferimento della proprietà ed eliminazione sono privilegi aggiuntivi proposti per il Campaign Owner. Lo Spectator è un’ipotesi futura.
+- **Personaggio** appartiene a una campagna. **Sessione di gioco** è una partita della campagna. **Connessione** è la presenza di un client, distinta dall’account e dalla sessione di gioco. Un utente può avere ruoli diversi in campagne diverse. Ogni giocatore può avere un solo personaggio giocabile attivo per campagna. I personaggi archiviati rimangono consultabili secondo i permessi. È previsto che il giocatore possa controllare i token delle creature che gli vengono affidate.
+- I privilegi tecnici di istanza e quelli narrativi di campagna hanno ambiti distinti. L’accesso alla campagna richiede una membership attiva.
 
-Inviti e membership supportano più Dungeon Master fin dal Platform Core. I Dungeon Master della stessa campagna hanno gli stessi controlli di regia. I messaggi privati tra giocatore e Dungeon Master sono condivisi con tutti i Dungeon Master della campagna e i mittenti Dungeon Master sono identificati con i loro nomi reali.
+Inviti e membership supportano più Dungeon Master. Le funzionalità di gioco previste assegnano gli stessi controlli di regia a ciascun Dungeon Master della campagna. Per la futura messaggistica di gioco, le conversazioni private tra giocatore e Dungeon Master saranno condivise con tutti i Dungeon Master della campagna. Chi scrive come Dungeon Master sarà identificato con il proprio nome effettivo.
 
 ### Primo avvio e inviti
 
-1. Il server rileva un’istanza da inizializzare. La proposta usa un token di setup generato sul server per creare il primo Owner. Una volta inizializzata, il percorso di setup si chiude.
-2. L’Owner accede ad Admin Web, configura l’istanza e genera gli inviti alla registrazione. La registrazione pubblica è disabilitata per impostazione predefinita.
-3. Un utente crea una campagna. Il server lo associa come Campaign Owner e DM.
-4. Un DM con la capability adeguata genera un invito alla campagna per Player o DM. L’accettazione associa l’account alla campagna secondo l’ambito e il ruolo dell’invito. I due tipi di invito hanno scopi distinti.
-5. Il player configura la propria identità visibile e crea un personaggio con i contenuti permessi per la campagna. Un DM autorizzato avvia una sessione alla quale i dispositivi partecipano in realtime.
+1. Il server rileva un’istanza da inizializzare. Il token di setup permette di creare il primo Owner. Il percorso di setup si chiude dopo l’inizializzazione.
+2. L’Owner accede ad Admin Web, configura l’istanza e genera gli inviti alla registrazione. La registrazione richiede un invito.
+3. Un utente crea una campagna. Il server lo associa come Campaign Owner con il ruolo di Dungeon Master.
+4. Il Dungeon Master genera un invito alla campagna per il ruolo di giocatore o Dungeon Master. L’accettazione associa l’account alla campagna secondo l’ambito e il ruolo dell’invito.
+5. Il giocatore configura la propria identità visibile e crea un personaggio. Il Dungeon Master può aprire una sessione di gioco alla quale i dispositivi partecipano in realtime.
 
-La proposta prevede scadenza, limite di utilizzi configurabile, revoca e salvataggio dell’hash del token. Verifica e consumo devono rispettare il limite anche con due accettazioni contemporanee. Ambito e ruolo provengono dal record controllato dal server.
+Gli inviti registrano scadenza, limite di utilizzi e revoca. Il server conserva il digest del token e verifica e consuma l’invito nella transazione di accettazione. Il Dungeon Master può riammettere un account revocato con un invito emesso dopo la revoca. Gli altri destinatari possono ancora usare gli inviti precedenti entro i limiti previsti.
 
 ### Autorizzazione
 
-I ruoli definiscono capability predefinite, affinabili per campagna, personaggio e operazione. Si verifica sempre l’azione sulla risorsa specifica. Esempi dal brainstorming comprendono `campaign.invite.player`, `campaign.invite.dm`, `character.hp.modify`, `character.inventory.transfer`, `character.inventory.grant`, `character.currency.mint`, `rtdungeon.reveal.create`, `vtt.token.move` e `media.presentation.start`.
+Il [Platform Core v0.2](platform-core.md#identità-accesso-e-proiezioni) verifica ruoli e risorse in base all’azione richiesta. Per i moduli futuri, la proposta prevede capability affinabili per campagna, personaggio e operazione. Esempi proposti sono `character.hp.modify`, `character.inventory.transfer`, `character.inventory.grant`, `character.currency.mint`, `rtdungeon.reveal.create`, `vtt.token.move` e `media.presentation.start`.
 
-Per la scheda, il DM può concedere a un player modifiche di nome, illustrazione, classe, PF correnti, PF massimi o consumo degli slot. Scarto e trasferimento operano su risorse esistenti, con controllo su proprietà e permessi. L’assegnazione di nuovi oggetti e valuta richiede capability di concessione. Un trasferimento di valuta aggiorna saldo di origine e destinazione in una sola transazione. Lo stesso controllo server-side vale per REST, Socket.IO e comandi sugli output.
+Nella proposta per la scheda, il Dungeon Master può concedere a un giocatore modifiche di nome, illustrazione, classe, PF correnti, PF massimi o consumo degli slot. Scarto e trasferimento operano su risorse esistenti, con controllo su proprietà e permessi. L’assegnazione di nuovi oggetti e valuta richiede capability di concessione. Un trasferimento di valuta aggiorna saldo di origine e destinazione in una sola transazione. Lo stesso controllo server-side vale per REST, Socket.IO e comandi sugli output.
 
 ## Identità, pubblico e anti-spoiler
 
-Il servizio condiviso di risoluzione dell’identità e disclosure distingue nome account o reale, identità effettiva del personaggio, identità visibile nella campagna e alias narrativi. La vista si risolve per osservatore e personaggio attivo. RTDungeon, VTT, elenco dei player, schede e output riusano la stessa risoluzione.
+Il [Platform Core v0.2](platform-core.md#identità-accesso-e-proiezioni) risolve l’identità visibile e la rivelazione dei nomi per chi guarda e per il suo personaggio attivo. RTDungeon, VTT, elenco dei giocatori, schede e output dovranno riusare questo modello.
 
-- Una rivelazione riguarda un soggetto e un campo. Destinatari proposti sono un utente, un personaggio, un gruppo di personaggi o la campagna. Il DM può rivelare le informazioni nei limiti del suo ruolo. Un giocatore può rivelare il nome del proprio personaggio a un altro personaggio o a tutti nella campagna. Conservare l’autore della rivelazione. Lo stesso meccanismo può valere per specie, classe, immagine, background, identità di un NPC, proprietà di un oggetto e informazioni narrative.
+- Una rivelazione riguarda un soggetto e un campo. Oltre al personaggio e alla campagna, i destinatari proposti includono un utente o un gruppo di personaggi. Il Dungeon Master può rivelare le informazioni nei limiti del suo ruolo. Conservare l’autore della rivelazione. Lo stesso meccanismo può valere per specie, classe, immagine, background, identità di un NPC, proprietà di un oggetto e informazioni narrative.
 - Il server costruisce risposte, eventi, replay e snapshot per il pubblico effettivo. Nomi, immagini, metadati degli asset e riferimenti riservati restano fuori dai payload e dalle cache dei destinatari privi di accesso. Lo stesso vale per notifiche e output OBS. L’animazione di reveal può accompagnare solo una rivelazione già autorizzata.
 - Alla revoca o al cambio di personaggio attivo, aggiornare vista, sottoscrizioni e cache associata all’identità precedente. La revoca interrompe gli accessi futuri. Il cambio di personaggio dopo l’archiviazione seleziona il nuovo pubblico per i contenuti vincolati all’identità del personaggio.
-- Un output è un’identità tecnica con un pubblico configurato. La selezione di ciò che trasmette segue le sue credenziali e il relativo pubblico. L’identità del DM che l’ha configurato e quella dell’output hanno autorizzazioni indipendenti.
+- Nella proposta per gli output, ciascuna uscita ha un’identità tecnica con un pubblico configurato. La selezione di ciò che trasmette segue le sue credenziali e il relativo pubblico. L’identità del Dungeon Master che l’ha configurata e quella dell’output hanno autorizzazioni indipendenti.
 
 ## Realtime e recupero dopo la disconnessione
 
-La proposta usa comandi in ingresso ed eventi di dominio in uscita, con JSON versionato. L’envelope degli eventi può includere `protocolVersion`, `id`, `type`, `sessionId`, `revision`, `timestamp` e `payload`. Un comando ritrasmissibile ha un identificatore stabile per deduplicare retry e richieste ripetute. L’esito applicativo distingue accettazione o rifiuto del comando dalla sola ricezione a livello di trasporto.
+Il [contratto realtime v0.2](platform-core.md#sessioni-modifiche-durevoli-e-sync) usa comandi versionati, un outbox transazionale, invalidazioni e proiezioni autorizzate. Questi criteri guidano l’estensione ai moduli di gioco.
 
 1. Autenticare la connessione, associare utente e dispositivo oppure identità tecnica dell’output, poi derivare dal server le sottoscrizioni consentite. Le room possono essere per utente, campagna e ruolo, sessione di gioco, controller di un personaggio o dispositivo. Una room serve a instradare i messaggi. La disclosure si applica al payload anche dopo averne identificato i destinatari.
-2. Validare il comando e applicare le modifiche durevoli in una transazione. Ove necessario, registrare l’evento in un transactional outbox nella stessa transazione. Usare revisioni per risorsa o stream autorizzato, con controlli di concorrenza per le modifiche incompatibili tra Co-DM.
+2. Validare il comando e applicare le modifiche durevoli in una transazione. Ove necessario, registrare l’evento nell’outbox nella stessa transazione. Usare revisioni per risorsa o stream autorizzato, con controlli di concorrenza per le modifiche incompatibili tra Dungeon Master.
 3. Distinguere gli eventi durevoli, come danni, trasferimenti e messaggi, dallo stato corrente recuperabile via snapshot, come scena attiva, presentazione ed effetti. Presenza, cursori e ping possono restare effimeri quando basta uno stato in memoria.
 4. Alla riconnessione, anche dopo sospensione o perdita del Wi-Fi, il client comunica il proprio ultimo cursore. Il server verifica nuovamente accesso e pubblico, riproduce gli aggiornamenti ancora disponibili e rilevanti oppure restituisce uno snapshot filtrato quando il recupero incrementale è insufficiente. La vista converge allo stato ufficiale. Le precedenti autorizzazioni del socket non valgono come prova di accesso.
 
-Heartbeat, room, riconnessione e acknowledgement di Socket.IO assistono il trasporto. La consegna e il recupero dopo una disconnessione dipendono dal protocollo applicativo. Per la PWA, Service Worker e IndexedDB supportano asset e dati locali autorizzati. Il ritorno in foreground avvia la verifica dello stato. L’esperienza prevista è in foreground e il gioco live richiede di raggiungere il backend.
+Heartbeat, room, riconnessione e acknowledgement di Socket.IO assistono il trasporto. Il recupero dopo una disconnessione dipende dal protocollo applicativo. Il Service Worker della PWA conserva le risorse pubbliche della shell. Il ritorno in foreground avvia la verifica dello stato. Il gioco live richiede di raggiungere il backend.
 
 ## Servizi e regia
 
 | Componente | Responsabilità proposta |
 | --- | --- |
-| Platform Core | Identity e Disclosure, account, campagne e membership, Permission Service, Session Service, Realtime Core, Presence, Settings per istanza/campagna/utente, notifiche, audit, Asset Service, Module Registry, instradamento output e integrazioni. L’audit conserva autore e cambiamenti secondo i permessi di consultazione. |
+| Platform Core | [Contratti v0.2](platform-core.md) per account, membership, autorizzazioni, identità e rivelazioni, sessioni, realtime, presenza, impostazioni, notifiche, audit, asset e registro moduli. In seguito si aggiungono instradamento degli output e integrazioni. |
 | Application Shell e Presentation Controller | Navigazione e superfici per ruolo. Gestione centralizzata delle presentazioni prioritarie e del ritorno alla pagina precedente. |
-| Feature Modules | RTDungeon, Character, VTT e Media possiedono pagine, API, eventi, persistenza e permessi del loro dominio. Scambiano dati mediante servizi ed eventi, evitando scritture sulle tabelle degli altri moduli. Il registro proposto è statico in compilazione con abilitazione configurabile per istanza e campagna, nel rispetto delle dipendenze. |
-| Compendium e Rules Engine | Il Compendium fornisce contenuti e regole come dati. Il Rules Engine gestisce scelte, modificatori e validazione del dominio, con automatismi configurabili e correggibili dal DM. Il Platform Core rimane indipendente dalle meccaniche di D&D. |
+| Feature Modules | RTDungeon, Character, VTT e Media possiedono pagine, API, eventi, persistenza e permessi del loro dominio. Scambiano dati mediante servizi ed eventi, evitando scritture sulle tabelle degli altri moduli. Riusano il registro compilato con abilitazione configurabile per istanza e campagna, nel rispetto delle dipendenze. |
+| Compendium e Rules Engine | Il Compendium fornisce contenuti e regole come dati. Il Rules Engine gestisce scelte, modificatori e validazione del dominio, con automatismi configurabili e correggibili dal Dungeon Master. Il Platform Core rimane indipendente dalle meccaniche di D&D. |
 | Director Core | Coordina i moduli e gli output mediante revisioni di Draft, Preview e Program, scene, Cue, transizioni e azioni live. Riceve lo stato effettivo degli output dagli adapter. |
 
-Il **Draft** è persistente e modificabile. La **Preview** seleziona una revisione per i DM autorizzati. Il **Program** è la revisione pubblicata per il suo pubblico. Modificare la bozza lascia in vigore la revisione pubblicata. Una scena può coinvolgere vari moduli e specifica quali proprietà aggiorna, mantiene o ripristina. Un cambio di audio o illuminazione può mantenere token, PF e inventario correnti. Una Cue è un’azione preparata, attivabile anche fuori da una sequenza fissa.
+Nel modello di regia proposto, il **Draft** è persistente e modificabile. La **Preview** seleziona una revisione per i Dungeon Master autorizzati. Il **Program** è la revisione pubblicata per il suo pubblico. Modificare la bozza lascia in vigore la revisione pubblicata. Una scena può coinvolgere vari moduli e specifica quali proprietà aggiorna, mantiene o ripristina. Un cambio di audio o illuminazione può mantenere token, PF e inventario correnti. Una Cue è un’azione preparata, attivabile anche fuori da una sequenza fissa.
 
-I Co-DM possono condividere bozze e usare anteprime personali, con un Program ufficiale per ciascun output. Segnalare i conflitti di revisione. Operazioni immediate quali messaggi, variazioni di PF, trasferimenti, movimento dei token e SFX possono essere Live. Ogni Dungeon Master della campagna può mandare in Program una scena intera o un singolo componente.
+I Dungeon Master possono condividere bozze e usare anteprime personali, con un Program ufficiale per ciascun output. Segnalare i conflitti di revisione. Operazioni immediate quali messaggi, variazioni di PF, trasferimenti, movimento dei token e SFX possono essere Live. Ogni Dungeon Master della campagna può mandare in Program una scena intera o un singolo componente.
 
 ## Local Bridge e OBS
 
 | Collegamento | Contratto proposto |
 | --- | --- |
-| PWA, DM Web e DM Studio → server | HTTPS per REST e asset, Socket.IO per realtime. |
+| Client Web e Grimoria Studio → server | HTTPS per REST e asset, Socket.IO per realtime. |
 | Local Bridge → server | WSS persistente in uscita, autenticato come dispositivo, con protocollo versionato indipendente dal rilascio del server. |
 | Local Bridge → OBS | OBS WebSocket 5.x via loopback, `127.0.0.1:4455` come configurazione di prova, con autenticazione. Adapter Rust candidato `obws`. |
 | Browser Source OBS → server | Client web in sola lettura con credenziali dedicate, autorizzato a una campagna, a un output e al suo pubblico. |
 
-L’installazione del Bridge viene registrata con identità propria. Il Bridge dichiara capability e stato di connessione. Il DM autorizzato seleziona il dispositivo che serve ogni output, anche se il browser del Co-DM gira su un’altra macchina. Il server instrada solo comandi autorizzati e coerenti con le capability del dispositivo selezionato. Le credenziali OBS rimangono sul computer di OBS, idealmente nel portachiavi del sistema operativo. Il PC apre la connessione verso il server. L’accesso a OBS resta locale, senza una porta OBS da pubblicare. La UI web usa questo percorso per evitare dipendenze dalle politiche del browser per rete locale e mixed content. Il Bridge va mantenuto utilizzabile come componente Rust indipendente dal runtime di Studio, sia integrato nel desktop sia eseguibile senza interfaccia su una postazione dedicata. Identità, autenticazione e registro sono comuni agli adapter. Audio nativo, filesystem, display e altri dispositivi possono usare lo stesso modello.
+L’installazione del Bridge viene registrata con identità propria. Il Bridge dichiara capability e stato di connessione. Il Dungeon Master autorizzato seleziona il dispositivo che serve ogni output, anche se un altro Dungeon Master usa il browser su un’altra macchina. Il server instrada solo comandi autorizzati e coerenti con le capability del dispositivo selezionato. Le credenziali OBS rimangono sul computer di OBS, idealmente nel portachiavi del sistema operativo. Il PC apre la connessione verso il server. L’accesso a OBS resta locale, senza una porta OBS da pubblicare. L’interfaccia web usa questo percorso per evitare dipendenze dalle politiche del browser per rete locale e mixed content. Il Bridge va mantenuto utilizzabile come componente Rust indipendente dal runtime di Studio, sia integrato nel desktop sia eseguibile senza interfaccia su una postazione dedicata. Identità, autenticazione e registro sono comuni agli adapter. Audio nativo, filesystem, display e altri dispositivi possono usare lo stesso modello.
 
-La pubblicazione del Program e l’esecuzione di una transizione OBS sono esiti distinti. Il server pubblica lo stato di gioco, poi coordina i comandi verso gli output. L’adapter OBS può leggere scene, impostare Preview e Program, avviare transizioni, modificare sorgenti e livelli audio e ricevere eventi di conferma. Il controllo di registrazione e streaming rientra tra le operazioni proposte per l’adapter. Un’associazione tra scena narrativa e scena OBS è facoltativa. Un cambio manuale in OBS può aggiornare il DM Studio e, se configurato, attivare una scena narrativa. Correlare eventi e comandi per evitare che una conferma provochi una seconda transizione.
+La pubblicazione del Program e l’esecuzione di una transizione OBS sono esiti distinti. Il server pubblica lo stato di gioco, poi coordina i comandi verso gli output. L’adapter OBS può leggere scene, impostare Preview e Program, avviare transizioni, modificare sorgenti e livelli audio e ricevere eventi di conferma. Il controllo di registrazione e streaming rientra tra le operazioni proposte per l’adapter. Un’associazione tra scena narrativa e scena OBS è facoltativa. Un cambio manuale in OBS può aggiornare Grimoria Studio e, se configurato, attivare una scena narrativa. Correlare eventi e comandi per evitare che una conferma provochi una seconda transizione.
 
-Il DM vede lo stato effettivo per output, anche quando il risultato è pendente o fallito. Se OBS è chiuso, il Bridge cade o un comando fallisce, gioco e pubblicazione verso i player proseguono. Una transazione locale non rende atomica una transizione su tablet, OBS e dispositivi audio. Il Bridge riconnesso deve poter dichiarare il proprio stato reale. Un comando con effetto esterno già emesso richiede riconciliazione prima di un retry che potrebbe ripeterlo.
+Il Dungeon Master vede lo stato effettivo per output, anche quando il risultato è pendente o fallito. Se OBS è chiuso, il Bridge cade o un comando fallisce, gioco e pubblicazione verso i giocatori proseguono. Tablet, OBS e dispositivi audio eseguono le transizioni in modo indipendente. Il Bridge riconnesso deve poter dichiarare il proprio stato reale. Un comando con effetto esterno già emesso richiede riconciliazione prima di un retry che potrebbe ripeterlo.
 
 Le Browser Sources ricevono mappa, party, presentazione, audio, iniziativa, PF pubblicabili o overlay direttamente dal server, con URL dedicati adatti al proprio output. Funzionano indipendentemente dal canale di controllo. Un output da streaming usa solo la proiezione autorizzata al suo pubblico.
 
@@ -109,14 +109,14 @@ Possibili integrazioni future includono Stream Deck per scene e Cue, MIDI per il
 
 | Area | Scelta proposta |
 | --- | --- |
-| Web | SPA Svelte 5 e TypeScript, Vite, Zod per la validazione frontend. Player PWA con manifest, Service Worker e IndexedDB. |
+| Web | SPA Svelte 5 e TypeScript, Vite. Player PWA con manifest e Service Worker. Zod è una proposta per future validazioni del frontend. |
 | Backend e realtime | Rust, Axum, Tokio, REST, Socketioxide con `socket.io-client`, Serde e JSON versionato. |
-| Persistenza | PostgreSQL con SQLx, relazioni per i vincoli, JSONB per dati flessibili e ricerca full-text quando serve. Asset su filesystem persistente dietro astrazione compatibile con S3. |
+| Persistenza | PostgreSQL con SQLx e vincoli relazionali. Per i moduli futuri sono proposti JSONB, ricerca full-text e storage per asset di dimensioni maggiori dietro un’astrazione compatibile con S3. |
 | Multimedia | Web Audio API, AudioWorklet per elaborazioni personalizzate ed eventuale DSP Rust/Wasm o nativo. Distribuzione degli asset via HTTP, comandi realtime. FFmpeg e FFprobe proposti per analisi e conversione. |
 | Desktop | Electron per Studio v0.1. Local Bridge Rust e Tokio e `obws` per OBS restano proposte. |
 | Distribuzione | Docker Compose, backend centrale, PostgreSQL, storage persistente e reverse proxy. |
 
-La configurazione iniziale prevede una singola istanza server modulare. PostgreSQL, storage persistente e reverse proxy coprono le dipendenze operative previste per questa topologia.
+La configurazione iniziale prevede una singola istanza server modulare con PostgreSQL e reverse proxy. Le istruzioni operative sono in [Deploy](deploy.md).
 
 La LAN è un percorso di deployment proposto per continuare a giocare senza Internet. Il nome del server deve risolversi in LAN, il certificato HTTPS deve essere attendibile dai tablet e il proxy deve inoltrare correttamente il traffico realtime e il WSS del Bridge. Asset e servizi necessari alla sessione devono essere utilizzabili in LAN. La cache della PWA può rendere disponibile l’interfaccia durante una disconnessione, mentre il gioco live richiede che l’istanza sia raggiungibile. L’accesso remoto è un’opzione compatibile con l’istanza privata a inviti.
 
@@ -133,10 +133,10 @@ Il passaggio dalla v0.1 richiede di chiudere le schede e le finestre installate 
 | Scenario | Risultato osservabile richiesto dalla proposta |
 | --- | --- |
 | Bootstrap e inviti | Creazione del primo Owner, setup chiuso dopo l’inizializzazione, inviti di istanza e campagna distinti. Scadenza, revoca, ruoli e utilizzi verificati dal server anche con accettazioni concorrenti. |
-| Autorità e isolamento | Un utente può essere DM in una campagna e Player in un’altra. Le capability e la risorsa comandata governano REST e Socket.IO. Riallocare monete conserva il totale anche dopo retry. |
+| Autorità e isolamento | Un utente può avere il ruolo di Dungeon Master in una campagna e giocatore in un’altra. Le capability e la risorsa comandata governano REST e Socket.IO. Riallocare monete conserva il totale anche dopo retry. |
 | Anti-spoiler | Due destinatari vedono alias o nome diversi. REST, eventi, replay, notifiche, asset e cache del pubblico escluso sono privi dei campi riservati. Ripetere dopo cambio personaggio, revoca e rientro. |
 | Disconnessione | Un tablet perde rete tra due aggiornamenti durevoli, si riconnette e converge allo stato autorizzato tramite replay o snapshot. Provare anche sospensione e ritorno in foreground. |
-| Regia e Co-DM | Aggiornare un Draft o una Preview non modifica il Program. Due comandi incompatibili ricevono esito esplicito. Un output OBS guasto è segnalato mentre il Program arriva ai player. |
+| Regia con più Dungeon Master | Aggiornare un Draft o una Preview lascia in vigore il Program pubblicato. Due comandi incompatibili ricevono esito esplicito. Un output OBS guasto è segnalato mentre il Program arriva ai giocatori. |
 | Bridge e browser source | Dal backend raggiungere il dispositivo attraverso la connessione in uscita, leggere e cambiare una scena OBS in loopback, osservare la conferma e verificare assenza di cicli. La Browser Source mostra il Program autorizzato anche con Bridge disconnesso. |
 | LAN senza Internet | Aprire la PWA su tablet con TLS attendibile, usare REST e realtime, caricare asset e verificare l’eventuale Bridge con la connettività esterna indisponibile e l’istanza raggiungibile in LAN. |
 
@@ -144,4 +144,4 @@ Il primo [Grimoria Studio](studio.md) usa Electron 45.5.0. Il [confronto dei run
 
 La qualifica estesa copre la latenza fino all’uscita, i [display secondari](https://github.com/ImJstNickDev/Grimoria/issues/180), la [selezione delle uscite audio fisiche in Studio](https://github.com/ImJstNickDev/Grimoria/issues/179), l’accelerazione del VTT e OBS sulle macchine di gioco. La sonda CPAL ha separato stream nativi sintetici su Linux. Il trasferimento dei bus del grafo Web Audio al motore nativo richiede una prova dedicata.
 
-Restano da definire il formato definitivo dei token e dei protocolli, il criterio di conservazione per replay e cache, il comportamento delle credenziali di output, i codec da supportare in produzione, il routing del motore audio definitivo e le soglie di qualifica. Usare la tabella per verificare i contratti quando esiste un’implementazione e aggiornare qui le scelte confermate.
+Per estendere la piattaforma restano da definire le politiche di conservazione per replay e cache di gioco, le credenziali e il protocollo degli output, i codec da supportare in produzione, il routing del motore audio definitivo e le soglie di qualifica. Usare la tabella per verificare i contratti delle prossime integrazioni e aggiornare qui le scelte confermate.

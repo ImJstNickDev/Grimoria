@@ -66,11 +66,14 @@ function precacheShell(): Plugin {
   };
 }
 
+const devServer = process.env.GRIMORIA_DEV_SERVER_URL ?? 'http://127.0.0.1:8080';
+
 export default defineConfig({
   plugins: [svelte(), precacheShell()],
   server: {
     proxy: {
-      '/api': process.env.GRIMORIA_DEV_SERVER_URL ?? 'http://127.0.0.1:8080',
+      '/api': devServer,
+      '/socket.io': { target: devServer, ws: true },
     },
   },
 });

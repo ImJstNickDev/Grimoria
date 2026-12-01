@@ -18,8 +18,9 @@ backend="${project}_backend"
 override="$scratch/compose.yaml"
 
 password='smoke_$:@/%#? space'
-unset GRIMORIA_DB_PASSWORD GRIMORIA_IMAGE
-printf "GRIMORIA_DB_PASSWORD='%s'\n" "$password" > "$scratch/compose.env"
+origin=https://grimoria.example
+unset GRIMORIA_DB_PASSWORD GRIMORIA_IMAGE GRIMORIA_PUBLIC_ORIGIN
+printf "GRIMORIA_DB_PASSWORD='%s'\nGRIMORIA_PUBLIC_ORIGIN=%s\n" "$password" "$origin" > "$scratch/compose.env"
 production=(docker compose --project-name "$project" --env-file "$scratch/compose.env" -f "$root/compose.yaml")
 compose=("${production[@]}" -f "$override")
 
@@ -48,7 +49,7 @@ trap cleanup EXIT
   (.services | to_entries | map(select(.value.networks | has("prod-frontend")) | .key)) == ["grimoria"]
 ' >/dev/null
 
-stable=registry.example.invalid/grimoria:0.1.0
+stable=registry.example.invalid/grimoria:0.2.0
 GRIMORIA_IMAGE="$stable" "${production[@]}" config --format json |
   jq -e --arg stable "$stable" '
     .services.grimoria.image == $stable and .services.migrate.image == $stable
@@ -77,13 +78,14 @@ db_id=$("${compose[@]}" ps -q db)
 migrate_id=$("${compose[@]}" ps -a -q migrate)
 
 docker inspect "$app_id" "$db_id" "$migrate_id" |
-  jq -e --arg frontend "$frontend" --arg backend "$backend" --arg password "$password" '
+  jq -e --arg frontend "$frontend" --arg backend "$backend" --arg password "$password" --arg origin "$origin" '
     (.[0].NetworkSettings.Networks | keys) == ([$backend, $frontend] | sort) and
     (.[1].NetworkSettings.Networks | keys) == [$backend] and
     (.[1].HostConfig.PortBindings // {} | length) == 0 and
     (.[2].NetworkSettings.Networks | keys) == [$backend] and
     .[2].State.Status == "exited" and .[2].State.ExitCode == 0 and
     (.[0].Config.Env | index("PGPASSWORD=" + $password)) != null and
+    (.[0].Config.Env | index("GRIMORIA_PUBLIC_ORIGIN=" + $origin)) != null and
     (.[1].Config.Env | index("POSTGRES_PASSWORD=" + $password)) != null and
     (.[2].Config.Env | index("PGPASSWORD=" + $password)) != null
   ' >/dev/null
@@ -114,9 +116,82 @@ if [[ $content_type != *javascript* ]]; then
   exit 1
 fi
 
+get /manifest.webmanifest | jq -e '.name == "Grimoria" and .start_url == "/" and .display == "standalone"' >/dev/null
+worker=$(get /sw.js)
+if [[ $worker != *grimoria-shell-* || $worker != *"$bundle"* ]]; then
+  echo "Il service worker non include il bundle JavaScript servito dalla home" >&2
+  exit 1
+fi
+
 query() {
   "${compose[@]}" exec -T db psql -v ON_ERROR_STOP=1 -At -U grimoria -d grimoria -c "$1"
 }
+
+expected_migrations=$(
+  for migration in "$root"/crates/storage/migrations/*.sql; do
+    if [[ $migration == *.down.sql ]]; then
+      continue
+    fi
+    filename=${migration##*/}
+    migration_version=${filename%%_*}
+    checksum=$(sha384sum "$migration")
+    printf '%d|t|%s\n' "$((10#$migration_version))" "${checksum%% *}"
+  done | sort -t '|' -k1,1n
+)
+installed_migrations=$(query "SELECT version, success, encode(checksum, 'hex') FROM public._sqlx_migrations ORDER BY version")
+if [[ -z $expected_migrations || $installed_migrations != "$expected_migrations" ]]; then
+  echo "Le migrazioni installate non corrispondono ai file SQL del checkout" >&2
+  exit 1
+fi
+
+get /api/v1/setup | jq -e '.required == true' >/dev/null
+token=$("${compose[@]}" exec -T grimoria grimoria-server setup-token)
+if [[ ! $token =~ ^[0-9a-f]{64}$ ]]; then
+  echo "Il comando di setup non ha restituito un token valido" >&2
+  exit 1
+fi
+setup_body=$(jq -nc --arg token "$token" '{
+  token: $token,
+  username: "smoke-owner",
+  name: "Owner di collaudo",
+  password: "synthetic-smoke-password"
+}')
+rejected_status=$(get /api/v1/setup --no-fail --output /dev/null --write-out '%{http_code}' \
+  --header "Host: ${origin#https://}" --header 'Origin: https://unrelated.example' \
+  --header 'Content-Type: application/json' --data "$setup_body")
+if [[ $rejected_status != 403 ]]; then
+  echo "Il setup da un'origine diversa deve rispondere con HTTP 403" >&2
+  exit 1
+fi
+setup_headers=$(get /api/v1/setup --dump-header - --output /dev/null \
+  --header "Host: ${origin#https://}" --header "Origin: $origin" \
+  --header 'Content-Type: application/json' --data "$setup_body")
+if ! grep -Eq '^HTTP/1\.[01] 201 ' <<< "$setup_headers"; then
+  echo "Il setup dell'Owner deve rispondere con HTTP 201" >&2
+  exit 1
+fi
+cookie_header=$(tr -d '\r' <<< "$setup_headers" | sed -nE 's/^[Ss]et-[Cc]ookie: (.*)/\1/p')
+if [[ $cookie_header != __Host-grimoria_session=?*';'* || $cookie_header != *'; Secure'* ||
+      $cookie_header != *'; HttpOnly'* || $cookie_header != *'; SameSite=Strict'* ||
+      $cookie_header != *'; Path=/'* ]]; then
+  echo "Il setup non ha emesso il cookie di sessione HTTPS previsto" >&2
+  exit 1
+fi
+session_cookie=${cookie_header%%;*}
+get /api/v1/setup | jq -e '.required == false' >/dev/null
+if "${compose[@]}" exec -T grimoria grimoria-server setup-token >/dev/null 2>&1; then
+  echo "Il comando di setup deve rifiutare un secondo bootstrap" >&2
+  exit 1
+fi
+
+check_owner_session() {
+  get /api/v1/auth/me --header "Cookie: $session_cookie" |
+    jq -e '.username == "smoke-owner" and .role == "owner"' >/dev/null
+  get /api/v1/auth/me --header "Cookie: $session_cookie" --dump-header - --output /dev/null |
+    tr -d '\r' | grep -Fix 'cache-control: private, no-store' >/dev/null
+}
+
+check_owner_session
 
 await_healthy() {
   local attempt
@@ -130,7 +205,7 @@ await_healthy() {
   return 1
 }
 
-query 'CREATE TABLE grimoria.smoke_restart (marker text); INSERT INTO grimoria.smoke_restart VALUES ($$persisted$$);'
+query "CREATE TABLE grimoria.smoke_restart (marker text); INSERT INTO grimoria.smoke_restart VALUES ('persisted');"
 history_query='SELECT version, success, checksum, installed_on FROM public._sqlx_migrations ORDER BY version'
 history_before=$(query "$history_query")
 
@@ -149,6 +224,7 @@ await_healthy "$app_id"
 get /health/ready >/dev/null
 [[ $(query 'SELECT marker FROM grimoria.smoke_restart') == persisted ]]
 [[ $(query "$history_query") == "$history_before" ]]
+check_owner_session
 
 if auth_error=$("${compose[@]}" run --rm --no-deps --entrypoint timeout \
     -e PGPASSWORD=invalid-smoke-password migrate 3s grimoria-server migrate 2>&1) ||

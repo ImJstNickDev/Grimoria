@@ -40,10 +40,48 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
-      - name: Testa lo storage PostgreSQL
+      - name: Testa le integrazioni PostgreSQL
         env:
           DATABASE_URL: postgresql://grimoria:grimoria_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/grimoria_test
-        run: cargo test --locked -p grimoria-storage --test postgres -- --ignored
+        run: cargo test --workspace --locked -- --ignored
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Collauda il trasporto Socket.IO con il client ufficiale
+        timeout-minutes: 3
+        shell: bash
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgresql://grimoria:grimoria_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/grimoria_socket_test
+          GRIMORIA_BIND: 127.0.0.1:18080
+          GRIMORIA_PUBLIC_ORIGIN: http://127.0.0.1:18080
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U grimoria --maintenance-db=grimoria_test grimoria_socket_test
+          server=target/debug/grimoria-server
+          "$server" migrate
+          token=$("$server" setup-token)
+          log=$(mktemp)
+          "$server" serve >"$log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            local result=$?
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" || true
+            if (( result != 0 )); then
+              cat "$log" >&2
+            fi
+            rm -f "$log"
+          }
+          trap cleanup EXIT
+          curl --noproxy '*' --fail --silent --show-error --retry 20 --retry-all-errors \
+            --retry-delay 1 --retry-max-time 30 --max-time 2 --output /dev/null \
+            "$GRIMORIA_PUBLIC_ORIGIN/health/ready"
+          kill -0 "$server_pid"
+          GRIMORIA_SOCKET_TEST_URL="$GRIMORIA_PUBLIC_ORIGIN" GRIMORIA_SOCKET_TEST_TOKEN="$token" \
+            node --test apps/web/test/socket-transport.integration.js
 
   web:
     name: Client web

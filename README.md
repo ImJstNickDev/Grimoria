@@ -1,6 +1,6 @@
 # Grimoria
 
-Grimoria è una piattaforma self-hosted per preparare e dirigere campagne di Dungeons & Dragons. I giocatori partecipano dal tablet. Il Dungeon Master prepara mappe, audio, presentazioni e rivelazioni e decide cosa pubblicare durante la sessione. Il progetto è nella fase iniziale di sviluppo.
+Grimoria è una piattaforma self-hosted per preparare e dirigere campagne di Dungeons & Dragons. La v0.2 introduce le istanze private a invito, le campagne con ruoli, le schede minime dei personaggi, le rivelazioni e gli allegati riservati. Il Dungeon Master apre e chiude le sessioni e vede la presenza dei giocatori. I giocatori possono entrare dal browser o dalla PWA sui tablet compatibili. Compendium, builder e strumenti avanzati di regia seguono la [roadmap](docs/README.md).
 
 ## Avviare il progetto in locale
 
@@ -16,13 +16,15 @@ Impostare `DATABASE_URL` con l’indirizzo del database locale. Questo esempio u
 
 ```sh
 export DATABASE_URL=postgresql://grimoria@127.0.0.1:5432/grimoria
+export GRIMORIA_PUBLIC_ORIGIN=http://127.0.0.1:8080
 cargo run --locked -p grimoria-server -- migrate
+cargo run --locked -p grimoria-server -- setup-token
 GRIMORIA_BIND=127.0.0.1:8080 cargo run --locked -p grimoria-server -- serve
 ```
 
-Aprire [Grimoria in locale](http://127.0.0.1:8080). La schermata mostra la versione restituita dall’istanza. Il server serve il bundle da `apps/web/dist`. Il percorso è configurabile con `GRIMORIA_WEB_DIR`. Il controllo `/health/live` indica che il processo risponde. `/health/ready` verifica anche che PostgreSQL sia raggiungibile e che lo schema sia aggiornato.
+Aprire [Grimoria in locale](http://127.0.0.1:8080) e usare il token per creare il primo account Owner. Su un database già inizializzato basta avviare il server e accedere con il proprio account. Per pubblicare un’istanza usare [HTTPS e Docker Compose](docs/deploy.md).
 
-La migrazione applicata è consultabile con `SELECT version, success FROM public._sqlx_migrations ORDER BY version;`.
+Il server serve il bundle da `apps/web/dist`. Il percorso è configurabile con `GRIMORIA_WEB_DIR`. Il controllo `/health/live` indica che il processo risponde. `/health/ready` verifica anche che PostgreSQL sia raggiungibile e che lo schema sia aggiornato. Lo storico è consultabile con `SELECT version, success FROM public._sqlx_migrations ORDER BY version;`.
 
 ## Verificare una modifica
 
@@ -33,14 +35,16 @@ npm test
 npm run build
 ```
 
-I test d’integrazione dello storage richiedono un ruolo PostgreSQL di collaudo con permesso di creare database. Impostare `DATABASE_URL` per quel ruolo ed eseguire `cargo test --locked -p grimoria-storage --test postgres -- --ignored`.
+I test d’integrazione di storage e server richiedono un’istanza PostgreSQL isolata e un ruolo di collaudo con permesso di creare database. Impostare `DATABASE_URL` per quel ruolo ed eseguire `cargo test --workspace --locked -- --ignored`, come fa la CI.
+
+La CI verifica anche il trasporto Socket.IO con il client ufficiale, un server Grimoria in loopback e un database PostgreSQL separato. [Workflow CI](.github/workflows/ci.yml)
 
 ## Progetto
 
-- [Specifiche di sviluppo](docs/README.md): architettura, Compendium, Character Builder e sessione di gioco.
-- [Milestone](https://github.com/ImJstNickDev/Grimoria/milestones): obiettivi e issue assegnate a ciascuna versione.
+- [Specifiche di sviluppo](docs/README.md) per architettura, Compendium, Character Builder e sessione di gioco.
+- [Milestone](https://github.com/ImJstNickDev/Grimoria/milestones) con gli obiettivi e le issue di ciascuna versione.
 - [Installazione con Docker Compose](docs/deploy.md) e prova dell’immagine OCI.
 - [Grimoria Studio per Windows e Linux](docs/studio.md) e istruzioni di avvio e collaudo.
-- [Sviluppo, release e deploy](docs/sviluppo-e-release.md): flusso issue → PR → `main`, release immutabili, distribuzione desktop e immagini Docker.
+- [Sviluppo, release e deploy](docs/sviluppo-e-release.md) per il flusso issue → PR → `main`, le release immutabili e la distribuzione desktop e Docker.
 
 Il repository pubblico raccoglie il sistema e il formato dei Content Pack. I test usano fixture sintetiche. I materiali dei manuali e i relativi mapping sono gestiti in un repository Git locale indipendente.
