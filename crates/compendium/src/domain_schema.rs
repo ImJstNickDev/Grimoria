@@ -140,7 +140,13 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
                 }
             }
         }
-        for field in ["options", "choices"] {
+        for field in [
+            "options",
+            "choices",
+            "multiclassChoices",
+            "replacements",
+            "featChoices",
+        ] {
             if let Some(rows) = node[field].as_array() {
                 let mut ids = HashSet::new();
                 for (i, row) in rows.iter().enumerate() {
@@ -150,6 +156,17 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
                             "Identificativo duplicato nel gruppo.",
                         );
                     }
+                }
+            }
+        }
+        if let Some(slots) = node["spellcasting"]["slots"].as_array() {
+            let mut levels = HashSet::new();
+            for (index, slot) in slots.iter().enumerate() {
+                if !levels.insert(slot["level"].as_u64()) {
+                    report(
+                        format!("{path}/spellcasting/slots/{index}/level"),
+                        "Un livello di slot può avere una sola progressione.",
+                    );
                 }
             }
         }

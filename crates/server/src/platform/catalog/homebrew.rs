@@ -62,8 +62,27 @@ async fn dm_transaction(
     campaign: Uuid,
     headers: &HeaderMap,
 ) -> Result<(Transaction<'static, Postgres>, Actor)> {
+    dm_transaction_with_lock(pool, campaign, headers, false).await
+}
+
+async fn dm_transaction_with_lock(
+    pool: &PgPool,
+    campaign: Uuid,
+    headers: &HeaderMap,
+    changes_visibility: bool,
+) -> Result<(Transaction<'static, Postgres>, Actor)> {
     let mut tx = pool.begin().await?;
     let actor = auth::authenticate_in(&mut tx, headers).await?;
+    if changes_visibility {
+        // Take the write lock before role_in locks the campaign for sharing.
+        // Builder writes then keep authorized catalog visibility through commit.
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM grimoria.campaigns WHERE id=$1 FOR NO KEY UPDATE",
+        )
+        .bind(campaign)
+        .fetch_one(&mut *tx)
+        .await?;
+    }
     if campaigns::role_in(&mut tx, campaign, actor.id).await? != "dm" {
         return Err(Problem::forbidden());
     }
@@ -405,7 +424,7 @@ async fn reveal(
     headers: HeaderMap,
     Query(body): Query<RevealRelease>,
 ) -> Result<StatusCode> {
-    let (mut tx, actor) = dm_transaction(&pool, campaign, &headers).await?;
+    let (mut tx, actor) = dm_transaction_with_lock(&pool, campaign, &headers, true).await?;
     let definition = locked_catalog_entry(&mut tx, campaign, body.release_id, &entry).await?;
     if definition["visibility"] != "dm" {
         return Err(Problem::bad("La voce è già pubblica."));
@@ -441,7 +460,7 @@ async fn conceal(
     headers: HeaderMap,
     Query(body): Query<RevealRelease>,
 ) -> Result<StatusCode> {
-    let (mut tx, actor) = dm_transaction(&pool, campaign, &headers).await?;
+    let (mut tx, actor) = dm_transaction_with_lock(&pool, campaign, &headers, true).await?;
     let removed = sqlx::query(
         "DELETE FROM grimoria.catalog_entry_revelations WHERE campaign_id=$1 AND account_id=$2 AND release_id=$3 AND entry_id=$4",
     ).bind(campaign).bind(account).bind(body.release_id).bind(entry).execute(&mut *tx).await?;
@@ -454,7 +473,7 @@ async fn conceal(
             body.release_id,
         )
         .await?;
-        events::invalidate_for(&mut tx, campaign, account).await?;
+        events::changed_for(&mut tx, campaign, account, "catalog.concealed").await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

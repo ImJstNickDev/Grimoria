@@ -1,0 +1,82 @@
+WITH RECURSIVE visible AS MATERIALIZED (
+    SELECT release_id, entry_id, pack_id, version, revision, kind
+    FROM grimoria.catalog_visible_entries($1,$2,$3)
+), sheet_pins AS MATERIALIZED (
+    SELECT f.release_id, f.entry_id, f.revision, e.visibility, r.pack_id, r.version
+    FROM grimoria.catalog_references f
+    JOIN grimoria.catalog_entries e USING(release_id,entry_id,revision)
+    JOIN grimoria.catalog_releases r ON r.id=f.release_id
+    WHERE f.character_id=$4 AND f.campaign_id=$1 AND ($3 OR f.account_id=$2)
+      AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+), available AS MATERIALIZED (
+    SELECT v.* FROM visible v
+    -- An unreadable historical pin still binds this sheet's exact identity.
+    -- A different visible release cannot substitute for it within this sheet.
+    WHERE NOT EXISTS (
+        SELECT FROM sheet_pins f
+        WHERE (f.pack_id,f.version,f.entry_id,f.revision)=(v.pack_id,v.version,v.entry_id,v.revision)
+          AND f.release_id<>v.release_id
+    )
+), requested AS (
+    SELECT "packId", "packVersion", "entryId", revision
+    FROM jsonb_to_recordset($6) AS refs("packId" text,"packVersion" text,"entryId" text,revision integer)
+), roots AS (
+    SELECT v.release_id, v.entry_id, true AS selectable FROM available v
+    WHERE v.kind=ANY($5::text[]) OR (v.pack_id,v.version,v.entry_id,v.revision) IN (SELECT * FROM requested)
+    UNION
+    SELECT f.release_id, f.entry_id, v.release_id IS NOT NULL
+    FROM sheet_pins f LEFT JOIN available v USING(release_id,entry_id)
+    WHERE grimoria.catalog_entry_visible($1,$2,$3,f.release_id,f.entry_id,f.visibility)
+      -- A public historical version cannot bypass an active restriction.
+      AND NOT EXISTS (
+          SELECT FROM grimoria.campaign_catalog_entries current
+          WHERE current.campaign_id=$1 AND current.entry_id=f.entry_id
+            AND NOT EXISTS (SELECT FROM visible active
+                            WHERE (active.release_id,active.entry_id)=(current.release_id,current.entry_id))
+      )
+), selected AS (
+    SELECT release_id, entry_id, selectable FROM roots
+    UNION
+    -- Generic grants and prerequisites may use entries beyond the guided
+    -- kinds. Follow exact active targets without hydrating unrelated lore.
+    SELECT target.release_id, target.entry_id, true
+    FROM selected s
+    JOIN grimoria.catalog_relations rel USING(release_id,entry_id)
+    JOIN available target ON (target.release_id,target.entry_id)=(rel.target_release_id,rel.target_entry_id)
+    WHERE cardinality($5::text[])>0
+      AND (rel.kind IN ('grants','prerequisite')
+           OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements)/')
+), dependency_tree(root, dependency) AS (
+    SELECT s.release_id, d.dependency_release_id
+    FROM (SELECT DISTINCT release_id FROM selected) s
+    JOIN grimoria.catalog_dependencies d USING(release_id)
+    UNION
+    SELECT t.root, d.dependency_release_id FROM dependency_tree t
+    JOIN grimoria.catalog_dependencies d ON d.release_id=t.dependency
+), dependencies AS (
+    SELECT t.root, jsonb_object_agg(r.pack_id,r.version) AS versions
+    FROM dependency_tree t
+    JOIN grimoria.catalog_releases r ON r.id=t.dependency
+    WHERE r.campaign_id IS NULL OR r.campaign_id=$1
+    GROUP BY t.root
+), preferred AS (
+    SELECT coalesce((
+        SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2
+    ), 'it') AS language
+)
+SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.summary->>'name' AS name,
+       e.source_id, e.source_name, e.edition, e.entry->'data' AS data, s.selectable,
+       coalesce(d.versions,'{}'::jsonb) AS dependencies,
+       to_jsonb(ARRAY(
+           SELECT jsonb_build_object('kind',rel.kind,'target',rel.target_entry_id)
+           FROM grimoria.catalog_relations rel
+           WHERE (rel.release_id,rel.entry_id)=(s.release_id,s.entry_id) AND left(rel.kind,1)<>'/'
+           -- Keep mandatory prerequisites and grants intact. The engine can
+           -- resolve their targets only against the authorized catalog.
+           ORDER BY rel.kind,rel.target_entry_id
+       )) AS relations
+FROM selected s
+JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
+LEFT JOIN dependencies d ON d.root=s.release_id
+CROSS JOIN preferred
+CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,preferred.language) l

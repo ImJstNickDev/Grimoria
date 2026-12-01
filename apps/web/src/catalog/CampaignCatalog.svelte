@@ -7,11 +7,12 @@
   import type { DuplicateOrigin } from './homebrew/model';
   import './catalog.css';
 
-  let { campaignId, canManage, canPublishInstance = false, revision = 0 }: {
+  let { campaignId, canManage, canPublishInstance = false, revision = 0, onOpenCharacter }: {
     campaignId: string;
     canManage: boolean;
     canPublishInstance?: boolean;
     revision?: number;
+    onOpenCharacter?: (id: string) => void;
   } = $props();
 
   type View = 'browse' | 'manuals' | 'homebrew';
@@ -80,7 +81,7 @@
     </div>
     {#if canManage && visitedManuals}
       <div hidden={visibleView !== 'manuals'}>
-        <ReleaseLock {campaignId} revision={catalogRevision} onUpdated={refreshCatalog} onReference={openReference} />
+        <ReleaseLock {campaignId} revision={catalogRevision} onUpdated={refreshCatalog} onReference={openReference} {onOpenCharacter} />
       </div>
     {/if}
     {#if canManage && visitedHomebrew}

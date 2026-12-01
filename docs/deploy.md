@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.3.0
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.0
 ```
 
 ```sh
@@ -72,7 +72,7 @@ Per validare un file locale con la stessa versione del server si può usare la C
 ```sh
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
-  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.3.0 validate /manuale.zip
+  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.0 validate /manuale.zip
 ```
 
 Per verificare pacchetti che richiedono altre release, fornire alla CLI anche il file delle dipendenze esatte. Formato e comandi di conversione sono nel [contratto di importazione](../contracts/compendium/import.md).
@@ -83,16 +83,16 @@ Per installare la Player PWA, aprire l’istanza sul tablet con un browser compa
 
 Il proxy deve rispettare `Cache-Control: no-store` per le API e gli allegati autorizzati. Lasciare che Grimoria gestisca gli header anche per HTML, manifest e service worker.
 
-Prima di aggiornare dalla v0.2.1 alla v0.3.0, salvare una copia del database. Eseguire il comando sullo stack ancora alla versione precedente. Il dump comprende account, campagne e storico delle migrazioni.
+Prima di aggiornare dalla v0.3.0 alla v0.4.0, salvare una copia del database. Eseguire il comando sullo stack ancora alla versione precedente. Il dump comprende account, campagne e storico delle migrazioni.
 
 ```sh
 umask 077
-backup=$(mktemp ./grimoria-prima-v0.3-XXXXXXXX.dump)
+backup=$(mktemp ./grimoria-prima-v0.4-XXXXXXXX.dump)
 docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
   docker compose exec -T db pg_restore --list < "$backup" > /dev/null
 ```
 
-Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle del Compendium. Il server v0.2.1 richiede lo schema della propria versione. Per tornare alla v0.2.1, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
+Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
 ## Riavvio
 

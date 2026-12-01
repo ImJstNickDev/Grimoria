@@ -224,6 +224,50 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     let (app, _web) = test_router(database);
     let modules = |id| format!("/api/v1/campaigns/{id}/modules");
     let assets = |id| format!("/api/v1/campaigns/{id}/assets");
+    let rule_books = format!("{}/compendium", modules(disabled));
+    let builder = format!("{}/character-builder", modules(disabled));
+    let response = call(
+        &app,
+        Method::PUT,
+        &rule_books,
+        Some(&owner),
+        Some(json!({"enabled": false})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = call(&app, Method::GET, &modules(disabled), Some(&player), None).await;
+    let visible = json_body(response).await;
+    assert!(
+        visible["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["id"] != "character-builder")
+    );
+    let response = call(
+        &app,
+        Method::PUT,
+        &builder,
+        Some(&owner),
+        Some(json!({"enabled": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(
+        json_body(response).await["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("compendium")
+    );
+    let response = call(
+        &app,
+        Method::PUT,
+        &rule_books,
+        Some(&owner),
+        Some(json!({"enabled": null})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
     let active = modules(allowed);
     let inactive = modules(disabled);
     let toggle = format!("{inactive}/campaign-assets");
@@ -254,7 +298,9 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     let response = call(&app, Method::GET, &inactive, Some(&player), None).await;
     let modules = json_body(response).await;
     let modules = modules["modules"].as_array().unwrap();
-    assert_eq!(modules.len(), 1);
+    assert_eq!(modules.len(), 2);
+    assert_eq!(modules[1]["id"], "character-builder");
+    assert_eq!(modules[1]["dependencies"], json!(["compendium"]));
     assert_eq!(modules[0]["id"], "compendium");
     assert_eq!(modules[0]["available"], true);
     let response = call(&app, Method::GET, &assets(allowed), Some(&player), None).await;
@@ -327,7 +373,9 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     let response = call(&app, Method::GET, &inactive, Some(&player), None).await;
     let modules = json_body(response).await;
     let modules = modules["modules"].as_array().unwrap();
-    assert_eq!(modules.len(), 1);
+    assert_eq!(modules.len(), 2);
+    assert_eq!(modules[1]["id"], "character-builder");
+    assert_eq!(modules[1]["dependencies"], json!(["compendium"]));
     assert_eq!(modules[0]["id"], "compendium");
     assert_eq!(modules[0]["available"], true);
 }

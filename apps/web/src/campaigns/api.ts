@@ -34,7 +34,7 @@ export type Person = {
   revealTargetId?: string;
 };
 export type People = { viewerAccountId: string; activeCharacterId: string | null; people: Person[] };
-export type Character = { id: string; accountId: string; name: string; status: 'inactive' | 'active' | 'archived' };
+export type Character = { id: string; accountId: string; name: string; status: 'inactive' | 'active' | 'archived'; sheetBacked?: boolean };
 export type Identity = { mode: 'account' | 'character' | 'alias'; alias: string | null };
 export type AuditEntry = {
   id: string;

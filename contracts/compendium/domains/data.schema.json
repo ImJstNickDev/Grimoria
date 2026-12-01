@@ -386,6 +386,11 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
         "entry": {
           "$ref": "#/$defs/catalogRef"
         },
@@ -439,6 +444,11 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
         "min": {
           "type": "integer",
           "minimum": 0
@@ -463,6 +473,261 @@
         "options"
       ]
     },
+    "replacement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "kind": {
+          "enum": [
+            "feat",
+            "spell"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "entry": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^(feat|spell)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": [
+                      "feat",
+                      "spell"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "target"
+                ]
+              },
+              "prerequisites": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/prerequisite"
+                }
+              },
+              "grants": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/grant"
+                },
+                "minItems": 1
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/choice"
+                },
+                "minItems": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "entry"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "options"
+      ],
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "feat"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "options": {
+            "items": {
+              "properties": {
+                "entry": {
+                  "properties": {
+                    "target": {
+                      "pattern": "^feat\\.",
+                      "x-target-kinds": [
+                        "feat"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "options": {
+            "items": {
+              "properties": {
+                "entry": {
+                  "properties": {
+                    "target": {
+                      "pattern": "^spell\\.",
+                      "x-target-kinds": [
+                        "spell"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "spellcastingProgression": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^progression\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "x-target-kinds": ["progression"]
+        }
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    },
+    "spellcasting": {
+      "type": "object",
+      "properties": {
+        "ability": { "$ref": "#/$defs/ability" },
+        "cantrips": { "$ref": "#/$defs/spellcastingProgression" },
+        "prepared": { "$ref": "#/$defs/spellcastingProgression" },
+        "preparedReplacement": { "const": true },
+        "spellbook": { "$ref": "#/$defs/spellcastingProgression" },
+        "slots": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 9,
+          "items": {
+            "type": "object",
+            "properties": {
+              "level": { "type": "integer", "minimum": 1, "maximum": 9 },
+              "progression": { "$ref": "#/$defs/spellcastingProgression" }
+            },
+            "required": ["level", "progression"],
+            "additionalProperties": false
+          }
+        },
+        "pact": {
+          "type": "object",
+          "properties": {
+            "count": { "$ref": "#/$defs/spellcastingProgression" },
+            "level": { "$ref": "#/$defs/spellcastingProgression" }
+          },
+          "required": ["count", "level"],
+          "additionalProperties": false
+        },
+        "contribution": {
+          "type": "object",
+          "properties": {
+            "divisor": { "type": "integer", "minimum": 1, "maximum": 20 },
+            "rounding": { "enum": ["up", "down"] }
+          },
+          "required": ["divisor", "rounding"],
+          "additionalProperties": false
+        },
+        "list": {
+          "type": "object",
+          "properties": {
+            "class": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": ["class"]
+                }
+              },
+              "required": ["target"],
+              "additionalProperties": false
+            },
+            "entries": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": ["spell"]
+                  }
+                },
+                "required": ["target"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "minProperties": 1,
+          "additionalProperties": false
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false,
+      "dependentRequired": { "preparedReplacement": ["prepared"] },
+      "not": { "required": ["slots", "pact"] }
+    },
+    "featChoice": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "anyEligible": { "const": true },
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^feat\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": ["feat"]
+              }
+            },
+            "required": ["target"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["id"],
+      "anyOf": [
+        { "required": ["anyEligible"] },
+        { "required": ["categories"] },
+        { "required": ["entries"] }
+      ],
+      "additionalProperties": false
+    },
     "levelRecord": {
       "type": "object",
       "properties": {
@@ -470,6 +735,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 20
+        },
+        "featChoices": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/featChoice" }
         },
         "features": {
           "type": "array",
@@ -544,6 +813,13 @@
           "items": {
             "$ref": "#/$defs/choice"
           }
+        },
+        "replacements": {
+          "title": "Sostituzioni",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/replacement"
+          }
         }
       },
       "additionalProperties": false,
@@ -554,6 +830,7 @@
     "class": {
       "type": "object",
       "properties": {
+        "spellcasting": { "$ref": "#/$defs/spellcasting" },
         "levels": {
           "type": "array",
           "items": {
@@ -578,6 +855,27 @@
             "$ref": "#/$defs/ability"
           },
           "uniqueItems": true
+        },
+        "multiclassGrants": {
+          "title": "Concessioni multiclasse",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "multiclassChoices": {
+          "title": "Scelte multiclasse",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "multiclassPrerequisites": {
+          "title": "Prerequisiti multiclasse",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
         },
         "choices": {
           "type": "array",
@@ -612,6 +910,7 @@
     "subclass": {
       "type": "object",
       "properties": {
+        "spellcasting": { "$ref": "#/$defs/spellcasting" },
         "parent": {
           "type": "object",
           "properties": {

@@ -1,6 +1,8 @@
 # Grimoria
 
-Grimoria è una piattaforma self-hosted per preparare e dirigere campagne di Dungeons & Dragons. La v0.2 introduce le istanze private a invito, le campagne con ruoli, le schede minime dei personaggi, le rivelazioni e gli allegati riservati. Il Dungeon Master apre e chiude le sessioni e vede la presenza dei giocatori. I giocatori possono entrare dal browser o dalla PWA sui tablet compatibili. Il Compendium della v0.3 aggiunge manuali versionati, consultazione per lingua e un editor homebrew. L’Owner installa i pacchetti e il Dungeon Master sceglie quelli disponibili in ogni campagna. Builder e strumenti avanzati di regia seguono la [roadmap](docs/README.md).
+Grimoria è una piattaforma self-hosted per preparare e dirigere campagne di Dungeons & Dragons. I giocatori entrano dal browser o dalla PWA sui tablet. Il Dungeon Master gestisce campagne, sessioni, rivelazioni e allegati riservati. L’Owner installa i manuali nel Compendium e il Dungeon Master sceglie le release disponibili per ogni campagna.
+
+In **Personaggi**, il giocatore può creare una scheda con il Character Builder oppure trascrivere quella che usa al tavolo, conservando punti ferita, risorse e inventario. Il Dungeon Master sblocca i livelli successivi e decide se aggiornare una scheda quando cambia manuale. [Compendium e Character Builder](docs/compendium.md) · [Roadmap](docs/README.md)
 
 ## Avviare il progetto in locale
 

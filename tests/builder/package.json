@@ -1,0 +1,7 @@
+{
+  "name": "@grimoria/builder-e2e",
+  "private": true,
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

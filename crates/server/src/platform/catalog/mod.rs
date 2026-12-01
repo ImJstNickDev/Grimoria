@@ -3,6 +3,7 @@ mod browse;
 mod homebrew;
 mod install;
 mod store;
+pub(super) mod transcribed_item;
 
 use axum::Router;
 use sqlx::PgPool;

@@ -21,6 +21,16 @@ pub async fn changed(tx: &mut Transaction<'_, Postgres>, campaign: Uuid, kind: &
     append(tx, campaign, None, kind).await
 }
 
+/// Record an invalidation visible only to the affected campaign member.
+pub async fn changed_for(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    kind: &str,
+) -> Result<()> {
+    append(tx, campaign, Some(account), kind).await
+}
+
 /// Require an authorized snapshot for every active participant in this campaign.
 pub async fn invalidate(tx: &mut Transaction<'_, Postgres>, campaign: Uuid) -> Result<()> {
     changed(tx, campaign, PROJECTION_CHANGED).await
@@ -33,7 +43,7 @@ pub async fn invalidate_for(
     campaign: Uuid,
     account: Uuid,
 ) -> Result<()> {
-    append(tx, campaign, Some(account), PROJECTION_CHANGED).await
+    changed_for(tx, campaign, account, PROJECTION_CHANGED).await
 }
 
 pub(super) async fn notification_changed(

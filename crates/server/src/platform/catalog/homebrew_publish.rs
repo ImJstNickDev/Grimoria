@@ -256,7 +256,7 @@ pub(super) async fn publish(
         return Err(Problem::bad(&format!("{} · {}", first.path, first.message)));
     }
     let pack = candidate.pack.ok_or_else(Problem::internal)?;
-    let release_id = store::install(&mut tx, pack, candidate.assets, scope).await?;
+    let (release_id, _) = store::install(&mut tx, pack, candidate.assets, scope).await?;
     let mut pending = Vec::new();
     for draft in candidate.drafts {
         match draft.published_release_id {

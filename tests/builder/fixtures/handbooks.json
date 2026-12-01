@@ -1,0 +1,169 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "qa.handbooks",
+    "name": "Synthetic Handbooks",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "leggio2024",
+        "name": "Synthetic Handbook 2024",
+        "edition": "2024",
+        "family": "phb"
+      },
+      {
+        "id": "leggio2014",
+        "name": "Synthetic Handbook 2014",
+        "edition": "2014",
+        "family": "phb"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "class.leggio2024.sounder",
+      "kind": "class",
+      "source": "leggio2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Channel Sounder", "description": "Measures the narrow crossings between two tides."},
+        "it": {"name": "Scandagliatore dei canali", "description": "Misura i passaggi stretti fra due maree."}
+      },
+      "data": {
+        "hitDie": "d8",
+        "savingThrows": ["con", "wis"],
+        "levels": [{"level": 1}, {"level": 2}, {"level": 3}, {"level": 4}, {"level": 5}, {"level": 6}, {"level": 7}, {"level": 8}]
+      },
+      "relations": []
+    },
+    {
+      "id": "class.leggio2014.shore-warden",
+      "kind": "class",
+      "source": "leggio2014",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Shore Warden", "description": "An older occupation for mapping a dry harbor."},
+        "it": {"name": "Guardiano della Riva Antica", "description": "Un mestiere antico per mappare i porti asciutti."}
+      },
+      "data": {
+        "hitDie": "d10",
+        "levels": [{"level": 1}]
+      },
+      "relations": []
+    },
+    {
+      "id": "species.leggio2024.saltfolk",
+      "kind": "species",
+      "source": "leggio2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Saltfolk", "description": "Ashore, their footfalls leave soft rings of salt."},
+        "it": {"name": "Gente di sale", "description": "A riva, i loro passi lasciano cerchi leggeri di sale."}
+      },
+      "data": {
+        "size": ["medium"],
+        "movement": [{"mode": "walk", "feet": 30}]
+      },
+      "relations": []
+    },
+    {
+      "id": "species.leggio2014.driftfolk",
+      "kind": "species",
+      "source": "leggio2014",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Driftfolk", "description": "A people who once lived in floating reed homes."},
+        "it": {"name": "Gente dei giunchi antichi", "description": "Un popolo che viveva in case galleggianti di giunchi."}
+      },
+      "data": {
+        "size": ["small"],
+        "movement": [{"mode": "walk", "feet": 25}]
+      },
+      "relations": []
+    },
+    {
+      "id": "background.leggio2024.chartmaker",
+      "kind": "background",
+      "source": "leggio2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Fog Chartmaker", "description": "You chart the harbor from the echo of bells."},
+        "it": {"name": "Cartografo di nebbia", "description": "Tracci la mappa del porto dall’eco delle campane."}
+      },
+      "data": {
+        "equipment": [{"target": "item.leggio2024.tide-kit"}]
+      },
+      "relations": []
+    },
+    {
+      "id": "item.leggio2024.tide-kit",
+      "kind": "item",
+      "source": "leggio2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Tide Kit", "description": "A folding reed, twine, and three glass beads."},
+        "it": {"name": "Corredo di marea", "description": "Una canna pieghevole, dello spago e tre perle di vetro."}
+      },
+      "data": {
+        "weightLb": 2
+      },
+      "relations": []
+    },
+    {
+      "id": "skill.leggio2024.soundings",
+      "kind": "skill",
+      "source": "leggio2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Soundings", "description": "Judge the depth of a channel."},
+        "it": {"name": "Sondaggi", "description": "Stima la profondità di un canale."}
+      },
+      "data": {
+        "ability": "wis"
+      },
+      "relations": []
+    },
+    {
+      "id": "skill.leggio2024.signals",
+      "kind": "skill",
+      "source": "leggio2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Signals", "description": "Follow marks written with light."},
+        "it": {"name": "Segnali", "description": "Segui segni scritti con la luce."}
+      },
+      "data": {
+        "ability": "int"
+      },
+      "relations": []
+    },
+    {
+      "id": "skill.leggio2024.ropework",
+      "kind": "skill",
+      "source": "leggio2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Ropework", "description": "Tie and adjust load-bearing lines."},
+        "it": {"name": "Nodi", "description": "Annoda e regola corde sotto tensione."}
+      },
+      "data": {
+        "ability": "dex"
+      },
+      "relations": []
+    }
+  ]
+}

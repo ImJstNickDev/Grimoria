@@ -1,0 +1,258 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "qa.supplement",
+    "name": "Notes from the Low Lantern",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "fanale",
+        "name": "Synthetic 5e Supplement",
+        "edition": "2014",
+        "family": "lantern-supplement"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": [
+      {
+        "id": "qa.handbooks",
+        "version": "1.0.0"
+      }
+    ]
+  },
+  "entries": [
+    {
+      "id": "class.fanale.lamplighter",
+      "kind": "class",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Fog Lamplighter", "description": "Steers travelers with colored lanterns at dawn."},
+        "it": {"name": "Lanternaio della bruma", "description": "Guida i viaggiatori con lanterne colorate all’alba."}
+      },
+      "data": {
+        "hitDie": "d8",
+        "savingThrows": ["dex", "wis"],
+        "levels": [
+          {
+            "level": 1,
+            "choices": [
+              {
+                "id": "training",
+                "label": "Competenze del lanternaio",
+                "min": 2,
+                "max": 2,
+                "options": [
+                  {"id": "soundings", "entry": {"target": "skill.leggio2024.soundings"}, "grants": [{"kind": "proficiency", "entry": {"target": "skill.leggio2024.soundings"}}]},
+                  {"id": "signals", "entry": {"target": "skill.leggio2024.signals"}, "grants": [{"kind": "proficiency", "entry": {"target": "skill.leggio2024.signals"}}]},
+                  {"id": "ropework", "entry": {"target": "skill.leggio2024.ropework"}, "grants": [{"kind": "proficiency", "entry": {"target": "skill.leggio2024.ropework"}}]}
+                ]
+              },
+              {
+                "id": "wick-lights",
+                "label": "Luci di segnalazione",
+                "min": 1,
+                "max": 1,
+                "options": [
+                  {"id": "warm-wick", "entry": {"target": "spell.fanale.warm-wick"}}
+                ]
+              }
+            ],
+            "resources": [{"target": "progression.fanale.lamp-embers"}]
+          },
+          {
+            "level": 2,
+            "choices": [
+              {
+                "id": "lantern-signals",
+                "label": "Segnali nella nebbia",
+                "min": 1,
+                "max": 1,
+                "options": [
+                  {"id": "fog-signal", "entry": {"target": "spell.fanale.fog-signal"}},
+                  {"id": "dual-sight", "entry": {"target": "feat.fanale.dual-sight"}}
+                ]
+              }
+            ],
+            "features": [{"target": "feature.fanale.safe-crossing"}],
+            "replacements": [
+              {
+                "id": "change-wick",
+                "kind": "spell",
+                "options": [
+                  {"id": "tide-mark", "entry": {"target": "spell.fanale.tide-mark"}}
+                ]
+              }
+            ]
+          },
+          {"level": 3},
+          {"level": 4},
+          {"level": 5},
+          {"level": 6},
+          {"level": 7},
+          {
+            "level": 8,
+            "features": [{"target": "feature.fanale.safe-crossing"}]
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.fanale.fog-signal",
+      "kind": "spell",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Fog Signal", "description": "Shows a ring of amber light above your palm."},
+        "it": {"name": "Segnale nella bruma", "description": "Mostra un anello di luce ambrata sopra il palmo."}
+      },
+      "data": {
+        "level": 0,
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "duration": {"kind": "instantaneous"},
+        "concentration": false
+      },
+      "relations": [{"kind": "addToSpellList", "target": "class.leggio2024.sounder"}]
+    },
+    {
+      "id": "feat.fanale.dual-sight",
+      "kind": "feat",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Split Vision", "description": "Watch one signal without losing sight of another."},
+        "it": {"name": "Doppio sguardo", "description": "Osservi un segnale tenendo d’occhio il successivo."}
+      },
+      "data": {
+        "prerequisites": [{"kind": "ability", "ability": "wis", "minimum": 15}],
+        "modifiers": [{"stat": "movement.walk", "operation": "add", "value": 5}]
+      },
+      "relations": []
+    },
+    {
+      "id": "feature.fanale.safe-crossing",
+      "kind": "feature",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Safe Crossing", "description": "You know when a shallow path can be crossed."},
+        "it": {"name": "Passaggio sicuro", "description": "Sai quando si può attraversare un guado."}
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "resource.fanale.sparks",
+      "kind": "resource",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Lamp Embers", "description": "Banked embers can be lit again after a rest."},
+        "it": {"name": "Braci della lanterna", "description": "Le braci conservate si possono ravvivare dopo un riposo."}
+      },
+      "data": {
+        "maximum": 2,
+        "recovery": "long-rest",
+        "unit": "embers"
+      },
+      "relations": []
+    },
+    {
+      "id": "progression.fanale.lamp-embers",
+      "kind": "progression",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Lamplighter Embers", "description": "The lantern can hold more embers as you practice."},
+        "it": {"name": "Progressione delle braci", "description": "Con la pratica la lanterna può contenere più braci."}
+      },
+      "data": {
+        "resource": {"target": "resource.fanale.sparks"},
+        "levels": [{"level": 1, "maximum": 2}, {"level": 2, "maximum": 3}, {"level": 8, "maximum": 4}]
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.fanale.warm-wick",
+      "kind": "spell",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Warm Wick",
+          "description": "A soft light circles the wick without burning it."
+        },
+        "it": {
+          "name": "Stoppino tiepido",
+          "description": "Una luce tenue circonda lo stoppino senza bruciarlo."
+        }
+      },
+      "data": {
+        "level": 0,
+        "castingTime": {
+          "amount": 1,
+          "unit": "action"
+        },
+        "range": {
+          "kind": "self"
+        },
+        "components": {
+          "verbal": true
+        },
+        "duration": {
+          "kind": "instantaneous"
+        },
+        "concentration": false
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.fanale.tide-mark",
+      "kind": "spell",
+      "source": "fanale",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Tide Mark",
+          "description": "A small light traces the last high-water mark."
+        },
+        "it": {
+          "name": "Segno di marea",
+          "description": "Una luce traccia il segno lasciato dall’ultima alta marea."
+        }
+      },
+      "data": {
+        "level": 0,
+        "castingTime": {
+          "amount": 1,
+          "unit": "action"
+        },
+        "range": {
+          "kind": "self"
+        },
+        "components": {
+          "verbal": true
+        },
+        "duration": {
+          "kind": "instantaneous"
+        },
+        "concentration": false
+      },
+      "relations": []
+    }
+  ]
+}

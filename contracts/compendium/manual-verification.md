@@ -43,3 +43,13 @@ La revisione di 44 casi aggiuntivi nel Player’s Handbook 2024 e in Xanathar’
 L’Owner ha installato via HTTP i dieci pacchetti e due ausiliari in PostgreSQL 18. Il confronto con gli ZIP ha verificato 15.394 voci e 12 manifest. La ricerca di campagna ha restituito 12.785 voci con il PHB 2024 attivo, inclusa una voce del pacchetto di confronto. Dal lettore sono state recuperate tutte le 67 immagini, identiche ai byte degli archivi. Le ultime due correzioni di pack sono state ricontrollate su un database nuovo insieme alla loro dipendenza.
 
 Inventari, revisioni delle fonti e rapporti dettagliati sono custoditi nel repository locale dei manuali.
+
+## Qualifica per il Character Builder v0.4
+
+L’insieme di prova privato comprende dieci ZIP aggiornati alla 1.1.0 e due pacchetti ausiliari alla 1.0.0. Due manuali hanno ricevuto dati meccanici aggiuntivi, con 25 revisioni e 11 voci nuove. Negli altri otto ZIP sono cambiati i riferimenti alle dipendenze. La validazione offline ha accettato tutti e dodici i pacchetti. Una seconda generazione a partire dalle fonti ha riprodotto i digest della prima. I dodici archivi della release precedente hanno conservato i digest originali.
+
+La verifica della progressione ha coperto le 12 classi, le 10 specie e i 16 background del manuale base 2024. Ha individuato 11 definizioni di lancio degli incantesimi per classi e sottoclassi e 60 sottoclassi di quattro supplementi collegabili a una classe 2024. Le liste di incantesimi includono le estensioni dei supplementi abilitati.
+
+Il motore ha completato la creazione al primo livello con tutte e tredici le classi del tavolo, compresa quella del supplemento. Tramite l’API sono stati creati due personaggi distinti dal primo livello, portati al settimo e poi all’ottavo scegliendo una seconda classe. Un terzo personaggio ha sostituito un incantesimo preparato durante l’avanzamento. La scheda ha conservato i trucchetti, le altre scelte e lo storico della sostituzione.
+
+Alcune opzioni dei manuali, tra cui parte delle maestrie e dei piani di fabbricazione, conservano il testo da applicare al tavolo. La preparazione giornaliera degli incantesimi e il consumo delle risorse durante la sessione rientrano nella milestone successiva. Il [collaudo pubblico del Builder](../../tests/builder/README.md) riproduce i percorsi applicativi con tre pacchetti sintetici.

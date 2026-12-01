@@ -23,7 +23,8 @@ struct Module {
     id: &'static str,
     label: &'static str,
     page: &'static str,
-    enabled_by_default: bool,
+    // None follows the availability of the dependencies until explicitly configured.
+    default_enabled: Option<bool>,
     dependencies: &'static [&'static str],
 }
 
@@ -32,15 +33,22 @@ const MODULES: &[Module] = &[
         id: "campaign-assets",
         label: "Allegati",
         page: "assets",
-        enabled_by_default: true,
+        default_enabled: Some(true),
         dependencies: &[],
     },
     Module {
         id: "compendium",
         label: "Compendium",
         page: "compendium",
-        enabled_by_default: true,
+        default_enabled: Some(true),
         dependencies: &[],
+    },
+    Module {
+        id: "character-builder",
+        label: "Character Builder",
+        page: "character-builder",
+        default_enabled: None,
+        dependencies: &["compendium"],
     },
 ];
 
@@ -86,7 +94,7 @@ impl Configuration {
 
     fn enabled_at_scope(&self, module: &Module) -> bool {
         self.override_at_scope(module)
-            .unwrap_or(module.enabled_by_default)
+            .unwrap_or(module.default_enabled.unwrap_or(true))
     }
 
     fn enabled(&self, module: &Module) -> bool {
@@ -95,7 +103,7 @@ impl Configuration {
                 .instance
                 .get(module.id)
                 .copied()
-                .unwrap_or(module.enabled_by_default)
+                .unwrap_or(module.default_enabled.unwrap_or(true))
     }
 }
 
@@ -137,6 +145,14 @@ fn validate(registry: &[Module], configuration: &Configuration) -> Result<()> {
         .iter()
         .filter(|module| configuration.enabled(module))
     {
+        // Upgrading an instance with an unavailable Compendium must not require
+        // new overrides. An explicit request to enable its builder is validated.
+        if module.default_enabled.is_none()
+            && configuration.override_at_scope(module).is_none()
+            && !configuration.instance.contains_key(module.id)
+        {
+            continue;
+        }
         if let Some(dependency) = required_module(registry, configuration, module, &mut Vec::new())
         {
             return Err(Problem::conflict(&format!(
@@ -377,7 +393,7 @@ pub(super) async fn put_campaign(
             .instance
             .get(module.id)
             .copied()
-            .unwrap_or(module.enabled_by_default)
+            .unwrap_or(module.default_enabled.unwrap_or(true))
     {
         return Err(Problem::conflict(&format!(
             "Il modulo {} deve essere abilitato nell’istanza",
@@ -437,21 +453,21 @@ mod tests {
             id: "scene",
             label: "Scene",
             page: "scene",
-            enabled_by_default: true,
+            default_enabled: Some(true),
             dependencies: &["maps"],
         },
         Module {
             id: "maps",
             label: "Maps",
             page: "maps",
-            enabled_by_default: true,
+            default_enabled: Some(true),
             dependencies: &["storage"],
         },
         Module {
             id: "storage",
             label: "Storage",
             page: "storage",
-            enabled_by_default: true,
+            default_enabled: Some(true),
             dependencies: &[],
         },
     ];

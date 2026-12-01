@@ -1,6 +1,7 @@
 //! Shared HTTP boundary and campaign platform routes.
 pub mod assets;
 pub mod auth;
+mod builder;
 pub mod campaigns;
 pub mod catalog;
 pub mod events;
@@ -244,6 +245,7 @@ pub fn router(db: PgPool) -> Router {
     let api = auth::routes()
         .merge(campaigns::routes())
         .merge(catalog::routes())
+        .merge(builder::routes())
         .merge(people::routes())
         .merge(events::routes())
         .merge(assets::routes())

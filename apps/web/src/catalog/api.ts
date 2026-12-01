@@ -12,7 +12,10 @@ export type LockDiff = {
   added: string[];
   changed: string[];
   removed: string[];
-  affected: { consumer: string; entryId: string; releaseId: string; revision: number }[];
+  affected: {
+    consumer: string; entryId: string; releaseId: string; revision: number;
+    characterId?: string; characterName?: string;
+  }[];
 };
 
 export type CatalogItem = {

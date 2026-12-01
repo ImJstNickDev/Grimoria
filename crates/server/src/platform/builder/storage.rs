@@ -1,0 +1,261 @@
+use axum::http::HeaderMap;
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::{PgPool, Postgres, Transaction};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::{catalog::ResolvedEntry, lifecycle, projection};
+use crate::platform::{
+    Problem, Result, auth::authenticate_in, campaigns::role_in, options::require_module_tx,
+};
+
+pub(super) struct Viewer {
+    pub account: Uuid,
+    pub is_dm: bool,
+}
+
+pub(super) async fn context<'a>(
+    pool: &'a PgPool,
+    headers: &HeaderMap,
+    campaign: Uuid,
+) -> Result<(Transaction<'a, Postgres>, Viewer)> {
+    let mut tx = pool.begin().await?;
+    let actor = authenticate_in(&mut tx, headers).await?;
+    let is_dm = role_in(&mut tx, campaign, actor.id).await? == "dm";
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    Ok((
+        tx,
+        Viewer {
+            account: actor.id,
+            is_dm,
+        },
+    ))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Sheet {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub name: String,
+    pub status: String,
+    pub mode: String,
+    pub revision: i32,
+    pub build: Value,
+    pub state: Value,
+    pub evaluation: Option<Value>,
+    pub references: Vec<SheetReference>,
+    history: Vec<History>,
+    pub lifecycle: lifecycle::Lifecycle,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SheetReference {
+    pub pack_id: String,
+    pub pack_version: String,
+    pub entry_id: String,
+    pub release_id: Uuid,
+    pub revision: i32,
+    pub name: String,
+    pub source_name: String,
+    pub kind: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct History {
+    revision: i32,
+    actor_id: Uuid,
+    action: String,
+    details: Value,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: OffsetDateTime,
+}
+
+pub(super) async fn sheet(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    character: Uuid,
+) -> Result<Sheet> {
+    let (id, name, status, account_id, mode, revision, mut build, mut state, mut evaluation): (
+        Uuid,
+        String,
+        String,
+        Uuid,
+        String,
+        i32,
+        Value,
+        Value,
+        Option<Value>,
+    ) = sqlx::query_as(
+        "SELECT c.id,c.name,c.status,s.account_id,s.mode,s.revision,s.build,s.state,s.evaluation
+        FROM grimoria.characters c
+        JOIN grimoria.character_sheets s ON c.campaign_id=s.campaign_id AND c.id=s.character_id
+        WHERE s.campaign_id=$1 AND s.character_id=$2 AND ($4 OR s.account_id=$3)
+        FOR SHARE OF c,s",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(account)
+    .bind(is_dm)
+    .fetch_one(&mut **tx)
+    .await?;
+    let references = sheet_references(tx, campaign, account, is_dm, character).await?;
+    let mut history: Vec<History> = sqlx::query_as(
+        "SELECT revision,actor_id,action,details,created_at FROM grimoria.character_sheet_history
+        WHERE campaign_id=$1 AND character_id=$2 ORDER BY revision",
+    )
+    .bind(campaign)
+    .bind(character)
+    .fetch_all(&mut **tx)
+    .await?;
+    let lifecycle = lifecycle::view(tx, character).await?;
+    if let Some(report) = &mut evaluation {
+        // Invitations to make new choices are recomputed by the relevant workflow.
+        for field in ["choices", "replacements"] {
+            report[field] = Value::Array(Vec::new());
+        }
+    }
+    let projection = projection::visible(
+        tx,
+        campaign,
+        account,
+        is_dm,
+        Some(character),
+        [&build, &state]
+            .into_iter()
+            .chain(evaluation.iter())
+            .chain(history.iter().map(|event| &event.details)),
+        &references,
+    )
+    .await?;
+    let restricts_build =
+        projection.restricts_any(std::iter::once(&build).chain(evaluation.iter()));
+    projection.redact(&mut build);
+    projection.redact(&mut state);
+    if let Some(report) = &mut evaluation {
+        if restricts_build {
+            report["retainedChoices"] = Value::Object(Default::default());
+            report["retainedReplacements"] = Value::Object(Default::default());
+            build["choices"] = Value::Object(Default::default());
+            build["replacements"] = Value::Object(Default::default());
+        }
+        projection.redact_report(report);
+    }
+    for event in &mut history {
+        projection.redact(&mut event.details);
+    }
+    Ok(Sheet {
+        id,
+        name,
+        status,
+        account_id,
+        mode,
+        revision,
+        build,
+        state,
+        evaluation,
+        references,
+        history,
+        lifecycle,
+    })
+}
+
+async fn sheet_references(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    character: Uuid,
+) -> Result<Vec<SheetReference>> {
+    Ok(sqlx::query_as(include_str!("sheet_references.sql"))
+        .bind(campaign)
+        .bind(account)
+        .bind(is_dm)
+        .bind(character)
+        .fetch_all(&mut **tx)
+        .await?)
+}
+
+pub(super) async fn project_state(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    character: Uuid,
+    state: &mut Value,
+) -> Result<()> {
+    let references = sheet_references(tx, campaign, account, is_dm, character).await?;
+    projection::visible(
+        tx,
+        campaign,
+        account,
+        is_dm,
+        Some(character),
+        [&*state],
+        &references,
+    )
+    .await?
+    .redact(state);
+    Ok(())
+}
+
+pub(super) async fn pin(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    entry: &ResolvedEntry,
+) -> Result<()> {
+    let reference = &entry.metadata.reference;
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_references
+            (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+        ON CONFLICT (character_id,release_id,entry_id,revision) DO NOTHING",
+    )
+    .bind(Uuid::new_v4())
+    .bind(campaign)
+    .bind(account)
+    .bind(character)
+    .bind(format!("character:{character}"))
+    .bind(entry.release_id)
+    .bind(&reference.entry_id)
+    .bind(reference.revision)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn append_history(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    character: Uuid,
+    revision: i32,
+    actor: Uuid,
+    action: &str,
+    details: Value,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO grimoria.character_sheet_history
+            (campaign_id,character_id,revision,actor_id,action,details)
+        VALUES ($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(revision)
+    .bind(actor)
+    .bind(action)
+    .bind(details)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(super) fn serialize(value: impl Serialize) -> Result<Value> {
+    serde_json::to_value(value).map_err(|_| Problem::internal())
+}

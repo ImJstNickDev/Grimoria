@@ -5,10 +5,11 @@
   import { catalogError, previewLock, readLock, saveLock } from './api';
   import type { AvailableRelease, CatalogLock, EntryTarget, LockDiff } from './api';
 
-  let { campaignId, revision, onUpdated, onReference }: {
+  let { campaignId, revision, onUpdated, onReference, onOpenCharacter }: {
     campaignId: string;
     revision: number;
     onUpdated: () => void;
+    onOpenCharacter?: (id: string) => void;
     onReference: (target: EntryTarget, button: HTMLButtonElement) => void;
   } = $props();
 
@@ -19,6 +20,7 @@
   let lock = $state<CatalogLock>();
   let selected = $state<string[]>([]);
   let preview = $state<LockDiff>();
+  let affectedCharacters = $state<[string, string][]>([]);
   let previewButton = $state<HTMLButtonElement>();
   let previewTitle = $state<HTMLHeadingElement>();
   let successMessage = $state<HTMLParagraphElement>();
@@ -49,6 +51,7 @@
     selected = selected.filter(id => !pack.some(release => release.id === id));
     if (value) selected.push(value);
     preview = undefined;
+    affectedCharacters = [];
     notice = '';
     problem = '';
   }
@@ -60,6 +63,7 @@
     try {
       const current = await readLock(id, request.signal);
       if (!request.current()) return;
+      if (lock && !sameSelection(lock.releaseIds, current.releaseIds)) affectedCharacters = [];
       if (!changed) selected = current.releaseIds;
       if (preview && !sameSelection(preview.baseReleaseIds, current.releaseIds)) {
         preview = undefined;
@@ -109,13 +113,19 @@
   async function apply() {
     if (busy || loading || loadProblem || !preview || !changed) return;
     const request = updates.begin();
+    const confirmed = preview;
     busy = 'save';
     problem = '';
     try {
-      const result = await saveLock(campaignId, selected, preview.baseReleaseIds, request.signal);
+      const result = await saveLock(campaignId, selected, confirmed.baseReleaseIds, request.signal);
       if (!request.current()) return;
       lock = result;
       selected = result.releaseIds;
+      const characters = new Map<string, string>();
+      for (const reference of confirmed.affected) {
+        if (reference.characterId) characters.set(reference.characterId, reference.characterName ?? reference.consumer);
+      }
+      affectedCharacters = [...characters];
       preview = undefined;
       notice = 'Manuali della campagna aggiornati.';
       onUpdated();
@@ -194,6 +204,14 @@
       </ul>
       {#if problem}<p class="shell-alert" role="alert">{problem}</p>{/if}
       {#if notice}<p class="catalog-positive" role="status" tabindex="-1" bind:this={successMessage}>{notice}</p>{/if}
+      {#if affectedCharacters.length && onOpenCharacter}
+        <h4>Schede da confrontare</h4>
+        <ul class="catalog-list">
+          {#each affectedCharacters as [id, name] (id)}
+            <li><button type="button" class="shell-button shell-plain" onclick={() => onOpenCharacter?.(id)}>Apri scheda · {name}</button></li>
+          {/each}
+        </ul>
+      {/if}
       <div class="catalog-actions">
         <button type="button" class="shell-button" class:shell-primary={!preview} bind:this={previewButton}
           disabled={!changed || loading || busy !== undefined} onclick={showPreview}>
@@ -225,7 +243,7 @@
           <ul class="catalog-list">
             {#each preview.affected as reference}
               <li class="catalog-stack">
-                <strong>{reference.consumer}</strong>
+                <strong>{reference.characterName ?? reference.consumer}</strong>
                 <span class="catalog-muted"><code>{reference.entryId}</code> · Revisione {reference.revision}</span>
                 <div class="catalog-actions">
                   <button class="shell-button shell-plain" type="button" onclick={event => onReference(reference, event.currentTarget)}>Apri revisione</button>

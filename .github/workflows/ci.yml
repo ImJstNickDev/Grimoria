@@ -48,7 +48,9 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            tests/builder/package-lock.json
       - run: npm ci
       - name: Collauda il trasporto Socket.IO con il client ufficiale
         timeout-minutes: 3
@@ -82,6 +84,17 @@ jobs:
           kill -0 "$server_pid"
           GRIMORIA_SOCKET_TEST_URL="$GRIMORIA_PUBLIC_ORIGIN" GRIMORIA_SOCKET_TEST_TOKEN="$token" \
             node --test apps/web/test/socket-transport.integration.js
+      - run: npm run build
+      - run: npm ci --prefix tests/builder
+      - run: npm exec --prefix tests/builder -- playwright-core install --with-deps --only-shell chromium
+      - name: Collauda il Character Builder in Chromium con PostgreSQL
+        timeout-minutes: 5
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgresql://grimoria:grimoria_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/grimoria_builder_test
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U grimoria --maintenance-db=grimoria_test grimoria_builder_test
+          bash tests/builder/run.sh
 
   web:
     name: Client web

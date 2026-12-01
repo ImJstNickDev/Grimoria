@@ -159,12 +159,15 @@ pub(super) async fn install(
     pack: Pack,
     assets: Assets,
     campaign_id: Option<Uuid>,
-) -> Result<Uuid> {
+) -> Result<(Uuid, bool)> {
     let candidate = validate_publication(pack, assets)
         .await?
         .map_err(|error| Problem::bad(&format!("{} · {}", error.path, error.message)))?;
     match assess_verified(tx, &candidate.pack, &candidate.assets, campaign_id, true).await? {
-        Assessment::Valid(candidate) => candidate.write(tx).await,
+        Assessment::Valid(candidate) => {
+            let created = !candidate.existing();
+            Ok((candidate.write(tx).await?, created))
+        }
         Assessment::Invalid(errors) => {
             let error = &errors[0];
             let message = format!("{} · {}", error.path, error.message);
