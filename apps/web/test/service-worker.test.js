@@ -9,6 +9,7 @@ const previous = 'grimoria-shell-11111111111111111111';
 const staging = 'grimoria-pwa-stage-33333333333333333333';
 const earlierStage = 'grimoria-pwa-stage-11111111111111111111-attempt';
 const currentStage = 'grimoria-pwa-stage-22222222222222222222-attempt';
+const laterDuplicate = 'grimoria-pwa-stage-22222222222222222222-later';
 const worker = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
 
 function fixture() {
@@ -17,8 +18,9 @@ function fixture() {
     [current, new Map([['/', new Response('current document')], ['/icons/grimoria-192.png', new Response('current icon')]])],
     [previous, new Map([['/', new Response('old document')], ['/icons/grimoria-192.png', new Response('old icon')], ['/assets/old-asset.js', new Response('old asset')]])],
     [earlierStage, new Map([['/', new Response('superseded build')]])],
-    [currentStage, new Map([['/', new Response('completed document')]])],
+    [currentStage, new Map([['/', new Response('completed document')], ['/icons/grimoria-192.png', new Response('completed icon')]])],
     [staging, new Map()],
+    [laterDuplicate, new Map()],
     ['unrelated', new Map()],
   ]);
   const clients = [{ id: 'tab-a', url: `${origin}/`, postMessage() {} }, { id: 'tab-b', url: `${origin}/index.html`, postMessage() {} }];
@@ -107,4 +109,5 @@ test('removes stages predating activation while preserving a subsequent worker s
   assert.ok(!caches.has(earlierStage));
   assert.ok(!caches.has(currentStage));
   assert.ok(caches.has(staging), 'an installing worker can still own this stage');
+  assert.ok(caches.has(laterDuplicate), 'a later rollback may be staging this same build');
 });

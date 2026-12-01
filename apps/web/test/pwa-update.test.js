@@ -22,12 +22,12 @@ async function fixture() {
   const updates = createPwaUpdates({ serviceWorker, shell: original, isBlocked: () => blocked,
     onChange: (value) => { state = value; }, reload: () => { reloads++; } });
 
-  function activate() {
+  function activate(shell = successor) {
     registration.waiting = null;
     serviceWorker.controller = newWorker;
     serviceWorker.dispatchEvent(new Event('controllerchange'));
     serviceWorker.dispatchEvent(Object.assign(new Event('message'), {
-      source: newWorker, data: { type: 'GRIMORIA_SHELL_STATUS', shell: successor },
+      source: newWorker, data: { type: 'GRIMORIA_SHELL_STATUS', shell },
     }));
   }
 
@@ -66,4 +66,15 @@ test('preserves other tabs and rechecks edits that started while an update was a
   first.setBlocked(false);
   first.updates.apply();
   assert.equal(first.reloads(), 1);
+});
+
+
+test('leaves the document in place when an update activates the same build after rollback', async (context) => {
+  const { updates, activate, state, reloads } = await fixture();
+  context.after(() => updates.stop());
+  updates.apply();
+  activate(original);
+  assert.equal(reloads(), 0);
+  assert.equal(state().available, false);
+  assert.equal(state().applying, false);
 });

@@ -26,23 +26,33 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const cacheNames = await caches.keys();
-    const stagingIndex = cacheNames.findLastIndex((name) => name.startsWith(buildStagingPrefix));
-    if (stagingIndex === -1) throw new Error('Missing staged Grimoria shell');
-    const staging = await caches.open(cacheNames[stagingIndex]);
-    const cache = await caches.open(cacheName);
-    await Promise.all((await staging.keys()).map(async (request) => {
-      await cache.put(request, await staging.match(request));
-    }));
-    // A later install can start during activation. CacheStorage returns keys in creation
-    // order, so only discard staging attempts through the one this worker just promoted.
-    await Promise.all(cacheNames.slice(0, stagingIndex + 1)
-      .filter((name) => name.startsWith(stagingPrefix))
-      .map((name) => caches.delete(name)));
+    await promoteShell();
     await self.clients.claim();
     await collectShellCaches();
   })());
 });
+
+async function promoteShell() {
+  const cacheNames = await caches.keys();
+  const cache = await caches.open(cacheName);
+  for (const [index, name] of cacheNames.entries()) {
+    if (!name.startsWith(buildStagingPrefix)) continue;
+    const staging = await caches.open(name);
+    const requests = await staging.keys();
+    if (requests.length !== assets.length) continue;
+
+    await Promise.all(requests.map(async (request) => {
+      await cache.put(request, await staging.match(request));
+    }));
+    // The first complete stage contains these exact bytes. Keep anything created later,
+    // including a concurrent rollback to this build, because another worker may need it.
+    await Promise.all(cacheNames.slice(0, index + 1)
+      .filter((name) => name.startsWith(stagingPrefix))
+      .map((name) => caches.delete(name)));
+    return;
+  }
+  if ((await cache.keys()).length !== assets.length) throw new Error('Missing staged Grimoria shell');
+}
 
 self.addEventListener('message', (event) => {
   const { data, source } = event;
