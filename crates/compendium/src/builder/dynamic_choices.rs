@@ -198,7 +198,7 @@ pub(crate) fn spell_replacements(
     let declaration = &owner.data["spellcasting"];
     if class_level < 2
         || declaration["preparedReplacement"] != true
-        || track_maximum(catalog, owner, &declaration["prepared"], class_level) == 0
+        || track_maximum(catalog, owner, &declaration["prepared"], class_level - 1) == 0
     {
         return Vec::new();
     }

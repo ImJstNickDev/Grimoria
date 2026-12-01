@@ -375,4 +375,25 @@ fn a_prepared_swap_uses_the_same_class_list_and_excludes_cantrips_and_owned_spel
     assert!(grants.contains(&&sound.reference));
     assert!(!grants.contains(&&motion.reference));
     assert!(updated.references.contains(&motion.reference));
+
+    let mut delayed = catalog.clone();
+    let progression = delayed
+        .iter_mut()
+        .find(|row| row.reference.entry_id == "progression.demo.prepared")
+        .unwrap();
+    progression.data["levels"][0]["maximum"] = json!(0);
+    let first_preparation = evaluate(
+        &delayed,
+        &BuilderInput {
+            classes: build.classes,
+            ..BuilderInput::default()
+        },
+    );
+    assert!(
+        first_preparation
+            .choices
+            .iter()
+            .any(|group| group.level == 2 && group.label == "Incantesimi preparati")
+    );
+    assert!(first_preparation.replacements.is_empty());
 }

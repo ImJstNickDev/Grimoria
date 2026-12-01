@@ -50,4 +50,6 @@ L’insieme di prova privato comprende dieci ZIP aggiornati alla 1.1.0 e due pac
 
 La verifica della progressione ha coperto le 12 classi, le 10 specie e i 16 background del manuale base 2024. Ha individuato 11 definizioni di lancio degli incantesimi per classi e sottoclassi e 60 sottoclassi di quattro supplementi collegabili a una classe 2024. Le liste di incantesimi includono le estensioni dei supplementi abilitati.
 
+Il motore ha completato la creazione al primo livello con tutte e tredici le classi del tavolo, compresa quella del supplemento. Tramite l’API sono stati creati due personaggi distinti dal primo livello, portati al settimo e poi all’ottavo scegliendo una seconda classe. Un terzo personaggio ha sostituito un incantesimo preparato durante l’avanzamento. La scheda ha conservato i trucchetti, le altre scelte e lo storico della sostituzione.
+
 Alcune opzioni dei manuali, tra cui parte delle maestrie e dei piani di fabbricazione, conservano il testo da applicare al tavolo. La preparazione giornaliera degli incantesimi e il consumo delle risorse durante la sessione rientrano nella milestone successiva. Il [collaudo pubblico del Builder](../../tests/builder/README.md) riproduce i percorsi applicativi con tre pacchetti sintetici.

@@ -53,7 +53,7 @@ Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo co
 
 Il campo facoltativo `spellcasting` definisce le scelte a partire da progressioni cumulative `cantrips`, `prepared` e `spellbook`. A ciascun livello il Builder chiede le nuove selezioni dovute all’aumento della progressione. Gli incantesimi del libro e quelli preparati occupano gruppi distinti. Se esiste un libro, la preparazione usa gli incantesimi già scelti al suo interno, compresi quelli aggiunti nello stesso livello.
 
-- `preparedReplacement: true` consente di sostituire un incantesimo preparato della stessa classe a ogni suo avanzamento dopo il primo livello. Il nuovo incantesimo rispetta la lista, gli slot e l’eventuale libro della classe.
+- `preparedReplacement: true` consente di sostituire un incantesimo preparato a partire dall’avanzamento successivo alla prima preparazione. Il nuovo incantesimo rispetta la lista, gli slot e l’eventuale libro della classe o sottoclasse.
 - `slots` associa il livello dello slot alla relativa `progression`. Per `pact` si usano le due progressioni `count` e `level`. Le scelte di una classe usano il proprio limite di livello degli incantesimi.
 - `contribution` esprime il `divisor` e l’arrotondamento `rounding` (`up` o `down`) con cui la classe contribuisce agli slot condivisi in una scheda multiclasse.
 - `list.class` indica la classe che fornisce la lista tramite le associazioni `addToSpellList`. Una classe senza `list` usa le proprie associazioni. Se `list` contiene solo `entries`, il Builder propone le sole voci elencate. Dichiarando insieme `class` ed `entries`, il Builder unisce i due insiemi.
