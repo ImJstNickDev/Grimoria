@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { extendAtlas } from './performance-fixture-size.mjs';
 
 const origin = process.env.GRIMORIA_PUBLIC_ORIGIN;
 export const campaignName = 'Il porto delle lanterne';
@@ -88,9 +89,10 @@ const actors = [
   ['estuaryBuilder', 'player-estuary', 'Lea dell’Estuario'],
   ['assetBuilder', 'player-portraits', 'Noa delle Fiaccole'],
   ['exitBuilder', 'player-exit', 'Elia dei Traghettatori'],
+  ['previewBuilder', 'player-preview', 'Bruno delle Vele'],
 ];
 
-export async function provision(browser, { legacyOnly = false, published = false } = {}) {
+export async function provision(browser, { legacyOnly = false, published = false, performance = false, extraEntries = 0 } = {}) {
   const previous = process.env.GRIMORIA_BUILDER_LEGACY_STATE
     ? JSON.parse(await readFile(process.env.GRIMORIA_BUILDER_LEGACY_STATE, 'utf8'))
     : null;
@@ -109,9 +111,12 @@ export async function provision(browser, { legacyOnly = false, published = false
     path = `/campaigns/${campaign.id}`;
   }
   const packNames = ['handbooks', 'supplement', 'homebrew'];
-  if (!legacyOnly) packNames.push('atlas', 'estuary');
-  const packs = await Promise.all(packNames.map(async name =>
-    JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'))));
+  if (!legacyOnly) packNames.push('atlas');
+  if (!legacyOnly && !performance) packNames.push('estuary');
+  const packs = await Promise.all(packNames.map(async name => {
+    const pack = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+    return name === 'atlas' && extraEntries > 0 ? extendAtlas(pack, extraEntries) : pack;
+  }));
   const releases = { ...previous?.releases };
   const references = {};
   for (const pack of packs) {
@@ -125,7 +130,7 @@ export async function provision(browser, { legacyOnly = false, published = false
       references[id] = { packId, packVersion, entryId: id, revision };
     }
   }
-  if (!legacyOnly && !published) {
+  if (!legacyOnly && !published && !performance) {
     const archive = await readFile(new URL('./fixtures/bank.zip', import.meta.url));
     const { value: installed } = await owner('/admin/catalog/install', {
       method: 'POST', body: { archiveBase64: archive.toString('base64') },

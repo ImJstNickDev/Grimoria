@@ -17,7 +17,7 @@
   import SubclassStep from './steps/SubclassStep.svelte';
 
   let {
-    campaignId, input, evaluation, options, disabled, pending, catalogRevision, catalogLoading, catalogUnavailable, onChange,
+    campaignId, input, evaluation, options, disabled, pending, quantityPending, catalogRevision, catalogLoading, catalogUnavailable, onChange,
     step, targetLevel, multiclass, name, originReview, subclassSkipped, onStep, onTargetLevel, onMulticlass, onName,
     armor, overrides, feedback, save, activate, navigationDisabled, onProfileValidity,
   }: StepProps & {
@@ -38,6 +38,7 @@
     save?: Snippet;
     activate?: Snippet;
     navigationDisabled: boolean;
+    quantityPending?: boolean;
   } = $props();
 
   const uid = $props.id();
@@ -49,10 +50,12 @@
   const phase = $derived(wizardPhase(step));
   const previous = $derived(step === 'subclass' ? wizardSteps.find(item => item.id === 'class') : visited[index - 1]);
   const next = $derived(step === 'subclass' && index < 0 ? visited[2] : visited[index + 1]);
-  const backDisabled = $derived(navigationDisabled || (pending && step === 'background'));
-  const forwardDisabled = $derived(navigationDisabled || (pending && (step === 'class' || step === 'subclass')));
+  const stepPending = $derived(pending && (!quantityPending || step === 'equipment'));
+  const backDisabled = $derived(navigationDisabled || (stepPending && step === 'background'));
+  const forwardDisabled = $derived(navigationDisabled || (stepPending && (step === 'class' || step === 'subclass')));
   const common = $derived({
-    campaignId, input, evaluation, options, disabled, pending, catalogRevision, catalogLoading, catalogUnavailable, onChange,
+    campaignId, input, evaluation, options, disabled, catalogRevision, catalogLoading, catalogUnavailable, onChange,
+    pending: stepPending,
   });
   const issues = $derived(wizardIssues(pending ? null : evaluation));
   const currentIssues = $derived(wizardIssueLabels(issues.get(step) ?? []));
@@ -110,7 +113,7 @@
     {:else if step === 'spells'}
       <SpellsStep {...common} />
     {:else if step === 'equipment'}
-      <EquipmentStep {...common} />
+      <EquipmentStep {...common} {quantityPending} />
       {@render armor()}
       {@render overrides()}
     {:else if step === 'profile'}
@@ -158,7 +161,7 @@
 
   <footer class="builder-footer wizard-footer">
     <nav aria-label="Navigazione della creazione guidata" class="campaign-actions wizard-actions">
-      <button type="button" disabled={!previous || backDisabled} onclick={() => onStep(previous.id)}>
+      <button type="button" disabled={!previous || backDisabled} onclick={() => { if (previous) onStep(previous.id); }}>
         <span aria-hidden="true">←</span> Indietro
       </button>
       <div class="campaign-actions wizard-forward">

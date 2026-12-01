@@ -886,6 +886,17 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await actionModes.keyboard(button(wizardNav(page), 'Avanti'));
     await assertFocus(stepTitle(page, 'Background'));
     assert.equal(await choice(page, 'Traghettatore del vecchio estuario').count(), 0);
+    assert.equal(await choice(page, 'Cartografo di nebbia').count(), 0);
+    const unavailableBackground = {
+      revision: subclass.revision, targetLevel: subclass.targetLevel, name: subclass.name,
+      build: { ...subclass.build, background: ref(content.oldOars) },
+    };
+    const { value: rejected } = await actor.request(`${draftPath}/evaluate`, { method: 'POST', body: unavailableBackground });
+    assert.ok(rejected.evaluation.issues.some(issue => issue.code === 'guided_background_unavailable' && issue.path === '/background'));
+    await actor.request(draftPath, { method: 'PUT', body: unavailableBackground, status: 422 });
+    const { value: unmodified } = await actor.request(draftPath);
+    assert.equal(unmodified.revision, subclass.revision);
+    assert.deepEqual(unmodified.build, subclass.build);
     await compareCardDetail(page, 'Fabbricante di boe', 'Intaglia il legno che emerge dalla marea', '20-background', 'left');
     await selectCard(page, 'Fabbricante di boe', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
@@ -909,8 +920,8 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     assert.equal(split.evaluation.stats.values['ability.str'].value, 9);
     assert.equal(split.evaluation.stats.values['ability.dex'].value, 16);
     const dexterity = page.getByRole('row').filter({ has: field(page, 'Base Destrezza') });
-    await dexterity.getByRole('cell').nth(3).getByText('16', { exact: true }).waitFor();
-    await dexterity.getByRole('cell').nth(4).getByText('+3', { exact: true }).waitFor();
+    await dexterity.getByRole('cell', { name: '16', exact: true }).waitFor();
+    await dexterity.getByRole('cell', { name: '+3', exact: true }).waitFor();
     assert.equal(await originPip(page, 'Saggezza', '+2').isDisabled(), true);
     await setOriginPip(page, 'Destrezza', '+1', 'touch');
     await setOriginPip(page, 'Saggezza', '+1', 'touch');
@@ -921,7 +932,7 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     const course = page.getByRole('group', { name: 'Addestramento dell’estuario', exact: true });
     const duplicate = course.getByRole('checkbox', { name: 'Sondaggi', exact: true });
     assert.equal(await duplicate.isDisabled(), true);
-    await course.getByText(/competenza.*già/u).waitFor();
+    await course.getByText('Competenza già acquisita.', { exact: true }).waitFor();
     await course.getByRole('checkbox', { name: 'Segnali', exact: true }).tap();
     const training = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     const choiceGroup = training.evaluation.choices.find(group => group.label === 'Addestramento dell’estuario');
@@ -935,11 +946,12 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await backgroundKit.tap();
     const kit = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(kit.evaluation.shop.budgetCopper, 200);
-    assert.deepEqual(kit.evaluation.shop.items.map(item => [item.entry.entryId, item.quantity]), [[content.tideKit, 1]]);
+    const received = shop => shop.sources.find(row => row.source.entryId === content.buoyMaker);
+    assert.deepEqual(received(kit.evaluation.shop).items.map(item => [item.entry.entryId, item.quantity]), [[content.tideKit, 1]]);
     await gear.getByRole('checkbox', { name: 'Fondo per il molo', exact: true }).tap();
     const money = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(money.evaluation.shop.budgetCopper, 700);
-    assert.equal(money.evaluation.shop.items.length, 0);
+    assert.deepEqual(received(money.evaluation.shop).items, []);
     await moveToStep(page, 'Background', 'keyboard');
     await selectCard(page, 'Cartografo dell’estuario', 'keyboard');
     await moveToStep(page, 'Punteggi di caratteristica', 'keyboard');
@@ -990,6 +1002,13 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
     const request = page.waitForResponse(response => response.url() === `${origin}/api/v1${thumbnailURL}`);
     const created = await beginWizard(page, path, 'touch');
     const response = await request;
+    const speciesChoices = page.getByRole('group', { name: 'Specie', exact: true });
+    const legend = speciesChoices.locator('legend');
+    assert.equal(await legend.evaluate(el => getComputedStyle(el).clipPath), 'inset(50%)');
+    assert.equal(await speciesChoices.getByText('Disponibile', { exact: true }).count(), 0);
+    const illustratedChoice = choice(page, 'Gente delle fiaccole');
+    await illustratedChoice.focus();
+    assert.equal(await illustratedChoice.evaluate(el => el === document.activeElement), true);
     assert.equal(response.status(), 200);
     assert.equal(response.headers()['content-type'], 'image/webp');
     assert.match(response.headers()['cache-control'] ?? '', /no-store/u);
@@ -1000,7 +1019,9 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
       await el.decode();
       return [el.naturalWidth, el.naturalHeight];
     }), [320, 320]);
-    assert.equal(await choice(page, 'Gente delle fiaccole').getAttribute('aria-labelledby') !== null, true);
+    assert.equal(await page.evaluate(async url => Boolean(await caches.match(url)), response.url()), false);
+    assert.equal(await illustratedChoice.getAttribute('aria-labelledby') !== null, true);
+    assert.match(await illustratedChoice.getAttribute('aria-describedby'), /-source$/u);
     await placeholder.waitFor();
     await button(page, 'Dettagli di Gente delle fiaccole').tap();
     const description = page.getByText(/Ogni viaggiatore accende una fiaccola/u);
@@ -1034,6 +1055,9 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
     await missingImage.waitFor();
     assert.equal(await thumbnail.count(), 0);
     await selectCard(page, 'Gente delle fiaccole', 'touch');
+    assert.equal(await illustratedChoice.isChecked(), true);
+    await speciesChoices.locator('.choice-status').filter({ hasText: /Selezione attuale/u }).waitFor();
+    assert.match(await illustratedChoice.getAttribute('aria-describedby'), /-status$/u);
     const saved = await action(page, 'PUT', `${path}/builder/drafts/${created.id}`, 200,
       () => button(page, 'Salva bozza').tap());
     assert.deepEqual(saved.build.species, ref(content.torchfolk));
@@ -1132,5 +1156,204 @@ export async function responsiveSheets(browser, { player, transcriber, legacy })
         await context.close();
       }
     }
+  }
+}
+
+export async function previewRaceJourney({ path, previewBuilder: challenger, dm, ref, releases }) {
+  const page = await challenger.context.newPage();
+  page.setDefaultTimeout(10_000);
+  const holds = [];
+  const queued = [];
+  let reconnect;
+  const holdPreview = () => {
+    const hold = { ready: Promise.withResolvers(), release: Promise.withResolvers(), delivered: Promise.withResolvers() };
+    queued.push(hold);
+    holds.push(hold);
+    return hold;
+  };
+  // Exercise late delivery even for a transport that ignores cancellation.
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => nativeFetch(input, typeof input === 'string' && input.endsWith('/evaluate')
+      ? { ...init, signal: undefined } : init);
+    const nativeWebSocket = window.WebSocket;
+    window.WebSocket = class extends nativeWebSocket {
+      send(packet) {
+        super.send(packet);
+        if (packet === '5' && new URL(this.url).pathname === '/socket.io/') window.builderTestSocket = this;
+      }
+    };
+  });
+  await page.route(url => url.pathname === '/socket.io/', async route => {
+    if (reconnect && !new URL(route.request().url()).searchParams.has('sid')) await reconnect.promise;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await characterPage(page);
+    const draft = await beginWizard(page, path);
+    const draftPath = `${path}/builder/drafts/${draft.id}`;
+    const evaluatePath = `${draftPath}/evaluate`;
+    await page.route(url => url.pathname === `/api/v1${evaluatePath}`, async route => {
+      const hold = queued.shift();
+      if (!hold) return route.continue();
+      const response = await route.fetch();
+      hold.ready.resolve(response.status());
+      await hold.release.promise;
+      try {
+        await route.fulfill({ response });
+      } finally {
+        hold.delivered.resolve();
+      }
+    });
+    async function releasePreview(hold) {
+      hold.release.resolve();
+      await hold.delivered.promise;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+
+    const saltName = 'Gente di sale';
+    const veilName = 'Gente delle vele';
+    const saltCard = choice(page, saltName);
+    const veilCard = choice(page, veilName);
+    const veilfolk = ref(content.veilfolk);
+    const lineage = page.getByRole('radio', { name: 'Sangue di foschia' });
+    await moveToStep(page, 'Identità e profilo');
+    const name = field(page, 'Nome del personaggio');
+    await name.fill('Bozza in attesa');
+    await moveToStep(page, 'Specie');
+
+    const first = holdPreview();
+    await selectCard(page, veilName);
+    assert.equal(await veilCard.isChecked(), true);
+    assert.equal(await first.ready.promise, 200);
+    const { value: unchanged } = await challenger.request(draftPath);
+    assert.equal(unchanged.revision, draft.revision);
+    assert.equal(unchanged.build.species, undefined);
+    await moveToStep(page, 'Classe');
+    assert.equal(await button(wizardNav(page), 'Avanti').isDisabled(), true);
+    await moveToStep(page, 'Specie');
+
+    const latest = await action(page, 'POST', evaluatePath, 200, () => selectCard(page, saltName));
+    assert.ok(latest.evaluation.choices.every(choice => choice.source.entryId !== veilfolk.entryId));
+    await releasePreview(first);
+    assert.equal(await lineage.count(), 0);
+    assert.equal(await saltCard.isChecked(), true);
+
+    const beforeSave = holdPreview();
+    await selectCard(page, veilName);
+    assert.equal(await beforeSave.ready.promise, 200);
+    const saved = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').click());
+    assert.deepEqual(saved.build.species, veilfolk);
+    assert.equal(saved.name, 'Bozza in attesa');
+    await releasePreview(beforeSave);
+    await lineage.waitFor();
+    await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+
+    const concurrent = await saveDraft(challenger, path, saved, { name: 'Bozza modificata in un’altra sessione' });
+    await action(page, 'POST', evaluatePath, 409, () => selectCard(page, saltName));
+    const reload = button(page, 'Scarta modifiche e ricarica');
+    await reload.waitFor();
+    assert.equal(await saltCard.isChecked(), true);
+    const restored = await action(page, 'GET', draftPath, 200, () => reload.click());
+    assert.equal(restored.revision, concurrent.revision);
+    assert.equal(await veilCard.isChecked(), true);
+
+    await action(page, 'POST', evaluatePath, 200, () => selectCard(page, saltName));
+    const oldCatalog = holdPreview();
+    await selectCard(page, veilName);
+    assert.equal(await oldCatalog.ready.promise, 200);
+    const lockPath = `${path}/catalog/lock`;
+    const { value: lock } = await dm.request(lockPath);
+    const reduced = lock.releaseIds.filter(id => id !== releases['qa.atlas']);
+    const changeLock = (releaseIds, expectedReleaseIds) => dm.request(lockPath, {
+      method: 'PUT', body: { ruleset: '2024', releaseIds, expectedReleaseIds },
+    });
+    try {
+      await action(page, 'GET', draftPath, 200, () => changeLock(reduced, lock.releaseIds));
+      await releasePreview(oldCatalog);
+      assert.equal(await lineage.count(), 0);
+    } finally {
+      await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, reduced));
+    }
+
+    await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+    const beforeSwitch = holdPreview();
+    await selectCard(page, saltName);
+    assert.equal(await beforeSwitch.ready.promise, 200);
+    const leave = button(page, 'Torna ai personaggi');
+    const exit = page.getByRole('dialog', { name: 'Uscire dal Character Builder?' });
+    await leave.click();
+    await assertFocus(button(exit, 'Annulla'));
+    await button(exit, 'Annulla').click();
+    assert.equal(await saltCard.isChecked(), true);
+    await leave.click();
+    await button(exit, 'Scarta modifiche').click();
+    const other = await beginWizard(page, path);
+    assert.notEqual(other.id, draft.id);
+    await releasePreview(beforeSwitch);
+    assert.equal(await page.getByRole('radio', { checked: true }).count(), 0);
+    await leave.click();
+    await button(exit, 'Scarta nuova bozza').click();
+    await button(page, `Riprendi bozza ${concurrent.name}`).click();
+    await lineage.waitFor();
+
+    await moveToStep(page, 'Classe');
+    await selectCard(page, 'Ricamatrice di inchiostro');
+    await moveToStep(page, 'Equipaggiamento e acquisti');
+    const beforeProfile = holdPreview();
+    await choice(page, 'Fondo per il viaggio').check();
+    assert.equal(await beforeProfile.ready.promise, 200);
+    await moveToStep(page, 'Identità e profilo');
+    await name.fill('Profilo durante l’anteprima');
+    assert.equal(await name.inputValue(), 'Profilo durante l’anteprima');
+    assert.equal(await button(page, 'Attiva personaggio').isDisabled(), true);
+    await releasePreview(beforeProfile);
+
+    const revealPath = `${path}/catalog/entries/${content.secretGlass}/revelations/${challenger.id}?releaseId=${releases['qa.atlas']}`;
+    const secretName = 'Lente della carta segreta';
+    const secretDetail = page.getByText('Mostra una seconda carta.', { exact: true });
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'PUT', body: {}, status: 204 }));
+    await moveToStep(page, 'Equipaggiamento e acquisti');
+    await field(page, 'Cerca nel catalogo').fill(secretName);
+    await button(page, `Dettagli di ${secretName}`).click();
+    await secretDetail.waitFor();
+    const beforeConceal = holdPreview();
+    await button(page, `Aggiungi ${secretName}`).click();
+    assert.equal(await beforeConceal.ready.promise, 200);
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'DELETE', status: 204 }));
+    await releasePreview(beforeConceal);
+    assert.equal(await secretDetail.count(), 0);
+    assert.equal(await page.getByText(secretName, { exact: true }).count(), 0);
+
+    await moveToStep(page, 'Specie');
+    await page.waitForFunction(() => window.builderTestSocket?.readyState === WebSocket.OPEN);
+    const beforeReconnect = holdPreview();
+    await selectCard(page, saltName);
+    assert.equal(await beforeReconnect.ready.promise, 200);
+    reconnect = Promise.withResolvers();
+    try {
+      await page.evaluate(() => window.builderTestSocket.close());
+      await page.locator('[data-builder-editor]').waitFor({ state: 'detached' });
+      await releasePreview(beforeReconnect);
+      assert.equal(await page.locator('[data-builder-editor]').count(), 0);
+    } finally {
+      reconnect.resolve();
+      reconnect = undefined;
+    }
+    await saltCard.waitFor();
+    assert.equal(await saltCard.isChecked(), true);
+
+    const beforeRevoke = holdPreview();
+    await selectCard(page, veilName);
+    assert.equal(await beforeRevoke.ready.promise, 200);
+    await dm.request(`${path}/members/${challenger.id}`, { method: 'DELETE', status: 204 });
+    await heading(page, 'Character Builder').waitFor({ state: 'hidden' });
+    await releasePreview(beforeRevoke);
+    assert.equal(await page.locator('[data-builder-editor]').count(), 0);
+  } finally {
+    reconnect?.resolve();
+    for (const hold of holds) hold.release.resolve();
+    await page.close();
   }
 }

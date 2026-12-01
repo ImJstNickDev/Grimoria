@@ -18,7 +18,8 @@
   import GuidedBuilderHeader from './GuidedBuilderHeader.svelte';
   import { isMulticlass } from './origin-progression';
   import RuleOverrides from './RuleOverrides.svelte';
-  import type { WizardStep } from './step-types';
+  import { profileValidationError } from './profile';
+  import type { BuildChange, WizardStep } from './step-types';
   import Transcription from './Transcription.svelte';
   import TranscriptionIdentity from './TranscriptionIdentity.svelte';
   import { newTranscription } from './transcription';
@@ -46,6 +47,9 @@
   const catalogRequests = latestRequest();
   const nameRequests = latestRequest();
   const previews = latestRequest();
+  const quantityDebounceMs = 120;
+  const reauthorizationStatuses = [401, 403, 404];
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let refreshAfterWrite = false;
   let heading = $state<HTMLHeadingElement>();
@@ -60,7 +64,7 @@
   let draft = $state<Draft | null>(null);
   let catalog = $state<CatalogOption[]>([]);
   let referenceLabels = $state<CatalogOption[]>([]);
-  let evaluation = $state<Evaluation | null>(null);
+  let confirmed = $state<Evaluation | null>(null);
   let failure = $state('');
   let catalogError = $state('');
   let catalogLoading = $state(false);
@@ -69,11 +73,11 @@
   let notice = $state('');
   let conflict = $state(false);
   let reading = $state(false);
-  let previewing = $state(false);
+  let previewKind = $state<'selection' | 'purchase-quantity' | null>(null);
   let writing = $state<'save' | 'activate' | 'discard' | null>(null);
-  let refreshPreview = $state(0);
   let loadedOriginReview = $state(false);
   let profileValid = $state(true);
+  const scope = $derived({campaignId, draftId, accountId, isDm, revision});
   const work = $derived(session.buffer?.draftId === draftId ? session.buffer : null);
   const guided = $derived(mode === 'guided');
   const provisional = $derived(session.provisional?.draftId === draftId ? session.provisional : null);
@@ -88,18 +92,34 @@
   const options = $derived([...new Map([...referenceLabels, ...catalog].map(option => [referenceKey(option.reference), option])).values()]);
   const ownsDraft = $derived(draft?.accountId === accountId && !isDm);
   const nameInput = $derived(validateTextInput(work?.name ?? '', 100, false));
+  const hasName = $derived(Boolean(nameInput.value));
+  const validName = $derived(hasName && !nameInput.error);
+  const profileError = $derived(profileValidationError(work?.build.profile));
+  const evaluation = $derived.by(() => {
+    if (!confirmed) return null;
+    const missing = confirmed.issues.find(issue => issue.code === 'missing_name' && issue.path === '/name');
+    if (missing && validName) {
+      const issues = confirmed.issues.filter(issue => issue !== missing);
+      return {...confirmed, issues, complete: issues.length === 0};
+    }
+    if (!missing && !hasName) {
+      const issues = [...confirmed.issues, {code: 'missing_name', path: '/name', message: 'Indica il nome del personaggio.'}];
+      return {...confirmed, issues, complete: false};
+    }
+    return confirmed;
+  });
+  const previewing = $derived(previewKind !== null);
   const busy = $derived(!ownsDraft || writing !== null || conflict);
   const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict);
   const originReview = $derived(loadedOriginReview || evaluation?.originChoicesNeedReview === true);
   const noActiveSlot = $derived(Boolean(activeCharacterId && activeCharacterId !== draft?.legacyCharacterId));
   const canActivate = $derived(
-    !!work && !busy && !reading && !previewing && !previewProblem && !noActiveSlot && !!nameInput.value && !nameInput.error && profileValid
+    !!work && !busy && !reading && !previewing && !previewProblem && !noActiveSlot && validName && profileValid && !profileError
     && (draft?.mode === 'transcription' || (wizardStep === 'profile'
       && evaluation?.complete === true && work.build.classes.length === work.targetLevel)),
   );
   const canSave = $derived(
-    !!work && !busy && !reading && !nameInput.error && profileValid
-    && workToKeep,
+    !!work && !busy && !reading && !nameInput.error && profileValid && !profileError && workToKeep,
   );
 
   function accept(next: Draft, discardEdits = false) {
@@ -110,8 +130,8 @@
       && (work.dirty || wizardDirty || opening || !profileValid || exitDialog?.open)) {
       draft = next;
       conflict = true;
-      evaluation = null;
-      previewing = false;
+      confirmed = null;
+      cancelPreview();
       return;
     }
     if (next.characterId) {
@@ -125,10 +145,13 @@
     const {buffer, conflicted} = draftOnRefresh(discardEdits ? null : work, next);
     session.buffer = buffer;
     conflict = conflicted;
-    evaluation = next.evaluation ?? null;
+    confirmed = next.evaluation ?? null;
+    previewProblem = '';
     loadedOriginReview = next.evaluation?.originChoicesNeedReview === true || (!discardEdits && loadedOriginReview);
-    previewing = next.mode === 'guided' && buffer.dirty && !conflicted;
-    if (!conflicted) session.wizard = wizardOnRefresh(discardEdits ? null : wizard, next);
+    if (!conflicted) {
+      session.wizard = wizardOnRefresh(discardEdits ? null : wizard, next);
+      if (buffer.mechanicsDirty && writing === null) queuePreview();
+    }
   }
 
   async function checkLocalReferences(buffer: DraftBuffer, signal: AbortSignal) {
@@ -149,16 +172,21 @@
   }
 
   async function loadDraft(discardEdits = false) {
+    const context = scope;
     const request = dataRequests.begin();
+    const currentRequest = () => request.current() && context === scope;
+    cancelPreview();
+    confirmed = null;
+    previewProblem = '';
     reading = true;
     failure = '';
     try {
       const next = await readDraft(campaignId, draftId, request.signal);
-      if (!request.current()) return;
+      if (!currentRequest()) return;
       const current = work;
       if (session.needsReferenceCheck && current?.dirty && current.transcription && !discardEdits && !next.characterId) {
         const transcription = await checkLocalReferences(current, request.signal);
-        if (!request.current()) return;
+        if (!currentRequest()) return;
         if (work === current && transcription) {
           session.buffer = {...current, transcription};
           if (transcriptionReferences(transcription).length !== transcriptionReferences(current.transcription).length) {
@@ -169,43 +197,38 @@
       session.needsReferenceCheck = false;
       accept(next, discardEdits);
     } catch (error) {
-      if (!request.current()) return;
+      if (!currentRequest()) return;
       draft = null;
-      evaluation = null;
-      if ([401, 403, 404].includes(errorStatus(error) ?? 0)) {
-        session.buffer = null;
-        session.wizard = null;
-        session.provisional = null;
-        catalog = [];
-        if (guided) onBack(true);
-      }
+      if (reauthorizationStatuses.includes(errorStatus(error) ?? 0)) clearAuthorizedContent();
       failure = builderError(error, 'La bozza non è disponibile.');
     } finally {
-      if (request.current()) reading = false;
+      if (currentRequest()) reading = false;
     }
   }
 
   async function loadCatalog() {
+    const context = scope;
     const request = catalogRequests.begin();
     catalogLoading = true;
+    nameRequests.cancel();
     catalog = [];
     referenceLabels = [];
     catalogError = '';
     try {
       const kinds = draft?.mode === 'transcription' ? ['class', 'species', 'background'] : ['class', 'species', 'background', 'armor', 'shield'];
       const entries = await readCatalogKinds(campaignId, kinds, request.signal);
-      if (request.current()) catalog = entries;
+      if (request.current() && scope === context) catalog = entries;
     } catch (error) {
-      if (!request.current()) return;
+      if (!request.current() || scope !== context) return;
       catalog = [];
       catalogError = builderError(error, 'Le opzioni del Compendium non sono disponibili.');
     } finally {
-      if (request.current()) catalogLoading = false;
+      if (request.current() && scope === context) catalogLoading = false;
     }
   }
 
   $effect(() => {
-    const report = evaluation;
+    const report = confirmed;
     const source = catalog;
     const transcription = draft?.mode === 'transcription' ? work?.transcription : null;
     const refs = transcription ? transcriptionReferences(transcription) : report?.references
@@ -215,6 +238,7 @@
   });
 
   async function resolveReferenceLabels(refs: EntryRef[], primary: CatalogOption[]) {
+    const context = scope;
     const request = nameRequests.begin();
     const known = new Set([...primary, ...referenceLabels].map(option => referenceKey(option.reference)));
     const distinct = new Map(refs.map(ref => [referenceKey(ref), ref]));
@@ -224,23 +248,28 @@
       const proficiencyCategory = kind === 'proficiency' && typeof data.category === 'string' ? data.category : undefined;
       return {reference, kind, name, source, sourceName, edition, selectable: false, proficiencyCategory};
     }));
-    if (!request.current()) return;
+    if (!request.current() || scope !== context) return;
     const entries = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
     if (entries.length) referenceLabels = [...referenceLabels, ...entries];
   }
 
-  function refreshDraft() {
-    previews.cancel();
-    evaluation = null;
-    void loadDraft();
+  function refreshDraft(discardEdits = false) {
+    const result = loadDraft(discardEdits);
     void loadCatalog();
+    return result;
   }
 
   $effect(() => {
-    void revision;
+    void scope;
     untrack(() => {
-      if (writing !== null) refreshAfterWrite = true;
-      else refreshDraft();
+      if (writing !== null) {
+        refreshAfterWrite = true;
+        dataRequests.cancel();
+        cancelPreview();
+        confirmed = null;
+        clearCatalog();
+        catalogLoading = true;
+      } else void refreshDraft();
     });
   });
 
@@ -263,43 +292,83 @@
     };
   }
 
-  function update(patch: Partial<DraftChanges>) {
+  function update(patch: Partial<DraftChanges>, kind?: BuildChange) {
     if (!work || busy) return;
-    // Invalidate the evaluation on the same keystroke that changes the form.
-    previews.cancel();
-    previewing = draft?.mode === 'guided';
-    session.buffer = {...work, ...patch, dirty: true};
+    const mechanicsChanged = draft?.mode === 'guided' && (
+      (patch.build !== undefined && kind !== 'profile') || patch.targetLevel !== undefined
+      || patch.multiclass !== undefined || patch.policy !== undefined
+    );
+    session.buffer = {...work, ...patch, dirty: true, mechanicsDirty: work.mechanicsDirty || mechanicsChanged};
     problem = '';
     notice = '';
+    if (mechanicsChanged && !reading) queuePreview(kind === 'purchase-quantity' ? kind : 'selection');
   }
 
-  $effect(() => {
+  function cancelPreview() {
+    clearTimeout(previewTimer);
+    previewTimer = undefined;
+    previews.cancel();
+    previewKind = null;
+  }
+
+  function clearCatalog() {
+    catalogRequests.cancel();
+    nameRequests.cancel();
+    catalog = [];
+    referenceLabels = [];
+    catalogLoading = false;
+    catalogError = '';
+  }
+
+  function clearAuthorizedContent() {
+    cancelPreview();
+    clearCatalog();
+    draft = null;
+    confirmed = null;
+    loadedOriginReview = false;
+    session.buffer = null;
+    session.wizard = null;
+    session.provisional = null;
+    if (guided) onBack(true);
+  }
+
+  function queuePreview(kind: 'selection' | 'purchase-quantity' = 'selection') {
     const buffer = work;
-    void refreshPreview;
-    if (!buffer?.dirty || draft?.mode !== 'guided' || conflict || reading || writing !== null) return;
+    if (!buffer || draft?.mode !== 'guided' || !ownsDraft || conflict || writing !== null) return;
+    cancelPreview();
+    const context = scope;
     const request = previews.begin();
-    previewing = true;
+    const current = () => request.current() && context === scope;
+    // Name and profile have local validation and are sent intact when saving.
+    const changeset = {...changes(buffer), name: '', build: {...buffer.build, profile: undefined}};
+    previewKind = kind;
     previewProblem = '';
-    const pending = window.setTimeout(async () => {
+
+    async function evaluate() {
+      if (!current()) return;
       try {
-        const result = await evaluateDraft(campaignId, draftId, changes(buffer), request.signal);
-        if (request.current() && work === buffer) evaluation = result.evaluation ?? null;
+        const result = await evaluateDraft(context.campaignId, context.draftId, changeset, request.signal);
+        if (current()) confirmed = result.evaluation ?? null;
       } catch (error) {
-        if (!request.current() || work !== buffer) return;
-        previewProblem = builderError(error, 'Il calcolo della scheda non è riuscito.');
-        if (errorStatus(error) === 409) {
+        if (!current()) return;
+        const status = errorStatus(error) ?? 0;
+        if (status === 409) {
           problem = '';
           await loadDraft();
+        } else if (reauthorizationStatuses.includes(status)) {
+          clearAuthorizedContent();
+          failure = builderError(error, 'La bozza non è disponibile.');
+        } else {
+          previewProblem = builderError(error, 'Il calcolo della scheda non è riuscito.');
         }
       } finally {
-        if (request.current() && work === buffer) previewing = false;
+        if (current()) previewKind = null;
       }
-    }, 250);
-    return () => {
-      clearTimeout(pending);
-      if (request.current()) previews.cancel();
-    };
-  });
+    }
+
+    if (kind === 'purchase-quantity') previewTimer = setTimeout(evaluate, quantityDebounceMs);
+    else void evaluate();
+  }
 
   function changeTargetLevel(targetLevel: number, build = work?.build) {
     if (!build || !Number.isInteger(targetLevel) || targetLevel < 1 || targetLevel > 20) return;
@@ -325,6 +394,10 @@
     update({multiclass, build});
   }
 
+  function sameDraft(context: typeof scope) {
+    return !disposed && campaignId === context.campaignId && draftId === context.draftId && accountId === context.accountId;
+  }
+
   async function write(activate: boolean, exit = false) {
     const buffer = work;
     if (!buffer || !(activate ? canActivate : canSave)) return;
@@ -335,16 +408,25 @@
     notice = '';
     previewProblem = '';
     dataRequests.cancel();
-    previews.cancel();
-    previewing = false;
+    cancelPreview();
+    const context = scope;
     try {
       let version = buffer.revision;
       const stepToSave = draft?.mode === 'guided' ? wizardStep : undefined;
       if (workToKeep || (activate && draft?.mode === 'transcription' && !buffer.transcription)) {
         const saved = await saveDraft(campaignId, draftId, {...changes(buffer), wizardStep: stepToSave});
         version = saved.revision;
-        if (disposed) return;
+        if (!sameDraft(context)) return;
         session.provisional = null;
+        if (scope !== context) {
+          // Confirm this draft under the current authorization before showing the saved result.
+          refreshAfterWrite = false;
+          await refreshDraft(true);
+          if (!sameDraft(context) || failure || refreshAfterWrite || activate) return;
+          if (exit) finishLeave();
+          else notice = 'Bozza salvata.';
+          return;
+        }
         const dropped = saved.evaluation ? unretainedChoices(buffer.build, saved.evaluation).length : 0;
         if (dropped && !activate) {
           notice = dropped === 1
@@ -355,7 +437,13 @@
       }
       if (activate) {
         const sheet = await activateDraft(campaignId, draftId, version);
-        if (disposed) return;
+        if (!sameDraft(context)) return;
+        if (scope !== context) {
+          refreshAfterWrite = false;
+          await refreshDraft(true);
+          if (sameDraft(context)) onUpdate();
+          return;
+        }
         session.buffer = null;
         session.wizard = null;
         onOpenSheet(sheet.id);
@@ -366,11 +454,12 @@
         notice = 'Bozza salvata.';
       }
     } catch (error) {
-      if (disposed) return;
+      if (!sameDraft(context)) return;
       const message = builderError(error, activate ? 'Non è stato possibile attivare il personaggio.' : 'La bozza non è stata salvata.');
       if (exit) exitProblem = message;
       else problem = message;
-      if ([401, 403, 404, 409].includes(errorStatus(error) ?? 0)) await loadDraft();
+      const status = errorStatus(error) ?? 0;
+      if (status === 409 || reauthorizationStatuses.includes(status)) await loadDraft();
     } finally {
       stopWriting();
     }
@@ -428,9 +517,11 @@
     if (exitDialog?.open) void tick().then(() => {
       if (exitDialog?.open && !exitDialog.contains(document.activeElement)) cancelExit?.focus();
     });
-    if (!refreshAfterWrite) return;
+    const refresh = refreshAfterWrite;
     refreshAfterWrite = false;
-    if (session.view?.type === 'draft' && session.view.id === draftId) refreshDraft();
+    if (session.view?.type !== 'draft' || session.view.id !== draftId) return;
+    if (refresh) void refreshDraft();
+    else if (work?.mechanicsDirty && !reading && !failure) queuePreview();
   }
 
   async function discard() {
@@ -441,6 +532,7 @@
       return;
     }
     writing = 'discard';
+    cancelPreview();
     exitProblem = '';
     try {
       await discardProvisionalDraft(campaignId, draftId, opening.revision, opening.discardToken);
@@ -454,7 +546,7 @@
         exitProblem = 'La bozza è stata aggiornata. La versione salvata resta in Personaggi.';
       } else {
         exitProblem = builderError(error, 'La nuova bozza non è stata rimossa. Riprova.');
-        if ([401, 403, 404].includes(status ?? 0)) await loadDraft();
+        if (reauthorizationStatuses.includes(status ?? 0)) await loadDraft();
       }
     } finally {
       stopWriting();
@@ -474,7 +566,7 @@
     dataRequests.cancel();
     catalogRequests.cancel();
     nameRequests.cancel();
-    previews.cancel();
+    cancelPreview();
   });
 </script>
 
@@ -505,8 +597,8 @@
           ? 'Puoi salvare la bozza in Personaggi oppure rimuoverla. Un eventuale personaggio collegato resta in Personaggi.'
           : 'Se scarti le modifiche, in Personaggi resterà l’ultima versione salvata della bozza.'}
       </p>
-      {#if exitProblem || nameInput.error || !profileValid}
-        <p class="campaign-problem" role="alert">{exitProblem || nameInput.error || 'Correggi i campi del profilo prima di salvare.'}</p>
+      {#if exitProblem || nameInput.error || profileError || !profileValid}
+        <p class="campaign-problem" role="alert">{exitProblem || nameInput.error || profileError || 'Correggi i campi del profilo prima di salvare.'}</p>
       {/if}
       {#if writing !== null}<p class="campaign-muted" role="status">{writing === 'discard' ? 'Rimozione della bozza…' : 'Salvataggio della bozza…'}</p>{/if}
       <div class="campaign-actions">
@@ -529,7 +621,7 @@
   {/if}
   {#if failure}
     <p class="campaign-problem" role="alert">{failure}</p>
-    <div class="campaign-actions"><button type="button" onclick={() => loadDraft()}>Riprova</button></div>
+    <div class="campaign-actions"><button type="button" onclick={() => void refreshDraft()}>Riprova</button></div>
   {:else if !draft || !work}
     <p class="campaign-muted" role="status">Apertura bozza…</p>
   {:else}
@@ -549,8 +641,10 @@
       <GuidedBuilder {campaignId} catalogRevision={revision} {catalogLoading} catalogUnavailable={Boolean(catalogError)}
         name={work.name} input={work.build}
         targetLevel={work.targetLevel} {multiclass} {evaluation} {options} {originReview} {subclassSkipped}
-        disabled={busy} {pending} step={wizardStep} navigationDisabled={reading || writing !== null || !profileValid}
-        onStep={changeWizardStep} onProfileValidity={(valid) => { profileValid = valid; }} onName={(name) => update({name})} onChange={(build) => update({build})}
+        disabled={busy} {pending} quantityPending={previewKind === 'purchase-quantity'} step={wizardStep}
+        navigationDisabled={reading || writing !== null || !profileValid}
+        onStep={changeWizardStep} onProfileValidity={(valid) => { profileValid = valid; }}
+        onName={(name) => update({name})} onChange={(build, kind) => update({build}, kind)}
         onTargetLevel={changeTargetLevel} onMulticlass={changeMulticlass}>
         {#snippet armor()}
           <DraftArmorPolicy policy={work.policy ?? {}} {evaluation} disabled={busy} {pending} onChange={(policy) => update({policy})} />
@@ -565,8 +659,9 @@
           {#if previewing}<p role="status" class="campaign-muted">Aggiornamento delle scelte…</p>{/if}
           {#if previewProblem}
             <p class="campaign-problem" role="alert">{previewProblem}</p>
-            <div class="campaign-actions"><button type="button" onclick={() => refreshPreview += 1}>Ricalcola</button></div>
+            <div class="campaign-actions"><button type="button" onclick={() => queuePreview()}>Ricalcola</button></div>
           {/if}
+          {#if wizardStep === 'profile' && profileError}<p class="campaign-problem" role="alert">{profileError}</p>{/if}
           {@render writeFeedback(wizardStep === 'profile')}
         {/snippet}
         {#snippet save()}

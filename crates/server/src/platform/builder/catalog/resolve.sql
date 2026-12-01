@@ -34,18 +34,29 @@ WITH RECURSIVE visible AS MATERIALIZED (
             AND NOT EXISTS (SELECT FROM visible active
                             WHERE (active.release_id,active.entry_id)=(current.release_id,current.entry_id))
       )
+), links_to_unselected AS MATERIALIZED (
+    -- Only an authorized target outside the selectable roots can add to the
+    -- closure. Filter links to roots before matching the mechanical paths.
+    SELECT rel.release_id, rel.entry_id, rel.target_release_id, rel.target_entry_id, rel.kind
+    FROM available target
+    JOIN grimoria.catalog_relations rel
+      ON (rel.target_release_id,rel.target_entry_id)=(target.release_id,target.entry_id)
+    WHERE cardinality($5::text[])>0
+      AND NOT EXISTS (
+          SELECT FROM roots root
+          WHERE (root.release_id,root.entry_id)=(target.release_id,target.entry_id)
+            AND root.selectable
+      )
 ), selected AS (
     SELECT release_id, entry_id, selectable FROM roots
     UNION
     -- Generic grants and prerequisites may use entries beyond the guided
     -- kinds. Follow exact active targets without hydrating unrelated lore.
-    SELECT target.release_id, target.entry_id, true
+    SELECT rel.target_release_id, rel.target_entry_id, true
     FROM selected s
-    JOIN grimoria.catalog_relations rel USING(release_id,entry_id)
-    JOIN available target ON (target.release_id,target.entry_id)=(rel.target_release_id,rel.target_entry_id)
-    WHERE cardinality($5::text[])>0
-      AND (rel.kind IN ('grants','prerequisite')
-           OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements)/')
+    JOIN links_to_unselected rel USING(release_id,entry_id)
+    WHERE rel.kind IN ('grants','prerequisite')
+       OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements)/'
 ), dependency_tree(root, dependency) AS (
     SELECT s.release_id, d.dependency_release_id
     FROM (SELECT DISTINCT release_id FROM selected) s
@@ -64,16 +75,16 @@ WITH RECURSIVE visible AS MATERIALIZED (
         SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2
     ), 'it') AS language
 )
-SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.summary->>'name' AS name,
+SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.name,
        e.source_id, e.source_name, e.edition,
        r.homebrew,
        EXISTS (SELECT FROM sheet_pins f WHERE (f.release_id,f.entry_id)=(s.release_id,s.entry_id)) AS sheet_pin,
        CASE
-           WHEN jsonb_typeof(e.entry#>'{data,cost,amount}')='number'
-               THEN jsonb_set(e.entry->'data','{cost,amount}',to_jsonb(e.entry#>>'{data,cost,amount}'))
-           WHEN jsonb_typeof(e.entry#>'{data,exchange,amount}')='number'
-               THEN jsonb_set(e.entry->'data','{exchange,amount}',to_jsonb(e.entry#>>'{data,exchange,amount}'))
-           ELSE e.entry->'data'
+           WHEN jsonb_typeof(mechanical.data#>'{cost,amount}')='number'
+               THEN jsonb_set(mechanical.data,'{cost,amount}',to_jsonb(mechanical.data#>>'{cost,amount}'))
+           WHEN jsonb_typeof(mechanical.data#>'{exchange,amount}')='number'
+               THEN jsonb_set(mechanical.data,'{exchange,amount}',to_jsonb(mechanical.data#>>'{exchange,amount}'))
+           ELSE mechanical.data
        END AS data, s.selectable,
        coalesce(d.versions,'{}'::jsonb) AS dependencies,
        to_jsonb(ARRAY(
@@ -88,5 +99,15 @@ FROM selected s
 JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
 JOIN grimoria.catalog_releases r ON r.id=s.release_id
 LEFT JOIN dependencies d ON d.root=s.release_id
+-- Preserve the subquery so the mechanical projection reads the full
+-- stored entry only once before normalizing numeric costs and exchange rates.
+CROSS JOIN LATERAL (SELECT e.entry->'data' AS data OFFSET 0) mechanical
 CROSS JOIN preferred
-CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,preferred.language) l
+CROSS JOIN LATERAL (
+    SELECT t.name FROM grimoria.catalog_translations t
+    WHERE (t.release_id,t.entry_id)=(e.release_id,e.entry_id)
+      AND (split_part(t.language,'-',1)=preferred.language OR t.language='en')
+    ORDER BY (t.language=preferred.language) DESC,
+             (split_part(t.language,'-',1)=preferred.language) DESC, t.language
+    LIMIT 1
+) l

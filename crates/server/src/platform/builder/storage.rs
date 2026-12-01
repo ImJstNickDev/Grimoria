@@ -20,7 +20,10 @@ pub(super) async fn context<'a>(
     headers: &HeaderMap,
     campaign: Uuid,
 ) -> Result<(Transaction<'a, Postgres>, Viewer)> {
+    let pool_phase = super::performance::phase("pool");
     let mut tx = pool.begin().await?;
+    drop(pool_phase);
+    let _access = super::performance::phase("access");
     let actor = authenticate_in(&mut tx, headers).await?;
     let is_dm = role_in(&mut tx, campaign, actor.id).await? == "dm";
     require_module_tx(&mut tx, campaign, "character-builder").await?;

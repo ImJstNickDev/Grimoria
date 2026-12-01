@@ -4,6 +4,8 @@ La CI avvia il server compilato e il client web di produzione con PostgreSQL 18.
 
 Le prove coprono il salvataggio senza nome e il cambio della sola tappa, annullamento, scarto, errori di salvataggio, ritorno dal Compendium e ripristino del focus. Verificano anche miniature autorizzate, aumenti d’origine parziali, competenze duplicate, prezzi e lotti, campi del profilo e anteprima Markdown. Le viste si esercitano da tastiera e con touch a `360 × 800`, `820 × 1180` e `1180 × 820`. Le prove ripercorrono la trascrizione di una scheda ferita, la pubblicazione di un oggetto trascritto e il passaggio al livello successivo dopo che Il Dungeon Master lo sblocca. Le prove HTTP includono il filtro del PHB 2014, le modalità di automazione della CA e due conferme concorrenti.
 
+Le prove delle anteprime contano i POST durante la digitazione nel profilo e i tocchi ravvicinati nel carrello. Chromium riceve anche risposte ritardate dopo una nuova scelta, un salvataggio, un cambio di bozza, un cambio dei pack, un occultamento, una riconnessione e la revoca dell’accesso. Una seconda sessione legge la bozza mentre l’anteprima è in corso e provoca un conflitto di revisione.
+
 I pack di `fixtures/` contengono nomi, descrizioni e meccaniche di fantasia. `handbooks.json`, `supplement.json` e `homebrew.json` coprono più edizioni, dipendenze e provenienze. `atlas.json` aggiunge lignaggi, incantesimi con diversi criteri di eleggibilità e articoli acquistabili. `estuary.json` aggiunge sottoclassi con soglie diverse, un background moderno con aumenti annidati e uno legacy. Il pacchetto ZIP `bank.zip` contiene il manifest, le voci e un’immagine WebP geometrica sintetica. Comprende un background 2024 che dichiara l’assenza di aumenti e articoli con prezzi molto grandi o frazionari. Il collaudo installa i pack tramite l’API Owner e genera account e inviti effimeri.
 
 ## Esecuzione locale
@@ -36,3 +38,5 @@ bash tests/builder/run.sh
 Lo script salva con v0.4.0 una bozza senza tappa, poi salva con v0.4.1 bozze in Classe, Background, Punti ferita, Incantesimi, Equipaggiamento e Profilo e attiva una scheda con valori narrativi. Migra lo stesso database con il server corrente e riapre bozze e scheda in Chromium. Senza binari pubblicati, la CI riproduce il formato senza tappa con il server corrente.
 
 Per il confronto visivo, acquisisci le schermate della release di partenza e della candidata con lo stesso Chromium e le stesse viewport. Apri le immagini a dimensione leggibile e confronta la prima schermata, il corpo dopo lo scorrimento, la disposizione dei dettagli e la posizione delle azioni. Registra eventuali difetti e ripeti le schermate coinvolte dopo la correzione.
+
+Il [benchmark del Builder](PERFORMANCE.md) misura singole azioni, tempi HTTP e fasi del server con fixture sintetiche o locali private.

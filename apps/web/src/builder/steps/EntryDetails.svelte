@@ -37,16 +37,20 @@
 
   $effect(() => {
     void retry;
-    void catalogRevision;
-    void identity;
+    const campaign = campaignId;
+    const revision = catalogRevision;
+    const key = identity;
     const controller = new AbortController();
     const ref = untrack(() => ({...reference}));
     const requestedRelease = release;
+    const requestedLinks = includeLinks;
+    const current = () => !controller.signal.aborted && campaign === campaignId && revision === catalogRevision
+      && key === identity && requestedRelease === release && requestedLinks === includeLinks;
     item = null;
     error = '';
-    readEntry(campaignId, {...ref, releaseId: requestedRelease, includeLinks}, undefined, controller.signal)
+    readEntry(campaign, {...ref, releaseId: requestedRelease, includeLinks: requestedLinks}, undefined, controller.signal)
       .then(async detail => {
-        if (controller.signal.aborted) return;
+        if (!current()) return;
         if (detail.id !== ref.entryId || detail.packId !== ref.packId || detail.version !== ref.packVersion
           || detail.revision !== ref.revision || (requestedRelease && detail.releaseId !== requestedRelease)) {
           error = 'La revisione selezionata non è disponibile.';
@@ -56,13 +60,13 @@
         item = detail;
         if (restoreFocus) {
           await tick();
-          if (!controller.signal.aborted) section?.focus();
+          if (current()) section?.focus();
         }
       })
       .catch(cause => {
-        if (!controller.signal.aborted) error = builderError(cause, 'La voce del Compendium non è disponibile.');
+        if (current()) error = builderError(cause, 'La voce del Compendium non è disponibile.');
       })
-      .finally(() => { if (!controller.signal.aborted) retrying = false; });
+      .finally(() => { if (current()) retrying = false; });
     return () => controller.abort();
   });
 </script>
