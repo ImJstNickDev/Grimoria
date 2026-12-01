@@ -105,6 +105,7 @@ pub(super) fn apply<'a>(
     hit_points["maximum"] = json!(maximum);
     hit_points["current"] = json!(current.min(maximum));
     state["level"] = json!(level);
+    apply_transcribed_ability_gains(&mut state, after);
     let resources = state
         .get_mut("resources")
         .and_then(Value::as_array_mut)
@@ -141,6 +142,30 @@ pub(super) fn apply<'a>(
         }
     }
     Ok(state)
+}
+
+fn apply_transcribed_ability_gains(state: &mut Value, evaluation: &BuilderResult) {
+    let Some(scores) = state
+        .get_mut("abilityScores")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for (field, ability) in [
+        ("strength", "str"),
+        ("dexterity", "dex"),
+        ("constitution", "con"),
+        ("intelligence", "int"),
+        ("wisdom", "wis"),
+        ("charisma", "cha"),
+    ] {
+        if let Some(value) = evaluation.stats.values.get(&format!("ability.{ability}"))
+            && value.value.fract() == 0.0
+            && (1.0..=30.0).contains(&value.value)
+        {
+            scores.insert(field.into(), json!(value.value as u8));
+        }
+    }
 }
 
 fn append_item(state: &mut Value, item: Value) -> Result<()> {

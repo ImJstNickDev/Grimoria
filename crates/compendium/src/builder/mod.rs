@@ -229,6 +229,8 @@ pub struct ReplacementView {
     pub level: u8,
     pub source: EntryRef,
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_track: Option<String>,
     pub options: Vec<ChoiceOptionView>,
     pub candidates: Vec<ChoiceView>,
 }

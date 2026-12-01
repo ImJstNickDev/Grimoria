@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use grimoria_compendium::{
     Relation,
-    builder::{AbilityAssignment, AbilityMethod, BuilderInput, CatalogEntry, EntryRef, evaluate},
+    builder::{
+        AbilityAssignment, AbilityMethod, Benefit, BuilderInput, CatalogEntry, EntryRef,
+        ReplacementInput, evaluate,
+    },
 };
 use serde_json::{Value, json};
 
@@ -282,4 +285,94 @@ fn a_declared_explicit_list_selects_only_its_spells() {
         .unwrap();
     assert_eq!(choice.options.len(), 1);
     assert_eq!(choice.options[0].entry.as_ref(), Some(&neon.reference));
+}
+
+#[test]
+fn a_prepared_swap_uses_the_same_class_list_and_excludes_cantrips_and_owned_spells() {
+    let class = entry(
+        "class.demo.scholar",
+        "demo.core",
+        json!({
+            "hitDie": "d8",
+            "levels": [{"level": 1}, {"level": 2}],
+            "spellcasting": {
+                "cantrips": {"target": "progression.demo.cantrips"},
+                "prepared": {"target": "progression.demo.prepared"},
+                "preparedReplacement": true,
+                "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
+            }
+        }),
+    );
+    let light = spell("spell.demo.light", 0, &class);
+    let motion = spell("spell.demo.motion", 1, &class);
+    let sound = spell("spell.demo.sound", 1, &class);
+    let gravity = spell("spell.demo.gravity", 2, &class);
+    let catalog = [
+        class.clone(),
+        light.clone(),
+        motion.clone(),
+        sound.clone(),
+        gravity,
+        track("progression.demo.cantrips", &[1, 1]),
+        track("progression.demo.prepared", &[1, 1]),
+        track("progression.demo.slots", &[2, 3]),
+    ];
+    let mut build = BuilderInput {
+        classes: vec![class.reference.clone(), class.reference],
+        ..BuilderInput::default()
+    };
+    for group in evaluate(&catalog, &build).choices {
+        let choice = if group.label == "Trucchetti" {
+            &light
+        } else {
+            &motion
+        };
+        build.choices.insert(group.id, vec![choice.reference.key()]);
+    }
+    let result = evaluate(&catalog, &build);
+    assert_eq!(result.replacements.len(), 1);
+    let replacement = &result.replacements[0];
+    assert_eq!(replacement.level, 2);
+    assert_eq!(replacement.candidates.len(), 1);
+    assert_eq!(
+        replacement.candidates[0].options[0].entry.as_ref(),
+        Some(&motion.reference)
+    );
+    assert_eq!(replacement.options.len(), 2);
+    assert!(
+        replacement
+            .options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&motion.reference) && !option.available)
+    );
+    assert!(
+        replacement
+            .options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&sound.reference) && option.available)
+    );
+    build.replacements.insert(
+        replacement.id.clone(),
+        ReplacementInput {
+            choice_id: replacement.candidates[0].id.clone(),
+            old_option: motion.reference.key(),
+            new_option: sound.reference.key(),
+        },
+    );
+    let updated = evaluate(&catalog, &build);
+    assert_eq!(updated.applied_replacements.len(), 1);
+    assert_eq!(updated.applied_replacements[0].removed, motion.reference);
+    assert_eq!(updated.applied_replacements[0].acquired, sound.reference);
+    let grants: Vec<_> = updated
+        .grants
+        .iter()
+        .filter_map(|grant| match &grant.benefit {
+            Benefit::Entry { entry, .. } => Some(entry),
+            _ => None,
+        })
+        .collect();
+    assert!(grants.contains(&&light.reference));
+    assert!(grants.contains(&&sound.reference));
+    assert!(!grants.contains(&&motion.reference));
+    assert!(updated.references.contains(&motion.reference));
 }

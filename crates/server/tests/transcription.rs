@@ -321,6 +321,9 @@ async fn activation_pins_visible_exact_item_references_and_rejects_a_stale_revis
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
 
     input["items"][0]["reference"] = reference.clone();
+    input["items"][0]["name"] = json!("");
+    input["effects"][0]["reference"] = reference.clone();
+    input["effects"][0]["name"] = json!("");
     input["references"] = json!([reference.clone()]);
     let saved = owner.expect("PUT", &path, json!({
         "revision":saved["revision"],"name":saved["name"],"build":saved["build"],"transcription":input
@@ -340,4 +343,6 @@ async fn activation_pins_visible_exact_item_references_and_rejects_a_stale_revis
     }
     assert_eq!(references[0]["releaseId"], publish["releaseId"]);
     assert_eq!(sheet["state"]["items"][0]["quantity"], 1);
+    assert_eq!(sheet["state"]["items"][0]["name"], "");
+    assert_eq!(sheet["state"]["effects"][0]["name"], "");
 }

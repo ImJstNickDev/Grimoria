@@ -467,11 +467,7 @@ async fn activate(
                 .as_ref()
                 .ok_or_else(|| Problem::bad("Inserisci lo stato della scheda trascritta."))?,
         )?;
-        let requested: Vec<_> = transcription
-            .explicit_references()
-            .chain(build.explicit_references())
-            .cloned()
-            .collect();
+        let requested = transcription::requested_references(&transcription, &build);
         let catalog =
             catalog::active_for(&mut tx, campaign, viewer.account, false, &requested).await?;
         let finalization = transcription::evaluate(&transcription, &build, &catalog)?;

@@ -103,6 +103,8 @@ async fn migration_preview_requires_a_campaign_dm(db: PgPool) {
 const PACK: &str = "fixture.sheet";
 const ITEM: &str = "item.migration.chime";
 const RETIRED: &str = "item.migration.vial";
+const BADGE: &str = "item.migration.badge";
+const EMBLEM: &str = "item.migration.emblem";
 
 fn reference(entry: &str, version: &str, revision: i32) -> Value {
     json!({"packId":PACK,"packVersion":version,"entryId":entry,"revision":revision})
@@ -169,7 +171,7 @@ async fn create_sheet(app: &Router, cookie: &str, campaign: &str) -> Value {
                 "items":[{"id":Uuid::new_v4(),"name":"Wind Chime","description":"From the bridge",
                     "quantity":2,"reference":reference(ITEM,"1.0.0",1)}],
                 "corrections":[{"id":Uuid::new_v4(),"label":"Bonus","value":"+1"}],
-                "references":[reference(RETIRED,"1.0.0",1)]
+                "references":[reference(RETIRED,"1.0.0",1),reference(BADGE,"1.0.0",1)]
             }
         }),
     )
@@ -201,14 +203,27 @@ async fn migration_updates_only_the_selected_sheet_and_preserves_retired_details
     .await
     .unwrap();
     let campaign = format!("/api/v1/campaigns/{campaign_id}");
+    let badge = item(BADGE, "Copper Badge", 1);
+    let mut emblem = item(EMBLEM, "Service Emblem", 1);
+    emblem["relations"] = json!([{"kind":"revisionOf","target":BADGE}]);
     let first = install(
         &app,
         &dm,
         "1.0.0",
-        vec![item(ITEM, "Wind Chime", 1), item(RETIRED, "Blue Vial", 1)],
+        vec![
+            item(ITEM, "Wind Chime", 1),
+            item(RETIRED, "Blue Vial", 1),
+            badge.clone(),
+        ],
     )
     .await;
-    let second = install(&app, &dm, "1.1.0", vec![item(ITEM, "Brass Chime", 2)]).await;
+    let second = install(
+        &app,
+        &dm,
+        "1.1.0",
+        vec![item(ITEM, "Brass Chime", 2), badge.clone(), emblem.clone()],
+    )
+    .await;
     set_lock(&app, &dm, &campaign, vec![first.clone()]).await;
     let selected = create_sheet(&app, &player, &campaign).await;
     let other = create_sheet(&app, &peer, &campaign).await;
@@ -250,12 +265,15 @@ async fn migration_updates_only_the_selected_sheet_and_preserves_retired_details
     let (status, stale) = request(&app, &dm, Method::POST, &preview, input.clone()).await;
     assert_eq!(status, StatusCode::OK, "{stale}");
     let changes = stale["changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 2);
-    assert_eq!(changes[0]["from"], reference(ITEM, "1.0.0", 1));
-    assert_eq!(changes[0]["to"], reference(ITEM, "1.1.0", 2));
-    assert_eq!(changes[0]["status"], "changed");
-    assert_eq!(changes[1]["status"], "retired");
-    assert_eq!(changes[1]["to"], Value::Null);
+    assert_eq!(changes.len(), 3);
+    assert_eq!(changes[0]["from"], reference(BADGE, "1.0.0", 1));
+    assert_eq!(changes[0]["to"], reference(EMBLEM, "1.1.0", 1));
+    assert_eq!(changes[0]["status"], "replaced");
+    assert_eq!(changes[1]["from"], reference(ITEM, "1.0.0", 1));
+    assert_eq!(changes[1]["to"], reference(ITEM, "1.1.0", 2));
+    assert_eq!(changes[1]["status"], "changed");
+    assert_eq!(changes[2]["status"], "retired");
+    assert_eq!(changes[2]["to"], Value::Null);
 
     // Replacing and restoring the lock invalidates previews from its prior revision.
     set_lock(&app, &dm, &campaign, vec![first.clone()]).await;
@@ -338,7 +356,27 @@ async fn migration_updates_only_the_selected_sheet_and_preserves_retired_details
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["name"], "Blue Vial");
 
-    let third = install(&app, &dm, "1.2.0", vec![item(ITEM, "Glass Chime", 3)]).await;
+    let (status, renamed) = request(&app, &dm, Method::POST, &apply, json!({
+        "packId":PACK,"fromVersion":"1.0.0","toVersion":"1.1.0",
+        "expectedSheetRevision":upgraded["revision"],"expectedLockRevision":fresh["lockRevision"],
+        "selectedRefs":[reference(BADGE,"1.0.0",1)]
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(
+        renamed["state"]["references"],
+        json!([
+            reference(RETIRED, "1.0.0", 1),
+            reference(EMBLEM, "1.1.0", 1)
+        ])
+    );
+
+    let third = install(
+        &app,
+        &dm,
+        "1.2.0",
+        vec![item(ITEM, "Glass Chime", 3), badge, emblem],
+    )
+    .await;
     let (status, next_diff) = request(
         &app,
         &dm,
@@ -466,12 +504,20 @@ async fn guided_migration_keeps_nested_selections_and_requires_applied_dependenc
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["evaluation"]["complete"], true, "{saved}");
+    let (status, correction) = request(
+        &app,
+        &dm,
+        Method::POST,
+        &format!("{draft_path}/overrides"),
+        json!({"revision":saved["revision"],"kind":"armor-class","value":16,"reason":"Correzione del tavolo"}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{correction}");
     let (status, sheet) = request(
         &app,
         &player,
         Method::POST,
         &format!("{draft_path}/activate"),
-        json!({"revision":saved["revision"]}),
+        json!({"revision":correction["revision"]}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{sheet}");
@@ -538,6 +584,14 @@ async fn guided_migration_keeps_nested_selections_and_requires_applied_dependenc
         reference(BACKGROUND, "1.0.0", 1)
     );
     assert_eq!(migrated["evaluation"]["complete"], true);
+    assert_eq!(
+        migrated["evaluation"]["armorClassPolicy"]["appliedValue"],
+        16.0
+    );
+    assert_eq!(
+        migrated["evaluation"]["armorClassPolicy"]["corrected"],
+        true
+    );
     assert_eq!(
         migrated["evaluation"]["retainedChoices"],
         migrated["build"]["choices"]

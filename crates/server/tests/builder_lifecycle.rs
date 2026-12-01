@@ -135,7 +135,11 @@ impl Fixture {
         keeper["spellcasting"] = spellcasting.clone();
         keeper["levels"][0]["choices"] = json!([
             {"id":"learn","min":1,"max":1,"options":[
-                {"id":"fan","entry":{"target":"spell.lantern.fan"}}
+                {"id":"fan","entry":{"target":"spell.lantern.fan"},"choices":[
+                    {"id":"fragment","min":1,"max":1,"options":[
+                        {"id":"memory","grants":[{"kind":"rule","description":"An option tied to the old spell"}]}
+                    ]}
+                ]}
             ]},
             {"id":"remember","min":1,"max":1,"options":[
                 {"id":"keepsake","grants":[{"kind":"rule","description":"An independent prior option"}]}
@@ -145,6 +149,9 @@ impl Fixture {
         keeper["levels"][1]["replacements"] = json!([{
             "id":"renew","kind":"spell","options":[{"id":"pool","entry":{"target":"spell.lantern.pool"}}]
         }]);
+        keeper["levels"][7]["grants"] = json!([
+            {"kind":"modifier","modifier":{"stat":"ability.con","operation":"add","value":2}}
+        ]);
         entries.push(json!({
             "id": "class.lantern.scribe",
             "kind": "class",
@@ -551,49 +558,206 @@ async fn a_declared_spell_replacement_preserves_other_choices_and_historical_pin
     let class_key = "class.lantern.keeper@synthetic.lantern@1.0.0@1";
     let learn = format!("{class_key}/levels/{class_key}/1/learn");
     let remember = format!("{class_key}/levels/{class_key}/1/remember");
-    fixture.build["choices"] = json!({(&learn):["fan"],(&remember):["keepsake"]});
+    let fragment = format!("{class_key}/{learn}/fan/fragment");
+    fixture.build["choices"] =
+        json!({(&learn):["fan"],(&remember):["keepsake"],(&fragment):["memory"]});
     let character = fixture.sheet(&db).await;
-    sqlx::query("INSERT INTO grimoria.catalog_references
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_references
         (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
-        VALUES ($1,$2,$3,$4,$5,$6,'spell.lantern.fan',1)")
-        .bind(Uuid::new_v4()).bind(fixture.campaign).bind(fixture.player.id).bind(character)
-        .bind(format!("character:{character}")).bind(fixture.release).execute(&db).await.unwrap();
+        VALUES ($1,$2,$3,$4,$5,$6,'spell.lantern.fan',1)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(fixture.campaign)
+    .bind(fixture.player.id)
+    .bind(character)
+    .bind(format!("character:{character}"))
+    .bind(fixture.release)
+    .execute(&db)
+    .await
+    .unwrap();
 
-    let (status, unlocked) = fixture.advance(&fixture.dm, character, "unlock", json!({"revision":1})).await;
+    let (status, unlocked) = fixture
+        .advance(&fixture.dm, character, "unlock", json!({"revision":1}))
+        .await;
     assert_eq!(status, StatusCode::OK, "{unlocked}");
     let mut candidate = fixture.build.clone();
-    candidate["classes"].as_array_mut().unwrap().push(reference("class.lantern.keeper"));
+    candidate["classes"]
+        .as_array_mut()
+        .unwrap()
+        .push(reference("class.lantern.keeper"));
     let mut input = json!({"revision":2,
         "advancementId":unlocked["lifecycle"]["advancement"]["id"],
         "build":candidate, "constitutionModifier":0});
-    let (status, preview) = fixture.advance(&fixture.player, character, "preview", input.clone()).await;
+    let (status, preview) = fixture
+        .advance(&fixture.player, character, "preview", input.clone())
+        .await;
     assert_eq!(status, StatusCode::OK, "{preview}");
-    let replacement = preview["evaluation"]["replacements"].as_array().unwrap().iter()
-        .find(|replacement| replacement["level"] == 2).unwrap();
+    let replacement = preview["evaluation"]["replacements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|replacement| replacement["level"] == 2)
+        .unwrap();
     let id = replacement["id"].as_str().unwrap();
-    input["build"]["replacements"] = json!({(id):{"choiceId":learn,"oldOption":"fan","newOption":"unknown"}});
-    assert_eq!(fixture.advance(&fixture.player, character, "complete", input.clone()).await.0,
-        StatusCode::BAD_REQUEST);
+    input["build"]["replacements"] =
+        json!({(id):{"choiceId":learn,"oldOption":"fan","newOption":"unknown"}});
+    assert_eq!(
+        fixture
+            .advance(&fixture.player, character, "complete", input.clone())
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
     input["build"]["replacements"][id]["newOption"] = json!("pool");
-    let (status, preview) = fixture.advance(&fixture.player, character, "preview", input.clone()).await;
+    let (status, preview) = fixture
+        .advance(&fixture.player, character, "preview", input.clone())
+        .await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(preview["evaluation"]["complete"], true, "{preview}");
-    let replacements = preview["evaluation"]["appliedReplacements"].as_array().unwrap();
+    let replacements = preview["evaluation"]["appliedReplacements"]
+        .as_array()
+        .unwrap();
     assert_eq!(replacements.len(), 1);
     assert_eq!(replacements[0]["removed"]["entryId"], "spell.lantern.fan");
     assert_eq!(replacements[0]["acquired"]["entryId"], "spell.lantern.pool");
     let additions = preview["additions"].as_array().unwrap();
-    assert!(additions.iter().any(|grant| grant["benefit"]["entry"]["entryId"] == "trait.lantern.corner"));
-    assert!(!additions.iter().any(|grant| grant["benefit"]["entry"]["entryId"] == "spell.lantern.pool"));
+    assert!(
+        additions
+            .iter()
+            .any(|grant| grant["benefit"]["entry"]["entryId"] == "trait.lantern.corner")
+    );
+    assert!(
+        !additions
+            .iter()
+            .any(|grant| grant["benefit"]["entry"]["entryId"] == "spell.lantern.pool")
+    );
 
-    let (status, advanced) = fixture.advance(&fixture.player, character, "complete", input).await;
+    let (status, advanced) = fixture
+        .advance(&fixture.player, character, "complete", input)
+        .await;
     assert_eq!(status, StatusCode::OK, "{advanced}");
     assert_eq!(advanced["build"]["choices"][&remember], json!(["keepsake"]));
+    assert!(advanced["build"]["choices"].get(&fragment).is_none());
+    assert_eq!(
+        advanced["history"][2]["details"]["retiredChoices"][&fragment],
+        json!(["memory"])
+    );
     assert_eq!(advanced["build"]["replacements"][id]["newOption"], "pool");
-    assert_eq!(advanced["evaluation"]["classLevels"][0]["level"],2);
+    assert_eq!(advanced["evaluation"]["classLevels"][0]["level"], 2);
     let refs = advanced["references"].as_array().unwrap();
-    assert!(refs.iter().any(|entry| entry["entryId"] == "spell.lantern.fan"));
-    assert!(refs.iter().any(|entry| entry["entryId"] == "spell.lantern.pool"));
-    assert!(!advanced["evaluation"]["grants"].as_array().unwrap().iter().any(|grant|
-        grant["benefit"]["entry"]["entryId"] == "spell.lantern.fan"));
+    assert!(
+        refs.iter()
+            .any(|entry| entry["entryId"] == "spell.lantern.fan")
+    );
+    assert!(
+        refs.iter()
+            .any(|entry| entry["entryId"] == "spell.lantern.pool")
+    );
+    assert!(
+        !advanced["evaluation"]["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|grant| grant["benefit"]["entry"]["entryId"] == "spell.lantern.fan")
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_transcript_can_supply_class_levels_and_keeps_new_ability_gains(db: PgPool) {
+    let mut fixture = Fixture::new(&db).await;
+    fixture.build = json!({});
+    fixture.state["level"] = json!(7);
+    fixture.state["hitPoints"] = json!({"current":17,"maximum":50,"temporary":2});
+    fixture.state["abilityScores"] = json!({
+        "strength":17,"dexterity":9,"constitution":14,"intelligence":11,"wisdom":14,"charisma":20
+    });
+    let character = fixture.sheet(&db).await;
+    let class = reference("class.lantern.keeper");
+    let mut revision = 1;
+    let mut maximum = 65;
+    for level in [8, 9] {
+        let (status, unlocked) = fixture
+            .advance(
+                &fixture.dm,
+                character,
+                "unlock",
+                json!({"revision":revision}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{unlocked}");
+        let (status, advanced) = fixture
+            .advance(
+                &fixture.player,
+                character,
+                "complete",
+                json!({
+                    "revision":unlocked["revision"],
+                    "advancementId":unlocked["lifecycle"]["advancement"]["id"],
+                    "build":{"classes":vec![class.clone(); level]},
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{advanced}");
+        assert_eq!(advanced["evaluation"]["classLevels"][0]["level"], level);
+        assert_eq!(advanced["state"]["abilityScores"]["constitution"], 16);
+        assert_eq!(
+            advanced["state"]["hitPoints"],
+            json!({"current":17,"maximum":maximum,"temporary":2})
+        );
+        for field in ["coins", "items", "effects"] {
+            assert_eq!(advanced["state"][field], fixture.state[field]);
+        }
+        revision += 2;
+        maximum += 8;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn preview_keeps_concealed_operational_entries_out_of_the_response(db: PgPool) {
+    let mut fixture = Fixture::new(&db).await;
+    fixture.state["items"].as_array_mut().unwrap().push(json!({
+        "id":Uuid::new_v4(),"name":"Un armadio riservato","description":"Dettaglio riservato","quantity":1,
+        "reference":reference("item.lantern.case")
+    }));
+    let character = fixture.sheet(&db).await;
+    // Model a catalog entry whose current visibility no longer allows the owner
+    // to see a formerly recorded attachment. The persisted state still holds it.
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET visibility = 'dm'
+        WHERE release_id = $1 AND entry_id = 'item.lantern.case'",
+    )
+    .bind(fixture.release)
+    .execute(&db)
+    .await
+    .unwrap();
+    let (_, unlocked) = fixture
+        .advance(&fixture.dm, character, "unlock", json!({"revision":1}))
+        .await;
+    let body = json!({
+        "revision":unlocked["revision"], "advancementId":unlocked["lifecycle"]["advancement"]["id"],
+        "build":{"classes":[reference("class.lantern.keeper"), reference("class.lantern.scribe")]},
+        "constitutionModifier":0
+    });
+    let (status, preview) = fixture
+        .advance(&fixture.player, character, "preview", body.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["evaluation"]["complete"], true);
+    assert_eq!(preview["state"]["items"].as_array().unwrap().len(), 1);
+    assert!(!preview.to_string().contains("Dettaglio riservato"));
+    let (status, updated) = fixture
+        .advance(&fixture.player, character, "complete", body)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["state"]["items"].as_array().unwrap().len(), 1);
+    let persisted: Value =
+        sqlx::query_scalar("SELECT state FROM grimoria.character_sheets WHERE character_id=$1")
+            .bind(character)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(persisted["items"], fixture.state["items"]);
 }

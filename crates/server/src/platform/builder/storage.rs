@@ -133,16 +133,18 @@ pub(super) async fn sheet(
         &references,
     )
     .await?;
+    let restricts_build =
+        projection.restricts_any(std::iter::once(&build).chain(evaluation.iter()));
     projection.redact(&mut build);
     projection.redact(&mut state);
     if let Some(report) = &mut evaluation {
-        if projection.restricts_entries() {
+        if restricts_build {
             report["retainedChoices"] = Value::Object(Default::default());
             report["retainedReplacements"] = Value::Object(Default::default());
             build["choices"] = Value::Object(Default::default());
             build["replacements"] = Value::Object(Default::default());
         }
-        projection.redact(report);
+        projection.redact_report(report);
     }
     for event in &mut history {
         projection.redact(&mut event.details);

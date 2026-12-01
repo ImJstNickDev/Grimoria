@@ -539,6 +539,24 @@ async fn builder_adopts_an_active_legacy_identity_without_bypassing_campaign_rul
     let update = json!({"name":"Personaggio esistente", "build":{}, "revision":draft["revision"],
         "transcription":{"level":7,"hitPoints":{"current":14,"maximum":22,"temporary":0},
            "resources":[],"coins":{"cp":0,"sp":0,"ep":0,"gp":42,"pp":0},"items":[],"effects":[],"corrections":[],"references":[]}});
+    let mut preview_input = update.clone();
+    preview_input["name"] = json!("Nome solo in anteprima");
+    assert_eq!(
+        request(
+            &app,
+            &player,
+            "POST",
+            &format!("{url}/evaluate"),
+            preview_input
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (_, after_preview) = request(&app, &player, "GET", &url, Value::Null).await;
+    assert_eq!(after_preview["revision"], draft["revision"]);
+    assert_eq!(after_preview["name"], draft["name"]);
+    assert_eq!(after_preview["transcription"], Value::Null);
     let (status, updated) = request(&app, &player, "PUT", &url, update.clone()).await;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(
@@ -601,6 +619,18 @@ async fn builder_adopts_an_active_legacy_identity_without_bypassing_campaign_rul
         .await
         .0,
         StatusCode::NOT_FOUND
+    );
+    sqlx::query("INSERT INTO grimoria.campaign_modules(campaign_id,module_id,enabled) VALUES($1,'character-builder',false)")
+        .bind(campaign_id).execute(&db).await.unwrap();
+    assert_eq!(
+        request(&app, &other, "GET", &drafts, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        transition(&app, &other, &campaign, &legacy_other, "activate")
+            .await
+            .0,
+        StatusCode::OK
     );
 }
 

@@ -386,6 +386,11 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
         "entry": {
           "$ref": "#/$defs/catalogRef"
         },
@@ -438,6 +443,11 @@
         "id": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
         },
         "min": {
           "type": "integer",
@@ -604,6 +614,7 @@
         "ability": { "$ref": "#/$defs/ability" },
         "cantrips": { "$ref": "#/$defs/spellcastingProgression" },
         "prepared": { "$ref": "#/$defs/spellcastingProgression" },
+        "preparedReplacement": { "const": true },
         "spellbook": { "$ref": "#/$defs/spellcastingProgression" },
         "slots": {
           "type": "array",
@@ -676,6 +687,7 @@
       },
       "minProperties": 1,
       "additionalProperties": false,
+      "dependentRequired": { "preparedReplacement": ["prepared"] },
       "not": { "required": ["slots", "pact"] }
     },
     "featChoice": {

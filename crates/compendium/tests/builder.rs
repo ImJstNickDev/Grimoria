@@ -461,3 +461,72 @@ fn currency_awarded_by_two_sources_keeps_both_quantities() {
         .sum();
     assert_eq!(quantity, 10);
 }
+
+#[test]
+fn an_embedded_reference_uses_its_declared_dependency_release() {
+    let mut catalog = authorized_pack();
+    let index = catalog
+        .iter()
+        .position(|row| row.name == "south-road")
+        .unwrap();
+    let mut old = catalog.remove(index);
+    old.reference.pack_id = "demo.routes".to_owned();
+    old.reference.pack_version = "1.5.0".to_owned();
+    let mut new = old.clone();
+    new.reference.pack_version = "2.0.0".to_owned();
+    new.reference.revision = 2;
+    let species = catalog
+        .iter_mut()
+        .find(|row| row.name == "hillfolk")
+        .unwrap();
+    species
+        .dependencies
+        .insert("demo.routes".to_owned(), "1.5.0".to_owned());
+    species.data["traits"] = json!([{"target":old.reference.entry_id}]);
+    let input = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..Default::default()
+    };
+    catalog.extend([old.clone(), new.clone()]);
+    let result = evaluate(&catalog, &input);
+    assert!(result.references.contains(&old.reference));
+    assert!(!result.references.contains(&new.reference));
+
+    catalog.retain(|entry| entry.reference != old.reference);
+    let incompatible = evaluate(&catalog, &input);
+    assert!(!incompatible.references.contains(&new.reference));
+    assert!(
+        incompatible
+            .issues
+            .iter()
+            .any(|issue| issue.code == "reference_unavailable")
+    );
+}
+
+#[test]
+fn authored_labels_are_retained_without_changing_choice_keys() {
+    let mut catalog = authorized_pack();
+    let background = catalog
+        .iter_mut()
+        .find(|row| row.name == "cartographer")
+        .unwrap();
+    background.data["choices"][0]["label"] = json!("Scegli una rotta");
+    background.data["choices"][0]["options"][0]["label"] = json!("Verso nord");
+    assert!(
+        grimoria_compendium::domain_schema::validate_data("background", &background.data, "")
+            .is_empty()
+    );
+    let input = BuilderInput {
+        background: Some(background.reference.clone()),
+        ..Default::default()
+    };
+    let result = evaluate(&catalog, &input);
+    let route = result
+        .choices
+        .iter()
+        .find(|row| row.label == "Scegli una rotta")
+        .unwrap();
+    assert!(route.id.ends_with("/route"));
+    assert_eq!(route.options[0].id, "north");
+    assert_eq!(route.options[0].name, "Verso nord");
+}

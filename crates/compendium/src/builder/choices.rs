@@ -29,6 +29,7 @@ struct Group {
 #[serde(rename_all = "camelCase")]
 struct OptionRule {
     id: String,
+    label: Option<String>,
     entry: Option<Target>,
     resolved_entry: Option<EntryRef>,
     exclude_track: Option<String>,
@@ -76,7 +77,7 @@ struct Declaration<'a> {
     id: String,
     level: u8,
     source: &'a CatalogEntry,
-    rule: &'a Value,
+    rule: Value,
 }
 
 struct Evaluation<'a> {
@@ -158,7 +159,10 @@ fn legacy_multiclass_prerequisite(reference: &EntryRef) -> Option<super::Prerequ
         ability,
         minimum: 13,
     };
-    let (_, class) = reference.entry_id.strip_prefix("class.")?.split_once('.')?;
+    let (source, class) = reference.entry_id.strip_prefix("class.")?.split_once('.')?;
+    if reference.pack_id.strip_prefix("official.")? != source {
+        return None;
+    }
     let condition = match (reference.pack_id.as_str(), class) {
         ("official.phb-2024" | "official.phb-2014", "barbarian") => ability(Str),
         ("official.phb-2024" | "official.phb-2014", "bard" | "sorcerer" | "warlock") => {
@@ -835,6 +839,9 @@ impl<'a> Evaluation<'a> {
     ) -> ChoiceOptionView {
         let entry = self.option_target(source, option);
         let name = entry.map(|row| row.name.clone()).unwrap_or_else(|| {
+            if let Some(label) = &option.label {
+                return label.clone();
+            }
             let names: Vec<_> = option
                 .grants
                 .iter()
@@ -960,15 +967,28 @@ impl<'a> Evaluation<'a> {
         }
     }
 
-    fn add_declarations(&mut self, source: &'a CatalogEntry, scope: &str, row: &'a Value) {
+    fn add_declaration(&mut self, source: &'a CatalogEntry, scope: &str, rule: Value) {
+        if let Some(id) = rule["id"].as_str() {
+            self.declarations.push(Declaration {
+                id: format!("{}/{scope}/replacement-{id}", source.reference.key()),
+                level: self.level,
+                rule,
+                source,
+            });
+        }
+    }
+
+    fn add_declarations(&mut self, source: &'a CatalogEntry, scope: &str, row: &Value) {
         for rule in values(row, "replacements") {
-            if let Some(id) = rule["id"].as_str() {
-                self.declarations.push(Declaration {
-                    id: format!("{}/{scope}/replacement-{id}", source.reference.key()),
-                    level: self.level,
-                    rule,
-                    source,
-                });
+            self.add_declaration(source, scope, rule.clone());
+        }
+    }
+
+    fn selection_track(&self, origin: SelectionOrigin) -> Option<&str> {
+        match origin {
+            SelectionOrigin::Choice(index) => self.choices[index].rule.selection_track.as_deref(),
+            SelectionOrigin::Replacement(index) => {
+                self.replacement_views[index].selection_track.as_deref()
             }
         }
     }
@@ -996,7 +1016,7 @@ impl<'a> Evaluation<'a> {
                     level: view.level,
                     source: view.source.clone(),
                     label: "Sostituzione".to_owned(),
-                    selection_track: None,
+                    selection_track: view.selection_track.clone(),
                     min: 1,
                     max: 1,
                     options: view.options.clone(),
@@ -1012,12 +1032,14 @@ impl<'a> Evaluation<'a> {
     ) -> BTreeMap<SelectionOrigin, Vec<SelectedOption<'a>>> {
         let owner_scope = format!("/levels/{}/", declaration.source.reference.key());
         let kind = declaration.rule["kind"].as_str().unwrap_or("");
+        let track = declaration.rule["selectionTrack"].as_str();
         let mut candidates = BTreeMap::<_, Vec<_>>::new();
         for selected in &self.selected {
             let (id, level, source) = self.selected_origin(selected.origin);
             if level < declaration.level
                 && (source == &declaration.source.reference || id.contains(&owner_scope))
                 && selected.entry.kind == kind
+                && track.is_none_or(|track| self.selection_track(selected.origin) == Some(track))
                 && !consumed.contains(&(id.to_owned(), selected.option_id.clone()))
             {
                 candidates
@@ -1048,7 +1070,7 @@ impl<'a> Evaluation<'a> {
                     view
                 })
                 .collect::<Vec<_>>();
-            let options = values(declaration.rule, "options")
+            let options = values(&declaration.rule, "options")
                 .iter()
                 .filter_map(|row| serde_json::from_value::<OptionRule>(row.clone()).ok())
                 .filter(|option| self.option_is_visible(declaration.source, option))
@@ -1060,6 +1082,9 @@ impl<'a> Evaluation<'a> {
                 level: declaration.level,
                 source: declaration.source.reference.clone(),
                 kind: declaration.rule["kind"].as_str().unwrap_or("").to_owned(),
+                selection_track: declaration.rule["selectionTrack"]
+                    .as_str()
+                    .map(str::to_owned),
                 options,
                 candidates: views,
             });
@@ -1077,7 +1102,7 @@ impl<'a> Evaluation<'a> {
             });
             let option = old
                 .and_then(|old| {
-                    progression::replacement_option(declaration.rule, old, &replacement.new_option)
+                    progression::replacement_option(&declaration.rule, old, &replacement.new_option)
                 })
                 .and_then(|row| serde_json::from_value::<OptionRule>(row.clone()).ok());
             let (Some(old), Some(option)) = (old, option) else {
@@ -1099,7 +1124,12 @@ impl<'a> Evaluation<'a> {
             let acquired = if suppressed {
                 self.option_target(declaration.source, &option)
             } else {
-                self.apply_option(declaration.source, &option, &declaration.id, None)
+                self.apply_option(
+                    declaration.source,
+                    &option,
+                    &declaration.id,
+                    declaration.rule["selectionTrack"].as_str(),
+                )
             };
             if let Some(acquired) = acquired {
                 consumed.insert((
@@ -1124,6 +1154,19 @@ impl<'a> Evaluation<'a> {
                 });
                 self.round(first_choice);
             }
+        }
+    }
+
+    fn dynamic_rules(&mut self, owner: &'a CatalogEntry, scope: &str, class_level: u8) {
+        use super::dynamic_choices::{class_choices, class_progressions, spell_replacements};
+
+        self.references
+            .extend(class_progressions(self.catalog, owner).into_iter().cloned());
+        for definition in class_choices(self.catalog, owner, class_level) {
+            self.add_choice(owner, scope, &definition);
+        }
+        for replacement in spell_replacements(self.catalog, owner, class_level) {
+            self.add_declaration(owner, scope, replacement);
         }
     }
 
@@ -1216,22 +1259,15 @@ impl<'a> Evaluation<'a> {
         if let Some(record) = record {
             self.add_declarations(class, &scope, record);
         }
-        if let Some(definition) =
-            progression::subclass_choice(self.catalog, class, step.class_level)
-        {
-            self.add_choice(class, &scope, &definition);
-        }
-        self.references.extend(
-            super::dynamic_choices::class_progressions(self.catalog, class)
-                .into_iter()
-                .cloned(),
-        );
-        for definition in
-            super::dynamic_choices::class_choices(self.catalog, class, step.class_level)
-        {
-            self.add_choice(class, &scope, &definition);
-        }
+        self.dynamic_rules(class, &scope, step.class_level);
         self.round(first);
+        if !self.subclasses.contains_key(&step.class)
+            && let Some(definition) =
+                progression::subclass_choice(self.catalog, class, step.class_level)
+        {
+            self.add_choice(class, &scope, &definition);
+            self.round(first);
+        }
 
         let subclass = self.subclasses.get(&step.class).copied();
         if let Some(subclass) = subclass {
@@ -1247,16 +1283,7 @@ impl<'a> Evaluation<'a> {
                 self.add_declarations(subclass, &scope, row);
             }
             let scope = format!("levels/{}/{}", subclass.reference.key(), step.class_level);
-            self.references.extend(
-                super::dynamic_choices::class_progressions(self.catalog, subclass)
-                    .into_iter()
-                    .cloned(),
-            );
-            for definition in
-                super::dynamic_choices::class_choices(self.catalog, subclass, step.class_level)
-            {
-                self.add_choice(subclass, &scope, &definition);
-            }
+            self.dynamic_rules(subclass, &scope, step.class_level);
             self.round(first);
         }
         self.resolve_replacements(first, consumed);

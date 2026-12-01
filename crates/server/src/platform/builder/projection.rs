@@ -125,6 +125,17 @@ impl Projection {
         !self.inaccessible.is_empty()
     }
 
+    pub(super) fn restricts_any<'a>(&self, documents: impl IntoIterator<Item = &'a Value>) -> bool {
+        if !self.restricts_entries() {
+            return false;
+        }
+        let mut references = BTreeSet::new();
+        for document in documents {
+            collect(document, &mut references);
+        }
+        !self.inaccessible.is_disjoint(&references)
+    }
+
     fn hidden_text(&self, value: &str) -> bool {
         self.inaccessible_ids.contains(value)
             || key_references(value).any(|reference| self.inaccessible.contains(&reference))
@@ -133,6 +144,23 @@ impl Projection {
     fn denied(&self, value: &Value) -> bool {
         object_reference(value).is_some_and(|reference| self.inaccessible.contains(&reference))
             || value.as_str().is_some_and(|value| self.hidden_text(value))
+    }
+
+    pub(super) fn redact_report(&self, report: &mut Value) {
+        let blocked_maxima: BTreeSet<_> = report["stats"]["resources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|resource| self.denied(&resource["entry"]))
+            .filter_map(|resource| resource["key"].as_str().map(|key| format!("{key}.maximum")))
+            .collect();
+        if let Some(values) = report
+            .pointer_mut("/stats/values")
+            .and_then(Value::as_object_mut)
+        {
+            values.retain(|key, _| !blocked_maxima.contains(key));
+        }
+        self.redact(report);
     }
 
     pub(super) fn redact(&self, value: &mut Value) {
@@ -158,5 +186,31 @@ impl Projection {
             _ => {}
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn revoking_a_resource_removes_its_key_from_the_derived_values() {
+        let entry = json!({"entryId":"resource.example.sealed","packId":"example.resource","packVersion":"1.0.0","revision":1});
+        let reference = object_reference(&entry).unwrap();
+        let projection = Projection {
+            inaccessible: BTreeSet::from([reference.clone()]),
+            inaccessible_ids: BTreeSet::from([reference.entry_id.clone()]),
+        };
+        let mut report = json!({"stats": {
+            "resources":[{"entry":entry,"key":"resource.example.sealed","maximum":3}],
+            "values":{"resource.example.sealed.maximum":{"value":3},"hp.maximum":{"value":10}}
+        }});
+        projection.redact_report(&mut report);
+        assert_eq!(report["stats"]["resources"], json!([]));
+        assert_eq!(
+            report["stats"]["values"],
+            json!({"hp.maximum":{"value":10}})
+        );
     }
 }

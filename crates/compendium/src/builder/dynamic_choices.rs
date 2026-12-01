@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 
 use super::{Catalog, CatalogEntry, EntryRef, progression};
 
+const PREPARED_SELECTION: &str = "spells-prepared";
+
 fn rows<'a>(object: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     object[key].as_array().into_iter().flatten()
 }
@@ -122,6 +124,29 @@ fn group(id: &str, label: &str, count: u64, options: Vec<Value>) -> Value {
     json!({"id": id, "label": label, "min": count, "max": count, "options": options, "dynamic": true})
 }
 
+fn spell_options(
+    spells: &[&CatalogEntry],
+    ranks: std::ops::RangeInclusive<u64>,
+    track: &str,
+    required_track: Option<&str>,
+) -> Vec<Value> {
+    spells
+        .iter()
+        .filter_map(|entry| {
+            let level = entry.data["level"].as_u64()?;
+            if !ranks.contains(&level) {
+                return None;
+            }
+            let mut choice = option(entry);
+            choice["excludeTrack"] = json!(track);
+            if let Some(required_track) = required_track {
+                choice["requiresTrack"] = json!(required_track);
+            }
+            Some(choice)
+        })
+        .collect()
+}
+
 fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -> Vec<Value> {
     let Some(declaration) = owner.data.get("spellcasting") else {
         return Vec::new();
@@ -129,7 +154,7 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
     let fields = [
         ("cantrips", "spell-cantrips", "Trucchetti"),
         ("spellbook", "spellbook", "Libro degli incantesimi"),
-        ("prepared", "spells-prepared", "Incantesimi preparati"),
+        ("prepared", PREPARED_SELECTION, "Incantesimi preparati"),
     ];
     let gains: Vec<_> = fields
         .into_iter()
@@ -150,31 +175,47 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
     let mut choices = Vec::new();
     for (field, id, label, count) in gains {
         let track = format!("{scope}/{id}");
-        let options = spells
-            .iter()
-            .filter_map(|entry| {
-                let level = entry.data["level"].as_u64()?;
-                let allowed = if field == "cantrips" {
-                    level == 0
-                } else {
-                    (1..=ceiling).contains(&level)
-                };
-                if !allowed {
-                    return None;
-                }
-                let mut choice = option(entry);
-                choice["excludeTrack"] = json!(track);
-                if field == "prepared" && declaration.get("spellbook").is_some() {
-                    choice["requiresTrack"] = json!(format!("{scope}/spellbook"));
-                }
-                Some(choice)
-            })
-            .collect();
+        let book = (field == "prepared" && declaration.get("spellbook").is_some())
+            .then(|| format!("{scope}/spellbook"));
+        let ranks = if field == "cantrips" {
+            0..=0
+        } else {
+            1..=ceiling
+        };
+        let options = spell_options(&spells, ranks, &track, book.as_deref());
         let mut choice = group(id, label, count, options);
         choice["selectionTrack"] = json!(track);
         choices.push(choice);
     }
     choices
+}
+
+pub(crate) fn spell_replacements(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    class_level: u8,
+) -> Vec<Value> {
+    let declaration = &owner.data["spellcasting"];
+    if class_level < 2
+        || declaration["preparedReplacement"] != true
+        || track_maximum(catalog, owner, &declaration["prepared"], class_level) == 0
+    {
+        return Vec::new();
+    }
+    let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
+    let spells = spell_list(catalog, owner, &declaration["list"]);
+    let scope = owner.reference.key();
+    let track = format!("{scope}/{PREPARED_SELECTION}");
+    let book = declaration
+        .get("spellbook")
+        .map(|_| format!("{scope}/spellbook"));
+    let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref());
+    vec![json!({
+        "id": PREPARED_SELECTION,
+        "kind": "spell",
+        "selectionTrack": track,
+        "options": options,
+    })]
 }
 
 fn feat_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, level: &Value) -> Vec<Value> {

@@ -1,33 +1,24 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::HeaderMap,
     routing::post,
 };
-use grimoria_compendium::builder::{
-    AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult, evaluate_advancement,
-};
+use grimoria_compendium::builder::BuilderInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{
-    catalog::{self, Metadata, ResolvedCatalog},
-    policy::{self, GuidedEvaluation},
-    storage::{self, Sheet, Viewer},
-    transcription,
-};
+use super::storage::{self, Sheet, Viewer};
 use crate::platform::{
     Problem, Result,
-    events::{audit, invalidate, invalidate_for},
+    events::{audit, changed_for, invalidate},
 };
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
+mod advancement;
 mod state;
 
 pub(super) fn routes() -> Router<PgPool> {
@@ -42,11 +33,11 @@ pub(super) fn routes() -> Router<PgPool> {
         )
         .route(
             "/api/v1/campaigns/{campaign}/characters/{character}/advancement/preview",
-            post(preview),
+            post(advancement::preview),
         )
         .route(
             "/api/v1/campaigns/{campaign}/characters/{character}/advancement/complete",
-            post(complete),
+            post(advancement::complete),
         )
 }
 
@@ -286,7 +277,13 @@ impl<'a> Command<'a> {
             .fetch_all(&mut *self.tx)
             .await?;
             for recipient in recipients {
-                invalidate_for(&mut self.tx, self.campaign, recipient).await?;
+                changed_for(
+                    &mut self.tx,
+                    self.campaign,
+                    recipient,
+                    "character.sheet_changed",
+                )
+                .await?;
             }
         }
         Ok(())
@@ -435,426 +432,4 @@ fn sheet_level(state: &Value) -> Result<u8> {
         .filter(|level| (1..=20).contains(level))
         .map(|level| level as u8)
         .ok_or_else(Problem::internal)
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AdvanceInput {
-    revision: i32,
-    advancement_id: Uuid,
-    build: BuilderInput,
-    constitution_modifier: Option<i8>,
-}
-
-#[derive(Serialize)]
-struct AdvancementPreview {
-    evaluation: GuidedEvaluation,
-    state: Option<Value>,
-    additions: Vec<AppliedGrant>,
-    references: Vec<Metadata>,
-}
-
-struct AdvancementWork {
-    build: BuilderInput,
-    preview: AdvancementPreview,
-    catalog: ResolvedCatalog,
-    replacements: Vec<AppliedReplacement>,
-    retired_choices: BTreeMap<String, Vec<String>>,
-}
-
-impl Command<'_> {
-    fn require_advancement(&self, input: &AdvanceInput) -> Result<Advancement> {
-        if input.revision != self.sheet.revision {
-            return Err(stale_revision());
-        }
-        self.ensure_alive()?;
-        let level = sheet_level(&self.sheet.state)?;
-        self.lifecycle
-            .advancement
-            .filter(|advancement| {
-                advancement.id == input.advancement_id && advancement.from_level == level
-            })
-            .ok_or_else(|| {
-                Problem::conflict("Il Dungeon Master deve sbloccare questo passaggio di livello.")
-            })
-    }
-
-    async fn review(
-        &mut self,
-        input: &AdvanceInput,
-        advancement: Advancement,
-    ) -> Result<AdvancementWork> {
-        let previous = &self.sheet.build.0;
-        let mut build = input.build.clone();
-        let catalog = catalog::with_pins(
-            &mut self.tx,
-            self.campaign,
-            self.sheet.account_id,
-            false,
-            self.character,
-        )
-        .await?;
-        if previous.explicit_references().any(|reference| catalog.find(reference).is_none()) {
-            return Err(Problem::conflict(
-                "Il Dungeon Master deve verificare i riferimenti della scheda prima di proseguire.",
-            ));
-        }
-        preserve_build(previous, &mut build, advancement.to_level)?;
-        let entries = catalog.entries();
-        let policy = policy::sheet_context(&mut self.tx, self.campaign, self.character).await?;
-        let past_class_count = usize::from(advancement.from_level);
-
-        // For older transcripts the player can supply missing past class levels, so
-        // the engine can compare both levels against the same recorded class plan.
-        for reference in &build.classes[previous.classes.len()..past_class_count] {
-            if catalog.find_active(reference).is_none() {
-                return Err(Problem::bad(
-                    "Una classe da trascrivere non è disponibile nel Compendium attivo.",
-                ));
-            }
-        }
-        let scores = transcription::transcribed_scores(&self.sheet.state);
-        let mut basis = policy.prepare(previous, &catalog);
-        basis.classes = build.classes[..past_class_count].to_vec();
-        basis.transcribed_scores.clone_from(&scores);
-        let before = evaluate_advancement(&entries, &basis, advancement.from_level);
-        let mut candidate = policy.prepare(&build, &catalog);
-        candidate.transcribed_scores = scores;
-        let mut evaluation = evaluate_advancement(&entries, &candidate, advancement.from_level);
-        validate_choice_changes(
-            previous,
-            &before,
-            &evaluation,
-            &catalog,
-            &build,
-            advancement.to_level,
-        )?;
-        let retired_choices = retire_dependent_choices(
-            &mut build,
-            previous,
-            &before,
-            &evaluation,
-            advancement.to_level,
-        );
-        if !retired_choices.is_empty() {
-            candidate.choices.clone_from(&build.choices);
-            evaluation = evaluate_advancement(&entries, &candidate, advancement.from_level);
-        }
-        let replacements: Vec<_> = evaluation
-            .applied_replacements
-            .iter()
-            .filter(|replacement| replacement.level == advancement.to_level)
-            .cloned()
-            .collect();
-        let operational_additions = evaluation
-            .grants
-            .iter()
-            .filter(|grant| {
-                grant.level == advancement.to_level && newly_acquired(grant, &before, &catalog)
-            });
-        let additions = operational_additions
-            .clone()
-            .filter(|grant| !replacement_acquisition(grant, &replacements))
-            .cloned()
-            .collect();
-        let references = evaluation
-            .references
-            .iter()
-            .filter_map(|reference| catalog.find(reference).map(|entry| entry.metadata.clone()))
-            .collect();
-        let state = if evaluation.complete {
-            match state::hit_point_change(
-                &before,
-                &evaluation,
-                &build,
-                &catalog,
-                self.sheet.mode.as_str(),
-                input.constitution_modifier,
-            ) {
-                Ok(change) => Some(state::apply(
-                    self.sheet.state.clone(),
-                    advancement.to_level,
-                    change,
-                    &before,
-                    &evaluation,
-                    &catalog,
-                    operational_additions,
-                )?),
-                Err(issue) => {
-                    evaluation.complete = false;
-                    evaluation.issues.push(issue);
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        Ok(AdvancementWork {
-            build,
-            preview: AdvancementPreview {
-                evaluation: policy.finish(evaluation),
-                state,
-                additions,
-                references,
-            },
-            catalog,
-            replacements,
-            retired_choices,
-        })
-    }
-}
-
-async fn preview(
-    State(pool): State<PgPool>,
-    Path((campaign, character)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
-    Json(input): Json<AdvanceInput>,
-) -> Result<Json<AdvancementPreview>> {
-    let mut command = Command::begin(&pool, &headers, campaign, character, false).await?;
-    let advancement = command.require_advancement(&input)?;
-    let mut work = command.review(&input, advancement).await?;
-    if let Some(state) = &mut work.preview.state {
-        storage::project_state(&mut command.tx, campaign, command.viewer.account, false, character, state).await?;
-    }
-    command.tx.commit().await?;
-    Ok(Json(work.preview))
-}
-
-async fn complete(
-    State(pool): State<PgPool>,
-    Path((campaign, character)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
-    Json(input): Json<AdvanceInput>,
-) -> Result<Json<Sheet>> {
-    const ACTION: &str = "character.advancement.complete";
-    let request = serde_json::to_vec(&input).map_err(|_| Problem::internal())?;
-    let request_key = format!("{:x}", Sha256::digest(request));
-    let mut command = Command::begin(&pool, &headers, campaign, character, false).await?;
-    if command
-        .replay(input.revision, ACTION, Some(&request_key))
-        .await?
-    {
-        return command.response().await;
-    }
-    let advancement = command.require_advancement(&input)?;
-    let work = command.review(&input, advancement).await?;
-    let state = work.preview.state.ok_or_else(|| {
-        Problem::bad(
-            "Il passaggio di livello ha ancora scelte o valori non validi. Controlla l’anteprima.",
-        )
-    })?;
-    for reference in &work.preview.evaluation.result.references {
-        let entry = work.catalog.find(reference).ok_or_else(Problem::internal)?;
-        storage::pin(
-            &mut command.tx,
-            campaign,
-            command.sheet.account_id,
-            character,
-            entry,
-        )
-        .await?;
-    }
-    sqlx::query(
-        "UPDATE grimoria.character_sheets SET build = $3, state = $4, evaluation = $5
-        WHERE campaign_id = $1 AND character_id = $2",
-    )
-    .bind(campaign)
-    .bind(character)
-    .bind(storage::serialize(work.build)?)
-    .bind(&state)
-    .bind(storage::serialize(work.preview.evaluation)?)
-    .execute(&mut *command.tx)
-    .await?;
-    command.lifecycle.advancement = None;
-    command
-        .record(
-            ACTION,
-            json!({
-                "requestKey": request_key,
-                "advancement": advancement,
-                "constitutionModifier": input.constitution_modifier,
-                "additions": work.preview.additions,
-                "replacements": work.replacements,
-                "retiredChoices": work.retired_choices,
-            }),
-            false,
-        )
-        .await?;
-    command.response().await
-}
-
-fn preserve_map<K: Clone + Ord, V: Clone + PartialEq>(
-    candidate: &mut BTreeMap<K, V>,
-    saved: &BTreeMap<K, V>,
-) -> Result<()> {
-    for (key, value) in saved {
-        let current = candidate.entry(key.clone()).or_insert_with(|| value.clone());
-        if current != value {
-            return Err(protected_build());
-        }
-    }
-    Ok(())
-}
-
-fn preserve_build(previous: &BuilderInput, build: &mut BuilderInput, to_level: u8) -> Result<()> {
-    if build.classes.len() != usize::from(to_level) || !build.classes.starts_with(&previous.classes)
-    {
-        return Err(Problem::bad(
-            "Mantieni i livelli di classe registrati e indica la classe di ciascun livello mancante.",
-        ));
-    }
-    if previous.species != build.species
-        || previous.background != build.background
-        || previous.abilities != build.abilities
-        || previous.equipped != build.equipped
-        || build
-            .hp_rolls
-            .keys()
-            .any(|key| *key != to_level && !previous.hp_rolls.contains_key(key))
-    {
-        return Err(protected_build());
-    }
-    preserve_map(&mut build.choices, &previous.choices)?;
-    preserve_map(&mut build.replacements, &previous.replacements)?;
-    preserve_map(&mut build.hp_rolls, &previous.hp_rolls)?;
-    Ok(())
-}
-
-fn protected_build() -> Problem {
-    Problem::bad("Le scelte già registrate si possono cambiare solo con una sostituzione prevista.")
-}
-
-fn validate_choice_changes(
-    previous: &BuilderInput,
-    baseline: &BuilderResult,
-    result: &BuilderResult,
-    catalog: &ResolvedCatalog,
-    build: &BuilderInput,
-    to_level: u8,
-) -> Result<()> {
-    let choices = baseline.choices.iter().chain(&result.choices);
-    for choice in choices {
-        let Some(selected) = build
-            .choices
-            .get(&choice.id)
-            .filter(|_| !previous.choices.contains_key(&choice.id))
-        else {
-            continue;
-        };
-        if choice.level != to_level && !selected.is_empty() {
-            return Err(Problem::bad(
-                "Completa le scelte del nuovo livello. Quelle dei livelli precedenti rimangono invariate.",
-            ));
-        }
-        if choice.options.iter().any(|option| {
-            selected.contains(&option.id)
-                && option
-                    .entry
-                    .as_ref()
-                    .is_some_and(|entry| catalog.find_active(entry).is_none())
-        }) {
-            return Err(Problem::bad(
-                "Una nuova scelta non è disponibile nel Compendium attivo.",
-            ));
-        }
-    }
-    for replacement in baseline.replacements.iter().chain(&result.replacements) {
-        if let Some(selected) = build
-            .replacements
-            .get(&replacement.id)
-            .filter(|_| !previous.replacements.contains_key(&replacement.id))
-        {
-            if replacement.level != to_level {
-                return Err(Problem::bad(
-                    "Usa solo le sostituzioni previste al nuovo livello.",
-                ));
-            }
-            if replacement.options.iter().any(|option| {
-                option.id == selected.new_option
-                    && option
-                        .entry
-                        .as_ref()
-                        .is_some_and(|entry| catalog.find_active(entry).is_none())
-            }) {
-                return Err(Problem::bad(
-                    "La nuova opzione della sostituzione non è disponibile nel Compendium attivo.",
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn retire_dependent_choices(
-    build: &mut BuilderInput,
-    previous: &BuilderInput,
-    baseline: &BuilderResult,
-    result: &BuilderResult,
-    level: u8,
-) -> BTreeMap<String, Vec<String>> {
-    let mut retired = BTreeMap::new();
-    if !result
-        .applied_replacements
-        .iter()
-        .any(|replacement| replacement.level == level)
-    {
-        return retired;
-    }
-    // A selected dependent option can cease to apply when its parent is legally
-    // removed. Keep it in immutable history and retain the other valid choices.
-    for (id, selections) in &previous.choices {
-        let Some(known) = baseline.retained_choices.get(id) else {
-            continue;
-        };
-        let keep = result.retained_choices.get(id);
-        let lost: BTreeSet<_> = known
-            .iter()
-            .filter(|option| keep.is_none_or(|current| !current.contains(option)))
-            .collect();
-        if lost.is_empty() {
-            continue;
-        }
-        retired.insert(
-            id.clone(),
-            lost.iter().map(|option| (*option).clone()).collect(),
-        );
-        let remaining: Vec<_> = selections
-            .iter()
-            .filter(|option| !lost.contains(option))
-            .cloned()
-            .collect();
-        if remaining.is_empty() {
-            build.choices.remove(id);
-        } else {
-            build.choices.insert(id.clone(), remaining);
-        }
-    }
-    retired
-}
-
-fn replacement_acquisition(grant: &AppliedGrant, replacements: &[AppliedReplacement]) -> bool {
-    let Benefit::Entry { entry, .. } = &grant.benefit else {
-        return false;
-    };
-    replacements.iter().any(|replacement|
-        grant.level == replacement.level && grant.source == replacement.source && entry == &replacement.acquired)
-}
-
-fn newly_acquired(
-    grant: &AppliedGrant,
-    previous: &BuilderResult,
-    catalog: &ResolvedCatalog,
-) -> bool {
-    match &grant.benefit {
-        Benefit::Entry { entry, .. } => {
-            let stackable = catalog.find(entry).is_some_and(|row| matches!(row.metadata.kind.as_str(),
-                "item" | "equipment" | "armor" | "shield" | "weapon" | "magic-item" | "currency")
-                || row.engine.data["repeatable"] == true);
-            stackable || !previous.grants.iter().any(|earlier|
-                matches!(&earlier.benefit, Benefit::Entry { entry: prior, .. } if prior == entry))
-        }
-        Benefit::Proficiency { entry } => !previous.grants.iter().any(|earlier|
-            matches!(&earlier.benefit, Benefit::Proficiency { entry: prior } if prior == entry)),
-        _ => true,
-    }
 }

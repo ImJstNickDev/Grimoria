@@ -137,6 +137,7 @@ struct Coins {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct OwnedItem {
     id: Uuid,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     description: String,
@@ -149,6 +150,7 @@ struct OwnedItem {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Effect {
     id: Uuid,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     description: String,
@@ -252,7 +254,12 @@ fn validate_state(state: &Transcription) -> Result<()> {
     unique_ids(state.effects.iter().map(|effect| effect.id))?;
     unique_ids(state.corrections.iter().map(|correction| correction.id))?;
     for item in &state.items {
-        check_text(&item.name, true, 100, "Indica un nome per ogni oggetto.")?;
+        check_text(
+            &item.name,
+            item.reference.is_none(),
+            100,
+            "Indica un nome valido per gli oggetti senza riferimento al Compendium.",
+        )?;
         check_text(
             &item.description,
             item.reference.is_none(),
@@ -266,7 +273,12 @@ fn validate_state(state: &Transcription) -> Result<()> {
         }
     }
     for effect in &state.effects {
-        check_text(&effect.name, true, 100, "Indica un nome per ogni effetto.")?;
+        check_text(
+            &effect.name,
+            effect.reference.is_none(),
+            100,
+            "Indica un nome valido per gli effetti senza riferimento al Compendium.",
+        )?;
         check_text(
             &effect.description,
             false,
