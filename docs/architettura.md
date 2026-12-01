@@ -120,6 +120,14 @@ La configurazione iniziale prevede una singola istanza server modulare con Postg
 
 La LAN è un percorso di deployment proposto per continuare a giocare senza Internet. Il nome del server deve risolversi in LAN, il certificato HTTPS deve essere attendibile dai tablet e il proxy deve inoltrare correttamente il traffico realtime e il WSS del Bridge. Asset e servizi necessari alla sessione devono essere utilizzabili in LAN. La cache della PWA può rendere disponibile l’interfaccia durante una disconnessione, mentre il gioco live richiede che l’istanza sia raggiungibile. L’accesso remoto è un’opzione compatibile con l’istanza privata a inviti.
 
+### Avvio e aggiornamento della Player PWA
+
+La v0.2 conserva per l’avvio offline il documento, i font, le icone e gli altri file pubblici della shell. Il service worker verifica i file di ogni build prima di offrirla. Al ritorno online il client riprende le richieste autorizzate al server.
+
+Ogni scheda applica l’aggiornamento dal proprio pulsante. Le superfici con una bozza o un’operazione in corso espongono `data-pwa-update-blocked` finché il lavoro è salvato o annullato. Le altre schede continuano a usare i file della propria build. Il worker rimuove una vecchia cache quando le schede che la usavano hanno aggiornato o chiuso.
+
+Il passaggio dalla v0.1 richiede di chiudere le schede e le finestre installate di Grimoria e riaprire il client. Da quel momento gli aggiornamenti sono disponibili anche nelle finestre rimaste aperte.
+
 ## Criteri di verifica e PoC desktop
 
 | Scenario | Risultato osservabile richiesto dalla proposta |

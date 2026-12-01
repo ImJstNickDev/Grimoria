@@ -16,6 +16,7 @@
   font-size: .88rem;
 }
 
+.workspace-update,
 .workspace-install-help {
   width: min(100% - 2.5rem, 67rem);
   margin: 0 auto;
