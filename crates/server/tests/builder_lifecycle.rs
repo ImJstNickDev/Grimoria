@@ -468,7 +468,7 @@ async fn discard_requires_the_creation_visit_and_preserves_a_concurrent_save_or_
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
-async fn canonically_persists_structured_profile_ages(db: PgPool) {
+async fn canonically_persists_structured_profile_numbers(db: PgPool) {
     let fixture = Fixture::new(&db).await;
     let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
     let (status, draft) = request(
@@ -482,9 +482,10 @@ async fn canonically_persists_structured_profile_ages(db: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{draft}");
     let path = format!("{drafts}/{}", draft["id"].as_str().unwrap());
     let mut revision = draft["revision"].as_i64().unwrap();
+    let long_decimal = format!("1.{}", "0".repeat(16_400));
     for (number, age) in [("0e999999999999999999999999", 0), ("1.0", 1), ("1e0", 1)] {
         let body = format!(
-            r#"{{"revision":{revision},"name":"Cenerino","build":{{"profile":{{"age":{{"value":{number},"unit":"year"}}}}}}}}"#
+            r#"{{"revision":{revision},"name":"Cenerino","build":{{"profile":{{"age":{{"value":{number},"unit":"year"}},"height":{{"value":{long_decimal},"unit":"cm"}},"weight":{{"value":170,"unit":"lb"}}}}}}}}"#
         );
         let (status, saved) = request(
             &fixture.app,
@@ -496,12 +497,23 @@ async fn canonically_persists_structured_profile_ages(db: PgPool) {
         .await;
         assert_eq!(status, StatusCode::OK, "{number}: {saved}");
         revision = saved["revision"].as_i64().unwrap();
-        let (status, reopened) =
-            request(&fixture.app, &fixture.player, Method::GET, &path, Value::Null).await;
+        let (status, reopened) = request(
+            &fixture.app,
+            &fixture.player,
+            Method::GET,
+            &path,
+            Value::Null,
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{reopened}");
         let expected = json!({"value":age,"unit":"year"});
         assert_eq!(saved["build"]["profile"]["age"], expected);
         assert_eq!(reopened["build"]["profile"]["age"], expected);
+        assert_eq!(
+            reopened["build"]["profile"]["height"]["value"].as_f64(),
+            Some(1.0)
+        );
+        assert_eq!(reopened["build"]["profile"]["weight"]["value"], 170);
     }
 }
 

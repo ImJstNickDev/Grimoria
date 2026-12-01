@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::mechanics::{Grant, PredicateContext, Target, invalid_rule, values};
 use super::shop::{Shop, StartingGrant, standard_coins};
-use super::stats::{self, ClassStatsInput};
+use super::stats::{self, ClassStatsInput, ProgressionStatsInput};
 use super::{
     AlwaysPreparedSpell, AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult,
     Catalog, CatalogEntry, ChoiceOptionView, ChoiceStep, ChoiceView, ClassLevel, Diagnostic,
@@ -16,8 +16,8 @@ use super::{dynamic_choices, origin, progression};
 
 mod gaming;
 mod presentation;
-mod spells;
 mod proficiencies;
+mod spells;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1553,7 +1553,9 @@ impl<'a> Evaluation<'a> {
                 ));
             }
             if choice.level > self.baseline && accepted < view.min {
-                let problem = if choice.subclass && !view.options.iter().any(|option| option.available) {
+                let problem = if choice.subclass
+                    && !view.options.iter().any(|option| option.available)
+                {
                     issue(
                         &choice.id,
                         "subclass_unavailable",
@@ -1959,7 +1961,8 @@ impl<'a> Evaluation<'a> {
         }
         // A subclass can grant always-prepared spells at this same level. Resolve those
         // grants before accepting optional preparation, which must not spend that quota.
-        self.add_preparation_refills();
+        let new_preparations = preparation.as_ref().and_then(|choice| choice["min"].as_u64()).unwrap_or_default();
+        self.add_preparation_refills(&class.reference, new_preparations as usize);
         if let Some(definition) = preparation {
             self.add_choice(class, &scope, &definition);
         }
@@ -2142,10 +2145,12 @@ impl<'a> Evaluation<'a> {
             self.catalog,
             self.input,
             abilities.as_ref(),
-            &self.class_stats,
+            ProgressionStatsInput {
+                classes: &self.class_stats,
+                baseline: self.baseline,
+            },
             species,
             &grants,
-            self.baseline,
             self.proficiency_rules.equivalents(),
         );
         self.references.extend(stats.references.iter().cloned());

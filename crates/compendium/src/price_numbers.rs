@@ -1,5 +1,8 @@
 use serde_json::{Number, Value};
 
+// PostgreSQL stores the entry as JSONB, whose decimals must fit numeric.
+const MAX_NUMERIC_FRACTIONAL_DIGITS: i64 = 16_383;
+
 #[derive(Clone, Copy)]
 enum Field {
     Data,
@@ -41,11 +44,11 @@ fn normalize_field(value: &mut Value, field: Field) -> Result<(), ()> {
             let parsed = serde_json::from_str::<f64>(number.as_str()).map_err(|_| ())?;
             let legacy = Number::from_f64(parsed).ok_or(())?;
             if matches!(field, Field::Amount) && number.as_str() != legacy.as_str() {
-                let exact = Decimal::parse(number.as_str());
-                let rounded = Decimal::parse(legacy.as_str());
-                if let Some(exact) = exact
-                    && Some(&exact) != rounded.as_ref()
-                {
+                let exact = Decimal::parse(number.as_str()).ok_or(())?;
+                if Some(&exact) != Decimal::parse(legacy.as_str()).as_ref() {
+                    if exact.exponent < -MAX_NUMERIC_FRACTIONAL_DIGITS {
+                        return Err(());
+                    }
                     *number = exact.canonical().parse().map_err(|_| ())?;
                     return Ok(());
                 }
@@ -68,10 +71,7 @@ impl Decimal {
     fn parse(value: &str) -> Option<Self> {
         let negative = value.starts_with('-');
         let value = value.strip_prefix('-').unwrap_or(value);
-        let (mantissa, exponent) = match value.split_once(['e', 'E']) {
-            Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
-            None => (value, 0),
-        };
+        let (mantissa, exponent) = value.split_once(['e', 'E']).unwrap_or((value, "0"));
         let scale = mantissa
             .split_once('.')
             .map_or(0, |(_, fraction)| fraction.len());
@@ -86,6 +86,8 @@ impl Decimal {
         }
         let trailing = digits.len() - digits.trim_end_matches('0').len();
         let exponent = exponent
+            .parse::<i64>()
+            .ok()?
             .checked_sub(scale as i64)?
             .checked_add(trailing as i64)?;
         Some(Self {

@@ -434,7 +434,12 @@ fn guided_entries(revision: i32) -> Vec<Value> {
             revision,
             json!({"size":["medium"],"movement":[{"mode":"walk","feet":30}]}),
         ),
-        guide_entry(BACKGROUND, "Archivist", 1, json!({})),
+        guide_entry(
+            BACKGROUND,
+            "Archivist",
+            1,
+            json!({"originAbilityIncreases":"none"}),
+        ),
         item(
             ITEM,
             if revision == 1 {

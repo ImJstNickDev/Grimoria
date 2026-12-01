@@ -134,6 +134,11 @@ pub struct ClassStatsInput<'a> {
     pub subclass: Option<&'a CatalogEntry>,
 }
 
+pub(super) struct ProgressionStatsInput<'a> {
+    pub classes: &'a [ClassStatsInput<'a>],
+    pub baseline: u8,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contribution {
@@ -529,16 +534,16 @@ impl Statistics<'_> {
     }
 }
 
-pub(crate) fn derive_statistics(
+pub(super) fn derive_statistics(
     catalog: &Catalog<'_>,
     input: &BuilderInput,
     abilities: Option<&AbilityEvaluation>,
-    classes: &[ClassStatsInput<'_>],
+    progression: ProgressionStatsInput<'_>,
     species: Option<&CatalogEntry>,
     grants: &[AppliedGrant],
-    baseline: u8,
     proficiency_equivalents: &BTreeMap<EntryRef, EntryRef>,
 ) -> DerivedStatistics {
+    let ProgressionStatsInput { classes, baseline } = progression;
     let mut stats = Statistics {
         input,
         modifiers: sourced_modifiers(grants),
@@ -1613,10 +1618,12 @@ mod tests {
                 &catalog,
                 &input,
                 Some(&evaluation),
-                &classes,
+                ProgressionStatsInput {
+                    classes: &classes,
+                    baseline: 0,
+                },
                 Some(&rows[2]),
                 grants,
-                0,
                 &BTreeMap::new(),
             )
         };
@@ -1677,10 +1684,12 @@ mod tests {
             &Catalog::new(&[]),
             &input,
             None,
-            &[],
+            ProgressionStatsInput {
+                classes: &[],
+                baseline: 3,
+            },
             None,
             &grants,
-            3,
             &BTreeMap::new(),
         );
         assert_eq!(stats.values["ability.con"].base, 15.0);

@@ -16,29 +16,26 @@ pub(super) fn normalize(build: &mut BuilderInput) -> Result<()> {
     ] {
         normalize_field(field, 100, false)?;
     }
-    validate_optional(
-        &profile.age,
+    normalize_optional(
+        &mut profile.age,
         "invalid_profile_age",
         "L’età deve essere un numero intero di anni da 0 in su.",
-        |measure| {
-            measure.unit == "year"
-                && whole_years(&measure.value).is_some_and(|years| years <= 9_007_199_254_740_991)
-        },
+        normalize_age,
     )?;
-    validate_optional(
-        &profile.height,
+    normalize_optional(
+        &mut profile.height,
         "invalid_profile_height",
         "L’altezza deve essere maggiore di zero e indicata in centimetri o pollici.",
-        |measure| matches!(measure.unit.as_str(), "cm" | "in") && positive(measure),
+        |measure| matches!(measure.unit.as_str(), "cm" | "in") && normalize_positive(measure),
     )?;
-    validate_optional(
-        &profile.weight,
+    normalize_optional(
+        &mut profile.weight,
         "invalid_profile_weight",
         "Il peso deve essere maggiore di zero e indicato in chilogrammi o libbre.",
-        |measure| matches!(measure.unit.as_str(), "kg" | "lb") && positive(measure),
+        |measure| matches!(measure.unit.as_str(), "kg" | "lb") && normalize_positive(measure),
     )?;
-    validate_optional(
-        &profile.alignment,
+    normalize_optional(
+        &mut profile.alignment,
         "invalid_profile_alignment",
         "Scegli un allineamento valido.",
         |alignment| {
@@ -72,20 +69,34 @@ pub(super) fn normalize(build: &mut BuilderInput) -> Result<()> {
     Ok(())
 }
 
-fn validate_optional<T>(
-    field: &Option<ProfileValue<T>>,
+fn normalize_optional<T>(
+    field: &mut Option<ProfileValue<T>>,
     code: &'static str,
     message: &str,
-    validate: impl FnOnce(&T) -> bool,
+    normalize: impl FnOnce(&mut T) -> bool,
 ) -> Result<()> {
     match field {
         Some(ProfileValue::Legacy(text)) => validate_text(text, 100, false)
             .map_err(|problem| Problem::new(StatusCode::BAD_REQUEST, code, &problem.message)),
-        Some(ProfileValue::Structured(value)) if !validate(value) => {
-            Err(Problem::new(StatusCode::BAD_REQUEST, code, message))
+        Some(ProfileValue::Structured(value)) => {
+            if normalize(value) {
+                Ok(())
+            } else {
+                Err(Problem::new(StatusCode::BAD_REQUEST, code, message))
+            }
         }
-        _ => Ok(()),
+        None => Ok(()),
     }
+}
+
+fn normalize_age(measure: &mut ProfileMeasure) -> bool {
+    let Some(years) = whole_years(&measure.value)
+        .filter(|&years| measure.unit == "year" && years <= 9_007_199_254_740_991)
+    else {
+        return false;
+    };
+    measure.value = Number::from(years);
+    true
 }
 
 fn whole_years(number: &Number) -> Option<u64> {
@@ -118,12 +129,22 @@ fn whole_years(number: &Number) -> Option<u64> {
     integer.checked_mul(10_u64.checked_pow(scale)?)
 }
 
-fn positive(measure: &ProfileMeasure) -> bool {
-    // Height and weight accept fractions within the range of client numbers.
-    measure
+fn normalize_positive(measure: &mut ProfileMeasure) -> bool {
+    if let Some(value) = measure.value.as_u64() {
+        return value > 0;
+    }
+
+    // Store the supported client number in a spelling that also fits JSONB.
+    let Some(value) = measure
         .value
         .as_f64()
-        .is_some_and(|value| value.is_finite() && value > 0.0)
+        .filter(|&value| value > 0.0)
+        .and_then(Number::from_f64)
+    else {
+        return false;
+    };
+    measure.value = value;
+    true
 }
 
 fn normalize_field(field: &mut String, limit: usize, multiline: bool) -> Result<()> {
@@ -249,16 +270,21 @@ mod tests {
     #[test]
     fn decimal_measures_stay_positive_and_finite_in_the_client_number_range() {
         for (field, unit) in [("height", "cm"), ("weight", "lb")] {
-            for value in ["1.725e2", "172.5000", "5e-324", "1.7976931348623157e308"] {
+            for (value, supported) in [
+                ("1.725e2".to_owned(), 172.5),
+                ("172.5000".to_owned(), 172.5),
+                ("5e-324".to_owned(), f64::from_bits(1)),
+                ("1.7976931348623157e308".to_owned(), f64::MAX),
+                (format!("1.{}", "0".repeat(16_400)), 1.0),
+            ] {
                 let body =
                     format!(r#"{{"profile":{{"{field}":{{"value":{value},"unit":"{unit}"}}}}}}"#);
-                let expected: Value = serde_json::from_str(&body).unwrap();
                 let mut build: BuilderInput = serde_json::from_str(&body).unwrap();
                 normalize(&mut build).unwrap();
-                assert_eq!(
-                    serde_json::to_value(build).unwrap()["profile"],
-                    expected["profile"]
-                );
+                let saved = serde_json::to_value(build).unwrap();
+                let number = saved["profile"][field]["value"].as_number().unwrap();
+                assert_eq!(number.as_f64(), Some(supported));
+                assert!(number.as_str().len() <= 24);
             }
             for value in ["-0.1", "0e1", "1e-400", "1e309"] {
                 let body =

@@ -404,4 +404,9 @@ fn json_and_zip_keep_exact_prices_and_legacy_numeric_spelling() {
         ]
     );
     assert_eq!(plain.entries[3].data["weightLb"].to_string(), "1000.0");
+    let digits_outside_storage = raw(&pack).replace("80000000000000.01", "1e-16384");
+    let errors =
+        grimoria_compendium::parse_pack(&serde_json::from_str(&digits_outside_storage).unwrap())
+            .unwrap_err();
+    assert_eq!(errors[0].path, "/entries/3/data");
 }
