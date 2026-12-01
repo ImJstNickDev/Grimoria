@@ -45,6 +45,12 @@
   padding-block: clamp(1.15rem, 3.4vh, 2.5rem);
 }
 
+.access-credentials {
+  display: grid;
+  min-width: 0;
+  gap: inherit;
+}
+
 .access-heading {
   margin-bottom: clamp(.25rem, 1vw, .75rem);
 }
@@ -88,27 +94,33 @@
 }
 
 .access-password {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .access-layout .access-password input {
-  padding-inline-end: max(52px, 3.25rem);
+  border-inline-end: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.access-layout .access-password input:focus-visible {
+  outline-offset: -3px;
 }
 
 .access-password-toggle {
-  position: absolute;
-  inset-inline-end: 2px;
-  top: 50%;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  min-height: 44px;
   padding: 0;
-  border: 0;
-  border-radius: .35rem;
+  border: 1px solid color-mix(in srgb, var(--border), var(--muted) 30%);
+  border-inline-start: 0;
+  border-radius: .2rem;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
   color: var(--muted);
-  background: transparent;
-  transform: translateY(-50%);
+  background: var(--bg);
 }
 
 .access-password-toggle[aria-pressed='true'] {
@@ -125,6 +137,14 @@
   .access-password-toggle:hover {
     color: var(--gold);
   }
+}
+
+.setup-token-frame {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 4.65rem;
+  border: 0;
 }
 
 .setup-help {

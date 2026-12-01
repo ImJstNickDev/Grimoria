@@ -218,7 +218,8 @@
           <h2 id="join-campaign-title">Unisciti a una campagna</h2>
           <form class="campaign-form" onsubmit={(event) => { event.preventDefault(); void join(inviteCode); }}>
             <label for="campaign-invite-code">Link o codice di invito</label>
-            <input id="campaign-invite-code" bind:value={inviteCode} required disabled={action !== null} autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <input id="campaign-invite-code" bind:value={inviteCode} required disabled={action !== null}
+              autocomplete="off" data-op-ignore autocapitalize="none" spellcheck="false" />
             <button type="submit" disabled={action !== null || !inviteCode.trim()}>
               {action === 'join' ? 'Accesso in corso…' : 'Unisciti'}
             </button>
