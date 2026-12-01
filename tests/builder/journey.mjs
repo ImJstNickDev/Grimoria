@@ -41,6 +41,7 @@ async function action(page, method, pathname, status, run) {
 async function screenshot(page, label) {
   if (!artifacts) return;
   await mkdir(artifacts, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(artifacts, `${label}.png`), fullPage: true, animations: 'disabled' });
 }
 
