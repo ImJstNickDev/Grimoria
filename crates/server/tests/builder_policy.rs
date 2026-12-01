@@ -113,6 +113,7 @@ async fn expect(
 const PUBLIC_FEAT: &str = "feat.leggio2024.harbor-sight";
 const HIDDEN_FEAT: &str = "feat.leggio2024.quiet-lookout";
 const FOREIGN_FEAT: &str = "feat.quartz.foreign-sight";
+const BACKGROUND: &str = "background.leggio2024.chartmaker";
 
 fn feat(id: &str, source: &str, visibility: &str) -> Value {
     json!({
@@ -131,8 +132,13 @@ fn handbook(with_feat: bool) -> Value {
         "../../../tests/builder/fixtures/handbooks.json"
     ))
     .unwrap();
+    let entries = pack["entries"].as_array_mut().unwrap();
+    let background = entries
+        .iter_mut()
+        .find(|entry| entry["id"] == BACKGROUND)
+        .unwrap();
+    background["data"]["originAbilityIncreases"] = json!("none");
     if with_feat {
-        let entries = pack["entries"].as_array_mut().unwrap();
         let class = entries
             .iter_mut()
             .find(|entry| entry["id"] == "class.leggio2024.sounder")
@@ -181,7 +187,7 @@ fn build() -> Value {
     json!({
         "classes":[reference(handbook,"class.leggio2024.sounder")],
         "species":reference(handbook,"species.leggio2024.saltfolk"),
-        "background":reference(handbook,"background.leggio2024.chartmaker"),
+        "background":reference(handbook,BACKGROUND),
         "abilities":{"method":"standard-array","scores":{
             "str":8,"dex":15,"con":14,"int":13,"wis":12,"cha":10
         }}
