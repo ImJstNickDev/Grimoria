@@ -1,6 +1,6 @@
 # Grimoria · specifiche e roadmap
 
-Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il loro gruppo. Il caso principale è il tavolo in presenza, con un tablet per giocatore e la postazione di regia del DM. Gli stessi client devono permettere anche la partecipazione da remoto al server del gruppo. Questo orienta due scelte pratiche: in sala il mix comune può uscire da una sola cassa e ciascun tablet riceve la vista del proprio personaggio. Codex cura implementazione e flusso di sviluppo. Il sistema viene sviluppato nel repository pubblico Grimoria.
+Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il loro gruppo. Il caso principale è il tavolo in presenza, con un tablet per giocatore e la postazione di regia del Dungeon Master. Gli stessi client devono permettere anche la partecipazione da remoto al server del gruppo. Questo orienta due scelte pratiche: in sala il mix comune può uscire da una sola cassa e ciascun tablet riceve la vista del proprio personaggio. Codex cura implementazione e flusso di sviluppo. Il sistema viene sviluppato nel repository pubblico Grimoria.
 
 ## Dove riprendere
 
@@ -8,7 +8,11 @@ La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) ha dis
 
 La [v0.3.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.3.0) ha introdotto i Content Pack, le release per campagna e l’editor homebrew. La [qualifica dei manuali](../contracts/compendium/manual-verification.md) riporta i conteggi e le lingue disponibili. La v0.4 collega la scheda alle scelte e alle revisioni del Compendium. I due percorsi di ingresso, l’avanzamento narrativo e gli interventi del Dungeon Master sono descritti in [Compendium e Character Builder](compendium.md). Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
 
-La [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12) organizza la [creazione guidata in undici tappe](compendium.md#creazione-guidata-in-undici-tappe), dagli elementi di origine al profilo del personaggio. Le istruzioni per aggiornare un’istanza e adottare nuove release dei manuali sono nella [guida al deploy](deploy.md#aggiornare-alla-v041). La v0.5 introduce la [navigazione sul tablet del giocatore](sessione.md#esperienza-durante-la-sessione) con Scheda, Mappa, RTDungeon e Live. Le presentazioni in Live arrivano con la v0.6 e la Mappa VTT con la v0.8. [Navigazione del giocatore su GitHub](https://github.com/ImJstNickDev/Grimoria/issues/276).
+La [v0.4.1 pubblicata](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.4.1) ha introdotto la [creazione guidata in undici tappe](compendium.md#creazione-guidata-in-undici-tappe), dagli elementi di origine al profilo del personaggio. Le istruzioni per aggiornare un’istanza e adottare nuove release dei manuali sono nella [guida al deploy](deploy.md#aggiornare-alla-v041).
+
+La progettazione corrente riparte dal [piano del Builder v0.4.2](piano-builder-v0.4.2.md), con la sequenza di lavoro e i criteri di verifica. I comportamenti attesi sono nella [specifica del Compendium e del Builder](compendium.md#creazione-guidata-in-undici-tappe). Il lavoro è tracciato nella [milestone v0.4.2](https://github.com/ImJstNickDev/Grimoria/milestone/13).
+
+La v0.5 introduce la [navigazione sul tablet del giocatore](sessione.md#esperienza-durante-la-sessione) con Scheda, Mappa, RTDungeon e Live. Le presentazioni in Live arrivano con la v0.6 e la Mappa VTT con la v0.8. [Navigazione del giocatore su GitHub](https://github.com/ImJstNickDev/Grimoria/issues/276).
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
@@ -16,7 +20,7 @@ La [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12) organizza la 
 | Account, campagne, realtime e PWA | [Platform Core](platform-core.md) | Il server valida i comandi e costruisce la vista autorizzata per ciascun destinatario. |
 | Piattaforme client, integrazione OBS e sviluppi successivi | [Architettura](architettura.md) | Client web, app desktop e runtime locale cooperano attraverso interfacce definite. |
 | Manuali, homebrew, regole, scelta e progressione del personaggio | [Compendium e builder](compendium.md) | La scheda deve poter risalire al contenuto e alla versione effettivamente scelti. |
-| RTDungeon, scheda in partita, VTT, regia, audio e presentazioni | [Sessione di gioco](sessione.md) | Il DM decide cosa entra in diretta, chi lo riceve e cosa può modificare il giocatore. |
+| RTDungeon, scheda in partita, VTT, regia, audio e presentazioni | [Sessione di gioco](sessione.md) | Il Dungeon Master decide cosa entra in diretta, chi lo riceve e cosa può modificare il giocatore. |
 | Repository, issue, milestone, PR, pubblicazione e Compose di produzione | [Sviluppo e release](sviluppo-e-release.md) | Il sistema deve poter essere costruito e distribuito pubblicamente tenendo privati i dati dei manuali. |
 
 ## Dipendenze per lo sviluppo
@@ -31,6 +35,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.3](https://github.com/ImJstNickDev/Grimoria/milestone/3) | Compendium, dieci manuali, traduzioni e homebrew. |
 | [v0.4](https://github.com/ImJstNickDev/Grimoria/milestone/4) | Rules Engine, builder, trascrizione e avanzamento. |
 | [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12) | Creazione guidata a tappe, aumenti di caratteristica, selezione degli incantesimi e acquisti iniziali. |
+| [v0.4.2](https://github.com/ImJstNickDev/Grimoria/milestone/13) | Revisione del Builder su tablet, correttezza delle scelte e dei dati, ripresa della bozza e prestazioni. [Piano del Builder](piano-builder-v0.4.2.md). |
 | [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Navigazione sul tablet, scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, Co-DM e presentazioni sincronizzate. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |
