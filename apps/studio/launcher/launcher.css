@@ -172,7 +172,8 @@ button {
 }
 
 input:focus-visible,
-button:focus-visible {
+button:focus-visible,
+#feedback:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 3px;
 }
