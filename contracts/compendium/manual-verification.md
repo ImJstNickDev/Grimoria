@@ -40,4 +40,6 @@ L’audit bilingue resta incompleto. Il Compendium mostra il testo inglese e la 
 
 La revisione di 44 casi aggiuntivi nel Player’s Handbook 2024 e in Xanathar’s Guide to Everything ha identificato 17 aree con forma, misura e origine sufficienti per compilare i campi del VTT. I 27 casi restanti conservano la descrizione del libro. Fra questi rientrano l’illuminazione, le aree multiple e gli effetti il cui punto d’origine dipende da un’azione successiva.
 
+L’Owner ha installato via HTTP i dieci pacchetti e due ausiliari in PostgreSQL 18. Il confronto con gli ZIP ha verificato 15.394 voci e 12 manifest. La ricerca di campagna ha restituito 12.785 voci con il PHB 2024 attivo, inclusa una voce del pacchetto di confronto. Dal lettore sono state recuperate tutte le 67 immagini, identiche ai byte degli archivi. Le ultime due correzioni di pack sono state ricontrollate su un database nuovo insieme alla loro dipendenza.
+
 Inventari, revisioni delle fonti e rapporti dettagliati sono custoditi nel repository locale dei manuali.
