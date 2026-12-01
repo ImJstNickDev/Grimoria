@@ -9,7 +9,8 @@ Per ruoli, permessi, protocollo realtime e collegamento locale a OBS, vedi [Arch
 **Richieste di Nico**
 
 - Il DM dirige il gioco e conserva l'autorità sulle regole. I giocatori partecipano da tablet e sono previste interazioni realtime in entrambe le direzioni. Il caso principale è il tavolo in presenza, con supporto anche da remoto.
-- Il giocatore ha accesso a RTDungeon, mappa, scheda e presentazioni di video o fotografie. Il DM controlla la mappa, vede le schede, gestisce RTDungeon e dirige audio e presentazioni.
+- La v0.5 prevede quattro destinazioni sul tablet del giocatore. **Scheda** apre la scheda del personaggio attivo, **Mappa** la scena pubblicata, **RTDungeon** le comunicazioni narrative e **Live** ciò che il Dungeon Master manda in diretta, come immagini e cinematiche. Il Dungeon Master sceglie i destinatari e il server applica questa scelta.
+- Le funzioni di presentazione in Live arrivano con la v0.6 e il VTT in Mappa con la v0.8. La navigazione della v0.5 indica quando queste funzioni sono indisponibili. Il Dungeon Master controlla la mappa, vede le schede, gestisce RTDungeon e dirige audio e presentazioni.
 - Il Dungeon Master può invitare un Co-DM con cui condividere la gestione della campagna.
 - Tutti i dadi si tirano fisicamente. La piattaforma può chiedere e raccogliere i risultati dei tiri.
 - Il lavoro di preparazione del DM resta in anteprima fino a un esplicito passaggio in diretta, secondo il modello OBS Studio. Le azioni già realtime restano disponibili durante il gioco.
@@ -135,7 +136,7 @@ Le Browser Sources possono mostrare mappa, schede di gruppo o PF visibili, video
 
 ## Media e presentazioni
 
-**Richieste di Nico.** Video e fotografie sincronizzati in tempo reale. Quando parte una presentazione destinata al giocatore, l'app la porta in primo piano e impedisce al giocatore di fermarla o cambiare pagina dall'interfaccia. Il DM decide quando pubblicarla.
+**Richieste di Nico.** In Live arrivano immagini e cinematiche mandate in diretta dal Dungeon Master e sincronizzate in tempo reale. Quando il Dungeon Master pubblica una presentazione, l’app la porta in primo piano per i soli destinatari e impedisce loro di fermarla o cambiare pagina dall’interfaccia.
 
 **Flusso concordato**
 
