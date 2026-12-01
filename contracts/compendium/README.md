@@ -2,7 +2,7 @@
 
 Il contratto JSON Schema 2020-12 parte da [pack.schema.json](pack.schema.json). Il documento combina il [manifest multifonte](manifest.schema.json), la [struttura comune delle voci](envelope.schema.json) e le [meccaniche di ogni categoria](domains/data.schema.json). Gli identificativi assoluti degli schemi servono alla risoluzione dei riferimenti con un registro locale. Il server e il convertitore includono gli schemi nella build.
 
-Un background 2024 senza aumenti di caratteristica dichiara `originAbilityIncreases: "none"` nella definizione. Qualificare l’assenza durante la verifica della fonte. Per i background pubblicati dall’editor homebrew, `guidedCompatibility` dichiara la compatibilità con il percorso guidato (`"2024"`) o con il percorso storico (`"historical"`). Il Builder verifica comunque la disponibilità della revisione nella campagna.
+Un background 2024 senza aumenti di caratteristica dichiara `originAbilityIncreases: "none"` nella definizione. Qualificare l’assenza durante la verifica della fonte. Per i background pubblicati dall’editor homebrew, `guidedCompatibility` dichiara la compatibilità con il percorso guidato (`"2024"`) o con il percorso storico (`"historical"`). Il Builder verifica la disponibilità della revisione nella campagna. Una release già importata richiede una nuova versione per la pubblicazione dall’editor.
 
 Il documento canonico contiene `manifest` ed `entries`. Nell’archivio ZIP i valori delle due proprietà occupano rispettivamente `manifest.json` ed `entries.json`. Il manifest può dichiarare un elenco `assets` con percorsi relativi sotto `assets/` e digest SHA-256 esadecimali minuscoli. Ogni asset dichiarato deve essere presente e verificabile. Il percorso occupa al massimo 1024 byte UTF-8.
 

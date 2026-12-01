@@ -255,7 +255,9 @@ fn older_manual_choices_retain_explicitly_known_spells() {
         json!({
             "choices": [{
                 "id": "spell-1-known-1", "min": 1, "max": 1,
-                "options": [{"id": "spark", "entry": {"target": "spell.demo.spark"}}]
+            "options": [{"id": "spark", "grants": [
+                {"kind": "entry", "entry": {"target": "spell.demo.spark"}}
+            ]}]
             }]
         }),
     );
@@ -267,12 +269,240 @@ fn older_manual_choices_retain_explicitly_known_spells() {
     let catalog = [species, spark];
     let first = evaluate(&catalog, &build);
     let group = &first.choices[0];
+    assert_eq!(group.options[0].spell_level, Some(1));
+    assert!(group.options[0].entry.is_some());
     build.choices.insert(group.id.clone(), vec!["spark".into()]);
     let reopened = evaluate(&catalog, &build);
     assert_eq!(reopened.retained_choices[&group.id], ["spark"]);
+    assert!(reopened.granted_spells.is_empty());
     assert_eq!(
         reopened.choices[0].spell_purpose,
         Some(grimoria_compendium::builder::SpellPurpose::Known)
+    );
+}
+
+#[test]
+fn a_subclass_spellbook_choice_feeds_its_owning_class_preparation() {
+    let caster = entry(
+        "class.demo.scribe",
+        "demo.core",
+        json!({
+            "hitDie":"d6", "subclassLevel":3,
+            "spellcasting": {
+                "spellbook":{"target":"progression.demo.book"},
+                "prepared":{"target":"progression.demo.prepared"},
+                "slots":[
+                    {"level":1,"progression":{"target":"progression.demo.lower"}},
+                    {"level":2,"progression":{"target":"progression.demo.higher"}}
+                ]
+            }
+        }),
+    );
+    let subclass = entry(
+        "subclass.demo.calligrapher",
+        "demo.core",
+        json!({
+            "parent":{"target":"class.demo.scribe"},
+            "levels":[{"level":3, "choices":[{
+                "id":"school", "min":1, "max":1, "spellPurpose":"book",
+                "options":[
+                    {"id":"spark","entry":{"target":"spell.demo.spark"}},
+                    {"id":"mark","entry":{"target":"spell.demo.mark"}},
+                    {"id":"seal","entry":{"target":"spell.demo.seal"}},
+                    {"id":"wall","entry":{"target":"spell.demo.wall"}},
+                    {"id":"alien","entry":{"target":"spell.demo.alien"}}
+                ]
+            }]}]
+        }),
+    );
+    let mut catalog = vec![
+        caster.clone(),
+        subclass.clone(),
+        track("progression.demo.book", &[1, 1, 1]),
+        track("progression.demo.prepared", &[0, 0, 1]),
+        track("progression.demo.lower", &[2, 3, 4]),
+        track("progression.demo.higher", &[0, 0, 2]),
+        entry("spell.demo.alien", "demo.core", json!({"level":2})),
+    ];
+    for (name, rank) in [("spark", 0), ("mark", 1), ("seal", 2), ("wall", 3)] {
+        let mut row = spell(&format!("spell.demo.{name}"), rank, &caster);
+        row.reference.pack_id = "demo.core".into();
+        catalog.push(row);
+    }
+    let mut build = BuilderInput {
+        classes: vec![caster.reference.clone(); 3],
+        ..BuilderInput::default()
+    };
+    let first = evaluate(&catalog, &build);
+    let subclass_choice = first.choices.iter().find(|row| row.subclass).unwrap();
+    let initial_book = first
+        .choices
+        .iter()
+        .find(|row| row.spell_purpose == Some(grimoria_compendium::builder::SpellPurpose::Book))
+        .unwrap();
+    let known_mark = initial_book
+        .options
+        .iter()
+        .find(|option| option.name == "mark")
+        .unwrap();
+    build.choices = [
+        (subclass_choice.id.clone(), vec![subclass.reference.key()]),
+        (initial_book.id.clone(), vec![known_mark.id.clone()]),
+    ]
+    .into();
+    let second = evaluate(&catalog, &build);
+    let school = second
+        .choices
+        .iter()
+        .find(|row| row.source == subclass.reference)
+        .unwrap();
+    let prepared = second
+        .choices
+        .iter()
+        .find(|row| row.spell_purpose == Some(grimoria_compendium::builder::SpellPurpose::Prepared))
+        .unwrap();
+    let seal = prepared
+        .options
+        .iter()
+        .find(|option| option.name == "seal")
+        .unwrap();
+    build.choices.insert(school.id.clone(), vec!["seal".into()]);
+    build
+        .choices
+        .insert(prepared.id.clone(), vec![seal.id.clone()]);
+    let finished = evaluate(&catalog, &build);
+    assert_eq!(
+        finished.retained_choices.get(&prepared.id),
+        Some(&vec![seal.id.clone()])
+    );
+    assert_eq!(
+        finished.retained_choices.get(&school.id),
+        Some(&vec!["seal".into()])
+    );
+    assert_eq!(school.selection_track, initial_book.selection_track);
+    assert_eq!(
+        school
+            .options
+            .iter()
+            .map(|option| (option.id.as_str(), option.available))
+            .collect::<Vec<_>>(),
+        [("mark", false), ("seal", true)]
+    );
+    for denied in ["spark", "mark", "wall", "alien"] {
+        build.choices.insert(school.id.clone(), vec![denied.into()]);
+        let rejected = evaluate(&catalog, &build);
+        assert!(
+            !rejected.retained_choices.contains_key(&school.id),
+            "{denied}"
+        );
+        assert!(
+            !rejected.retained_choices.contains_key(&prepared.id),
+            "{denied}"
+        );
+    }
+}
+
+#[test]
+fn a_later_automatic_spell_frees_its_historical_preparation_slot() {
+    let caster = entry(
+        "class.demo.scout",
+        "demo.core",
+        json!({
+            "hitDie":"d10",
+            "levels":[{
+                "level":2, "grants":[{
+                    "kind":"entry", "entry":{"target":"spell.demo.track"},
+                    "preparedFor":{"target":"class.demo.scout"}
+                }]
+            }],
+            "spellcasting":{
+                "prepared":{"target":"progression.demo.prepared"},
+                "preparedReplacement":true,
+                "slots":[{"level":1,"progression":{"target":"progression.demo.lower"}}]
+            }
+        }),
+    );
+    let mut automatic = spell("spell.demo.track", 1, &caster);
+    automatic.reference.pack_id = "demo.core".into();
+    let filler = spell("spell.demo.shelter", 1, &caster);
+    let catalog = [
+        caster.clone(),
+        automatic.clone(),
+        filler.clone(),
+        track("progression.demo.prepared", &[1, 1]),
+        track("progression.demo.lower", &[2, 2]),
+    ];
+    let mut build = BuilderInput {
+        classes: vec![caster.reference.clone()],
+        ..BuilderInput::default()
+    };
+    let original = evaluate(&catalog, &build).choices[0].id.clone();
+    build
+        .choices
+        .insert(original.clone(), vec![automatic.reference.key()]);
+    let frozen = evaluate(&catalog, &build);
+    assert!(frozen.always_prepared_spells.is_empty());
+    assert_eq!(
+        frozen.retained_choices[&original],
+        [automatic.reference.key()]
+    );
+
+    build.classes.push(caster.reference.clone());
+    let draft = evaluate(&catalog, &build);
+    let advanced = grimoria_compendium::builder::evaluate_advancement(&catalog, &build, 1);
+    for result in [&draft, &advanced] {
+        let refill = result
+            .choices
+            .iter()
+            .find(|row| row.level == 2 && row.min == 1)
+            .expect("preparation slot to refill at level 2");
+        assert_eq!(
+            result.retained_choices[&original],
+            [automatic.reference.key()]
+        );
+        assert!(
+            result
+                .issues
+                .iter()
+                .any(|issue| issue.path == refill.id && issue.code == "required_choices")
+        );
+        assert!(
+            refill
+                .options
+                .iter()
+                .any(|row| row.entry == Some(filler.reference.clone()) && row.available)
+        );
+        assert!(
+            refill
+                .options
+                .iter()
+                .all(|row| row.entry != Some(automatic.reference.clone()) || !row.available)
+        );
+        assert!(
+            result
+                .replacements
+                .iter()
+                .all(|rule| rule.candidates.is_empty())
+        );
+    }
+    let refill_id = draft
+        .choices
+        .iter()
+        .find(|row| row.level == 2 && row.min == 1)
+        .unwrap()
+        .id
+        .clone();
+    build
+        .choices
+        .insert(refill_id.clone(), vec![filler.reference.key()]);
+    let resolved = grimoria_compendium::builder::evaluate_advancement(&catalog, &build, 1);
+    assert_eq!(
+        resolved.retained_choices[&refill_id],
+        [filler.reference.key()]
+    );
+    assert_eq!(
+        resolved.retained_choices[&original],
+        [automatic.reference.key()]
     );
 }
 

@@ -48,7 +48,7 @@ export type BuildInput = {
   profile?: CharacterProfile;
 };
 export type Diagnostic = {code: string; path: string; message: string; count?: number};
-export type ChoiceBenefit = Benefit & {name?: string; coin?: Coin};
+export type ChoiceBenefit = Benefit & {name?: string; coin?: Coin; proficiencyCategory?: string};
 export type SpellPurpose = 'cantrips' | 'book' | 'prepared' | 'known';
 export type ChoiceOption = {
   id: string; entry?: EntryRef | null; name: string; label?: string; available: boolean; issues: Diagnostic[]; spellLevel?: number;
@@ -98,7 +98,7 @@ export type Evaluation = {
   retainedChoices: Record<string, string[]>;
   replacements?: ReplacementView[];
   appliedReplacements?: AppliedReplacement[];
-  alwaysPreparedSpells?: (GrantedSpell & {class: EntryRef; className?: string})[];
+  alwaysPreparedSpells?: (GrantedSpell & {class: EntryRef; className?: string; releasesPreparation?: boolean})[];
   grantedSpells?: GrantedSpell[];
   issues: Diagnostic[];
   levels: {level: number; class: EntryRef; classLevel: number; hitDie?: number | null}[];

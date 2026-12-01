@@ -10,6 +10,14 @@ export type SpellPool = {
   purpose?: SpellPurpose;
   choices: ChoiceView[];
 };
+type SpellTarget = {choice: ChoiceView; optionId: string};
+type PoolCandidate = {
+  option: SpellOption;
+  selected?: SpellTarget;
+  groups: ChoiceView[];
+  targets: SpellTarget[];
+  acquiredElsewhere: boolean;
+};
 
 const purposeLabels: Record<SpellPurpose, string> = {
   cantrips: 'Trucchetti da scegliere',
@@ -27,15 +35,17 @@ export function compareSpellRanks(left: SpellRank, right: SpellRank) {
   return (left ?? 10) - (right ?? 10);
 }
 
-export function spellPools(choices: readonly ChoiceView[]) {
+export function spellPools(choices: readonly ChoiceView[], key: (entry: EntryRef) => string) {
   const pools = new Map<string, SpellPool>();
   const declared: ChoiceView[] = [];
   for (const choice of choices) {
-    if (!choice.options.every(option => option.entry?.entryId.startsWith('spell.'))) {
+    if (!choice.options.every(option => option.entry?.entryId.startsWith('spell.') && !option.pendingChoices?.length)) {
       declared.push(choice);
       continue;
     }
-    const id = choice.selectionTrack ?? choice.id;
+    const id = choice.selectionTrack
+      ? JSON.stringify([key(choice.source), choice.selectionTrack])
+      : choice.id;
     if (!pools.has(id)) {
       pools.set(id, {
         id,
@@ -52,20 +62,35 @@ export function spellPools(choices: readonly ChoiceView[]) {
   return {pools: [...pools.values()], declared};
 }
 
-export function poolCandidates(pool: SpellPool | undefined, choices: Record<string, string[]>) {
-  const candidates = new Map<string, {option: SpellOption; selected?: ChoiceView; groups: ChoiceView[]; targets: ChoiceView[]}>();
+export function poolCandidates(pool: SpellPool | undefined, choices: Record<string, string[]>,
+  allChoices: readonly ChoiceView[], key: (entry: EntryRef) => string) {
+  const candidates = new Map<string, PoolCandidate>();
+  const track = pool?.choices[0]?.selectionTrack;
+  const taken = new Set<string>();
+  if (track) {
+    const activeIds = new Set(pool?.choices.map(choice => choice.id));
+    for (const choice of allChoices) {
+      if (choice.selectionTrack !== track || activeIds.has(choice.id)) continue;
+      const selected = choices[choice.id] ?? [];
+      for (const option of choice.options) {
+        if (option.entry && option.available && selected.includes(option.id)) taken.add(key(option.entry));
+      }
+    }
+  }
   for (const choice of pool?.choices ?? []) {
     const selected = choices[choice.id] ?? [];
     for (const option of choice.options) {
       if (!option.available || !option.entry) continue;
-      let candidate = candidates.get(option.id);
+      const entryKey = key(option.entry);
+      let candidate = candidates.get(entryKey);
       if (!candidate) {
-        candidate = {option: {...option, entry: option.entry}, groups: [], targets: []};
-        candidates.set(option.id, candidate);
+        candidate = {option: {...option, entry: option.entry}, groups: [], targets: [], acquiredElsewhere: taken.has(entryKey)};
+        candidates.set(entryKey, candidate);
       }
       candidate.groups.push(choice);
-      if (selected.includes(option.id)) candidate.selected = choice;
-      else if (selected.length < choice.max) candidate.targets.push(choice);
+      const target = {choice, optionId: option.id};
+      if (selected.includes(option.id)) candidate.selected = target;
+      else if (!candidate.acquiredElsewhere && selected.length < choice.max) candidate.targets.push(target);
     }
   }
   return candidates;

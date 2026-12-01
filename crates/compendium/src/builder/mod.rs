@@ -309,6 +309,11 @@ pub struct ChoiceBenefit {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coin: Option<Coin>,
+    #[serde(
+        rename = "proficiencyCategory",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub proficiency_category: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -367,6 +372,7 @@ pub struct AlwaysPreparedSpell {
     pub source_name: String,
     pub name: String,
     pub spell_level: Option<u8>,
+    pub releases_preparation: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

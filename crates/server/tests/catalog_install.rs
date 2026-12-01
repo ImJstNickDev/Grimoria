@@ -370,3 +370,73 @@ async fn illustrations_are_validated_and_pinned_to_their_own_entry_revision(pool
         ]
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn decimal_prices_keep_v1_fingerprints_and_identical_archives_reuse_releases(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let mut pack = base();
+    let mut item = pack["entries"][1].clone();
+    item["id"] = json!("item.glass2024.shard");
+    item["kind"] = json!("item");
+    item["data"] = json!({"weightLb":1000.0, "cost":{"amount":0.2,"currency":{"target":"currency.glass2024.gold"}}});
+    let mut coin = item.clone();
+    coin["id"] = json!("currency.glass2024.gold");
+    coin["kind"] = json!("currency");
+    coin["data"] = json!({"symbol":"gp"});
+    pack["entries"].as_array_mut().unwrap().extend([item, coin]);
+    let first = install(&app, &owner, &pack).await;
+    let legacy: (String, String) = sqlx::query_as(
+        "SELECT r.digest,e.fingerprint FROM grimoria.catalog_releases r
+         JOIN grimoria.catalog_entries e ON e.release_id=r.id
+         WHERE r.id=$1 AND e.entry_id='item.glass2024.shard'",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let alternate = pack
+        .to_string()
+        .replace("\"amount\":0.2", "\"amount\":2.00e-1")
+        .replace("\"weightLb\":1000.0", "\"weightLb\":1.00e+3");
+    let mut alternate: Value = serde_json::from_str(&alternate).unwrap();
+    assert_eq!(
+        install(&app, &owner, &archive_members(&alternate, &[])).await,
+        first
+    );
+    let unchanged: (String, String) = sqlx::query_as(
+        "SELECT r.digest,e.fingerprint FROM grimoria.catalog_releases r
+         JOIN grimoria.catalog_entries e ON e.release_id=r.id
+         WHERE r.id=$1 AND e.entry_id='item.glass2024.shard'",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unchanged, legacy);
+
+    alternate["manifest"]["version"] = json!("1.1.0");
+    let second = install(&app, &owner, &alternate).await;
+    let stable: String = sqlx::query_scalar(
+        "SELECT fingerprint FROM grimoria.catalog_entries WHERE release_id=$1 AND entry_id='item.glass2024.shard'",
+    ).bind(second).fetch_one(&pool).await.unwrap();
+    assert_eq!(stable, legacy.1);
+
+    alternate["manifest"]["version"] = json!("1.2.0");
+    alternate["entries"][2]["data"]["cost"]["amount"] =
+        serde_json::from_str("80000000000000.01").unwrap();
+    let (status, result) = call(&app, &owner, "install", &alternate).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["errors"][0]["code"], "revision_conflict");
+    alternate["entries"][2]["revision"] = json!(2);
+    let corrected = install(&app, &owner, &alternate).await;
+    assert_eq!(
+        install(&app, &owner, &archive_members(&alternate, &[])).await,
+        corrected
+    );
+    let precise: String = sqlx::query_scalar(
+        "SELECT entry#>>'{data,cost,amount}' FROM grimoria.catalog_entries WHERE release_id=$1 AND entry_id='item.glass2024.shard'",
+    ).bind(corrected).fetch_one(&pool).await.unwrap();
+    assert_eq!(precise, "80000000000000.01");
+}

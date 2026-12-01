@@ -176,4 +176,58 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn validates_exact_ages_and_preserves_equivalent_json_numbers() {
+        for value in [
+            "0",
+            "-0.0",
+            "42.0000",
+            "4200e-2",
+            "0.42e2",
+            "9007199254740991",
+            "9.007199254740991E+15",
+            "90071992547409910e-1",
+        ] {
+            let body = format!(r#"{{"profile":{{"age":{{"value":{value},"unit":"year"}}}}}}"#);
+            let expected: Value = serde_json::from_str(&body).unwrap();
+            let mut build: BuilderInput = serde_json::from_str(&body).unwrap();
+            normalize(&mut build).unwrap();
+            assert_eq!(serde_json::to_value(build).unwrap()["profile"], expected["profile"]);
+        }
+        for value in [
+            "1.00000000000000001",
+            "0.99999999999999999",
+            "1e-400",
+            "-1e-400",
+            "9007199254740991.1",
+            "9007199254740992e0",
+        ] {
+            let body = format!(r#"{{"profile":{{"age":{{"value":{value},"unit":"year"}}}}}}"#);
+            let mut build: BuilderInput = serde_json::from_str(&body).unwrap();
+            assert_eq!(normalize(&mut build).unwrap_err().code, "invalid_profile_age", "{value}");
+        }
+    }
+
+    #[test]
+    fn decimal_measures_stay_positive_and_finite_in_the_client_number_range() {
+        for (field, unit) in [("height", "cm"), ("weight", "lb")] {
+            for value in ["1.725e2", "172.5000", "5e-324", "1.7976931348623157e308"] {
+                let body = format!(r#"{{"profile":{{"{field}":{{"value":{value},"unit":"{unit}"}}}}}}"#);
+                let expected: Value = serde_json::from_str(&body).unwrap();
+                let mut build: BuilderInput = serde_json::from_str(&body).unwrap();
+                normalize(&mut build).unwrap();
+                assert_eq!(serde_json::to_value(build).unwrap()["profile"], expected["profile"]);
+            }
+            for value in ["-0.1", "0e1", "1e-400", "1e309"] {
+                let body = format!(r#"{{"profile":{{"{field}":{{"value":{value},"unit":"{unit}"}}}}}}"#);
+                let mut build: BuilderInput = serde_json::from_str(&body).unwrap();
+                assert_eq!(
+                    normalize(&mut build).unwrap_err().code,
+                    format!("invalid_profile_{field}"),
+                    "{value}"
+                );
+            }
+        }
+    }
 }

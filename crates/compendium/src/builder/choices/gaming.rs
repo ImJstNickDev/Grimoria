@@ -57,16 +57,38 @@ impl<'a> Evaluation<'a> {
             return None;
         }
         let selection = choice.rule.options.iter().find(|row| row.id == *selected)?;
+        let target = self.option_target(source, selection);
         definition.options.iter().find_map(|option| {
-            let proficiency = self.catalog.target(&source.reference, &option.proficiency.target)?;
-            let awarded = selection.grants.iter().any(|grant| {
-                matches!(serde_json::from_value::<Grant>(grant.clone()),
-                    Ok(Grant::Proficiency {entry, ..}) if entry.target == proficiency.reference.entry_id)
+            let proficiency = self
+                .catalog
+                .target(&source.reference, &option.proficiency.target)?;
+            let direct = super::proficiencies::direct(&proficiency.kind);
+            let implicit = direct
+                && target.is_some_and(|row| row.reference == proficiency.reference)
+                && !selection.grants_target(&proficiency.reference.entry_id);
+            let declared = selection.grants.iter().any(|value| {
+                match serde_json::from_value::<Grant>(value.clone()) {
+                    Ok(Grant::Proficiency { entry }) => {
+                        entry.target == proficiency.reference.entry_id
+                    }
+                    Ok(Grant::Entry {
+                        entry,
+                        prepared_for: None,
+                        ..
+                    }) if direct => {
+                        entry.target == proficiency.reference.entry_id
+                            && target
+                                .filter(|row| row.reference.entry_id == entry.target)
+                                .is_none_or(|row| row.reference == proficiency.reference)
+                    }
+                    _ => false,
+                }
             });
-            if !awarded {
+            if !implicit && !declared {
                 return None;
             }
-            self.catalog.target(&source.reference, &option.entry.target)
+            self.catalog
+                .target(&source.reference, &option.entry.target)
                 .filter(|row| row.kind == "equipment" && row.data["category"] == "gaming-set")
         })
     }

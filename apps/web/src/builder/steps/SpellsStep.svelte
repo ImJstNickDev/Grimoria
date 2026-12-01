@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { catalogName, referenceKey } from '../api';
-  import type { ChoiceReplacement, EntryRef, ReplacementView } from '../api';
+  import type { ChoiceReplacement, EntryRef, ReplacementView, SpellPurpose } from '../api';
   import ChoiceTree from './ChoiceTree.svelte';
   import EntryDetails from './EntryDetails.svelte';
   import {
@@ -14,9 +14,11 @@
   const uid = $props.id();
   const spellChoices = $derived(evaluation?.choices.filter(choice => choice.step === 'spells') ?? []);
   const spellReplacements = $derived(evaluation?.replacements?.filter(rule => rule.kind === 'spell') ?? []);
-  const {pools, declared} = $derived(spellPools(spellChoices));
+  const {pools, declared} = $derived(spellPools(spellChoices, referenceKey));
   const grants = $derived([
-    ...(evaluation?.grantedSpells ?? []).map(spell => ({...spell, prepared: false, owner: undefined, ownerKey: ''})),
+    ...(evaluation?.grantedSpells ?? []).map(spell => ({
+      ...spell, prepared: false, owner: undefined, ownerKey: '', releasesPreparation: false,
+    })),
     ...(evaluation?.alwaysPreparedSpells ?? []).map(spell => ({
       ...spell, prepared: true, owner: spell.className ?? catalogName(spell.class, options), ownerKey: referenceKey(spell.class),
     })),
@@ -45,7 +47,7 @@
   const activeReplacement = $derived(active?.kind === 'replacement'
     ? spellReplacements.find(rule => rule.id === active?.id) : undefined);
   const currentOriginal = $derived(activeReplacement ? findOriginal(activeReplacement) : undefined);
-  const activeCandidates = $derived(poolCandidates(activePool, input.choices));
+  const activeCandidates = $derived(poolCandidates(activePool, input.choices, spellChoices, referenceKey));
   const available = $derived(activePool
     ? [...activeCandidates.values()]
         .filter(row => !targetGroup || row.groups.some(group => group.id === targetGroup))
@@ -69,7 +71,8 @@
     const chosen = pool.choices.flatMap(choice => {
       const ids = input.choices[choice.id] ?? [];
       return eligibleSpellOptions(choice.options.filter(option => ids.includes(option.id)))
-        .map(option => ({original: option, effective: effectiveSpell(choice.id, option), choice}));
+        .map(option => ({original: option, effective: effectiveSpell(choice.id, option), choice}))
+        .filter(selection => !isReleasedPreparation(choice.source, pool.purpose, selection.effective.entry));
     });
     const ranks = new Set<SpellRank>();
     for (const choice of pool.choices) {
@@ -106,6 +109,11 @@
 
   function sourceName(source: {source: EntryRef; sourceName?: string}) {
     return source.sourceName ?? catalogName(source.source, options);
+  }
+
+  function isReleasedPreparation(source: EntryRef, purpose: SpellPurpose | undefined, entry: EntryRef) {
+    return purpose === 'prepared' && grants.some(grant => grant.releasesPreparation &&
+      grant.ownerKey === referenceKey(source) && referenceKey(grant.entry) === referenceKey(entry));
   }
 
   function acquisition(choice: {source: EntryRef; level: number}) {
@@ -164,11 +172,11 @@
   function toggle(option: SpellOption) {
     if (locked) return;
     if (activePool) {
-      const item = activeCandidates.get(option.id);
-      const group = item?.selected ?? item?.targets.find(choice => !targetGroup || choice.id === targetGroup);
-      if (!group) return;
-      const selection = changeSpellSelection(group, input.choices[group.id] ?? [], option.id);
-      if (selection) updateChoice(group.id, selection);
+      const item = activeCandidates.get(referenceKey(option.entry));
+      const target = item?.selected ?? item?.targets.find(row => !targetGroup || row.choice.id === targetGroup);
+      if (!target) return;
+      const selection = changeSpellSelection(target.choice, input.choices[target.choice.id] ?? [], target.optionId);
+      if (selection) updateChoice(target.choice.id, selection);
     } else if (activeReplacement && currentOriginal) {
       const replacementId = activeReplacement.id;
       originals = {...originals, [replacementId]: currentOriginal.key};
@@ -250,6 +258,7 @@
         {@render spellLink(grant)}
         <small class="campaign-muted">
           {grant.prepared ? 'Sempre preparato' : 'Concesso'} · {sourceName(grant)}{grant.owner && grant.owner !== sourceName(grant) ? ` · ${grant.owner}` : ''}
+          {grant.releasesPreparation ? ' · Libera un posto di preparazione' : ''}
         </small>
       </div>
     {/each}
@@ -385,15 +394,20 @@
         <section class="spell-picker-rank" data-rank={String(rank)}>
           <h4>{spellRankLabel(rank)}</h4>
           <ul class="spell-options">
-            {#each eligible.filter(option => (option.spellLevel ?? null) === rank) as option (option.id)}
-              {@const entry = activeCandidates.get(option.id)}
+            {#each eligible.filter(option => (option.spellLevel ?? null) === rank) as option (referenceKey(option.entry))}
+              {@const entry = activeCandidates.get(referenceKey(option.entry))}
               {@const selected = activePool ? Boolean(entry?.selected) : chosenReplacement === option.id}
-              {@const target = entry?.selected ?? entry?.targets.find(choice => !targetGroup || choice.id === targetGroup)}
+              {@const target = entry?.selected ?? entry?.targets.find(row => !targetGroup || row.choice.id === targetGroup)}
               <li>
                 <div>
                   {@render spellLink(option)}
                   {#if activePool && activePool.choices.length > 1 && target}
-                    <small class="campaign-muted spell-acquisition">{acquisition(target)}</small>
+                    <small class="campaign-muted spell-acquisition">{acquisition(target.choice)}</small>
+                  {:else if entry?.acquiredElsewhere && activePool?.purpose === 'book'}
+                    <small class="campaign-muted spell-acquisition">Già nel libro</small>
+                  {/if}
+                  {#if activePool && selected && isReleasedPreparation(activePool.source, activePool.purpose, option.entry)}
+                    <small class="campaign-muted spell-acquisition">Ora sempre preparato</small>
                   {/if}
                 </div>
                 {#if selected || (activePool ? target : !chosenReplacement)}

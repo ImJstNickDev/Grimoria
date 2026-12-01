@@ -88,6 +88,8 @@
             {@const open = inspected?.card === card.id && inspected.group === group.id}
             {@const activeInline = !outsideIndex && active?.card.id === card.id && active.group.id === group.id}
             {@const cardName = uid + '-' + group.id + '-' + index}
+            {@const hasStatus = selected || card.historical || !card.available || Boolean(card.problem)}
+            {@const description = [card.source && cardName + '-source', hasStatus && cardName + '-status'].filter(Boolean).join(' ')}
             <div class="choice-card" class:selected class:illustrated>
               <label class="choice-label" class:unavailable={!card.available || disabled}>
                 {#if illustrated && card.reference}
@@ -95,7 +97,7 @@
                 {/if}
                 <span class="choice-copy">
                   <input type="radio" name={uid + '-' + group.id} checked={selected} aria-labelledby={cardName}
-                    aria-describedby={cardName + '-source ' + cardName + '-status'}
+                    aria-describedby={description || undefined}
                     aria-disabled={pending || undefined} disabled={disabled || !card.available}
                     onclick={(event) => { if (pending) event.preventDefault(); }}
                     onkeydown={(event) => {
@@ -103,16 +105,19 @@
                     }}
                     onchange={() => select(card, group)} />
                   <span class="choice-name" id={cardName}>{card.name}</span>
-                  <span class="choice-source campaign-muted" id={cardName + '-source'}>{card.source ?? ''}</span>
+                  {#if card.source}
+                    <span class="choice-source campaign-muted" id={cardName + '-source'}>{card.source}</span>
+                  {/if}
                 </span>
               </label>
-              <small class="choice-status" id={cardName + '-status'}>
-                {#if selected}✓ Selezione attuale{/if}
-                {#if card.historical}{selected ? ' · ' : ''}Versione storica
-                {:else if !card.available}{selected ? ' · ' : ''}Indisponibile
-                {:else if !selected}Disponibile{/if}
-                {#if card.problem}<span class="choice-unavailable">{card.problem}</span>{/if}
-              </small>
+              {#if hasStatus}
+                <small class="choice-status" id={cardName + '-status'}>
+                  {#if selected}<span class="choice-check" aria-hidden="true">✓</span>Selezione attuale{/if}
+                  {#if card.historical}{selected ? ' · ' : ''}Versione storica
+                  {:else if !card.available}{selected ? ' · ' : ''}Indisponibile{/if}
+                  {#if card.problem}<span class="choice-unavailable">{card.problem}</span>{/if}
+                </small>
+              {/if}
               {#if card.reference}
                 <button type="button" class="choice-detail-toggle"
                   aria-label={open ? `Chiudi dettagli di ${card.name}` : `Dettagli di ${card.name}`}
@@ -189,10 +194,12 @@
     gap: .1rem .5rem;
     padding: .6rem .75rem .1rem;
   }
+  .choice-card:not(:has(.choice-status, .choice-detail-toggle)) .choice-copy { padding-block-end: .6rem; }
   .choice-name { font: 1.35rem/1.1 var(--heading); }
   .choice-source { grid-column: 2; font-size: .79rem; }
   input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--gold); }
   .choice-status { grid-column: 1; color: var(--muted); line-height: 1.3; align-self: center; padding: .25rem .25rem .25rem .75rem; }
+  .choice-check { margin-inline-end: .25em; }
   .choice-unavailable { display: block; }
   .selected .choice-status { color: var(--gold); }
   .choice-detail-toggle {

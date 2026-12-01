@@ -137,6 +137,24 @@ fn spell_list<'a>(
         .collect()
 }
 
+pub(super) fn declared_book_choices<'a>(
+    catalog: &Catalog<'a>,
+    owner: &CatalogEntry,
+    level: u8,
+) -> Option<(String, BTreeSet<&'a EntryRef>)> {
+    let casting = &owner.data["spellcasting"];
+    target(catalog, owner, &casting["spellbook"]).filter(|row| row.kind == "progression")?;
+    let ceiling = spell_ceiling(catalog, owner, casting, level);
+    let candidates = spell_list(catalog, owner, &casting["list"])
+        .into_iter()
+        .filter(|spell| {
+            spell_level(spell).is_some_and(|rank| (1..=ceiling).contains(&u64::from(rank)))
+        })
+        .map(|spell| &spell.reference)
+        .collect();
+    Some((format!("{}/spellbook", owner.reference.key()), candidates))
+}
+
 fn option(entry: &CatalogEntry) -> Value {
     json!({
         "id": entry.reference.key(),
@@ -268,6 +286,32 @@ pub(crate) fn spell_replacements(
         "selectionTrack": track,
         "options": options,
     })]
+}
+
+pub(super) fn restore_preparation(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    class_level: u8,
+    count: usize,
+    track: &str,
+) -> Value {
+    let declaration = &owner.data["spellcasting"];
+    let spells = spell_list(catalog, owner, &declaration["list"]);
+    let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
+    let book = declaration
+        .get("spellbook")
+        .map(|_| format!("{}/spellbook", owner.reference.key()));
+    let options = spell_options(&spells, 1..=ceiling, track, book.as_deref(), true);
+    let mut choice = group(
+        "spells-preparation-refill",
+        "Riassegna la preparazione",
+        count as u64,
+        options,
+    );
+    choice["step"] = json!("spells");
+    choice["spellPurpose"] = json!(SpellPurpose::Prepared);
+    choice["selectionTrack"] = json!(track);
+    choice
 }
 
 fn feat_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, level: &Value) -> Vec<Value> {

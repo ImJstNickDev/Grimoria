@@ -16,6 +16,7 @@ use super::{dynamic_choices, origin, progression};
 
 mod gaming;
 mod presentation;
+mod spells;
 mod proficiencies;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -629,6 +630,7 @@ impl<'a> Evaluation<'a> {
                     source_name: pending.source.name.clone(),
                     name: row.name.clone(),
                     spell_level: dynamic_choices::spell_level(row),
+                    releases_preparation: false,
                 });
             }
         } else if row.kind == "spell" && !pending.projected_as_spell_choice {
@@ -1001,6 +1003,9 @@ impl<'a> Evaluation<'a> {
                 if self.choice_keys.insert(id.clone()) {
                     let parent = self.choice_parents.get(scope);
                     let presentation = self.choice_presentation(source, &rule, parent);
+                    if presentation.step == ChoiceStep::Spells && !rule.dynamic {
+                        self.prepare_declared_spell_choice(source, &mut rule);
+                    }
                     let proficiency_choice =
                         presentation.step == ChoiceStep::Proficiencies || rule.selection.is_some();
                     if proficiency_choice {
@@ -1411,7 +1416,7 @@ impl<'a> Evaluation<'a> {
             spell_level: entry.and_then(dynamic_choices::spell_level),
             source_name: None,
             edition: None,
-            historical: entry.is_some_and(|row| !row.selectable),
+            historical: false,
             name,
             available: issues.is_empty(),
             issues,
@@ -1954,6 +1959,7 @@ impl<'a> Evaluation<'a> {
         }
         // A subclass can grant always-prepared spells at this same level. Resolve those
         // grants before accepting optional preparation, which must not spend that quota.
+        self.add_preparation_refills();
         if let Some(definition) = preparation {
             self.add_choice(class, &scope, &definition);
         }

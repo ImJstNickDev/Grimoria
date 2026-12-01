@@ -78,7 +78,7 @@
             "level": 4
           }
         ],
-        "choices": [
+        "multiclassChoices": [
           {
             "id": "estuary-training",
             "label": "Addestramento dell’estuario",

@@ -1833,6 +1833,7 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             "translations":{"en":{"name":name,"description":"Synthetic shop fixture."}}
         })
     };
+    let decimal = |text| serde_json::from_str::<Value>(text).unwrap();
     let pack = json!({
         "manifest":{"schemaVersion":1,"id":"synthetic.shop","name":"Synthetic Shop","version":"1.0.0",
             "sources":[{"id":"shop","name":"Shop","edition":"system","family":"shop"}],
@@ -1858,6 +1859,10 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             })),
             entry("equipment.shop.tile-set","Tile set","public",json!({"category":"gaming-set"})),
             entry("equipment.shop.private-set","Restricted set","dm",json!({"category":"gaming-set"})),
+            entry("background.shop.patron","Patron","public",json!({"grants":[
+                {"kind":"entry","entry":{"target":"currency.shop.gold"},"quantity":80000000000000_u64},
+                {"kind":"entry","entry":{"target":"currency.shop.copper"},"quantity":1}
+            ]})),
             entry("currency.shop.gold","Gold","public",json!({"symbol":"GP"})),
             entry("currency.shop.copper","Copper","dm",json!({"symbol":"CP","exchange":{"amount":0.01,"currency":{"target":"currency.shop.gold"}}})),
             entry("currency.shop.trade-token","Trade token","public",json!({"symbol":"tok"})),
@@ -1868,6 +1873,9 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             entry("item.shop.airship","Zeppelin","public",json!({"cost":{"amount":4000000,"currency":{"target":"currency.shop.copper"}}})),
             entry("item.shop.token-fare","Token fare","public",json!({"cost":{"amount":3,"currency":{"target":"currency.shop.trade-token"}}})),
             entry("item.shop.exchange-hidden","Known goods","public",json!({"cost":{"amount":7,"currency":{"target":"currency.shop.exchange-hidden"}}})),
+            entry("item.shop.precise","Ziggurat","public",json!({"cost":{"amount":decimal("80000000000000.01"),"currency":{"target":"currency.shop.gold"}}})),
+            entry("item.shop.maximum","Zodiac","public",json!({"cost":{"amount":decimal("90071992547409.91"),"currency":{"target":"currency.shop.gold"}}})),
+            entry("item.shop.overflow","Zoo","public",json!({"cost":{"amount":decimal("90071992547409.92"),"currency":{"target":"currency.shop.gold"}}})),
             entry("item.shop.secret","Secret Object","dm",json!({"cost":{"amount":1,"currency":{"target":"currency.shop.gold"}}})),
             entry("item.shop.sealed-price","Sealed Price","public",json!({"cost":{"amount":1,"currency":{"target":"currency.shop.hidden"}}}))
         ]
@@ -1903,11 +1911,24 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
         assert!(detail["price"].is_null(), "{detail}");
     }
     let (_, source) = request(
-        &fixture.app, &fixture.player, Method::GET,
-        &format!("{campaign}/catalog/entries/background.shop.trader"), Value::Null,
-    ).await;
-    assert!(!source.to_string().contains("equipment.shop.private-set"), "{source}");
-    assert_eq!(source["data"]["grants"][1]["options"].as_array().unwrap().len(), 1);
+        &fixture.app,
+        &fixture.player,
+        Method::GET,
+        &format!("{campaign}/catalog/entries/background.shop.trader"),
+        Value::Null,
+    )
+    .await;
+    assert!(
+        !source.to_string().contains("equipment.shop.private-set"),
+        "{source}"
+    );
+    assert_eq!(
+        source["data"]["grants"][1]["options"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let reveal_currency = format!(
         "{campaign}/catalog/entries/currency.shop.copper/revelations/{}?releaseId={}",
         fixture.player.id,
@@ -1955,7 +1976,7 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{entries}");
-    assert_eq!(entries["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(entries["entries"].as_array().unwrap().len(), 4);
     assert_eq!(
         entries["entries"][0]["reference"],
         reference("item.shop.rope")
@@ -1965,6 +1986,22 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
         json!({"amount":3,"originalAmount":"3","currency":"gp","lotCopper":300})
     );
 
+    assert_eq!(
+        entries["entries"][2]["price"]["originalAmount"],
+        "80000000000000.01"
+    );
+    assert_eq!(
+        entries["entries"][2]["price"]["lotCopper"],
+        8000000000000001_u64
+    );
+    assert_eq!(
+        entries["entries"][3]["price"]["originalAmount"],
+        "90071992547409.91"
+    );
+    assert_eq!(
+        entries["entries"][3]["price"]["lotCopper"],
+        9007199254740991_u64
+    );
     let (_, detail) = request(
         &fixture.app,
         &fixture.player,
@@ -2014,6 +2051,30 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             "purchases":[{"entry":reference("item.shop.rope"),"quantity":2},{"entry":reference("item.shop.bullet"),"quantity":5}]
         }
     });
+    let mut precise = body.clone();
+    precise["build"]["background"] = reference("background.shop.patron");
+    precise["build"]["choices"] = json!({});
+    precise["build"]["purchases"] = json!([{"entry":reference("item.shop.precise"),"quantity":1}]);
+    let (status, quote) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{draft_path}/evaluate"),
+        precise,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{quote}");
+    assert_eq!(quote["evaluation"]["complete"], true, "{quote}");
+    assert_eq!(
+        quote["evaluation"]["shop"]["purchases"][0]["price"]["originalAmount"],
+        "80000000000000.01"
+    );
+    assert_eq!(
+        quote["evaluation"]["shop"]["spentCopper"],
+        8000000000000001_u64
+    );
+    assert_eq!(quote["evaluation"]["shop"]["remainingCopper"], 1200);
+
     let mut invalid = body.clone();
     invalid["build"]["purchases"][0]["quantity"] = json!(10);
     let (status, preview) = request(
@@ -2074,7 +2135,11 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
     let items = active["state"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 3);
     assert_eq!(
-        items.iter().find(|item| item["reference"] == reference("equipment.shop.tile-set")).unwrap()["quantity"], 2
+        items
+            .iter()
+            .find(|item| item["reference"] == reference("equipment.shop.tile-set"))
+            .unwrap()["quantity"],
+        2
     );
     assert_eq!(
         items
@@ -2210,8 +2275,7 @@ async fn inline_origin_allocation_round_trips_partial_and_legacy_complete_drafts
         request(&fixture.app, &fixture.player, Method::PUT, &path, invalid).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{response}");
     assert_eq!(
-        response["error"]["code"],
-        "invalid_draft_origin_ability_allocation",
+        response["error"]["code"], "invalid_draft_origin_ability_allocation",
         "{response}"
     );
 

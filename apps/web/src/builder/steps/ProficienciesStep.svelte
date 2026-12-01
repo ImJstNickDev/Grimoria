@@ -32,10 +32,11 @@
     for (const choice of evaluation?.choices ?? []) {
       if (choice.step !== 'proficiencies') continue;
       const domains = new Set(choice.options.flatMap(option => {
-        const references = (option.benefits ?? []).flatMap(benefit =>
-          (benefit.kind === 'proficiency' || benefit.kind === 'expertise') && benefit.entry ? [benefit.entry] : []);
-        if (!references.length && option.entry) references.push(option.entry);
-        return references.map(reference => domainOf(reference, reference.entryId));
+        const declared = (option.benefits ?? []).flatMap(benefit =>
+          (benefit.kind === 'proficiency' || benefit.kind === 'expertise') && benefit.entry
+            ? [domainOf(benefit.entry, benefit.entry.entryId, benefit.proficiencyCategory)] : []);
+        if (declared.length || !option.entry) return declared;
+        return [domainOf(option.entry, option.entry.entryId)];
       }));
       group(domains.size === 1 ? [...domains][0] : 'Scelte di competenza').choices.push(choice);
     }
@@ -46,8 +47,8 @@
       });
   });
 
-  function domainOf(reference: EntryRef | null | undefined, key: string) {
-    const category = reference && entries.get(referenceKey(reference))?.proficiencyCategory?.trim();
+  function domainOf(reference: EntryRef | null | undefined, key: string, declaredCategory?: string) {
+    const category = declaredCategory?.trim() || (reference && entries.get(referenceKey(reference))?.proficiencyCategory?.trim());
     const kind = key.split('.')[0];
     const categoryKey = category?.toLowerCase();
     if (categoryKey && Object.hasOwn(domainLabels, categoryKey)) return domainLabels[categoryKey];

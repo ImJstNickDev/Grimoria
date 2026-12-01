@@ -4,6 +4,7 @@ pub mod archive;
 pub mod builder;
 pub mod domain_schema;
 mod model;
+mod price_numbers;
 mod relations;
 
 use std::collections::BTreeSet;
@@ -137,7 +138,7 @@ pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    let pack: Pack = serde_path_to_error::deserialize(value).map_err(|error| {
+    let mut pack: Pack = serde_path_to_error::deserialize(value).map_err(|error| {
         use serde_path_to_error::Segment;
         let mut path = String::new();
         for part in error.path() {
@@ -155,6 +156,15 @@ pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
             error.inner().to_string(),
         )]
     })?;
+    for (index, entry) in pack.entries.iter_mut().enumerate() {
+        price_numbers::normalize(&mut entry.data).map_err(|()| {
+            vec![ValidationError::new(
+                format!("/entries/{index}/data"),
+                "domain_value",
+                "Numeric value is outside the supported range.",
+            )]
+        })?;
+    }
     let errors = validate_pack(&pack);
     if errors.is_empty() {
         Ok(pack)

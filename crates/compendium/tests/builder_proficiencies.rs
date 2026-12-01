@@ -335,8 +335,14 @@ fn specialization_is_earned_only_from_prior_competence_and_available_catalog() {
             .retained_choices
             .contains_key(&choice(&result, "expertise-later").id)
     );
-    assert_eq!(choice(&result, "expertise-first").step, grimoria_compendium::builder::ChoiceStep::Proficiencies);
-    assert_eq!(choice(&result, "weapon-mastery").step, grimoria_compendium::builder::ChoiceStep::Options);
+    assert_eq!(
+        choice(&result, "expertise-first").step,
+        grimoria_compendium::builder::ChoiceStep::Proficiencies
+    );
+    assert_eq!(
+        choice(&result, "weapon-mastery").step,
+        grimoria_compendium::builder::ChoiceStep::Options
+    );
     assert!(!choice(&result, "weapon-mastery").equipment);
     let statistics = serde_json::to_value(&result.stats).unwrap();
     assert_eq!(statistics["weaponMasteries"].as_array().unwrap().len(), 2);
@@ -556,13 +562,25 @@ fn aliases_cannot_make_an_unfillable_quota_look_complete() {
 
 #[test]
 fn unselected_proficiency_benefits_project_the_same_category_as_selected_ones() {
-    let species = row("species.demo.traveller", json!({"choices":[{
-        "id":"training","min":1,"max":1,"options":[
-            {"id":"first","grants":[proficiency("proficiency.demo.distilling")]}
-        ]
-    }]}));
-    let mut input = BuilderInput { species: Some(species.reference.clone()), ..Default::default() };
-    let catalog = [species, row("proficiency.demo.distilling", json!({"category":"artisan-tool"}))];
+    let species = row(
+        "species.demo.traveller",
+        json!({"choices":[{
+            "id":"training","min":1,"max":1,"options":[
+                {"id":"first","grants":[proficiency("proficiency.demo.distilling")]}
+            ]
+        }]}),
+    );
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..Default::default()
+    };
+    let catalog = [
+        species,
+        row(
+            "proficiency.demo.distilling",
+            json!({"category":"artisan-tool"}),
+        ),
+    ];
     let category = |result: &BuilderResult| {
         serde_json::to_value(&choice(result, "training").options[0].benefits[0]).unwrap()["proficiencyCategory"].clone()
     };

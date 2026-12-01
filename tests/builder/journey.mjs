@@ -886,6 +886,17 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await actionModes.keyboard(button(wizardNav(page), 'Avanti'));
     await assertFocus(stepTitle(page, 'Background'));
     assert.equal(await choice(page, 'Traghettatore del vecchio estuario').count(), 0);
+    assert.equal(await choice(page, 'Cartografo di nebbia').count(), 0);
+    const unavailableBackground = {
+      revision: subclass.revision, targetLevel: subclass.targetLevel, name: subclass.name,
+      build: { ...subclass.build, background: ref(content.oldOars) },
+    };
+    const { value: rejected } = await actor.request(`${draftPath}/evaluate`, { method: 'POST', body: unavailableBackground });
+    assert.ok(rejected.evaluation.issues.some(issue => issue.code === 'guided_background_unavailable' && issue.path === '/background'));
+    await actor.request(draftPath, { method: 'PUT', body: unavailableBackground, status: 422 });
+    const { value: unmodified } = await actor.request(draftPath);
+    assert.equal(unmodified.revision, subclass.revision);
+    assert.deepEqual(unmodified.build, subclass.build);
     await compareCardDetail(page, 'Fabbricante di boe', 'Intaglia il legno che emerge dalla marea', '20-background', 'left');
     await selectCard(page, 'Fabbricante di boe', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
@@ -909,8 +920,8 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     assert.equal(split.evaluation.stats.values['ability.str'].value, 9);
     assert.equal(split.evaluation.stats.values['ability.dex'].value, 16);
     const dexterity = page.getByRole('row').filter({ has: field(page, 'Base Destrezza') });
-    await dexterity.getByRole('cell').nth(3).getByText('16', { exact: true }).waitFor();
-    await dexterity.getByRole('cell').nth(4).getByText('+3', { exact: true }).waitFor();
+    await dexterity.getByRole('cell', { name: '16', exact: true }).waitFor();
+    await dexterity.getByRole('cell', { name: '+3', exact: true }).waitFor();
     assert.equal(await originPip(page, 'Saggezza', '+2').isDisabled(), true);
     await setOriginPip(page, 'Destrezza', '+1', 'touch');
     await setOriginPip(page, 'Saggezza', '+1', 'touch');
@@ -921,7 +932,7 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     const course = page.getByRole('group', { name: 'Addestramento dell’estuario', exact: true });
     const duplicate = course.getByRole('checkbox', { name: 'Sondaggi', exact: true });
     assert.equal(await duplicate.isDisabled(), true);
-    await course.getByText(/competenza.*già/u).waitFor();
+    await course.getByText('Competenza già acquisita.', { exact: true }).waitFor();
     await course.getByRole('checkbox', { name: 'Segnali', exact: true }).tap();
     const training = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     const choiceGroup = training.evaluation.choices.find(group => group.label === 'Addestramento dell’estuario');
@@ -935,11 +946,12 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await backgroundKit.tap();
     const kit = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(kit.evaluation.shop.budgetCopper, 200);
-    assert.deepEqual(kit.evaluation.shop.items.map(item => [item.entry.entryId, item.quantity]), [[content.tideKit, 1]]);
+    const received = shop => shop.sources.find(row => row.source.entryId === content.buoyMaker);
+    assert.deepEqual(received(kit.evaluation.shop).items.map(item => [item.entry.entryId, item.quantity]), [[content.tideKit, 1]]);
     await gear.getByRole('checkbox', { name: 'Fondo per il molo', exact: true }).tap();
     const money = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(money.evaluation.shop.budgetCopper, 700);
-    assert.equal(money.evaluation.shop.items.length, 0);
+    assert.deepEqual(received(money.evaluation.shop).items, []);
     await moveToStep(page, 'Background', 'keyboard');
     await selectCard(page, 'Cartografo dell’estuario', 'keyboard');
     await moveToStep(page, 'Punteggi di caratteristica', 'keyboard');
@@ -990,6 +1002,13 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
     const request = page.waitForResponse(response => response.url() === `${origin}/api/v1${thumbnailURL}`);
     const created = await beginWizard(page, path, 'touch');
     const response = await request;
+    const speciesChoices = page.getByRole('group', { name: 'Specie', exact: true });
+    const legend = speciesChoices.locator('legend');
+    assert.equal(await legend.evaluate(el => getComputedStyle(el).clipPath), 'inset(50%)');
+    assert.equal(await speciesChoices.getByText('Disponibile', { exact: true }).count(), 0);
+    const illustratedChoice = choice(page, 'Gente delle fiaccole');
+    await illustratedChoice.focus();
+    assert.equal(await illustratedChoice.evaluate(el => el === document.activeElement), true);
     assert.equal(response.status(), 200);
     assert.equal(response.headers()['content-type'], 'image/webp');
     assert.match(response.headers()['cache-control'] ?? '', /no-store/u);
@@ -1000,7 +1019,9 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
       await el.decode();
       return [el.naturalWidth, el.naturalHeight];
     }), [320, 320]);
-    assert.equal(await choice(page, 'Gente delle fiaccole').getAttribute('aria-labelledby') !== null, true);
+    assert.equal(await page.evaluate(async url => Boolean(await caches.match(url)), response.url()), false);
+    assert.equal(await illustratedChoice.getAttribute('aria-labelledby') !== null, true);
+    assert.match(await illustratedChoice.getAttribute('aria-describedby'), /-source$/u);
     await placeholder.waitFor();
     await button(page, 'Dettagli di Gente delle fiaccole').tap();
     const description = page.getByText(/Ogni viaggiatore accende una fiaccola/u);
@@ -1034,6 +1055,9 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
     await missingImage.waitFor();
     assert.equal(await thumbnail.count(), 0);
     await selectCard(page, 'Gente delle fiaccole', 'touch');
+    assert.equal(await illustratedChoice.isChecked(), true);
+    await speciesChoices.locator('.choice-status').filter({ hasText: /Selezione attuale/u }).waitFor();
+    assert.match(await illustratedChoice.getAttribute('aria-describedby'), /-status$/u);
     const saved = await action(page, 'PUT', `${path}/builder/drafts/${created.id}`, 200,
       () => button(page, 'Salva bozza').tap());
     assert.deepEqual(saved.build.species, ref(content.torchfolk));

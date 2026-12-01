@@ -267,18 +267,40 @@ fn same_source_direct_training_resolves_its_linked_set() {
     let skill = training.reference.clone();
     catalog.push(training);
     let source = &catalog[0];
-    let choice = format!("{}/background/gaming-set-proficiency", source.reference.key());
-    let mut input = BuilderInput {background: Some(source.reference.clone()), ..Default::default()};
+    let choice = format!(
+        "{}/background/gaming-set-proficiency",
+        source.reference.key()
+    );
+    let mut input = BuilderInput {
+        background: Some(source.reference.clone()),
+        ..Default::default()
+    };
     input.choices.insert(choice.clone(), vec!["tiles".into()]);
     let result = evaluate(&catalog, &input);
-    assert!(result.grants.iter().any(|grant| matches!(&grant.benefit, Benefit::Proficiency {entry} if *entry == skill)));
-    assert_eq!(result.shop.as_ref().unwrap().sources[0].items[0].entry, catalog[1].reference);
+    assert!(
+        result
+            .grants
+            .iter()
+            .any(|grant| matches!(&grant.benefit, Benefit::Proficiency {entry} if *entry == skill))
+    );
+    assert_eq!(
+        result.shop.as_ref().unwrap().sources[0].items[0].entry,
+        catalog[1].reference
+    );
 
     catalog[0].data["choices"][0]["options"][0] = json!({
         "id":"cubes", "entry":{"target":"equipment.demo.cubes"}
     });
     input.choices.insert(choice, vec!["cubes".into()]);
     let result = evaluate(&catalog, &input);
-    assert_eq!(result.shop.as_ref().unwrap().sources[0].items[0].quantity, 1);
-    assert!(!result.grants.iter().any(|grant| matches!(&grant.benefit, Benefit::Proficiency {..})));
+    assert_eq!(
+        result.shop.as_ref().unwrap().sources[0].items[0].quantity,
+        1
+    );
+    assert!(
+        !result
+            .grants
+            .iter()
+            .any(|grant| matches!(&grant.benefit, Benefit::Proficiency { .. }))
+    );
 }

@@ -82,7 +82,9 @@ impl<'a> Evaluation<'a> {
             || group.step == Some(ChoiceStep::Equipment)
             || legacy_kit(&group.id)
             || parent.is_some_and(|parent| parent.presentation.equipment)
-            || (group.equipment != Some(false) && inferred == Some(ChoiceStep::Equipment));
+            || (group.step.is_none()
+                && group.equipment != Some(false)
+                && inferred == Some(ChoiceStep::Equipment));
         let step = if equipment {
             ChoiceStep::Equipment
         } else {
@@ -177,16 +179,33 @@ impl<'a> Evaluation<'a> {
     }
 
     fn entry_benefit(&self, row: &CatalogEntry, quantity: u64) -> ChoiceBenefit {
-        let entry = row.reference.clone();
-        let benefit = if super::proficiencies::direct(&row.kind) {
-            Benefit::Proficiency { entry }
-        } else {
-            Benefit::Entry { entry, quantity }
-        };
+        if super::proficiencies::direct(&row.kind) {
+            return Self::proficiency_benefit(row);
+        }
         ChoiceBenefit {
-            benefit,
+            benefit: Benefit::Entry {
+                entry: row.reference.clone(),
+                quantity,
+            },
             name: Some(row.name.clone()),
             coin: crate::builder::shop::currency(self.catalog, row).map(|(coin, _)| coin),
+            proficiency_category: None,
+        }
+    }
+
+    fn proficiency_benefit(row: &CatalogEntry) -> ChoiceBenefit {
+        let proficiency_category = if row.kind == "proficiency" {
+            row.data["category"].as_str().map(str::to_owned)
+        } else {
+            None
+        };
+        ChoiceBenefit {
+            benefit: Benefit::Proficiency {
+                entry: row.reference.clone(),
+            },
+            name: Some(row.name.clone()),
+            coin: None,
+            proficiency_category,
         }
     }
 
@@ -204,6 +223,7 @@ impl<'a> Evaluation<'a> {
             benefit,
             name: Some(name),
             coin: None,
+            proficiency_category: None,
         })
     }
 
@@ -223,6 +243,7 @@ impl<'a> Evaluation<'a> {
                 },
                 name: None,
                 coin: None,
+                proficiency_category: None,
             };
             return Some(
                 self.starting_set(source, scope, set)
@@ -247,13 +268,7 @@ impl<'a> Evaluation<'a> {
                 return Some(self.entry_benefit(row, quantity.unwrap_or(1)));
             }
             Grant::Proficiency { entry } => {
-                let row = target(&entry.target)?;
-                (
-                    Benefit::Proficiency {
-                        entry: row.reference.clone(),
-                    },
-                    Some(row.name.clone()),
-                )
+                return Some(Self::proficiency_benefit(target(&entry.target)?));
             }
             grant @ (Grant::Expertise { .. } | Grant::WeaponMastery { .. }) => {
                 let selection = if matches!(grant, Grant::Expertise { .. }) {
@@ -287,6 +302,7 @@ impl<'a> Evaluation<'a> {
             benefit,
             name,
             coin: None,
+            proficiency_category: None,
         })
     }
 
