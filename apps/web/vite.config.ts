@@ -27,6 +27,7 @@ function precacheShell(): Plugin {
           fingerprint.update(name).update(output.type === 'asset' ? output.source : output.code);
         }
         const cacheName = `grimoria-shell-${fingerprint.digest('hex').slice(0, 20)}`;
+        const pin = (path: string) => `${path}?grimoria-shell=${cacheName}`;
         const index = bundle['index.html'];
         if (index?.type !== 'asset' || typeof index.source !== 'string') {
           throw new Error('Missing built Grimoria document');
@@ -34,9 +35,16 @@ function precacheShell(): Plugin {
         index.source = index.source
           .replace('<head>', `<head>\n    <meta name="grimoria-shell" content="${cacheName}" />`);
         for (const path of files.keys()) {
-          index.source = index.source.replaceAll(`href="${path}"`, `href="${path}?grimoria-shell=${cacheName}"`);
+          index.source = index.source.replaceAll(`href="${path}"`, `href="${pin(path)}"`);
         }
+        const manifestPath = '/manifest.webmanifest';
+        const manifest = JSON.parse(files.get(manifestPath)!.toString()) as { icons: { src: string }[] };
+        for (const icon of manifest.icons) icon.src = pin(icon.src);
+        const manifestSource = JSON.stringify(manifest, null, 2) + '\n';
+        this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: manifestSource });
+
         const contents = new Map<string, Uint8Array | string>(files);
+        contents.set(manifestPath, manifestSource);
         contents.set('/', index.source);
         for (const [name, output] of Object.entries(bundle)) {
           if (name.startsWith('assets/')) contents.set(`/${name}`, output.type === 'asset' ? output.source : output.code);
