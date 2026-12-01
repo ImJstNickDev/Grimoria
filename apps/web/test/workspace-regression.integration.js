@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 
 // Run against an isolated, uninitialized Grimoria instance serving the production build.
 // QA_PLAYWRIGHT_MODULE can point to an existing Playwright installation.
@@ -27,6 +28,18 @@ function campaignPage(page, name) {
 
 function button(page, name) {
   return page.getByRole('button', { name, exact: true });
+}
+
+async function open(page, url, reload = false) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await (reload ? page.reload() : page.goto(url));
+    } catch (error) {
+      // Local container network changes can briefly interrupt Chromium navigation.
+      if (attempt === 2 || !String(error.message).includes('ERR_NETWORK_CHANGED')) throw error;
+      await delay(250);
+    }
+  }
 }
 
 async function expectTitle(page, title) {
@@ -83,12 +96,12 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
   for (const context of [owner, dm, player]) context.setDefaultTimeout(7500);
   const run = name => !only || only === name;
   try {
-    await page.goto('/');
+    await open(page, '/');
     if (run('title')) await expectTitle(page, 'Grimoria · Configurazione iniziale');
-    await request(owner, '/api/v1/setup', 201, 'POST', { ...ownerAccount, token: setupToken });
+    const primary = await request(owner, '/api/v1/setup', 201, 'POST', { ...ownerAccount, token: setupToken });
     const registration = await request(owner, instanceInvites, 201, 'POST', { maxUses: 2, expiresInHours: 2 });
     if (run('title')) {
-      await playerPage.goto(`/#register=${registration.token}`);
+      await open(playerPage, `/#register=${registration.token}`);
       await expectTitle(playerPage, 'Grimoria · Registrazione');
     }
     const dmUser = await request(dm, '/api/v1/auth/register', 201, 'POST', { ...dmAccount, token: registration.token });
@@ -102,11 +115,11 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
     if (run('title')) {
       const guest = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
       const guestPage = await guest.newPage();
-      await guestPage.goto('/');
+      await open(guestPage, '/');
       await expectTitle(guestPage, 'Grimoria · Accesso');
       await guest.close();
     }
-    await page.reload();
+    await open(page, '/', true);
     await workspacePage(page, 'Campagne').waitFor();
     if (run('title')) {
       const marker = await page.evaluate(() => (window.__qaNavigation = Math.random()));
@@ -216,6 +229,30 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
         await request(owner, instanceInvites + '/' + latest.id, 204, 'DELETE', {});
         await button(page, 'Aggiorna elenco').click();
         await field.waitFor({ state: 'hidden' });
+
+        const accountPath = '/api/v1/admin/accounts/';
+        await request(owner, accountPath + dmUser.id, 200, 'PATCH', { role: 'owner' });
+        await button(page, 'Crea invito').click();
+        await field.waitFor();
+        await request(dm, accountPath + primary.id, 200, 'PATCH', { role: 'admin' });
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await button(page, 'Crea invito').waitFor({ state: 'detached' });
+        await field.waitFor({ state: 'detached' });
+        await request(dm, accountPath + primary.id, 200, 'PATCH', { role: 'owner' });
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await button(page, 'Crea invito').waitFor();
+        await field.waitFor({ state: 'detached' });
+        await request(owner, accountPath + dmUser.id, 200, 'PATCH', { role: 'member' });
+
+        await button(page, 'Crea invito').click();
+        await field.waitFor();
+        await decide(page, () => button(page, 'Esci').click(), true, /link di registrazione/u);
+        await button(page, 'Accedi').waitFor();
+        await request(owner, '/api/v1/auth/login', 200, 'POST', { username: ownerAccount.username, password: ownerAccount.password });
+        await open(page, '/', true);
+        await navigateAdmin();
+        await button(page, 'Crea invito').waitFor();
+        await field.waitFor({ state: 'detached' });
         console.log('PASS one-time instance invite confirmation, copying, concealment and revocation');
       }
       await workspacePage(page, 'Campagne').click();
@@ -228,7 +265,7 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
         await page.getByRole('heading', { name: value, exact: true }).waitFor();
         await button(page, 'Tutte le campagne').click();
       });
-      await playerPage.goto('/');
+      await open(playerPage, '/');
       await playerPage.getByRole('button', { name: /Campagna di prova/u }).click();
       await campaignPage(playerPage, 'Personaggi').click();
       await checkText(playerPage.getByLabel('Nome del personaggio'), button(playerPage, 'Crea personaggio'), 100, async value => {
@@ -239,11 +276,13 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
       await campaignPage(playerPage, 'Partecipanti').click();
       await playerPage.getByLabel('Come vuoi apparire alla campagna?').selectOption('alias');
       await checkText(playerPage.getByLabel('Alias narrativo'), button(playerPage, 'Salva identità'), 100, async value => {
+        const reply = playerPage.waitForResponse(response => response.url().endsWith('/identity') && response.request().method() === 'PUT');
         await button(playerPage, 'Salva identità').click();
-        const reply = playerPage.getByText('Identità pubblica aggiornata.', { exact: true });
-        await reply.waitFor();
+        const saved = await reply;
+        assert.equal(saved.status(), 200);
+        assert.ok((await saved.json()).alias === value);
         const identity = await request(player, `${campaign(demo.id)}/identity`, 200);
-        assert.equal(identity.alias === value, true);
+        assert.ok(identity.alias === value);
       });
 
       const live = await request(owner, `${campaign(demo.id)}/sessions`, 200, 'POST', {});
@@ -281,13 +320,17 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
       await request(dm, `${campaign(demo.id)}/assets/${shared.id}`, 204, 'DELETE');
       await download.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.activeElement?.matches('[aria-label="Allegati"]'));
-      await workspacePage(page, 'Campagne').focus();
+      await page.route('**/assets', async route => {
+        await workspacePage(page, 'Campagne').focus();
+        return route.continue();
+      }, { times: 1 });
+      await field.focus();
       await upload('third.txt');
       await page.getByRole('link', { name: 'Scarica third.txt' }).waitFor();
       assert.equal(await workspacePage(page, 'Campagne').evaluate(node => document.activeElement === node), true);
       assert.equal(await field.evaluate(node => node.files[0]?.name), 'draft.txt');
       const assistantPage = await dm.newPage();
-      await assistantPage.goto('/');
+      await open(assistantPage, '/');
       await assistantPage.getByRole('button', { name: /Campagna di prova/u }).click();
       await campaignPage(assistantPage, 'Allegati').click();
       const revokedField = assistantPage.getByLabel('File', { exact: true });

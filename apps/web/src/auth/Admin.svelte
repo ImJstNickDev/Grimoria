@@ -31,6 +31,7 @@
   let newLink = $state('');
   let newInviteId = $state('');
   let disposed = false;
+  let createRequest: AbortController | undefined;
   let copyMessage = $state('');
   let copied = $state(false);
   let revoking = $state('');
@@ -70,6 +71,7 @@
 
   $effect(() => {
     if (!owner) {
+      createRequest?.abort();
       invites = undefined;
       clearInvite();
       return;
@@ -91,6 +93,7 @@
 
   onDestroy(() => {
     disposed = true;
+    createRequest?.abort();
     creating = false;
     clearInvite();
   });
@@ -104,6 +107,8 @@
     event.preventDefault();
     if (!owner || creating || revoking || loadingInvites) return;
     if (uncopiedInvite && !window.confirm('Vuoi creare un altro invito? Il link di registrazione precedente andrà perso.')) return;
+    const request = new AbortController();
+    createRequest = request;
     creating = true;
     invitesError = '';
     copyMessage = '';
@@ -112,8 +117,9 @@
       const { token, ...invite } = await api<InstanceInvite & { token: string }>('/admin/invites', {
         method: 'POST',
         body: { maxUses, expiresInHours },
+        signal: request.signal,
       });
-      if (disposed || !owner) return;
+      if (request.signal.aborted || !owner) return;
       copied = false;
       newInviteId = invite.id;
       newLink = new URL(inviteFragment('register', token), window.location.origin).href;
@@ -124,8 +130,9 @@
       await tick();
       linkField?.focus();
     } catch (error) {
-      invitesError = errorMessage(error, 'Impossibile creare l’invito. Verifica durata e utilizzi.');
+      if (!request.signal.aborted) invitesError = errorMessage(error, 'Impossibile creare l’invito. Verifica durata e utilizzi.');
     } finally {
+      createRequest = undefined;
       if (!disposed) creating = false;
     }
   }
@@ -154,7 +161,7 @@
 
   function copySelection(event: ClipboardEvent) {
     const field = event.currentTarget as HTMLInputElement;
-    if (field.selectionStart === 0 && field.selectionEnd === field.value.length) copied = true;
+    if (event.isTrusted && field.selectionStart === 0 && field.selectionEnd === field.value.length) copied = true;
   }
 
   async function hideInvite() {

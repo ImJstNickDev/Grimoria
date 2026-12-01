@@ -149,7 +149,7 @@
 </script>
 
 <svelte:head>
-  <title>{showStatus || (!platform && serverCheck && serverCheck.kind !== 'ready')
+  <title>{showStatus || (!platform && (browserOffline || serverCheck))
     ? 'Grimoria · Stato del server'
     : shellTitle ? 'Grimoria · ' + shellTitle : 'Grimoria'}</title>
 </svelte:head>
