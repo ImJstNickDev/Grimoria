@@ -9,7 +9,7 @@ pub(super) mod transcribed_item;
 use axum::Router;
 use sqlx::PgPool;
 
-pub use batch::maintain_import_batches;
+pub use batch::{maintain_import_batches, work_import_batches};
 
 pub(super) fn routes() -> Router<PgPool> {
     install::routes()

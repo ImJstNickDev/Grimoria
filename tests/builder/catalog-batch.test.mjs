@@ -64,6 +64,61 @@ async function observeProgress(page) {
   };
 }
 
+const batchRequest = /\/admin\/catalog\/batches\/([0-9a-f-]+)\/(files\/\d+|start|progress)$/;
+const activationRequest = /\/admin\/catalog\/batches\/[0-9a-f-]+\/(start|progress)$/;
+
+async function interruptActivation(page) {
+  const requests = [];
+  const navigations = [];
+  let lostStartStatus;
+  let interruptedProgress = false;
+
+  function recordRequest(request) {
+    const match = new URL(request.url()).pathname.match(batchRequest);
+    if (match) requests.push({ id: match[1], operation: match[2], method: request.method() });
+  }
+
+  function recordNavigation(frame) {
+    if (frame === page.mainFrame()) navigations.push(frame.url());
+  }
+
+  async function interrupt(route) {
+    const request = route.request();
+    const operation = new URL(request.url()).pathname.split('/').at(-1);
+    if (operation === 'start' && request.method() === 'POST' && lostStartStatus === undefined) {
+      // The server does real work. Only the browser-facing response is lost.
+      const response = await route.fetch({ maxRedirects: 0 });
+      lostStartStatus = response.status();
+      await response.dispose();
+      await route.abort('connectionreset');
+    } else if (operation === 'progress' && lostStartStatus === 202 && !interruptedProgress) {
+      interruptedProgress = true;
+      await route.abort('timedout');
+    } else {
+      await route.continue();
+    }
+  }
+
+  page.on('request', recordRequest);
+  page.on('framenavigated', recordNavigation);
+  await page.route(activationRequest, interrupt);
+  return async () => {
+    await page.unroute(activationRequest, interrupt);
+    page.off('request', recordRequest);
+    page.off('framenavigated', recordNavigation);
+    assert.equal(lostStartStatus, 202, 'Il server ha accettato il lavoro prima che il browser perdesse la risposta');
+    assert.equal(interruptedProgress, true, 'Anche un tentativo di lettura dello stato è stato interrotto');
+    assert.deepEqual(navigations, [], 'L’importer recupera l’esito nella pagina corrente');
+    const start = requests.find(request => request.operation === 'start' && request.method === 'POST');
+    assert.ok(start);
+    assert.deepEqual(new Set(requests.map(request => request.id)), new Set([start.id]), 'Upload, avvio e recupero usano lo stesso UUID');
+    assert.deepEqual(requests.filter(request => request.operation.startsWith('files/')).map(request => request.operation),
+      ['files/0', 'files/1'], 'Il recupero non trasmette di nuovo gli archivi già ricevuti');
+    assert.ok(requests.filter(request => request.operation === 'progress' && request.method === 'GET').length >= 2,
+      'Il client riprende la lettura dopo l’interruzione');
+  };
+}
+
 export async function catalogBatchJourney({ owner, dm }) {
   // The main Builder suite provisions the sole instance Owner before starting this journey.
   const context = await dm.context.browser().newContext({
@@ -106,6 +161,7 @@ export async function catalogBatchJourney({ owner, dm }) {
     await picker.setInputFiles([bank, handbooks]);
     assert.deepEqual(await chosenFiles.locator(':scope > li strong').allTextContents(), ['bank.zip', 'handbooks.json']);
     const readProgress = await observeProgress(page);
+    const checkRecovery = await interruptActivation(page);
     let observations;
     try {
       await activate.click();
@@ -113,6 +169,7 @@ export async function catalogBatchJourney({ owner, dm }) {
     } finally {
       observations = await readProgress();
     }
+    await checkRecovery();
     for (const name of ['Upload dei file', 'Attivazione delle release']) {
       const phase = observations.filter(bar => bar.name === name);
       assert.ok(phase.some(bar => bar.fraction !== null && bar.fraction < 1), `La barra «${name}» compare durante l’importazione`);
