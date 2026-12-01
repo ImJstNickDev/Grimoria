@@ -11,7 +11,7 @@ export function getInstallContext({ userAgent, vendor, maxTouchPoints }: Pick<Na
     return hasHomeScreen ? 'home-screen' : 'safari-dock';
   }
 
-  if (/\b(?:CriOS|FxiOS)\/\d/.test(userAgent)) return 'home-screen';
+  if (/\b(?:CriOS|FxiOS|EdgiOS)\/\d/.test(userAgent)) return 'home-screen';
   if (/\bAndroid\b/.test(userAgent) && /\bFirefox\/\d/.test(userAgent)) return 'firefox-android';
   return 'browser';
 }

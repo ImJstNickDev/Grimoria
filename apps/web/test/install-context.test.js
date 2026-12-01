@@ -36,6 +36,19 @@ test('offers manual instructions for Chrome and Firefox on iOS', () => {
   }
 });
 
+test('offers Home Screen instructions for Edge on iOS and iPadOS', () => {
+  for (const platform of ['iPhone; CPU iPhone OS 26_0 like Mac OS X', 'Macintosh; Intel Mac OS X 10_15_7']) {
+    const userAgent = `Mozilla/5.0 (${platform}) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/158.0.0.0 Safari/605.1.15`;
+    assert.equal(getInstallContext({ ...chrome, userAgent, maxTouchPoints: 5 }), 'home-screen');
+  }
+});
+
+test('lets Edge on desktop and Android use its native install signal', () => {
+  for (const product of ['Edg/158.0.0.0', 'EdgA/158.0.0.0']) {
+    assert.equal(getInstallContext({ ...chrome, userAgent: chrome.userAgent + ' ' + product }), 'browser');
+  }
+});
+
 test('recognizes manual installation in Firefox for Android without assuming it in desktop Firefox', () => {
   const userAgent = 'Mozilla/5.0 (Android 16; Tablet; rv:151.0) Gecko/151.0 Firefox/151.0';
   assert.equal(getInstallContext({ ...chrome, userAgent }), 'firefox-android');
