@@ -813,7 +813,7 @@ async function setOriginPip(page, ability, value, mode) {
   assert.equal(await radio.isChecked(), true, `${ability} ${value}`);
 }
 
-async function compareCardDetail(page, name, text, step, side) {
+async function compareCardDetail(page, name, text, step, side, verify) {
   const details = button(page, `Dettagli di ${name}`);
   const radio = choice(page, name);
   const wasSelected = await radio.isChecked();
@@ -840,6 +840,9 @@ async function compareCardDetail(page, name, text, step, side) {
       const expanded = await fullDescription.evaluate(el => el.closest('details').open);
       if (!expanded) await fullDescription.press('Enter');
     }
+    await description.waitFor();
+    await verify?.(inspector);
+    assert.equal(await radio.isChecked(), wasSelected, `${name}: la consultazione conserva la selezione a ${width} px`);
     const target = await close.boundingBox();
     assert.ok(target && target.width >= 44 && target.height >= 44, `${name}: azione di almeno 44 px`);
     const suffix = width === 360 ? 'mobile' : width === 820 ? 'tablet-verticale' : 'tablet-orizzontale';
@@ -852,6 +855,51 @@ async function compareCardDetail(page, name, text, step, side) {
   await description.waitFor({ state: 'hidden' });
   await assertFocus(details);
   await page.setViewportSize({ width: 820, height: 1180 });
+}
+
+async function backgroundDetailsBeforeSelection(page, actor, draftPath, draft) {
+  const changes = [];
+  const collectChange = request => {
+    const requestPath = new URL(request.url()).pathname;
+    if ((request.method() === 'PUT' && requestPath === `/api/v1${draftPath}`)
+      || (request.method() === 'POST' && requestPath === `/api/v1${draftPath}/evaluate`)) {
+      changes.push(request.method());
+    }
+  };
+  await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+  page.on('request', collectChange);
+  try {
+    for (const [name, description, screenshotName, abilities, equipment, proficiency] of [
+      ['Fabbricante di boe', 'Intaglia il legno che emerge dalla marea', '20-background',
+        'Forza, Destrezza, Saggezza', 'Rami, quantità e monete nella tappa Equipaggiamento e acquisti.', 'Sondaggi'],
+      ['Custode dei pali', 'Vegli da una piccola capanna sul molo.', '20-background-classico',
+        'Intelligenza, Carisma', 'Dettagli nella tappa Equipaggiamento e acquisti.'],
+    ]) {
+      assert.equal(await choice(page, name).isChecked(), false);
+      await compareCardDetail(page, name, description, screenshotName, 'left', async inspector => {
+        await heading(inspector, name).waitFor();
+        const benefits = inspector.getByRole('list', { name: 'Concessioni dichiarate', exact: true });
+        const increases = benefits.getByRole('listitem').filter({ has: heading(page, 'Aumenti di caratteristica') });
+        await increases.getByText(abilities, { exact: true }).waitFor();
+        const gear = benefits.getByRole('listitem').filter({ has: heading(page, 'Dotazione') });
+        await gear.getByText(equipment, { exact: true }).waitFor();
+        if (proficiency) {
+          const proficiencies = benefits.getByRole('listitem').filter({ has: heading(page, 'Competenze e lingue') });
+          await proficiencies.getByText(proficiency, { exact: true }).waitFor();
+        }
+      });
+    }
+    await moveToStep(page, 'Classe', 'keyboard');
+    await moveToStep(page, 'Background', 'touch');
+    const selected = page.getByRole('radio').and(page.locator('input:checked'));
+    assert.equal(await selected.count(), 0);
+    const { value: saved } = await actor.request(draftPath);
+    assert.equal(saved.revision, draft.revision);
+    assert.deepEqual(saved.build, draft.build);
+    assert.deepEqual(changes, []);
+  } finally {
+    page.off('request', collectChange);
+  }
 }
 
 export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, ref }) {
@@ -906,7 +954,7 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     const { value: unmodified } = await actor.request(draftPath);
     assert.equal(unmodified.revision, subclass.revision);
     assert.deepEqual(unmodified.build, subclass.build);
-    await compareCardDetail(page, 'Fabbricante di boe', 'Intaglia il legno che emerge dalla marea', '20-background', 'left');
+    await backgroundDetailsBeforeSelection(page, actor, draftPath, subclass);
     await selectCard(page, 'Fabbricante di boe', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
     await chooseScores(page);

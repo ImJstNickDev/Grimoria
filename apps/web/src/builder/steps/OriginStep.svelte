@@ -1,6 +1,7 @@
 <script lang="ts">
   import { catalogName, referenceKey } from '../api';
   import type { Ability, Benefit, ChoiceView, EntryRef, Grant } from '../api';
+  import { backgroundAlternatives, backgroundTargetCategory, declaredBackgroundBenefits } from '../background-preview';
   import { equipmentChoice, wizardSteps } from '../draft-session';
   import { abilityLabels, diagnosticLabel } from '../labels';
   import { sameEntry, withOrigin } from '../origin-progression';
@@ -10,7 +11,6 @@
   import { catalogCard } from './choice-cards';
   import EntryDetails from './EntryDetails.svelte';
   import OptionDescription from './OptionDescription.svelte';
-  import type { CatalogDetail } from '../../catalog/api';
 
   let {campaignId, catalogRevision, catalogLoading, catalogUnavailable, input, evaluation, options, disabled, pending, onChange, step}: StepProps & {
     step: 'species' | 'background';
@@ -52,7 +52,7 @@
     {id: 'proficiency', name: 'Competenze e lingue', icon: '◇'},
     {id: 'equipment', name: 'Dotazione', icon: '▣'},
     {id: 'associated', name: 'Scelte associate', icon: '≡'},
-  ];
+  ] as const;
   const backgroundCategories = $derived.by(() => {
     const evaluated = categories.map(category => ({
       ...category,
@@ -75,26 +75,7 @@
     const kind = benefit.entry?.entryId.split('.')[0];
     if (benefit.modifier?.stat.startsWith('ability.')) return 'ability';
     if (benefit.kind === 'proficiency' || benefit.kind === 'expertise') return 'proficiency';
-    return targetCategory(kind);
-  }
-
-  function targetCategory(kind: string | undefined) {
-    if (kind === 'feat') return 'feat';
-    if (kind && ['proficiency', 'skill', 'language', 'tool'].includes(kind)) return 'proficiency';
-    if (kind && ['item', 'equipment', 'weapon', 'armor', 'shield', 'magic-item', 'currency'].includes(kind)) return 'equipment';
-    return 'associated';
-  }
-
-  function declaredBenefits(detail: CatalogDetail) {
-    const grants = Array.isArray(detail.data.grants) ? detail.data.grants : [];
-    const targets = grants.flatMap(grant => typeof grant?.entry?.target === 'string' ? [grant.entry.target] : []);
-    const grouped = categories.map(category => ({
-      ...category,
-      names: (detail.links ?? [])
-        .filter(link => targets.includes(link.target) && targetCategory(link.target.split('.')[0]) === category.id)
-        .map(link => link.name),
-    }));
-    return grouped.filter(category => category.names.length);
+    return backgroundTargetCategory(kind);
   }
 
   function choiceCategory(choice: ChoiceView) {
@@ -203,14 +184,38 @@
           {#if expanded && step === 'background' && card.id !== entryKey}
             <EntryDetails {campaignId} {catalogRevision} reference={card.reference} showMetadata={false} showFacts={false} factsFirst>
               {#snippet children(detail)}
-                {@const declared = declaredBenefits(detail)}
-                {#if declared.length}
+                {@const declared = declaredBackgroundBenefits(detail)}
+                {@const shown = categories.filter(({id}) => id === 'ability' ? declared.abilities.length
+                  : declared[id].granted.size || declared[id].hasChoice)}
+                {#if shown.length}
                   <ul class="origin-categories" aria-label="Concessioni dichiarate">
-                    {#each declared as category (category.id)}
+                    {#each shown as category (category.id)}
                       <li>
                         <h4><span aria-hidden="true">{category.icon}</span>{category.name}</h4>
-                        {#if category.id === 'equipment'}<p class="campaign-muted">Dettagli nella tappa Equipaggiamento e acquisti.</p>
-                        {:else}<p>{category.names.join(', ')}</p>{/if}
+                        {#if category.id === 'ability'}
+                          <p>{declared.abilities.map(ability => abilityLabels[ability]).join(', ')}</p>
+                        {:else if category.id === 'equipment'}
+                          <p class="campaign-muted">{declared.equipment.hasChoice
+                            ? 'Rami, quantità e monete nella tappa Equipaggiamento e acquisti.'
+                            : 'Dettagli nella tappa Equipaggiamento e acquisti.'}</p>
+                        {:else}
+                          {@const summary = declared[category.id]}
+                          {@const alternatives = backgroundAlternatives(summary)}
+                          {#if summary.granted.size}<p>{[...summary.granted].join(', ')}</p>{/if}
+                          {#if alternatives.visible.length}
+                            <p class="campaign-muted">Alternative dichiarate · {alternatives.visible.join(', ')}</p>
+                            {#if alternatives.more.length}
+                              <details>
+                                <summary>{alternatives.more.length === 1 ? '1 altra alternativa' : `${alternatives.more.length} altre alternative`}</summary>
+                                <ul class="origin-grants">
+                                  {#each alternatives.more as name (name)}<li>{name}</li>{/each}
+                                </ul>
+                              </details>
+                            {/if}
+                          {:else if summary.hasChoice && !summary.granted.size}
+                            <p class="campaign-muted">Scelte nella tappa Competenze e lingue.</p>
+                          {/if}
+                        {/if}
                       </li>
                     {/each}
                   </ul>

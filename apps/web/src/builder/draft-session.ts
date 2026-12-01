@@ -56,7 +56,7 @@ export function visitedWizardSteps(evaluation: Evaluation | null | undefined) {
   return hasSubclassStep(evaluation) ? wizardSteps : logicalSteps;
 }
 
-function isLegacyKitPath(path: string) {
+export function isLegacyKitPath(path: string) {
   return /(?:^|\/)starting-equipment(?:-\d+)?(?:\/|$)/.test(path);
 }
 
