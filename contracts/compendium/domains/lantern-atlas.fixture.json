@@ -1,0 +1,1047 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "synthetic.lantern",
+    "name": "The Lantern Atlas",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "lantern",
+        "name": "The Lantern Atlas",
+        "edition": "system",
+        "family": "atlas"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "class.lantern.keeper",
+      "kind": "class",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Lantern Keeper",
+          "description": "Each keeper carries a book of changing maps.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "levels": [
+          {
+            "level": 1,
+            "features": [
+              {
+                "target": "feature.lantern.fold"
+              }
+            ],
+            "resources": [
+              {
+                "target": "progression.lantern.margin"
+              }
+            ]
+          },
+          {
+            "level": 2
+          },
+          {
+            "level": 3
+          },
+          {
+            "level": 4
+          },
+          {
+            "level": 5,
+            "subclasses": [
+              {
+                "target": "subclass.lantern.indexer"
+              }
+            ]
+          },
+          {
+            "level": 6
+          },
+          {
+            "level": 7
+          },
+          {
+            "level": 8
+          },
+          {
+            "level": 9
+          },
+          {
+            "level": 10
+          },
+          {
+            "level": 11
+          },
+          {
+            "level": 12
+          },
+          {
+            "level": 13
+          },
+          {
+            "level": 14
+          },
+          {
+            "level": 15
+          },
+          {
+            "level": 16
+          },
+          {
+            "level": 17
+          },
+          {
+            "level": 18
+          },
+          {
+            "level": 19
+          },
+          {
+            "level": 20
+          }
+        ],
+        "hitDie": "d8"
+      },
+      "relations": []
+    },
+    {
+      "id": "subclass.lantern.indexer",
+      "kind": "subclass",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Margin Indexer",
+          "description": "An indexer reads the empty corners.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "parent": {
+          "target": "class.lantern.keeper"
+        },
+        "levels": [
+          {
+            "level": 5,
+            "features": [
+              {
+                "target": "feature.lantern.fold"
+              }
+            ]
+          },
+          {
+            "level": 9,
+            "grants": [
+              {
+                "kind": "entry",
+                "entry": {
+                  "target": "trait.lantern.corner"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "progression.lantern.margin",
+      "kind": "progression",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Margin Progression",
+          "description": "The notes expand as the keeper travels.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "resource": {
+          "target": "resource.lantern.marks"
+        },
+        "levels": [
+          {
+            "level": 1,
+            "maximum": 2
+          },
+          {
+            "level": 5,
+            "maximum": 4
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "resource.lantern.marks",
+      "kind": "resource",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Margin Marks",
+          "description": "A measure of a keeper’s remaining space.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "maximum": 2,
+        "recovery": "long-rest",
+        "unit": "marks"
+      },
+      "relations": []
+    },
+    {
+      "id": "feature.lantern.fold",
+      "kind": "feature",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Map Fold",
+          "description": "Fold a corner into a small paper ledge.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "grants": [
+          {
+            "kind": "entry",
+            "entry": {
+              "target": "option.lantern.ink"
+            }
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "option.lantern.ink",
+      "kind": "option",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Pocket Ink",
+          "description": "One margin holds an extra spot of ink.",
+          "aliases": []
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "species.lantern.vellum",
+      "kind": "species",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Vellum Folk",
+          "description": "Travelers who bear living patterns.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "traits": [
+          {
+            "target": "trait.lantern.corner"
+          }
+        ],
+        "movement": [
+          {
+            "mode": "walk",
+            "feet": 25
+          }
+        ],
+        "size": [
+          "medium"
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "lineage.lantern.reed",
+      "kind": "lineage",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Reed Lineage",
+          "description": "Their long fingers bend like reeds.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "parent": {
+          "target": "species.lantern.vellum"
+        },
+        "grants": [
+          {
+            "kind": "entry",
+            "entry": {
+              "target": "option.lantern.ink"
+            }
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "trait.lantern.corner",
+      "kind": "trait",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Corner Sense",
+          "description": "Feel the direction of a folded edge.",
+          "aliases": []
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "background.lantern.lamplighter",
+      "kind": "background",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Gutter Lamplighter",
+          "description": "A watcher of dim crossings.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "abilityOptions": [
+          {
+            "choose": 2,
+            "abilities": [
+              "int",
+              "wis",
+              "cha"
+            ],
+            "increase": 1
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "feat.lantern.reread",
+      "kind": "feat",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Second Reading",
+          "description": "Practice a technique that depends on attention.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "prerequisites": [
+          {
+            "kind": "ability",
+            "ability": "wis",
+            "minimum": 12
+          }
+        ],
+        "grants": [
+          {
+            "kind": "entry",
+            "entry": {
+              "target": "feature.lantern.fold"
+            }
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "feat.lantern.branch",
+      "kind": "feat",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Branching Sketch",
+          "description": "Choose a discipline and then a medium.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "choices": [
+          {
+            "id": "discipline",
+            "min": 1,
+            "max": 1,
+            "options": [
+              {
+                "id": "diagram",
+                "choices": [
+                  {
+                    "id": "medium",
+                    "min": 1,
+                    "max": 1,
+                    "options": [
+                      {
+                        "id": "ink",
+                        "grants": [
+                          {
+                            "kind": "entry",
+                            "entry": {
+                              "target": "option.lantern.ink"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "edge",
+                        "entry": {
+                          "target": "trait.lantern.corner"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "plain",
+                "grants": [
+                  {
+                    "kind": "entry",
+                    "entry": {
+                      "target": "feature.lantern.fold"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.lantern.fan",
+      "kind": "spell",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Paper Fan",
+          "description": "Project an arc of ink ahead of the caster.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "level": 1,
+        "school": "cartography",
+        "castingTime": {
+          "amount": 1,
+          "unit": "action"
+        },
+        "range": {
+          "kind": "self"
+        },
+        "components": {
+          "verbal": true
+        },
+        "concentration": false,
+        "area": {
+          "shape": "cone",
+          "origin": "caster",
+          "orientation": "direction",
+          "lengthFeet": 15
+        },
+        "duration": {
+          "kind": "instantaneous"
+        },
+        "visual": "instant"
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.lantern.pool",
+      "kind": "spell",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Ink Pool",
+          "description": "A circle of pale ink floats above the floor.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "level": 1,
+        "school": "cartography",
+        "castingTime": {
+          "amount": 1,
+          "unit": "action"
+        },
+        "range": {
+          "kind": "distance",
+          "feet": 35
+        },
+        "components": {
+          "verbal": true
+        },
+        "concentration": true,
+        "area": {
+          "shape": "sphere",
+          "origin": "point",
+          "orientation": "none",
+          "radiusFeet": 5
+        },
+        "duration": {
+          "kind": "timed",
+          "amount": 2,
+          "unit": "round",
+          "endsOn": [
+            "elapsed",
+            "concentration-lost",
+            "dismissed"
+          ]
+        },
+        "visual": "persistent"
+      },
+      "relations": []
+    },
+    {
+      "id": "currency.lantern.disc",
+      "kind": "currency",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Brass Disc",
+          "description": "A polished token, struck with an empty frame.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "symbol": "bd"
+      },
+      "relations": []
+    },
+    {
+      "id": "item.lantern.case",
+      "kind": "item",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Map Case",
+          "description": "A tube that keeps tiny maps dry.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "cost": {
+          "amount": 4,
+          "currency": {
+            "target": "currency.lantern.disc"
+          }
+        },
+        "weightLb": 1
+      },
+      "relations": []
+    },
+    {
+      "id": "equipment.lantern.stand",
+      "kind": "equipment",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Book Stand",
+          "description": "A folding stand for damp paper.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "tags": [
+          "portable"
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "weapon.lantern.nib",
+      "kind": "weapon",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Iron Nib",
+          "description": "An oversized nib with a cork handle.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "category": "melee",
+        "damage": [
+          {
+            "type": {
+              "target": "damage-type.lantern.paper-cut"
+            },
+            "dice": {
+              "count": 1,
+              "sides": 4
+            }
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "armor.lantern.folio",
+      "kind": "armor",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Folio Vest",
+          "description": "A set of lacquered paper plates.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "armorClass": 13
+      },
+      "relations": []
+    },
+    {
+      "id": "shield.lantern.cover",
+      "kind": "shield",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Ledger Cover",
+          "description": "A hard cover with leather straps.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "armorBonus": 2
+      },
+      "relations": []
+    },
+    {
+      "id": "magic-item.lantern.reel",
+      "kind": "magic-item",
+      "source": "lantern",
+      "revision": 2,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Margin Reel",
+          "description": "A brass wheel winds spare margins.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "base": {
+          "target": "item.lantern.case"
+        },
+        "charges": {
+          "maximum": 3,
+          "recharge": "dawn",
+          "amount": 1
+        },
+        "rarity": "rare"
+      },
+      "relations": []
+    },
+    {
+      "id": "creature.lantern.moth",
+      "kind": "creature",
+      "source": "lantern",
+      "revision": 3,
+      "visibility": "dm",
+      "translations": {
+        "en": {
+          "name": "Inset Moth",
+          "description": "A small moth nesting inside an atlas.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "statBlock": {
+          "size": "small",
+          "abilities": {
+            "str": 7,
+            "dex": 15,
+            "con": 13,
+            "int": 6,
+            "wis": 12,
+            "cha": 9
+          },
+          "armorClass": 12,
+          "hitPoints": 9,
+          "movement": [
+            {
+              "mode": "fly",
+              "feet": 30
+            }
+          ],
+          "defenses": {
+            "resistances": [
+              {
+                "target": "damage-type.lantern.paper-cut"
+              }
+            ]
+          },
+          "traits": [
+            {
+              "name": "Quiet pages",
+              "description": "The keeper folds one bright corner of the page."
+            }
+          ],
+          "actions": [
+            {
+              "name": "Flick",
+              "entry": {
+                "target": "action.lantern.flick"
+              }
+            }
+          ],
+          "reactions": [
+            {
+              "name": "Crinkle",
+              "description": "The keeper folds one bright corner of the page."
+            }
+          ]
+        },
+        "vtt": {
+          "size": "small",
+          "footprint": {
+            "width": 1,
+            "height": 1
+          }
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "npc.lantern.cartographer",
+      "kind": "npc",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {
+        "en": {
+          "name": "Cartographer of Rills",
+          "description": "A careful surveyor of hidden streams.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "statBlock": {
+          "hitPoints": 12
+        },
+        "vtt": {
+          "size": "medium"
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "action.lantern.flick",
+      "kind": "action",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Page Flick",
+          "description": "Send a folded corner spinning.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "economy": "action"
+      },
+      "relations": []
+    },
+    {
+      "id": "condition.lantern.creased",
+      "kind": "condition",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Creased",
+          "description": "A sharp crease slows the affected creature.",
+          "aliases": []
+        },
+        "it": {
+          "name": "Piegatura",
+          "description": "Una piega profonda rallenta la creatura.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "effects": [
+          {
+            "target": "effect.lantern.drag"
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "effect.lantern.drag",
+      "kind": "effect",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Paper Drag",
+          "description": "A fold catches the moving air.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "modifiers": [
+          {
+            "stat": "movement.walk",
+            "operation": "add",
+            "value": -5,
+            "unit": "feet"
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "table.lantern.visitors",
+      "kind": "table",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {
+        "en": {
+          "name": "Visitors at the Lamp",
+          "description": "Read the entries from top to bottom.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "columns": [
+          "Hour",
+          "Visitor"
+        ],
+        "rows": [
+          {
+            "cells": [
+              "Dawn",
+              "An inset moth"
+            ],
+            "references": [
+              {
+                "target": "creature.lantern.moth"
+              }
+            ]
+          },
+          {
+            "cells": [
+              "Noon",
+              "A cartographer"
+            ],
+            "references": [
+              {
+                "target": "npc.lantern.cartographer"
+              }
+            ]
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "rule.lantern.wet-ink",
+      "kind": "rule",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Wet Ink",
+          "description": "A ruling for moving a fresh inscription.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "variant": true,
+        "references": [
+          {
+            "target": "condition.lantern.creased"
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "setting.lantern.rills",
+      "kind": "setting",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "The Rills",
+          "description": "Small waterways divide the paper plain.",
+          "aliases": []
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "adventure.lantern.maproom",
+      "kind": "adventure",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "The Missing Maproom",
+          "description": "A surveyor needs help finding a room.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "references": [
+          {
+            "target": "setting.lantern.rills"
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "lore.lantern.marks",
+      "kind": "lore",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "The First Marks",
+          "description": "A story in the margins of an atlas.",
+          "aliases": []
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "damage-type.lantern.paper-cut",
+      "kind": "damage-type",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Paper Cut",
+          "description": "Damage from edged paper.",
+          "aliases": []
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "language.lantern.dashes",
+      "kind": "language",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Dashes",
+          "description": "A language of short lines.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "script": "strokes"
+      },
+      "relations": []
+    },
+    {
+      "id": "skill.lantern.tracing",
+      "kind": "skill",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Tracing",
+          "description": "Follow an ink line through a maze.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "ability": "wis"
+      },
+      "relations": []
+    },
+    {
+      "id": "proficiency.lantern.binding",
+      "kind": "proficiency",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Bookbinding",
+          "description": "Knowledge of stitching and binding.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "category": "craft"
+      },
+      "relations": []
+    }
+  ]
+}

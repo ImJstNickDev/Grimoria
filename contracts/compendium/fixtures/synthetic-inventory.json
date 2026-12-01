@@ -1,0 +1,8 @@
+{
+  "source": "moonlit",
+  "available": true,
+  "categories": ["rule"],
+  "entries": [
+    {"id": "rule.moonlit.silver-bell", "kind": "rule", "languages": ["en", "it"]}
+  ]
+}

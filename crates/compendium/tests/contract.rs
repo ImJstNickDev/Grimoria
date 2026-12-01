@@ -1,0 +1,213 @@
+use grimoria_compendium::{parse_pack, validate_relations};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn fixture(file: &str) -> Value {
+    serde_json::from_str(file).unwrap()
+}
+
+const ALMANAC: &str = include_str!("../../../contracts/compendium/fixtures/multisource.json");
+const SUPPLEMENT: &str = include_str!("../../../contracts/compendium/fixtures/supplement.json");
+
+#[test]
+fn editions_keep_distinct_ids_and_errata_keep_the_original_id() {
+    let original = parse_pack(&fixture(ALMANAC)).unwrap();
+    let older = &original.entries[0];
+    let newer = &original.entries[1];
+    assert_eq!(older.translations["en"].name, newer.translations["en"].name);
+    assert_ne!(older.id, newer.id);
+    assert_ne!(older.source, newer.source);
+    let mut errata = fixture(ALMANAC);
+    errata["manifest"]["version"] = json!("1.0.1");
+    errata["entries"][1]["revision"] = json!(2);
+    errata["entries"][1]["translations"]["en"]["description"] = json!("An amended example.");
+    let amended = parse_pack(&errata).unwrap();
+    assert_eq!(amended.entries[1].id, newer.id);
+    assert_eq!(amended.entries[1].revision, newer.revision + 1);
+}
+
+#[test]
+fn reports_unknown_schema_at_manifest_version() {
+    let mut input = fixture(ALMANAC);
+    input["manifest"]["schemaVersion"] = json!(8);
+    let errors = parse_pack(&input).unwrap_err();
+    assert_eq!(errors[0].path, "/manifest/schemaVersion");
+    assert_eq!(errors[0].code, "unsupported_schema_version");
+    assert!(errors[0].message.contains('8'));
+}
+
+#[test]
+fn supplement_can_extend_only_an_available_class_list() {
+    let base = parse_pack(&fixture(ALMANAC)).unwrap();
+    let spell = parse_pack(&fixture(SUPPLEMENT)).unwrap();
+    let installed = base
+        .entries
+        .iter()
+        .map(|e| (e.id.clone(), e.kind.clone()))
+        .collect();
+    assert!(validate_relations(&spell, &installed).is_empty());
+    let errors = validate_relations(&spell, &BTreeMap::new());
+    assert_eq!(errors[0].path, "/entries/0/relations/0/target");
+    assert_eq!(errors[0].code, "unresolved_reference");
+    let mut wrong = fixture(SUPPLEMENT);
+    wrong["entries"][0]["relations"][0]["target"] = json!("feat.glass2024.prism-keeper");
+    assert_eq!(parse_pack(&wrong).unwrap_err()[0].code, "wrong_target_kind");
+}
+
+#[test]
+fn rejects_duplicate_ids_missing_source_and_invalid_pins() {
+    let mut input = fixture(ALMANAC);
+    input["entries"][0]["id"] = input["entries"][1]["id"].clone();
+    input["entries"][0]["source"] = json!("unlisted");
+    input["manifest"]["dependencies"] = json!([{"id":"demo.other","version":"^1.0"}]);
+    let errors = parse_pack(&input).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.path == "/manifest/dependencies/0/version")
+    );
+    input["manifest"]["dependencies"] = json!([]);
+    let errors = parse_pack(&input).unwrap_err();
+    for code in ["duplicate_id", "unknown_source", "invalid_entry_id"] {
+        assert!(errors.iter().any(|e| e.code == code), "{errors:?}");
+    }
+}
+
+#[test]
+fn public_schema_matches_runtime_categories_and_validates_the_fixtures_offline() {
+    use grimoria_compendium::{ENVELOPE_SCHEMA, MANIFEST_SCHEMA, PACK_SCHEMA, domain_schema};
+
+    let envelope = fixture(ENVELOPE_SCHEMA);
+    let manifest = fixture(MANIFEST_SCHEMA);
+    let domains = fixture(domain_schema::DATA_SCHEMA);
+    let published = fixture(PACK_SCHEMA);
+    let registry = [&manifest, &envelope, &domains]
+        .into_iter()
+        .fold(jsonschema::Registry::new(), |registry, resource| {
+            registry
+                .add(resource["$id"].as_str().unwrap(), resource)
+                .unwrap()
+        })
+        .prepare()
+        .unwrap();
+    let validator = jsonschema::options()
+        .with_registry(&registry)
+        .build(&published)
+        .unwrap();
+    let expected = domain_schema::KINDS.to_vec();
+    let envelope_kinds = envelope
+        .pointer("/properties/entries/items/properties/kind/enum")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kind| kind.as_str().unwrap())
+        .collect::<Vec<_>>();
+    let dispatch = published
+        .pointer("/properties/entries/items/allOf")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    let dispatched = dispatch
+        .iter()
+        .map(|rule| rule["if"]["properties"]["kind"]["const"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(expected, envelope_kinds);
+    assert_eq!(expected, dispatched);
+    for input in [fixture(ALMANAC), fixture(SUPPLEMENT)] {
+        assert!(
+            validator.is_valid(&input),
+            "{:?}",
+            validator.validate(&input).err()
+        );
+    }
+    let mut broken = fixture(SUPPLEMENT);
+    broken["entries"][0]["data"]["level"] = json!(17);
+    assert!(!validator.is_valid(&broken));
+    let diagnostics = parse_pack(&broken).unwrap_err();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|e| e.path == "/entries/0/data/level")
+    );
+}
+
+#[test]
+fn dependency_resolution_checks_embedded_targets_at_their_field_path() {
+    let mut input = fixture(ALMANAC);
+    input["entries"][1]["data"]["levels"][0]["grants"] = json!([{
+        "kind":"entry","entry":{"target":"feature.mirror.lens"}
+    }]);
+    let pack = parse_pack(&input).unwrap();
+    let errors = validate_relations(&pack, &BTreeMap::new());
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].path,
+        "/entries/1/data/levels/0/grants/0/entry/target"
+    );
+    let available = BTreeMap::from([("feature.mirror.lens".to_owned(), "feature".to_owned())]);
+    assert!(validate_relations(&pack, &available).is_empty());
+}
+
+#[test]
+fn rejects_text_that_postgres_cannot_store_and_reports_escaped_pointers() {
+    let mut input = fixture(ALMANAC);
+    input["entries"][0]["translations"]["en"]["description"] = json!("Nul\0text");
+    let error = parse_pack(&input).unwrap_err().remove(0);
+    assert_eq!(error.path, "/entries/0/translations/en/description");
+    assert_eq!(error.code, "invalid_text");
+    let error =
+        grimoria_compendium::check_text_encoding(&json!({"a/b~": {"Nul\0key": 12}})).unwrap_err();
+    assert_eq!(error.path, "/a~1b~0");
+}
+
+#[test]
+fn missing_required_fields_report_the_complete_pointer() {
+    let mut input = fixture(ALMANAC);
+    input["manifest"].as_object_mut().unwrap().remove("sources");
+    let errors = parse_pack(&input).unwrap_err();
+    assert!(errors.iter().any(|error| error.path == "/manifest/sources"));
+}
+
+#[test]
+fn rejects_identifiers_too_long_for_composite_catalog_indexes() {
+    let mut input = fixture(ALMANAC);
+    input["entries"][0]["id"] = json!(format!("class.glass2014.{}", "a".repeat(256)));
+    assert!(
+        parse_pack(&input)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.path == "/entries/0/id")
+    );
+}
+
+#[test]
+fn distinguishes_variant_history_grants_prerequisites_and_citations() {
+    let mut input = fixture(ALMANAC);
+    let links = json!([
+        {"kind":"revisionOf","target":"class.glass2014.prism-keeper"},
+        {"kind":"variantOf","target":"class.glass2014.prism-keeper"},
+        {"kind":"grants","target":"feature.mirror.lens"},
+        {"kind":"prerequisite","target":"feat.mirror.study"},
+        {"kind":"references","target":"lore.mirror.introduction"}
+    ]);
+    input["entries"][1]["relations"] = links;
+    input["manifest"]["dependencies"] = json!([{"id":"demo.mirror","version":"1.0.0"}]);
+    let pack = parse_pack(&input).unwrap();
+    let dependencies = BTreeMap::from([
+        ("feature.mirror.lens".to_owned(), "feature".to_owned()),
+        ("feat.mirror.study".to_owned(), "feat".to_owned()),
+        ("lore.mirror.introduction".to_owned(), "lore".to_owned()),
+    ]);
+    assert!(validate_relations(&pack, &dependencies).is_empty());
+    for (index, wrong_kind) in ["feat", "spell", "setting", "adventure"].iter().enumerate() {
+        input["entries"][1]["relations"][index]["target"] =
+            json!(format!("{wrong_kind}.mirror.example"));
+    }
+    let errors = parse_pack(&input).unwrap_err();
+    assert_eq!(errors.len(), 4);
+    for (index, error) in errors.iter().enumerate() {
+        assert_eq!(error.path, format!("/entries/1/relations/{index}/target"));
+        assert_eq!(error.code, "wrong_target_kind");
+    }
+}

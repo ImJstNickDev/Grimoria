@@ -1,0 +1,26 @@
+{
+  "release": {
+    "schemaVersion": 1,
+    "id": "demo.moonlit-index",
+    "name": "Moonlit Index",
+    "version": "1.0.0",
+    "sources": [{"id": "moonlit", "name": "Moonlit Index", "edition": "2024", "family": "moonlit"}],
+    "languages": ["en", "it"],
+    "dependencies": []
+  },
+  "records": [
+    {
+      "key": "silver-bell",
+      "category": "rule",
+      "sourceId": "moonlit",
+      "revision": 1,
+      "visibility": "public",
+      "texts": {
+        "en": {"name": "Silver Bell", "description": "A fictional table signal."},
+        "it": {"name": "Campana d’argento", "description": "Un segnale da tavolo inventato."}
+      },
+      "attributes": {},
+      "links": []
+    }
+  ]
+}

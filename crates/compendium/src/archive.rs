@@ -1,0 +1,284 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{Cursor, Read},
+};
+
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use zip::{CompressionMethod, ZipArchive};
+
+use crate::{Manifest, Pack, ValidationError, parse_pack};
+
+pub const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MEMBER_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MEMBERS: usize = 1024;
+const MANIFEST: &str = "manifest.json";
+const ENTRIES: &str = "entries.json";
+
+type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
+
+#[derive(Debug)]
+pub struct DecodedArchive {
+    pub pack: Pack,
+    pub assets: BTreeMap<String, Vec<u8>>,
+}
+
+/// Reads a canonical ZIP and verifies every declared asset before returning any payload.
+pub fn decode_archive(bytes: &[u8]) -> Result<DecodedArchive, Vec<ValidationError>> {
+    let (mut archive, mut members) = inspect_archive(bytes).map_err(|error| vec![error])?;
+    let manifest = read_json_member(&mut archive, &mut members, MANIFEST)?;
+    let entries = read_json_member(&mut archive, &mut members, ENTRIES)?;
+    let pack = parse_pack(&Value::Object(Map::from_iter([
+        ("manifest".into(), manifest),
+        ("entries".into(), entries),
+    ])))?;
+    let declared: BTreeSet<_> = pack
+        .manifest
+        .assets
+        .iter()
+        .map(|asset| asset.path.as_str())
+        .collect();
+
+    let mut assets = BTreeMap::new();
+    for (path, index) in members {
+        if !declared.contains(path.as_str()) {
+            return Err(vec![undeclared_asset(&path)]);
+        }
+        let bytes = read_member(&mut archive, index, &path).map_err(|error| vec![error])?;
+        assets.insert(path, bytes);
+    }
+    verify_assets(&pack.manifest, &assets).map_err(|error| vec![error])?;
+    Ok(DecodedArchive { pack, assets })
+}
+
+pub fn is_asset_path(path: &str) -> bool {
+    path.strip_prefix("assets/").is_some_and(|suffix| {
+        suffix.split('/').all(|segment| {
+            !matches!(segment, "" | "." | "..")
+                && !segment.contains(['\\', ':'])
+                && !segment.chars().any(char::is_control)
+        })
+    })
+}
+
+/// Checks that an in-memory asset collection matches the manifest exactly.
+pub fn verify_assets(
+    manifest: &Manifest,
+    assets: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), ValidationError> {
+    let mut declared = BTreeSet::new();
+    for (index, asset) in manifest.assets.iter().enumerate() {
+        let path = &asset.path;
+        if !is_asset_path(path) {
+            return Err(ValidationError::new(
+                format!("/manifest/assets/{index}/path"),
+                "invalid_asset_path",
+                "Expected a safe relative path under assets/",
+            ));
+        }
+        if !declared.insert(path.as_str()) {
+            return Err(ValidationError::new(
+                format!("/manifest/assets/{index}/path"),
+                "duplicate_asset",
+                "Asset path is declared more than once",
+            ));
+        }
+        if asset.sha256.len() != 64
+            || !asset
+                .sha256
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(ValidationError::new(
+                format!("/manifest/assets/{index}/sha256"),
+                "invalid_hash",
+                "Expected a lowercase SHA-256 digest",
+            ));
+        }
+        let bytes = assets.get(path).ok_or_else(|| {
+            ValidationError::new(path, "missing_asset", "Declared asset is missing")
+        })?;
+        if hex::encode(Sha256::digest(bytes)) != asset.sha256 {
+            return Err(ValidationError::new(
+                path,
+                "hash_mismatch",
+                "Asset bytes do not match the declared SHA-256 digest",
+            ));
+        }
+    }
+    if let Some(path) = assets.keys().find(|path| !declared.contains(path.as_str())) {
+        return Err(undeclared_asset(path));
+    }
+    Ok(())
+}
+
+fn inspect_archive(
+    bytes: &[u8],
+) -> Result<(Archive<'_>, BTreeMap<String, usize>), ValidationError> {
+    if bytes.len() > MAX_ARCHIVE_BYTES {
+        return Err(ValidationError::new(
+            "archive",
+            "archive_too_large",
+            "ZIP exceeds 32 MiB",
+        ));
+    }
+    let mut archive =
+        ZipArchive::new(Cursor::new(bytes)).map_err(|error| invalid_zip("archive", error))?;
+    if archive.has_duplicate_names() {
+        return Err(ValidationError::new(
+            "archive",
+            "duplicate_member",
+            "ZIP contains a repeated member name",
+        ));
+    }
+    if archive.len() > MAX_MEMBERS {
+        return Err(ValidationError::new(
+            "archive",
+            "too_many_members",
+            "ZIP exceeds 1024 members",
+        ));
+    }
+    let mut unpacked = 0;
+    let mut members = BTreeMap::new();
+    for index in 0..archive.len() {
+        let member = archive
+            .by_index_data(index)
+            .map_err(|error| invalid_zip("archive", error))?;
+        let path = std::str::from_utf8(member.name_raw()).map_err(|_| {
+            ValidationError::new(
+                "archive",
+                "invalid_member_path",
+                "ZIP member name must be UTF-8",
+            )
+        })?;
+        if member
+            .name()
+            .map_err(|error| invalid_zip("archive", error))?
+            != path
+        {
+            return Err(ValidationError::new(
+                "archive",
+                "invalid_member_path",
+                "ZIP member name encoding is ambiguous",
+            ));
+        }
+        if path != MANIFEST && path != ENTRIES && !is_asset_path(path) {
+            return Err(ValidationError::new(
+                path,
+                "unexpected_member",
+                "Expected manifest.json, entries.json or a declared path under assets/",
+            ));
+        }
+        if !member.is_file()
+            || member
+                .unix_mode()
+                .is_some_and(|mode| !matches!(mode & 0o170000, 0 | 0o100000))
+        {
+            return Err(ValidationError::new(
+                path,
+                "invalid_member_type",
+                "Only regular file members are accepted",
+            ));
+        }
+        if member.encrypted()
+            || !matches!(
+                member.compression(),
+                CompressionMethod::Stored | CompressionMethod::Deflated
+            )
+        {
+            return Err(ValidationError::new(
+                path,
+                "unsupported_member",
+                "Use stored or deflate compression without encryption",
+            ));
+        }
+        let size = member.size();
+        if size > MAX_MEMBER_BYTES {
+            return Err(ValidationError::new(
+                path,
+                "member_too_large",
+                "ZIP member exceeds 32 MiB uncompressed",
+            ));
+        }
+        unpacked += size;
+        if unpacked > MAX_UNPACKED_BYTES {
+            return Err(ValidationError::new(
+                "archive",
+                "archive_too_large",
+                "ZIP exceeds 64 MiB uncompressed",
+            ));
+        }
+        members.insert(path.to_owned(), index);
+    }
+    for path in [MANIFEST, ENTRIES] {
+        if !members.contains_key(path) {
+            return Err(ValidationError::new(
+                path,
+                "missing_member",
+                "Required ZIP member is missing",
+            ));
+        }
+    }
+    archive
+        .validate_header_consistency()
+        .map_err(|error| invalid_zip("archive", error))?;
+    Ok((archive, members))
+}
+
+fn read_json_member(
+    archive: &mut Archive<'_>,
+    members: &mut BTreeMap<String, usize>,
+    path: &str,
+) -> Result<Value, Vec<ValidationError>> {
+    let index = members.remove(path).ok_or_else(|| {
+        vec![ValidationError::new(
+            path,
+            "missing_member",
+            "Required ZIP member is missing",
+        )]
+    })?;
+    let bytes = read_member(archive, index, path).map_err(|error| vec![error])?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        vec![ValidationError::new(
+            path,
+            "invalid_json",
+            error.to_string(),
+        )]
+    })
+}
+
+fn read_member(
+    archive: &mut Archive<'_>,
+    index: usize,
+    path: &str,
+) -> Result<Vec<u8>, ValidationError> {
+    let file = archive
+        .by_index(index)
+        .map_err(|error| invalid_zip(path, error))?;
+    let size = file.size();
+    let mut bytes = Vec::new();
+    file.take(size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| invalid_zip(path, error))?;
+    if bytes.len() as u64 != size {
+        return Err(ValidationError::new(
+            path,
+            "member_size_mismatch",
+            "Uncompressed member length does not match the ZIP header",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn undeclared_asset(path: &str) -> ValidationError {
+    ValidationError::new(
+        path,
+        "undeclared_asset",
+        "Archive contains an undeclared asset",
+    )
+}
+
+fn invalid_zip(path: &str, error: impl std::fmt::Display) -> ValidationError {
+    ValidationError::new(path, "invalid_zip", error.to_string())
+}

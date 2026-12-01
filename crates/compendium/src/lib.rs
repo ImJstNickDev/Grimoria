@@ -1,0 +1,286 @@
+//! Shared Content Pack v1 model, offline validation and archive reader.
+
+pub mod archive;
+pub mod domain_schema;
+mod model;
+mod relations;
+
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+pub use model::*;
+pub use relations::validate_relations;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const MANIFEST_SCHEMA: &str =
+    include_str!("../../../contracts/compendium/manifest.schema.json");
+pub const ENVELOPE_SCHEMA: &str =
+    include_str!("../../../contracts/compendium/envelope.schema.json");
+pub const PACK_SCHEMA: &str = include_str!("../../../contracts/compendium/pack.schema.json");
+
+static ENVELOPE_VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
+    let manifest: Value = serde_json::from_str(MANIFEST_SCHEMA).expect("bundled manifest schema");
+    let envelope: Value = serde_json::from_str(ENVELOPE_SCHEMA).expect("bundled envelope schema");
+    let registry = jsonschema::Registry::new()
+        .add(manifest["$id"].as_str().unwrap(), &manifest)
+        .expect("manifest resource")
+        .prepare()
+        .expect("offline schema registry");
+    jsonschema::options()
+        .with_registry(&registry)
+        .build(&envelope)
+        .expect("valid bundled envelope")
+});
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct ValidationError {
+    /// Canonical JSON uses an RFC 6901 pointer, with the empty string for its root.
+    /// Archive diagnostics identify the container or its affected member by name.
+    pub path: String,
+    pub code: String,
+    pub message: String,
+}
+
+impl ValidationError {
+    pub fn new(
+        path: impl Into<String>,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+fn pointer_component(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// Verify that all JSON strings can be represented in PostgreSQL text and JSONB.
+pub fn check_text_encoding(value: &Value) -> Result<(), ValidationError> {
+    // Build a pointer only on the invalid branch, keeping the successful scan allocation-free.
+    fn locate(value: &Value) -> Option<String> {
+        match value {
+            Value::String(text) if text.contains('\0') => Some(String::new()),
+            Value::Object(object) => object.iter().find_map(|(key, child)| {
+                if key.contains('\0') {
+                    Some(String::new())
+                } else {
+                    locate(child).map(|path| format!("/{}{path}", pointer_component(key)))
+                }
+            }),
+            Value::Array(values) => values
+                .iter()
+                .enumerate()
+                .find_map(|(index, child)| locate(child).map(|path| format!("/{index}{path}"))),
+            _ => None,
+        }
+    }
+    match locate(value) {
+        Some(path) => Err(ValidationError::new(
+            path,
+            "invalid_text",
+            "Text and property names cannot contain U+0000.",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Check the common envelope, category data and locally verifiable invariants.
+/// Installation must also resolve references against the exact declared dependency releases.
+pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
+    check_text_encoding(value).map_err(|error| vec![error])?;
+    if let Some(version) = value
+        .pointer("/manifest/schemaVersion")
+        .and_then(Value::as_u64)
+        && version != 1
+    {
+        return Err(vec![ValidationError::new(
+            "/manifest/schemaVersion",
+            "unsupported_schema_version",
+            format!(
+                "Unsupported content schema version {version}. This installation supports version 1."
+            ),
+        )]);
+    }
+    let errors: Vec<_> = ENVELOPE_VALIDATOR
+        .iter_errors(value)
+        .map(|error| {
+            let path = error.instance_path().as_str();
+            if let jsonschema::error::ValidationErrorKind::Required {
+                property: Value::String(key),
+            } = error.kind()
+            {
+                return ValidationError::new(
+                    format!("{path}/{}", pointer_component(key)),
+                    "invalid_schema",
+                    error.masked().to_string(),
+                );
+            }
+            if path == "/manifest/version"
+                || (path.starts_with("/manifest/dependencies/") && path.ends_with("/version"))
+            {
+                return ValidationError::new(
+                    path,
+                    "invalid_version",
+                    "Expected an exact semantic version, for example 1.0.0.",
+                );
+            }
+            ValidationError::new(path, "invalid_schema", error.masked().to_string())
+        })
+        .collect();
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let pack: Pack = serde_path_to_error::deserialize(value).map_err(|error| {
+        use serde_path_to_error::Segment;
+        let mut path = String::new();
+        for part in error.path() {
+            path.push('/');
+            path.push_str(&match part {
+                Segment::Seq { index } => index.to_string(),
+                Segment::Map { key } => pointer_component(key),
+                Segment::Enum { variant } => pointer_component(variant),
+                Segment::Unknown => String::new(),
+            });
+        }
+        vec![ValidationError::new(
+            path,
+            "invalid_schema",
+            error.inner().to_string(),
+        )]
+    })?;
+    let errors = validate_pack(&pack);
+    if errors.is_empty() {
+        Ok(pack)
+    } else {
+        Err(errors)
+    }
+}
+
+fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    let manifest = &pack.manifest;
+    // The SemVer library also checks numeric overflow in a parsed version component.
+    check_version(&manifest.version, "/manifest/version", &mut errors);
+    let mut sources = BTreeSet::new();
+    for (index, source) in manifest.sources.iter().enumerate() {
+        if !sources.insert(&source.id) {
+            errors.push(ValidationError::new(
+                format!("/manifest/sources/{index}/id"),
+                "duplicate_source",
+                "Source IDs must be unique within a manifest.",
+            ));
+        }
+    }
+    let mut dependencies = BTreeSet::new();
+    for (index, dependency) in manifest.dependencies.iter().enumerate() {
+        let path = format!("/manifest/dependencies/{index}");
+        check_version(&dependency.version, &format!("{path}/version"), &mut errors);
+        if dependency.id == manifest.id {
+            errors.push(ValidationError::new(
+                format!("{path}/id"),
+                "self_dependency",
+                format!(
+                    "A pack cannot depend on itself: {}@{} → {}@{}.",
+                    manifest.id, manifest.version, dependency.id, dependency.version
+                ),
+            ));
+        } else if !dependencies.insert(&dependency.id) {
+            errors.push(ValidationError::new(
+                format!("{path}/id"),
+                "duplicate_dependency",
+                "A dependency can pin only one release.",
+            ));
+        }
+    }
+    let mut assets = BTreeSet::new();
+    for (index, asset) in manifest.assets.iter().enumerate() {
+        let path = format!("/manifest/assets/{index}/path");
+        if !archive::is_asset_path(&asset.path) {
+            errors.push(ValidationError::new(
+                &path,
+                "invalid_asset_path",
+                "Expected a safe relative path under assets/.",
+            ));
+        }
+        if !assets.insert(asset.path.as_str()) {
+            errors.push(ValidationError::new(
+                path,
+                "duplicate_asset",
+                "This asset path has already been declared.",
+            ));
+        }
+    }
+    let languages: BTreeSet<_> = manifest.languages.iter().collect();
+    let mut ids = BTreeSet::new();
+    for (index, entry) in pack.entries.iter().enumerate() {
+        let path = format!("/entries/{index}");
+        if !ids.insert(&entry.id) {
+            errors.push(ValidationError::new(
+                format!("{path}/id"),
+                "duplicate_id",
+                "Only one revision of an entry can appear in a release.",
+            ));
+        }
+        if !entry
+            .id
+            .starts_with(&format!("{}.{}.", entry.kind, entry.source))
+        {
+            errors.push(ValidationError::new(
+                format!("{path}/id"),
+                "invalid_entry_id",
+                "Entry ID must begin with its exact kind and source.",
+            ));
+        }
+        if !sources.contains(&entry.source) {
+            errors.push(ValidationError::new(
+                format!("{path}/source"),
+                "unknown_source",
+                "Declare the entry's source in the manifest.",
+            ));
+        }
+        for language in entry.translations.keys() {
+            if !languages.contains(language) {
+                errors.push(ValidationError::new(
+                    format!("{path}/translations/{language}"),
+                    "undeclared_language",
+                    "Declare the translation language in the manifest.",
+                ));
+            }
+        }
+        if let Some(asset) = entry
+            .data
+            .pointer("/vtt/tokenAsset")
+            .and_then(Value::as_str)
+            && !assets.contains(asset)
+        {
+            errors.push(ValidationError::new(
+                format!("{path}/data/vtt/tokenAsset"),
+                "unknown_asset",
+                "Declare the VTT token asset in this pack's manifest.",
+            ));
+        }
+        errors.extend(domain_schema::validate_data(
+            &entry.kind,
+            &entry.data,
+            &format!("{path}/data"),
+        ));
+        errors.extend(relations::check_types(entry, &path));
+    }
+    errors
+}
+
+fn check_version(version: &str, path: &str, errors: &mut Vec<ValidationError>) {
+    if semver::Version::parse(version).is_err() {
+        errors.push(ValidationError::new(
+            path,
+            "invalid_version",
+            "Expected an exact semantic version, for example 1.0.0.",
+        ));
+    }
+}

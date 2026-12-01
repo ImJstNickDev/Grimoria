@@ -1,0 +1,3526 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.grimoria.local/compendium/v1/domains/data.schema.json",
+  "title": "Compendium v1 category data",
+  "$comment": "Select the definition named by the entry kind. Content IDs used in mechanics always occupy a target property. Distances are in feet. The VTT projection is an explicit allowlist.",
+  "$defs": {
+    "ability": {
+      "type": "string",
+      "enum": [
+        "str",
+        "dex",
+        "con",
+        "int",
+        "wis",
+        "cha"
+      ]
+    },
+    "catalogRef": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "abilityScores": {
+      "type": "object",
+      "properties": {
+        "str": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "dex": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "con": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "int": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "wis": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "cha": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "str",
+        "dex",
+        "con",
+        "int",
+        "wis",
+        "cha"
+      ]
+    },
+    "prerequisite": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "level"
+            },
+            "minimum": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "class": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^(class)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "class"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "minimum"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ability"
+            },
+            "ability": {
+              "$ref": "#/$defs/ability"
+            },
+            "minimum": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ability",
+            "minimum"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "entry"
+            },
+            "entry": {
+              "$ref": "#/$defs/catalogRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all"
+            },
+            "conditions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/prerequisite"
+              },
+              "minItems": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conditions"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "any"
+            },
+            "conditions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/prerequisite"
+              },
+              "minItems": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conditions"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rule"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "description"
+          ]
+        }
+      ]
+    },
+    "modifier": {
+      "type": "object",
+      "properties": {
+        "stat": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "add",
+            "set",
+            "multiply",
+            "minimum",
+            "maximum",
+            "advantage",
+            "disadvantage"
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "condition": {
+          "$ref": "#/$defs/prerequisite"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stat",
+        "operation",
+        "value"
+      ]
+    },
+    "grant": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "entry"
+            },
+            "entry": {
+              "$ref": "#/$defs/catalogRef"
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "proficiency"
+            },
+            "entry": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^(skill|proficiency|language|weapon|armor|shield|equipment)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "skill",
+                    "proficiency",
+                    "language",
+                    "weapon",
+                    "armor",
+                    "shield",
+                    "equipment"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "modifier"
+            },
+            "modifier": {
+              "$ref": "#/$defs/modifier"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "modifier"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resource"
+            },
+            "entry": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^(resource)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "resource"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ]
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entry",
+            "amount"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rule"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "description"
+          ]
+        }
+      ]
+    },
+    "choiceOption": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "entry": {
+          "$ref": "#/$defs/catalogRef"
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          },
+          "minItems": 1
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "entry"
+          ]
+        },
+        {
+          "required": [
+            "grants"
+          ]
+        },
+        {
+          "required": [
+            "choices"
+          ]
+        }
+      ]
+    },
+    "choice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choiceOption"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "min",
+        "max",
+        "options"
+      ]
+    },
+    "levelRecord": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feature|trait)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feature",
+                  "trait"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "subclasses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(subclass)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "subclass"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(progression|resource)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "progression",
+                  "resource"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "level"
+      ]
+    },
+    "class": {
+      "type": "object",
+      "properties": {
+        "levels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/levelRecord"
+          },
+          "minItems": 1
+        },
+        "hitDie": {
+          "type": "string",
+          "enum": [
+            "d4",
+            "d6",
+            "d8",
+            "d10",
+            "d12",
+            "d20"
+          ]
+        },
+        "savingThrows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ability"
+          },
+          "uniqueItems": true
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "levels"
+      ]
+    },
+    "subclass": {
+      "type": "object",
+      "properties": {
+        "parent": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(class)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "class"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/levelRecord"
+          },
+          "minItems": 1
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "parent",
+        "levels"
+      ]
+    },
+    "progression": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(resource)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "resource"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "level": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "maximum": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "level",
+              "maximum"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource",
+        "levels"
+      ]
+    },
+    "resource": {
+      "type": "object",
+      "properties": {
+        "maximum": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "recovery": {
+          "type": "string",
+          "enum": [
+            "short-rest",
+            "long-rest",
+            "turn",
+            "round",
+            "dawn",
+            "manual"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "feature": {
+      "type": "object",
+      "properties": {
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "option": {
+      "type": "object",
+      "properties": {
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "trait": {
+      "type": "object",
+      "properties": {
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "movementRate": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "walk",
+            "fly",
+            "climb",
+            "swim",
+            "burrow",
+            "hover"
+          ]
+        },
+        "feet": {
+          "type": "number",
+          "minimum": 0
+        },
+        "equals": {
+          "type": "string",
+          "enum": [
+            "walk",
+            "fly",
+            "climb",
+            "swim",
+            "burrow",
+            "hover"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "feet"
+          ]
+        },
+        {
+          "required": [
+            "equals"
+          ]
+        }
+      ]
+    },
+    "abilityOption": {
+      "type": "object",
+      "properties": {
+        "choose": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "abilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ability"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "increase": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "choose",
+        "abilities",
+        "increase"
+      ]
+    },
+    "species": {
+      "type": "object",
+      "properties": {
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "traits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(trait|feature)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "trait",
+                  "feature"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "abilityOptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityOption"
+          }
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tiny",
+              "small",
+              "medium",
+              "large",
+              "huge",
+              "gargantuan"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "movement": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/movementRate"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lineage": {
+      "type": "object",
+      "properties": {
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "traits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(trait|feature)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "trait",
+                  "feature"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "abilityOptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityOption"
+          }
+        },
+        "parent": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(species)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "species"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tiny",
+              "small",
+              "medium",
+              "large",
+              "huge",
+              "gargantuan"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "movement": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/movementRate"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "parent"
+      ]
+    },
+    "background": {
+      "type": "object",
+      "properties": {
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "traits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(trait|feature)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "trait",
+                  "feature"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "abilityOptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityOption"
+          }
+        },
+        "equipment": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(item|equipment|weapon|armor|shield|magic-item)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "item",
+                  "equipment",
+                  "weapon",
+                  "armor",
+                  "shield",
+                  "magic-item"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "feats": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feat)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feat"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "feat": {
+      "type": "object",
+      "properties": {
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prerequisite"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "repeatable": {
+          "type": "boolean"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "abilityOptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityOption"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "castingTime": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "action",
+            "bonus-action",
+            "reaction",
+            "round",
+            "minute",
+            "hour",
+            "day",
+            "special"
+          ]
+        },
+        "trigger": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "amount",
+        "unit"
+      ]
+    },
+    "range": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "self"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "touch"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sight"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unlimited"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "distance"
+            },
+            "feet": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "feet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "special"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "description"
+          ]
+        }
+      ]
+    },
+    "cost": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(currency)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "currency"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "amount",
+        "currency"
+      ]
+    },
+    "components": {
+      "type": "object",
+      "properties": {
+        "verbal": {
+          "type": "boolean"
+        },
+        "somatic": {
+          "type": "boolean"
+        },
+        "material": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1
+            },
+            "cost": {
+              "$ref": "#/$defs/cost"
+            },
+            "consumed": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "description"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "area": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "cone"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "const": "direction"
+            },
+            "lengthFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "lengthFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "line"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "const": "direction"
+            },
+            "lengthFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "widthFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "lengthFeet",
+            "widthFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "sphere"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "direction"
+              ]
+            },
+            "radiusFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "radiusFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "hemisphere"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "direction"
+              ]
+            },
+            "radiusFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "radiusFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "cube"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "direction"
+              ]
+            },
+            "sideFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "sideFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "cylinder"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "direction"
+              ]
+            },
+            "radiusFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "heightFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "radiusFeet",
+            "heightFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "emanation"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "direction"
+              ]
+            },
+            "radiusFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "radiusFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "square"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "direction"
+              ]
+            },
+            "sideFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "sideFeet"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string",
+              "const": "wall"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "caster",
+                "point",
+                "target"
+              ]
+            },
+            "orientation": {
+              "type": "string",
+              "const": "direction"
+            },
+            "lengthFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "widthFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "heightFeet": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "shape",
+            "origin",
+            "orientation",
+            "lengthFeet",
+            "widthFeet",
+            "heightFeet"
+          ]
+        }
+      ]
+    },
+    "ending": {
+      "type": "string",
+      "enum": [
+        "elapsed",
+        "concentration-lost",
+        "dismissed",
+        "dispelled",
+        "triggered",
+        "rest",
+        "destroyed",
+        "manual"
+      ]
+    },
+    "duration": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "instantaneous"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "timed"
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "unit": {
+              "type": "string",
+              "enum": [
+                "round",
+                "turn",
+                "minute",
+                "hour",
+                "day",
+                "week",
+                "year"
+              ]
+            },
+            "endsOn": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ending"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "amount",
+            "unit",
+            "endsOn"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "until-ended"
+            },
+            "endsOn": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ending"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "endsOn"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "special"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            },
+            "endsOn": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ending"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "description"
+          ]
+        }
+      ]
+    },
+    "dice": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sides": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "bonus": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "sides"
+      ]
+    },
+    "damage": {
+      "type": "object",
+      "properties": {
+        "dice": {
+          "$ref": "#/$defs/dice"
+        },
+        "fixed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "type": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(damage-type)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "damage-type"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "dice"
+          ]
+        },
+        {
+          "required": [
+            "fixed"
+          ]
+        }
+      ]
+    },
+    "spell": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "school": {
+          "type": "string",
+          "minLength": 1
+        },
+        "castingTime": {
+          "$ref": "#/$defs/castingTime"
+        },
+        "range": {
+          "$ref": "#/$defs/range"
+        },
+        "components": {
+          "$ref": "#/$defs/components"
+        },
+        "ritual": {
+          "type": "boolean"
+        },
+        "concentration": {
+          "type": "boolean"
+        },
+        "area": {
+          "$ref": "#/$defs/area"
+        },
+        "duration": {
+          "$ref": "#/$defs/duration"
+        },
+        "visual": {
+          "type": "string",
+          "enum": [
+            "instant",
+            "persistent"
+          ]
+        },
+        "damage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/damage"
+          }
+        },
+        "save": {
+          "type": "object",
+          "properties": {
+            "ability": {
+              "$ref": "#/$defs/ability"
+            },
+            "success": {
+              "type": "string",
+              "enum": [
+                "negates",
+                "half",
+                "custom"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "ability",
+            "success"
+          ]
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(effect|condition)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "effect",
+                  "condition"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "castingAlternatives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/castingTime"
+          },
+          "minItems": 1
+        },
+        "durationAlternatives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/duration"
+          },
+          "minItems": 1
+        },
+        "saves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ability": {
+                "$ref": "#/$defs/ability"
+              },
+              "success": {
+                "type": "string",
+                "enum": [
+                  "negates",
+                  "half",
+                  "custom"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "ability",
+              "success"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "castingTime",
+        "range",
+        "components",
+        "duration",
+        "concentration"
+      ]
+    },
+    "currency": {
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exchange": {
+          "$ref": "#/$defs/cost"
+        }
+      },
+      "additionalProperties": false
+    },
+    "charges": {
+      "type": "object",
+      "properties": {
+        "maximum": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "recharge": {
+          "type": "string",
+          "enum": [
+            "none",
+            "short-rest",
+            "long-rest",
+            "dawn",
+            "daily",
+            "manual"
+          ]
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "maximum",
+        "recharge"
+      ]
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/cost"
+        },
+        "weightLb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feature|trait|rule|action)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feature",
+                  "trait",
+                  "rule",
+                  "action"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "equipment": {
+      "type": "object",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/cost"
+        },
+        "weightLb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feature|trait|rule|action)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feature",
+                  "trait",
+                  "rule",
+                  "action"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "weapon": {
+      "type": "object",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/cost"
+        },
+        "weightLb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feature|trait|rule|action)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feature",
+                  "trait",
+                  "rule",
+                  "action"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "damage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/damage"
+          }
+        },
+        "rangeFeet": {
+          "type": "number",
+          "minimum": 0
+        },
+        "longRangeFeet": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mastery": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(feature|option)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "feature",
+                "option"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        },
+        "alternateDamage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/damage"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "armor": {
+      "type": "object",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/cost"
+        },
+        "weightLb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feature|trait|rule|action)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feature",
+                  "trait",
+                  "rule",
+                  "action"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "armorClass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dexterityCap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "strengthRequired": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "stealthDisadvantage": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "shield": {
+      "type": "object",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/cost"
+        },
+        "weightLb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feature|trait|rule|action)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feature",
+                  "trait",
+                  "rule",
+                  "action"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "armorBonus": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "magic-item": {
+      "type": "object",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/cost"
+        },
+        "weightLb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(feature|trait|rule|action)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "feature",
+                  "trait",
+                  "rule",
+                  "action"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "base": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(item|equipment|weapon|shield|armor)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "item",
+                "equipment",
+                "weapon",
+                "shield",
+                "armor"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        },
+        "rarity": {
+          "type": "string",
+          "enum": [
+            "common",
+            "uncommon",
+            "rare",
+            "very-rare",
+            "legendary",
+            "artifact",
+            "varies",
+            "unknown"
+          ]
+        },
+        "attunement": {
+          "type": "boolean"
+        },
+        "charges": {
+          "$ref": "#/$defs/charges"
+        },
+        "attunementRequirement": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "abilityText": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entry": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(trait|action|feature)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "trait",
+                "action",
+                "feature"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ]
+        },
+        "damage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/damage"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "description"
+          ]
+        },
+        {
+          "required": [
+            "entry"
+          ]
+        }
+      ]
+    },
+    "defenses": {
+      "type": "object",
+      "properties": {
+        "resistances": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(damage-type)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "damage-type"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "immunities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(damage-type|condition)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "damage-type",
+                  "condition"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "vulnerabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(damage-type)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "damage-type"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "statBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "size": {
+          "type": "string",
+          "enum": [
+            "tiny",
+            "small",
+            "medium",
+            "large",
+            "huge",
+            "gargantuan"
+          ]
+        },
+        "abilities": {
+          "$ref": "#/$defs/abilityScores"
+        },
+        "movement": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/movementRate"
+          }
+        },
+        "armorClass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hitPoints": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hitDice": {
+          "$ref": "#/$defs/dice"
+        },
+        "defenses": {
+          "$ref": "#/$defs/defenses"
+        },
+        "traits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "bonusActions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "reactions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "legendaryActions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "senses": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(language)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "language"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "challenge": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mythicActions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "lairActions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "regionalEffects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "spellcasting": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/abilityText"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "saves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ability": {
+                "$ref": "#/$defs/ability"
+              },
+              "bonus": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "ability",
+              "bonus"
+            ]
+          }
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "bonus": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "bonus"
+            ]
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "description"
+            ]
+          }
+        },
+        "passivePerception": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "alignment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sizeOptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tiny",
+              "small",
+              "medium",
+              "large",
+              "huge",
+              "gargantuan"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "vttToken": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "string",
+          "enum": [
+            "tiny",
+            "small",
+            "medium",
+            "large",
+            "huge",
+            "gargantuan"
+          ]
+        },
+        "footprint": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "width",
+            "height"
+          ]
+        },
+        "tokenAsset": {
+          "type": "string",
+          "pattern": "^assets/.+"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "size"
+      ]
+    },
+    "creature": {
+      "type": "object",
+      "properties": {
+        "statBlock": {
+          "$ref": "#/$defs/statBlock"
+        },
+        "vtt": {
+          "$ref": "#/$defs/vttToken"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "statBlock"
+      ]
+    },
+    "npc": {
+      "type": "object",
+      "properties": {
+        "statBlock": {
+          "$ref": "#/$defs/statBlock"
+        },
+        "vtt": {
+          "$ref": "#/$defs/vttToken"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "statBlock"
+      ]
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "economy": {
+          "type": "string",
+          "enum": [
+            "action",
+            "bonus-action",
+            "reaction",
+            "legendary",
+            "free",
+            "other"
+          ]
+        },
+        "damage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/damage"
+          }
+        },
+        "range": {
+          "$ref": "#/$defs/range"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(effect|condition)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "effect",
+                  "condition"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "condition": {
+      "type": "object",
+      "properties": {
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(effect)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "effect"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "endsOn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ending"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "effect": {
+      "type": "object",
+      "properties": {
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifier"
+          }
+        },
+        "duration": {
+          "$ref": "#/$defs/duration"
+        },
+        "stacking": {
+          "type": "string",
+          "enum": [
+            "replace",
+            "stack",
+            "highest"
+          ]
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(condition)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "condition"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "tableRow": {
+      "type": "object",
+      "properties": {
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "roll": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cells"
+      ]
+    },
+    "table": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tableRow"
+          },
+          "minItems": 1
+        },
+        "dice": {
+          "$ref": "#/$defs/dice"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "rows"
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "variant": {
+          "type": "boolean"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^(effect)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "effect"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "setting": {
+      "type": "object",
+      "properties": {
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "heading": {
+                "type": "string",
+                "minLength": 1
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "target"
+                  ]
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "heading",
+              "body"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "adventure": {
+      "type": "object",
+      "properties": {
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "heading": {
+                "type": "string",
+                "minLength": 1
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "target"
+                  ]
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "heading",
+              "body"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lore": {
+      "type": "object",
+      "properties": {
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "target"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "heading": {
+                "type": "string",
+                "minLength": 1
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "target"
+                  ]
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "heading",
+              "body"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "damage-type": {
+      "type": "object",
+      "properties": {
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "language": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "skill": {
+      "type": "object",
+      "properties": {
+        "ability": {
+          "$ref": "#/$defs/ability"
+        }
+      },
+      "additionalProperties": false
+    },
+    "proficiency": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "x-entry-kinds": [
+    "class",
+    "subclass",
+    "progression",
+    "resource",
+    "feature",
+    "option",
+    "species",
+    "lineage",
+    "trait",
+    "background",
+    "feat",
+    "spell",
+    "currency",
+    "item",
+    "equipment",
+    "weapon",
+    "armor",
+    "shield",
+    "magic-item",
+    "creature",
+    "npc",
+    "action",
+    "condition",
+    "effect",
+    "table",
+    "rule",
+    "setting",
+    "adventure",
+    "lore",
+    "damage-type",
+    "language",
+    "skill",
+    "proficiency"
+  ]
+}
