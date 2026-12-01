@@ -52,6 +52,30 @@ async fn account(db: &PgPool, role: &str) -> (Uuid, String) {
     (id, format!("{cookie}={token}"))
 }
 
+async fn campaign_with_members(db: &PgPool, dm: Uuid, recipient: Uuid, other: Uuid) -> Uuid {
+    let campaign = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.campaigns(id,name,owner_id) VALUES($1,'Tavolo sintetico',$2)",
+    )
+    .bind(campaign)
+    .bind(dm)
+    .execute(db)
+    .await
+    .unwrap();
+    for (account, role) in [(dm, "dm"), (recipient, "player"), (other, "player")] {
+        sqlx::query(
+            "INSERT INTO grimoria.memberships(campaign_id,account_id,role) VALUES($1,$2,$3)",
+        )
+        .bind(campaign)
+        .bind(account)
+        .bind(role)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    campaign
+}
+
 fn rule(source: &str, slug: &str, name: &str) -> Value {
     json!({"id":format!("rule.{source}.{slug}"),"kind":"rule","source":source,"revision":1,"visibility":"public",
         "translations":{"en":{"name":name,"description":"Synthetic example","aliases":[]}},"data":{},"relations":[]})
@@ -95,26 +119,7 @@ async fn campaign_catalog_is_scoped_localized_and_stable_across_lock_changes(db:
     let (recipient, player) = account(&db, "member").await;
     let (other, peer) = account(&db, "member").await;
     let (_, outsider) = account(&db, "admin").await;
-    let campaign = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO grimoria.campaigns(id,name,owner_id) VALUES($1,'Tavolo sintetico',$2)",
-    )
-    .bind(campaign)
-    .bind(dm)
-    .execute(&db)
-    .await
-    .unwrap();
-    for (account, role) in [(dm, "dm"), (recipient, "player"), (other, "player")] {
-        sqlx::query(
-            "INSERT INTO grimoria.memberships(campaign_id,account_id,role) VALUES($1,$2,$3)",
-        )
-        .bind(campaign)
-        .bind(account)
-        .bind(role)
-        .execute(&db)
-        .await
-        .unwrap();
-    }
+    let campaign = campaign_with_members(&db, dm, recipient, other).await;
     let base = format!("/api/v1/campaigns/{campaign}/catalog");
     let legacy = "rule.past.sun";
     let secret = "rule.modern.secret";
@@ -330,10 +335,9 @@ async fn campaign_catalog_is_scoped_localized_and_stable_across_lock_changes(db:
     let old = get(&app, &player, &format!("{base}/entries/{retiring}")).await;
     assert_eq!(old["releaseId"], json!(first));
     let stale = json!({"ruleset":"2024","releaseIds":[next],"expectedReleaseIds":[]});
-    assert_eq!(
-        request(&app, &owner, Method::PUT, &lock_url, stale).await.0,
-        StatusCode::CONFLICT
-    );
+    let (status, error) = request(&app, &owner, Method::PUT, &lock_url, stale).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["error"]["code"], "catalog_lock_changed");
     assert_eq!(
         request(
             &app,
@@ -404,6 +408,242 @@ async fn campaign_catalog_is_scoped_localized_and_stable_across_lock_changes(db:
     .unwrap();
     assert_eq!(
         request(&app, &player, Method::GET, &historic, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+fn illustrated_archive(mut pack: Value, files: &[(&str, Vec<u8>)]) -> Value {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    pack["manifest"]["assets"] = json!(
+        files
+            .iter()
+            .map(|(path, bytes)| json!({
+        "path":path,"sha256":format!("{:x}",Sha256::digest(bytes))}))
+            .collect::<Vec<_>>()
+    );
+    for (name, field) in [("manifest.json", "manifest"), ("entries.json", "entries")] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(&serde_json::to_vec(&pack[field]).unwrap())
+            .unwrap();
+    }
+    for (path, bytes) in files {
+        zip.start_file(*path, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    json!({"archiveBase64":STANDARD.encode(zip.finish().unwrap().into_inner())})
+}
+
+fn image_bytes(format: image::ImageFormat, color: u8) -> Vec<u8> {
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        2,
+        2,
+        image::Rgb([color, 32, 90]),
+    ));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, format).unwrap();
+    bytes.into_inner()
+}
+
+async fn read_image(app: &Router, cookie: &str, url: &str, mime: &str) -> Vec<u8> {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(url)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{url}");
+    assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(
+        response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+        "nosniff"
+    );
+    to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap()
+        .to_vec()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn illustrations_follow_exact_entry_and_revision_permissions(db: PgPool) {
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let app = grimoria_server::platform::router(db.clone());
+    let (dm, owner) = account(&db, "owner").await;
+    let (recipient, player) = account(&db, "member").await;
+    let (observer, peer) = account(&db, "member").await;
+    let campaign = campaign_with_members(&db, dm, recipient, observer).await;
+    let base = format!("/api/v1/campaigns/{campaign}/catalog");
+    let sources = vec![source("ink", "2024", "phb"), source("past", "2014", "phb")];
+    let mut card = rule("ink", "card", "Card");
+    let mut hidden = rule("ink", "secret", "Hidden card");
+    let mut legacy = rule("past", "legacy", "Legacy card");
+    let files = vec![
+        ("assets/card.png", image_bytes(image::ImageFormat::Png, 10)),
+        (
+            "assets/swatch.jpg",
+            image_bytes(image::ImageFormat::Jpeg, 60),
+        ),
+        (
+            "assets/tile.webp",
+            image_bytes(image::ImageFormat::WebP, 100),
+        ),
+        (
+            "assets/hidden.png",
+            image_bytes(image::ImageFormat::Png, 160),
+        ),
+    ];
+    card["illustrations"] = json!([
+        {"path":files[0].0,"alt":{"en":"Blue grid","it":"Griglia blu"}},
+        {"path":files[1].0,"alt":{"en":"A swatch"}},
+        {"path":files[2].0,"alt":{"en":"A tile"}}
+    ]);
+    hidden["visibility"] = json!("dm");
+    hidden["illustrations"] = json!([{"path":files[3].0,"alt":{"en":"Restricted grid"}}]);
+    legacy["illustrations"] = hidden["illustrations"].clone();
+    let archive = illustrated_archive(
+        pack(
+            "demo.cards",
+            "1.0.0",
+            sources.clone(),
+            vec![card.clone(), hidden, legacy],
+        ),
+        &files,
+    );
+    let release = install(&app, &owner, archive).await;
+    let lock = |id| json!({"ruleset":"2024","releaseIds":[id]});
+    let lock_url = format!("{base}/lock");
+    assert_eq!(
+        request(&app, &owner, Method::PUT, &lock_url, lock(release))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let detail_url = format!("{base}/entries/rule.ink.card");
+    let detail = get(&app, &player, &detail_url).await;
+    let illustrations = detail["illustrations"].as_array().unwrap();
+    assert_eq!(illustrations.len(), 3);
+    assert_eq!(illustrations[0]["alt"], "Griglia blu");
+    assert_eq!(illustrations[1]["language"], "en");
+    assert!(!detail.to_string().contains("hidden.png"));
+    for (i, mime) in ["image/png", "image/jpeg", "image/webp"].iter().enumerate() {
+        let url = illustrations[i]["url"].as_str().unwrap();
+        assert_eq!(read_image(&app, &player, url, mime).await, files[i].1);
+    }
+    let exact = illustrations[0]["url"].as_str().unwrap();
+    for invalid in [
+        exact.replace("rule.ink.card", "rule.ink.secret"),
+        exact.replace("rule.ink.card", "rule.past.legacy"),
+        exact.replace("/illustrations/0", "/illustrations/3"),
+        exact.replace("revision=1", "revision=2"),
+    ] {
+        assert_eq!(
+            request(&app, &player, Method::GET, &invalid, Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let private = exact.replace("rule.ink.card", "rule.ink.secret");
+    assert_eq!(
+        read_image(&app, &owner, &private, "image/png").await,
+        files[3].1
+    );
+    let reveal =
+        format!("{base}/entries/rule.ink.secret/revelations/{recipient}?releaseId={release}");
+    let update_grant = |method: Method| {
+        let req = Request::builder()
+            .method(method)
+            .uri(&reveal)
+            .header(header::COOKIE, &owner)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        app.clone().oneshot(req)
+    };
+    assert_eq!(
+        update_grant(Method::PUT).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        read_image(&app, &player, &private, "image/png").await,
+        files[3].1
+    );
+    assert_eq!(
+        update_grant(Method::DELETE).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(&app, &player, Method::GET, &private, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    sqlx::query("INSERT INTO grimoria.catalog_references(id,campaign_id,account_id,consumer,release_id,entry_id,revision)
+        VALUES($1,$2,$3,'Scheda illustrata',$4,'rule.ink.card',1)")
+        .bind(Uuid::new_v4()).bind(campaign).bind(recipient).bind(release).execute(&db).await.unwrap();
+    card["revision"] = json!(2);
+    card["illustrations"] = json!([{"path":files[0].0,"alt":{"en":"Revised grid"}}]);
+    let replacement = vec![(files[0].0, image_bytes(image::ImageFormat::Png, 220))];
+    let next = install(
+        &app,
+        &owner,
+        illustrated_archive(
+            pack("demo.cards", "2.0.0", sources, vec![card]),
+            &replacement,
+        ),
+    )
+    .await;
+    assert_eq!(
+        request(&app, &owner, Method::PUT, &lock_url, lock(next))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let current = get(&app, &player, &detail_url).await;
+    let updated_url = current["illustrations"][0]["url"].as_str().unwrap();
+    assert_eq!(
+        read_image(&app, &player, updated_url, "image/png").await,
+        replacement[0].1
+    );
+    assert_eq!(
+        read_image(&app, &player, exact, "image/png").await,
+        files[0].1
+    );
+    assert_eq!(
+        request(&app, &peer, Method::GET, exact, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query(
+        "UPDATE grimoria.memberships SET revoked_at=now() WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(campaign)
+    .bind(recipient)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        request(&app, &player, Method::GET, exact, Value::Null)
             .await
             .0,
         StatusCode::NOT_FOUND

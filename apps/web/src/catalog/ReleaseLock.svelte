@@ -123,7 +123,7 @@
       if (request.current()) successMessage?.focus();
     } catch (error) {
       if (!request.current()) return;
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.code === 'catalog_lock_changed') {
         preview = undefined;
         problem = 'I manuali attivi sono cambiati. Ricontrolla la selezione e aggiorna l’anteprima.';
         refresh += 1;

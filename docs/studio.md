@@ -35,7 +35,7 @@ Per una versione pubblicata, scegliere il pacchetto della piattaforma dalla rela
 
 Su Linux l’AppImage richiede che il sistema consenta i namespace utente a Chromium per attivare la sandbox. Il comando `unshare` è facoltativo e può servire per una verifica di base con `unshare -Ur true`. Le distribuzioni con restrizioni specifiche, tra cui Ubuntu 24.04 con AppArmor, richiedono una qualifica separata. [Note di rilascio di Ubuntu 24.04](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
 
-Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa Node `24.20.0`, Electron `45.5.0`, electron-builder `26.18.0` e due lockfile npm. Studio include JavaScript generato durante il build dal pacchetto TypeScript condiviso `@grimoria/protocol`. Il workflow riutilizzabile richiede `version` (SemVer senza prefisso `v`) e `revision` (SHA completo). Le esecuzioni PR e `main` usano `0.2.1-dev` e lo SHA del checkout.
+Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa Node `24.20.0`, Electron `45.5.0`, electron-builder `26.18.0` e due lockfile npm. Studio include JavaScript generato durante il build dal pacchetto TypeScript condiviso `@grimoria/protocol`. Il workflow riutilizzabile richiede `version` (SemVer senza prefisso `v`) e `revision` (SHA completo). Le esecuzioni PR e `main` usano `0.3.0-dev` e lo SHA del checkout.
 
 I job di smoke scaricano il pacchetto e il frontend da runner separati. Verificano gli errori d’indirizzo, rete, redirect e frontend, il cambio server, il ritorno al client durante una verifica e la presenza di una sola finestra visibile. Controllano il DOM del client anche dopo un reload con service worker attivo e verificano l’isolamento del client. Chiudono Studio con un handler `beforeunload` attivo, verificano la connessione automatica al riavvio e provano due profili espliciti in parallelo e in sequenza. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
 
@@ -57,9 +57,9 @@ Per impacchettare Studio ed eseguire lo smoke su Linux con Xvfb:
 ```sh
 revision="$(git rev-parse HEAD)"
 python3 apps/studio/smoke/artifact.py configure \
-  --config apps/studio/build-version.json --version 0.2.1-dev --revision "$revision"
+  --config apps/studio/build-version.json --version 0.3.0-dev --revision "$revision"
 npm --prefix apps/studio run package -- --linux
 dbus-run-session -- xvfb-run -a python3 apps/studio/smoke/run.py \
   --platform linux --directory apps/studio/dist --web apps/web/dist \
-  --version 0.2.1-dev --revision "$revision"
+  --version 0.3.0-dev --revision "$revision"
 ```

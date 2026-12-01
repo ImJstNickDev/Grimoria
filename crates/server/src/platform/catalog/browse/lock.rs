@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -114,7 +114,9 @@ pub(super) async fn put(
         .expected_release_ids
         .is_some_and(|expected| expected.into_iter().collect::<BTreeSet<_>>() != before)
     {
-        return Err(Problem::conflict(
+        return Err(Problem::new(
+            StatusCode::CONFLICT,
+            "catalog_lock_changed",
             "Un altro Dungeon Master ha cambiato la selezione. Riapri il confronto.",
         ));
     }

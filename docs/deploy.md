@@ -70,7 +70,7 @@ Dopo l’accesso, l’Owner apre **Manuali**, seleziona un pack JSON o ZIP, veri
 Per validare un file locale con la stessa versione del server si può usare la CLI contenuta nell’immagine. Il volume di questo comando rende disponibile un solo file e il processo funziona offline.
 
 ```sh
-docker run --rm --network none \
+docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
   --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.3.0 validate /manuale.zip
 ```
@@ -83,7 +83,16 @@ Per installare la Player PWA, aprire l’istanza sul tablet con un browser compa
 
 Il proxy deve rispettare `Cache-Control: no-store` per le API e gli allegati autorizzati. Lasciare che Grimoria gestisca gli header anche per HTML, manifest e service worker.
 
-Prima di aggiornare dalla v0.1, eseguire un backup del database. Il migratore conserva lo storico delle migrazioni già applicate e aggiorna lo schema sul volume esistente. Dopo l’aggiornamento usare il percorso di primo accesso se non è ancora stato creato un Owner.
+Prima di aggiornare dalla v0.2.1 alla v0.3.0, salvare una copia del database. Eseguire il comando sullo stack ancora alla versione precedente. Il dump comprende account, campagne e storico delle migrazioni.
+
+```sh
+umask 077
+backup=$(mktemp ./grimoria-prima-v0.3-XXXXXXXX.dump)
+docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
+  docker compose exec -T db pg_restore --list < "$backup" > /dev/null
+```
+
+Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle del Compendium. Il server v0.2.1 richiede lo schema della propria versione. Per tornare alla v0.2.1, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
 ## Riavvio
 

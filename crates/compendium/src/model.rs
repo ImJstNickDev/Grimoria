@@ -58,6 +58,8 @@ pub struct Entry {
     pub translations: BTreeMap<String, Translation>,
     pub data: Value,
     pub relations: Vec<Relation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub illustrations: Vec<Illustration>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -74,4 +76,11 @@ pub struct Translation {
 pub struct Relation {
     pub kind: String,
     pub target: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Illustration {
+    pub path: String,
+    pub alt: BTreeMap<String, String>,
 }

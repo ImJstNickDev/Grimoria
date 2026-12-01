@@ -3,6 +3,7 @@ use std::io::{Cursor, Write};
 use grimoria_compendium::archive::{
     MAX_ARCHIVE_BYTES, decode_archive, is_asset_path, verify_assets,
 };
+use image::{DynamicImage, ImageFormat};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -26,12 +27,30 @@ fn zip(members: &[(&str, &[u8])], compression: CompressionMethod) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-fn package(assets: Value, files: Vec<(&str, &[u8])>) -> Vec<u8> {
-    let mut pack: Value = serde_json::from_str(include_str!(
+fn synthetic_pack() -> Value {
+    serde_json::from_str(include_str!(
         "../../../contracts/compendium/fixtures/multisource.json"
     ))
-    .unwrap();
+    .unwrap()
+}
+
+fn package(assets: Value, files: Vec<(&str, &[u8])>) -> Vec<u8> {
+    let mut pack = synthetic_pack();
     pack["manifest"]["assets"] = assets;
+    zip_pack(&pack, files)
+}
+
+fn package_with_illustration(path: &str, content: &[u8]) -> Vec<u8> {
+    let mut pack = synthetic_pack();
+    pack["manifest"]["assets"] = assets_for(path, content);
+    pack["entries"][0]["illustrations"] = json!([{
+        "path": path,
+        "alt": {"en": "Small synthetic illustration"}
+    }]);
+    zip_pack(&pack, vec![(path, content)])
+}
+
+fn zip_pack(pack: &Value, files: Vec<(&str, &[u8])>) -> Vec<u8> {
     let manifest = serde_json::to_vec(&pack["manifest"]).unwrap();
     let entries = serde_json::to_vec(&pack["entries"]).unwrap();
     let mut members = vec![
@@ -182,4 +201,80 @@ fn rejects_asset_symlinks() {
         .unwrap();
     let bytes = zip.finish().unwrap().into_inner();
     assert_diagnostic(&bytes, ASSET, "invalid_member_type");
+}
+
+fn image_bytes(format: ImageFormat, width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(width, height)
+        .write_to(&mut bytes, format)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn accepts_static_illustrations_in_each_supported_format() {
+    for (path, format) in [
+        ("assets/sample.png", ImageFormat::Png),
+        ("assets/sample.jpeg", ImageFormat::Jpeg),
+        ("assets/sample.webp", ImageFormat::WebP),
+    ] {
+        let bytes = image_bytes(format, 2, 2);
+        let decoded = decode_archive(&package_with_illustration(path, &bytes)).unwrap();
+        assert_eq!(decoded.assets[path], bytes);
+    }
+}
+
+#[test]
+fn rejects_illustrations_with_mismatched_or_invalid_bytes() {
+    let png = image_bytes(ImageFormat::Png, 2, 2);
+    let path = "assets/sample.jpeg";
+    assert_diagnostic(
+        &package_with_illustration(path, &png),
+        path,
+        "invalid_illustration",
+    );
+
+    let path = "assets/sample.png";
+    assert_diagnostic(
+        &package_with_illustration(path, &png[..12]),
+        path,
+        "invalid_illustration",
+    );
+}
+
+#[test]
+fn rejects_oversized_and_animated_illustrations() {
+    let path = "assets/sample.png";
+    let png = image_bytes(ImageFormat::Png, 4097, 1);
+    assert_diagnostic(
+        &package_with_illustration(path, &png),
+        path,
+        "invalid_illustration",
+    );
+
+    // Two 1x1 synthetic WebP frames, black then white.
+    let webp = hex::decode(concat!(
+        "524946468400000057454250565038580a00000002000000000000000000414e494d06000000",
+        "ffffffff0000414e4d4626000000000000000000000000000000640000025650384c0e000000",
+        "2f00000000071011fd0f4444ff03414e4d462a00000000000000000000000000000064000000",
+        "5650384c110000002f0000000007d0fffef7bfff8188e87f0000"
+    ))
+    .unwrap();
+    // Two 2x2 synthetic APNG frames.
+    let apng = hex::decode(concat!(
+        "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a7300000009",
+        "704859730000000100000001004f25c4d6000000086163544c0000000200000000f38d9370",
+        "0000001a6663544c0000000000000002000000020000000000000000000100010000e40133",
+        "e10000001549444154789c63646060f8cfc0c002c48cffff0300132804034252002b000000",
+        "1a6663544c0000000100000002000000010000000000000001000100010000c878b8f80000",
+        "00136664415400000002789c63fcff9f8191f13f000c070301992b85a90000000049454e44",
+        "ae426082"
+    ))
+    .unwrap();
+    for (path, image) in [("assets/sample.webp", webp), ("assets/sample.png", apng)] {
+        let errors = decode_archive(&package_with_illustration(path, &image)).unwrap_err();
+        assert_eq!(errors[0].path, path);
+        assert_eq!(errors[0].code, "invalid_illustration");
+        assert_eq!(errors[0].message, "Illustration must be a static image");
+    }
 }

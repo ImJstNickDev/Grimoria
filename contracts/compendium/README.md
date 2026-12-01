@@ -12,6 +12,26 @@ L’identità di una voce segue il formato `kind.source.slug`. Il nome tradotto 
 
 Le traduzioni di una revisione occupano `translations`. Ogni lingua presente deve figurare nel manifest. Nome e descrizione inglesi sono obbligatori con la chiave `en`, utilizzata anche per il fallback. Ogni traduzione può dichiarare alias. Gli esempi sintetici usano il [pacchetto multifonte](fixtures/multisource.json) e il suo [supplemento](fixtures/supplement.json). Le 35 voci del [Lantern Atlas](domains/lantern-atlas.fixture.json) illustrano insieme tutte le 33 categorie della v1.
 
+## Illustrazioni di una voce
+
+Una voce può dichiarare `illustrations` per presentare una tavola, un indizio o una galleria nell’ordine scelto dall’autore. Ogni illustrazione punta a un asset della stessa release e indica cosa comunica l’immagine con un testo alternativo inglese. Le altre lingue del manuale possono fornire la loro traduzione.
+
+```json
+{
+  "illustrations": [
+    {
+      "path": "assets/prism.png",
+      "alt": {
+        "en": "Three etched prisms in a row, with the center prism turned clockwise.",
+        "it": "Tre prismi incisi in fila, con quello centrale ruotato in senso orario."
+      }
+    }
+  ]
+}
+```
+
+Dichiarare percorso e SHA-256 nel manifest e inserire il file nel ZIP. I formati ammessi per le illustrazioni sono PNG, JPEG e WebP statici, con estensione minuscola `.png`, `.jpg`, `.jpeg` o `.webp`. Il lettore verifica il formato e decodifica l’immagine, fino a 4096 pixel per lato e 64 MiB di dati pixel decodificati. Un file può illustrare più voci e comparire una volta in ciascuna. Una correzione che cambia i byte dell’immagine richiede una nuova revisione di ogni voce che la allega.
+
 ## Relazioni
 
 Una relazione appartiene alla voce di origine e contiene `kind` e `target`. Il target è una chiave canonica. La risoluzione considera le voci del pacchetto e le release esatte dichiarate fra le sue dipendenze.

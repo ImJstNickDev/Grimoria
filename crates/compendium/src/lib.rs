@@ -216,7 +216,7 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
             ));
         }
     }
-    let languages: BTreeSet<_> = manifest.languages.iter().collect();
+    let languages: BTreeSet<_> = manifest.languages.iter().map(String::as_str).collect();
     let mut ids = BTreeSet::new();
     for (index, entry) in pack.entries.iter().enumerate() {
         let path = format!("/entries/{index}");
@@ -244,14 +244,35 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
                 "Declare the entry's source in the manifest.",
             ));
         }
-        for language in entry.translations.keys() {
-            if !languages.contains(language) {
+        check_languages(
+            entry.translations.keys(),
+            &languages,
+            &format!("{path}/translations"),
+            &mut errors,
+        );
+        let mut attached = BTreeSet::new();
+        for (index, illustration) in entry.illustrations.iter().enumerate() {
+            let illustration_path = format!("{path}/illustrations/{index}");
+            if !assets.contains(illustration.path.as_str()) {
                 errors.push(ValidationError::new(
-                    format!("{path}/translations/{language}"),
-                    "undeclared_language",
-                    "Declare the translation language in the manifest.",
+                    format!("{illustration_path}/path"),
+                    "unknown_asset",
+                    "Declare the illustration in this pack's manifest.",
                 ));
             }
+            if !attached.insert(illustration.path.as_str()) {
+                errors.push(ValidationError::new(
+                    format!("{illustration_path}/path"),
+                    "duplicate_illustration",
+                    "Each image path may appear only once on an entry.",
+                ));
+            }
+            check_languages(
+                illustration.alt.keys(),
+                &languages,
+                &format!("{illustration_path}/alt"),
+                &mut errors,
+            );
         }
         if let Some(asset) = entry
             .data
@@ -273,6 +294,23 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
         errors.extend(relations::check_types(entry, &path));
     }
     errors
+}
+
+fn check_languages<'a>(
+    used: impl Iterator<Item = &'a String>,
+    declared: &BTreeSet<&str>,
+    path: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    for language in used {
+        if !declared.contains(language.as_str()) {
+            errors.push(ValidationError::new(
+                format!("{path}/{language}"),
+                "undeclared_language",
+                "Declare the language in the manifest.",
+            ));
+        }
+    }
 }
 
 fn check_version(version: &str, path: &str, errors: &mut Vec<ValidationError>) {

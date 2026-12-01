@@ -35,7 +35,7 @@
 
   function values(value: Record<string, unknown>) {
     return Object.entries(value).filter(([, item]) => item !== undefined && item !== null
-      && (!Array.isArray(item) || item.length > 0));
+      && (typeof item !== 'object' || Object.keys(item).length > 0));
   }
 
   function scalar(value: unknown, key: string): string {

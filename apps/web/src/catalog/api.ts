@@ -20,8 +20,11 @@ export type CatalogItem = {
   source: string; sourceName: string; edition: string; family: string;
   packId: string; version: string; releaseId: string; revision: number;
 };
+export type EntryIllustrationView = { alt: string; language: string; url: string };
+
 export type CatalogDetail = CatalogItem & {
   description: string;
+  illustrations?: EntryIllustrationView[];
   data: Record<string, unknown>;
   relations: { kind: string; target: string; releaseId: string; revision: number; name?: string; language?: string }[];
   visibility: string;
@@ -94,6 +97,12 @@ export function readEntry(id: string, target: EntryTarget, language: Language, s
   if (target.releaseId) params.set('releaseId', target.releaseId);
   if (target.revision !== undefined) params.set('revision', String(target.revision));
   return api<CatalogDetail>(`${campaignCatalogPath(id)}/entries/${encodeURIComponent(target.entryId)}?${params}`, { signal });
+}
+
+export function authorizedIllustrationUrl(campaignId: string, entry: CatalogItem, index: number, url: string) {
+  const params = new URLSearchParams({ releaseId: entry.releaseId, revision: String(entry.revision) });
+  const expected = `/api/v1${campaignCatalogPath(campaignId)}/entries/${encodeURIComponent(entry.id)}/illustrations/${index}?${params}`;
+  return url === expected ? expected : undefined;
 }
 
 export const listInstalledReleases = (signal: AbortSignal) =>

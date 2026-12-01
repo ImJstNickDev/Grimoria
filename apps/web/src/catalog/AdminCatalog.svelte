@@ -86,6 +86,9 @@
     };
   });
 
+  const count = (amount: number, singular: string, plural: string) =>
+    `${amount} ${amount === 1 ? singular : plural}`;
+
   const statusLabels = {
     installed: 'Installata', referenced: 'Referenziata', candidate: 'Candidata', invalid: 'Pacchetto non valido',
   };
@@ -118,7 +121,7 @@
           <p>
             <strong>{report.name ?? report.packId}</strong>
             {#if report.version} · {report.version}{/if}
-            {#if report.entryCount !== undefined} · {report.entryCount} voci{/if}
+            {#if report.entryCount !== undefined} · {count(report.entryCount, 'voce', 'voci')}{/if}
           </p>
         {/if}
         {#if report.errors.length}
@@ -165,7 +168,7 @@
               <span class="catalog-muted" class:referenced={release.status === 'referenced'}>{statusLabels[release.status]}</span>
             </div>
             <p class="catalog-muted">
-              <code>{release.packId}</code> · {release.entryCount} voci · {release.campaignCount} campagne · {release.referenceCount} riferimenti
+              <code>{release.packId}</code> · {count(release.entryCount, 'voce', 'voci')} · {count(release.campaignCount, 'campagna', 'campagne')} · {count(release.referenceCount, 'riferimento', 'riferimenti')}
             </p>
             <p class="catalog-muted">Data di installazione <time datetime={release.installedAt}>{campaignDate.format(new Date(release.installedAt))}</time></p>
           </li>

@@ -168,3 +168,8 @@
   padding-block: .6rem;
   color: var(--gold);
 }
+
+.catalog [tabindex]:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}

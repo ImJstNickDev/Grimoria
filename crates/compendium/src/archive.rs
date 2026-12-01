@@ -3,6 +3,10 @@ use std::{
     io::{Cursor, Read},
 };
 
+use image::{
+    ImageDecoder, ImageFormat, Limits,
+    codecs::{jpeg::JpegDecoder, png::PngDecoder, webp::WebPDecoder},
+};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipArchive};
@@ -10,10 +14,13 @@ use zip::{CompressionMethod, ZipArchive};
 use crate::{Manifest, Pack, ValidationError, parse_pack};
 
 pub const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MEMBER_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MEMBERS: usize = 1024;
 const MAX_ASSET_PATH_BYTES: usize = 1024;
+const MAX_IMAGE_DIMENSION: u32 = 4096;
+const MAX_IMAGE_PIXEL_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_IMAGE_DECODER_ALLOC: u64 = 96 * 1024 * 1024;
 const MANIFEST: &str = "manifest.json";
 const ENTRIES: &str = "entries.json";
 
@@ -50,6 +57,7 @@ pub fn decode_archive(bytes: &[u8]) -> Result<DecodedArchive, Vec<ValidationErro
         assets.insert(path, bytes);
     }
     verify_assets(&pack.manifest, &assets).map_err(|error| vec![error])?;
+    verify_illustrations(&pack, &assets).map_err(|error| vec![error])?;
     Ok(DecodedArchive { pack, assets })
 }
 
@@ -115,6 +123,78 @@ pub fn verify_assets(
         return Err(undeclared_asset(path));
     }
     Ok(())
+}
+
+/// Verifies that every entry illustration is a decodable static image with the declared extension.
+pub fn verify_illustrations(
+    pack: &Pack,
+    assets: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), ValidationError> {
+    let paths: BTreeSet<_> = pack
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.illustrations)
+        .map(|illustration| &illustration.path)
+        .collect();
+    for path in paths {
+        let bytes = assets.get(path).ok_or_else(|| {
+            ValidationError::new(path, "missing_asset", "Declared illustration is missing")
+        })?;
+        validate_illustration(path, bytes)
+            .map_err(|message| ValidationError::new(path, "invalid_illustration", message))?;
+    }
+    Ok(())
+}
+
+fn validate_illustration(path: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() as u64 > MAX_MEMBER_BYTES {
+        return Err("Illustration file exceeds 32 MiB");
+    }
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
+    let input = Cursor::new(bytes);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_DECODER_ALLOC);
+
+    const INVALID_IMAGE: &str = "Illustration is invalid or exceeds the image limits";
+    const ANIMATED_IMAGE: &str = "Illustration must be a static image";
+    match (extension, image::guess_format(bytes)) {
+        (Some("png"), Ok(ImageFormat::Png)) => {
+            let decoder =
+                PngDecoder::with_limits(input, limits.clone()).map_err(|_| INVALID_IMAGE)?;
+            if decoder.is_apng().map_err(|_| INVALID_IMAGE)? {
+                return Err(ANIMATED_IMAGE);
+            }
+            decode_illustration(decoder, limits)
+        }
+        (Some("jpg" | "jpeg"), Ok(ImageFormat::Jpeg)) => {
+            let decoder = JpegDecoder::new(input).map_err(|_| INVALID_IMAGE)?;
+            decode_illustration(decoder, limits)
+        }
+        (Some("webp"), Ok(ImageFormat::WebP)) => {
+            let decoder = WebPDecoder::new(input).map_err(|_| INVALID_IMAGE)?;
+            if decoder.has_animation() {
+                return Err(ANIMATED_IMAGE);
+            }
+            decode_illustration(decoder, limits)
+        }
+        _ => Err("Illustration bytes must match a .png, .jpg, .jpeg or .webp extension"),
+    }
+}
+
+fn decode_illustration(mut decoder: impl ImageDecoder, limits: Limits) -> Result<(), &'static str> {
+    decoder
+        .set_limits(limits)
+        .map_err(|_| "Illustration exceeds the 4096 × 4096 pixel limit")?;
+    let size = decoder.total_bytes();
+    if size == 0 || size > MAX_IMAGE_PIXEL_BYTES {
+        return Err("Illustration exceeds the 64 MiB decoded pixel limit or is empty");
+    }
+    let mut pixels = vec![0; size as usize];
+    decoder
+        .read_image(&mut pixels)
+        .map_err(|_| "Illustration pixels could not be decoded")
 }
 
 fn inspect_archive(

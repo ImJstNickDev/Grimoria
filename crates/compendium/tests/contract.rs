@@ -114,7 +114,7 @@ fn public_schema_matches_runtime_categories_and_validates_the_fixtures_offline()
         .collect::<Vec<_>>();
     assert_eq!(expected, envelope_kinds);
     assert_eq!(expected, dispatched);
-    for input in [fixture(ALMANAC), fixture(SUPPLEMENT)] {
+    for input in [fixture(ALMANAC), fixture(SUPPLEMENT), illustrated_entry()] {
         assert!(
             validator.is_valid(&input),
             "{:?}",
@@ -209,5 +209,83 @@ fn distinguishes_variant_history_grants_prerequisites_and_citations() {
     for (index, error) in errors.iter().enumerate() {
         assert_eq!(error.path, format!("/entries/1/relations/{index}/target"));
         assert_eq!(error.code, "wrong_target_kind");
+    }
+}
+
+fn illustrated_entry() -> Value {
+    let mut pack = fixture(ALMANAC);
+    pack["manifest"]["assets"] = json!([{
+        "path": "assets/prism.png",
+        "sha256": "82f8dfc75694b4c381726ce88c36ad493449c359fafb26a612464167ab3ae907"
+    }]);
+    pack["entries"][0]["illustrations"] = json!([{
+        "path": "assets/prism.png",
+        "alt": {
+            "en": "Three etched prisms in a row, with the center prism turned clockwise.",
+            "it": "Tre prismi incisi in fila, con quello centrale ruotato in senso orario."
+        }
+    }]);
+    pack
+}
+
+#[test]
+fn accepts_illustrated_entries_and_legacy_entries_without_illustrations() {
+    let input = illustrated_entry();
+    let pack = parse_pack(&input).unwrap();
+    assert_eq!(serde_json::to_value(pack).unwrap(), input);
+}
+
+#[test]
+fn illustrations_require_declared_images_and_localized_alt_text() {
+    let mut input = illustrated_entry();
+    input["entries"][0]["illustrations"][0]["alt"] = json!({"it":"Un prisma inclinato."});
+    assert!(
+        parse_pack(&input)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.path == "/entries/0/illustrations/0/alt/en")
+    );
+    input["entries"][0]["illustrations"][0]["alt"] = json!({"en":" "});
+    assert!(
+        parse_pack(&input)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.path == "/entries/0/illustrations/0/alt/en")
+    );
+    input["entries"][0]["illustrations"][0]["alt"] = json!({"en":"A prism","de":"Ein Prisma"});
+    let second = input["entries"][0]["illustrations"][0].clone();
+    input["entries"][0]["illustrations"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    input["manifest"]["assets"] = json!([]);
+    let errors = parse_pack(&input).unwrap_err();
+    for (field, code) in [
+        ("0/path", "unknown_asset"),
+        ("0/alt/de", "undeclared_language"),
+        ("1/path", "duplicate_illustration"),
+    ] {
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.path == format!("/entries/0/illustrations/{field}") && e.code == code),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn only_safe_local_raster_illustration_paths_are_accepted() {
+    for path in [
+        "https://example.test/a.png",
+        "assets/../else.png",
+        "assets/image.svg",
+        "assets/image.HTML",
+        "assets/./img.png",
+    ] {
+        let mut input = illustrated_entry();
+        input["manifest"]["assets"][0]["path"] = json!(path);
+        input["entries"][0]["illustrations"][0]["path"] = json!(path);
+        assert!(parse_pack(&input).is_err(), "{path}");
     }
 }

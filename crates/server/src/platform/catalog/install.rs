@@ -132,10 +132,10 @@ fn decode(bytes: &[u8]) -> std::result::Result<DecodedArchive, Vec<ValidationErr
             "Il pacchetto JSON supera la dimensione consentita.",
         )]);
     }
-    Ok(DecodedArchive {
-        pack: parse_pack(&input)?,
-        assets: Default::default(),
-    })
+    let pack = parse_pack(&input)?;
+    let assets = Default::default();
+    store::verify_pack_assets(&pack, &assets).map_err(|error| vec![error])?;
+    Ok(DecodedArchive { pack, assets })
 }
 
 fn file(error: &ValidationError) -> &str {
@@ -193,12 +193,12 @@ async fn submit(pool: PgPool, request: Request, installing: bool) -> Result<Resp
     let mut tx = owner_tx(&pool, &parts.headers).await?;
     let mut report = json!({"name":decoded.pack.manifest.name,"packId":decoded.pack.manifest.id,
         "version":decoded.pack.manifest.version,"entryCount":decoded.pack.entries.len(),"valid":true,"errors":[]});
-    match store::assess(&mut tx, &decoded.pack, &decoded.assets, None, installing).await? {
+    match store::assess_upload(&mut tx, &decoded, installing).await? {
         Assessment::Invalid(errors) => Ok(rejected(errors, installing, report)),
         Assessment::Valid(candidate) => {
             let existing = candidate.existing();
             if installing {
-                report["releaseId"] = json!(candidate.write(&mut tx, &decoded.assets).await?);
+                report["releaseId"] = json!(candidate.write(&mut tx).await?);
             }
             report["status"] = json!(if installing || existing {
                 "installed"

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { latestRequest } from '../campaigns/view';
-  import { catalogError, languageNames, pageSize, readEntry, relationName, readLanguage, saveLanguage, searchCatalog } from './api';
+  import { authorizedIllustrationUrl, catalogError, languageNames, pageSize, readEntry, relationName, readLanguage, saveLanguage, searchCatalog } from './api';
+  import EntryIllustration from './EntryIllustration.svelte';
   import EntryFacts from './EntryFacts.svelte';
   import EntryRevelations from './EntryRevelations.svelte';
   import { kindLabel } from './homebrew/fields/schema';
@@ -261,11 +262,13 @@
           <span aria-hidden="true">←</span> {onBack ? 'Torna al confronto' : 'Torna ai risultati'}
         </button>
       </div>
-      {#if detail}
+      {#if detail && detail.id === target.entryId
+        && (!target.releaseId || detail.releaseId === target.releaseId)
+        && (target.revision === undefined || detail.revision === target.revision)}
         <div class="catalog-stack">
           <div class="catalog-row">
             <h3 lang={detail.language} tabindex="-1" bind:this={detailHeading}>{detail.name}</h3>
-            <p class="catalog-muted">{kindLabel(detail.kind)}{detail.visibility === 'dm' ? ' · Riservata al Dungeon Master' : ''}</p>
+            <p class="catalog-muted">{kindLabel(detail.kind)}{detail.visibility === 'dm' ? (onDuplicate ? ' · Riservata al Dungeon Master' : ' · Rivelata a te') : ''}</p>
           </div>
           {#if detail.description}
             <p class="catalog-description" lang={detail.language}>{detail.description}</p>
@@ -286,6 +289,14 @@
             <dd>{detail.version} · Revisione {detail.revision}</dd>
           </div>
         </dl>
+        {#if detail.illustrations?.length}
+          <section class="catalog-stack" aria-labelledby="entry-illustrations-heading">
+            <h4 id="entry-illustrations-heading">Illustrazioni</h4>
+            {#each detail.illustrations as illustration, index (illustration.url)}
+              <EntryIllustration illustration={illustration} src={authorizedIllustrationUrl(campaignId, detail, index, illustration.url)} />
+            {/each}
+          </section>
+        {/if}
         {#if detail.relations.length}
           <div class="catalog-stack">
             <h4>Collegamenti</h4>

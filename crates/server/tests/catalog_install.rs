@@ -201,21 +201,21 @@ async fn exact_dependencies_validate_paths_and_pin_cross_pack_references(pool: P
 }
 
 fn archive(pack: &Value, path: &str, content: &[u8]) -> Value {
+    archive_members(pack, &[(path, content)])
+}
+
+fn archive_members(pack: &Value, assets: &[(&str, &[u8])]) -> Value {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (file, bytes) in [
-        (
-            "manifest.json",
-            serde_json::to_vec(&pack["manifest"]).unwrap(),
-        ),
-        (
-            "entries.json",
-            serde_json::to_vec(&pack["entries"]).unwrap(),
-        ),
-        (path, content.to_vec()),
-    ] {
+    let manifest = serde_json::to_vec(&pack["manifest"]).unwrap();
+    let entries = serde_json::to_vec(&pack["entries"]).unwrap();
+    let json_files = [
+        ("manifest.json", manifest.as_slice()),
+        ("entries.json", entries.as_slice()),
+    ];
+    for (file, bytes) in json_files.into_iter().chain(assets.iter().copied()) {
         zip.start_file(file, options).unwrap();
-        zip.write_all(&bytes).unwrap();
+        zip.write_all(bytes).unwrap();
     }
     json!({"archiveBase64":STANDARD.encode(zip.finish().unwrap().into_inner())})
 }
@@ -294,5 +294,79 @@ async fn token_asset_content_is_part_of_the_entry_revision(pool: PgPool) {
     assert_eq!(
         result["errors"][0]["path"],
         format!("/entries/{index}/revision")
+    );
+}
+
+fn png(color: [u8; 3]) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(2, 2, image::Rgb(color));
+    let mut output = Cursor::new(Vec::new());
+    image
+        .write_to(&mut output, image::ImageFormat::Png)
+        .unwrap();
+    output.into_inner()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn illustrations_are_validated_and_pinned_to_their_own_entry_revision(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let mut pack = base();
+    let map = "assets/map.png";
+    let key = "assets/key.png";
+    let overview = json!({"path":map,"alt":{"en":"Blue map","it":"Mappa blu"}});
+    let solution = json!({"path":key,"alt":{"en":"Map key"}});
+    pack["entries"][0]["illustrations"] = json!([overview]);
+    pack["entries"][1]["illustrations"] = json!([overview, solution]);
+    pack["entries"][1]["visibility"] = json!("dm");
+    let blue = png([0, 0, 255]);
+    let red = png([255, 0, 0]);
+    let green = png([0, 255, 0]);
+    let zip = |pack: &Value, key_bytes: &[u8]| {
+        let assets = [(map, blue.as_slice()), (key, key_bytes)];
+        let mut pack = pack.clone();
+        pack["manifest"]["assets"] = json!(
+            assets
+                .iter()
+                .map(|(path, bytes)| json!({
+                    "path":path,"sha256":format!("{:x}",Sha256::digest(bytes))
+                }))
+                .collect::<Vec<_>>()
+        );
+        archive_members(&pack, &assets)
+    };
+    let (status, result) = call(&app, &owner, "install", &zip(&pack, &red[..8])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{result}");
+    assert_eq!(result["errors"][0]["code"], "invalid_illustration");
+    assert_eq!(result["errors"][0]["file"], key);
+    let (_, listing) = call(&app, &owner, "releases", &Value::Null).await;
+    assert_eq!(listing["releases"], json!([]));
+    let v1 = install(&app, &owner, &zip(&pack, &red)).await;
+    assert_eq!(install(&app, &owner, &zip(&pack, &red)).await, v1);
+    let (status, changed) = call(&app, &owner, "install", &zip(&pack, &green)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{changed}");
+    assert_eq!(changed["errors"][0]["code"], "release_conflict");
+    pack["manifest"]["version"] = json!("1.1.0");
+    let (status, changed) = call(&app, &owner, "install", &zip(&pack, &green)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{changed}");
+    assert_eq!(changed["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(changed["errors"][0]["path"], "/entries/1/revision");
+    pack["entries"][1]["revision"] = json!(2);
+    let v2 = install(&app, &owner, &zip(&pack, &green)).await;
+    let versions: Vec<(Uuid, i32, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT e.release_id,e.revision,e.entry#>>'{illustrations,1,alt,en}',a.content
+         FROM grimoria.catalog_entries e JOIN grimoria.catalog_assets a
+           ON a.release_id=e.release_id AND a.path=e.entry#>>'{illustrations,1,path}'
+         WHERE e.entry_id=$1 ORDER BY revision",
+    )
+    .bind(pack["entries"][1]["id"].as_str().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        versions,
+        vec![
+            (v1, 1, "Map key".into(), red),
+            (v2, 2, "Map key".into(), green)
+        ]
     );
 }

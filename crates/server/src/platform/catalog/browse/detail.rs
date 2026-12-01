@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::HeaderMap,
+    http::{HeaderMap, header},
+    response::{IntoResponse, Response},
 };
 use grimoria_compendium::{Entry, domain_schema::creature_token};
 use serde::Deserialize;
@@ -32,6 +33,7 @@ enum Projection {
 
 #[derive(FromRow)]
 struct Detail {
+    release_id: Uuid,
     summary: Value,
     description: String,
     entry: sqlx::types::Json<Entry>,
@@ -111,16 +113,19 @@ pub(super) async fn get(
 ) -> Result<Json<Value>> {
     let (mut tx, viewer) = context(&db, &headers, campaign, false).await?;
     let lang = language(&mut tx, viewer.account, query.lang.as_deref()).await?;
-    let mut detail: Detail = sqlx::query_as(include_str!("detail.sql"))
-        .bind(campaign)
-        .bind(viewer.account)
-        .bind(viewer.dm)
-        .bind(&id)
-        .bind(query.release_id)
-        .bind(lang)
-        .bind(query.revision)
-        .fetch_one(&mut *tx)
-        .await?;
+    let mut detail: Detail = sqlx::query_as(concat!(
+        include_str!("authorized_revision.sql"),
+        include_str!("detail.sql")
+    ))
+    .bind(campaign)
+    .bind(viewer.account)
+    .bind(viewer.dm)
+    .bind(&id)
+    .bind(query.release_id)
+    .bind(query.revision)
+    .bind(&lang)
+    .fetch_one(&mut *tx)
+    .await?;
     let entry = &mut detail.entry.0;
     let response = if matches!(query.projection, Some(Projection::Vtt)) {
         let token = creature_token(entry).ok_or_else(Problem::missing)?;
@@ -132,6 +137,17 @@ pub(super) async fn get(
         if !project_links(&mut entry.data, &allowed) {
             entry.data = json!({});
         }
+        let release_id = &detail.release_id;
+        let mut illustrations = Vec::with_capacity(entry.illustrations.len());
+        for (index, image) in entry.illustrations.iter().enumerate() {
+            let (language, alt) = localized_alt(&image.alt, &lang).ok_or_else(Problem::internal)?;
+            let url = format!(
+                "/api/v1/campaigns/{campaign}/catalog/entries/{}/illustrations/{index}?releaseId={release_id}&revision={}",
+                entry.id, entry.revision
+            );
+            illustrations.push(json!({"alt":alt,"language":language,"url":url}));
+        }
+        detail.summary["illustrations"] = json!(illustrations);
         detail.summary["description"] = json!(detail.description);
         detail.summary["visibility"] = json!(entry.visibility);
         detail.summary["data"] = std::mem::take(&mut entry.data);
@@ -140,4 +156,60 @@ pub(super) async fn get(
     };
     tx.commit().await?;
     Ok(Json(response))
+}
+
+fn localized_alt<'a>(
+    alt: &'a BTreeMap<String, String>,
+    language: &str,
+) -> Option<(&'a String, &'a String)> {
+    alt.get_key_value(language)
+        .or_else(|| {
+            alt.iter()
+                .find(|(tag, _)| tag.split('-').next() == Some(language))
+        })
+        .or_else(|| alt.get_key_value("en"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct IllustrationQuery {
+    release_id: Uuid,
+    revision: i32,
+}
+
+pub(super) async fn illustration(
+    State(db): State<PgPool>,
+    Path((campaign, entry, index)): Path<(Uuid, String, u32)>,
+    headers: HeaderMap,
+    Query(query): Query<IllustrationQuery>,
+) -> Result<Response> {
+    let (mut tx, viewer) = context(&db, &headers, campaign, false).await?;
+    let index = i32::try_from(index).map_err(|_| Problem::missing())?;
+    // Resolve the manifest-bound path from the authorized entry's ordered list.
+    // The client supplies only the index and exact identity of the revision.
+    let bytes: Vec<u8> = sqlx::query_scalar(concat!(
+        include_str!("authorized_revision.sql"),
+        "SELECT a.content FROM chosen c JOIN grimoria.catalog_entries e USING(release_id,entry_id)
+         JOIN grimoria.catalog_assets a ON a.release_id=e.release_id AND a.path=(e.entry->'illustrations'->$7::int->>'path')"
+    )).bind(campaign).bind(viewer.account).bind(viewer.dm).bind(entry)
+        .bind(query.release_id).bind(query.revision).bind(index).fetch_one(&mut *tx).await?;
+    let mime = match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => "image/png",
+        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+        Ok(image::ImageFormat::WebP) => "image/webp",
+        _ => return Err(Problem::missing()),
+    };
+    tx.commit().await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CONTENT_DISPOSITION, "inline"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "sandbox; default-src 'none'",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }

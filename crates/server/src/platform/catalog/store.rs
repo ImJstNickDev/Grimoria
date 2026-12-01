@@ -1,7 +1,11 @@
 //! Prepare a release against the visible catalog, then write it in the caller's transaction.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use grimoria_compendium::{Pack, ValidationError, archive::verify_assets, validate_relations};
+use grimoria_compendium::{
+    Pack, ValidationError,
+    archive::{DecodedArchive, verify_assets, verify_illustrations},
+    validate_relations,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -40,6 +44,7 @@ struct Edge<'a> {
 
 struct Candidate<'a> {
     pack: &'a Pack,
+    assets: &'a Assets,
     id: Uuid,
     existing: bool,
     campaign_id: Option<Uuid>,
@@ -61,7 +66,7 @@ impl Prepared<'_> {
         self.0.existing
     }
 
-    pub(super) async fn write(self, tx: &mut Tx<'_>, assets: &Assets) -> Result<Uuid> {
+    pub(super) async fn write(self, tx: &mut Tx<'_>) -> Result<Uuid> {
         let c = self.0;
         if c.existing {
             return Ok(c.id);
@@ -124,7 +129,7 @@ impl Prepared<'_> {
             .bind(c.id).bind(json!(c.edges)).execute(&mut **tx).await?;
         for asset in &m.assets {
             sqlx::query("INSERT INTO grimoria.catalog_assets(release_id,path,sha256,content) VALUES ($1,$2,$3,$4)")
-                .bind(c.id).bind(&asset.path).bind(&asset.sha256).bind(&assets[&asset.path])
+                .bind(c.id).bind(&asset.path).bind(&asset.sha256).bind(&c.assets[&asset.path])
                 .execute(&mut **tx).await?;
         }
         Ok(c.id)
@@ -150,7 +155,7 @@ pub(super) async fn install(
     campaign_id: Option<Uuid>,
 ) -> Result<Uuid> {
     match assess(tx, pack, assets, campaign_id, true).await? {
-        Assessment::Valid(candidate) => candidate.write(tx, assets).await,
+        Assessment::Valid(candidate) => candidate.write(tx).await,
         Assessment::Invalid(errors) => {
             let error = &errors[0];
             let message = format!("{} · {}", error.path, error.message);
@@ -177,16 +182,44 @@ fn digest(value: &Value) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-pub(super) async fn assess<'a>(
+pub(super) fn verify_pack_assets(
+    pack: &Pack,
+    assets: &Assets,
+) -> std::result::Result<(), ValidationError> {
+    verify_assets(&pack.manifest, assets)?;
+    verify_illustrations(pack, assets)
+}
+
+async fn assess<'a>(
     tx: &mut Tx<'_>,
     pack: &'a Pack,
-    assets: &Assets,
+    assets: &'a Assets,
     campaign_id: Option<Uuid>,
     writing: bool,
 ) -> Result<Assessment<'a>> {
-    if let Err(error) = verify_assets(&pack.manifest, assets) {
+    if let Err(error) = verify_pack_assets(pack, assets) {
         return Ok(Assessment::Invalid(vec![error]));
     }
+    assess_verified(tx, pack, assets, campaign_id, writing).await
+}
+
+// The upload decoder has already verified every asset in its blocking task,
+// before acquiring a database connection. Preserve those exact bytes through commit.
+pub(super) async fn assess_upload<'a>(
+    tx: &mut Tx<'_>,
+    upload: &'a DecodedArchive,
+    writing: bool,
+) -> Result<Assessment<'a>> {
+    assess_verified(tx, &upload.pack, &upload.assets, None, writing).await
+}
+
+async fn assess_verified<'a>(
+    tx: &mut Tx<'_>,
+    pack: &'a Pack,
+    assets: &'a Assets,
+    campaign_id: Option<Uuid>,
+    writing: bool,
+) -> Result<Assessment<'a>> {
     // Shared across owner installs and campaign publications, including multiple
     // server processes. An identity and its bindings cannot change between preflight
     // and insertion. Read-only previews are advisory and install always rechecks.
@@ -208,6 +241,7 @@ pub(super) async fn assess<'a>(
     .await?;
     let mut candidate = Candidate {
         pack,
+        assets,
         id: Uuid::new_v4(),
         existing: false,
         campaign_id,
@@ -347,7 +381,22 @@ pub(super) async fn assess<'a>(
             .pointer("/vtt/tokenAsset")
             .and_then(Value::as_str)
             .and_then(|path| asset_hashes.get(path));
-        let fingerprint = digest(&json!([&entry, bindings, token_digest]))?;
+        let mut revision = vec![entry.clone(), json!(bindings), json!(token_digest)];
+        // Preserve the fingerprint of installed revisions which predate illustrations.
+        if !e.illustrations.is_empty() {
+            let illustration_digests = e
+                .illustrations
+                .iter()
+                .map(|illustration| {
+                    asset_hashes
+                        .get(illustration.path.as_str())
+                        .copied()
+                        .ok_or_else(Problem::internal)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            revision.push(json!(illustration_digests));
+        }
+        let fingerprint = digest(&Value::Array(revision))?;
         candidate
             .entries
             .push(json!({"entry":entry,"fingerprint":fingerprint}));
