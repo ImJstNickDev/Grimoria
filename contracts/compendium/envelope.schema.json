@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.grimoria.local/compendium/v1/envelope.schema.json",
+  "title": "Content Pack v1 envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "manifest": {
+      "$ref": "manifest.schema.json"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "maxLength": 256
+          },
+          "kind": {
+            "enum": [
+              "class",
+              "subclass",
+              "progression",
+              "resource",
+              "feature",
+              "option",
+              "species",
+              "lineage",
+              "trait",
+              "background",
+              "feat",
+              "spell",
+              "currency",
+              "item",
+              "weapon",
+              "armor",
+              "shield",
+              "equipment",
+              "magic-item",
+              "creature",
+              "npc",
+              "action",
+              "condition",
+              "effect",
+              "table",
+              "rule",
+              "setting",
+              "adventure",
+              "lore",
+              "damage-type",
+              "language",
+              "skill",
+              "proficiency"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "maxLength": 256
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "dm"
+            ]
+          },
+          "translations": {
+            "type": "object",
+            "required": [
+              "en"
+            ],
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z]{2,3}(?:-(?:[A-Z]{2}|[0-9]{3}))?$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "name",
+                "description"
+              ]
+            }
+          },
+          "data": {
+            "type": "object"
+          },
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "addToSpellList",
+                    "grants",
+                    "prerequisite",
+                    "revisionOf",
+                    "variantOf",
+                    "references"
+                  ]
+                },
+                "target": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "kind",
+                "target"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "illustrations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "maxLength": 1024,
+                  "pattern": "^assets/.+\\.(png|jpe?g|webp)$"
+                },
+                "alt": {
+                  "type": "object",
+                  "required": [
+                    "en"
+                  ],
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-z]{2,3}(?:-(?:[A-Z]{2}|[0-9]{3}))?$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "alt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source",
+          "revision",
+          "visibility",
+          "translations",
+          "data",
+          "relations"
+        ]
+      }
+    }
+  },
+  "required": [
+    "manifest",
+    "entries"
+  ]
+}

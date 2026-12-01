@@ -1,6 +1,6 @@
 import type { Campaign, Person } from './api';
 
-export type CampaignPage = 'live' | 'characters' | 'people' | 'invites' | 'assets' | 'settings' | 'audit';
+export type CampaignPage = 'live' | 'characters' | 'people' | 'invites' | 'assets' | 'compendium' | 'settings' | 'audit';
 
 type Page = { id: CampaignPage; label: string };
 
@@ -13,6 +13,7 @@ export function campaignPages(campaign: Pick<Campaign, 'role' | 'capabilities'>,
   const {invitePlayers, inviteDungeonMasters} = campaign.capabilities;
   if (invitePlayers || inviteDungeonMasters) pages.push({id: 'invites', label: 'Inviti'});
   if (modules.some(module => module.available && module.page === 'assets')) pages.push({id: 'assets', label: 'Allegati'});
+  if (modules.some(module => module.available && module.page === 'compendium')) pages.push({id: 'compendium', label: 'Compendium'});
   if (campaign.role === 'dm') pages.push({id: 'settings', label: 'Impostazioni'}, {id: 'audit', label: 'Registro'});
   return pages;
 }

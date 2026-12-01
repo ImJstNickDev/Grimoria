@@ -6,6 +6,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY packages/protocol/package.json packages/protocol/package.json
 RUN npm ci
 
+COPY contracts/compendium contracts/compendium
 COPY apps/web apps/web
 COPY packages/protocol packages/protocol
 RUN npm run build --workspace @grimoria/web
@@ -20,7 +21,7 @@ COPY contracts contracts
 ARG VERSION=0.0.0-dev
 ARG REVISION=dev
 RUN GRIMORIA_VERSION="$VERSION" GRIMORIA_REVISION="$REVISION" \
-    cargo build --release --locked --package grimoria-server
+    cargo build --release --locked --package grimoria-server --package grimoria-compendium --bins
 
 FROM debian:bookworm-slim
 
@@ -37,6 +38,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=server /build/target/release/grimoria-server /usr/local/bin/grimoria-server
+COPY --from=server /build/target/release/grimoria-compendium /usr/local/bin/grimoria-compendium
 COPY --from=web /build/apps/web/dist /opt/grimoria/web
 
 ENV GRIMORIA_BIND=0.0.0.0:8080 \

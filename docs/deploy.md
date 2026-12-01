@@ -8,7 +8,7 @@ L'immagine pubblicata su GHCR è per Linux amd64 (x86-64). Per compilare l'immag
 
 Configurare sul proxy un’origine HTTPS attendibile dai browser, da Studio e dai tablet del gruppo. Il proxy termina TLS e inoltra a `http://grimoria:8080` sulla rete esterna, preservando l’header `Host`, il percorso delle richieste e l’upgrade WebSocket su `/socket.io/`. Le richieste di polling Socket.IO usano lo stesso percorso. In LAN il nome del server deve risolversi sui tablet e il suo certificato deve essere attendibile dai dispositivi.
 
-Se il proxy limita il corpo delle richieste, un limite di 8 MiB consente il caricamento degli allegati fino a 5 MiB anche dopo la codifica Base64 nel corpo JSON.
+Se il proxy limita il corpo delle richieste, riservare almeno 8 MiB per gli allegati di campagna fino a 5 MiB. Per le route di importazione dei manuali consentire almeno 44 MiB per un archivio ZIP da 32 MiB codificato in Base64.
 
 ```sh
 docker network inspect prod-frontend
@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.2.1
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.3.0
 ```
 
 ```sh
@@ -63,13 +63,36 @@ Aprire l’origine HTTPS dell’istanza e andare a **Configura Grimoria**. Inser
 
 Dal pannello di amministrazione l’Owner può generare inviti di istanza con scadenza e numero di utilizzi. Dopo aver creato il proprio account, chi riceve un invito di campagna può accettarlo per entrare nel ruolo assegnato. Il Dungeon Master gestisce i membri della campagna e apre la sessione live dai controlli della campagna.
 
+## Installare i manuali
+
+Dopo l’accesso, l’Owner apre **Manuali**, seleziona un pack JSON o ZIP, verifica la diagnostica e conferma l’installazione. Il Dungeon Master apre il **Compendium** della campagna e sceglie le release da attivare. I personaggi che conservano un riferimento a una revisione precedente continuano a usare quella revisione. Pack installati, lock, bozze homebrew e concessioni di visibilità risiedono nel volume PostgreSQL.
+
+Per validare un file locale con la stessa versione del server si può usare la CLI contenuta nell’immagine. Il volume di questo comando rende disponibile un solo file e il processo funziona offline.
+
+```sh
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
+  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.3.0 validate /manuale.zip
+```
+
+Per verificare pacchetti che richiedono altre release, fornire alla CLI anche il file delle dipendenze esatte. Formato e comandi di conversione sono nel [contratto di importazione](../contracts/compendium/import.md).
+
 ## Cache e aggiornamenti
 
 Per installare la Player PWA, aprire l’istanza sul tablet con un browser compatibile e seguire il comando di installazione o l’indicazione per aggiungerla alla schermata Home. La PWA rende disponibile offline la shell pubblica. I dati della campagna, gli allegati e le notifiche richiedono una sessione autorizzata e il collegamento al server.
 
 Il proxy deve rispettare `Cache-Control: no-store` per le API e gli allegati autorizzati. Lasciare che Grimoria gestisca gli header anche per HTML, manifest e service worker.
 
-Prima di aggiornare dalla v0.1, eseguire un backup del database. Il migratore conserva lo storico delle migrazioni già applicate e aggiorna lo schema sul volume esistente. Dopo l’aggiornamento usare il percorso di primo accesso se non è ancora stato creato un Owner.
+Prima di aggiornare dalla v0.2.1 alla v0.3.0, salvare una copia del database. Eseguire il comando sullo stack ancora alla versione precedente. Il dump comprende account, campagne e storico delle migrazioni.
+
+```sh
+umask 077
+backup=$(mktemp ./grimoria-prima-v0.3-XXXXXXXX.dump)
+docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
+  docker compose exec -T db pg_restore --list < "$backup" > /dev/null
+```
+
+Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle del Compendium. Il server v0.2.1 richiede lo schema della propria versione. Per tornare alla v0.2.1, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
 ## Riavvio
 

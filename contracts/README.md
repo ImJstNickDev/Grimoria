@@ -14,3 +14,5 @@
 Il corpo di una risposta di successo contiene `release`. Una risposta di errore dell’API indica il problema con lo stato HTTP e contiene `error`. Ogni risposta usa uno solo dei due campi. I campi testuali richiesti contengono almeno un carattere diverso dallo spazio bianco. I client v1 ignorano eventuali campi aggiuntivi. Un metodo non supportato sull’endpoint produce HTTP 405 con codice `method_not_allowed`. Un percorso API sconosciuto produce HTTP 404 con codice `not_found`.
 
 Il client riconosce una versione sconosciuta prima di interpretare i campi specifici di v1. Un identificatore di versione assente o invalido, oppure un corpo v1 che viola il contratto, produce lo stato di risposta malformata.
+
+Il [contratto Content Pack v1](compendium/README.md) definisce i dati accettati dall’importazione dei manuali e dall’editor homebrew.

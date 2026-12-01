@@ -1,0 +1,73 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.almanac",
+    "name": "Glass Almanac",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "glass2014",
+        "name": "Glass Almanac 2014",
+        "edition": "2014",
+        "family": "glass"
+      },
+      {
+        "id": "glass2024",
+        "name": "Glass Almanac 2024",
+        "edition": "2024",
+        "family": "glass"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "class.glass2014.prism-keeper",
+      "kind": "class",
+      "source": "glass2014",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Prism Keeper",
+          "description": "A synthetic example.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "levels": [
+          {
+            "level": 1
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "class.glass2024.prism-keeper",
+      "kind": "class",
+      "source": "glass2024",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Prism Keeper",
+          "description": "A synthetic example.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "levels": [
+          {
+            "level": 1
+          }
+        ]
+      },
+      "relations": []
+    }
+  ]
+}

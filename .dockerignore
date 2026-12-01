@@ -9,6 +9,8 @@
 !crates/**
 !contracts
 !contracts/status-v1.json
+!contracts/compendium
+!contracts/compendium/**
 !apps
 !apps/web
 !apps/web/**

@@ -2,6 +2,7 @@
 pub mod assets;
 pub mod auth;
 pub mod campaigns;
+pub mod catalog;
 pub mod events;
 pub mod live;
 pub mod options;
@@ -242,6 +243,7 @@ async fn boundary(request: Request, next: Next) -> Response {
 pub fn router(db: PgPool) -> Router {
     let api = auth::routes()
         .merge(campaigns::routes())
+        .merge(catalog::routes())
         .merge(people::routes())
         .merge(events::routes())
         .merge(assets::routes())
