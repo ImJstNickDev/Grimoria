@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api, errorMessage } from '../ui/api';
   import type { LiveClient, LiveState } from './client';
 
@@ -6,6 +7,8 @@
   let archiving = $state(new Set<string>());
   let error = $state('');
   let open = $state(false);
+  let inbox = $state<HTMLDivElement>();
+  let summary = $state<HTMLElement>();
   let announcement = $state('');
   let noticeScope = '';
   const seenNotices = new Set<string>();
@@ -50,6 +53,22 @@
       : `${incoming.length} nuove notifiche della sessione. ${notices.length} in totale.`;
   });
 
+  $effect.pre(() => {
+    const currentNotices = notices;
+    if (liveState?.status !== 'ready') return;
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLButtonElement) || !inbox?.contains(focused)) return;
+    const id = focused.dataset.noticeId;
+    if (!id || currentNotices.some(notice => notice.id === id)) return;
+
+    // A REST response or the realtime projection may remove the focused row.
+    void tick().then(() => {
+      if (!focused.isConnected && document.activeElement === document.body) {
+        (summary ?? inbox)?.focus({ preventScroll: true });
+      }
+    });
+  });
+
   async function dismiss(id: string) {
     const campaign = campaignId;
     const session = sessionId;
@@ -73,12 +92,12 @@
   }
 </script>
 
-<div class="notification-inbox" data-pwa-update-blocked={archiving.size ? '' : undefined}>
+<div class="notification-inbox" bind:this={inbox} tabindex="-1" data-pwa-update-blocked={archiving.size ? '' : undefined}>
   <p class="announcement" role="status">{announcement}</p>
   {#if latest}
     <aside aria-label="Notifiche della sessione">
       <details bind:open>
-        <summary aria-labelledby={summaryId} aria-describedby={open ? undefined : previewId}>
+        <summary bind:this={summary} aria-labelledby={summaryId} aria-describedby={open ? undefined : previewId}>
           <span id={summaryId} class="summary-label">Notifiche della sessione <span class="summary-count">({notices.length})</span></span>
           {#if !open}
             <span id={previewId} class="latest">
@@ -97,7 +116,7 @@
                 <span>Il Dungeon Master</span>
                 <time datetime={notice.createdAt}>{dates.format(new Date(notice.createdAt))}</time>
               </div>
-              <button type="button" disabled={archiving.has(notice.id)} onclick={() => dismiss(notice.id)}>
+              <button type="button" data-notice-id={notice.id} aria-disabled={archiving.has(notice.id)} onclick={() => dismiss(notice.id)}>
                 {archiving.has(notice.id) ? 'Archiviazione…' : 'Archivia notifica'}
               </button>
               <p class="notice-message">{notice.message}</p>
@@ -275,11 +294,11 @@
     overflow-wrap: anywhere;
   }
 
-  button:hover:not(:disabled) {
+  button:hover:not([aria-disabled='true']) {
     background: var(--raised);
   }
 
-  button:disabled {
+  button[aria-disabled='true'] {
     color: var(--muted);
     cursor: wait;
   }
