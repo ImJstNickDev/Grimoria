@@ -9,8 +9,9 @@
   --focus: #f8d399;
   --sans: 'DM Sans', system-ui, sans-serif;
   --heading: 'Instrument Serif', Georgia, serif;
-  --page-width: 74rem;
-  --gutter: clamp(1rem, 4vw, 3rem);
+  --gutter: 1rem;
+  --workspace-left: max(var(--gutter), env(safe-area-inset-left, 0px));
+  --workspace-right: max(var(--gutter), env(safe-area-inset-right, 0px));
   font-family: var(--sans);
   color: var(--ink);
   color-scheme: dark;
@@ -41,10 +42,8 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
   justify-content: space-between;
   flex-wrap: wrap;
   gap: .25rem .75rem;
-  max-width: var(--page-width);
-  min-height: 4.35rem;
-  margin-inline: auto;
-  padding: .35rem var(--gutter);
+  min-height: 4.5rem;
+  padding: .5rem var(--workspace-right) .5rem var(--workspace-left);
 }
 .brand {
   display: inline-flex;
@@ -93,8 +92,8 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
   background: var(--raised);
 }
 .workspace-connection, .workspace-update, .workspace-install-help {
-  width: min(100% - var(--gutter) * 2, calc(var(--page-width) - var(--gutter) * 2));
-  margin-inline: auto;
+  margin-left: var(--workspace-left);
+  margin-right: var(--workspace-right);
 }
 .workspace-connection:has(.shell-alert),
 .workspace-update:has(.update-notice),
@@ -174,6 +173,12 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
 .install-help p { margin: .55rem 0 0; max-width: 70ch; }
 .offline-info { margin: .95rem 0 0; font-size: .85rem; }
 
+@media (min-width: 48rem) {
+  :root { --gutter: 1.5rem; }
+}
+@media (min-width: 80rem) {
+  :root { --gutter: 2rem; }
+}
 @media (max-width: 36rem) {
   .masthead-inner { min-height: 3.75rem; }
   .brand { font-size: 1.9rem; }
@@ -193,7 +198,7 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
   .facts > :first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 22rem) {
-  .masthead-inner { padding-inline: .85rem; gap: .25rem; }
+  .masthead-inner { gap: .25rem; }
   .brand { gap: .18rem; font-size: 1.65rem; }
   .brand img { width: 31px; height: 31px; }
 }

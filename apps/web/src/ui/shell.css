@@ -1,7 +1,6 @@
 .game-shell {
-  width: min(100%, var(--page-width, 74rem));
-  margin: clamp(.85rem, 3vw, 2rem) auto 0;
-  padding: 0 var(--gutter, clamp(1rem, 4vw, 3rem)) 2rem;
+  margin-top: var(--gutter);
+  padding: 0 var(--workspace-right) 2rem var(--workspace-left);
 }
 
 .shell-panel {
