@@ -11,6 +11,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 from threading import Event, Thread
@@ -27,14 +28,18 @@ class FixtureServer(ThreadingHTTPServer):
 
     def __init__(self, *args, **kwargs):
         self.pause_accept = Event()
+        self.pending_probe = []
         super().__init__(*args, **kwargs)
 
     def get_request(self):
         if self.pause_accept.is_set():
             self.pause_accept.clear()
-            print(f"{time.time():.6f} :{self.server_port} intentionally holding accept for 200 ms",
+            print(f"{time.time():.6f} :{self.server_port} intentionally holding accept for 400 ms",
                   flush=True, file=self.trace)
-            time.sleep(.2)
+            time.sleep(.4)
+            for connection in self.pending_probe:
+                connection.close()
+            self.pending_probe.clear()
         connection, address = super().get_request()
         print(f"{time.time():.6f} :{self.server_port} <{address[1]} accepted", flush=True, file=self.trace)
         return connection, address
@@ -60,6 +65,10 @@ class Server(SimpleHTTPRequestHandler):
         self.log_message("request: %s", self.requestline)
         if self.path == "/sw.js" and "If-Modified-Since" not in self.headers:
             self.server.pause_accept.set()
+            for _ in range(5):
+                connection = socket.create_connection(self.server.server_address, timeout=.2)
+                self.server.pending_probe.append(connection)
+            self.log_message("probe queued five loopback connections while listener was paused")
         self.serve_get()
         self.log_message("response complete: %s", self.requestline)
 
