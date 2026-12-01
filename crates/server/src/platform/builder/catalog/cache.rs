@@ -157,6 +157,7 @@ fn catalog_size(catalog: &ResolvedCatalog) -> Option<(usize, usize)> {
                 &metadata.source,
                 &metadata.source_name,
                 &metadata.edition,
+                &metadata.family,
                 &engine.kind,
                 &engine.name,
                 &engine.edition,

@@ -20,9 +20,13 @@
   ];
   let showPreview = $state(false);
   let editor = $state<HTMLTextAreaElement>();
+  let story = $state<HTMLDivElement>();
   let host = $state<HTMLDivElement>();
   let enhanced = $state<ReturnType<typeof createBackstoryEditor>>();
   let factory: typeof createBackstoryEditor | undefined;
+  let mounted = false;
+  let requested = false;
+  let observer: IntersectionObserver | undefined;
   let formatting = false;
   let toggle = $state<HTMLButtonElement>();
   let selection: {start: number; end: number; direction: HTMLTextAreaElement['selectionDirection']; scroll: number} | undefined;
@@ -50,17 +54,32 @@
     enhanced = next;
   }
 
-  onMount(() => {
-    let active = true;
+  function requestEditor() {
+    if (!mounted || requested) return;
+    requested = true;
+    observer?.disconnect();
     void import('../profile-editor').then(({createBackstoryEditor}) => {
-      if (!active) return;
+      if (!mounted) return;
       factory = createBackstoryEditor;
       activateEditor();
     }).catch(() => {
       // The native editor supports the same tools when its optional enhancement is unavailable.
     });
+  }
+
+  onMount(() => {
+    mounted = true;
+    if (story && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(([entry]) => {
+        if (entry?.isIntersecting) requestEditor();
+      });
+      observer.observe(story);
+    } else {
+      requestEditor();
+    }
     return () => {
-      active = false;
+      mounted = false;
+      observer?.disconnect();
       enhanced?.view.destroy();
     };
   });
@@ -115,7 +134,7 @@
   }
 </script>
 
-<div class="story-editor">
+<div class="story-editor" bind:this={story} onfocusin={requestEditor}>
   <div class="story-heading campaign-actions">
     {#if showPreview || enhanced}
       <span id={id + '-heading'}>{backstoryLabel}</span>

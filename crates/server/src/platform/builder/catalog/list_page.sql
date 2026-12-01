@@ -7,7 +7,8 @@
                  WHERE (t.release_id,t.entry_id)=(v.release_id,v.entry_id)
                    AND grimoria.catalog_search_words(t.name,t.aliases) @@ terms.query
              ))
-    ORDER BY lower(l.name), v.entry_id, v.release_id
+    ORDER BY sort_supplement, sort_title, sort_source, sort_family, sort_edition, sort_local_name,
+             lower(l.name), v.entry_id, v.pack_id, v.version, v.revision, v.release_id
     OFFSET $6::bigint LIMIT ($7::bigint + 1)
 )
 SELECT jsonb_build_object(
@@ -17,7 +18,7 @@ SELECT jsonb_build_object(
         SELECT jsonb_build_object(
             'reference', jsonb_build_object('packId',pack_id,'packVersion',version,
                                             'entryId',entry_id,'revision',revision),
-            'kind',kind,'name',name,'source',source_id,'sourceName',source_name,'edition',edition
+            'kind',kind,'name',name,'source',source_id,'sourceName',source_name,'edition',edition,'family',family
         ) || CASE WHEN price IS NOT NULL THEN jsonb_build_object('price',price) ELSE '{}'::jsonb END
           || CASE WHEN thumbnail IS NOT NULL THEN jsonb_build_object(
               'thumbnailUrl', format('/api/v1/campaigns/%s/catalog/entries/%s/thumbnail?releaseId=%s&revision=%s',
@@ -30,6 +31,7 @@ SELECT jsonb_build_object(
                  SELECT r.homebrew FROM grimoria.catalog_releases r WHERE r.id=page.release_id
                )
              )) ELSE '{}'::jsonb END
-        FROM page ORDER BY lower(name),entry_id,release_id LIMIT $7
+        FROM page ORDER BY sort_supplement, sort_title, sort_source, sort_family, sort_edition, sort_local_name,
+                           lower(name), entry_id, pack_id, version, revision, release_id LIMIT $7
     )
 )

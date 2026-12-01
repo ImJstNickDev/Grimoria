@@ -81,7 +81,7 @@
       {...trigger}
       bind:this={opener}
       type="button"
-      class={['builder-details-button', buttonClass]}
+      class={['builder-details-trigger', buttonClass]}
       aria-label={accessibleLabel ?? `${label} di ${title}`}
       aria-haspopup="dialog"
       onclick={show}

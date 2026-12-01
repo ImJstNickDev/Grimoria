@@ -2,7 +2,7 @@ import type { BuildInput, BuilderOptions, Evaluation } from './api';
 
 export type ChoiceStep = 'species' | 'class' | 'background' | 'abilities' | 'features' | 'proficiencies'
   | 'options' | 'hp' | 'spells' | 'equipment' | 'profile';
-export type WizardStep = ChoiceStep | 'subclass';
+export type WizardStep = ChoiceStep | 'lineage' | 'level' | 'subclass';
 
 export type BuildChange = 'profile' | 'purchase-quantity';
 

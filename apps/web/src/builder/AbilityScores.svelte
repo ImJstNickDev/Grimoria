@@ -166,7 +166,7 @@
                       aria-pressed={inlineOrigin.tokens[token] === key}
                       disabled={!inlineOrigin.canSelect(key, token)}
                       onclick={() => inlineOrigin.select(key, token)}>
-                      <span>{token}</span><small>+1</small>
+                      <span aria-hidden="true">✦</span>
                     </button>
                   {/each}
                 </div>
@@ -304,19 +304,14 @@
     min-height: 2.75rem;
     align-items: center;
     justify-content: center;
-    gap: .2rem;
     padding: .2rem;
     border: 1px solid var(--border);
     border-radius: .35rem;
     background: var(--bg);
     color: var(--muted);
     cursor: pointer;
-    font: inherit;
-    font-size: .88rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
+    font: 1.15rem/1 system-ui, sans-serif;
   }
-  .origin-token small { font-size: .73rem; }
   .origin-token[aria-pressed='true'] {
     border-color: var(--gold);
     color: var(--gold);

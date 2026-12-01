@@ -9,7 +9,7 @@
   import type { StepProps } from '../step-types';
   import ChoiceCards from './ChoiceCards.svelte';
   import ChoiceField from './ChoiceField.svelte';
-  import { catalogCard } from './choice-cards';
+  import { catalogCard, type CardGroup } from './choice-cards';
   import type { ChoiceEntryReader } from './choice-entry-reader';
   import EntryDetails from './EntryDetails.svelte';
   import OptionDescription from './OptionDescription.svelte';
@@ -32,10 +32,11 @@
       problem: step === 'background' && !available && eligibilityProblem ? diagnosticLabel(eligibilityProblem) : undefined,
     })));
   const originChoices = $derived(!pending ? evaluation?.choices.filter(choice => sameEntry(choice.source, reference)) ?? [] : []);
-  const choices = $derived(originChoices.filter(choice => choice.step === step && !equipmentChoice(choice, evaluation?.choices ?? [])));
-  const otherChoices = $derived(originChoices.filter(choice => choice.step !== step || equipmentChoice(choice, evaluation?.choices ?? [])));
-  const lineage = $derived(choices.flatMap(choice => choice.options
-    .flatMap(option => option.entry && (evaluation?.retainedChoices[choice.id] ?? []).includes(option.id) ? [option.entry] : [])));
+  const choices = $derived(originChoices.filter(choice => !choice.lineage && choice.step === step && !equipmentChoice(choice, evaluation?.choices ?? [])));
+  const otherChoices = $derived(originChoices.filter(choice => !choice.lineage
+    && (choice.step !== step || equipmentChoice(choice, evaluation?.choices ?? []))));
+  const lineage = $derived(originChoices.filter(choice => choice.lineage).flatMap(choice => choice.options
+    .flatMap(option => option.entry && evaluation?.retainedChoices[choice.id]?.includes(option.id) ? [option.entry] : [])));
   const targets = $derived(reference ? [reference, ...lineage] : []);
   const grants = $derived(!pending ? (evaluation?.grants ?? []).filter(grant => targets.some(target => {
     return sameEntry(grant.source, target) || grant.alsoGrantedBy?.some(origin => sameEntry(origin.source, target));
@@ -128,7 +129,7 @@
     sourceAbilities.length ? `Aumenti di ${sourceAbilities.join(', ')}` : '',
     ...backgroundCategories.filter(category => category.id !== 'ability').map(category => category.name),
   ].filter(Boolean));
-  const groups = $derived([{id: step, label, selected: entryKey, cards: cards.map(card => ({
+  const groups = $derived<CardGroup[]>([{id: step, label, bySource: true, selected: entryKey, cards: cards.map(card => ({
     ...card,
     preview: card.id === entryKey ? [...new Set(selectedPreview)].slice(0, 3).join(' · ') : undefined,
   }))}]);

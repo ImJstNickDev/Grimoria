@@ -76,7 +76,7 @@ WITH RECURSIVE visible AS MATERIALIZED (
     ), 'it') AS language
 )
 SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.name,
-       e.source_id, e.source_name, e.edition,
+       e.source_id, e.source_name, e.edition, e.family,
        r.homebrew,
        EXISTS (SELECT FROM sheet_pins f WHERE (f.release_id,f.entry_id)=(s.release_id,s.entry_id)) AS sheet_pin,
        CASE
@@ -86,6 +86,13 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.nam
                THEN jsonb_set(mechanical.data,'{exchange,amount}',to_jsonb(mechanical.data#>>'{exchange,amount}'))
            ELSE mechanical.data
        END AS data, s.selectable,
+       CASE WHEN e.kind='lineage' THEN e.entry ? 'thumbnail' AND (
+           NOT (e.entry ? 'thumbnailSource') OR EXISTS (
+               SELECT FROM visible original
+               WHERE original.release_id=e.release_id
+                 AND original.entry_id=e.entry->>'thumbnailSource'
+           )
+       ) ELSE false END AS thumbnail,
        coalesce(d.versions,'{}'::jsonb) AS dependencies,
        to_jsonb(ARRAY(
            SELECT jsonb_build_object('kind',rel.kind,'target',rel.target_entry_id)

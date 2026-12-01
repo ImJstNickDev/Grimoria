@@ -106,22 +106,16 @@
         {@render entryDisclosure(reference, `subclass/${choice.id}/${referenceKey(reference)}`, `Sottoclasse · ${label}`)}
       {/each}
       {#each choices as choice (choice.id)}
-        {#if isFightingStyle(choice.id)}
-          <ChoiceField {choice} {input} {onChange} {disabled} {pending} tiles="selection" optionHasPreview={option => Boolean(option.entry)}>
-            {#snippet optionDetail(option, previewId)}
-              {#key styleReader}
-                <OptionDescription {campaignId} {catalogRevision} {option} dialog buttonLabel="Dettagli"
-                  {previewId} previewReader={styleReader} />
-              {/key}
-            {/snippet}
-          </ChoiceField>
-        {:else}
-          <ChoiceField {choice} {input} {onChange} {disabled} {pending}>
-            {#snippet optionDetail(option)}
-              <OptionDescription {campaignId} {catalogRevision} {option} />
-            {/snippet}
-          </ChoiceField>
-        {/if}
+        {@const fightingStyle = isFightingStyle(choice.id)}
+        <ChoiceField {choice} {input} {onChange} {disabled} {pending}
+          optionHasPreview={fightingStyle ? option => Boolean(option.entry) : undefined}>
+          {#snippet optionDetail(option, previewId)}
+            {#key fightingStyle ? styleReader : undefined}
+              <OptionDescription {campaignId} {catalogRevision} {option} showMetadata={!fightingStyle}
+                {previewId} previewReader={fightingStyle ? styleReader : undefined} />
+            {/key}
+          {/snippet}
+        </ChoiceField>
       {/each}
       {#if replacements.length}<span class="campaign-muted">Sostituzioni consentite</span>{/if}
       {#each replacements as rule (rule.id)}
@@ -194,7 +188,7 @@
 
 <style>
   .feature-timeline { display: grid; gap: .75rem; list-style: none; padding: 0; margin: 0; }
-  .feature-level { display: grid; gap: .4rem; border-block-end: 1px solid var(--border); padding-block-end: .6rem; }
+  .feature-level { display: grid; min-width: 0; gap: .4rem; border-block-end: 1px solid var(--border); padding-block-end: .6rem; }
   .feature-level h4 { margin: 0; }
   .automatic-grants { padding-block: .2rem; }
   .feature-level .builder-detail-list { margin: .25rem 0 0; }

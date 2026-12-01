@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changePurchaseQuantity, equipmentChoiceComplete, equipmentSelectionStatus, formatCoins, formatCopper, formatPrice, nextPurchaseQuantity } from '../src/builder/steps/equipment.ts';
+import { changePurchaseQuantity, equipmentChoiceComplete, equipmentChoiceSummaryStatus, equipmentSelectionStatus, formatCoins, formatCopper, formatPrice, nextPurchaseQuantity } from '../src/builder/steps/equipment.ts';
 
 const packId = 'manual';
 const packVersion = '1.0.0';
@@ -37,6 +37,16 @@ test('a complete kit choice retains all selected options within its limits', () 
   assert.equal(equipmentChoiceComplete(choice, ['bow'], ['sword']), false);
   assert.equal(equipmentChoiceComplete(choice, ['sword', 'bow'], ['sword']), false);
   assert.equal(equipmentChoiceComplete(choice, ['retired'], ['retired']), false);
+});
+
+test('a collapsed kit distinguishes a partial choice, pending evaluation, and a choice to review', () => {
+  const choice = {min: 2, max: 2, options: [{id: 'sword', available: true}, {id: 'bow', available: true}]};
+  assert.equal(equipmentChoiceSummaryStatus(choice, ['sword'], ['sword']), 'incomplete');
+  assert.equal(equipmentChoiceSummaryStatus(choice, ['sword', 'bow'], ['sword'], true), 'pending');
+  assert.equal(equipmentChoiceSummaryStatus(choice, ['sword', 'bow'], ['sword']), 'review');
+  assert.equal(equipmentChoiceSummaryStatus(choice, ['retired'], []), 'review');
+  assert.equal(equipmentChoiceSummaryStatus(choice, ['sword', 'bow'], ['sword', 'bow']), 'complete');
+  assert.equal(equipmentChoiceSummaryStatus({...choice, options: [], equipmentNote: 'Choose with the Dungeon Master'}, [], []), 'complete');
 });
 
 test('formatting copper keeps fractional gold amounts and a visible shortfall', () => {

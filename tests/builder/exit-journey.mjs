@@ -38,7 +38,7 @@ async function openExit(page) {
 async function inspectWizardFooter(page) {
   const nav = page.getByRole('navigation', { name: 'Navigazione della creazione guidata' });
   const footer = nav.locator('..');
-  for (const step of ['Classe', 'Background', 'Punteggi di caratteristica']) {
+  for (const step of ['Livello', 'Classe', 'Background', 'Punteggi di caratteristica']) {
     await button(nav, 'Avanti').tap();
     await assertFocus(heading(page, step));
   }
@@ -119,6 +119,7 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Personaggi').click();
     const roster = heading(page, 'I tuoi personaggi');
     await roster.waitFor();
+    await page.getByText('Diretta sincronizzata', { exact: true }).waitFor({ state: 'attached' });
     const creationUrl = url => url.pathname === '/api/v1' + drafts;
     const failedCreation = async route => {
       if (route.request().method() !== 'POST') return route.continue();
@@ -140,7 +141,7 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     assert.equal(await nativeGuard(page), true);
 
     await button(page, 'Avanti').click();
-    await assertFocus(heading(page, 'Classe'));
+    await assertFocus(heading(page, 'Livello'));
     const compendium = page.getByRole('dialog', { name: 'Compendium', exact: true });
     await button(page, 'Consulta il Compendium').click();
     await compendium.getByLabel('Cerca nel Compendium').fill('Lanternaio');
@@ -148,7 +149,7 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     await heading(compendium, 'Lanternaio della bruma').waitFor();
     await button(compendium, 'Torna al Character Builder').click();
     await assertFocus(button(page, 'Consulta il Compendium'));
-    await heading(page, 'Classe').waitFor();
+    await heading(page, 'Livello').waitFor();
 
     let dialog = await openExit(page);
     await page.mouse.click(2, 2);
@@ -199,24 +200,24 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     const { value: saved } = await actor.request(drafts + '/' + newDraft.id);
     assert.equal(saved.revision, newDraft.revision + 1);
     assert.equal(saved.name, '');
-    assert.equal(saved.wizardStep, 'class');
+    assert.equal(saved.wizardStep, 'level');
     assert.deepEqual(writes, ['PUT', 'PUT']);
 
     const resume = button(page, 'Riprendi bozza Creazione guidata');
     await resume.click();
-    await heading(page, 'Classe').waitFor();
+    await heading(page, 'Livello').waitFor();
     await button(page, 'Torna ai personaggi').click();
     await roster.waitFor();
     assert.deepEqual(writes, ['PUT', 'PUT']);
 
     await resume.click();
-    await heading(page, 'Classe').waitFor();
+    await heading(page, 'Livello').waitFor();
     await button(page, 'Indietro').click();
     dialog = await openExit(page);
     await button(dialog, 'Scarta modifiche').click();
     await roster.waitFor();
     const { value: reread } = await actor.request(drafts + '/' + newDraft.id);
-    assert.deepEqual([reread.revision, reread.wizardStep], [saved.revision, 'class']);
+    assert.deepEqual([reread.revision, reread.wizardStep], [saved.revision, 'level']);
     assert.deepEqual(writes, ['PUT', 'PUT']);
 
     const untouched = await begin(page, drafts);
@@ -251,7 +252,7 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     await button(dialog, 'Scarta nuova bozza').click();
     await dialog.getByRole('alert').waitFor();
     await button(dialog, 'Annulla').click();
-    await heading(page, 'Classe').waitFor();
+    await heading(page, 'Livello').waitFor();
     dialog = await openExit(page);
     await button(dialog, 'Scarta modifiche').click();
     await roster.waitFor();
@@ -267,7 +268,7 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     await dialog.getByRole('alert').waitFor();
     await button(dialog, 'Scarta modifiche').waitFor();
     await button(dialog, 'Annulla').click();
-    await heading(page, 'Classe').waitFor();
+    await heading(page, 'Livello').waitFor();
     dialog = await openExit(page);
     await button(dialog, 'Scarta modifiche').click();
     await roster.waitFor();

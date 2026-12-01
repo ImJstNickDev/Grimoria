@@ -272,6 +272,8 @@ pub struct ChoiceView {
     pub step: ChoiceStep,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub subclass: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lineage: bool,
     pub equipment: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub equipment_note: Option<String>,
@@ -295,11 +297,17 @@ pub struct ChoiceOptionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<EntryRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub historical: bool,
     pub name: String,

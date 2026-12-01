@@ -14,10 +14,12 @@ const field = (parent, name) => parent.getByLabel(name, { exact: typeof name ===
   .and(parent.locator('input, select, textarea'));
 const campaignNav = page => page.getByRole('navigation', { name: 'Navigazione campagna' });
 const wizardNav = page => page.getByRole('navigation', { name: 'Navigazione della creazione guidata' });
+const lineageStep = 'Lignaggio';
 const steps = [
-  'Specie', 'Classe', 'Sottoclasse', 'Background', 'Punteggi di caratteristica', 'Privilegi di classe',
+  'Specie', lineageStep, 'Livello', 'Classe', 'Sottoclasse', 'Background', 'Punteggi di caratteristica', 'Privilegi di classe',
   'Competenze e lingue', 'Opzioni', 'Punti ferita', 'Incantesimi e trucchetti', 'Equipaggiamento e acquisti', 'Identità e profilo',
 ];
+const optionalSteps = [lineageStep, 'Sottoclasse'];
 const actionModes = {
   touch: locator => locator.tap(),
   keyboard: async locator => {
@@ -27,11 +29,9 @@ const actionModes = {
   mouse: locator => locator.click(),
 };
 const choice = (page, name) => page.getByRole('radio', { name, exact: true });
+const levelPicker = page => page.getByRole('group', { name: 'Livello del personaggio', exact: true });
+const levelOption = (page, level) => choice(levelPicker(page), String(level));
 const stepTitle = (page, name) => page.getByRole('heading', { name, exact: true, level: 2 });
-const stepPosition = name => {
-  const index = steps.indexOf(name);
-  return `Passo ${index < 2 ? index + 1 : index} di 11`;
-};
 
 async function assertFocus(locator) {
   const element = await locator.elementHandle();
@@ -50,28 +50,46 @@ async function moveToStep(page, target, mode = 'mouse') {
   const direction = Math.sign(destination - current);
   while (current !== destination) {
     const adjacent = current + direction;
-    const allowable = adjacent === steps.indexOf('Sottoclasse') && destination !== adjacent
+    const allowable = optionalSteps.includes(steps[adjacent]) && destination !== adjacent
       ? [steps[adjacent], steps[adjacent + direction]]
       : [steps[adjacent]];
-    await actionModes[mode](button(wizardNav(page), direction === 1 ? 'Avanti' : 'Indietro'));
+    const navigation = button(wizardNav(page), direction === 1 ? 'Avanti' : 'Indietro');
+    await navigation.and(page.locator('button:enabled:not([aria-disabled="true"])')).waitFor();
+    await actionModes[mode](navigation);
     const nextTitle = await anyStage.innerText();
     assert.ok(allowable.includes(nextTitle), `${steps[current]} → ${nextTitle}, attesa ${allowable.join(' o ')}`);
-    await page.getByText(stepPosition(nextTitle), { exact: true }).waitFor();
     await assertFocus(stepTitle(page, nextTitle));
     assert.equal(await stepTitle(page, steps[current]).isVisible(), false);
     current = steps.indexOf(nextTitle);
   }
 }
 
+async function activateLabeledChoice(control, mode = 'mouse') {
+  const page = control.page();
+  await control.and(page.locator('input:enabled:not([aria-disabled="true"])')).waitFor({ state: 'attached' });
+  if (mode === 'keyboard') await control.press('Space');
+  else await actionModes[mode](control.locator('xpath=ancestor::label[1]'));
+}
+
 async function selectCard(page, name, mode = 'mouse') {
   const radio = choice(page, name);
-  await radio.and(page.locator('input:enabled:not([aria-disabled="true"])')).waitFor();
-  if (mode === 'keyboard') await radio.press('Space');
-  else {
-    const label = page.locator('label').filter({ has: radio });
-    await actionModes[mode](label);
-  }
+  await activateLabeledChoice(radio, mode);
   assert.equal(await radio.isChecked(), true, name);
+}
+
+async function assertCardSelection(control, selectedText, selected) {
+  assert.equal(await control.isChecked(), selected);
+  const clip = await control.evaluate(input => getComputedStyle(input).clipPath);
+  assert.equal(clip, 'inset(50%)', 'Il controllo semantico non mostra un indicatore grafico');
+  const card = control.locator('xpath=ancestor::div[contains(@class, "step-option") or contains(@class, "choice-card")][1]');
+  const status = card.getByText(selectedText, { exact: true });
+  if (selected) await status.waitFor();
+  else assert.equal(await status.count(), 0);
+}
+
+async function chooseLevel(page, level, mode = 'mouse') {
+  await activateLabeledChoice(levelOption(page, level), mode);
+  assert.equal(await levelOption(page, level).isChecked(), true, `Livello ${level}`);
 }
 
 async function click(locator, touch = false) {
@@ -178,7 +196,7 @@ async function beginWizard(page, path, mode = 'mouse') {
     () => actionModes[mode](button(page, 'Creazione guidata')));
   await assertFocus(heading(page, 'Character Builder'));
   await stepTitle(page, 'Specie').waitFor();
-  await page.getByText('Passo 1 di 11', { exact: true }).waitFor();
+  await page.getByText('Passo 1 di 12', { exact: true }).waitFor();
   assert.equal(await campaignNav(page).isVisible(), false);
   assert.equal(await heading(page, 'Personaggi').isVisible(), false);
   assert.equal(await button(wizardNav(page), 'Indietro').isDisabled(), true);
@@ -243,13 +261,15 @@ function kitSource(page, name) {
   return page.getByRole('region', { name, exact: true });
 }
 
-async function assertCollapsedKit(source, label) {
+const kitToggle = source => source.locator('.kit-heading').getByRole('button');
+
+async function assertCollapsedKit(source, label, status) {
   await source.locator('.kit-heading').getByText(label, { exact: true }).waitFor();
-  const modify = button(source, 'Modifica');
-  await modify.waitFor();
-  assert.equal(await modify.getAttribute('aria-expanded'), 'false');
-  const panelId = await modify.getAttribute('aria-controls');
-  await modify.page().waitForFunction(id => {
+  if (status) await source.locator('.kit-heading').getByText(status, { exact: true }).waitFor();
+  const toggle = kitToggle(source);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  const panelId = await toggle.getAttribute('aria-controls');
+  await toggle.page().waitForFunction(id => {
     const panel = document.getElementById(id);
     return panel?.inert && panel.clientHeight === 0;
   }, panelId);
@@ -276,21 +296,23 @@ async function selectKitWithDelayedResponse(page, draftPath, source, name) {
   const review = await source.evaluateHandle(el => {
     let seen = false;
     const observer = new MutationObserver(() => {
-      seen ||= [...el.querySelectorAll('small')].some(label => label.textContent.trim() === 'Da rivedere');
+      seen ||= [...el.querySelectorAll('small, .kit-summary p')].some(label => label.textContent.trim() === 'Da rivedere');
     });
     observer.observe(el, { subtree: true, childList: true, characterData: true });
     return { flashed: () => seen, observer };
   });
   try {
-    await choice(source, name).tap();
+    await selectCard(source, name, 'touch');
     assert.equal(await pending.promise, 200);
     await source.getByText('Selezionata', { exact: true }).waitFor();
     assert.equal(await source.getByText('Da rivedere', { exact: true }).count(), 0);
+    assert.equal(await kitToggle(source).getAttribute('aria-expanded'), 'true');
     await screenshot(page, 'equipaggiamento-scelta-in-attesa', { anchor: source, viewportOnly: true });
   } finally {
     deliver.resolve();
   }
-  await assertCollapsedKit(source, name);
+  await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(await kitToggle(source).getAttribute('aria-expanded'), 'true');
   assert.equal(await review.evaluate(probe => {
     probe.observer.disconnect();
     return probe.flashed();
@@ -331,8 +353,8 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     await moveToStep(page, 'Punteggi di caratteristica', 'keyboard');
     await chooseScores(page, { pointBuy: true });
     await moveToStep(page, 'Competenze e lingue', 'keyboard');
-    await page.getByRole('checkbox', { name: 'Sondaggi' }).check();
-    await page.getByRole('checkbox', { name: 'Segnali' }).check();
+    await activateLabeledChoice(page.getByRole('checkbox', { name: 'Sondaggi' }), 'keyboard');
+    await activateLabeledChoice(page.getByRole('checkbox', { name: 'Segnali' }), 'keyboard');
     assert.equal(await page.getByRole('checkbox', { name: 'Nodi' }).count(), 0);
     await moveToStep(page, 'Incantesimi e trucchetti', 'keyboard');
     await addSpell(page, 'Luci di segnalazione', 'Stoppino tiepido', 'keyboard');
@@ -423,16 +445,23 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
     await characterPage(page, true);
     const created = await beginWizard(page, path, 'touch');
     await selectCard(page, 'Gente di sale', 'touch');
-    await moveToStep(page, 'Classe', 'touch');
+    await moveToStep(page, 'Livello', 'touch');
+    await page.getByText('Passo 2 di 12', { exact: true }).waitFor();
+    assert.equal(await levelOption(page, 1).isChecked(), true);
+    assert.equal(await levelPicker(page).getByRole('radio').count(), 20);
+    await chooseLevel(page, 3, 'touch');
     const saved = await action(page, 'PUT', `${path}/builder/drafts/${created.id}`, 200,
       () => button(page, 'Salva bozza').tap());
     assert.equal(saved.name, '');
-    assert.equal(saved.wizardStep, 'class');
+    assert.equal(saved.wizardStep, 'level');
+    assert.equal(saved.targetLevel, 3);
     assert.deepEqual(saved.build.species, ref(content.saltfolk));
+    assert.deepEqual(saved.build.classes, []);
     assert.equal(saved.evaluation.complete, false);
 
     await resumeWizard(page, saved, true);
-    await stepTitle(page, 'Classe').waitFor();
+    await stepTitle(page, 'Livello').waitFor();
+    assert.equal(await levelOption(page, 3).isChecked(), true);
     await moveToStep(page, 'Specie', 'touch');
     assert.equal(await choice(page, 'Gente di sale').isChecked(), true);
     const unsavedStep = page.locator('.builder-workspace[data-pwa-update-blocked]');
@@ -455,11 +484,10 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
     await inspectLayout(page, '08-specie-tablet-verticale');
     await moveToStep(page, 'Classe', 'touch');
     await selectCard(page, 'Scandagliatore dei canali', 'touch');
-    await field(page, 'Livello del personaggio').selectOption('3');
+    assert.equal(await levelPicker(page).count(), 0);
     assert.equal(await field(page, 'Modifica la classe per livello').isVisible(), false);
-    await actionModes.touch(button(wizardNav(page), 'Avanti'));
-    await assertFocus(stepTitle(page, 'Background'));
-    await page.getByText('Passo 3 di 11', { exact: true }).waitFor();
+    await moveToStep(page, 'Background', 'touch');
+    await page.getByText('Passo 4 di 12', { exact: true }).waitFor();
     await selectCard(page, 'Cartografo dell’estuario', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
     await chooseScores(page);
@@ -519,11 +547,23 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     const draftPath = `${path}/builder/drafts/${created.id}`;
     await challenger.request(draftPath, { status: [403, 404] });
     await selectCard(page, 'Gente delle vele', 'touch');
-    await page.getByRole('radio', { name: 'Sangue di foschia' }).tap();
+    assert.equal(await choice(page, 'Sangue di foschia').count(), 0);
+    await moveToStep(page, lineageStep, 'touch');
+    await page.getByText('Passo 2 di 13', { exact: true }).waitFor();
+    await compareCardDetail(page, 'Sangue di foschia', 'La foschia segue ogni passo.', '10-lignaggio-dettagli');
+    await selectCard(page, 'Sangue di foschia', 'touch');
     await inspectLayout(page, '10-lignaggio-tablet-verticale');
+    const savedLineage = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
+    assert.equal(savedLineage.wizardStep, 'lineage');
+    const lineageGroup = savedLineage.evaluation.choices.find(group => group.lineage);
+    assert.deepEqual(savedLineage.build.choices[lineageGroup.id], ['mist']);
+    await resumeWizard(page, savedLineage, true);
+    await stepTitle(page, lineageStep).waitFor();
+    assert.equal(await choice(page, 'Sangue di foschia').isChecked(), true);
     await moveToStep(page, 'Classe', 'touch');
     await selectCard(page, 'Ricamatrice di inchiostro', 'touch');
     await moveToStep(page, 'Sottoclasse', 'touch');
+    await page.getByText('Passo 5 di 14', { exact: true }).waitFor();
     await selectCard(page, 'Legatrice delle margini', 'touch');
     await moveToStep(page, 'Background', 'touch');
     await selectCard(page, 'Cartografo dell’estuario', 'touch');
@@ -531,12 +571,14 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await chooseScores(page);
     await moveToStep(page, 'Specie', 'touch');
     await selectCard(page, 'Gente di sale', 'touch');
-    const lineage = page.getByRole('radio', { name: 'Sangue di foschia' });
-    assert.equal(await lineage.isVisible(), false);
+    await moveToStep(page, 'Livello', 'touch');
+    await page.getByText('Passo 2 di 13', { exact: true }).waitFor();
+    await moveToStep(page, 'Specie', 'touch');
     await selectCard(page, 'Gente delle vele', 'touch');
-    await lineage.waitFor();
+    await moveToStep(page, lineageStep, 'touch');
+    const lineage = choice(page, 'Sangue di foschia');
     assert.equal(await lineage.isChecked(), false);
-    await lineage.tap();
+    await selectCard(page, 'Sangue di foschia', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
     assert.equal(await field(page, 'Base Saggezza').inputValue(), '15');
     await moveToStep(page, 'Incantesimi e trucchetti', 'touch');
@@ -605,8 +647,12 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await stepTitle(page, 'Incantesimi e trucchetti').waitFor();
     await page.getByRole('group', { name: 'Da preparare' }).getByText('Piega delle correnti', { exact: true }).waitFor();
 
+    await moveToStep(page, 'Livello', 'touch');
+    await chooseLevel(page, 3, 'touch');
     await moveToStep(page, 'Classe', 'touch');
-    await field(page, 'Livello del personaggio').selectOption('3');
+    const assignLevels = button(page, 'Assegna i livelli rimanenti a Ricamatrice di inchiostro');
+    await assignLevels.waitFor();
+    await assignLevels.tap();
     await moveToStep(page, 'Incantesimi e trucchetti', 'touch');
     await castingSlots.getByRole('term').nth(1).waitFor();
     assert.deepEqual((await castingSlots.getByRole('term').allTextContents()).map(text => text.trim().replace(/\s+/gu, ' ')),
@@ -628,20 +674,29 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await button(pooledBook, 'Chiudi il Compendium').tap();
     await assertFocus(pooledOpener);
     await page.getByRole('region', { name: secondRank, exact: true }).getByText('Atlante della tempesta', { exact: true }).waitFor();
-    await moveToStep(page, 'Classe', 'touch');
-    await field(page, 'Livello del personaggio').selectOption('1');
+    await moveToStep(page, 'Livello', 'touch');
+    await chooseLevel(page, 1, 'touch');
     await moveToStep(page, 'Incantesimi e trucchetti', 'touch');
     assert.equal(await page.getByRole('region', { name: secondRank, exact: true }).count(), 0);
     await page.getByRole('group', { name: 'Da preparare' }).getByText('Piega delle correnti', { exact: true }).waitFor();
 
     await moveToStep(page, 'Equipaggiamento e acquisti', 'touch');
     const classKit = kitSource(page, 'Ricamatrice di inchiostro');
+    const backgroundKit = kitSource(page, 'Cartografo dell’estuario');
+    const classKitToggle = kitToggle(classKit);
+    const backgroundKitToggle = kitToggle(backgroundKit);
+    await classKitToggle.waitFor();
+    assert.equal(await classKitToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await backgroundKitToggle.getAttribute('aria-expanded'), 'true');
+    await classKitToggle.tap();
+    await assertCollapsedKit(classKit, 'Nessuna scelta');
+    assert.equal(await choice(classKit, 'Fondo per il viaggio').count(), 0);
+    assert.equal(await backgroundKitToggle.getAttribute('aria-expanded'), 'true');
+    await classKitToggle.tap();
     await selectKitWithDelayedResponse(page, draftPath, classKit, 'Fondo per il viaggio');
-    await button(classKit, 'Modifica').tap();
-    await choice(classKit, 'Scorta pronta').waitFor();
-    assert.equal(await choice(classKit, 'Fondo per il viaggio').isChecked(), true);
-    await button(classKit, 'Annulla').tap();
+    await classKitToggle.tap();
     await assertCollapsedKit(classKit, 'Fondo per il viaggio');
+    assert.equal(await backgroundKitToggle.getAttribute('aria-expanded'), 'true');
     await page.getByText('1 × Corredo di marea', { exact: true }).waitFor();
     const shopSearch = field(page, 'Cerca nel catalogo');
     await shopSearch.fill('Faro monumentale');
@@ -702,18 +757,22 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
       JSON.stringify(rejected.evaluation.issues));
     await resumeWizard(page, saved, true);
     await heading(page, 'Equipaggiamento e acquisti').waitFor();
-    await assertCollapsedKit(classKit, 'Fondo per il viaggio');
+    assert.equal(await classKitToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await choice(classKit, 'Fondo per il viaggio').isChecked(), true);
     assert.equal(await quantity.inputValue(), '2');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await button(classKit, 'Modifica').tap();
-    await choice(classKit, 'Scorta pronta').tap();
+    await selectCard(classKit, 'Scorta pronta', 'touch');
     await page.getByRole('alert').filter({ hasText: /fondi|budget|saldo/u }).waitFor();
     assert.equal(await quantity.inputValue(), '2');
+    assert.equal(await classKitToggle.getAttribute('aria-expanded'), 'true');
+    await actionModes.keyboard(classKitToggle);
     await assertCollapsedKit(classKit, 'Scorta pronta');
-    await button(classKit, 'Modifica').tap();
-    await choice(classKit, 'Fondo per il viaggio').tap();
+    await assertFocus(classKitToggle);
+    await actionModes.keyboard(classKitToggle);
+    assert.equal(await choice(classKit, 'Scorta pronta').isChecked(), true);
+    await selectCard(classKit, 'Fondo per il viaggio', 'touch');
     await page.getByText(/6 mo in totale/u).waitFor();
-    await assertCollapsedKit(classKit, 'Fondo per il viaggio');
+    assert.equal(await classKitToggle.getAttribute('aria-expanded'), 'true');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await moveToStep(page, 'Identità e profilo', 'keyboard');
     await field(page, 'Nome del personaggio').fill(name);
@@ -861,18 +920,24 @@ export async function resumeLegacyGuidedJourney({ path, oldBuilder, oldDraft, re
     for (const key of Object.keys(oldDraft.build)) assert.deepEqual(before.build[key], oldDraft.build[key], key);
     await resumeWizard(page, oldDraft);
     await heading(page, 'Privilegi di classe').waitFor();
+    await moveToStep(page, 'Livello', 'keyboard');
+    assert.equal(await levelOption(page, 7).isChecked(), true);
     await moveToStep(page, 'Classe', 'keyboard');
     assert.equal(await field(page, 'Distribuisci i livelli tra più classi').isChecked(), true);
-    assert.equal(await field(page, 'Livello del personaggio').inputValue(), '7');
     await field(page, 'Modifica la classe per livello').selectOption('7');
     assert.equal(await choice(page, 'Scandagliatore dei canali').isChecked(), true);
-    await field(page, 'Livello del personaggio').selectOption('8');
+    await moveToStep(page, 'Livello', 'keyboard');
+    await chooseLevel(page, 8, 'keyboard');
+    await moveToStep(page, 'Classe', 'keyboard');
+    await page.getByText('7 / 8 livelli assegnati', { exact: true }).waitFor();
+    await field(page, 'Modifica la classe per livello').selectOption('7');
+    assert.equal(await choice(page, 'Scandagliatore dei canali').isChecked(), true);
     await field(page, 'Modifica la classe per livello').selectOption('8');
     await selectCard(page, 'Scandagliatore dei canali', 'keyboard');
     await moveToStep(page, 'Competenze e lingue', 'keyboard');
     assert.equal(await page.getByRole('checkbox', { name: 'Segnali' }).isChecked(), true);
     await moveToStep(page, 'Privilegi di classe', 'keyboard');
-    await page.getByRole('radio', { name: 'Segnale nella bruma' }).check();
+    await selectCard(page, 'Segnale nella bruma', 'keyboard');
     await moveToStep(page, 'Punti ferita', 'keyboard');
     await button(page, 'Tiro fisico al livello 8').press('Enter');
     const roll = field(page, /^Risultato del dado vita al livello 8/u);
@@ -974,6 +1039,7 @@ function originToken(page, token, ability) {
 
 async function toggleOriginToken(page, token, ability, mode, pressed = true) {
   const control = originToken(page, token, ability);
+  assert.equal((await control.textContent()).trim(), '✦');
   await actionModes[mode](control);
   assert.equal(await control.getAttribute('aria-pressed'), String(pressed), `${token} ${ability}`);
 }
@@ -1101,16 +1167,15 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await choice(page, 'Gente di sale').press('ArrowDown');
     assert.equal(await choice(page, 'Gente di sale').isChecked(), false);
     await selectCard(page, 'Gente di sale', 'keyboard');
+    await moveToStep(page, 'Livello', 'touch');
+    await chooseLevel(page, 4, 'touch');
     await moveToStep(page, 'Classe', 'touch');
     await compareCardDetail(page, 'Lettore delle secche', 'Porta con sé le carte delle maree', '18-classe');
     await selectCard(page, 'Scandagliatore dei canali', 'touch');
-    const level = field(page, 'Livello del personaggio');
-    await level.selectOption('4');
     await field(page, 'Distribuisci i livelli tra più classi').check();
     await field(page, 'Modifica la classe per livello').selectOption('4');
     await selectCard(page, 'Lettore delle secche', 'touch');
-    await actionModes.touch(button(wizardNav(page), 'Avanti'));
-    await assertFocus(stepTitle(page, 'Background'));
+    await moveToStep(page, 'Background', 'touch');
     await moveToStep(page, 'Classe', 'touch');
     await field(page, 'Modifica la classe per livello').selectOption('3');
     await selectCard(page, 'Lettore delle secche', 'touch');
@@ -1119,7 +1184,7 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
       await dialog.getByText('Sottoclasse al livello di classe 2.', { exact: true }).waitFor();
     });
     await moveToStep(page, 'Sottoclasse', 'touch');
-    await page.getByText('Passo 2 di 11', { exact: true }).waitFor();
+    await page.getByText('Passo 4 di 13', { exact: true }).waitFor();
     await compareCardDetail(page, 'Custode del crepuscolo', 'Il custode osserva le luci riflesse sull’acqua', '19-sottoclasse');
     await selectCard(page, 'Custode del crepuscolo', 'touch');
     const subclass = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
@@ -1128,11 +1193,11 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await resumeWizard(page, subclass, true);
     await stepTitle(page, 'Sottoclasse').waitFor();
     assert.equal(await choice(page, 'Custode del crepuscolo').isChecked(), true);
-    await moveToStep(page, 'Classe', 'keyboard');
-    await level.selectOption('3');
-    await page.getByText(/Livello ridotto da 4 a 3/u).waitFor();
-    await actionModes.keyboard(button(wizardNav(page), 'Avanti'));
-    await assertFocus(stepTitle(page, 'Background'));
+    await moveToStep(page, 'Livello', 'keyboard');
+    await chooseLevel(page, 3, 'keyboard');
+    await page.getByText(/Hai rimosso parte della progressione fino al livello 4/u).waitFor();
+    await moveToStep(page, 'Background', 'keyboard');
+    await page.getByText('Passo 4 di 12', { exact: true }).waitFor();
     assert.equal(await choice(page, 'Traghettatore del vecchio estuario').count(), 0);
     assert.equal(await choice(page, 'Cartografo di nebbia').count(), 0);
     const unavailableBackground = {
@@ -1195,7 +1260,7 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     const duplicate = course.getByRole('checkbox', { name: 'Sondaggi', exact: true });
     assert.equal(await duplicate.count(), 0);
     await page.getByRole('listitem').getByText('Sondaggi', { exact: true }).waitFor();
-    await course.getByRole('checkbox', { name: 'Segnali', exact: true }).tap();
+    await activateLabeledChoice(course.getByRole('checkbox', { name: 'Segnali', exact: true }), 'touch');
     const training = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     const choiceGroup = training.evaluation.choices.find(group => group.label === 'Addestramento dell’estuario');
     assert.ok(choiceGroup);
@@ -1206,17 +1271,17 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     const gear = source.getByRole('group', { name: 'Dotazione del fabbricante', exact: true });
     const backgroundKit = gear.getByRole('checkbox', { name: 'Corredo per le boe', exact: true });
     await gear.getByText('1 × Corredo di marea', { exact: true }).waitFor();
-    await backgroundKit.tap();
+    await activateLabeledChoice(backgroundKit, 'touch');
     const kit = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(kit.evaluation.shop.budgetCopper, 200);
     const received = shop => shop.sources.find(row => row.source.entryId === content.buoyMaker);
     assert.deepEqual(received(kit.evaluation.shop).items.map(item => [item.entry.entryId, item.quantity]), [[content.tideKit, 1]]);
-    await assertCollapsedKit(source, 'Corredo per le boe');
-    await button(source, 'Modifica').tap();
-    await gear.getByRole('checkbox', { name: 'Fondo per il molo', exact: true }).tap();
+    assert.equal(await kitToggle(source).getAttribute('aria-expanded'), 'true');
+    await activateLabeledChoice(gear.getByRole('checkbox', { name: 'Fondo per il molo', exact: true }), 'touch');
     const money = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(money.evaluation.shop.budgetCopper, 700);
     assert.deepEqual(received(money.evaluation.shop).items, []);
+    await kitToggle(source).tap();
     await assertCollapsedKit(source, 'Fondo per il molo');
     await moveToStep(page, 'Background', 'keyboard');
     await selectCard(page, 'Cartografo dell’estuario', 'keyboard');
@@ -1276,12 +1341,12 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
     await styleDetails.getByText('Mantieni l’equilibrio sui moli quando sale la marea.', { exact: true }).waitFor();
     await button(styleDetails, 'Chiudi').tap();
     await assertFocus(tideDetails);
-    assert.equal(await tideStyle.isChecked(), false);
-    await action(page, 'POST', evaluatePath, 200, () => tideStyle.tap());
-    assert.equal(await tideStyle.isChecked(), true);
-    await action(page, 'POST', evaluatePath, 200, () => foamStyle.press('Space'));
-    assert.equal(await foamStyle.isChecked(), true);
-    assert.equal(await tideStyle.isChecked(), false);
+    await assertCardSelection(tideStyle, 'Selezione attuale', false);
+    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(tideStyle, 'touch'));
+    await assertCardSelection(tideStyle, 'Selezione attuale', true);
+    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(foamStyle, 'keyboard'));
+    await assertCardSelection(foamStyle, 'Selezione attuale', true);
+    await assertCardSelection(tideStyle, 'Selezione attuale', false);
 
     await moveToStep(page, 'Competenze e lingue', 'touch');
     const languages = groupName => page.getByRole('group', { name: groupName, exact: true });
@@ -1293,14 +1358,14 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
     const brine = 'Parlata del sale';
     await page.getByRole('listitem').getByText(cant, { exact: true }).waitFor();
     assert.equal(await language(harbor, cant).count() + await language(explorer, cant).count(), 0);
-    await action(page, 'POST', evaluatePath, 200, () => language(harbor, island).tap());
+    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(harbor, island), 'touch'));
     await language(explorer, island).waitFor({ state: 'detached' });
-    assert.equal(await language(harbor, island).isChecked(), true);
-    await action(page, 'POST', evaluatePath, 200, () => language(harbor, island).tap());
+    await assertCardSelection(language(harbor, island), 'Selezionata', true);
+    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(harbor, island), 'touch'));
     await language(explorer, island).waitFor();
-    await action(page, 'POST', evaluatePath, 200, () => language(explorer, island).tap());
+    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(explorer, island), 'touch'));
     await language(harbor, island).waitFor({ state: 'detached' });
-    await action(page, 'POST', evaluatePath, 200, () => language(harbor, brine).tap());
+    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(harbor, brine), 'touch'));
     await language(explorer, brine).waitFor({ state: 'detached' });
     await inspectLayout(page, 'competenze-card-lingue-tablet', { anchor: harbor, viewportOnly: true });
     const stored = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
@@ -1330,7 +1395,7 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
       ['Autunno', 'Una foglia rossa accompagna il passaggio.'],
       ['Inverno', 'Una brina sottile accompagna il passaggio.'],
     ].entries()) {
-      const description = button(season, `Descrizione di ${name}`);
+      const description = button(season, `Dettagli di ${name}`);
       await description.scrollIntoViewIfNeeded();
       const location = await page.evaluate(() => window.scrollY);
       await actionModes[index % 2 ? 'keyboard' : 'touch'](description);
@@ -1343,8 +1408,8 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
       assert.equal(await page.evaluate(() => window.scrollY), location);
       assert.equal(await season.getByRole('radio', { checked: true }).count(), 0);
     }
-    await action(page, 'POST', evaluatePath, 200, () => choice(season, 'Estate').tap());
-    assert.equal(await choice(season, 'Estate').isChecked(), true);
+    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(choice(season, 'Estate'), 'touch'));
+    await assertCardSelection(choice(season, 'Estate'), 'Selezionata', true);
 
     const mastery = page.getByRole('group', { name: 'Maestria delle armi', exact: true });
     assert.equal(await mastery.getByText('Arco da rupe', { exact: true }).count(), 0);
@@ -1367,8 +1432,9 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
     await inspectLayout(page, 'maestria-arma-mobile', { viewportOnly: true, preserveScroll: true });
     await button(weaponDialog, 'Chiudi').tap();
     await assertFocus(weaponDetails);
-    assert.equal(await weapon.isChecked(), false);
-    const picked = await action(page, 'POST', evaluatePath, 200, () => weapon.tap());
+    await assertCardSelection(weapon, 'Selezionata', false);
+    const picked = await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(weapon, 'touch'));
+    await assertCardSelection(weapon, 'Selezionata', true);
     assert.deepEqual(picked.evaluation.stats.weaponMasteries.map(mastered => mastered.entry.entryId), ['weapon.costa.net-spear']);
     await revokeWeaponBeforeSnapshot(actor, stored, path, installed.releaseId, nextReleases, setLock);
   } catch (error) {
@@ -1523,6 +1589,10 @@ async function desktopOriginOverlay(actor, draft) {
     assert.deepEqual(await choiceGridState(page), before);
     const bounds = await tooltip.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 1920 && bounds.y + bounds.height <= 1080);
+    assert.equal(await tooltip.evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), false, 'L’anteprima lascia passare il puntatore ai contenuti sottostanti');
     await inspectLayout(page, 'specie-anteprima-hover-desktop', { viewportOnly: true, preserveScroll: true });
     await page.keyboard.press('Escape');
     await tooltip.waitFor({ state: 'hidden' });
@@ -1744,7 +1814,7 @@ export async function publishDefinition(dm, characterName, itemName, definitionP
 async function finishAdvancement(page, character, unlocked) {
   await button(page, 'Completa il livello 2').click();
   await field(page, 'Classe del prossimo livello').selectOption({ label: 'Lanternaio della bruma · Synthetic 5e Supplement' });
-  await page.getByRole('checkbox', { name: 'Segnale nella bruma' }).check();
+  await activateLabeledChoice(page.getByRole('checkbox', { name: 'Segnale nella bruma' }), 'keyboard');
   await field(page, 'Voce attuale').selectOption({ label: 'Stoppino tiepido · livello 1' });
   await field(page, 'Voce sostitutiva').selectOption({ label: 'Segno di marea' });
   await page.getByText('Sostituzioni', { exact: true }).waitFor();
@@ -1849,9 +1919,9 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     const { value: unchanged } = await challenger.request(draftPath);
     assert.equal(unchanged.revision, draft.revision);
     assert.equal(unchanged.build.species, undefined);
-    await moveToStep(page, 'Classe');
     assert.equal(await button(wizardNav(page), 'Avanti').isDisabled(), true);
-    await moveToStep(page, 'Specie');
+    await stepTitle(page, 'Specie').waitFor();
+    assert.equal(await button(page, 'Salva bozza').isEnabled(), true);
 
     const latest = await action(page, 'POST', evaluatePath, 200, () => selectCard(page, saltName));
     assert.ok(latest.evaluation.choices.every(choice => choice.source.entryId !== veilfolk.entryId));
@@ -1866,7 +1936,9 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     assert.deepEqual(saved.build.species, veilfolk);
     assert.equal(saved.name, 'Bozza in attesa');
     await releasePreview(beforeSave);
+    await moveToStep(page, lineageStep);
     await lineage.waitFor();
+    await moveToStep(page, 'Specie');
     await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
 
@@ -1921,13 +1993,14 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     await leave.click();
     await button(exit, 'Scarta nuova bozza').click();
     await button(page, `Riprendi bozza ${concurrent.name}`).click();
+    await moveToStep(page, lineageStep);
     await lineage.waitFor();
 
     await moveToStep(page, 'Classe');
     await selectCard(page, 'Ricamatrice di inchiostro');
     await moveToStep(page, 'Equipaggiamento e acquisti');
     const beforeProfile = holdPreview();
-    await choice(page, 'Fondo per il viaggio').check();
+    await selectCard(page, 'Fondo per il viaggio');
     assert.equal(await beforeProfile.ready.promise, 200);
     await moveToStep(page, 'Identità e profilo');
     await name.fill('Profilo durante l’anteprima');

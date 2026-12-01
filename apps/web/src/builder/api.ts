@@ -17,7 +17,7 @@ export type StartingShop = {
   coins: Partial<Record<Coin, number>>; purchases: (ShopItem & {price: ShopPrice; totalCopper: number})[];
 };
 export type CatalogOption = {
-  reference: EntryRef; name: string; kind: string; source: string; sourceName: string; edition: string; selectable?: boolean;
+  reference: EntryRef; name: string; kind: string; source: string; sourceName: string; edition: string; family: string; selectable?: boolean;
   thumbnailUrl?: string;
   guidedSelectable?: boolean;
   proficiencyCategory?: string;
@@ -55,12 +55,14 @@ export type ChoiceBenefit = Benefit & {name?: string; coin?: Coin; proficiencyCa
 export type SpellPurpose = 'cantrips' | 'book' | 'prepared' | 'known';
 export type ChoiceOption = {
   id: string; entry?: EntryRef | null; name: string; label?: string; available: boolean; issues: Diagnostic[]; spellLevel?: number;
-  sourceName?: string; edition?: string; historical?: boolean;
+  thumbnailUrl?: string;
+  source?: string; sourceName?: string; edition?: string; family?: string; historical?: boolean;
   benefits: ChoiceBenefit[]; pendingChoices: {label: string; min: number; max: number}[];
 };
 export type ChoiceView = {
   id: string; label: string; level: number; source: EntryRef; sourceName?: string; min: number; max: number; options: ChoiceOption[];
   spellPurpose?: SpellPurpose;
+  lineage?: boolean;
   step: ChoiceStep; subclass?: boolean; selectionTrack?: string; equipment?: boolean; equipmentNote?: string; parentChoiceId?: string; parentOptionId?: string;
 };
 export type ReplacementView = {

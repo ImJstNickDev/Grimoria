@@ -57,6 +57,10 @@
   position: static;
 }
 
+.builder-guided .wizard-body {
+  isolation: isolate;
+}
+
 .builder-guided .wizard-body :where(input, select, textarea, button, a[href], summary, [tabindex], [contenteditable]):not(:where(dialog *)) {
   scroll-margin-block-end: calc(var(--wizard-footer-space, 4rem) + .75rem);
 }
@@ -103,7 +107,7 @@
   inline-size: min(64rem, calc(100% - 1rem));
 }
 
-html:has(.builder-details-button[aria-haspopup='dialog']) {
+html:has(.builder-details-trigger) {
   scrollbar-gutter: stable;
 }
 
@@ -158,6 +162,25 @@ html:has(.builder-detail-dialog[open]) {
   margin: .25rem 0 0;
   color: var(--muted);
   font-size: .875rem;
+}
+
+.builder-details-trigger {
+  min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  max-inline-size: 100%;
+  padding: .25rem .5rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: var(--gold);
+  font-size: .875rem;
+  font-weight: 600;
+  text-underline-offset: .2em;
+  overflow-wrap: anywhere;
+}
+
+.builder-details-trigger:is(:hover, :focus-visible) {
+  text-decoration: underline;
 }
 
 .builder-details-button {
@@ -232,6 +255,11 @@ html:has(.builder-detail-dialog[open]) {
   overflow-wrap: anywhere;
 }
 
+.builder-tooltip,
+.builder-tooltip * {
+  pointer-events: none;
+}
+
 .builder-tooltip-content {
   max-block-size: calc(var(--tooltip-height, 100dvh) - 1rem - 2px);
   overflow: hidden;
@@ -262,19 +290,6 @@ html:has(.builder-detail-dialog[open]) {
 }
 
 .builder-tooltip[data-side='above'] { transform-origin: var(--tooltip-origin, 50%) bottom; }
-
-.builder-tooltip::before {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 100%;
-  block-size: .5rem;
-  content: '';
-}
-
-.builder-tooltip[data-side='above']::before {
-  inset-block-start: 100%;
-  inset-block-end: auto;
-}
 
 .builder-tooltip::after {
   position: absolute;

@@ -33,11 +33,13 @@ pub(super) struct Metadata {
     pub source: String,
     pub source_name: String,
     pub edition: String,
+    pub family: String,
 }
 
 pub(super) struct ResolvedEntry {
     pub metadata: Metadata,
     pub release_id: Uuid,
+    pub thumbnail: bool,
     pub engine: CatalogEntry,
     sheet_pin: bool,
 }
@@ -93,9 +95,11 @@ struct Row {
     source_id: String,
     source_name: String,
     edition: String,
+    family: String,
     homebrew: bool,
     sheet_pin: bool,
     data: Value,
+    thumbnail: bool,
     relations: SqlJson<Vec<Relation>>,
     dependencies: SqlJson<BTreeMap<String, String>>,
     selectable: bool,
@@ -129,8 +133,10 @@ impl From<Row> for ResolvedEntry {
                 source: row.source_id,
                 source_name: row.source_name,
                 edition: row.edition,
+                family: row.family,
             },
             release_id: row.release_id,
+            thumbnail: row.thumbnail,
             sheet_pin: row.sheet_pin,
             engine,
         }
