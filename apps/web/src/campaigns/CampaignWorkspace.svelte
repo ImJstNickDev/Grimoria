@@ -230,16 +230,15 @@
                 <p class="campaign-muted">Aperta il <time datetime={campaign.liveSession.startedAt}>{campaignDate.format(new Date(campaign.liveSession.startedAt))}</time></p>
               </div>
               {#if campaign.capabilities.manageLiveSession}
+                <button type="button" aria-expanded={confirmingEnd} disabled={writing || confirmingEnd} bind:this={endButton} onclick={() => showEndConfirmation(true)}>Chiudi sessione</button>
                 {#if confirmingEnd}
-                  <div class="campaign-stack">
+                  <div class="campaign-inline session-confirmation">
                     <p class="campaign-muted">La sessione si chiuderà per tutti i partecipanti.</p>
                     <div class="campaign-actions">
                       <button type="button" class="campaign-danger" disabled={writing} bind:this={confirmButton} onclick={() => manageSession(true)}>Conferma chiusura</button>
                       <button type="button" disabled={writing} onclick={() => showEndConfirmation(false)}>Annulla</button>
                     </div>
                   </div>
-                {:else}
-                  <button type="button" disabled={writing} bind:this={endButton} onclick={() => showEndConfirmation(true)}>Chiudi sessione</button>
                 {/if}
               {/if}
             {:else}
@@ -276,7 +275,7 @@
         <div class="campaign-workspace-pending">
           {#if matchedLiveState?.status === 'reconnecting'}
             <p class="campaign-muted" role="status">Riconnessione alla diretta…</p>
-            <button type="button" onclick={() => refresh()}>Verifica ora</button>
+            <button type="button" class="campaign-retry" onclick={() => refresh()}>Verifica ora</button>
           {:else}
             <p class="campaign-muted" role="status">Verifica dell’accesso alla campagna…</p>
           {/if}

@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { ApiError, api, errorMessage } from '../ui/api';
   import type { Account } from './account';
+  import './access.css';
 
   interface Props {
     mode: 'login' | 'register' | 'setup';
@@ -74,23 +75,22 @@
 </script>
 
 <section class="access-layout" aria-labelledby="access-title">
-  <div class="access-hero">
-    <img src="/icons/grimoria-512.png" alt="" width="336" height="336" />
-    <h1 id="access-title">
-      {#if mode === 'setup'}Configura Grimoria
-      {:else if mode === 'register'}Unisciti al gruppo
-      {:else}Accedi a Grimoria{/if}
-    </h1>
-    <p>
-      {#if mode === 'setup'}Crea il primo account Owner per gestire l’accesso all’istanza.
-      {:else if mode === 'register'}L’invito ti permette di creare il tuo account su questa istanza.
-      {:else if campaignInvite}Accedi con il tuo account per accettare l’invito alla campagna.
-      {:else}Accedi all’istanza del tuo gruppo per aprire le tue campagne.{/if}
-    </p>
-  </div>
-
-  <form class="shell-panel access-form" onsubmit={submit} aria-labelledby="access-title"
+  <form class="access-form" class:access-form--registration={registering} onsubmit={submit} aria-labelledby="access-title"
     data-pwa-update-blocked={pending || name || username || password || setupToken ? "" : undefined}>
+    <header class="access-heading">
+      <h1 id="access-title">
+        {#if mode === 'setup'}Configura Grimoria
+        {:else if mode === 'register'}Unisciti al gruppo
+        {:else}Accedi a Grimoria{/if}
+      </h1>
+      <p>
+        {#if mode === 'setup'}Crea il primo account Owner per gestire l’accesso all’istanza.
+        {:else if mode === 'register'}Usa questo invito per creare il tuo account.
+        {:else if campaignInvite}Accedi con il tuo account per accettare l’invito alla campagna.
+        {:else}Ritrova le campagne del tuo gruppo.{/if}
+      </p>
+    </header>
+
     {#if mode === 'setup'}
       <label class="shell-field">
         Token di inizializzazione
@@ -123,8 +123,21 @@
       <div class="access-password">
         <input id="access-password" bind:value={password} type={passwordVisible ? 'text' : 'password'}
           autocomplete={registering ? 'new-password' : 'current-password'} required aria-describedby={registering ? 'password-help' : undefined} />
-        <button class="shell-button" type="button" aria-controls="access-password"
-          onclick={() => passwordVisible = !passwordVisible}>{passwordVisible ? 'Nascondi' : 'Mostra'}</button>
+        <button class="access-password-toggle" type="button" aria-controls="access-password"
+          aria-label="Mostra password" aria-pressed={passwordVisible}
+          title={passwordVisible ? 'Nascondi password' : 'Mostra password'}
+          onclick={() => passwordVisible = !passwordVisible}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            {#if passwordVisible}
+              <path d="M3 3l18 18M10.6 6.1A10.7 10.7 0 0 1 12 6c5.8 0 9 6 9 6a13.6 13.6 0 0 1-2.7 3.2M6.2 7.7A14.3 14.3 0 0 0 3 12s3.2 6 9 6a10.2 10.2 0 0 0 4.3-1" />
+              <path d="M10.1 10.1a2.7 2.7 0 0 0 3.8 3.8" />
+            {:else}
+              <path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6Z" />
+              <circle cx="12" cy="12" r="2.7" />
+            {/if}
+          </svg>
+        </button>
       </div>
       {#if registering}<span class="shell-hint" id="password-help">Da 12 a 128 caratteri.</span>{/if}
     </div>
@@ -141,4 +154,5 @@
     </button>
     {#if onCancel}<button class="shell-button shell-plain" type="button" onclick={onCancel} disabled={pending}>Torna all’accesso</button>{/if}
   </form>
+  <div class="access-art" aria-hidden="true"></div>
 </section>

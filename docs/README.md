@@ -4,9 +4,9 @@ Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il
 
 ## Dove riprendere
 
-La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) ha distribuito le fondamenta del server, il client condiviso e Studio con Electron. La [v0.2](https://github.com/ImJstNickDev/Grimoria/milestone/2) comprende il Platform Core con accesso a invito, campagne e ruoli, personaggi con visibilità per pubblico, impostazioni, PWA e funzioni realtime di sessione. Seguire il [deploy](deploy.md) per inizializzare un’istanza, creare il primo Owner e invitare il gruppo. La [pipeline di pubblicazione](pubblicazione.md) distribuisce Studio per Windows e Linux e l’immagine OCI per Linux amd64.
+La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) ha distribuito le fondamenta del server, il client condiviso e Studio con Electron. La [v0.2.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.2.0) ha introdotto il Platform Core con accesso a invito, campagne e ruoli, personaggi con visibilità per pubblico, impostazioni, PWA e funzioni realtime di sessione. La [v0.2.1](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.2.1) rivede l’interfaccia del client web e della PWA, oltre alla schermata di connessione di Grimoria Studio. Seguire il [deploy](deploy.md) per inizializzare un’istanza, creare il primo Owner e invitare il gruppo. La [pipeline di pubblicazione](pubblicazione.md) distribuisce Studio per Windows e Linux e l’immagine OCI per Linux amd64.
 
-Il prossimo ambito della roadmap è il Compendium con manuali, traduzioni e homebrew. Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
+La v0.3 comprende il Compendium con manuali, traduzioni e homebrew. Include anche la compatibilità di Firefox e 1Password nei [campi senza credenziali](https://github.com/ImJstNickDev/Grimoria/issues/239) e nella [creazione della password dell’Owner](https://github.com/ImJstNickDev/Grimoria/issues/240). Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
@@ -25,6 +25,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | --- | --- |
 | [v0.1](https://github.com/ImJstNickDev/Grimoria/milestone/1) | Fondamenta distribuibili, prova del runtime desktop e pipeline di rilascio. |
 | [v0.2](https://github.com/ImJstNickDev/Grimoria/milestone/2) | Platform Core, autorizzazioni, PWA e realtime. |
+| [v0.2.1](https://github.com/ImJstNickDev/Grimoria/milestone/11) | Revisione visiva di accesso, campagne e launcher di Studio. |
 | [v0.3](https://github.com/ImJstNickDev/Grimoria/milestone/3) | Compendium, dieci manuali, traduzioni e homebrew. |
 | [v0.4](https://github.com/ImJstNickDev/Grimoria/milestone/4) | Rules Engine, builder, trascrizione e avanzamento. |
 | [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Scheda in gioco, inventario, effetti, combattimento e RTDungeon. |

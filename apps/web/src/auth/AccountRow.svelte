@@ -54,36 +54,45 @@
   <form class="account-row-content" onsubmit={save} aria-label={`Modifica account di ${account.name}`}>
     <div class="account-name">
       <strong>{account.name}</strong>
-      <span>@{account.username}{account.id === viewer.id ? ' · Il tuo account' : ''}</span>
+      <span>@{account.username}</span>
+      {#if account.id === viewer.id}<span>Il tuo account</span>{/if}
     </div>
 
-    <label class="shell-field">
-      Ruolo
-      {#if canChangeRole}
+    {#if canChangeRole}
+      <label class="shell-field">
+        Ruolo
         <select value={currentRole} onchange={(event) => role = event.currentTarget.value as ManagedAccount['role']} disabled={pending}>
           {#each Object.entries(instanceRoles) as [value, label]}
             <option {value}>{label}</option>
           {/each}
         </select>
-      {:else}
+      </label>
+    {:else}
+      <div class="shell-field">
+        <span>Ruolo</span>
         <span class="account-read-only">{instanceRoles[account.role]}</span>
-      {/if}
-    </label>
+      </div>
+    {/if}
 
-    <label class="shell-field">
-      Accesso
-      {#if canChangeAccess}
+    {#if canChangeAccess}
+      <label class="shell-field">
+        Accesso
         <select value={currentAccess ? 'suspended' : 'active'} onchange={(event) => suspended = event.currentTarget.value === 'suspended'} disabled={pending}>
           <option value="active">Attivo</option>
           <option value="suspended">Sospeso</option>
         </select>
-      {:else}
+      </label>
+    {:else}
+      <div class="shell-field">
+        <span>Accesso</span>
         <span class="account-read-only">{account.suspended ? 'Sospeso' : 'Attivo'}</span>
-      {/if}
-    </label>
+      </div>
+    {/if}
 
     {#if canChangeRole || canChangeAccess}
-      <button class="shell-button" type="submit" disabled={!dirty || pending}>{pending ? 'Salvataggio…' : 'Salva'}</button>
+      <div class="account-row-action">
+        <button class="shell-button shell-plain" type="submit" disabled={!dirty || pending}>{pending ? 'Salvataggio…' : 'Salva'}</button>
+      </div>
     {/if}
 
     {#if feedback}

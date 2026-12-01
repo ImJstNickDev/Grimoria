@@ -165,8 +165,9 @@
           {@const targets = revealTargets(people.people, character.accountId)}
           {@const current = players.find(player => player.accountId === character.accountId)}
           {@const hasActive = current?.activeCharacterId != null}
+          {@const expanded = archiveId === character.id || editingReveal === character.id}
           <li class="campaign-record">
-            <div class="campaign-record-line">
+            <div class="campaign-record-line campaign-action-line">
               <div>
                 <strong>{character.name}</strong>
                 <p class="campaign-muted">
@@ -174,14 +175,14 @@
                   {#if isDm && current} · {current.accountName ?? current.displayName}{/if}
                 </p>
               </div>
-              {#if archiveId !== character.id && editingReveal !== character.id && character.status !== 'archived'}
+              {#if character.status !== 'archived'}
                 <div class="campaign-actions">
                   {#if active}
-                    <button type="button" id={`character-reveal-${character.id}`} aria-label={`Rivela nome di ${character.name}`} disabled={draft.writing} onclick={() => showReveal(character)}>Rivela nome</button>
+                    <button type="button" id={`character-reveal-${character.id}`} aria-label={`Rivela nome di ${character.name}`} aria-expanded={editingReveal === character.id} disabled={draft.writing || expanded} onclick={() => showReveal(character)}>Rivela nome</button>
                   {:else if !hasActive}
-                    <button type="button" class="campaign-primary" aria-label={`Attiva ${character.name}`} disabled={draft.writing} onclick={() => lifecycle(character, 'activate')}>Attiva</button>
+                    <button type="button" class="campaign-primary" aria-label={`Attiva ${character.name}`} disabled={draft.writing || expanded} onclick={() => lifecycle(character, 'activate')}>Attiva</button>
                   {/if}
-                  <button type="button" id={`character-archive-${character.id}`} aria-label={`Archivia ${character.name}`} disabled={draft.writing} onclick={() => showArchive(character)}>Archivia</button>
+                  <button type="button" id={`character-archive-${character.id}`} aria-label={`Archivia ${character.name}`} aria-expanded={archiveId === character.id} disabled={draft.writing || expanded} onclick={() => showArchive(character)}>Archivia</button>
                 </div>
               {/if}
             </div>
@@ -221,7 +222,7 @@
     {/if}
   </section>
 
-  <section class="campaign-panel" aria-labelledby="new-character-title">
+  <section class="campaign-panel campaign-form-panel" aria-labelledby="new-character-title">
     <h3 id="new-character-title">Nuovo personaggio</h3>
     {#if isDm && players.length === 0}
       <p class="campaign-muted">Aggiungi almeno un giocatore alla campagna per assegnargli un personaggio.</p>

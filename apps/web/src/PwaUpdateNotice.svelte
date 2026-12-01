@@ -76,36 +76,22 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: .75rem 1rem;
-    width: 100%;
-    padding: .8rem 1rem;
-    margin-block-end: 1rem;
-    color: #f3edff;
-    background: #262035;
-    border: 1px solid #55436e;
-    border-radius: .75rem;
+    gap: .5rem 1rem;
+    padding: .85rem 1.15rem;
+    border-inline-start: 2px solid var(--gold);
+    background: var(--surface);
+    color: var(--ink);
   }
-
-  p {
-    margin: .25rem 0 0;
-    color: #dacfe9;
-    font-size: .9rem;
-  }
-
+  p { margin: .25rem 0 0; color: var(--muted); font-size: .92rem; }
   button {
     min-height: 2.75rem;
-    padding: .5rem .85rem;
-    border: 1px solid #bba8da;
-    border-radius: .5rem;
-    color: #1d1429;
-    background: #d8c3f6;
-    font: inherit;
+    padding: .45rem .8rem;
+    border: 0;
+    border-radius: .38rem;
+    color: var(--gold);
+    background: var(--raised);
     font-weight: 600;
-    cursor: pointer;
   }
-
-  button:disabled {
-    opacity: .63;
-    cursor: default;
-  }
+  button:enabled:hover { color: var(--ink); }
+  button:disabled { color: var(--muted); }
 </style>

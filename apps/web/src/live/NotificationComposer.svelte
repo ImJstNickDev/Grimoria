@@ -113,13 +113,13 @@
   onDestroy(() => { destroyed = true; });
 </script>
 
-<section class="campaign-panel composer" hidden={!visible} aria-label="Invia una notifica"
+<section class="composer" hidden={!visible} aria-label="Invia una notifica"
   data-pwa-update-blocked={pendingWork ? '' : undefined}>
   <h3>Invia una notifica</h3>
   {#if players.length === 0 && ready}
     <p>Nessun giocatore disponibile come destinatario.</p>
   {:else}
-    <form onsubmit={send}>
+    <form onsubmit={send} aria-busy={submitting}>
       <label>
         Destinatario
         <select value={recipientId} onchange={changeRecipient} disabled={!ready || submitting || Boolean(uncertain)} required>
@@ -135,7 +135,7 @@
           disabled={!ready || submitting || Boolean(uncertain)}></textarea>
       </label>
       <div class="composer-actions">
-        <button type="submit" class="campaign-primary" disabled={!canSend}>
+        <button type="submit" class="primary" disabled={!canSend}>
           {submitting ? 'Invio in corso…' : uncertain ? 'Riprova l’invio' : 'Invia notifica'}
         </button>
         {#if pendingWork && !submitting}
@@ -143,31 +143,52 @@
         {/if}
       </div>
       {#if revisionError}
-        <p role="alert">{revisionError}</p>
-        <button type="button" onclick={() => revisionRetry += 1}>Riprova a verificare</button>
+        <div class="revision-feedback">
+          <p role="alert">{revisionError}</p>
+          <button type="button" onclick={() => revisionRetry += 1} disabled={!ready}>Riprova a verificare</button>
+        </div>
       {/if}
     </form>
   {/if}
-  {#if outcome}<p role="status">{outcome}</p>{/if}
+  {#if outcome}<p class="feedback" role="status">{outcome}</p>{/if}
 </section>
 
 <style>
   .composer, form, label {
     display: grid;
-    gap: .8rem;
+    gap: .75rem;
+    min-width: 0;
+  }
+
+  .composer {
+    padding: var(--campaign-card-space, 1.15rem);
+    border: 1px solid var(--border);
+    border-radius: .55rem;
+    background: var(--surface);
   }
 
   .composer[hidden] {
     display: none;
   }
 
-  h3, p {
+  h3 {
     margin: 0;
+    color: var(--ink);
+    font: 1.65rem/1.1 var(--heading);
+  }
+
+  p {
+    margin: 0;
+    color: var(--muted);
+    font-size: .88rem;
+    overflow-wrap: anywhere;
   }
 
   label {
-    min-width: 0;
     gap: .35rem;
+    color: var(--muted);
+    font-size: .86rem;
+    font-weight: 600;
   }
 
   select, textarea {
@@ -176,28 +197,69 @@
     width: 100%;
     padding: .5rem .65rem;
     border: 1px solid var(--border);
-    border-radius: .45rem;
-    color: inherit;
-    background: #17141e;
-    font: inherit;
+    border-radius: .35rem;
+    color: var(--ink);
+    background: var(--bg);
+    font: 1rem/1.4 var(--sans);
   }
 
-  select:focus-visible, textarea:focus-visible {
-    outline: 2px solid #ffe4b9;
-    outline-offset: 3px;
+  select:disabled, textarea:disabled {
+    color: var(--muted);
   }
 
   textarea {
     resize: vertical;
   }
 
-  .composer-actions {
+  .composer-actions, .revision-feedback {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
-    gap: .6rem;
+    gap: .35rem .65rem;
   }
 
   button {
     min-height: 2.75rem;
+    max-width: 100%;
+    padding: .4rem .7rem;
+    border: 1px solid transparent;
+    border-radius: .35rem;
+    color: var(--gold);
+    background: transparent;
+    font: 600 .88rem/1.25 var(--sans);
+    overflow-wrap: anywhere;
+  }
+
+  button:hover:not(:disabled) {
+    background: var(--raised);
+  }
+
+  .primary {
+    border-color: var(--gold);
+    background: var(--gold);
+    color: var(--bg);
+  }
+
+  .primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--gold) 78%, var(--ink));
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: .6;
+  }
+
+  :is(button, select, textarea):focus-visible {
+    outline: 2px solid var(--focus, var(--gold));
+    outline-offset: 3px;
+  }
+
+  .feedback, .revision-feedback {
+    border-top: 1px solid var(--border);
+    padding-top: .6rem;
+  }
+
+  .revision-feedback p {
+    color: #efb4ad;
   }
 </style>

@@ -156,15 +156,16 @@
       <CampaignWorkspace {campaignId} {live} {liveState} {settingsRevision} onBack={returnToCampaigns} />
     {/key}
   {:else}
-    <header class="campaign-heading">
+    <header class="campaign-heading campaign-masthead">
       <h1 tabindex="-1" bind:this={heading}>Campagne</h1>
-      {#if notice}<p class="campaign-muted" role="status">{notice}</p>{/if}
     </header>
+    {#if notice}<p class="campaign-directory-notice campaign-muted" role="status">{notice}</p>{/if}
     <div class="campaign-directory">
-      <section class="campaign-directory-list" aria-label="Le tue campagne" aria-busy={campaigns === null && !loadError}>
+      <section class="campaign-directory-list" aria-labelledby="campaign-directory-title" aria-busy={campaigns === null && !loadError}>
+        <h2 id="campaign-directory-title">Le tue campagne</h2>
         {#if loadError}
           <p class="campaign-problem" role="alert">{loadError}</p>
-          <button type="button" onclick={load}>Riprova</button>
+          <button type="button" class="campaign-retry" onclick={load}>Riprova</button>
         {:else if campaigns === null}
           <p class="campaign-muted" role="status">Caricamento campagne…</p>
         {:else if campaigns.length === 0}
@@ -173,20 +174,24 @@
             <p class="campaign-muted">Crea una campagna o unisciti con un invito.</p>
           </div>
         {:else}
-          <ul class="campaign-cards">
+          <div class="campaign-directory-links">
+            <a href="#campaign-name">Nuova campagna</a>
+            <a href="#campaign-invite-code">Unisciti a una campagna</a>
+          </div>
+          <ul class="campaign-directory-rows">
             {#each campaigns as campaign (campaign.id)}
               <li>
-                <button class="campaign-tile" type="button" onclick={() => select(campaign.id)}>
-                  <span class="campaign-tile-name">{campaign.name}</span>
-                  <span class="campaign-tile-role">{roleLabel(campaign.role)}</span>
-                  <span class="campaign-tile-arrow" aria-hidden="true">→</span>
+                <button class="campaign-entry" type="button" onclick={() => select(campaign.id)}>
+                  <span class="campaign-entry-name">{campaign.name}</span>
+                  <span class="campaign-entry-role">{roleLabel(campaign.role)}</span>
+                  <span class="campaign-entry-arrow" aria-hidden="true">→</span>
                 </button>
               </li>
             {/each}
           </ul>
         {/if}
       </section>
-      <div class="campaign-stack">
+      <div class="campaign-directory-actions">
         <section class="campaign-panel" aria-labelledby="new-campaign-title">
           <h2 id="new-campaign-title">Nuova campagna</h2>
           <form class="campaign-form" onsubmit={create}>

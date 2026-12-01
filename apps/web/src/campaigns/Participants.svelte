@@ -138,7 +138,7 @@
               <p class="campaign-muted">Personaggio · {person.characterName}</p>
             {/if}
           </div>
-          <span class="campaign-muted">{roleLabel(person.role)}{person.accountId === people.viewerAccountId ? ' · Tu' : ''}</span>
+          <span class="campaign-record-role campaign-muted">{roleLabel(person.role)}{person.accountId === people.viewerAccountId ? ' · Tu' : ''}</span>
         </li>
       {/each}
     </ul>
@@ -147,7 +147,7 @@
   {#if loadError}
     <div>
       <p class="campaign-problem" role="alert">{loadError}</p>
-      <button type="button" onclick={load}>Riprova</button>
+      <button type="button" class="campaign-retry" onclick={load}>Riprova</button>
     </div>
   {:else if canRemove}
     <section class="campaign-panel" aria-labelledby="campaign-members-title">
@@ -158,13 +158,13 @@
         <ul class="campaign-records">
           {#each members as member (member.accountId)}
             <li class="campaign-record">
-              <div class="campaign-record-line">
+              <div class="campaign-record-line campaign-action-line">
                 <div>
                   <strong>{member.name}</strong>
                   <p class="campaign-muted">{roleLabel(member.role)}{member.isOwner ? ' · Proprietario' : ''}</p>
                 </div>
-                {#if !member.isOwner && selected !== member.accountId}
-                  <button type="button" id={`campaign-remove-${member.accountId}`} disabled={draft.writing} onclick={() => askRemoval(member)}>Rimuovi {member.name}</button>
+                {#if !member.isOwner}
+                  <button type="button" id={`campaign-remove-${member.accountId}`} aria-label={`Rimuovi ${member.name}`} aria-expanded={selected === member.accountId} disabled={draft.writing || selected === member.accountId} onclick={() => askRemoval(member)}>Rimuovi</button>
                 {/if}
               </div>
               {#if selected === member.accountId}
@@ -182,7 +182,7 @@
       {/if}
     </section>
   {:else if !isDm}
-    <section class="campaign-panel" aria-labelledby="campaign-identity-title">
+    <section class="campaign-panel campaign-form-panel" aria-labelledby="campaign-identity-title">
       <h3 id="campaign-identity-title">Identità pubblica</h3>
       {#if identity}
         <form class="campaign-form" onsubmit={updateIdentity}>

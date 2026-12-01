@@ -62,16 +62,16 @@
   {:else if entries && entries.length === 0}
     <p class="campaign-muted">Il registro è vuoto.</p>
   {:else if entries}
-    <ol class="campaign-records">
+    <ol class="campaign-records campaign-audit">
       {#each entries as entry (entry.id)}
         <li class="campaign-record">
-          <div class="campaign-record-line">
+          <div class="campaign-audit-title">
             <strong>{actionLabels.get(entry.action) ?? entry.action}</strong>
             <time class="campaign-muted" datetime={entry.occurredAt}>{campaignDate.format(new Date(entry.occurredAt))}</time>
           </div>
           <dl class="campaign-audit-details">
             <div><dt>Autore</dt><dd>{people.find(person => person.accountId === entry.actorId)?.accountName ?? entry.actorId}</dd></div>
-            <div><dt>Oggetto</dt><dd>{entry.subjectId}</dd></div>
+            <div><dt>Oggetto</dt><dd class="campaign-audit-id">{entry.subjectId}</dd></div>
           </dl>
         </li>
       {/each}
