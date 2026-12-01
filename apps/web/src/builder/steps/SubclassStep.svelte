@@ -17,7 +17,7 @@
       id: choice.id, label: catalogName(choice.source, options),
       context: level ? `Livello di classe ${level} · Personaggio di livello ${targetLevel}` : undefined,
       selected: input.choices[choice.id]?.[0],
-      empty: 'Nessuna sottoclasse disponibile. Verifica i manuali con il Dungeon Master o torna alla tappa Classe.',
+      empty: 'Nessuna opzione accessibile.',
       cards: choice.options.map(option => ({
         id: option.id,
         name: option.name,

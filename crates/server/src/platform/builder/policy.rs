@@ -342,6 +342,7 @@ pub(super) async fn evaluate(
             {
                 option.source_name = Some(entry.metadata.source_name.clone());
                 option.edition = Some(entry.metadata.edition.clone());
+                option.historical = !entry.engine.selectable;
             }
         }
     }

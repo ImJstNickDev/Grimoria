@@ -1,6 +1,7 @@
 <script lang="ts">
   import { catalogName, referenceKey } from '../api';
   import type { BuildInput, EntryRef } from '../api';
+  import { diagnosticLabel } from '../labels';
   import { classAllocations, sameEntry } from '../origin-progression';
   import type { StepProps } from '../step-types';
   import ChoiceCards from './ChoiceCards.svelte';
@@ -26,9 +27,14 @@
   const selected = $derived(input.classes[editLevel - 1]);
   const selectedKey = $derived(selected ? referenceKey(selected) : undefined);
   const awaitingLabel = $derived(evaluation?.references?.some(reference => sameEntry(reference, selected)) ?? false);
+  const classProblems = $derived(!pending ? evaluation?.issues
+    .filter(issue => issue.path === `/classes/${editLevel - 1}`).map(diagnosticLabel) ?? [] : []);
   const availableClasses = $derived(options.filter(entry => entry.kind === 'class' && entry.selectable !== false));
   const cards = $derived(options.filter(entry => entry.kind === 'class' && (entry.selectable !== false || sameEntry(entry.reference, selected)))
-    .map(entry => catalogCard(entry, entry.selectable !== false)));
+    .map(entry => ({
+      ...catalogCard(entry, entry.selectable !== false),
+      problem: sameEntry(entry.reference, selected) ? [...new Set(classProblems)].join(' · ') : undefined,
+    })));
   const groups = $derived([{
     id: 'class', label: editLevel === 1 ? 'Classe iniziale' : `Classe al livello ${editLevel}`,
     cards, selected: selectedKey,

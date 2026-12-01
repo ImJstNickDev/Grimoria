@@ -250,7 +250,7 @@ pub(super) async fn review(
         if imported && candidate.errors.is_empty() {
             candidate
                 .errors
-                .push(diagnostic("/manifest/version", IMPORTED_RELEASE));
+                .push(diagnostic("/manifest/version".into(), IMPORTED_RELEASE));
         }
     }
     let entries: Vec<_> = candidate.drafts.iter().map(|d| &d.entry).collect();
