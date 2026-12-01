@@ -11,9 +11,10 @@
     checkedAt?: Date;
     hidden: boolean;
     onAvailability: (available: boolean) => void;
+    contextTitle: string;
   }
 
-  let { checkedAt, hidden, onAvailability }: Props = $props();
+  let { checkedAt, hidden, onAvailability, contextTitle = $bindable() }: Props = $props();
   let active = $state(false);
   let required = $state<boolean>();
   let account = $state<Account>();
@@ -23,6 +24,7 @@
   let failure = $state('');
   let signingOut = $state(false);
   let logoutFailure = $state('');
+  let workspaceTitle = $state('Campagne');
   let platformRequest: AbortController | undefined;
   let profileRequest: AbortController | undefined;
   let sessions: BroadcastChannel | undefined;
@@ -173,13 +175,18 @@
   });
 
   const mode = $derived(required ? 'setup' : invite?.kind === 'register' ? 'register' : 'login');
+  const accessTitles = { setup: 'Configurazione iniziale', register: 'Registrazione', login: 'Accesso' };
+
+  $effect(() => {
+    contextTitle = !active ? '' : account ? workspaceTitle : accessTitles[mode];
+  });
 </script>
 
 {#if active}
   <main class="game-shell" {hidden}>
     {#if account}
       {#key account.id}
-        <Workspace {account} {invite} {signingOut} {logoutFailure}
+        <Workspace {account} {invite} {signingOut} {logoutFailure} bind:contextTitle={workspaceTitle}
           onSignOut={signOut} onAccountChange={() => checkAccount()} dismissInvite={() => invite = undefined} />
       {/key}
     {:else if pending || checkingProfile}

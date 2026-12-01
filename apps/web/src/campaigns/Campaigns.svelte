@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { validateTextInput } from '../ui/text-input';
   import type { Account } from '../auth/account';
   import type { LiveClient, LiveState } from '../live/client';
   import { api } from '../ui/api';
@@ -9,13 +10,14 @@
   import { latestRequest } from './view';
   import './campaign.css';
 
-  let { account, pendingInvite, dismissInvite, live, liveState, settingsRevision }: {
+  let { account, pendingInvite, dismissInvite, live, liveState, settingsRevision, contextTitle = $bindable() }: {
     account: Account;
     pendingInvite?: string;
     dismissInvite: () => void;
     live: LiveClient;
     liveState: LiveState;
     settingsRevision?: number;
+    contextTitle: string;
   } = $props();
 
   let campaigns = $state<Campaign[] | null>(null);
@@ -27,8 +29,10 @@
   let notice = $state('');
   let loadError = $state('');
   let heading = $state<HTMLHeadingElement>();
+  let selectedTitle = $state('Campagna');
   let disposed = false;
   const requests = latestRequest();
+  const nameInput = $derived(validateTextInput(campaignName, 100));
 
   async function load() {
     const request = requests.begin();
@@ -48,6 +52,7 @@
     requests.cancel();
     problem = '';
     notice = '';
+    selectedTitle = 'Campagna';
     campaignId = id;
   }
 
@@ -62,11 +67,11 @@
 
   async function create(event: SubmitEvent) {
     event.preventDefault();
-    if (action || !campaignName.trim()) return;
+    if (action || !nameInput.value || nameInput.error) return;
     action = 'create';
     problem = '';
     try {
-      const created = await api<Campaign>('/campaigns', {method: 'POST', body: {name: campaignName.trim()}});
+      const created = await api<Campaign>('/campaigns', {method: 'POST', body: {name: nameInput.value}});
       if (disposed) return;
       campaignName = '';
       select(created.id);
@@ -118,6 +123,10 @@
     live.select(campaignId);
   });
 
+  $effect(() => {
+    contextTitle = campaignId ? selectedTitle : 'Campagne';
+  });
+
   onMount(() => {
     function foreground() {
       if (!document.hidden && !campaignId) void load();
@@ -153,7 +162,8 @@
 
   {#if campaignId}
     {#key `${account.id}/${campaignId}`}
-      <CampaignWorkspace {campaignId} canPublishInstance={account.role === 'owner'} {live} {liveState} {settingsRevision} onBack={returnToCampaigns} />
+      <CampaignWorkspace {campaignId} canPublishInstance={account.role === 'owner'} {live} {liveState} {settingsRevision}
+        onBack={returnToCampaigns} bind:contextTitle={selectedTitle} />
     {/key}
   {:else}
     <header class="campaign-heading campaign-masthead">
@@ -196,8 +206,10 @@
           <h2 id="new-campaign-title">Nuova campagna</h2>
           <form class="campaign-form" onsubmit={create}>
             <label for="campaign-name">Nome della campagna</label>
-            <input id="campaign-name" bind:value={campaignName} maxlength="100" required disabled={action !== null} />
-            <button type="submit" class="campaign-primary" disabled={action !== null || !campaignName.trim()}>
+            <input id="campaign-name" bind:value={campaignName} required disabled={action !== null}
+              aria-invalid={Boolean(nameInput.error)} aria-describedby={nameInput.error ? 'campaign-name-error' : undefined} />
+            {#if nameInput.error}<p id="campaign-name-error" class="campaign-problem" role="alert">{nameInput.error}</p>{/if}
+            <button type="submit" class="campaign-primary" disabled={action !== null || !nameInput.value || Boolean(nameInput.error)}>
               {action === 'create' ? 'Creazione in corso…' : 'Crea campagna'}
             </button>
           </form>

@@ -1,5 +1,5 @@
 // Injected only when Studio is launched with the local smoke option.
-async ({ server, unavailable, redirected, broken }, phase) => {
+async ({ server, unavailable, redirected, broken, layout, expected, control }, phase) => {
   const form = document.querySelector('#server-form');
   const address = document.querySelector('#address');
   const connect = document.querySelector('#connect');
@@ -22,6 +22,39 @@ async ({ server, unavailable, redirected, broken }, phase) => {
       throw new Error(`Atteso ${expected}, ottenuto ${feedback.dataset.state}: ${feedback.textContent}`);
     }
     return feedback.textContent.trim();
+  }
+
+  if (phase === 'zoom-setup') {
+    await waitFor(() => !connect.disabled, 'Connessione non inizializzata.');
+    await submit('file:///not-a-server', 'error');
+    address.focus();
+    address.setSelectionRange(1, 5);
+    return { ratio: devicePixelRatio, address: address.value };
+  }
+
+  if (phase === 'zoom-applied' || phase === 'zoom-check') {
+    await waitFor(() => Math.abs(devicePixelRatio / layout.ratio - expected) < .001, 'Zoom non applicato al renderer.');
+    if (phase === 'zoom-applied') return;
+    if (document.activeElement !== address || address.value !== layout.address ||
+        address.selectionStart !== 1 || address.selectionEnd !== 5) {
+      throw new Error('Lo zoom ha cambiato il focus o il testo dell’indirizzo.');
+    }
+    if (document.documentElement.scrollWidth > document.documentElement.clientWidth) {
+      throw new Error('Il launcher ingrandito richiede scorrimento orizzontale.');
+    }
+    return;
+  }
+
+  if (phase === 'zoom-focus') {
+    const target = document.getElementById(control);
+    await waitFor(() => document.activeElement === target, `Focus da tastiera non ricevuto: ${control}.`);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const bounds = target.getBoundingClientRect();
+    if (bounds.top < -1 || bounds.bottom > innerHeight + 1) {
+      throw new Error(`Controllo fuori dalla finestra ingrandita: ${control} (${bounds.top}–${bounds.bottom} su ${innerHeight}).`);
+    }
+    if (control === 'address') address.setSelectionRange(1, 5);
+    return;
   }
 
   if (phase === 'initial') {

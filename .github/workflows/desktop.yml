@@ -146,6 +146,15 @@ jobs:
           python apps/studio/smoke/run.py
           --platform windows --directory desktop-package --web desktop-web
           --version $env:GRIMORIA_STUDIO_VERSION --revision $env:GRIMORIA_STUDIO_REVISION
+          --cold-runs 3 --diagnostics studio-diagnostics
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && matrix.platform == 'windows'
+        with:
+          name: studio-smoke-diagnostics-windows
+          path: studio-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
       - name: Registra la provenienza del pacchetto verificato
         env:
           PLATFORM: ${{ matrix.platform }}

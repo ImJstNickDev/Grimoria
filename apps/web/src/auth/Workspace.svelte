@@ -18,10 +18,11 @@
     onSignOut: () => void;
     onAccountChange: () => void;
     dismissInvite: () => void;
+    contextTitle: string;
   }
   type Page = 'campaigns' | 'profile' | 'admin' | 'instance' | 'manuals';
 
-  let { account, invite, signingOut, logoutFailure, onSignOut, onAccountChange, dismissInvite }: Props = $props();
+  let { account, invite, signingOut, logoutFailure, onSignOut, onAccountChange, dismissInvite, contextTitle = $bindable() }: Props = $props();
   const pages: Record<Page, string> = {
     campaigns: 'Campagne',
     profile: 'Profilo',
@@ -36,6 +37,9 @@
   let settingsRevision = $state(0);
   let liveState = $state<LiveState>(initialLiveState);
   let content = $state<HTMLDivElement>();
+  let changingSection = $state<HTMLDivElement>();
+  let creatingInvite = $state(false);
+  let campaignTitle = $state('Campagne');
   const live = createLiveClient({
     onChange: (state) => liveState = state,
     onSessionInvalid: () => onAccountChange(),
@@ -51,11 +55,29 @@
   onDestroy(() => live.stop());
 
   $effect(() => {
-    if (invite?.kind === 'campaign') page = 'campaigns';
+    contextTitle = activePage === 'campaigns' ? campaignTitle : pages[activePage];
   });
+
+  $effect(() => {
+    if (invite?.kind === 'campaign' && !creatingInvite && !hasUnsavedChanges()) page = 'campaigns';
+  });
+
+  function hasUnsavedChanges() {
+    // The campaign stays mounted. Only this outlet is replaced during navigation.
+    return Boolean(changingSection?.querySelector('[data-pwa-update-blocked]'));
+  }
+
+  function canDiscardSection() {
+    if (creatingInvite) return false;
+    if (changingSection?.querySelector('[data-uncopied-invite]')) {
+      return window.confirm('Vuoi uscire da questa sezione? Il link di registrazione e le eventuali modifiche non salvate andranno persi.');
+    }
+    return !hasUnsavedChanges() || window.confirm('Vuoi scartare le modifiche non salvate in questa sezione?');
+  }
 
   async function navigate(next: Page) {
     const current = activePage === next;
+    if (!current && !canDiscardSection()) return;
     const wasOpen = mobileNavigation?.open;
     if (mobileNavigation) mobileNavigation.open = false;
     page = next;
@@ -101,7 +123,7 @@
     {#each Object.entries(pages) as [key, label] (key)}
       {#if canVisit(key)}
         <button type="button" aria-current={activePage === key ? 'page' : undefined}
-          onclick={() => navigate(key as Page)} onkeydown={mobile ? closeNavigation : undefined}>{label}</button>
+          disabled={creatingInvite && activePage !== key} onclick={() => navigate(key as Page)} onkeydown={mobile ? closeNavigation : undefined}>{label}</button>
       {/if}
     {/each}
   </nav>
@@ -115,7 +137,7 @@
       {@render navigation(true)}
     </details>
     <div class="workspace-user">
-      <button class="shell-button" type="button" onclick={onSignOut} disabled={signingOut}>
+      <button class="shell-button" type="button" onclick={() => { if (canDiscardSection()) onSignOut(); }} disabled={signingOut || creatingInvite}>
         {signingOut ? 'Uscita…' : 'Esci'}
       </button>
     </div>
@@ -132,12 +154,12 @@
 
   <div bind:this={content}>
     <div hidden={activePage !== 'campaigns'}>
-      <Campaigns {account} pendingInvite={invite?.kind === 'campaign' ? invite.token : undefined} {dismissInvite} {live} {liveState} {settingsRevision} />
+      <Campaigns {account} pendingInvite={invite?.kind === 'campaign' ? invite.token : undefined} {dismissInvite} {live} {liveState} {settingsRevision} bind:contextTitle={campaignTitle} />
     </div>
     {#if activePage !== 'campaigns'}
-      <div class:instance-settings-page={activePage === 'instance'}>
+      <div class:instance-settings-page={activePage === 'instance'} bind:this={changingSection}>
         {#if activePage === 'admin'}
-          <Admin viewer={account} onOwnAccountChange={onAccountChange} />
+          <Admin viewer={account} onOwnAccountChange={onAccountChange} bind:creating={creatingInvite} />
         {:else if activePage === 'manuals'}
           <h1 class="shell-view-title" tabindex="-1">Manuali</h1>
           <AdminCatalog />
