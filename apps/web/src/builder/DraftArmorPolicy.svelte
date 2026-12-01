@@ -2,10 +2,11 @@
   import type { DraftPolicy, Evaluation } from './api';
   import './dm-controls.css';
 
-  let {policy, evaluation, disabled, onChange}: {
+  let {policy, evaluation, disabled, pending = false, onChange}: {
     policy: DraftPolicy;
     evaluation: Evaluation | null;
     disabled: boolean;
+    pending?: boolean;
     onChange: (policy: DraftPolicy) => void;
   } = $props();
 
@@ -17,14 +18,14 @@
     <h3 id="draft-armor-heading">Classe Armatura</h3>
     <p class="campaign-muted">{armor.rule}</p>
     {#if armor.mode === 'automatic'}
-      {#if armor.appliedValue !== null}
+      {#if armor.appliedValue !== null && !pending}
         <p><strong>{armor.appliedValue}</strong> · {armor.corrected ? 'Corretta dal Dungeon Master' : 'Calcolata dal Builder'}</p>
       {/if}
     {:else}
       <div class="campaign-form dm-editor">
         {#if armor.mode === 'assisted' && armor.suggestedValue !== null}
           <label class="dm-check">
-            <input type="checkbox" checked={policy.acceptArmorClassSuggestion ?? false} {disabled}
+            <input type="checkbox" checked={policy.acceptArmorClassSuggestion ?? false} disabled={disabled || pending}
               onchange={(event) => onChange({...policy, acceptArmorClassSuggestion: event.currentTarget.checked})} />
             <span>Usa il valore proposto dal Builder ({armor.suggestedValue})</span>
           </label>

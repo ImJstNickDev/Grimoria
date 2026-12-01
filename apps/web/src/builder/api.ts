@@ -1,11 +1,26 @@
 import { campaignPath } from '../campaigns/api';
 import type { Character } from '../campaigns/api';
 import { api, ApiError, errorMessage } from '../ui/api';
+import type { WizardStep } from './step-types';
 import type { Transcription } from './transcription';
+import type { CharacterProfile } from './profile';
 
 export type EntryRef = {packId: string; packVersion: string; entryId: string; revision: number};
 export type SheetReference = EntryRef & {releaseId: string; name?: string; sourceName?: string; kind?: string};
-export type CatalogOption = {reference: EntryRef; name: string; kind: string; source: string; sourceName: string; edition: string};
+export type Coin = 'cp' | 'sp' | 'ep' | 'gp' | 'pp';
+export type ShopPrice = {amount: number; currency: Coin; quantityStep?: number};
+export type StartingPurchase = {entry: EntryRef; quantity: number};
+export type ShopItem = StartingPurchase & {name: string};
+export type ShopSource = {source: EntryRef; items: ShopItem[]; coins: Partial<Record<Coin, number>>};
+export type StartingShop = {
+  sources: ShopSource[]; budgetCopper: number; spentCopper: number; remainingCopper: number;
+  coins: Partial<Record<Coin, number>>; purchases: (ShopItem & {price: ShopPrice; totalCopper: number})[];
+};
+export type CatalogOption = {
+  reference: EntryRef; name: string; kind: string; source: string; sourceName: string; edition: string; selectable?: boolean;
+  proficiencyCategory?: string;
+  price?: ShopPrice | null;
+};
 export type BuilderOptions = CatalogOption[];
 export type Ability = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 export type AbilityMethod = 'point-buy' | 'physical-rolls' | 'standard-array';
@@ -18,16 +33,24 @@ export type BuildInput = {
   abilities?: AbilityAssignment | null;
   choices: Record<string, string[]>;
   equipped?: EntryRef[];
+  purchases?: StartingPurchase[];
   hpRolls?: Record<number, number>;
   replacements?: Record<string, ChoiceReplacement>;
+  profile?: CharacterProfile;
 };
 export type Diagnostic = {code: string; path: string; message: string};
-export type ChoiceOption = {id: string; entry?: EntryRef | null; name: string; available: boolean; issues: Diagnostic[]};
+export type ChoiceBenefit = Benefit & {name?: string};
+export type ChoiceOption = {
+  id: string; entry?: EntryRef | null; name: string; available: boolean; issues: Diagnostic[];
+  benefits: ChoiceBenefit[]; pendingChoices: {label: string; min: number; max: number}[];
+};
 export type ChoiceView = {
   id: string; label: string; level: number; source: EntryRef; min: number; max: number; options: ChoiceOption[];
+  step: WizardStep; selectionTrack?: string; equipment?: boolean; parentChoiceId?: string; parentOptionId?: string;
 };
 export type ReplacementView = {
   id: string; level: number; source: EntryRef; kind: 'feat' | 'spell'; options: ChoiceOption[]; candidates: ChoiceView[];
+  selectionTrack?: string;
 };
 export type AppliedReplacement = {id: string; level: number; source: EntryRef; removed: EntryRef; acquired: EntryRef};
 export type DerivedContribution = {source: EntryRef | null; level: number | null; operation: string; amount: number; description: string; applied: boolean};
@@ -45,6 +68,7 @@ export type DerivedStatistics = {
 export type Benefit = {
   kind: 'entry' | 'proficiency' | 'modifier' | 'resource' | 'rule'; entry?: EntryRef | null; quantity?: number;
   amount?: number; description?: string;
+  modifier?: {stat: string; operation: string; value: number};
 };
 export type Grant = {source: EntryRef; level: number; benefit: Benefit; alsoGrantedBy?: {source: EntryRef; level: number}[]};
 export type ArmorMode = 'manual' | 'assisted' | 'automatic';
@@ -52,26 +76,32 @@ export type DraftPolicy = {armorClass?: number | null; acceptArmorClassSuggestio
 export type ArmorClassPolicy = {mode: ArmorMode; rule: string; suggestedValue: number | null; appliedValue: number | null; corrected: boolean};
 export type Evaluation = {
   complete: boolean;
+  originChoicesNeedReview?: boolean;
   references?: EntryRef[];
   choices: ChoiceView[];
   retainedChoices: Record<string, string[]>;
   replacements?: ReplacementView[];
   appliedReplacements?: AppliedReplacement[];
+  alwaysPreparedSpells?: {class: EntryRef; entry: EntryRef; source: EntryRef; name: string}[];
   issues: Diagnostic[];
-  levels: {level: number; class: EntryRef; classLevel: number}[];
+  levels: {level: number; class: EntryRef; classLevel: number; hitDie?: number | null}[];
   classLevels: {class: EntryRef; level: number}[];
+  subclassUnlocks?: {class: EntryRef; classLevels: number[]}[];
   grants: Grant[];
   abilities?: (AbilityAssignment & {pointBuy?: {costs: Record<Ability, number>; spent: number; budget: number; remaining: number} | null}) | null;
   stats?: DerivedStatistics | null;
   armorClassPolicy?: ArmorClassPolicy;
+  shop?: StartingShop;
 };
 export type DraftMode = 'guided' | 'transcription';
 export type Draft = {
+  wizardStep?: WizardStep | null;
+  multiclass?: boolean | null;
   id: string; accountId: string; mode: DraftMode; revision: number; name: string; build: BuildInput;
   targetLevel: number; transcription?: Transcription | null; evaluation?: Evaluation | null; policy?: DraftPolicy;
   legacyCharacterId?: string | null; characterId: string | null; updatedAt: string;
 };
-export type DraftChanges = Pick<Draft, 'revision' | 'name' | 'build' | 'targetLevel' | 'transcription' | 'policy'>;
+export type DraftChanges = Pick<Draft, 'wizardStep' | 'multiclass' | 'revision' | 'name' | 'build' | 'targetLevel' | 'transcription' | 'policy'>;
 export type DraftSummary = Pick<Draft, 'id' | 'name' | 'mode' | 'characterId' | 'legacyCharacterId' | 'updatedAt' | 'accountId'>;
 export type SheetLifecycle = {
   deathState: 'alive' | 'pending' | 'finalized';
@@ -85,7 +115,7 @@ export type Sheet = {
   lifecycle?: SheetLifecycle;
 };
 export type CatalogPage = {entries: CatalogOption[]; nextOffset: number | null; configured: boolean};
-type CatalogFilters = {kind?: string; query?: string; limit?: number; offset?: number};
+type CatalogFilters = {kind?: string; query?: string; limit?: number; offset?: number; purchasable?: boolean};
 const builderPath = (campaignId: string) => `${campaignPath(campaignId)}/builder`;
 const draftsPath = (campaignId: string) => `${builderPath(campaignId)}/drafts`;
 const draftPath = (campaignId: string, draftId: string) => `${draftsPath(campaignId)}/${encodeURIComponent(draftId)}`;
@@ -94,6 +124,7 @@ export function readBuilderCatalog(campaignId: string, filters: CatalogFilters =
   const query = new URLSearchParams();
   if (filters.kind) query.set('kind', filters.kind);
   if (filters.query) query.set('q', filters.query);
+  if (filters.purchasable) query.set('purchasable', 'true');
   if (filters.limit != null) query.set('limit', String(filters.limit));
   if (filters.offset != null) query.set('offset', String(filters.offset));
   const suffix = query.size ? `?${query}` : '';

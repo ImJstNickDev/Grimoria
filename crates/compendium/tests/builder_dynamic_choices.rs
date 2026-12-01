@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use grimoria_compendium::{
     Relation,
     builder::{
-        AbilityAssignment, AbilityMethod, Benefit, BuilderInput, CatalogEntry, EntryRef,
-        ReplacementInput, evaluate,
+        AbilityAssignment, AbilityMethod, Benefit, BuilderInput, CatalogEntry, ChoiceStep,
+        EntryRef, ReplacementInput, evaluate,
     },
 };
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ fn entry(id: &str, pack: &str, data: Value) -> CatalogEntry {
         },
         kind: id.split('.').next().unwrap().into(),
         name: id.rsplit('.').next().unwrap().into(),
+        edition: "system".into(),
         data,
         relations: Vec::new(),
         dependencies: BTreeMap::new(),
@@ -99,6 +100,11 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
         .find(|row| row.level == 1 && row.label == "Libro degli incantesimi")
         .unwrap();
     assert_eq!(book_one.min, 1);
+    assert_eq!(book_one.step, ChoiceStep::Spells);
+    assert_eq!(
+        book_one.selection_track.as_deref(),
+        Some("class.demo.scholar@demo.core@1.0.0@1/spellbook")
+    );
     assert_eq!(
         book_one.options.iter().filter(|row| row.available).count(),
         2
@@ -396,4 +402,155 @@ fn a_prepared_swap_uses_the_same_class_list_and_excludes_cantrips_and_owned_spel
             .any(|group| group.level == 2 && group.label == "Incantesimi preparati")
     );
     assert!(first_preparation.replacements.is_empty());
+}
+
+#[test]
+fn subclass_preparation_is_free_and_scoped_to_the_owning_class() {
+    let mut wizard = entry("class.demo.wizard", "demo.core", casting_fixture());
+    wizard.data["spellcasting"]["spellbook"] = json!({"target": "progression.demo.spellbook"});
+    let mut cleric = entry("class.demo.cleric", "demo.core", casting_fixture());
+    cleric.data["subclassLevel"] = json!(1);
+    cleric.data["spellcasting"]["preparedReplacement"] = json!(true);
+    let automatic = spell("spell.demo.light", 1, &wizard);
+    let choice = spell("spell.demo.choice", 1, &cleric);
+    let mut automatic = automatic;
+    automatic.relations.push(Relation {
+        kind: "addToSpellList".into(),
+        target: cleric.reference.entry_id.clone(),
+    });
+    let mut domain = entry(
+        "subclass.demo.domain",
+        "demo.core",
+        json!({
+            "parent": {"target": "class.demo.cleric"},
+            "levels": [{"level": 1, "grants": [{
+                "kind": "entry", "entry": {"target": "spell.demo.light"},
+                "preparedFor": {"target": "class.demo.cleric"}
+            }, {
+                "kind": "entry", "entry": {"target": "spell.demo.light"},
+                "preparedFor": {"target": "class.demo.cleric"}
+            }, {
+                "kind": "entry", "entry": {"target": "spell.demo.choice"}
+            }]}]
+        }),
+    );
+    domain
+        .dependencies
+        .insert("demo.expansion".into(), "1.0.0".into());
+    let catalog = [
+        wizard.clone(),
+        cleric.clone(),
+        domain.clone(),
+        automatic.clone(),
+        choice.clone(),
+        track("progression.demo.spellbook", &[1]),
+        track("progression.demo.prepared", &[1]),
+        track("progression.demo.slots", &[1]),
+    ];
+    let mut input = BuilderInput {
+        classes: vec![
+            cleric.reference.clone(),
+            wizard.reference.clone(),
+            cleric.reference.clone(),
+        ],
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(&catalog, &input);
+    let domain_choice = initial
+        .choices
+        .iter()
+        .find(|row| {
+            row.options
+                .iter()
+                .any(|option| option.entry.as_ref() == Some(&domain.reference))
+        })
+        .unwrap();
+    let prepare = |source: &EntryRef| {
+        initial
+            .choices
+            .iter()
+            .find(|row| row.source == *source && row.label == "Incantesimi preparati")
+            .unwrap()
+    };
+    let book = initial
+        .choices
+        .iter()
+        .find(|row| row.label == "Libro degli incantesimi")
+        .unwrap();
+    let domain_option = domain_choice
+        .options
+        .iter()
+        .find(|option| option.entry.as_ref() == Some(&domain.reference))
+        .unwrap();
+    input
+        .choices
+        .insert(domain_choice.id.clone(), vec![domain_option.id.clone()]);
+    input
+        .choices
+        .insert(book.id.clone(), vec![automatic.reference.key()]);
+    input.choices.insert(
+        prepare(&cleric.reference).id.clone(),
+        vec![automatic.reference.key()],
+    );
+    input.choices.insert(
+        prepare(&wizard.reference).id.clone(),
+        vec![automatic.reference.key()],
+    );
+
+    let result = evaluate(&catalog, &input);
+    assert_eq!(result.always_prepared_spells.len(), 1);
+    assert_eq!(result.always_prepared_spells[0].class, cleric.reference);
+    assert_eq!(result.always_prepared_spells[0].entry, automatic.reference);
+    assert_eq!(result.always_prepared_spells[0].source, domain.reference);
+    assert!(result.retained_choices.contains_key(&book.id));
+    assert!(
+        !result
+            .retained_choices
+            .contains_key(&prepare(&cleric.reference).id)
+    );
+    assert!(
+        result
+            .retained_choices
+            .contains_key(&prepare(&wizard.reference).id)
+    );
+    let cleric_preparation = result
+        .choices
+        .iter()
+        .find(|row| row.id == prepare(&cleric.reference).id)
+        .unwrap();
+    assert_eq!(cleric_preparation.min, 1);
+    let available: Vec<_> = cleric_preparation
+        .options
+        .iter()
+        .filter(|option| option.available)
+        .collect();
+    assert_eq!(available.len(), 1);
+    assert_eq!(available[0].entry.as_ref(), Some(&choice.reference));
+
+    input.choices.insert(
+        prepare(&cleric.reference).id.clone(),
+        vec![choice.reference.key()],
+    );
+    let selected = evaluate(&catalog, &input);
+    let rule = selected
+        .replacements
+        .iter()
+        .find(|rule| rule.source == cleric.reference)
+        .unwrap();
+    assert_eq!(
+        rule.candidates[0].options[0].entry.as_ref(),
+        Some(&choice.reference)
+    );
+    assert!(
+        rule.options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&automatic.reference) && !option.available)
+    );
+}
+
+fn casting_fixture() -> Value {
+    json!({"levels": [{"level": 1}, {"level": 2}], "hitDie": "d8", "spellcasting": {
+        "prepared": {"target": "progression.demo.prepared"},
+        "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
+    }})
 }

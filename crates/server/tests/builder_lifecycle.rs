@@ -100,6 +100,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new(db: &PgPool) -> Self {
+        Self::with_pack(db, |_| {}).await
+    }
+
+    async fn with_pack(db: &PgPool, customize: impl FnOnce(&mut Value)) -> Self {
         grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
             .await
             .unwrap();
@@ -164,6 +168,7 @@ impl Fixture {
             ]},
             "relations": []
         }));
+        customize(&mut pack);
         let (status, installed) = request(
             &app,
             &dm,
@@ -306,11 +311,154 @@ fn reference(entry_id: &str) -> Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn character_profile_survives_draft_reopening_and_respects_sheet_visibility(db: PgPool) {
+    let fixture = Fixture::new(&db).await;
+    let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"transcription"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let path = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    let profile = json!({
+        "gender":"Non binario","alignment":"Legale neutrale","age":"Cent’anni",
+        "height":"168 cm","weight":"55 kg","eyes":"Azzurri","skin":"Bronzea",
+        "hair":"Argento","appearance":"Porta un mantello di velluto.",
+        "backstory":"**Memoria di Cenerino**\n\n- Una lettera\n- Una lanterna",
+        "personalityTraits":"Colleziona lettere.","ideals":"Verità.",
+        "bonds":"Registro d’archivio/Lanterna@Rive@1895@1",
+        "flaws":"Non sa mantenere un segreto."
+    });
+    let mut body = json!({
+        "revision":draft["revision"],"name":"Cenerino",
+        "build":{"profile":profile},
+        "transcription":{"level":1,"hitPoints":{"current":9,"maximum":9}}
+    });
+    let mut too_long = body.clone();
+    too_long["build"]["profile"]["eyes"] = json!("a".repeat(101));
+    let (status, problem) =
+        request(&fixture.app, &fixture.player, Method::PUT, &path, too_long).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+    let mut invalid_text = body.clone();
+    invalid_text["build"]["profile"]["backstory"] = json!("Testo\0nullo");
+    let (status, problem) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{path}/evaluate"),
+        invalid_text,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+
+    body["build"]["profile"]["age"] = json!("  Cent’anni  ");
+    let (status, saved) = request(&fixture.app, &fixture.player, Method::PUT, &path, body).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["build"]["profile"], profile);
+    for actor in [&fixture.player, &fixture.dm] {
+        let (status, reopened) =
+            request(&fixture.app, actor, Method::GET, &path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{reopened}");
+        assert_eq!(reopened["build"]["profile"], profile);
+        let (status, summaries) =
+            request(&fixture.app, actor, Method::GET, &drafts, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{summaries}");
+        assert!(summaries["drafts"][0]["build"].get("profile").is_none());
+    }
+
+    let (status, active) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{path}/activate"),
+        json!({"revision":saved["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{active}");
+    assert_eq!(active["status"], "active");
+    assert_eq!(active["build"]["profile"], profile);
+    let character = serde_json::from_value::<Uuid>(active["id"].clone()).unwrap();
+    let sheet = format!("{}/{character}/sheet", fixture.characters());
+    assert_eq!(
+        fixture.read_sheet(character).await["build"]["profile"],
+        profile
+    );
+    let (status, dm_copy) =
+        request(&fixture.app, &fixture.dm, Method::GET, &sheet, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{dm_copy}");
+    assert_eq!(dm_copy["build"]["profile"], profile);
+
+    for path in [&path, &sheet] {
+        let (status, problem) =
+            request(&fixture.app, &fixture.other, Method::GET, path, Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+    }
+    let (status, people) = request(
+        &fixture.app,
+        &fixture.other,
+        Method::GET,
+        &format!("/api/v1/campaigns/{}/people", fixture.campaign),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{people}");
+    let public = people["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["accountId"] == json!(fixture.player.id))
+        .unwrap();
+    assert!(public.get("characterName").is_none());
+    assert!(!people.to_string().contains("Memoria di Cenerino"));
+
+    let (status, revelation) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{}/{character}/reveal", fixture.characters()),
+        json!({"audience":"campaign"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{revelation}");
+    let (_, people) = request(
+        &fixture.app,
+        &fixture.other,
+        Method::GET,
+        &format!("/api/v1/campaigns/{}/people", fixture.campaign),
+        Value::Null,
+    )
+    .await;
+    let public = people["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["accountId"] == json!(fixture.player.id))
+        .unwrap();
+    assert_eq!(public["characterName"], "Cenerino");
+    assert!(!people.to_string().contains("Memoria di Cenerino"));
+    let (status, problem) = request(
+        &fixture.app,
+        &fixture.other,
+        Method::GET,
+        &sheet,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn only_the_dm_can_finalize_a_pending_death_and_free_the_active_slot(db: PgPool) {
     let fixture = Fixture::new(&db).await;
     let character = fixture.sheet(&db).await;
     let before = fixture.read_sheet(character).await;
     assert_eq!(before["status"], "active");
+    assert!(before["build"].get("profile").is_none());
     assert_eq!(before["state"]["hitPoints"]["current"], 0);
     assert_eq!(before["references"][0]["entryId"], "class.lantern.keeper");
     assert_eq!(
@@ -422,6 +570,13 @@ async fn only_the_dm_can_finalize_a_pending_death_and_free_the_active_slot(db: P
 async fn advancement_unlock_preserves_spent_slots_and_cannot_be_applied_twice(db: PgPool) {
     let fixture = Fixture::new(&db).await;
     let character = fixture.sheet(&db).await;
+    let profile = json!({"backstory": "Un ricordo del primo livello."});
+    sqlx::query("UPDATE grimoria.character_sheets SET build=build || jsonb_build_object('profile',$2::jsonb) WHERE character_id=$1")
+        .bind(character)
+        .bind(&profile)
+        .execute(&db)
+        .await
+        .unwrap();
     let mut next = fixture.build.clone();
     next["classes"]
         .as_array_mut()
@@ -491,6 +646,7 @@ async fn advancement_unlock_preserves_spent_slots_and_cannot_be_applied_twice(db
     assert_eq!(retry, first);
     let sheet = first.1;
     assert_eq!(sheet["revision"], 3);
+    assert_eq!(sheet["build"]["profile"], profile);
     assert!(sheet["lifecycle"]["advancement"].is_null());
     assert_eq!(sheet["state"]["level"], 2);
     assert_eq!(
@@ -760,4 +916,521 @@ async fn preview_keeps_concealed_operational_entries_out_of_the_response(db: PgP
             .await
             .unwrap();
     assert_eq!(persisted["items"], fixture.state["items"]);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn activating_a_draft_rejects_an_always_prepared_spell_in_the_optional_quota(db: PgPool) {
+    let fixture = Fixture::with_pack(&db, |pack| {
+        let entries = pack["entries"].as_array_mut().unwrap();
+        let named = |id: &str| entries.iter().position(|row| row["id"] == id).unwrap();
+        let keeper = named("class.lantern.keeper");
+        let background = named("background.lantern.lamplighter");
+        let mut prepared = entries[named("progression.lantern.margin")].clone();
+        prepared["id"] = json!("progression.lantern.preparation");
+        prepared["data"]["levels"] = json!([{"level":1,"maximum":1}]);
+        entries.push(prepared);
+        entries[background]["data"]
+            .as_object_mut()
+            .unwrap()
+            .remove("abilityOptions");
+        let data = &mut entries[keeper]["data"];
+        data["levels"][0].as_object_mut().unwrap().remove("choices");
+        data["levels"][0]["grants"] = json!([{
+            "kind":"entry", "entry":{"target":"spell.lantern.fan"},
+            "preparedFor":{"target":"class.lantern.keeper"}
+        }]);
+        data["spellcasting"]["prepared"] = json!({"target":"progression.lantern.preparation"});
+        data["spellcasting"]["list"] = json!({"entries":[
+            {"target":"spell.lantern.fan"}, {"target":"spell.lantern.pool"}
+        ]});
+    })
+    .await;
+    let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"guided","name":"Brina"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_path = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    let mut body = json!({"revision":draft["revision"], "name":"Brina", "targetLevel":1, "build":{
+        "classes":[reference("class.lantern.keeper")],
+        "species":reference("species.lantern.vellum"),
+        "background":reference("background.lantern.lamplighter"),
+        "abilities":{"method":"standard-array","scores":{"str":8,"dex":15,"con":14,"int":13,"wis":12,"cha":10}}
+    }});
+    let (status, preview) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{draft_path}/evaluate"),
+        body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let evaluation = &preview["evaluation"];
+    assert_eq!(
+        evaluation["alwaysPreparedSpells"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        evaluation["alwaysPreparedSpells"][0]["entry"],
+        reference("spell.lantern.fan")
+    );
+    let prepared = evaluation["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["label"] == "Incantesimi preparati")
+        .unwrap();
+    assert_eq!(prepared["min"], 1);
+    let options = prepared["options"].as_array().unwrap();
+    let automatic = options
+        .iter()
+        .find(|row| row["entry"]["entryId"] == "spell.lantern.fan")
+        .unwrap();
+    let eligible = options
+        .iter()
+        .find(|row| row["entry"]["entryId"] == "spell.lantern.pool")
+        .unwrap();
+    assert_eq!(automatic["available"], false);
+    assert_eq!(eligible["available"], true);
+
+    let choice = prepared["id"].as_str().unwrap();
+    body["build"]["choices"] = json!({ (choice): [automatic["id"].clone()] });
+    let (status, saved) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &draft_path,
+        body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let activate = format!("{draft_path}/activate");
+    let (status, problem) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &activate,
+        json!({"revision":saved["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+
+    body["revision"] = saved["revision"].clone();
+    body["build"]["choices"] = json!({ (choice): [eligible["id"].clone()] });
+    let (status, saved) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &draft_path,
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, sheet) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &activate,
+        json!({"revision":saved["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sheet}");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn origin_rules_refresh_a_legacy_draft_and_preserve_an_active_snapshot(db: PgPool) {
+    let fixture =
+        Fixture::with_pack(&db, |pack| {
+            pack["manifest"]["sources"].as_array_mut().unwrap().push(json!({
+            "id": "earlier", "name": "Earlier Stories", "edition": "2014", "family": "stories"
+        }));
+            let entries = pack["entries"].as_array_mut().unwrap();
+            entries
+                .iter_mut()
+                .find(|row| row["id"] == "background.lantern.lamplighter")
+                .unwrap()["data"]
+                .as_object_mut()
+                .unwrap()
+                .remove("abilityOptions");
+            entries.push(json!({
+            "id": "species.earlier.willow", "kind": "species", "source": "earlier", "revision": 1,
+            "visibility": "public",
+            "translations": {"en": {"name": "Willowfolk", "description": "A synthetic species."}},
+            "data": {"abilityOptions": [{"choose": 1, "abilities": ["str", "wis"], "increase": 2}]},
+            "relations": []
+        }));
+        })
+        .await;
+    let species_choice =
+        "species.earlier.willow@synthetic.lantern@1.0.0@1/species/ability-increase-1";
+    let class_choice = "class.lantern.keeper@synthetic.lantern@1.0.0@1";
+    let learn = format!("{class_choice}/levels/{class_choice}/1/learn");
+    let remember = format!("{class_choice}/levels/{class_choice}/1/remember");
+    let fragment = format!("{class_choice}/{learn}/fan/fragment");
+    let original_choices = json!({
+        species_choice: ["str"],
+        (learn.as_str()): ["fan"],
+        fragment: ["memory"],
+        remember: ["keepsake"]
+    });
+    let old_build = json!({
+        "classes": [reference("class.lantern.keeper")],
+        "species": reference("species.earlier.willow"),
+        "background": reference("background.lantern.lamplighter"),
+        "abilities": {"method": "standard-array", "scores": {
+            "str": 15, "dex": 14, "con": 13, "int": 12, "wis": 10, "cha": 8
+        }},
+        "choices": original_choices
+    });
+
+    let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.other,
+        Method::POST,
+        &drafts,
+        json!({"mode": "guided", "name": "Riva"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id: Uuid = serde_json::from_value(draft["id"].clone()).unwrap();
+    sqlx::query("UPDATE grimoria.builder_drafts SET build=$2 WHERE id=$1")
+        .bind(draft_id)
+        .bind(&old_build)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (status, reopened) = request(
+        &fixture.app,
+        &fixture.other,
+        Method::GET,
+        &format!("{drafts}/{draft_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(reopened["evaluation"]["originRules"], "2024");
+    assert_eq!(reopened["evaluation"]["originChoicesNeedReview"], true);
+    assert_eq!(reopened["evaluation"]["complete"], true, "{reopened}");
+    assert_eq!(
+        reopened["evaluation"]["stats"]["values"]["ability.str"]["value"],
+        15.0
+    );
+    assert!(reopened["build"]["choices"].get(species_choice).is_none());
+    assert_eq!(reopened["build"]["choices"][&learn], json!(["fan"]));
+
+    let (status, activated) = request(
+        &fixture.app,
+        &fixture.other,
+        Method::POST,
+        &format!("{drafts}/{draft_id}/activate"),
+        json!({"revision": reopened["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{activated}");
+    assert_eq!(activated["evaluation"]["originRules"], "2024");
+    assert!(activated["build"]["choices"].get(species_choice).is_none());
+    assert_eq!(activated["build"]["choices"][&learn], json!(["fan"]));
+
+    let character = fixture.sheet(&db).await;
+    let snapshot = json!({
+        "choices": [], "replacements": [],
+        "stats": {"values": {"ability.str": {"value": 17.0}}}
+    });
+    sqlx::query("UPDATE grimoria.character_sheets SET mode='guided',build=$2,evaluation=$3 WHERE character_id=$1")
+        .bind(character).bind(&old_build).bind(&snapshot).execute(&db).await.unwrap();
+    let active = fixture.read_sheet(character).await;
+    assert_eq!(active["evaluation"], snapshot);
+    assert_eq!(active["build"]["choices"][species_choice], json!(["str"]));
+    let (status, unlocked) = fixture
+        .advance(
+            &fixture.dm,
+            character,
+            "unlock",
+            json!({
+                "revision": active["revision"]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    let mut next = old_build;
+    next["classes"]
+        .as_array_mut()
+        .unwrap()
+        .push(reference("class.lantern.scribe"));
+    let (status, preview) = fixture
+        .advance(
+            &fixture.player,
+            character,
+            "preview",
+            json!({
+                "revision": unlocked["revision"],
+                "advancementId": unlocked["lifecycle"]["advancement"]["id"],
+                "build": next
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["evaluation"]["complete"], true, "{preview}");
+    assert_eq!(preview["evaluation"]["originRules"], "historical");
+    assert_eq!(
+        preview["evaluation"]["stats"]["values"]["ability.str"]["value"],
+        17.0
+    );
+    assert_eq!(
+        preview["evaluation"]["retainedChoices"][species_choice],
+        json!(["str"])
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool) {
+    let fixture = Fixture::new(&db).await;
+    let campaign = format!("/api/v1/campaigns/{}", fixture.campaign);
+    let reference = |entry_id: &str| {
+        json!({
+            "packId":"synthetic.shop", "packVersion":"1.0.0", "entryId":entry_id, "revision":1
+        })
+    };
+    let entry = |id: &str, name: &str, visibility: &str, data: Value| {
+        json!({
+            "id":id, "kind":id.split('.').next().unwrap(), "source":"shop", "revision":1,
+            "visibility":visibility, "data":data, "relations":[],
+            "translations":{"en":{"name":name,"description":"Synthetic shop fixture."}}
+        })
+    };
+    let pack = json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.shop","name":"Synthetic Shop","version":"1.0.0",
+            "sources":[{"id":"shop","name":"Shop","edition":"system","family":"shop"}],
+            "languages":["en"],"dependencies":[]},
+        "entries":[
+            entry("class.shop.explorer","Explorer","public",json!({"hitDie":"d8","levels":[
+                {"level":1,"grants":[{"kind":"entry","entry":{"target":"currency.shop.gold"},"quantity":12}]}
+            ]})),
+            entry("species.shop.human","Human","public",json!({"size":["medium"],"movement":[{"mode":"walk","feet":30}]})),
+            entry("background.shop.trader","Trader","public",json!({"grants":[{"kind":"entry","entry":{"target":"item.shop.rope"}}]})),
+            entry("currency.shop.gold","Gold","public",json!({"symbol":"GP"})),
+            entry("currency.shop.copper","Copper","dm",json!({"symbol":"CP","exchange":{"amount":0.01,"currency":{"target":"currency.shop.gold"}}})),
+            entry("currency.shop.hidden","Hidden money","dm",json!({"symbol":"SP"})),
+            entry("item.shop.rope","Rope","public",json!({"cost":{"amount":3,"currency":{"target":"currency.shop.gold"}}})),
+            entry("item.shop.bullet","Bullet","public",json!({"cost":{"amount":0.2,"currency":{"target":"currency.shop.copper"}}})),
+            entry("item.shop.secret","Secret Object","dm",json!({"cost":{"amount":1,"currency":{"target":"currency.shop.gold"}}})),
+            entry("item.shop.sealed-price","Sealed Price","public",json!({"cost":{"amount":1,"currency":{"target":"currency.shop.hidden"}}}))
+        ]
+    });
+    let (status, pack) = request(
+        &fixture.app,
+        &fixture.dm,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        pack,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pack}");
+    let (status, lock) = request(
+        &fixture.app,
+        &fixture.dm,
+        Method::PUT,
+        &format!("{campaign}/catalog/lock"),
+        json!({"ruleset":"2024","releaseIds":[pack["releaseId"]]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lock}");
+    let reveal_currency = format!(
+        "{campaign}/catalog/entries/currency.shop.copper/revelations/{}?releaseId={}",
+        fixture.player.id,
+        pack["releaseId"].as_str().unwrap(),
+    );
+    let reveal = |method: Method| {
+        fixture.app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(&reveal_currency)
+                .header(header::COOKIE, &fixture.dm.cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        reveal(Method::PUT).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let (status, entries) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::GET,
+        &format!("{campaign}/builder/catalog?purchasable=true&limit=1"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{entries}");
+    assert_eq!(
+        entries["entries"][0]["reference"],
+        reference("item.shop.bullet")
+    );
+    assert_eq!(
+        entries["entries"][0]["price"],
+        json!({"amount":0.2,"currency":"cp","quantityStep":5})
+    );
+    assert_eq!(entries["nextOffset"], 1);
+    let (status, entries) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::GET,
+        &format!("{campaign}/builder/catalog?purchasable=true&offset=1"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{entries}");
+    assert_eq!(entries["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        entries["entries"][0]["reference"],
+        reference("item.shop.rope")
+    );
+    assert_eq!(
+        entries["entries"][0]["price"],
+        json!({"amount":3,"currency":"gp"})
+    );
+
+    let drafts = format!("{campaign}/builder/drafts");
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"guided"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_path = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    let body = json!({
+        "revision":draft["revision"], "name":"Cartografa", "targetLevel":1,
+        "build":{
+            "species":reference("species.shop.human"), "background":reference("background.shop.trader"),
+            "classes":[reference("class.shop.explorer")],
+            "abilities":{"method":"standard-array","scores":{"str":15,"dex":14,"con":13,"int":12,"wis":10,"cha":8}},
+            "purchases":[{"entry":reference("item.shop.rope"),"quantity":2},{"entry":reference("item.shop.bullet"),"quantity":5}]
+        }
+    });
+    let mut invalid = body.clone();
+    invalid["build"]["purchases"][0]["quantity"] = json!(10);
+    let (status, preview) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{draft_path}/evaluate"),
+        invalid,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["evaluation"]["complete"], false);
+    assert!(
+        preview["evaluation"]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "purchase_budget")
+    );
+    let (status, saved) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &draft_path,
+        body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["evaluation"]["complete"], true, "{saved}");
+    assert_eq!(saved["evaluation"]["shop"]["remainingCopper"], 599);
+    let (status, reopened) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::GET,
+        &draft_path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(reopened["build"]["purchases"], body["build"]["purchases"]);
+    assert_eq!(reopened["evaluation"]["shop"], saved["evaluation"]["shop"]);
+
+    let activation = format!("{draft_path}/activate");
+    let revision = json!({"revision":saved["revision"]});
+    let (status, active) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &activation,
+        revision.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{active}");
+    assert_eq!(
+        active["state"]["coins"],
+        json!({"cp":9,"sp":4,"ep":1,"gp":5,"pp":0})
+    );
+    let items = active["state"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items
+            .iter()
+            .find(|item| item["reference"] == reference("item.shop.rope"))
+            .unwrap()["quantity"],
+        3
+    );
+    assert_eq!(
+        items
+            .iter()
+            .find(|item| item["reference"] == reference("item.shop.bullet"))
+            .unwrap()["quantity"],
+        5
+    );
+    assert!(
+        active["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pin| pin["entryId"] == "item.shop.bullet")
+    );
+    assert_eq!(
+        active["history"][0]["details"]["startingShop"]["spentCopper"],
+        601
+    );
+
+    let (status, retry) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &activation,
+        revision,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{retry}");
+    let character = serde_json::from_value::<Uuid>(active["id"].clone()).unwrap();
+    let after_retry = fixture.read_sheet(character).await;
+    assert_eq!(after_retry["state"], active["state"]);
+    assert_eq!(after_retry["history"], active["history"]);
+
+    assert_eq!(
+        reveal(Method::DELETE).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let restricted = fixture.read_sheet(character).await;
+    assert_eq!(restricted["state"], active["state"]);
+    assert!(restricted["evaluation"].get("shop").is_none());
+    assert!(
+        restricted["history"][0]["details"]
+            .get("startingShop")
+            .is_none()
+    );
 }

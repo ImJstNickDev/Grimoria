@@ -53,3 +53,13 @@ La verifica della progressione ha coperto le 12 classi, le 10 specie e i 16 back
 Il motore ha completato la creazione al primo livello con tutte e tredici le classi del tavolo, compresa quella del supplemento. Tramite l’API sono stati creati due personaggi distinti dal primo livello, portati al settimo e poi all’ottavo scegliendo una seconda classe. Un terzo personaggio ha sostituito un incantesimo preparato durante l’avanzamento. La scheda ha conservato i trucchetti, le altre scelte e lo storico della sostituzione.
 
 Alcune opzioni dei manuali, tra cui parte delle maestrie e dei piani di fabbricazione, conservano il testo da applicare al tavolo. La preparazione giornaliera degli incantesimi e il consumo delle risorse durante la sessione rientrano nella milestone successiva. Il [collaudo pubblico del Builder](../../tests/builder/README.md) riproduce i percorsi applicativi con tre pacchetti sintetici.
+
+## Qualifica per il Character Builder v0.4.1
+
+Il generatore locale dei manuali legge gli inventari delle release precedenti e verifica i digest degli archivi sorgente. Il pacchetto aggiornato conserva gli identificatori di voci e scelte. Incrementa la revisione quando cambiano i dati o la revisione di una destinazione. Il controllo si estende alle catene di riferimenti fra manuali per consentire l’installazione accanto alle release esistenti.
+
+Il controllo degli archivi confronta con le fonti le quattro varianti di un tratto dell’Eladrin, le specialità facoltative dei background precedenti, le scelte d’origine di un background 2024, un kit con tre rami, quantità e monete e le dichiarazioni di una classe con libro. Le fixture sintetiche coprono anche le scelte homebrew. [Collaudo pubblico del Builder](../../tests/builder/README.md)
+
+Per riprodurre la verifica locale, generare l’indice con l’adattatore privato. Verificare con la CLI v0.4.1 ogni ZIP e le sue dipendenze esatte. Su PostgreSQL 18, inizializzare un’istanza di prova con i manuali precedenti, aggiornarla e installare gli ZIP numerati del nuovo indice in ordine di dipendenza. Installare entrambe le versioni del manuale base richieste dall’indice, compreso il PHB 2014 come dipendenza. Verificare che un giocatore con il PHB 2024 attivo veda il PHB 2024 e i supplementi selezionati.
+
+L’Owner installa le nuove release e il Dungeon Master le adotta aggiornando il lock della campagna. Le schede continuano a usare i riferimenti precedenti. Il Dungeon Master può confrontare e migrare ciascuna scheda separatamente. [Aggiornamento a Grimoria v0.4.1](../../docs/deploy.md#aggiornare-alla-v041)

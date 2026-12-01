@@ -319,6 +319,11 @@ pub(super) fn evaluate(
     catalog: &ResolvedCatalog,
 ) -> Result<TranscriptionEvaluation> {
     validate_state(input)?;
+    if !build.purchases.is_empty() {
+        return Err(Problem::bad(
+            "Registra nella trascrizione l’inventario e le monete già posseduti.",
+        ));
+    }
     if build.classes.len() > usize::from(input.level) {
         return Err(Problem::bad(
             "I livelli di classe indicati superano il livello trascritto.",

@@ -713,3 +713,75 @@ async fn feat_waiver_relaxes_one_prerequisite_for_one_draft_and_preserves_author
             .any(|entry| entry["entryId"] == PUBLIC_FEAT)
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn wizard_step_survives_unnamed_draft_and_older_clients(db: PgPool) {
+    migrate(&db).await;
+    let (dm, dm_cookie) = account(&db, "owner").await;
+    let (player, cookie) = account(&db, "member").await;
+    let campaign = campaign(&db, dm, player).await;
+    let app = grimoria_server::platform::router(db);
+    install_handbook(&app, &dm_cookie, campaign, false).await;
+    let (url, draft) = create_draft(&app, &cookie, campaign).await;
+    let mut body = json!({"revision":draft["revision"],"name":"","build":{},"wizardStep":"species","multiclass":true});
+    let first = expect(
+        &app,
+        &cookie,
+        Method::PUT,
+        &url,
+        body.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(first["wizardStep"], "species");
+    assert_eq!(first["multiclass"], true);
+    assert_eq!(first["name"], "");
+    body["revision"] = first["revision"].clone();
+    body["wizardStep"] = json!("features");
+    let preview = format!("{url}/evaluate");
+    expect(
+        &app,
+        &cookie,
+        Method::POST,
+        &preview,
+        body.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    let read = expect(
+        &app,
+        &cookie,
+        Method::GET,
+        &url,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(read["wizardStep"], "species");
+    let second = expect(
+        &app,
+        &cookie,
+        Method::PUT,
+        &url,
+        body.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(second["wizardStep"], "features");
+    expect(
+        &app,
+        &cookie,
+        Method::PUT,
+        &url,
+        body.clone(),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    body["revision"] = second["revision"].clone();
+    body.as_object_mut().unwrap().remove("wizardStep");
+    body.as_object_mut().unwrap().remove("multiclass");
+    let legacy = expect(&app, &cookie, Method::PUT, &url, body, StatusCode::OK).await;
+    assert_eq!(legacy["wizardStep"], "features");
+    assert_eq!(legacy["multiclass"], true);
+}

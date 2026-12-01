@@ -1,0 +1,424 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "qa.atlas",
+    "name": "The Synthetic Atlas",
+    "version": "1.0.0",
+    "sources": [
+      {"id": "atlante", "name": "Synthetic Atlas", "edition": "2024", "family": "paper-atlas"}
+    ],
+    "languages": ["en", "it"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "species.atlante.veilfolk",
+      "kind": "species",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Veilfolk", "description": "They sew sails with wet paper threads."},
+        "it": {"name": "Gente delle vele", "description": "Cuciono vele con fili di carta bagnata."}
+      },
+      "data": {
+        "movement": [
+          {"mode": "walk", "feet": 25}
+        ],
+        "size": ["medium"],
+        "choices": [
+          {
+            "id": "veil-lineage",
+            "label": "Lignaggio delle vele",
+            "min": 1,
+            "max": 1,
+            "options": [
+              {
+                "id": "mist",
+                "entry": {"target": "lineage.atlante.mist"}
+              },
+              {
+                "id": "reed",
+                "entry": {"target": "lineage.atlante.reed"}
+              }
+            ]
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "lineage.atlante.mist",
+      "kind": "lineage",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Mist Blood", "description": "Mist follows every step."},
+        "it": {"name": "Sangue di foschia", "description": "La foschia segue ogni passo."}
+      },
+      "data": {
+        "parent": {"target": "species.atlante.veilfolk"},
+        "modifiers": [
+          {"stat": "movement.walk", "operation": "add", "value": 5}
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "lineage.atlante.reed",
+      "kind": "lineage",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Reed Hands", "description": "Their long fingers bend like reeds."},
+        "it": {"name": "Mani di canna", "description": "Le dita lunghe si flettono come canne."}
+      },
+      "data": {
+        "parent": {"target": "species.atlante.veilfolk"}
+      },
+      "relations": []
+    },
+    {
+      "id": "class.atlante.inkstitcher",
+      "kind": "class",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Inkstitcher", "description": "Sew spells along the margins of an atlas."},
+        "it": {"name": "Ricamatrice di inchiostro", "description": "Cuici incantesimi nei margini di un atlante."}
+      },
+      "data": {
+        "hitDie": "d6",
+        "savingThrows": ["int", "wis"],
+        "levels": [
+          {"level": 1}
+        ],
+        "choices": [
+          {
+            "id": "initial-outfit",
+            "label": "Dotazione della ricamatrice",
+            "min": 1,
+            "max": 1,
+            "options": [
+              {
+                "id": "funds",
+                "label": "Fondo per il viaggio",
+                "grants": [
+                  {
+                    "kind": "entry",
+                    "entry": {"target": "currency.atlante.gold"},
+                    "quantity": 12
+                  }
+                ]
+              },
+              {
+                "id": "kit",
+                "label": "Scorta pronta",
+                "grants": [
+                  {
+                    "kind": "entry",
+                    "entry": {"target": "item.atlante.mapglass"},
+                    "quantity": 1
+                  },
+                  {
+                    "kind": "entry",
+                    "entry": {"target": "currency.atlante.gold"},
+                    "quantity": 4
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "spellcasting": {
+          "ability": "int",
+          "cantrips": {"target": "progression.atlante.cantrips"},
+          "spellbook": {"target": "progression.atlante.spellbook"},
+          "prepared": {"target": "progression.atlante.prepared"},
+          "slots": [
+            {
+              "level": 1,
+              "progression": {"target": "progression.atlante.slots"}
+            }
+          ]
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "resource.atlante.margin",
+      "kind": "resource",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Atlas margin", "description": "The amount of writable space on the page."},
+        "it": {"name": "Margine dell’atlante", "description": "Lo spazio disponibile per scrivere sulla pagina."}
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "progression.atlante.cantrips",
+      "kind": "progression",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Margini di luce", "description": "Selection cap at first level."},
+        "it": {"name": "Margini di luce", "description": "Soglia di scelta al primo livello."}
+      },
+      "data": {
+        "resource": {"target": "resource.atlante.margin"},
+        "levels": [
+          {"level": 1, "maximum": 1}
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "progression.atlante.spellbook",
+      "kind": "progression",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Fogli del libro", "description": "Selection cap at first level."},
+        "it": {"name": "Fogli del libro", "description": "Soglia di scelta al primo livello."}
+      },
+      "data": {
+        "resource": {"target": "resource.atlante.margin"},
+        "levels": [
+          {"level": 1, "maximum": 1}
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "progression.atlante.prepared",
+      "kind": "progression",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Segnalibri preparati", "description": "Selection cap at first level."},
+        "it": {"name": "Segnalibri preparati", "description": "Soglia di scelta al primo livello."}
+      },
+      "data": {
+        "resource": {"target": "resource.atlante.margin"},
+        "levels": [
+          {"level": 1, "maximum": 1}
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "progression.atlante.slots",
+      "kind": "progression",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Riquadri di stesura", "description": "Selection cap at first level."},
+        "it": {"name": "Riquadri di stesura", "description": "Soglia di scelta al primo livello."}
+      },
+      "data": {
+        "resource": {"target": "resource.atlante.margin"},
+        "levels": [
+          {"level": 1, "maximum": 2}
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.atlante.spark",
+      "kind": "spell",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Page Light", "description": "A white light illuminates the page in hand."},
+        "it": {"name": "Lume sul foglio", "description": "Una luce bianca illumina il foglio in mano."}
+      },
+      "data": {
+        "level": 0,
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "duration": {"kind": "instantaneous"},
+        "concentration": false
+      },
+      "relations": [
+        {"kind": "addToSpellList", "target": "class.atlante.inkstitcher"}
+      ]
+    },
+    {
+      "id": "spell.atlante.fold",
+      "kind": "spell",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Fold of Currents",
+          "description": "The map swells as the wind changes and shows marks between the folds."
+        },
+        "it": {
+          "name": "Piega delle correnti",
+          "description": "La pagina si tende come una vela quando l’aria cambia. Chi legge osserva ombre e correnti fra le pieghe, segnate da una goccia di inchiostro mobile. A ogni nuova lettura deve seguire con calma il margine della carta e confrontare il disegno con il cielo, con il rumore dei passi e con il colore dell’acqua. Nella leggenda dei cartografi il termine Controtracciaturadellecorrentiintermediedelbassofondodellestuario descrive questa lettura prima che la carta torni liscia fra le mani."
+        }
+      },
+      "data": {
+        "level": 1,
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "duration": {"kind": "instantaneous"},
+        "concentration": false
+      },
+      "relations": [
+        {"kind": "addToSpellList", "target": "class.atlante.inkstitcher"}
+      ]
+    },
+    {
+      "id": "spell.atlante.seal",
+      "kind": "spell",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Paper Seal", "description": "Seal the map case with a strip of paper."},
+        "it": {"name": "Sigillo di carta", "description": "Chiudi la custodia con una striscia di carta."}
+      },
+      "data": {
+        "level": 1,
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "duration": {"kind": "instantaneous"},
+        "concentration": false
+      },
+      "relations": [
+        {"kind": "addToSpellList", "target": "class.atlante.inkstitcher"}
+      ]
+    },
+    {
+      "id": "spell.atlante.storm",
+      "kind": "spell",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Storm Atlas", "description": "Catch lightning in a paper fold."},
+        "it": {"name": "Atlante della tempesta", "description": "Raccogli il lampo nella piega della carta."}
+      },
+      "data": {
+        "level": 2,
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "duration": {"kind": "instantaneous"},
+        "concentration": false
+      },
+      "relations": [
+        {"kind": "addToSpellList", "target": "class.atlante.inkstitcher"}
+      ]
+    },
+    {
+      "id": "spell.atlante.shore",
+      "kind": "spell",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Beachless Map", "description": "The picture traces the river."},
+        "it": {"name": "Mappa senza spiaggia", "description": "Il disegno risale il fiume."}
+      },
+      "data": {
+        "level": 1,
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "duration": {"kind": "instantaneous"},
+        "concentration": false
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.atlante.secret",
+      "kind": "spell",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {
+        "en": {"name": "Secret Soundings Formula", "description": "The coordinates are hidden along the edge."},
+        "it": {"name": "Formula del fondale cieco", "description": "Le coordinate sono nascoste nel bordo."}
+      },
+      "data": {
+        "level": 1,
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "duration": {"kind": "instantaneous"},
+        "concentration": false
+      },
+      "relations": [
+        {"kind": "addToSpellList", "target": "class.atlante.inkstitcher"}
+      ]
+    },
+    {
+      "id": "currency.atlante.gold",
+      "kind": "currency",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Gold Coin", "description": "A unit of currency."},
+        "it": {"name": "Moneta d’oro", "description": "Una moneta di conto."}
+      },
+      "data": {"symbol": "gp"},
+      "relations": []
+    },
+    {
+      "id": "item.atlante.mapglass",
+      "kind": "item",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Map Reading Glass", "description": "A flat lens for reading small marks."},
+        "it": {"name": "Vetrino da mappa", "description": "Una lente piatta per leggere segni minuti."}
+      },
+      "data": {
+        "cost": {
+          "amount": 3,
+          "currency": {"target": "currency.atlante.gold"}
+        },
+        "weightLb": 1
+      },
+      "relations": []
+    },
+    {
+      "id": "item.atlante.secret-glass",
+      "kind": "item",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {
+        "en": {"name": "Secret Chart Lens", "description": "Reveals a second chart."},
+        "it": {"name": "Lente della carta segreta", "description": "Mostra una seconda carta."}
+      },
+      "data": {
+        "cost": {
+          "amount": 1,
+          "currency": {"target": "currency.atlante.gold"}
+        },
+        "weightLb": 1
+      },
+      "relations": []
+    }
+  ]
+}

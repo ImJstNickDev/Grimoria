@@ -126,9 +126,8 @@ pub(super) fn apply<'a>(
                 append_item(&mut state, inventory_row(resolved, *quantity))?;
             }
             "currency" => {
-                let code = resolved.engine.data["symbol"].as_str().unwrap_or_default();
-                if matches!(code, "cp" | "sp" | "ep" | "gp" | "pp") {
-                    let coins = &mut state["coins"][code];
+                if let Some(coin) = after.standard_coins.get(entry) {
+                    let coins = &mut state["coins"][coin.symbol()];
                     *coins = json!(
                         number(coins)?
                             .checked_add(*quantity)

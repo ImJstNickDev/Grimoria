@@ -90,7 +90,13 @@ impl Command<'_> {
         }
         preserve_build(previous, &mut build, advancement.to_level)?;
         let entries = catalog.entries();
-        let policy = policy::sheet_context(&mut self.tx, self.campaign, self.character).await?;
+        let policy = policy::sheet_context(
+            &mut self.tx,
+            self.campaign,
+            self.character,
+            self.sheet.origin_rules.as_deref(),
+        )
+        .await?;
         let past_class_count = usize::from(advancement.from_level);
 
         // For older transcripts the player can supply missing past class levels, so
@@ -316,6 +322,7 @@ fn preserve_build(previous: &BuilderInput, build: &mut BuilderInput, to_level: u
         || previous.background != build.background
         || previous.abilities != build.abilities
         || previous.equipped != build.equipped
+        || previous.purchases != build.purchases
         || build
             .hp_rolls
             .keys()
@@ -326,6 +333,7 @@ fn preserve_build(previous: &BuilderInput, build: &mut BuilderInput, to_level: u
     preserve_map(&mut build.choices, &previous.choices)?;
     preserve_map(&mut build.replacements, &previous.replacements)?;
     preserve_map(&mut build.hp_rolls, &previous.hp_rolls)?;
+    build.profile.clone_from(&previous.profile);
     Ok(())
 }
 

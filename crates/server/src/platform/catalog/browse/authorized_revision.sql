@@ -19,8 +19,11 @@ WITH visible AS MATERIALIZED (
     SELECT a.release_id,a.entry_id, v.release_id IS NOT NULL AS is_current FROM authorized a
     JOIN grimoria.catalog_entries e USING(release_id,entry_id)
     LEFT JOIN visible v USING(release_id,entry_id)
+    JOIN grimoria.catalog_releases r ON r.id=a.release_id
     WHERE a.entry_id=$4 AND ($5::uuid IS NULL OR a.release_id=$5)
       AND ($6::int IS NULL OR e.revision=$6)
-      AND (v.release_id IS NOT NULL OR $5 IS NOT NULL OR $6 IS NOT NULL)
+      AND ($8::text IS NULL OR r.pack_id=$8)
+      AND ($9::text IS NULL OR r.version=$9)
+      AND (v.release_id IS NOT NULL OR $5 IS NOT NULL OR $6 IS NOT NULL OR ($8 IS NOT NULL AND $9 IS NOT NULL))
     ORDER BY (v.release_id IS NOT NULL) DESC, a.release_id LIMIT 1
 )

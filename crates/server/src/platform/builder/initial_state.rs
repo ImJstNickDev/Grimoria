@@ -68,12 +68,33 @@ pub(super) fn guided(
     let mut quantities = BTreeMap::<&EntryRef, u64>::new();
     for grant in &result.grants {
         if let Benefit::Entry { entry, quantity } = &grant.benefit {
+            // The starter part of the wallet has already been charged. Keep
+            // coins granted at later starting levels in their denominations.
+            if grant.level == 1
+                && result
+                    .shop
+                    .as_ref()
+                    .is_some_and(|shop| shop.granted_coins.contains(entry))
+            {
+                continue;
+            }
             let count = quantities.entry(entry).or_default();
             *count = count.checked_add(*quantity).ok_or_else(Problem::internal)?;
         }
     }
-    let mut items = Vec::new();
     let mut coins = BTreeMap::from([("cp", 0u64), ("sp", 0), ("ep", 0), ("gp", 0), ("pp", 0)]);
+    if let Some(shop) = &result.shop {
+        for (coin, quantity) in &shop.coins {
+            coins.insert(coin.symbol(), *quantity);
+        }
+        for purchase in &shop.purchases {
+            let count = quantities.entry(&purchase.entry).or_default();
+            *count = count
+                .checked_add(purchase.quantity)
+                .ok_or_else(Problem::internal)?;
+        }
+    }
+    let mut items = Vec::new();
     for (reference, quantity) in quantities {
         let entry = catalog.find(reference).ok_or_else(Problem::internal)?;
         match entry.metadata.kind.as_str() {
@@ -81,8 +102,11 @@ pub(super) fn guided(
                 items.push(inventory_row(entry, quantity))
             }
             "currency" => {
-                let code = entry.engine.data["symbol"].as_str().unwrap_or_default();
-                if let Some(balance) = coins.get_mut(code) {
+                if let Some(balance) = result
+                    .standard_coins
+                    .get(reference)
+                    .and_then(|coin| coins.get_mut(coin.symbol()))
+                {
                     *balance = balance
                         .checked_add(quantity)
                         .ok_or_else(Problem::internal)?;

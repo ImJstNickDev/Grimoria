@@ -21,6 +21,9 @@ pub(super) struct DetailQuery {
     lang: Option<String>,
     release_id: Option<Uuid>,
     revision: Option<i32>,
+    pack_id: Option<String>,
+    pack_version: Option<String>,
+    include_links: Option<bool>,
     projection: Option<Projection>,
 }
 
@@ -39,6 +42,7 @@ struct Detail {
     entry: sqlx::types::Json<Entry>,
     allowed_targets: Vec<String>,
     relations: Value,
+    links: Value,
 }
 
 fn hidden_reference(value: &Value, allowed: &HashSet<String>) -> bool {
@@ -128,6 +132,9 @@ pub(super) async fn get(
     .bind(query.release_id)
     .bind(query.revision)
     .bind(&lang)
+    .bind(query.pack_id.as_deref())
+    .bind(query.pack_version.as_deref())
+    .bind(query.include_links.unwrap_or(false))
     .fetch_one(&mut *tx)
     .await?;
     let entry = &mut detail.entry.0;
@@ -157,6 +164,9 @@ pub(super) async fn get(
         detail.summary["visibility"] = json!(entry.visibility);
         detail.summary["data"] = std::mem::take(&mut entry.data);
         detail.summary["relations"] = detail.relations;
+        if query.include_links == Some(true) {
+            detail.summary["links"] = detail.links;
+        }
         detail.summary
     };
     tx.commit().await?;
@@ -197,7 +207,8 @@ pub(super) async fn illustration(
         "SELECT a.content FROM chosen c JOIN grimoria.catalog_entries e USING(release_id,entry_id)
          JOIN grimoria.catalog_assets a ON a.release_id=e.release_id AND a.path=(e.entry->'illustrations'->$7::int->>'path')"
     )).bind(campaign).bind(viewer.account).bind(viewer.dm).bind(entry)
-        .bind(query.release_id).bind(query.revision).bind(index).fetch_one(&mut *tx).await?;
+        .bind(query.release_id).bind(query.revision).bind(index)
+        .bind(None::<String>).bind(None::<String>).fetch_one(&mut *tx).await?;
     let mime = match image::guess_format(&bytes) {
         Ok(image::ImageFormat::Png) => "image/png",
         Ok(image::ImageFormat::Jpeg) => "image/jpeg",

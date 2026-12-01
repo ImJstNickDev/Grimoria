@@ -29,6 +29,7 @@
   let notice = $state('');
   let loadError = $state('');
   let heading = $state<HTMLHeadingElement>();
+  let area = $state<HTMLDivElement>();
   let selectedTitle = $state('Campagna');
   let disposed = false;
   const requests = latestRequest();
@@ -102,7 +103,11 @@
       if (disposed) return;
       dismissInvite();
       inviteCode = '';
-      select(joined.id);
+      if (campaignId && area?.querySelector('[data-builder-dirty], [data-builder-writing]')) {
+        notice = 'Invito accettato. Trovi la nuova campagna nell’elenco.';
+      } else {
+        select(joined.id);
+      }
     } catch (error) {
       switch (errorStatus(error)) {
         case 404:
@@ -144,7 +149,8 @@
   });
 </script>
 
-<div class="campaign-area" data-pwa-update-blocked={action !== null || campaignName || inviteCode || pendingInvite ? '' : undefined}>
+<div class="campaign-area" bind:this={area}
+  data-pwa-update-blocked={action !== null || campaignName || inviteCode || pendingInvite ? '' : undefined}>
   {#if pendingInvite}
     <section class="campaign-panel invite-prompt" aria-labelledby="campaign-invitation">
       <h2 id="campaign-invitation">Invito a una campagna</h2>
@@ -161,6 +167,7 @@
   {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
 
   {#if campaignId}
+    {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
     {#key `${account.id}/${campaignId}`}
       <CampaignWorkspace {campaignId} canPublishInstance={account.role === 'owner'} {live} {liveState} {settingsRevision}
         onBack={returnToCampaigns} bind:contextTitle={selectedTitle} />

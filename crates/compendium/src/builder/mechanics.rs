@@ -74,6 +74,8 @@ pub(super) enum Grant {
     Entry {
         entry: Target,
         quantity: Option<u64>,
+        #[serde(rename = "preparedFor")]
+        prepared_for: Option<Target>,
     },
     Proficiency {
         entry: Target,

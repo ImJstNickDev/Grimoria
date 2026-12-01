@@ -52,3 +52,19 @@ fn subclass_pact_uses_distinct_tracks_and_spell_slots_have_unique_levels() {
         .remove("pact");
     assert!(!validate_data("subclass", &subclass, "/data").is_empty());
 }
+
+#[test]
+fn always_prepared_grants_require_spell_targets_and_class_owners() {
+    let mut class = json!({"levels": [{"level": 1, "grants": [{
+        "kind": "entry", "entry": {"target": "spell.demo.light"},
+        "preparedFor": {"target": "class.demo.scholar"}
+    }]}]});
+    assert!(validate_data("class", &class, "/data").is_empty());
+    let grant = &mut class["levels"][0]["grants"][0];
+    grant["entry"]["target"] = json!("trait.demo.light");
+    assert!(!validate_data("class", &class, "/data").is_empty());
+    let grant = &mut class["levels"][0]["grants"][0];
+    grant["entry"]["target"] = json!("spell.demo.light");
+    grant["preparedFor"]["target"] = json!("spell.demo.light");
+    assert!(!validate_data("class", &class, "/data").is_empty());
+}

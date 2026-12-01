@@ -5,6 +5,7 @@ mod initial_state;
 mod lifecycle;
 mod migration;
 mod policy;
+mod profile;
 mod projection;
 mod storage;
 mod transcription;

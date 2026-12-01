@@ -4,13 +4,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::mechanics::{Grant, PredicateContext, Target, invalid_rule, values};
-use super::progression;
+use super::shop::{Shop, StartingGrant, standard_coins};
 use super::stats::{self, ClassStatsInput};
 use super::{
-    AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult, Catalog, CatalogEntry,
-    ChoiceOptionView, ChoiceView, ClassLevel, Diagnostic, EntryRef, GrantOrigin, Modifier,
-    ReplacementInput, ReplacementView,
+    AlwaysPreparedSpell, AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult,
+    Catalog, CatalogEntry, ChoiceOptionView, ChoiceStep, ChoiceView, ClassLevel, Diagnostic,
+    EntryRef, GrantOrigin, Modifier, OriginRules, ReplacementInput, ReplacementView,
 };
+use super::{dynamic_choices, origin, progression};
+
+mod presentation;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +24,8 @@ struct Group {
     options: Vec<OptionRule>,
     selection_track: Option<String>,
     label: Option<String>,
+    step: Option<ChoiceStep>,
+    equipment: Option<bool>,
     #[serde(default)]
     dynamic: bool,
 }
@@ -35,6 +40,8 @@ struct OptionRule {
     exclude_track: Option<String>,
     requires_track: Option<String>,
     #[serde(default)]
+    exclude_always_prepared: bool,
+    #[serde(default)]
     exclude_owned: bool,
     #[serde(default)]
     prerequisites: Vec<Value>,
@@ -44,11 +51,21 @@ struct OptionRule {
     choices: Vec<Value>,
 }
 
+impl OptionRule {
+    fn grants_target(&self, id: &str) -> bool {
+        self.grants
+            .iter()
+            .any(|grant| grant["entry"]["target"] == id)
+    }
+}
+
 struct Choice<'a> {
     id: String,
     source: &'a CatalogEntry,
     level: u8,
     rule: Group,
+    presentation: presentation::Presentation,
+    parent: Option<presentation::ChoiceParent>,
 }
 
 struct Pending<'a> {
@@ -57,6 +74,7 @@ struct Pending<'a> {
     scope: String,
     quantity: u64,
     repeatable: bool,
+    prepared_for: Option<&'a CatalogEntry>,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -84,6 +102,8 @@ struct Evaluation<'a> {
     catalog: &'a Catalog<'a>,
     input: &'a BuilderInput,
     baseline: u8,
+    replay: bool,
+    starting_grants: Vec<StartingGrant<'a>>,
     level: u8,
     issues: Vec<Diagnostic>,
     levels: Vec<super::LevelStep>,
@@ -91,11 +111,13 @@ struct Evaluation<'a> {
     class_stats: Vec<ClassStatsInput<'a>>,
     subclasses: BTreeMap<EntryRef, &'a CatalogEntry>,
     choices: Vec<Choice<'a>>,
+    choice_parents: BTreeMap<String, presentation::ChoiceParent>,
     choice_views: Vec<ChoiceView>,
     choice_keys: BTreeSet<String>,
     retained: BTreeMap<String, Vec<String>>,
     selected: Vec<SelectedOption<'a>>,
     tracks: BTreeMap<String, BTreeSet<EntryRef>>,
+    always_prepared: BTreeMap<EntryRef, BTreeMap<EntryRef, AlwaysPreparedSpell>>,
     acquired: BTreeSet<EntryRef>,
     unique_grants: BTreeMap<(bool, EntryRef), usize>,
     references: BTreeSet<EntryRef>,
@@ -108,6 +130,7 @@ struct Evaluation<'a> {
     suppressed: &'a BTreeSet<(String, String)>,
     ability_scores: BTreeMap<String, i32>,
     transcribed: bool,
+    superseded_origin_choices: BTreeSet<String>,
 }
 
 fn issue(path: &str, code: &str, message: impl Into<String>) -> Diagnostic {
@@ -122,7 +145,7 @@ fn unavailable(path: &str) -> Diagnostic {
     )
 }
 
-fn is_equipment(kind: &str) -> bool {
+pub(super) fn is_equipment(kind: &str) -> bool {
     matches!(
         kind,
         "weapon" | "armor" | "shield" | "equipment" | "item" | "magic-item"
@@ -191,12 +214,15 @@ impl<'a> Evaluation<'a> {
         catalog: &'a Catalog<'a>,
         input: &'a BuilderInput,
         baseline: u8,
+        replay: bool,
         suppressed: &'a BTreeSet<(String, String)>,
     ) -> Self {
         Self {
             catalog,
             input,
             baseline,
+            replay,
+            starting_grants: Vec::new(),
             level: 1,
             issues: Vec::new(),
             levels: Vec::new(),
@@ -204,11 +230,13 @@ impl<'a> Evaluation<'a> {
             class_stats: Vec::new(),
             subclasses: BTreeMap::new(),
             choices: Vec::new(),
+            choice_parents: BTreeMap::new(),
             choice_views: Vec::new(),
             choice_keys: BTreeSet::new(),
             retained: BTreeMap::new(),
             selected: Vec::new(),
             tracks: BTreeMap::new(),
+            always_prepared: BTreeMap::new(),
             acquired: BTreeSet::new(),
             unique_grants: BTreeMap::new(),
             references: BTreeSet::new(),
@@ -232,6 +260,7 @@ impl<'a> Evaluation<'a> {
             transcribed: baseline > 0
                 && input.abilities.is_none()
                 && !input.transcribed_scores.is_empty(),
+            superseded_origin_choices: BTreeSet::new(),
         }
     }
 
@@ -280,6 +309,79 @@ impl<'a> Evaluation<'a> {
 
     fn scores(&self) -> BTreeMap<String, i32> {
         self.ability_grants(&self.active_grants())
+    }
+
+    fn uses_origin_rules(&self) -> bool {
+        self.input.origin_rules == OriginRules::Compatibility2024
+            && (self.baseline == 0 || self.input.abilities.is_some())
+    }
+
+    fn origin_cap_issue(
+        &self,
+        source: &CatalogEntry,
+        path: &str,
+        modifiers: impl Iterator<Item = (usize, f64)>,
+        preview: bool,
+    ) -> Option<Diagnostic> {
+        if !self.uses_origin_rules() || !origin::background_matches(source) {
+            return None;
+        }
+        let mut increase = [0.0; 6];
+        for (index, amount) in modifiers {
+            increase[index] += amount;
+        }
+        if increase == [0.0; 6] {
+            return None;
+        }
+        for grant in &self.grants {
+            if grant.source == source.reference
+                && let Benefit::Modifier { modifier } = &grant.benefit
+                && let Some((index, amount)) = origin::modifier_increase(modifier)
+                && increase[index] > 0.0
+            {
+                increase[index] += amount;
+            }
+        }
+        if preview
+            && let Some(choice) = self
+                .choices
+                .iter()
+                .find(|choice| choice.id == path && choice.rule.max == 1)
+            && let Some(selected) = self.retained.get(path).and_then(|values| values.first())
+            && let Some(option) = choice
+                .rule
+                .options
+                .iter()
+                .find(|option| &option.id == selected)
+        {
+            for (index, amount) in option.grants.iter().filter_map(origin::grant_increase) {
+                increase[index] -= amount;
+            }
+        }
+        increase
+            .iter()
+            .enumerate()
+            .any(|(index, amount)| origin::exceeds_cap(index, *amount, &self.ability_scores))
+            .then(|| {
+                issue(
+                    path,
+                    "origin_ability_cap",
+                    "Gli aumenti di origine possono portare una caratteristica al massimo a 20.",
+                )
+            })
+    }
+
+    fn add_declared_modifier(&mut self, source: &CatalogEntry, modifier: Modifier) {
+        if let Some(problem) = self.origin_cap_issue(
+            source,
+            "/abilities",
+            origin::modifier_increase(&modifier).into_iter(),
+            false,
+        ) {
+            self.issues.push(problem);
+        } else {
+            self.add_grant(source, Benefit::Modifier { modifier });
+        }
     }
 
     fn selected_root(
@@ -395,6 +497,7 @@ impl<'a> Evaluation<'a> {
             scope: scope.to_owned(),
             quantity,
             repeatable,
+            prepared_for: None,
         });
     }
 
@@ -406,7 +509,38 @@ impl<'a> Evaluation<'a> {
         let row = pending.entry;
         let first = self.acquired.insert(row.reference.clone());
         self.references.insert(row.reference.clone());
+        if let Some(class) = pending.prepared_for {
+            self.references.insert(class.reference.clone());
+            self.always_prepared
+                .entry(class.reference.clone())
+                .or_default()
+                .entry(row.reference.clone())
+                .or_insert_with(|| AlwaysPreparedSpell {
+                    class: class.reference.clone(),
+                    entry: row.reference.clone(),
+                    source: pending.source.reference.clone(),
+                    name: row.name.clone(),
+                });
+        }
         if pending.source.reference != row.reference {
+            if !self.replay
+                && self.level == 1
+                && (is_equipment(&row.kind) || row.kind == "currency")
+            {
+                // Nested options and granted features retain the starting root in their scope.
+                let origin = pending
+                    .scope
+                    .split('/')
+                    .find(|segment| !segment.contains('@'));
+                let source = match origin {
+                    Some("background") => self.input.background.as_ref(),
+                    Some("species") => self.input.species.as_ref(),
+                    Some("levels") => self.input.classes.first(),
+                    _ => None,
+                }
+                .unwrap_or(&pending.source.reference);
+                self.starting_grants.push((source, row, pending.quantity));
+            }
             self.add_grant(
                 pending.source,
                 Benefit::Entry {
@@ -426,7 +560,18 @@ impl<'a> Evaluation<'a> {
                 self.subclasses.insert(parent.reference.clone(), row);
             }
             if !is_equipment(&row.kind) {
-                self.mechanics(row, &row.data, &pending.scope);
+                let definition = if self.uses_origin_rules() {
+                    origin::note_superseded_selections(
+                        row,
+                        &pending.scope,
+                        &self.input.choices,
+                        &mut self.superseded_origin_choices,
+                    );
+                    origin::prepare(self.catalog, row, &mut self.issues)
+                } else {
+                    std::borrow::Cow::Borrowed(&row.data)
+                };
+                self.mechanics(row, &definition, &pending.scope);
                 for edge in &row.relations {
                     if edge.kind == "grants" {
                         self.target_grant(row, &edge.target, &pending.scope, 1);
@@ -446,8 +591,34 @@ impl<'a> Evaluation<'a> {
 
     fn apply_grant(&mut self, source: &'a CatalogEntry, grant: Grant, scope: &str) {
         match grant {
-            Grant::Entry { entry, quantity } => {
-                self.target_grant(source, &entry.target, scope, quantity.unwrap_or(1))
+            Grant::Entry {
+                entry,
+                quantity,
+                prepared_for: None,
+            } => self.target_grant(source, &entry.target, scope, quantity.unwrap_or(1)),
+            Grant::Entry {
+                entry,
+                quantity,
+                prepared_for: Some(class),
+            } => {
+                match (
+                    self.catalog.target(&source.reference, &entry.target),
+                    self.catalog.target(&source.reference, &class.target),
+                ) {
+                    (Some(spell), Some(class))
+                        if spell.kind == "spell" && class.kind == "class" =>
+                    {
+                        self.pending.push(Pending {
+                            entry: spell,
+                            source,
+                            scope: scope.to_owned(),
+                            quantity: quantity.unwrap_or(1),
+                            repeatable: false,
+                            prepared_for: Some(class),
+                        });
+                    }
+                    _ => self.issues.push(unavailable(scope)),
+                }
             }
             Grant::Proficiency { entry } => {
                 match self.catalog.target(&source.reference, &entry.target) {
@@ -464,7 +635,7 @@ impl<'a> Evaluation<'a> {
                     None => self.issues.push(unavailable(scope)),
                 }
             }
-            Grant::Modifier { modifier } => self.add_grant(source, Benefit::Modifier { modifier }),
+            Grant::Modifier { modifier } => self.add_declared_modifier(source, modifier),
             Grant::Resource { entry, amount } => {
                 match self.catalog.target(&source.reference, &entry.target) {
                     Some(row) if row.kind == "resource" => {
@@ -537,7 +708,7 @@ impl<'a> Evaluation<'a> {
         }
         for definition in values(row, "modifiers") {
             match serde_json::from_value::<Modifier>(definition.clone()) {
-                Ok(modifier) => self.add_grant(source, Benefit::Modifier { modifier }),
+                Ok(modifier) => self.add_declared_modifier(source, modifier),
                 Err(_) => self.issues.push(invalid_rule(scope)),
             }
         }
@@ -553,14 +724,14 @@ impl<'a> Evaluation<'a> {
                 .map(|ability| json!({"id":ability,"grants":[{
                     "kind":"modifier","modifier":{"stat":format!("ability.{ability}"),"operation":"add","value":amount}
                 }]})).collect();
-            self.add_choice(
-                source,
-                scope,
-                &json!({
-                    "id":format!("ability-increase-{}",index+1),
-                    "min":definition["choose"], "max":definition["choose"], "options":options
-                }),
-            );
+            let mut choice = json!({
+                "id":format!("ability-increase-{}",index+1),
+                "min":definition["choose"], "max":definition["choose"], "options":options
+            });
+            if self.uses_origin_rules() && origin::background_matches(source) {
+                choice["step"] = "abilities".into();
+            }
+            self.add_choice(source, scope, &choice);
         }
     }
 
@@ -573,11 +744,15 @@ impl<'a> Evaluation<'a> {
             {
                 let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
                 if self.choice_keys.insert(id.clone()) {
+                    let parent = self.choice_parents.get(scope);
+                    let presentation = self.choice_presentation(source, &rule, parent);
                     self.choices.push(Choice {
                         id,
                         source,
                         level: self.level,
                         rule,
+                        presentation,
+                        parent: parent.cloned(),
                     });
                 } else {
                     self.issues.push(invalid_rule(scope));
@@ -629,6 +804,14 @@ impl<'a> Evaluation<'a> {
             return Vec::new();
         }
         let mut problems = Vec::new();
+        if let Some(issue) = self.origin_cap_issue(
+            source,
+            path,
+            option.grants.iter().filter_map(origin::grant_increase),
+            true,
+        ) {
+            problems.push(issue);
+        }
         if let Some(row) = self.option_target(source, option) {
             if !self.catalog.is_selectable(&row.reference)
                 && self.level > self.baseline
@@ -659,6 +842,18 @@ impl<'a> Evaluation<'a> {
                     path,
                     "prerequisite",
                     "Acquisisci prima questa opzione nel gruppo previsto.",
+                ));
+            }
+            if option.exclude_always_prepared
+                && self
+                    .always_prepared
+                    .get(&source.reference)
+                    .is_some_and(|spells| spells.contains_key(&row.reference))
+            {
+                problems.push(issue(
+                    path,
+                    "already_prepared",
+                    "Questo incantesimo è sempre preparato.",
                 ));
             }
             if option.exclude_track.as_deref().is_some_and(in_track) {
@@ -708,7 +903,11 @@ impl<'a> Evaluation<'a> {
         let mut ordinary = Vec::new();
         for grant in grants {
             if let Some(row) = target
-                && let Grant::Entry { entry, quantity } = &grant
+                && let Grant::Entry {
+                    entry,
+                    quantity,
+                    prepared_for: None,
+                } = &grant
                 && entry.target == row.reference.entry_id
             {
                 self.add_target(
@@ -723,10 +922,7 @@ impl<'a> Evaluation<'a> {
             }
         }
         if let Some(row) = target
-            && !option
-                .grants
-                .iter()
-                .any(|grant| grant["entry"]["target"] == row.reference.entry_id)
+            && !option.grants_target(&row.reference.entry_id)
         {
             self.add_target(
                 source,
@@ -766,6 +962,7 @@ impl<'a> Evaluation<'a> {
                 let source = choice.source;
                 let id = choice.id.clone();
                 let track = choice.rule.selection_track.clone();
+                let presentation = choice.presentation;
                 let mut options = Vec::new();
                 for selection in ids.iter().take(choice.rule.max) {
                     if !self
@@ -794,6 +991,14 @@ impl<'a> Evaluation<'a> {
                             .push(option.id.clone());
                         if !suppressed {
                             let scope = format!("{id}/{}", option.id);
+                            self.choice_parents.insert(
+                                scope.clone(),
+                                presentation::ChoiceParent {
+                                    choice_id: id.clone(),
+                                    option_id: option.id.clone(),
+                                    presentation,
+                                },
+                            );
                             if let Some(entry) =
                                 self.apply_option(source, &option, &scope, track.as_deref())
                             {
@@ -865,6 +1070,8 @@ impl<'a> Evaluation<'a> {
             name,
             available: issues.is_empty(),
             issues,
+            benefits: self.choice_benefits(source, option, entry),
+            pending_choices: self.pending_components(source, &option.choices, entry),
         }
     }
 
@@ -900,6 +1107,16 @@ impl<'a> Evaluation<'a> {
             level: choice.level,
             source: choice.source.reference.clone(),
             selection_track: choice.rule.selection_track.clone(),
+            step: choice.presentation.step,
+            equipment: choice.presentation.equipment,
+            parent_choice_id: choice
+                .parent
+                .as_ref()
+                .map(|parent| parent.choice_id.clone()),
+            parent_option_id: choice
+                .parent
+                .as_ref()
+                .map(|parent| parent.option_id.clone()),
             label: choice
                 .rule
                 .label
@@ -940,11 +1157,25 @@ impl<'a> Evaluation<'a> {
                 ));
             }
             if choice.level > self.baseline && accepted < choice.rule.min {
-                self.issues.push(issue(
-                    &choice.id,
-                    "required_choices",
-                    format!("Seleziona almeno {} opzioni.", choice.rule.min),
-                ));
+                let problem = if self.uses_origin_rules()
+                    && choice.source.kind == "background"
+                    && choice.source.edition == "2014"
+                    && choice.rule.id == origin::ORIGIN_FEAT_CHOICE
+                    && view.options.is_empty()
+                {
+                    issue(
+                        &choice.id,
+                        "origin_feat_unavailable",
+                        "Per questo background serve un talento di origine accessibile. Il Dungeon Master può attivare nella campagna un manuale che ne contenga uno.",
+                    )
+                } else {
+                    issue(
+                        &choice.id,
+                        "required_choices",
+                        format!("Seleziona almeno {} opzioni.", choice.rule.min),
+                    )
+                };
+                self.issues.push(problem);
             }
             for id in ids.iter().take(choice.rule.max) {
                 if !self
@@ -1017,6 +1248,14 @@ impl<'a> Evaluation<'a> {
                     source: view.source.clone(),
                     label: "Sostituzione".to_owned(),
                     selection_track: view.selection_track.clone(),
+                    step: if view.kind == "spell" {
+                        ChoiceStep::Spells
+                    } else {
+                        ChoiceStep::Features
+                    },
+                    equipment: false,
+                    parent_choice_id: None,
+                    parent_option_id: None,
                     min: 1,
                     max: 1,
                     options: view.options.clone(),
@@ -1157,17 +1396,30 @@ impl<'a> Evaluation<'a> {
         }
     }
 
-    fn dynamic_rules(&mut self, owner: &'a CatalogEntry, scope: &str, class_level: u8) {
-        use super::dynamic_choices::{class_choices, class_progressions, spell_replacements};
+    fn dynamic_rules(
+        &mut self,
+        owner: &'a CatalogEntry,
+        scope: &str,
+        class_level: u8,
+    ) -> Option<Value> {
+        use dynamic_choices::{
+            PREPARED_SELECTION, class_choices, class_progressions, spell_replacements,
+        };
 
         self.references
             .extend(class_progressions(self.catalog, owner).into_iter().cloned());
+        let mut preparation = None;
         for definition in class_choices(self.catalog, owner, class_level) {
-            self.add_choice(owner, scope, &definition);
+            if definition["id"] == PREPARED_SELECTION {
+                preparation = Some(definition);
+            } else {
+                self.add_choice(owner, scope, &definition);
+            }
         }
         for replacement in spell_replacements(self.catalog, owner, class_level) {
             self.add_declaration(owner, scope, replacement);
         }
+        preparation
     }
 
     fn class_step(
@@ -1259,7 +1511,7 @@ impl<'a> Evaluation<'a> {
         if let Some(record) = record {
             self.add_declarations(class, &scope, record);
         }
-        self.dynamic_rules(class, &scope, step.class_level);
+        let preparation = self.dynamic_rules(class, &scope, step.class_level);
         self.round(first);
         if !self.subclasses.contains_key(&step.class)
             && let Some(definition) =
@@ -1270,6 +1522,7 @@ impl<'a> Evaluation<'a> {
         }
 
         let subclass = self.subclasses.get(&step.class).copied();
+        let mut subclass_preparation = None;
         if let Some(subclass) = subclass {
             for row in
                 progression::subclass_level_records(subclass, step.class_level, before.is_none())
@@ -1283,9 +1536,20 @@ impl<'a> Evaluation<'a> {
                 self.add_declarations(subclass, &scope, row);
             }
             let scope = format!("levels/{}/{}", subclass.reference.key(), step.class_level);
-            self.dynamic_rules(subclass, &scope, step.class_level);
+            if let Some(definition) = self.dynamic_rules(subclass, &scope, step.class_level) {
+                subclass_preparation = Some((subclass, scope, definition));
+            }
             self.round(first);
         }
+        // A subclass can grant always-prepared spells at this same level. Resolve those
+        // grants before accepting optional preparation, which must not spend that quota.
+        if let Some(definition) = preparation {
+            self.add_choice(class, &scope, &definition);
+        }
+        if let Some((source, scope, definition)) = subclass_preparation {
+            self.add_choice(source, &scope, &definition);
+        }
+        self.round(first);
         self.resolve_replacements(first, consumed);
         self.finalize_step(first);
         self.class_stats.push(ClassStatsInput {
@@ -1309,8 +1573,6 @@ impl<'a> Evaluation<'a> {
         let mut consumed = BTreeSet::new();
         let levels = progression::plan(self.catalog, &self.input.classes);
         if levels.is_empty() {
-            self.round(0);
-            self.finalize_step(0);
             self.issues.push(issue(
                 "/classes",
                 "required",
@@ -1326,8 +1588,12 @@ impl<'a> Evaluation<'a> {
                 break;
             }
         }
+        if self.levels.is_empty() {
+            self.round(0);
+            self.finalize_step(0);
+        }
         for id in self.input.choices.keys() {
-            if !self.choice_keys.contains(id) {
+            if !self.choice_keys.contains(id) && !self.superseded_origin_choices.contains(id) {
                 self.issues.push(issue(
                     "/choices",
                     "obsolete_choice",
@@ -1345,6 +1611,37 @@ impl<'a> Evaluation<'a> {
             }
         }
 
+        let shop = if self.replay {
+            // Existing sheets own these acquisitions already. A catalog update can
+            // change a price without repricing a completed purchase.
+            for (index, purchase) in self.input.purchases.iter().enumerate() {
+                match self.catalog.get(&purchase.entry) {
+                    Some(row) if is_equipment(&row.kind) => {
+                        self.acquired.insert(purchase.entry.clone());
+                        self.references.insert(purchase.entry.clone());
+                    }
+                    _ => self
+                        .issues
+                        .push(unavailable(&format!("/purchases/{index}"))),
+                }
+            }
+            None
+        } else {
+            let before = self.issues.len();
+            let shop = Shop::evaluate(
+                self.catalog,
+                &self.starting_grants,
+                &self.input.purchases,
+                &mut self.issues,
+            );
+            if self.issues.len() == before {
+                self.acquired
+                    .extend(shop.purchases.iter().map(|purchase| purchase.entry.clone()));
+                self.references
+                    .extend(shop.purchases.iter().map(|purchase| purchase.entry.clone()));
+            }
+            Some(shop)
+        };
         let mut equipped = BTreeSet::new();
         for (index, reference) in self.input.equipped.iter().enumerate() {
             let path = format!("/equipped/{index}");
@@ -1408,12 +1705,30 @@ impl<'a> Evaluation<'a> {
                 issue.message.clone(),
             ))
         });
+        let subclass_unlocks = self
+            .class_levels
+            .keys()
+            .filter_map(|reference| {
+                let class = self.catalog.get(reference)?;
+                let class_levels = progression::subclass_unlock_levels(self.catalog, class);
+                (!class_levels.is_empty()).then(|| super::SubclassUnlocks {
+                    class: reference.clone(),
+                    class_levels,
+                })
+            })
+            .collect();
         let class_levels = self
             .class_levels
             .into_iter()
             .map(|(class, level)| ClassLevel { class, level })
             .collect();
         BuilderResult {
+            origin_rules: self.input.origin_rules,
+            origin_choices_need_review: self
+                .superseded_origin_choices
+                .iter()
+                .any(|id| !self.choice_keys.contains(id)),
+            subclass_unlocks,
             complete: self.issues.is_empty(),
             issues: self.issues,
             references: self.references.into_iter().collect(),
@@ -1423,17 +1738,29 @@ impl<'a> Evaluation<'a> {
             retained_choices: self.retained,
             replacements: self.replacement_views,
             applied_replacements: self.applied_replacements,
+            always_prepared_spells: self
+                .always_prepared
+                .into_values()
+                .flat_map(BTreeMap::into_values)
+                .collect(),
             retained_replacements: self.retained_replacements,
             abilities,
             stats,
             grants,
+            shop,
+            standard_coins: standard_coins(self.catalog),
         }
     }
 }
 
-pub(super) fn evaluate(catalog: &Catalog<'_>, input: &BuilderInput, baseline: u8) -> BuilderResult {
+pub(super) fn evaluate(
+    catalog: &Catalog<'_>,
+    input: &BuilderInput,
+    baseline: u8,
+    replay: bool,
+) -> BuilderResult {
     let mut suppressed = BTreeSet::new();
-    let mut result = Evaluation::new(catalog, input, baseline, &suppressed).finish();
+    let mut result = Evaluation::new(catalog, input, baseline, replay, &suppressed).finish();
     if result.retained_replacements.is_empty() {
         return result;
     }
@@ -1460,7 +1787,7 @@ pub(super) fn evaluate(catalog: &Catalog<'_>, input: &BuilderInput, baseline: u8
                 .values()
                 .map(|row| (row.choice_id.clone(), row.old_option.clone())),
         );
-        result = Evaluation::new(catalog, &allowed, baseline, &suppressed).finish();
+        result = Evaluation::new(catalog, &allowed, baseline, replay, &suppressed).finish();
         if allowed.replacements == result.retained_replacements {
             break;
         }

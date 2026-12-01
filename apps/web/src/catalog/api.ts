@@ -25,11 +25,15 @@ export type CatalogItem = {
 };
 export type EntryIllustrationView = { alt: string; language: string; url: string };
 
+export type CatalogLink = {
+  target: string; releaseId: string; revision: number; name: string; packId: string; packVersion: string;
+};
 export type CatalogDetail = CatalogItem & {
   description: string;
   illustrations?: EntryIllustrationView[];
   data: Record<string, unknown>;
   relations: { kind: string; target: string; releaseId: string; revision: number; name?: string; language?: string }[];
+  links?: CatalogLink[];
   visibility: string;
 };
 export type SearchResult = {
@@ -93,11 +97,17 @@ export function searchCatalog(id: string, filters: SearchFilters, language: Lang
   return api<SearchResult>(`${campaignCatalogPath(id)}/search?${params}`, { signal });
 }
 
-export type EntryTarget = { entryId: string; releaseId?: string; revision?: number };
+export type EntryTarget = {
+  entryId: string; releaseId?: string; revision?: number; packId?: string; packVersion?: string; includeLinks?: boolean;
+};
 
-export function readEntry(id: string, target: EntryTarget, language: Language, signal: AbortSignal) {
-  const params = new URLSearchParams({ lang: language });
+export function readEntry(id: string, target: EntryTarget, language: Language | undefined, signal: AbortSignal) {
+  const params = new URLSearchParams();
+  if (language) params.set('lang', language);
   if (target.releaseId) params.set('releaseId', target.releaseId);
+  if (target.packId) params.set('packId', target.packId);
+  if (target.packVersion) params.set('packVersion', target.packVersion);
+  if (target.includeLinks) params.set('includeLinks', 'true');
   if (target.revision !== undefined) params.set('revision', String(target.revision));
   return api<CatalogDetail>(`${campaignCatalogPath(id)}/entries/${encodeURIComponent(target.entryId)}?${params}`, { signal });
 }

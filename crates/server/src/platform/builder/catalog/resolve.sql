@@ -65,7 +65,14 @@ WITH RECURSIVE visible AS MATERIALIZED (
     ), 'it') AS language
 )
 SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.summary->>'name' AS name,
-       e.source_id, e.source_name, e.edition, e.entry->'data' AS data, s.selectable,
+       e.source_id, e.source_name, e.edition,
+       CASE
+           WHEN jsonb_typeof(e.entry#>'{data,cost,amount}')='number'
+               THEN jsonb_set(e.entry->'data','{cost,amount}',to_jsonb(e.entry#>>'{data,cost,amount}'))
+           WHEN jsonb_typeof(e.entry#>'{data,exchange,amount}')='number'
+               THEN jsonb_set(e.entry->'data','{exchange,amount}',to_jsonb(e.entry#>>'{data,exchange,amount}'))
+           ELSE e.entry->'data'
+       END AS data, s.selectable,
        coalesce(d.versions,'{}'::jsonb) AS dependencies,
        to_jsonb(ARRAY(
            SELECT jsonb_build_object('kind',rel.kind,'target',rel.target_entry_id)

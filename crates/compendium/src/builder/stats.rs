@@ -540,7 +540,7 @@ pub(crate) fn derive_statistics(
     stats.result
 }
 
-fn hit_die(class: &CatalogEntry) -> Option<u8> {
+pub(super) fn hit_die(class: &CatalogEntry) -> Option<u8> {
     match class.data["hitDie"].as_str()? {
         "d4" => Some(4),
         "d6" => Some(6),
@@ -1427,6 +1427,7 @@ mod tests {
             },
             kind: id.split('.').next().unwrap().to_owned(),
             name: id.to_owned(),
+            edition: "system".into(),
             data,
             relations: Vec::new(),
             dependencies: BTreeMap::new(),

@@ -7,10 +7,11 @@ use axum::{
     routing::get,
 };
 use grimoria_compendium::builder::{
-    BuilderInput, BuilderResult, DerivedValue, EntryRef, evaluate as evaluate_build,
+    BuilderInput, BuilderResult, DerivedValue, EntryRef, OriginRules, evaluate as evaluate_build,
     evaluate_advancement,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 
@@ -174,11 +175,13 @@ pub(super) struct PolicyContext {
     correction: Option<i32>,
     waivers: BTreeSet<(Uuid, EntryRef)>,
     pub baseline: u8,
+    origin_rules: OriginRules,
 }
 
 impl PolicyContext {
     pub(super) fn prepare(&self, build: &BuilderInput, catalog: &ResolvedCatalog) -> BuilderInput {
         let mut prepared = build.clone();
+        prepared.origin_rules = self.origin_rules;
         prepared.overrides.clear();
         prepared.prerequisite_waivers = self
             .waivers
@@ -268,6 +271,7 @@ async fn load_context(
         correction: None,
         waivers: BTreeSet::new(),
         baseline,
+        origin_rules: OriginRules::Historical,
     };
     if let Some(draft) = draft {
         for item in recorded(tx, campaign, draft).await? {
@@ -293,7 +297,16 @@ pub(super) async fn evaluate(
     build: &BuilderInput,
     input: &ArmorClassInput,
 ) -> Result<GuidedEvaluation> {
-    let context = load_context(tx, campaign, Some(draft), input.clone(), 0).await?;
+    let mut context = load_context(tx, campaign, Some(draft), input.clone(), 0).await?;
+    let ruleset: Option<String> = sqlx::query_scalar(
+        "SELECT ruleset FROM grimoria.campaign_catalog_locks WHERE campaign_id=$1",
+    )
+    .bind(campaign)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if ruleset.as_deref() == Some("2024") {
+        context.origin_rules = OriginRules::Compatibility2024;
+    }
     Ok(context.finish(evaluate_build(
         &catalog.entries(),
         &context.prepare(build, catalog),
@@ -304,6 +317,7 @@ pub(super) async fn sheet_context(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
     character: Uuid,
+    stored_origin_rules: Option<&str>,
 ) -> Result<PolicyContext> {
     let origin: Option<(Uuid, DbJson<ArmorClassInput>, Option<DbJson<Transcription>>)> = sqlx::query_as(
         "SELECT id,policy,transcription FROM grimoria.builder_drafts WHERE campaign_id=$1 AND character_id=$2",
@@ -320,7 +334,13 @@ pub(super) async fn sheet_context(
         ),
         None => (None, ArmorClassInput::default(), 0),
     };
-    load_context(tx, campaign, draft, input, baseline).await
+    let mut context = load_context(tx, campaign, draft, input, baseline).await?;
+    // The marker is written with the activation result. Earlier sheets keep
+    // their original mechanics during advancement and release migration.
+    if stored_origin_rules == Some("2024") {
+        context.origin_rules = OriginRules::Compatibility2024;
+    }
+    Ok(context)
 }
 
 pub(super) async fn evaluate_for_sheet(
@@ -329,8 +349,10 @@ pub(super) async fn evaluate_for_sheet(
     character: Uuid,
     catalog: &ResolvedCatalog,
     build: &BuilderInput,
+    evaluation: Option<&Value>,
 ) -> Result<GuidedEvaluation> {
-    let context = sheet_context(tx, campaign, character).await?;
+    let origin_rules = evaluation.and_then(|result| result["originRules"].as_str());
+    let context = sheet_context(tx, campaign, character, origin_rules).await?;
     Ok(context.finish(evaluate_advancement(
         &catalog.entries(),
         &context.prepare(build, catalog),

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Catalog, CatalogEntry, EntryRef};
+use super::{Catalog, CatalogEntry, EntryRef, stats};
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +11,8 @@ pub struct LevelStep {
     pub level: u8,
     pub class: EntryRef,
     pub class_level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_die: Option<u8>,
 }
 
 pub(crate) fn plan(catalog: &Catalog<'_>, classes: &[EntryRef]) -> Vec<LevelStep> {
@@ -20,10 +22,8 @@ pub(crate) fn plan(catalog: &Catalog<'_>, classes: &[EntryRef]) -> Vec<LevelStep
         .take(20)
         .enumerate()
         .map(|(index, reference)| {
-            let class_level = if catalog
-                .get(reference)
-                .is_some_and(|entry| entry.kind == "class")
-            {
+            let class = catalog.get(reference).filter(|entry| entry.kind == "class");
+            let class_level = if class.is_some() {
                 let count = class_levels.entry(reference).or_insert(0);
                 *count += 1;
                 *count
@@ -34,6 +34,7 @@ pub(crate) fn plan(catalog: &Catalog<'_>, classes: &[EntryRef]) -> Vec<LevelStep
                 level: index as u8 + 1,
                 class: reference.clone(),
                 class_level,
+                hit_die: class.and_then(stats::hit_die),
             }
         })
         .collect()
@@ -114,22 +115,40 @@ pub(crate) fn subclass_level_records(
     })
 }
 
+fn subclasses<'a>(
+    catalog: &'a Catalog<'a>,
+    class: &'a CatalogEntry,
+) -> impl Iterator<Item = (&'a CatalogEntry, u8)> + 'a {
+    catalog.entries().filter_map(move |entry| {
+        if entry.kind != "subclass"
+            || entry.data["parent"]["target"]
+                .as_str()
+                .and_then(|parent| catalog.target(&entry.reference, parent))
+                .is_none_or(|parent| parent.reference != class.reference)
+        {
+            return None;
+        }
+        subclass_activation_level(class, entry).map(|level| (entry, level))
+    })
+}
+
+pub(crate) fn subclass_unlock_levels(catalog: &Catalog<'_>, class: &CatalogEntry) -> Vec<u8> {
+    let mut levels: Vec<_> = subclasses(catalog, class)
+        .filter_map(|(entry, level)| entry.selectable.then_some(level))
+        .collect();
+    levels.sort_unstable();
+    levels.dedup();
+    levels
+}
+
 pub(crate) fn subclass_choice(
     catalog: &Catalog<'_>,
     class: &CatalogEntry,
     class_level: u8,
 ) -> Option<Value> {
-    let options = catalog
-        .entries()
-        .filter(|entry| {
-            entry.kind == "subclass"
-                && entry.data["parent"]["target"]
-                    .as_str()
-                    .and_then(|parent| catalog.target(&entry.reference, parent))
-                    .is_some_and(|parent| parent.reference == class.reference)
-                && subclass_activation_level(class, entry) == Some(class_level)
-        })
-        .map(|entry| {
+    let options = subclasses(catalog, class)
+        .filter(|(_, level)| *level == class_level)
+        .map(|(entry, _)| {
             json!({
                 "id": entry.reference.key(),
                 "entry": {"target": entry.reference.entry_id},
@@ -142,6 +161,8 @@ pub(crate) fn subclass_choice(
     }
     Some(json!({
         "id": "subclass",
+        "label": "Sottoclasse",
+        "step": "class",
         "min": 1,
         "max": 1,
         "options": options,
@@ -193,6 +214,7 @@ mod tests {
             },
             kind: "class".into(),
             name: "Keeper".into(),
+            edition: "system".into(),
             data: json!({
                 "multiclassGrants": [
                     {"kind": "proficiency", "entry": {"target": "skill.lantern.navigate"}}
@@ -230,6 +252,7 @@ mod tests {
             },
             kind: id.split_once('.').unwrap().0.into(),
             name: id.into(),
+            edition: "system".into(),
             data,
             relations: Vec::new(),
             dependencies: BTreeMap::new(),
@@ -242,12 +265,12 @@ mod tests {
         let keeper = entry(
             "lantern",
             "class.lantern.keeper",
-            json!({"levels": [{"level": 1}, {"level": 5}]}),
+            json!({"hitDie": "d8", "levels": [{"level": 1}, {"level": 5}]}),
         );
         let mapper = entry(
             "lantern",
             "class.lantern.mapper",
-            json!({"levels": [{"level": 1}]}),
+            json!({"hitDie": "d6", "levels": [{"level": 1}]}),
         );
         let history = [
             &keeper, &keeper, &mapper, &keeper, &mapper, &keeper, &keeper,
@@ -264,6 +287,8 @@ mod tests {
             level_pairs,
             [(1, 1), (2, 2), (3, 1), (4, 3), (5, 2), (6, 4), (7, 5)]
         );
+        assert_eq!(serde_json::to_value(&steps[0]).unwrap()["hitDie"], 8);
+        assert_eq!(serde_json::to_value(&steps[2]).unwrap()["hitDie"], 6);
         assert!(level_records(&keeper, steps[1].class_level).is_none());
         assert_eq!(
             level_records(&keeper, steps[6].class_level).unwrap()["level"],
@@ -311,6 +336,43 @@ mod tests {
             .map(|row| row["level"].as_u64().unwrap())
             .collect();
         assert_eq!(received, [4]);
+    }
+
+    #[test]
+    fn subclass_unlock_preview_resolves_the_selected_class_release() {
+        let modern = entry(
+            "lantern",
+            "class.lantern.keeper",
+            json!({"levels": [{"level": 3, "subclasses": [{"target": "subclass.lantern.indexer"}]}]}),
+        );
+        let mut previous = modern.clone();
+        previous.reference.pack_version = "0.1.0".into();
+        previous.data = json!({"levels": [{"level": 1}]});
+        previous.selectable = false;
+        let current = entry(
+            "lantern",
+            "subclass.lantern.indexer",
+            json!({"parent": {"target": "class.lantern.keeper"}, "levels": [{"level": 3}]}),
+        );
+        let mut historic = current.clone();
+        historic.reference.pack_version = "0.1.0".into();
+        historic.data["levels"] = json!([{"level": 1}]);
+        historic.selectable = false;
+        let entries = [previous, modern.clone(), current, historic];
+        let input = BuilderInput {
+            classes: vec![modern.reference.clone()],
+            ..Default::default()
+        };
+        let result = evaluate(&entries, &input);
+        assert_eq!(result.subclass_unlocks.len(), 1);
+        assert_eq!(result.subclass_unlocks[0].class, modern.reference);
+        assert_eq!(result.subclass_unlocks[0].class_levels, [3]);
+        assert!(
+            result
+                .choices
+                .iter()
+                .all(|choice| !choice.id.ends_with("/subclass"))
+        );
     }
 
     #[test]

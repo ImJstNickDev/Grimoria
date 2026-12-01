@@ -2,10 +2,11 @@
   import type { ChoiceReplacement, ReplacementView } from './api';
   import { diagnosticLabel } from './labels';
 
-  let {rule, value, disabled, onChange}: {
+  let {rule, value, disabled, pending = false, onChange}: {
     rule: ReplacementView;
     value: ChoiceReplacement | undefined;
     disabled: boolean;
+    pending?: boolean;
     onChange: (selection: ChoiceReplacement | undefined) => void;
   } = $props();
 
@@ -38,11 +39,14 @@
   }
 </script>
 
-<fieldset class="dm-choices" {disabled}>
+<fieldset class="dm-choices" {disabled} aria-busy={pending}>
   <legend>{rule.kind === 'feat' ? 'Sostituzione di un talento' : 'Sostituzione di un incantesimo'}</legend>
   <div class="campaign-form dm-editor">
     <label for="{uid}-old">Voce attuale</label>
-    <select id="{uid}-old" value={original} onchange={(event) => selectOriginal(event.currentTarget.value)}>
+    <select id="{uid}-old" value={original} aria-disabled={pending || undefined} onchange={(event) => {
+      if (pending) event.currentTarget.value = original;
+      else selectOriginal(event.currentTarget.value);
+    }}>
       <option value="">Mantieni le scelte attuali</option>
       {#each candidates as {choice, option} (candidateKey(choice.id, option.id))}
         <option value={candidateKey(choice.id, option.id)}>{option.name} · livello {choice.level}</option>
@@ -50,7 +54,10 @@
     </select>
     {#if selected}
       <label for="{uid}-new">Voce sostitutiva</label>
-      <select id="{uid}-new" value={value?.newOption ?? ''} onchange={(event) => selectNew(event.currentTarget.value)}>
+      <select id="{uid}-new" value={value?.newOption ?? ''} aria-disabled={pending || undefined} onchange={(event) => {
+        if (pending) event.currentTarget.value = value?.newOption ?? '';
+        else selectNew(event.currentTarget.value);
+      }}>
         <option value="">Scegli una sostituzione</option>
         {#each alternatives as option (option.id)}
           <option value={option.id} disabled={!option.available}>

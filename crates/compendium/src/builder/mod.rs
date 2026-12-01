@@ -9,11 +9,16 @@ use crate::Relation;
 mod choices;
 mod dynamic_choices;
 mod mechanics;
+mod origin;
+mod profile;
 mod progression;
+mod shop;
 mod stats;
 
 pub use mechanics::{Ability, Modifier, ModifierOperation, Prerequisite, Target};
+pub use profile::CharacterProfile;
 pub use progression::{LevelStep, ReplacementInput};
+pub use shop::{Coin, PurchaseInput, Shop};
 pub use stats::{
     AbilityAssignment, AbilityEvaluation, AbilityMethod, Contribution, DerivedResource,
     DerivedStatistics, DerivedValue, PointBuy, Proficiency,
@@ -44,6 +49,7 @@ pub struct CatalogEntry {
     pub reference: EntryRef,
     pub kind: String,
     pub name: String,
+    pub edition: String,
     pub data: Value,
     pub relations: Vec<Relation>,
     pub dependencies: BTreeMap<String, String>,
@@ -111,6 +117,15 @@ impl<'a> Catalog<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum OriginRules {
+    #[default]
+    #[serde(rename = "2024")]
+    Compatibility2024,
+    #[serde(rename = "historical")]
+    Historical,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuilderInput {
@@ -120,8 +135,14 @@ pub struct BuilderInput {
     pub abilities: Option<AbilityAssignment>,
     pub choices: BTreeMap<String, Vec<String>>,
     pub equipped: Vec<EntryRef>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub purchases: Vec<PurchaseInput>,
     pub hp_rolls: BTreeMap<u8, u8>,
     pub replacements: BTreeMap<String, ReplacementInput>,
+    #[serde(skip)]
+    pub origin_rules: OriginRules,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<CharacterProfile>,
     #[serde(skip)]
     pub historical_references: BTreeSet<EntryRef>,
     #[serde(skip)]
@@ -139,6 +160,7 @@ impl BuilderInput {
             .chain(&self.background)
             .chain(&self.classes)
             .chain(&self.equipped)
+            .chain(self.purchases.iter().map(|purchase| &purchase.entry))
     }
 }
 
@@ -190,6 +212,22 @@ pub struct GrantOrigin {
     pub level: u8,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChoiceStep {
+    Species,
+    Class,
+    Background,
+    Abilities,
+    Features,
+    Proficiencies,
+    Options,
+    Hp,
+    Spells,
+    Equipment,
+    Profile,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceView {
@@ -197,6 +235,12 @@ pub struct ChoiceView {
     pub level: u8,
     pub source: EntryRef,
     pub label: String,
+    pub step: ChoiceStep,
+    pub equipment: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_choice_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_option_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_track: Option<String>,
     pub min: usize,
@@ -213,6 +257,23 @@ pub struct ChoiceOptionView {
     pub name: String,
     pub available: bool,
     pub issues: Vec<Diagnostic>,
+    pub benefits: Vec<ChoiceBenefit>,
+    pub pending_choices: Vec<ChoiceSummary>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ChoiceBenefit {
+    #[serde(flatten)]
+    pub benefit: Benefit,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ChoiceSummary {
+    pub label: String,
+    pub min: usize,
+    pub max: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -220,6 +281,13 @@ pub struct ChoiceOptionView {
 pub struct ClassLevel {
     pub class: EntryRef,
     pub level: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubclassUnlocks {
+    pub class: EntryRef,
+    pub class_levels: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -247,20 +315,39 @@ pub struct AppliedReplacement {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AlwaysPreparedSpell {
+    pub class: EntryRef,
+    pub entry: EntryRef,
+    pub source: EntryRef,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BuilderResult {
+    pub origin_rules: OriginRules,
+    pub origin_choices_need_review: bool,
     pub complete: bool,
     pub issues: Vec<Diagnostic>,
     pub references: Vec<EntryRef>,
     pub levels: Vec<LevelStep>,
     pub class_levels: Vec<ClassLevel>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subclass_unlocks: Vec<SubclassUnlocks>,
     pub choices: Vec<ChoiceView>,
     pub retained_choices: BTreeMap<String, Vec<String>>,
     pub replacements: Vec<ReplacementView>,
     pub applied_replacements: Vec<AppliedReplacement>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub always_prepared_spells: Vec<AlwaysPreparedSpell>,
     pub retained_replacements: BTreeMap<String, ReplacementInput>,
     pub abilities: Option<AbilityEvaluation>,
     pub stats: DerivedStatistics,
     pub grants: Vec<AppliedGrant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shop: Option<Shop>,
+    #[serde(skip)]
+    pub standard_coins: BTreeMap<EntryRef, Coin>,
 }
 
 pub fn evaluate(catalog: &[CatalogEntry], input: &BuilderInput) -> BuilderResult {
@@ -268,6 +355,7 @@ pub fn evaluate(catalog: &[CatalogEntry], input: &BuilderInput) -> BuilderResult
         &Catalog::new(catalog).with_history(&input.historical_references),
         input,
         0,
+        false,
     )
 }
 
@@ -282,5 +370,6 @@ pub fn evaluate_advancement(
         &Catalog::new(catalog).with_history(&input.historical_references),
         input,
         baseline,
+        true,
     )
 }
