@@ -227,6 +227,16 @@ pub(super) async fn assess_upload<'a>(
     assess_verified(tx, &upload.pack, &upload.assets, None, writing).await
 }
 
+pub(super) async fn lock_writes(tx: &mut Tx<'_>) -> Result<()> {
+    // Shared across owner installs and campaign publications, including multiple
+    // server processes. An identity and its bindings cannot change between preflight
+    // and insertion.
+    sqlx::query("SELECT pg_advisory_xact_lock(1380275027, 3)")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 async fn assess_verified<'a>(
     tx: &mut Tx<'_>,
     pack: &'a Pack,
@@ -234,13 +244,8 @@ async fn assess_verified<'a>(
     campaign_id: Option<Uuid>,
     writing: bool,
 ) -> Result<Assessment<'a>> {
-    // Shared across owner installs and campaign publications, including multiple
-    // server processes. An identity and its bindings cannot change between preflight
-    // and insertion. Read-only previews are advisory and install always rechecks.
     if writing {
-        sqlx::query("SELECT pg_advisory_xact_lock(1380275027, 3)")
-            .execute(&mut **tx)
-            .await?;
+        lock_writes(tx).await?;
     }
     let m = &pack.manifest;
     let content_digest = digest(&json!(pack))?;

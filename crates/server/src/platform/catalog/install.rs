@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    body::to_bytes,
+    body::{Bytes, to_bytes},
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -54,14 +54,18 @@ fn owner(role: &str) -> Result<()> {
     }
 }
 
-async fn owner_tx<'a>(pool: &'a PgPool, headers: &HeaderMap) -> Result<Transaction<'a, Postgres>> {
+pub(super) async fn owner_tx<'a>(
+    pool: &'a PgPool,
+    headers: &HeaderMap,
+) -> Result<(Transaction<'a, Postgres>, Uuid)> {
     let mut tx = pool.begin().await?;
-    owner(&authenticate_in(&mut tx, headers).await?.role)?;
-    Ok(tx)
+    let actor = authenticate_in(&mut tx, headers).await?;
+    owner(&actor.role)?;
+    Ok((tx, actor.id))
 }
 
 async fn releases(State(pool): State<PgPool>, headers: HeaderMap) -> Result<Json<Value>> {
-    let mut tx = owner_tx(&pool, &headers).await?;
+    let (mut tx, _) = owner_tx(&pool, &headers).await?;
     let releases: Vec<Release> = sqlx::query_as(
         "SELECT counts.*, CASE WHEN campaign_count+reference_count>0 THEN 'referenced' ELSE 'installed' END AS status
          FROM (SELECT r.id AS release_id,r.pack_id,r.version,r.name,r.installed_at,
@@ -160,6 +164,11 @@ fn rejected(errors: Vec<ValidationError>, installing: bool, mut report: Value) -
     } else {
         StatusCode::UNPROCESSABLE_ENTITY
     };
+    mark_invalid(&mut report, errors);
+    (status, Json(report)).into_response()
+}
+
+pub(super) fn mark_invalid(report: &mut Value, errors: Vec<ValidationError>) {
     let errors: Vec<_> = errors
         .into_iter()
         .map(|e| json!({"file":file(&e),"path":e.path,"code":e.code,"message":e.message}))
@@ -167,13 +176,17 @@ fn rejected(errors: Vec<ValidationError>, installing: bool, mut report: Value) -
     report["status"] = json!("invalid");
     report["valid"] = json!(false);
     report["errors"] = json!(errors);
-    (status, Json(report)).into_response()
 }
 
-async fn submit(pool: PgPool, request: Request, installing: bool) -> Result<Response> {
+pub(super) fn pack_report(decoded: &DecodedArchive) -> Value {
+    json!({"name":decoded.pack.manifest.name,"packId":decoded.pack.manifest.id,
+        "version":decoded.pack.manifest.version,"entryCount":decoded.pack.entries.len(),"valid":true,"errors":[]})
+}
+
+pub(super) async fn read_upload(pool: &PgPool, request: Request) -> Result<(HeaderMap, Bytes)> {
     let (parts, body) = request.into_parts();
     // Check access before buffering uploads. Recheck it under lock for the actual operation.
-    owner(&authenticate(&pool, &parts.headers).await?.role)?;
+    owner(&authenticate(pool, &parts.headers).await?.role)?;
     let bytes = to_bytes(body, MAX_ARCHIVE_BYTES.div_ceil(3) * 4 + 1024)
         .await
         .map_err(|_| {
@@ -183,16 +196,25 @@ async fn submit(pool: PgPool, request: Request, installing: bool) -> Result<Resp
                 "Il file supera la dimensione consentita.",
             )
         })?;
-    let decoded = tokio::task::spawn_blocking(move || decode(&bytes))
+    Ok((parts.headers, bytes))
+}
+
+pub(super) async fn decode_upload(
+    bytes: impl AsRef<[u8]> + Send + 'static,
+) -> Result<std::result::Result<DecodedArchive, Vec<ValidationError>>> {
+    tokio::task::spawn_blocking(move || decode(bytes.as_ref()))
         .await
-        .map_err(|_| Problem::internal())?;
-    let decoded = match decoded {
+        .map_err(|_| Problem::internal())
+}
+
+async fn submit(pool: PgPool, request: Request, installing: bool) -> Result<Response> {
+    let (headers, bytes) = read_upload(&pool, request).await?;
+    let decoded = match decode_upload(bytes).await? {
         Ok(pack) => pack,
         Err(errors) => return Ok(rejected(errors, installing, json!({}))),
     };
-    let mut tx = owner_tx(&pool, &parts.headers).await?;
-    let mut report = json!({"name":decoded.pack.manifest.name,"packId":decoded.pack.manifest.id,
-        "version":decoded.pack.manifest.version,"entryCount":decoded.pack.entries.len(),"valid":true,"errors":[]});
+    let (mut tx, _) = owner_tx(&pool, &headers).await?;
+    let mut report = pack_report(&decoded);
     match store::assess_upload(&mut tx, &decoded, installing).await? {
         Assessment::Invalid(errors) => Ok(rejected(errors, installing, report)),
         Assessment::Valid(candidate) => {

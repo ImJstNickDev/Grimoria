@@ -1,4 +1,7 @@
-use std::io::{Cursor, Write};
+use std::{
+    io::{Cursor, Write},
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -75,6 +78,333 @@ async fn install(app: &Router, owner: &str, pack: &Value) -> Uuid {
     let (status, response) = call(app, owner, "install", pack).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     serde_json::from_value(response["releaseId"].clone()).unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn batch_pins_cross_pack_references_and_replays_the_atomic_install(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let batch = format!("batches/{}", Uuid::new_v4());
+    let base = base();
+    let supplement_zip = archive_members(&supplement(), &[]);
+    let selection = json!({"fileCount": 2});
+    let admin = actor(&pool, "admin").await;
+    for (path, body) in [
+        ("files/0", &supplement_zip),
+        ("progress", &Value::Null),
+        ("validate", &selection),
+        ("install", &selection),
+    ] {
+        assert_eq!(
+            call(&app, &admin, &format!("{batch}/{path}"), body).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    for (index, pack) in [&supplement_zip, &base].into_iter().enumerate() {
+        let endpoint = format!("{batch}/files/{index}");
+        let (status, staged) = call(&app, &owner, &endpoint, pack).await;
+        assert_eq!(status, StatusCode::OK, "{staged}");
+        assert_eq!(staged["status"], "staged", "{staged}");
+        assert_eq!(call(&app, &owner, &endpoint, pack).await.1, staged);
+    }
+    assert_eq!(
+        call(&app, &owner, &format!("{batch}/files/1"), &supplement_zip)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (_, staged) = call(&app, &owner, &format!("{batch}/progress"), &Value::Null).await;
+    assert_eq!(staged["status"], "staged");
+    assert_eq!(staged["completed"], 2);
+
+    let (status, preview) = call(&app, &owner, &format!("{batch}/validate"), &selection).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["status"], "candidate", "{preview}");
+    assert_eq!(preview["files"][0]["packId"], "demo.mirror");
+    assert_eq!(preview["files"][1]["packId"], "demo.almanac");
+    assert_eq!(preview["files"][0]["alreadyInstalled"], false);
+    let (_, listing) = call(&app, &owner, "releases", &Value::Null).await;
+    assert_eq!(listing["releases"], json!([]));
+
+    let endpoint = format!("{batch}/install");
+    let (first, replay) = tokio::join!(
+        call(&app, &owner, &endpoint, &selection),
+        call(&app, &owner, &endpoint, &selection)
+    );
+    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+    assert_eq!(first, replay);
+    assert_eq!(first.1["status"], "installed", "{}", first.1);
+    let a: Uuid = serde_json::from_value(first.1["files"][1]["releaseId"].clone()).unwrap();
+    let b: Uuid = serde_json::from_value(first.1["files"][0]["releaseId"].clone()).unwrap();
+    let target: Uuid = sqlx::query_scalar(
+        "SELECT target_release_id FROM grimoria.catalog_relations WHERE release_id=$1",
+    )
+    .bind(b)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(target, a);
+    let (_, progress) = call(&app, &owner, &format!("{batch}/progress"), &Value::Null).await;
+    assert_eq!(
+        progress,
+        json!({"status":"installed","completed":2,"total":2})
+    );
+
+    let second = format!("batches/{}", Uuid::new_v4());
+    let a2 = {
+        let mut a2 = base;
+        a2["manifest"]["version"] = json!("2.0.0");
+        a2
+    };
+    let a2_id = install(&app, &owner, &a2).await;
+    assert_ne!(a, a2_id);
+    assert_eq!(
+        call(&app, &owner, &format!("{second}/files/0"), &supplement_zip)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, installed) = call(
+        &app,
+        &owner,
+        &format!("{second}/install"),
+        &json!({"fileCount":1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["files"][0]["alreadyInstalled"], true);
+    assert_eq!(installed["files"][0]["releaseId"], json!(b));
+
+    let third = format!("batches/{}", Uuid::new_v4());
+    let mut new_supplement = supplement();
+    new_supplement["manifest"]["version"] = json!("1.1.0");
+    assert_eq!(
+        call(&app, &owner, &format!("{third}/files/0"), &new_supplement)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, installed) = call(
+        &app,
+        &owner,
+        &format!("{third}/install"),
+        &json!({"fileCount":1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["files"][0]["alreadyInstalled"], false);
+    let c: Uuid = serde_json::from_value(installed["files"][0]["releaseId"].clone()).unwrap();
+    let exact: Uuid = sqlx::query_scalar(
+        "SELECT dependency_release_id FROM grimoria.catalog_dependencies WHERE release_id=$1",
+    )
+    .bind(c)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(exact, a);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn batch_rejects_an_incomplete_or_invalid_selection_without_installing_any_file(
+    pool: PgPool,
+) {
+    let (app, owner) = setup(&pool).await;
+    let batch = format!("batches/{}", Uuid::new_v4());
+    let selection = json!({"fileCount":2});
+    assert_eq!(
+        call(&app, &owner, &format!("{batch}/files/0"), &base())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let endpoint = format!("{batch}/install");
+    let (status, incomplete) = call(&app, &owner, &endpoint, &selection).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{incomplete}");
+    assert_eq!(incomplete["files"][1]["errors"][0]["code"], "missing_file");
+    let mut broken = supplement();
+    broken["entries"][0]["relations"][0]["target"] = json!("class.glass2024.missing");
+    assert_eq!(
+        call(&app, &owner, &format!("{batch}/files/1"), &broken)
+            .await
+            .1["status"],
+        "staged"
+    );
+    let (status, invalid) = call(&app, &owner, &endpoint, &selection).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{invalid}");
+    assert_eq!(
+        invalid["files"][1]["errors"][0]["code"],
+        "unresolved_reference"
+    );
+    let (_, listing) = call(&app, &owner, "releases", &Value::Null).await;
+    assert_eq!(listing["releases"], json!([]));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn batch_progress_tracks_processed_files_before_the_commit(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let batch = format!("batches/{}", Uuid::new_v4());
+    let path = "assets/glimmer.txt";
+    let content = b"synthetic bulletin";
+    let mut extra = supplement();
+    extra["manifest"]["assets"] =
+        json!([{"path":path,"sha256":format!("{:x}", Sha256::digest(content))}]);
+    for (index, pack) in [archive(&extra, path, content), base()].iter().enumerate() {
+        let (_, staged) = call(&app, &owner, &format!("{batch}/files/{index}"), pack).await;
+        assert_eq!(staged["valid"], true, "{staged}");
+    }
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE grimoria.catalog_assets IN SHARE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let worker = tokio::spawn({
+        let (app, owner, batch) = (app.clone(), owner.clone(), batch.clone());
+        async move {
+            call(
+                &app,
+                &owner,
+                &format!("{batch}/install"),
+                &json!({"fileCount":2}),
+            )
+            .await
+        }
+    });
+    let current = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let (_, current) = call(&app, &owner, &format!("{batch}/progress"), &Value::Null).await;
+            if current["status"] == "installing" && current["completed"] == 1 {
+                break current;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(current["total"], 2);
+    assert_eq!(
+        call(&app, &owner, "releases", &Value::Null).await.1["releases"],
+        json!([])
+    );
+    gate.commit().await.unwrap();
+    let (status, installed) = worker.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    let (_, current) = call(&app, &owner, &format!("{batch}/progress"), &Value::Null).await;
+    assert_eq!(
+        current,
+        json!({"status":"installed","completed":2,"total":2})
+    );
+    assert_eq!(
+        call(&app, &owner, "releases", &Value::Null).await.1["releases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn batch_reports_exact_dependency_errors_duplicate_releases_and_cycles(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let base = base();
+    let mut unavailable = supplement();
+    unavailable["manifest"]["dependencies"][0]["version"] = json!("2.0.0");
+    let batch = format!("batches/{}", Uuid::new_v4());
+    for (index, pack) in [base.clone(), base.clone(), unavailable].iter().enumerate() {
+        let (status, staged) = call(&app, &owner, &format!("{batch}/files/{index}"), pack).await;
+        assert_eq!(status, StatusCode::OK, "file {index}: {staged}");
+        assert_eq!(staged["valid"], true, "{staged}");
+    }
+    let (_, report) = call(
+        &app,
+        &owner,
+        &format!("{batch}/validate"),
+        &json!({"fileCount":3}),
+    )
+    .await;
+    assert_eq!(report["files"][0]["errors"][0]["code"], "duplicate_release");
+    assert_eq!(report["files"][1]["errors"][0]["code"], "duplicate_release");
+    assert_eq!(
+        report["files"][2]["errors"][0]["code"],
+        "missing_dependency"
+    );
+    assert!(
+        report["files"][2]["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("demo.almanac@2.0.0")
+    );
+
+    let cycle = format!("batches/{}", Uuid::new_v4());
+    let mut cyclic = base;
+    cyclic["manifest"]["dependencies"] = json!([{"id":"demo.mirror","version":"1.0.0"}]);
+    let mut blocked = supplement();
+    blocked["manifest"]["id"] = json!("demo.blocked");
+    for (index, pack) in [cyclic, supplement(), blocked].iter().enumerate() {
+        let (_, staged) = call(&app, &owner, &format!("{cycle}/files/{index}"), pack).await;
+        assert_eq!(staged["valid"], true, "{staged}");
+    }
+    let (_, report) = call(
+        &app,
+        &owner,
+        &format!("{cycle}/validate"),
+        &json!({"fileCount":3}),
+    )
+    .await;
+    assert_eq!(report["files"][0]["errors"][0]["code"], "dependency_cycle");
+    assert_eq!(report["files"][1]["errors"][0]["code"], "dependency_cycle");
+    assert_eq!(
+        report["files"][2]["errors"][0]["code"],
+        "blocked_dependency_cycle"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn batch_maintenance_removes_abandoned_payloads(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let id = Uuid::new_v4();
+    let batch = format!("batches/{id}");
+    assert_eq!(
+        call(&app, &owner, &format!("{batch}/files/0"), &base())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    sqlx::query("UPDATE grimoria.catalog_import_batches SET expires_at=now()-interval '1 minute' WHERE id=$1")
+        .bind(id).execute(&pool).await.unwrap();
+    assert_eq!(
+        call(&app, &owner, &format!("{batch}/progress"), &Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let maintenance = tokio::spawn(platform::catalog::maintain_import_batches(pool.clone()));
+    let removed = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM grimoria.catalog_import_files WHERE batch_id=$1)",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if !exists {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    maintenance.abort();
+    removed.unwrap();
+    assert_eq!(
+        call(&app, &owner, "releases", &Value::Null).await.1["releases"],
+        json!([])
+    );
 }
 
 #[sqlx::test(migrations = false)]

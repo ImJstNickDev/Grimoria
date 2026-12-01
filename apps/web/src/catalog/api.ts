@@ -124,19 +124,6 @@ export function authorizedIllustrationUrl(campaignId: string, entry: CatalogItem
 export const listInstalledReleases = (signal: AbortSignal) =>
   api<{ releases: InstalledRelease[] }>(`${adminCatalogPath}/releases`, { signal });
 
-export function readPack(file: File): Promise<string> {
-  if (!file.name.toLowerCase().endsWith('.zip')) return file.text();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener('load', () => {
-      const encoded = String(reader.result);
-      resolve(JSON.stringify({ archiveBase64: encoded.slice(encoded.indexOf(',') + 1) }));
-    });
-    reader.addEventListener('error', () => reject(reader.error));
-    reader.readAsDataURL(file);
-  });
-}
-
 // The normal JSON client maps errors to ApiError. Keep the report body for pack diagnostics
 // and send raw JSON so the backend can report malformed input with file and field.
 export async function submitPack(operation: 'validate' | 'install', body: string, signal: AbortSignal) {

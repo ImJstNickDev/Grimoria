@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
+import { catalogBatchJourney } from './catalog-batch.test.mjs';
 import { guidedExitJourney } from './exit-journey.mjs';
 import {
   conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney,
@@ -37,6 +38,10 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
 
   await t.test('sottoclassi condizionali, competenze distinte e aumenti parziali sopravvivono al salvataggio', async () => {
     await conditionalOriginsJourney(environment);
+  });
+
+  await t.test('l’Owner importa più pack con dipendenze in un’unica transazione', async () => {
+    await catalogBatchJourney(environment);
   });
 
   if (environment.releasedDrafts) {
