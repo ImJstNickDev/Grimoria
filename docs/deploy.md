@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.3
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.4
 ```
 
 ```sh
@@ -76,7 +76,7 @@ Per validare un file locale con la stessa versione del server si può usare la C
 ```sh
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
-  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.3 validate /manuale.zip
+  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.4 validate /manuale.zip
 ```
 
 Per verificare pacchetti che richiedono altre release, fornire alla CLI anche il file delle dipendenze esatte. Formato e comandi di conversione sono nel [contratto di importazione](../contracts/compendium/import.md).
@@ -115,6 +115,12 @@ Riaprire una bozza guidata in corso e una scheda confermata per controllare le s
 Eseguire e verificare il dump con i comandi riportati sopra mentre è ancora in funzione la v0.4.2. Se `GRIMORIA_IMAGE` è fissata in `.env`, aggiornare il riferimento a `ghcr.io/imjstnickdev/grimoria:0.4.3` dopo il backup. Eseguire `docker compose pull`, `docker compose up -d --wait` e `docker compose ps -a`. Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano `healthy`. Per tornare alla v0.4.2, ripristinare il dump precedente in un volume PostgreSQL separato e avviare lo stack con `ghcr.io/imjstnickdev/grimoria:0.4.2`, conservando il volume aggiornato.
 
 Riaprire una bozza salvata e una scheda confermata per verificare le scelte e i riferimenti alle release dei manuali. Per installare più manuali, usare **Importa e attiva** come descritto in [Installare i manuali](#installare-i-manuali).
+
+### Aggiornare alla v0.4.4
+
+Eseguire e verificare il dump riportato sopra con lo stack ancora alla v0.4.3. Se `GRIMORIA_IMAGE` è fissata in `.env`, aggiornare il riferimento a `ghcr.io/imjstnickdev/grimoria:0.4.4` dopo il backup. Eseguire `docker compose pull`, `docker compose up -d --wait` e `docker compose ps -a`. Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano `healthy`.
+
+Riaprire una bozza del Character Builder ed esaminare la tappa, le scelte salvate e i riferimenti ai manuali. Per ripristinare la v0.4.3, avviare l’immagine corrispondente con il dump precedente ripristinato su un volume separato.
 
 ## Riavvio
 

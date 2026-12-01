@@ -8,9 +8,11 @@ La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) ha dis
 
 La [v0.3.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.3.0) ha introdotto i Content Pack, le release per campagna e l’editor homebrew. La [qualifica dei manuali](../contracts/compendium/manual-verification.md) riporta i conteggi e le lingue disponibili. La v0.4 collega la scheda alle scelte e alle revisioni del Compendium. I due percorsi di ingresso, l’avanzamento narrativo e gli interventi del Dungeon Master sono descritti in [Compendium e Character Builder](compendium.md). Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
 
-La [v0.4.1 pubblicata](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.4.1) ha introdotto la [creazione guidata in undici tappe](compendium.md#creazione-guidata-in-undici-tappe), dagli elementi di origine al profilo del personaggio. Le istruzioni per aggiornare un’istanza e adottare nuove release dei manuali sono nella [guida al deploy](deploy.md#aggiornare-alla-v041).
+La [v0.4.1 pubblicata](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.4.1) ha introdotto la [creazione guidata](compendium.md#creazione-guidata), dagli elementi di origine al profilo del personaggio. Le istruzioni per aggiornare un’istanza e adottare nuove release dei manuali sono nella [guida al deploy](deploy.md#aggiornare-alla-v041).
 
 La [v0.4.2](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.4.2) ha ridotto la latenza del Builder e introdotto le card di origine e classe. La v0.4.3 estende le card con anteprime e dialoghi, rifinisce le scelte e il profilo e permette all’Owner di installare un gruppo di manuali. Comportamenti e vincoli sono nel [contratto del Builder e del Compendium](compendium.md).
+
+La v0.4.4 separa la scelta del lignaggio e del livello dalla classe. La sequenza e il comportamento delle tappe condizionali sono descritti nella [creazione guidata](compendium.md#creazione-guidata).
 
 La v0.5 introduce la [navigazione sul tablet del giocatore](sessione.md#esperienza-durante-la-sessione) con Scheda, Mappa, RTDungeon e Live. Le presentazioni in Live arrivano con la v0.6 e la Mappa VTT con la v0.8. [Navigazione del giocatore su GitHub](https://github.com/ImJstNickDev/Grimoria/issues/276).
 
@@ -37,6 +39,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.4.1](https://github.com/ImJstNickDev/Grimoria/milestone/12) | Creazione guidata a tappe, aumenti di caratteristica, selezione degli incantesimi e acquisti iniziali. |
 | [v0.4.2](https://github.com/ImJstNickDev/Grimoria/milestone/13) | Revisione del Builder su tablet, correttezza delle scelte e dei dati, ripresa della bozza e prestazioni. [Piano del Builder](piano-builder-v0.4.2.md). |
 | [v0.4.3](https://github.com/ImJstNickDev/Grimoria/milestone/14) | Interazioni e regole del Builder, layout adattivo e importazione multipla con dipendenze. |
+| [v0.4.4](https://github.com/ImJstNickDev/Grimoria/milestone/15) | Lignaggi, livello, selezioni per manuale e interazioni delle card del Builder. |
 | [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Navigazione sul tablet, scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, Co-DM e presentazioni sincronizzate. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |

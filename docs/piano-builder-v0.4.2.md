@@ -1,6 +1,6 @@
 # Piano del Character Builder v0.4.2
 
-La creazione guidata deve permettere al giocatore di confrontare le alternative, capire cosa riceve e ritrovare una scelta lasciata a metà. Il [contratto delle tappe](compendium.md#creazione-guidata-in-undici-tappe) descrive il risultato previsto. Questa versione riguarda la creazione guidata. La navigazione durante la partita segue la [milestone v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5).
+La creazione guidata deve permettere al giocatore di confrontare le alternative, capire cosa riceve e ritrovare una scelta lasciata a metà. Il [contratto delle tappe](compendium.md#creazione-guidata) descrive il risultato previsto. Questa versione riguarda la creazione guidata. La navigazione durante la partita segue la [milestone v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5).
 
 ## Evidenze di partenza
 
