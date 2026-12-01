@@ -47,6 +47,22 @@ Una relazione appartiene alla voce di origine e contiene `kind` e `target`. Il t
 
 Le meccaniche possono contenere ulteriori riferimenti `target` tipizzati nel campo `data`. Il validatore controlla l’esistenza anche di questi target. I percorsi di diagnostica JSON sono JSON Pointer RFC 6901. Per esempio, un target errato nella prima relazione della prima voce riceve il percorso `/entries/0/relations/0/target`.
 
+## Selezioni da progressione nel Character Builder
+
+Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo contiene un `id`, un eventuale `count` e un insieme di candidati. Può usare le `categories` dei talenti, le `entries` tipizzate oppure `anyEligible: true`. I candidati rispettano il catalogo autorizzato, i prerequisiti e la ripetibilità del talento.
+
+Il campo facoltativo `spellcasting` definisce le scelte a partire da progressioni cumulative `cantrips`, `prepared` e `spellbook`. A ciascun livello il Builder chiede le nuove selezioni dovute all’aumento della progressione. Gli incantesimi del libro e quelli preparati occupano gruppi distinti. Se esiste un libro, la preparazione usa gli incantesimi già scelti al suo interno, compresi quelli aggiunti nello stesso livello.
+
+- `slots` associa il livello dello slot alla relativa `progression`. Per `pact` si usano le due progressioni `count` e `level`. Le scelte di una classe usano il proprio limite di livello degli incantesimi.
+- `contribution` esprime il `divisor` e l’arrotondamento `rounding` (`up` o `down`) con cui la classe contribuisce agli slot condivisi in una scheda multiclasse.
+- `list.class` indica la classe che fornisce la lista tramite le associazioni `addToSpellList`. Una classe senza `list` usa le proprie associazioni. Se `list` contiene solo `entries`, il Builder propone le sole voci elencate. Dichiarando insieme `class` ed `entries`, il Builder unisce i due insiemi.
+
+Le release che dichiarano già gruppi di scelta espliciti in `choices` possono continuare a usarli.
+
+La classe può dichiarare requisiti, concessioni e scelte specifici per il multiclassing con `multiclassPrerequisites`, `multiclassGrants` e `multiclassChoices`. Un record di livello può dichiarare `replacements` per sostituire un talento o un incantesimo, specificando le opzioni ammesse.
+
+Una modifica a una voce già pubblicata richiede una nuova revisione e una nuova versione del pack. Quando cambia una dipendenza esatta va aggiornata anche la release che la dichiara. I pacchetti v1 precedenti restano importabili. Una progressione disponibile soltanto nella descrizione resta consultabile come testo.
+
 ## Verifica
 
 Dalla radice del repository eseguire `cargo test -p grimoria-compendium --test contract`. Le prove controllano lo schema completo in modalità offline, le edizioni omonime, l’identità dopo un’errata e l’estensione della lista di classe mediante una dipendenza.

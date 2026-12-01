@@ -12,20 +12,20 @@ Documento di progettazione del catalogo, delle regole e dei percorsi di creazion
 
 ## Contratti tra catalogo, motore e scheda
 
-L’architettura proposta usa un Compendium installabile e versionato e un Rules Engine distinto. Il Content Schema v1 è il contratto condiviso da pacchetti, importatori, backend ed editor.
+Grimoria usa un Compendium installabile e versionato e un Rules Engine distinto. Il Content Schema v1 è il contratto condiviso da pacchetti, importatori, backend ed editor.
 
-| Componente | Responsabilità proposta |
+| Componente | Responsabilità |
 | --- | --- |
 | Compendium | Identità e revisioni dei contenuti, fonti, relazioni, traduzioni, metadati delle regole, definizioni dichiarative delle scelte e disponibilità in campagna. |
-| Rules Engine | Interpreta dati strutturati e valuta le regole applicabili. Esempi: calcolo di slot, PF e CA, verifica di prerequisiti, resistenze e scadenza degli effetti. Il Choice Engine interpreta le definizioni delle scelte. |
+| Rules Engine | Valuta prerequisiti e scelte dei livelli, applica concessioni e calcola punteggi, PF, CA, velocità e risorse dalle definizioni installate. Ogni contributo meccanico conserva la propria origine. |
 | Character | Builder, scheda e inventario. Tiene riferimenti statici alle versioni del catalogo, stato dinamico come PF, monete, slot consumati e oggetti posseduti, e valori calcolati come CA, velocità effettiva e bonus. |
 | Platform Core | Campagne, autorizzazioni e rivelazioni per destinatario. Il server valida le operazioni, determina i dati visibili e applica i controlli d'integrità. |
 
-Un **Feature Module** implementa pagine e comportamenti. Un **Content Pack** aggiunge dati dichiarativi installabili. Una meccanica nuova può richiedere un handler nel Rules Engine se va automatizzata. I pacchetti di dati non eseguono codice arbitrario. Il crate `grimoria-compendium` implementa validazione e CLI offline. Server e Studio condividono con il client web lo schema delle categorie. Il Rules Engine e il Builder seguono nella v0.4.
+Un **Feature Module** implementa pagine e comportamenti. Un **Content Pack** aggiunge dati dichiarativi installabili. Una meccanica nuova può richiedere un handler nel Rules Engine se va automatizzata. I pacchetti di dati non eseguono codice arbitrario. Il crate `grimoria-compendium` implementa validazione e CLI offline. Server e Studio condividono con il client web lo schema delle categorie. Il Builder usa il modulo di campagna `character-builder`, che dipende da `compendium`. Il server valuta le scelte sui manuali abilitati e visibili al titolare della scheda.
 
 ## Entità, fonti e pacchetti
 
-| Concetto | Significato proposto |
+| Concetto | Significato |
 | --- | --- |
 | Ruleset | Il regolamento della campagna è il 2024. Un contenuto può provenire da un manuale 5e e conserva l’indicazione della propria fonte ed edizione. |
 | Sourcebook | Provenienza editoriale, per esempio PHB 2014, PHB 2024, Xanathar o Tasha. Il catalogo può includere anche materiale di terze parti, Unearthed Arcana e homebrew. |
@@ -73,22 +73,24 @@ La disponibilità per il Builder dipende dalle impostazioni di campagna e dall'a
 
 ## Rules Engine e autorità del DM
 
-La proposta prevede automazioni configurabili per campagna su singole meccaniche. In modalità manuale o descrittiva si consulta la regola e il tavolo la applica. In modalità assistita il motore suggerisce un calcolo. In modalità automatica lo applica e il DM può correggerlo. Un override regolamentare autorizzato può consentire un talento fuori prerequisiti o un incantesimo senza slot. Il server continua a far rispettare permessi, isolamento e integrità. Alla conferma del lancio si consuma lo slot del livello scelto. Il danno degli incantesimi viene comunicato al Dungeon Master, che applica le variazioni di PF. Vedi [Sessione di gioco](sessione.md).
+La v0.4 applica le tre modalità alla classe armatura. Il Dungeon Master configura la campagna in **Impostazioni**. In manuale il tavolo inserisce la CA, in assistita il giocatore può accettare il valore suggerito, in automatica il motore applica il calcolo e il Dungeon Master può correggerlo. Un’eccezione a un prerequisito si concede a un talento preciso nella bozza. La motivazione e l’autore restano consultabili. Un’eccezione regolamentare richiede comunque accesso alla voce di catalogo interessata.
 
-Il contratto deve coprire **Choices, Grants, Prerequisites, Modifiers, Progression e Resources**. Un modificatore dichiarativo può avere `target`, `operation`, `value`, `unit`, `source` e `condition`. Un modificatore che aggiunge piedi a `movement.walk` contribuisce alla velocità insieme al valore base, ai privilegi, all'equipaggiamento, agli effetti e agli override. L'ordine di composizione, lo stacking e le condizioni formano parte del contratto da discutere. Il motore può usare handler tipizzati per meccaniche complesse.
+Il motore elabora i livelli nell’ordine scelto dal giocatore. Per ogni valore derivato registra i contributi e applica le operazioni dichiarate nel pack. La scheda distingue il massimo calcolato di una risorsa dalla quantità attualmente disponibile. Le regole di sessione per lancio degli incantesimi, danni ed effetti temporizzati sono descritte in [Sessione di gioco](sessione.md).
 
 Le risorse possono avere corrente, massimo, recupero, condizioni d'uso e permessi. Tra gli esempi figurano PF e PF temporanei, spell slot, Pact Magic slot, dadi vita, focus, Wild Shape, Rage e risorse personalizzate. Gli effetti attivi hanno origine, durata, concentrazione, modificatori, condizioni di fine e stacking. Una definizione di oggetto nel catalogo può corrispondere a più istanze di inventario con cariche, condizioni o incantamenti propri.
 
 ## Character Builder e Choice Engine
 
-Nico richiede entrambi i percorsi per portare un personaggio al tavolo.
+In **Personaggi** il giocatore può iniziare una bozza guidata o trascrivere la propria scheda.
 
 - **Creazione guidata.** Il giocatore costruisce il personaggio seguendo le scelte del Compendium. Può anche ricostruire un personaggio già di livello avanzato ripercorrendo le scelte di progressione fino al livello raggiunto.
 - **Trascrizione della scheda attuale.** Il giocatore inserisce direttamente il livello raggiunto e ciò che è scritto sulla scheda, compresi PF attuali e massimi, risorse già consumate, monete, oggetti ricevuti e modifiche del DM. Può completare la trascrizione anche se non ricorda la sequenza delle scelte ai livelli precedenti.
 
 Entrambi i percorsi attivano immediatamente la stessa scheda giocabile, utilizzabile anche per il successivo avanzamento. Ogni giocatore può avere un solo personaggio attivo per campagna. Se la morte rimane confermata dal Dungeon Master, il personaggio è archiviato e il giocatore può crearne un altro. Caso di verifica: trascrivere un personaggio di livello 7 ferito e in possesso di un oggetto assegnato dal Dungeon Master. All’attivazione mantiene i PF e l’inventario trascritti, senza ricevere una seconda volta l’equipaggiamento iniziale.
 
-Durante la trascrizione, se un oggetto già posseduto manca nel Compendium, il giocatore può inserirne direttamente nome e descrizione nell’inventario. Se vuole riutilizzarlo, il DM può salvare quella descrizione come definizione del Compendium e usarla per successive assegnazioni. Il salvataggio nel catalogo lascia al personaggio l’esemplare che possiede già.
+Durante la trascrizione il giocatore registra il livello raggiunto, i PF attuali, massimi e temporanei, gli slot incantesimo e Pact Magic, le altre risorse con valori attuali e massimi, le monete per denominazione, gli effetti attivi e le correzioni del tavolo. Può inserire i sei punteggi riportati sulla scheda e indicare specie, background e livelli di classe conosciuti, anche senza ricordarne le scelte precedenti. La scheda conserva le revisioni esatte dei riferimenti scelti nel Compendium.
+
+Se un oggetto già posseduto manca nel Compendium, il giocatore ne registra nome, descrizione e quantità nell’inventario. Dalla scheda attiva il Dungeon Master può salvarne una definizione riservata nella campagna. La release compare tra i pacchetti disponibili e può essere aggiunta alla selezione dei manuali per gli usi successivi. La stessa richiesta restituisce la definizione già pubblicata, mentre l’esemplare posseduto conserva identità, descrizione e quantità.
 
 **Passaggio di livello.** Il DM decide quando un personaggio sale di livello. Da quel momento il giocatore può completare nel builder le scelte previste dalla sua progressione. Il tavolo non usa punti esperienza: la scheda e il flusso di avanzamento non richiedono un saldo XP o una soglia da raggiungere.
 
@@ -100,42 +102,26 @@ Durante la trascrizione, se un oggetto già posseduto manca nel Compendium, il g
 | 4d6, scarta il più basso | Per ciascuno dei sei valori il giocatore tira quattro d6 fisici, scarta il dado più basso e somma gli altri tre. Inserisce nel builder i sei totali ottenuti al tavolo. |
 | Serie standard | Il giocatore assegna i valori 15, 14, 13, 12, 10 e 8 alle sei caratteristiche, usando ciascun valore una volta. |
 
-Sequenza proposta per la creazione guidata:
+La bozza guidata conserva specie, background, punteggi e classe presa a ciascun livello. Una modifica a monte rivaluta le scelte dipendenti. Il riepilogo distingue opzioni ancora da scegliere, requisiti e concessioni. I pacchetti possono dichiarare sostituzioni di talenti o incantesimi a specifici livelli. Le regole di multiclassing si applicano quando cambia la classe scelta nella progressione.
 
-1. Il builder acquisisce dalla campagna il regolamento, i manuali e il livello iniziale.
-2. Identità e illustrazione, con informazioni pubbliche e segrete.
-3. Classe e specie fra i contenuti consentiti.
-4. Background, scelta del metodo per i punteggi di caratteristica e competenze.
-5. Scelte dinamiche per talenti, tratti, privilegi, sottoclassi e incantesimi.
-6. Equipaggiamento iniziale, assegnato nel contesto autorizzato della creazione.
-7. Riepilogo, calcoli e incompatibilità.
-8. Finalizzazione con attivazione immediata.
-
-Il Compendium fornisce le definizioni delle scelte e il Choice Engine le interpreta. Questo esempio sintetico esprime una scelta di due abilità che conferisce competenze. I nomi dei campi riprendono l'esempio del brainstorming.
+Il pacchetto può rappresentare una scelta di due competenze nel campo `choices`. Le tre abilità di questo esempio sono voci dello stesso catalogo.
 
 ```json
 {
-  "id": "class.example.skill-proficiencies",
-  "type": "choice",
-  "selection": { "min": 2, "max": 2 },
-  "options": {
-    "type": "skill",
-    "allowed": ["skill.example.orientation", "skill.example.observation", "skill.example.balance"]
-  },
-  "grants": { "type": "proficiency" }
+  "id": "competenze",
+  "min": 2,
+  "max": 2,
+  "options": [
+    { "id": "orientamento", "grants": [{ "kind": "proficiency", "entry": { "target": "skill.esempio.orientamento" } }] },
+    { "id": "osservazione", "grants": [{ "kind": "proficiency", "entry": { "target": "skill.esempio.osservazione" } }] },
+    { "id": "equilibrio", "grants": [{ "kind": "proficiency", "entry": { "target": "skill.esempio.equilibrio" } }] }
+  ]
 }
 ```
 
-Il modello deve esprimere opzioni condizionali, scelte multiple o annidate, prerequisiti, progressione di classe, multiclassing e concessioni di risorse o modificatori. Il flusso proposto è **bozza salvabile → validazione e calcoli → riepilogo → personaggio attivo**. Cambiando classe o un'altra scelta a monte, si rivalutano le dipendenze e si mantengono le scelte ancora ammissibili. Il Builder è riusabile anche per personaggi con contenuti homebrew, level-up, multiclassing, modifiche autorizzate dal DM e sostituzione di talenti o incantesimi quando prevista dalle regole applicate. AideDD è un riferimento per l'interazione. [AideDD Character Creator](https://www.aidedd.org/dnd-creator/en/)
+## Verifica delle modifiche
 
-## Questioni per il prossimo approfondimento
-
-| Area | Domanda da risolvere |
-| --- | --- |
-| Perimetro iniziale | Quale sequenza di livelli, classi, sottoclassi, background, talenti e incantesimi costituisce il primo percorso 2024 da importare, cercare e usare nel Builder? Quale opzione dei supplementi concordati usare per il primo test integrato? |
-| Aggiornamenti | Come si rivedono le bozze aperte quando cambia il lock? Come si verificano diff, impatto, migrazione volontaria della scheda e ripristino? |
-| Progressione e Choices | Come descrivere livelli 1–20, multiclassing, prerequisiti, scelte annidate, invocazioni, talenti e incantesimi concessi da privilegi o sottoclassi? Quale ordine di risoluzione evita cicli e gestisce scelte precedenti invalidate? |
-| Grants, Modifiers e Resources | Quali tipi di concessione e operazioni sono necessari subito? Come comporre bonus, eccezioni, recuperi ed effetti, e dove registrare origine e override? |
-| Builder | Quando vincolare la bozza a un lock, come rivederla dopo un cambio del catalogo? Quali anomalie sono avvisi superabili dal DM e quali violano autorizzazioni o integrità? |
-
-Nella sequenza di sviluppo proposta, le fondamenta e il Platform Core precedono lo sviluppo del Compendium. Le decisioni sul Content Schema vengono prima della scheda e del Builder. I test d'integrazione proposti coprono importazioni, permessi, isolamento e protezione degli spoiler. Il ripristino dell'istanza deve considerare PostgreSQL, pacchetti installati e asset.
+- Il [motore di costruzione](../crates/compendium/src/builder/mod.rs) accetta input e catalogo già filtrato per il personaggio. L’API [Builder](../crates/server/src/platform/builder/mod.rs) controlla permessi, revisione della bozza o scheda e disponibilità del modulo.
+- Quando si porta nel Builder un personaggio attivo della v0.3, la scheda si collega alla stessa identità. Inviti, rivelazioni e riferimenti alla campagna continuano a usare l’identificatore originale.
+- L’aggiornamento dei manuali avviene in due passaggi. Il Dungeon Master cambia prima la selezione di campagna, poi apre una scheda interessata, confronta le revisioni e conferma quali riferimenti migrare. Una voce ritirata resta consultabile sulla revisione fissata. Se la scheda o la selezione cambiano dopo l’anteprima, serve un nuovo confronto.
+- Il [collaudo pubblico](../tests/builder/README.md) usa pacchetti sintetici, PostgreSQL, il server e il client di produzione. Le prove con i manuali del tavolo e le rispettive sorgenti appartengono al repository locale dei manuali.
