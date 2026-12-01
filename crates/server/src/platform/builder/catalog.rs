@@ -17,6 +17,9 @@ use uuid::Uuid;
 use super::{performance, storage};
 use crate::platform::{Problem, Result};
 
+mod cache;
+pub(super) use cache::PreviewCache;
+
 #[cfg(test)]
 #[path = "catalog/tests.rs"]
 mod tests;
@@ -43,6 +46,7 @@ pub(super) struct ResolvedEntry {
 pub(super) struct ResolvedCatalog {
     active: BTreeMap<EntryRef, ResolvedEntry>,
     pinned: BTreeMap<EntryRef, ResolvedEntry>,
+    fingerprint: Option<Vec<u8>>,
 }
 
 impl ResolvedCatalog {
@@ -95,6 +99,7 @@ struct Row {
     relations: SqlJson<Vec<Relation>>,
     dependencies: SqlJson<BTreeMap<String, String>>,
     selectable: bool,
+    fingerprint: Option<Vec<u8>>,
 }
 
 impl From<Row> for ResolvedEntry {
@@ -168,7 +173,7 @@ pub(super) async fn active(
     account: Uuid,
     is_dm: bool,
 ) -> Result<ResolvedCatalog> {
-    resolve(tx, campaign, account, is_dm, None, MECHANICAL_KINDS, &[]).await
+    resolve(tx, campaign, account, is_dm, Selection::Guided(None), false).await
 }
 
 pub(super) async fn active_for(
@@ -181,7 +186,15 @@ pub(super) async fn active_for(
     if references.is_empty() {
         return Ok(ResolvedCatalog::default());
     }
-    resolve(tx, campaign, account, is_dm, None, &[], references).await
+    resolve(
+        tx,
+        campaign,
+        account,
+        is_dm,
+        Selection::Exact(references),
+        false,
+    )
+    .await
 }
 
 pub(super) async fn with_pins(
@@ -196,11 +209,15 @@ pub(super) async fn with_pins(
         campaign,
         account,
         is_dm,
-        Some(character),
-        MECHANICAL_KINDS,
-        &[],
+        Selection::Guided(Some(character)),
+        false,
     )
     .await
+}
+
+enum Selection<'a> {
+    Guided(Option<Uuid>),
+    Exact(&'a [EntryRef]),
 }
 
 async fn resolve(
@@ -208,10 +225,13 @@ async fn resolve(
     campaign: Uuid,
     account: Uuid,
     is_dm: bool,
-    character: Option<Uuid>,
-    kinds: &[&str],
-    references: &[EntryRef],
+    selection: Selection<'_>,
+    include_fingerprint: bool,
 ) -> Result<ResolvedCatalog> {
+    let (character, kinds, references) = match selection {
+        Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..]),
+        Selection::Exact(references) => (None, &[][..], references),
+    };
     let sql = performance::phase("catalog_sql");
     let rows = sqlx::query_as::<_, Row>(include_str!("catalog/resolve.sql"))
         .bind(campaign)
@@ -220,12 +240,16 @@ async fn resolve(
         .bind(character)
         .bind(kinds)
         .bind(SqlJson(references))
+        .bind(include_fingerprint)
         .fetch_all(&mut **tx)
         .await?;
     drop(sql);
     performance::count("catalog_rows", rows.len());
     let _map = performance::phase("catalog_map");
-    let mut resolved = ResolvedCatalog::default();
+    let mut resolved = ResolvedCatalog {
+        fingerprint: rows.first().and_then(|row| row.fingerprint.clone()),
+        ..ResolvedCatalog::default()
+    };
     for row in rows {
         let entry = ResolvedEntry::from(row);
         let entries = if entry.engine.selectable {

@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     middleware,
@@ -39,7 +41,9 @@ pub(super) fn routes() -> Router<PgPool> {
         )
         .route(
             "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/evaluate",
-            post(preview),
+            post(preview).layer(Extension(std::sync::Arc::new(
+                catalog::PreviewCache::default(),
+            ))),
         )
         .route(
             "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/activate",
@@ -486,6 +490,7 @@ async fn guided_evaluation(
 
 async fn preview(
     State(pool): State<PgPool>,
+    Extension(cache): Extension<Arc<catalog::PreviewCache>>,
     Path((campaign, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
     Json(mut input): Json<Update>,
@@ -493,10 +498,23 @@ async fn preview(
     let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
     let mut draft = get_draft(&mut tx, campaign, viewer.account, false, id, false).await?;
     prepare_update(&mut draft, &mut input)?;
-    let evaluation = if draft.mode == "guided" {
+    let evaluation = if draft.mode != "guided" {
+        None
+    } else if draft.legacy_character_id.is_some() {
         Some(evaluate_guided(&mut tx, campaign, &draft, &input.build, &input.policy).await?)
     } else {
-        None
+        let catalog = cache.resolve(&mut tx, campaign, draft.account_id).await?;
+        Some(
+            guided_evaluation(
+                &mut tx,
+                campaign,
+                &draft,
+                &input.build,
+                &input.policy,
+                &catalog,
+            )
+            .await?,
+        )
     };
     let commit = performance::phase("commit");
     tx.commit().await?;

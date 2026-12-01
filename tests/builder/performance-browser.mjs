@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 
 // Browser time uses one monotonic clock from the dispatched event to the rendered update.
 export function installBuilderProbe() {
@@ -113,15 +114,40 @@ export function installBuilderProbe() {
   };
 }
 
-export async function networkRtt(context, page, rttMs) {
+export async function networkRtt(_context, page, rttMs) {
   if (!rttMs) return;
-  const session = await context.newCDPSession(page);
-  await session.send('Network.enable');
-  await session.send('Network.emulateNetworkConditions', {
-    offline: false,
-    latency: rttMs,
-    downloadThroughput: -1,
-    uploadThroughput: -1,
+  await page.route(url =>
+    /^\/api\/v1\/campaigns\/[^/]+\/builder\/drafts\/[^/]+(?:\/(?:evaluate|activate))?$/u.test(url.pathname)
+    || (url.pathname === '/health/live' && url.searchParams.has('builder-rtt')), async route => {
+    // Chrome's built-in latency can act as a floor for a slow response. Delay
+    // both directions in the QA relay so RTT also applies to slow loopback fetch.
+    await delay(rttMs / 2);
+    const response = await route.fetch({ maxRedirects: 0 });
+    try {
+      await delay(rttMs / 2);
+      await route.fulfill({ response });
+    } finally {
+      await response.dispose();
+    }
+  });
+}
+
+export function calibrateNetwork(page) {
+  return page.evaluate(async () => {
+    const read = async url => {
+      const start = performance.now();
+      const response = await fetch(url, { cache: 'no-store' });
+      if (!response.ok) throw new Error('Controllo HTTP della rete fallito');
+      await response.text();
+      return performance.now() - start;
+    };
+    const probes = [];
+    for (let index = 0; index < 3; index++) {
+      const loopbackMs = await read('/health/live');
+      const relayedMs = await read('/health/live?builder-rtt');
+      probes.push({ loopbackMs, relayedMs, addedMs: relayedMs - loopbackMs });
+    }
+    return probes;
   });
 }
 
@@ -138,7 +164,7 @@ export async function measure(page, target, { path, method = 'POST', status = 20
   const sample = await handle.jsonValue();
   await handle.dispose();
   assert.equal(sample.status, status);
-  assert.equal(sample.matchingRequests, 1, 'Une seule requête doit correspondre au geste mesuré');
+  assert.equal(sample.matchingRequests, 1, 'Al gesto misurato deve corrispondere una sola richiesta');
   if (path.endsWith('/evaluate')) assert.equal(sample.previewRequests, 1);
   assert.ok(sample.feedbackMs >= 0);
   assert.ok(sample.confirmedMs >= sample.feedbackMs);

@@ -4,7 +4,7 @@ import { cpus, platform, release, totalmem } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
-import { installBuilderProbe, measure } from './performance-browser.mjs';
+import { calibrateNetwork, installBuilderProbe, measure } from './performance-browser.mjs';
 import { summarize } from './performance-report.mjs';
 
 function integer(name, fallback) {
@@ -19,11 +19,12 @@ const trials = integer('GRIMORIA_BUILDER_PERFORMANCE_TRIALS', 30);
 const warmup = integer('GRIMORIA_BUILDER_PERFORMANCE_WARMUP', 2);
 const rttMs = integer('GRIMORIA_BUILDER_PERFORMANCE_RTT', 80);
 const extraEntries = integer('GRIMORIA_BUILDER_PERFORMANCE_ENTRIES', 0);
+const activations = integer('GRIMORIA_BUILDER_PERFORMANCE_ACTIVATIONS', 1);
 const requestedActions = process.env.GRIMORIA_BUILDER_PERFORMANCE_ACTIONS?.split(',');
 const fixture = process.env.GRIMORIA_BUILDER_PERFORMANCE_FIXTURE;
 const output = process.env.GRIMORIA_BUILDER_PERFORMANCE_OUTPUT;
 const expectTiming = process.env.GRIMORIA_BUILDER_PERFORMANCE_REQUIRE_TIMING === '1';
-assert.ok(trials > 0);
+assert.ok(trials > 0 && activations > 0);
 
 const browser = await chromium.launch({ executablePath: process.env.GRIMORIA_BUILDER_BROWSER });
 try {
@@ -43,12 +44,12 @@ try {
       return context;
     },
   };
-  const { profile, actions } = await prepare({ browser: provisioner, origin: origin.origin, rttMs, extraEntries });
+  const { profile, actions } = await prepare({ browser: provisioner, origin: origin.origin, rttMs, extraEntries, activations });
   const selected = actions.filter(action => !requestedActions || requestedActions.includes(action.name));
   if (requestedActions) assert.equal(selected.length, new Set(requestedActions).size, 'Azione sconosciuta');
 
   const result = {
-    profile, extraEntries, rttMs, trials, warmup,
+    profile, extraEntries, rttMs, trials, warmup, activations,
     server: process.env.GRIMORIA_BUILDER_PERFORMANCE_LABEL ?? 'local',
     browser: browser.version(),
     host: { platform: platform(), kernel: release(), cpu: cpus()[0]?.model, logicalCpus: cpus().length, ramBytes: totalmem() },
@@ -62,6 +63,7 @@ try {
     const discard = action.warmup ?? warmup;
     for (let index = 0; index < count + discard; index++) {
       const { target, ...options } = await action.measurement(index);
+      result.networkCalibration ??= await calibrateNetwork(action.page);
       const sample = await measure(action.page, target, options);
       if (index < discard) warmupSamples.push(sample);
       else samples.push(sample);

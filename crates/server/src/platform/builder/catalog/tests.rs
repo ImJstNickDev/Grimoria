@@ -76,6 +76,40 @@ async fn setup(db: &PgPool) {
     .unwrap();
 }
 
+async fn add_player(db: &PgPool) -> Uuid {
+    let other_player = Uuid::from_u128(10);
+    sqlx::query(
+        "WITH new_account AS (
+             INSERT INTO grimoria.accounts (id, username, name, role, password_hash)
+             VALUES ($1,'other-player','Altra persona','member','unused') RETURNING id
+         )
+         INSERT INTO grimoria.memberships (campaign_id,account_id,role)
+         SELECT $2,id,'player' FROM new_account",
+    )
+    .bind(other_player)
+    .bind(CAMPAIGN)
+    .execute(db)
+    .await
+    .unwrap();
+    other_player
+}
+
+async fn reveal(db: &PgPool, release: Uuid) {
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entry_revelations
+                 (campaign_id,account_id,release_id,entry_id,membership_joined_at)
+                 SELECT campaign_id,account_id,$3,$4,joined_at FROM grimoria.memberships
+                 WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(CAMPAIGN)
+    .bind(ACCOUNT)
+    .bind(release)
+    .bind(ENTRY)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn historical_pins_respect_character_scope_and_current_revelations(db: PgPool) {
@@ -100,19 +134,7 @@ async fn historical_pins_respect_character_scope_and_current_revelations(db: PgP
     assert!(restricted.find(&old).is_none());
     assert!(restricted.find(&current).is_none());
 
-    sqlx::query(
-        "INSERT INTO grimoria.catalog_entry_revelations
-                 (campaign_id,account_id,release_id,entry_id,membership_joined_at)
-                 SELECT campaign_id,account_id,$3,$4,joined_at FROM grimoria.memberships
-                 WHERE campaign_id=$1 AND account_id=$2",
-    )
-    .bind(CAMPAIGN)
-    .bind(ACCOUNT)
-    .bind(CURRENT_RELEASE)
-    .bind(ENTRY)
-    .execute(&db)
-    .await
-    .unwrap();
+    reveal(&db, CURRENT_RELEASE).await;
     let revealed = catalog(&db, CHARACTER).await;
     assert_eq!(revealed.find(&old).unwrap().release_id, HISTORICAL_RELEASE);
     assert!(revealed.find_active(&old).is_none());
@@ -121,20 +143,7 @@ async fn historical_pins_respect_character_scope_and_current_revelations(db: PgP
         CURRENT_RELEASE
     );
 
-    let other_player = Uuid::from_u128(10);
-    sqlx::query(
-        "WITH new_account AS (
-             INSERT INTO grimoria.accounts (id, username, name, role, password_hash)
-             VALUES ($1,'other-player','Altra persona','member','unused') RETURNING id
-         )
-         INSERT INTO grimoria.memberships (campaign_id,account_id,role)
-         SELECT $2,id,'player' FROM new_account",
-    )
-    .bind(other_player)
-    .bind(CAMPAIGN)
-    .execute(&db)
-    .await
-    .unwrap();
+    let other_player = add_player(&db).await;
     let mut tx = db.begin().await.unwrap();
     let other_catalog = active(&mut tx, CAMPAIGN, other_player, false)
         .await
@@ -320,4 +329,106 @@ async fn builder_names_prefer_an_exact_language_then_a_variant_then_english(db: 
         .unwrap();
     let english = active(&mut tx, CAMPAIGN, ACCOUNT, false).await.unwrap();
     assert_eq!(resolve_name(english), "Compass");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn preview_reuses_the_catalog_until_language_visibility_or_release_changes(db: PgPool) {
+    setup(&db).await;
+    sqlx::raw_sql(
+        "INSERT INTO grimoria.campaign_catalog_packs (campaign_id,pack_id,release_id)
+             SELECT c.id,r.pack_id,r.id FROM grimoria.campaigns c CROSS JOIN grimoria.catalog_releases r
+             WHERE r.version='1.0.0';
+         INSERT INTO grimoria.catalog_translations (release_id,entry_id,language,name,description,aliases)
+             SELECT release_id,entry_id,'it','Bussola','Esempio sintetico','{}'
+             FROM grimoria.catalog_entries WHERE revision=1",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let other_player = add_player(&db).await;
+    let cache = super::PreviewCache::default();
+    let mut tx = db.begin().await.unwrap();
+    let old = reference("1.0.0", 1);
+    let initial = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    let repeat = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    assert!(std::sync::Arc::ptr_eq(&initial, &repeat));
+    assert_eq!(repeat.find_active(&old).unwrap().metadata.name, "Bussola");
+    let other = cache
+        .resolve(&mut tx, CAMPAIGN, other_player)
+        .await
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(&initial, &other));
+
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_language_preferences (account_id,language) VALUES ($1,'en')",
+    )
+    .bind(ACCOUNT)
+    .execute(&db)
+    .await
+    .unwrap();
+    let english = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    assert_eq!(english.find_active(&old).unwrap().metadata.name, "Compass");
+    assert!(!std::sync::Arc::ptr_eq(&repeat, &english));
+    let other = cache
+        .resolve(&mut tx, CAMPAIGN, other_player)
+        .await
+        .unwrap();
+    assert_eq!(other.find_active(&old).unwrap().metadata.name, "Bussola");
+
+    sqlx::query("UPDATE grimoria.catalog_entries SET visibility='dm' WHERE release_id=$1")
+        .bind(HISTORICAL_RELEASE)
+        .execute(&db)
+        .await
+        .unwrap();
+    let hidden = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    assert!(hidden.find_active(&old).is_none());
+
+    reveal(&db, CURRENT_RELEASE).await;
+    sqlx::query("UPDATE grimoria.campaign_catalog_packs SET release_id=$2 WHERE campaign_id=$1")
+        .bind(CAMPAIGN)
+        .bind(CURRENT_RELEASE)
+        .execute(&db)
+        .await
+        .unwrap();
+    let updated = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    let current = reference("2.0.0", 2);
+    assert!(updated.find_active(&old).is_none());
+    assert_eq!(
+        updated.find_active(&current).unwrap().release_id,
+        CURRENT_RELEASE
+    );
+
+    let other = cache
+        .resolve(&mut tx, CAMPAIGN, other_player)
+        .await
+        .unwrap();
+    assert!(other.find_active(&current).is_none());
+    sqlx::query(
+        "DELETE FROM grimoria.catalog_entry_revelations WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(CAMPAIGN)
+    .bind(ACCOUNT)
+    .execute(&db)
+    .await
+    .unwrap();
+    let concealed = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    assert!(concealed.find_active(&current).is_none());
+
+    reveal(&db, CURRENT_RELEASE).await;
+    let revealed_again = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    assert!(std::sync::Arc::ptr_eq(&updated, &revealed_again));
+
+    sqlx::query(
+        "UPDATE grimoria.memberships SET joined_at=joined_at + interval '1 second'
+         WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(CAMPAIGN)
+    .bind(ACCOUNT)
+    .execute(&db)
+    .await
+    .unwrap();
+    let rejoined = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
+    assert!(rejoined.find_active(&current).is_none());
 }
