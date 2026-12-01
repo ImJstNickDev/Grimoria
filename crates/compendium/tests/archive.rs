@@ -1,6 +1,8 @@
 use std::io::{Cursor, Write};
 
-use grimoria_compendium::archive::{MAX_ARCHIVE_BYTES, decode_archive, verify_assets};
+use grimoria_compendium::archive::{
+    MAX_ARCHIVE_BYTES, decode_archive, is_asset_path, verify_assets,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -126,6 +128,16 @@ fn rejects_noncanonical_asset_paths() {
     let path = "assets/./sample.txt";
     let bytes = package(assets_for(path, CONTENT), vec![(path, CONTENT)]);
     assert_diagnostic(&bytes, path, "unexpected_member");
+
+    let boundary = format!("assets/{}x", "è".repeat(508));
+    assert_eq!(boundary.len(), 1024);
+    assert!(is_asset_path(&boundary));
+
+    let oversized = format!("{boundary}x");
+    assert_eq!(oversized.len(), 1025);
+    assert!(!is_asset_path(&oversized));
+    let bytes = package(assets_for(&oversized, CONTENT), vec![(&oversized, CONTENT)]);
+    assert_diagnostic(&bytes, &oversized, "unexpected_member");
 }
 
 #[test]

@@ -13,6 +13,7 @@ pub const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MEMBER_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MEMBERS: usize = 1024;
+const MAX_ASSET_PATH_BYTES: usize = 1024;
 const MANIFEST: &str = "manifest.json";
 const ENTRIES: &str = "entries.json";
 
@@ -53,6 +54,9 @@ pub fn decode_archive(bytes: &[u8]) -> Result<DecodedArchive, Vec<ValidationErro
 }
 
 pub fn is_asset_path(path: &str) -> bool {
+    if path.len() > MAX_ASSET_PATH_BYTES {
+        return false;
+    }
     path.strip_prefix("assets/").is_some_and(|suffix| {
         suffix.split('/').all(|segment| {
             !matches!(segment, "" | "." | "..")
@@ -74,7 +78,7 @@ pub fn verify_assets(
             return Err(ValidationError::new(
                 format!("/manifest/assets/{index}/path"),
                 "invalid_asset_path",
-                "Expected a safe relative path under assets/",
+                "Expected a safe relative path under assets/ with at most 1024 UTF-8 bytes",
             ));
         }
         if !declared.insert(path.as_str()) {
@@ -167,7 +171,7 @@ fn inspect_archive(
             return Err(ValidationError::new(
                 path,
                 "unexpected_member",
-                "Expected manifest.json, entries.json or a declared path under assets/",
+                "Expected manifest.json, entries.json or a safe path under assets/ with at most 1024 UTF-8 bytes",
             ));
         }
         if !member.is_file()
