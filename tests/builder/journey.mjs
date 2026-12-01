@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { activateDraft, api, campaignName, content, legacyProfile, password, readSheet, saveDraft, standardScores } from './support.mjs';
+import {
+  activateDraft, api, campaignName, content, createDraft, legacyProfile, password, readSheet, saveDraft, seedV042Draft, standardScores,
+} from './support.mjs';
 
 const origin = process.env.GRIMORIA_PUBLIC_ORIGIN;
 const artifacts = process.env.GRIMORIA_BUILDER_ARTIFACTS;
@@ -90,20 +92,25 @@ async function openSheet(page, name, touch = false) {
   await heading(page, name).waitFor();
 }
 
-async function action(page, method, pathname, status, run) {
-  const [response] = await Promise.all([
-    page.waitForResponse(response => response.request().method() === method && new URL(response.url()).pathname === `/api/v1${pathname}`),
-    run(),
-  ]);
-  assert.equal(response.status(), status, `${method} ${pathname}: ${await response.text()}`);
-  return response.json();
+async function action(page, method, pathname, status, run, { readBody = true } = {}) {
+  const response = page.waitForResponse(result =>
+    result.request().method() === method && new URL(result.url()).pathname === `/api/v1${pathname}`,
+  ).then(async result => {
+    if (result.status() !== status) {
+      const body = await result.text().catch(() => '');
+      assert.equal(result.status(), status, `${method} ${pathname}: ${body}`);
+    }
+    return readBody ? result.json() : undefined;
+  });
+  const [value] = await Promise.all([response, run()]);
+  return value;
 }
 
-async function screenshot(page, label, { anchor, viewportOnly = false } = {}) {
+async function screenshot(page, label, { anchor, viewportOnly = false, preserveScroll = false } = {}) {
   if (!artifacts) return;
   await mkdir(artifacts, { recursive: true });
   if (anchor) await anchor.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
-  else await page.evaluate(() => window.scrollTo(0, 0));
+  else if (!preserveScroll) await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(artifacts, `${label}.png`), fullPage: !viewportOnly, animations: 'disabled' });
 }
 
@@ -203,6 +210,25 @@ async function openSpellPicker(page, groupName, mode = 'mouse', rank) {
   return { group, opener, picker };
 }
 
+async function reopenBeforeClose(dialog, opener) {
+  const openingButton = await opener.elementHandle();
+  try {
+    // Close and reopen in the same browser task, before the queued native close.
+    const reopenedAtClose = await dialog.evaluate((modal, button) => {
+      const closed = new Promise(resolve => modal.addEventListener('close', event => {
+        resolve(event.isTrusted && modal.open);
+      }, { once: true }));
+      modal.close();
+      button.focus();
+      button.click();
+      return closed;
+    }, openingButton);
+    assert.equal(reopenedAtClose, true);
+  } finally {
+    await openingButton.dispose();
+  }
+}
+
 async function addSpell(page, groupName, spell, mode = 'mouse') {
   const { group, opener, picker } = await openSpellPicker(page, groupName, mode);
   await actionModes[mode](button(picker, `Aggiungi ${spell}`));
@@ -211,6 +237,65 @@ async function addSpell(page, groupName, spell, mode = 'mouse') {
   await picker.waitFor({ state: 'hidden' });
   await assertFocus(opener);
   await group.getByRole('listitem').getByText(spell, { exact: true }).waitFor();
+}
+
+function kitSource(page, name) {
+  return page.getByRole('region', { name, exact: true });
+}
+
+async function assertCollapsedKit(source, label) {
+  await source.locator('.kit-heading').getByText(label, { exact: true }).waitFor();
+  const modify = button(source, 'Modifica');
+  await modify.waitFor();
+  assert.equal(await modify.getAttribute('aria-expanded'), 'false');
+  const panelId = await modify.getAttribute('aria-controls');
+  await modify.page().waitForFunction(id => {
+    const panel = document.getElementById(id);
+    return panel?.inert && panel.clientHeight === 0;
+  }, panelId);
+}
+
+async function selectKitWithDelayedResponse(page, draftPath, source, name) {
+  const evaluatePath = `/api/v1${draftPath}/evaluate`;
+  const routeMatches = url => url.pathname === evaluatePath;
+  const pending = Promise.withResolvers();
+  const deliver = Promise.withResolvers();
+  const handler = async route => {
+    try {
+      const response = await route.fetch();
+      pending.resolve(response.status());
+      await deliver.promise;
+      await route.fulfill({ response });
+    } catch (error) {
+      pending.reject(error);
+      throw error;
+    }
+  };
+  await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+  await page.route(routeMatches, handler, { times: 1 });
+  const review = await source.evaluateHandle(el => {
+    let seen = false;
+    const observer = new MutationObserver(() => {
+      seen ||= [...el.querySelectorAll('small')].some(label => label.textContent.trim() === 'Da rivedere');
+    });
+    observer.observe(el, { subtree: true, childList: true, characterData: true });
+    return { flashed: () => seen, observer };
+  });
+  try {
+    await choice(source, name).tap();
+    assert.equal(await pending.promise, 200);
+    await source.getByText('Selezionata', { exact: true }).waitFor();
+    assert.equal(await source.getByText('Da rivedere', { exact: true }).count(), 0);
+    await screenshot(page, 'equipaggiamento-scelta-in-attesa', { anchor: source, viewportOnly: true });
+  } finally {
+    deliver.resolve();
+  }
+  await assertCollapsedKit(source, name);
+  assert.equal(await review.evaluate(probe => {
+    probe.observer.disconnect();
+    return probe.flashed();
+  }), false, 'Nessun lampeggio di revisione per una scelta valida');
+  await review.dispose();
 }
 
 async function consultCompendium(page, mode, read) {
@@ -248,7 +333,7 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     await moveToStep(page, 'Competenze e lingue', 'keyboard');
     await page.getByRole('checkbox', { name: 'Sondaggi' }).check();
     await page.getByRole('checkbox', { name: 'Segnali' }).check();
-    assert.equal(await page.getByRole('checkbox', { name: 'Nodi' }).isDisabled(), true);
+    assert.equal(await page.getByRole('checkbox', { name: 'Nodi' }).count(), 0);
     await moveToStep(page, 'Incantesimi e trucchetti', 'keyboard');
     await addSpell(page, 'Luci di segnalazione', 'Stoppino tiepido', 'keyboard');
     await moveToStep(page, 'Equipaggiamento e acquisti', 'keyboard');
@@ -458,6 +543,10 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
 
     const spellRanks = page.getByRole('heading', { name: /^(Trucchetti|Incantesimi di 1° livello)$/u });
     assert.deepEqual(await spellRanks.allTextContents(), ['Trucchetti', 'Incantesimi di 1° livello']);
+    const castingSlots = page.getByRole('region', { name: 'Slot per cerchia', exact: true });
+    await castingSlots.getByRole('term').waitFor();
+    assert.match(await castingSlots.getByRole('term').innerText(), /1ª\s+cerchia/u);
+    assert.equal(await page.getByText(/lanciare un incantesimo.*slot.*superiore/iu).count(), 0);
 
     await addSpell(page, 'Trucchetti da scegliere', 'Lume sul foglio', 'touch');
     const { picker: emptyPrepared } = await openSpellPicker(page, 'Da preparare', 'touch');
@@ -481,6 +570,8 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await inspectLayout(page, '11-incantesimo-tablet-verticale', { viewportOnly: true });
     await page.setViewportSize({ width: 1180, height: 820 });
     await inspectLayout(page, '12-incantesimo-tablet-orizzontale', { viewportOnly: true });
+    await reopenBeforeClose(detail, spellDetails);
+    await detail.getByText(/Controtracciaturadellecorrentiintermediedelbassofondodellestuario/u).waitFor();
     await page.keyboard.press('Escape');
     await detail.waitFor({ state: 'hidden' });
     assert.equal(await search.inputValue(), 'correnti');
@@ -494,12 +585,16 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await actionModes.keyboard(button(book, 'Chiudi il Compendium'));
     await book.waitFor({ state: 'hidden' });
     await assertFocus(bookOpener);
-    const { picker: selectedPrepared } = await openSpellPicker(page, 'Da preparare', 'keyboard');
+    await openSpellPicker(page, 'Da aggiungere al libro', 'keyboard');
+    const preparedOpener = button(page.getByRole('group', { name: 'Da preparare', exact: true }), 'Apri il Compendium');
+    await reopenBeforeClose(book, preparedOpener);
+    const selectedPrepared = page.getByRole('dialog', { name: 'Compendium · Da preparare', exact: true });
     await button(selectedPrepared, 'Aggiungi Piega delle correnti').waitFor();
     assert.equal(await button(selectedPrepared, 'Sigillo di carta').count(), 0);
     await actionModes.keyboard(button(selectedPrepared, 'Aggiungi Piega delle correnti'));
     await selectedPrepared.getByText('1 / 1 selezionati', { exact: true }).waitFor();
     await actionModes.keyboard(button(selectedPrepared, 'Chiudi il Compendium'));
+    await assertFocus(preparedOpener);
 
     await consultCompendium(page, 'touch', async (dialog, search) => {
       await search.fill('Piega delle correnti');
@@ -513,6 +608,9 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await moveToStep(page, 'Classe', 'touch');
     await field(page, 'Livello del personaggio').selectOption('3');
     await moveToStep(page, 'Incantesimi e trucchetti', 'touch');
+    await castingSlots.getByRole('term').nth(1).waitFor();
+    assert.deepEqual((await castingSlots.getByRole('term').allTextContents()).map(text => text.trim().replace(/\s+/gu, ' ')),
+      ['1ª cerchia', '2ª cerchia']);
     const firstRank = 'Incantesimi di 1° livello';
     const secondRank = 'Incantesimi di 2° livello';
     const { picker: pooledBook, opener: pooledOpener } = await openSpellPicker(page, 'Da aggiungere al libro', 'touch', secondRank);
@@ -537,7 +635,13 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await page.getByRole('group', { name: 'Da preparare' }).getByText('Piega delle correnti', { exact: true }).waitFor();
 
     await moveToStep(page, 'Equipaggiamento e acquisti', 'touch');
-    await page.getByRole('radio', { name: 'Fondo per il viaggio' }).tap();
+    const classKit = kitSource(page, 'Ricamatrice di inchiostro');
+    await selectKitWithDelayedResponse(page, draftPath, classKit, 'Fondo per il viaggio');
+    await button(classKit, 'Modifica').tap();
+    await choice(classKit, 'Scorta pronta').waitFor();
+    assert.equal(await choice(classKit, 'Fondo per il viaggio').isChecked(), true);
+    await button(classKit, 'Annulla').tap();
+    await assertCollapsedKit(classKit, 'Fondo per il viaggio');
     await page.getByText('1 × Corredo di marea', { exact: true }).waitFor();
     const shopSearch = field(page, 'Cerca nel catalogo');
     await shopSearch.fill('Faro monumentale');
@@ -550,6 +654,7 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     assert.equal(await field(page, 'Quantità di Perlina per la rete').inputValue(), '5');
     await page.getByText(/1 mr in totale/u).waitFor();
     await button(page, 'Rimuovi Perlina per la rete').tap();
+    await page.getByText('Nessun acquisto selezionato.', { exact: true }).waitFor();
     await shopSearch.fill('Lente della carta segreta');
     await page.getByText('Nessun articolo acquistabile trovato.', { exact: true }).waitFor();
     await shopSearch.fill('Vetrino da mappa');
@@ -561,6 +666,19 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await page.getByText(/6 mo in totale/u).waitFor();
     await inspectLayout(page, '13-carrello-tablet-orizzontale', { anchor: heading(page, 'Dotazione e fondi'), viewportOnly: true });
     await page.setViewportSize({ width: 360, height: 800 });
+    const remove = button(page, 'Rimuovi Vetrino da mappa');
+    await remove.scrollIntoViewIfNeeded();
+    const [removeBox, quantityBox] = await Promise.all([remove.boundingBox(), quantity.boundingBox()]);
+    assert.ok(removeBox.width >= 44 && removeBox.height >= 44, 'Controllo Rimuovi utilizzabile al tocco');
+    assert.ok(Math.abs((removeBox.y + removeBox.height / 2) - (quantityBox.y + quantityBox.height / 2)) <= 2,
+      'Rimuovi e quantità allineati');
+    await quantity.fill('3');
+    await quantity.press('Tab');
+    await assertFocus(remove);
+    await page.getByText(/9 mo in totale/u).waitFor();
+    await quantity.fill('2');
+    await quantity.press('Tab');
+    await page.getByText(/6 mo in totale/u).waitFor();
     await inspectLayout(page, '13-carrello-mobile', { anchor: heading(page, 'Carrello'), viewportOnly: true });
     await page.setViewportSize({ width: 820, height: 1180 });
     await inspectLayout(page, '14-carrello-tablet-verticale', { anchor: heading(page, 'Dotazione e fondi'), viewportOnly: true });
@@ -584,12 +702,19 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
       JSON.stringify(rejected.evaluation.issues));
     await resumeWizard(page, saved, true);
     await heading(page, 'Equipaggiamento e acquisti').waitFor();
+    await assertCollapsedKit(classKit, 'Fondo per il viaggio');
     assert.equal(await quantity.inputValue(), '2');
-    await page.getByRole('radio', { name: 'Scorta pronta' }).tap();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await button(classKit, 'Modifica').tap();
+    await choice(classKit, 'Scorta pronta').tap();
     await page.getByRole('alert').filter({ hasText: /fondi|budget|saldo/u }).waitFor();
     assert.equal(await quantity.inputValue(), '2');
-    await page.getByRole('radio', { name: 'Fondo per il viaggio' }).tap();
+    await assertCollapsedKit(classKit, 'Scorta pronta');
+    await button(classKit, 'Modifica').tap();
+    await choice(classKit, 'Fondo per il viaggio').tap();
     await page.getByText(/6 mo in totale/u).waitFor();
+    await assertCollapsedKit(classKit, 'Fondo per il viaggio');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await moveToStep(page, 'Identità e profilo', 'keyboard');
     await field(page, 'Nome del personaggio').fill(name);
     const profileDraft = await editProfile(page, path, saved);
@@ -632,9 +757,38 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
 
 async function editProfile(page, path, draft) {
   const age = field(page, 'Età');
-  await age.fill('-1');
-  await page.getByRole('alert').filter({ hasText: /numero intero di anni/u }).waitFor();
-  assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+  const neighbours = [age, field(page, 'Altezza'), field(page, 'Peso')];
+  const geometry = () => Promise.all(neighbours.map(el => el.evaluate(input => {
+    const { x, y, width, height } = input.getBoundingClientRect();
+    return [x + window.scrollX, y + window.scrollY, width, height];
+  })));
+  const borderColor = () => age.evaluate(el => getComputedStyle(el).borderTopColor);
+  const normalBorder = await borderColor();
+  const before = await geometry();
+  for (const invalid of ['anni', '-1', '12,5']) {
+    await age.fill(invalid);
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true');
+    const problem = page.getByRole('tooltip').filter({ hasText: /numero intero di anni/u });
+    await problem.waitFor();
+    const id = await problem.getAttribute('id');
+    assert.ok(id && (await age.getAttribute('aria-describedby'))?.split(' ').includes(id));
+    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+    assert.deepEqual(await geometry(), before, 'Età: geometria invariata con un valore non valido');
+    assert.notEqual(await borderColor(), normalBorder, 'Il bordo evidenzia il singolo campo');
+  }
+  await inspectLayout(page, 'profilo-errore-eta-tablet', { anchor: age, viewportOnly: true });
+  await age.fill('');
+  assert.notEqual(await age.getAttribute('aria-invalid'), 'true');
+  assert.deepEqual(await geometry(), before, 'Età: geometria invariata dopo la correzione');
+  await page.setViewportSize({ width: 360, height: 800 });
+  const mobile = await geometry();
+  await age.fill('anni');
+  await age.press('Tab');
+  await age.tap();
+  await page.getByRole('tooltip').filter({ hasText: /numero intero di anni/u }).waitFor();
+  assert.deepEqual(await geometry(), mobile, 'Età: geometria invariata su telefono');
+  await inspectLayout(page, 'profilo-errore-eta-mobile', { anchor: age, viewportOnly: true });
+  await page.setViewportSize({ width: 820, height: 1180 });
   await age.fill('0');
   await field(page, 'Altezza').fill('170,5');
   await field(page, 'Peso').fill('63,25');
@@ -642,29 +796,41 @@ async function editProfile(page, path, draft) {
     assert.equal(await field(page, label).inputValue(), expected);
   }
   await field(page, 'Allineamento').selectOption('neutral');
-  const story = field(page, 'Storia personale');
+  const story = page.getByRole('textbox', { name: 'Backstory', exact: true })
+    .and(page.locator('[contenteditable="true"]'));
   const title = 'Mappa del porto';
-  const text = `${title}\n\nLa carta conserva la strada del ritorno.`;
+  const passage = 'La carta conserva la strada del ritorno. Καλημέρα, 海。';
+  const unsafe = '[link](javascript:alert(1))';
+  const text = `${title}\n\n${passage}\n\n${unsafe}`;
+  const formatted = `**${title}**${text.slice(title.length)}`;
+  await story.waitFor();
   await story.fill(text);
   await story.press('Control+Home');
   await story.press('Shift+End');
   await button(page, 'Grassetto').press('Enter');
-  assert.equal(await story.inputValue(), `**${title}**\n\nLa carta conserva la strada del ritorno.`);
-  const selection = () => story.evaluate(el => [el.selectionStart, el.selectionEnd]);
+  const markdown = () => story.evaluate(el => [...el.children].map(line => line.textContent).join('\n'));
+  assert.equal(await markdown(), formatted);
+  const selection = () => story.evaluate(el => {
+    const range = window.getSelection();
+    return el.contains(range?.anchorNode) && el.contains(range?.focusNode)
+      ? [range.anchorOffset, range.focusOffset, range.toString()] : null;
+  });
   const toggle = button(page, 'Anteprima');
-  const preview = page.getByRole('region', { name: 'Storia personale' });
+  const preview = page.getByRole('region', { name: 'Backstory' });
   for (const [width, height] of [[360, 800], [820, 1180], [1180, 820]]) {
     await page.setViewportSize({ width, height });
     await toggle.scrollIntoViewIfNeeded();
-    const before = await story.boundingBox();
+    const before = await page.locator('.story-code').boundingBox();
     const scroll = await page.evaluate(() => window.scrollY);
     const selected = await selection();
-    await toggle.press('Enter');
+    await actionModes[width === 360 ? 'touch' : 'keyboard'](toggle);
     await preview.locator('strong').filter({ hasText: title }).waitFor();
+    await preview.getByText(passage, { exact: true }).waitFor();
+    assert.equal(await preview.locator('a[href^="javascript:"]').count(), 0);
     assert.deepEqual(await preview.boundingBox(), before, `${width}: stesso spazio per editor e anteprima`);
     assert.equal(await page.evaluate(() => window.scrollY), scroll, `${width}: posizione nello scorrimento`);
     await inspectLayout(page, `profilo-anteprima-${width}`, { anchor: preview, viewportOnly: true });
-    await toggle.press('Enter');
+    await actionModes[width === 360 ? 'touch' : 'keyboard'](toggle);
     await assertFocus(story);
     assert.deepEqual(await selection(), selected);
   }
@@ -672,7 +838,7 @@ async function editProfile(page, path, draft) {
   const saved = await action(page, 'PUT', `${path}/builder/drafts/${draft.id}`, 200, () => button(page, 'Salva bozza').tap());
   assert.deepEqual(saved.build.profile, {
     age: { value: 0, unit: 'year' }, height: { value: 170.5, unit: 'cm' }, weight: { value: 63.25, unit: 'kg' },
-    alignment: { code: 'neutral' }, backstory: `**${title}**\n\nLa carta conserva la strada del ritorno.`,
+    alignment: { code: 'neutral' }, backstory: formatted,
   });
   await resumeWizard(page, saved, true);
   await stepTitle(page, 'Identità e profilo').waitFor();
@@ -680,6 +846,8 @@ async function editProfile(page, path, draft) {
   assert.equal(await field(page, 'Altezza').inputValue(), '170,5');
   assert.equal(await field(page, 'Peso').inputValue(), '63,25');
   assert.equal(await field(page, 'Allineamento').inputValue(), 'neutral');
+  await story.waitFor();
+  assert.equal(await markdown(), formatted);
   return saved;
 }
 
@@ -776,7 +944,7 @@ export async function publishedDraftJourney({ path, dm, challenger, publishedBui
         assert.equal(await choice(page, 'Traghettatore del vecchio estuario').isChecked(), true);
         await moveToStep(page, 'Punteggi di caratteristica', 'keyboard');
         for (const label of ['Forza', 'Destrezza', 'Costituzione', 'Intelligenza', 'Saggezza', 'Carisma']) {
-          await originPip(page, label, '0').waitFor();
+          assert.equal(await originToken(page, 'A', label).getAttribute('aria-pressed'), 'false');
         }
       }
     } finally {
@@ -800,60 +968,79 @@ export async function publishedDraftJourney({ path, dm, challenger, publishedBui
   }
 }
 
-function originPip(page, ability, value) {
-  const group = page.getByRole('group', { name: `Aumenti d’origine di ${ability}`, exact: true });
-  return choice(group, value);
+function originToken(page, token, ability) {
+  return button(page, `Gettone ${token} (+1) — ${ability}`);
 }
 
-async function setOriginPip(page, ability, value, mode) {
-  const radio = originPip(page, ability, value);
-  await radio.and(page.locator('input:enabled')).waitFor();
-  if (mode === 'keyboard') await radio.press('Space');
-  else await radio.locator('xpath=parent::label').tap();
-  assert.equal(await radio.isChecked(), true, `${ability} ${value}`);
+async function toggleOriginToken(page, token, ability, mode, pressed = true) {
+  const control = originToken(page, token, ability);
+  await actionModes[mode](control);
+  assert.equal(await control.getAttribute('aria-pressed'), String(pressed), `${token} ${ability}`);
 }
 
-async function compareCardDetail(page, name, text, step, side, verify) {
+export async function v042DraftJourney(environment) {
+  const { path, publishedBuilder: actor } = environment;
+  const draft = environment.v042Draft ?? await seedV042Draft(environment);
+  const page = await actor.context.newPage();
+  page.setDefaultTimeout(10_000);
+  try {
+    await resumeWizard(page, draft);
+    await stepTitle(page, 'Punteggi di caratteristica').waitFor();
+    assert.equal(await originToken(page, 'A', 'Saggezza').getAttribute('aria-pressed'), 'true');
+    await toggleOriginToken(page, 'A', 'Forza', 'keyboard');
+    await toggleOriginToken(page, 'C', 'Saggezza', 'keyboard');
+    await moveToStep(page, 'Identità e profilo', 'keyboard');
+    await button(page, 'Anteprima').press('Enter');
+    const preview = page.getByRole('region', { name: 'Backstory', exact: true });
+    await preview.locator('strong').getByText('Nella marea', { exact: true }).waitFor();
+    await preview.getByText('Una storia tra le onde. Καλημέρα.', { exact: true }).waitFor();
+    const saved = await action(page, 'PUT', `${path}/builder/drafts/${draft.id}`, 200, () => button(page, 'Salva bozza').click());
+    assert.deepEqual(saved.build.profile, draft.build.profile);
+    assert.deepEqual(saved.build.originAbilityAllocation.increases, { str: 1, wis: 1 });
+    assert.deepEqual(saved.build.originAbilityTokens, { A: 'str', C: 'wis' });
+  } finally {
+    await page.close();
+  }
+}
+
+async function choiceGridState(page) {
+  return page.locator('.choice-index-grid').evaluateAll(grids => ({
+    scroll: window.scrollY,
+    documentHeight: document.documentElement.scrollHeight,
+    grids: grids.map(grid => grid.getBoundingClientRect().toJSON()),
+    selection: grids.flatMap(grid => [...grid.querySelectorAll('input:checked')].map(input => input.getAttribute('aria-labelledby'))),
+  }));
+}
+
+async function compareCardDetail(page, name, text, step, verify) {
   const details = button(page, `Dettagli di ${name}`);
-  const radio = choice(page, name);
-  const wasSelected = await radio.isChecked();
-  await details.press('Enter');
-  const inspector = page.locator('[data-choice-inspector]');
-  const description = inspector.getByText(text, { exact: false });
-  const fullDescription = inspector.getByText('Descrizione completa', { exact: true });
-  await description.or(fullDescription).filter({ visible: true }).waitFor();
-  if (await fullDescription.isVisible()) await fullDescription.press('Enter');
-  await description.waitFor();
-  assert.equal(await radio.isChecked(), wasSelected, 'La consultazione deve mantenere la selezione');
+  const dialog = page.getByRole('dialog', { name, exact: true });
+  const description = dialog.getByText(text, { exact: false });
+  await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+  await page.evaluate(() => document.fonts.ready);
   for (const [width, height] of [[820, 1180], [1180, 820], [360, 800]]) {
     await page.setViewportSize({ width, height });
-    const close = button(page, `Chiudi dettagli di ${name}`);
-    // The inspector changes DOM position through ResizeObserver when the viewport rotates.
-    await page.waitForFunction(({ label, width, side }) => {
-      const card = document.querySelector(`button[aria-label="${label}"]`)?.closest('.choice-card')?.getBoundingClientRect();
-      const pane = document.querySelector('[data-choice-inspector]')?.getBoundingClientRect();
-      if (!card || !pane) return false;
-      if (width === 360) return pane.top >= card.bottom;
-      return side === 'left' ? pane.right <= card.left : pane.left >= card.right;
-    }, { label: `Chiudi dettagli di ${name}`, width, side });
-    if (await fullDescription.isVisible()) {
-      const expanded = await fullDescription.evaluate(el => el.closest('details').open);
-      if (!expanded) await fullDescription.press('Enter');
-    }
+    await details.scrollIntoViewIfNeeded();
+    const before = await choiceGridState(page);
+    await actionModes[width === 820 ? 'keyboard' : 'touch'](details);
+    const close = button(dialog, 'Chiudi');
     await description.waitFor();
-    await verify?.(inspector);
-    assert.equal(await radio.isChecked(), wasSelected, `${name}: la consultazione conserva la selezione a ${width} px`);
-    const target = await close.boundingBox();
-    assert.ok(target && target.width >= 44 && target.height >= 44, `${name}: azione di almeno 44 px`);
+    await verify?.(dialog);
+    assert.deepEqual(await choiceGridState(page), before, `${name}: sfondo invariato a ${width} px`);
+    const [targetWidth, targetHeight] = await close.evaluate(el => [el.offsetWidth, el.offsetHeight]);
+    assert.ok(targetWidth >= 44 && targetHeight >= 44, `${name}: azione di almeno 44 px`);
     const suffix = width === 360 ? 'mobile' : width === 820 ? 'tablet-verticale' : 'tablet-orizzontale';
-    await inspectLayout(page, `${step}-dettaglio-${suffix}`, { viewportOnly: true });
-    await inspectLayout(page, `${step}-dettaglio-scorrimento-${suffix}`, { anchor: description, viewportOnly: true });
+    await inspectLayout(page, `${step}-dettaglio-${suffix}`, { viewportOnly: true, preserveScroll: true });
+    await description.scrollIntoViewIfNeeded();
+    await screenshot(page, `${step}-dettaglio-scorrimento-${suffix}`, { viewportOnly: true, preserveScroll: true });
+    if (width === 820) await page.keyboard.press('Escape');
+    else await close.tap();
+    await dialog.waitFor({ state: 'hidden' });
+    await assertFocus(details);
+    assert.deepEqual(await choiceGridState(page), before, `${name}: sfondo invariato dopo la chiusura`);
     const control = await button(wizardNav(page), 'Avanti').boundingBox();
     assert.ok(control && control.y >= 0 && control.y + control.height <= height + 1, `${name}: azioni accessibili dopo lo scorrimento`);
   }
-  await button(page, `Chiudi dettagli di ${name}`).press('Enter');
-  await description.waitFor({ state: 'hidden' });
-  await assertFocus(details);
   await page.setViewportSize({ width: 820, height: 1180 });
 }
 
@@ -876,7 +1063,7 @@ async function backgroundDetailsBeforeSelection(page, actor, draftPath, draft) {
         'Intelligenza, Carisma', 'Dettagli nella tappa Equipaggiamento e acquisti.'],
     ]) {
       assert.equal(await choice(page, name).isChecked(), false);
-      await compareCardDetail(page, name, description, screenshotName, 'left', async inspector => {
+      await compareCardDetail(page, name, description, screenshotName, async inspector => {
         await heading(inspector, name).waitFor();
         const benefits = inspector.getByRole('list', { name: 'Concessioni dichiarate', exact: true });
         const increases = benefits.getByRole('listitem').filter({ has: heading(page, 'Aumenti di caratteristica') });
@@ -915,7 +1102,7 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     assert.equal(await choice(page, 'Gente di sale').isChecked(), false);
     await selectCard(page, 'Gente di sale', 'keyboard');
     await moveToStep(page, 'Classe', 'touch');
-    await compareCardDetail(page, 'Lettore delle secche', 'Porta con sé le carte delle maree', '18-classe', 'right');
+    await compareCardDetail(page, 'Lettore delle secche', 'Porta con sé le carte delle maree', '18-classe');
     await selectCard(page, 'Scandagliatore dei canali', 'touch');
     const level = field(page, 'Livello del personaggio');
     await level.selectOption('4');
@@ -927,9 +1114,13 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await moveToStep(page, 'Classe', 'touch');
     await field(page, 'Modifica la classe per livello').selectOption('3');
     await selectCard(page, 'Lettore delle secche', 'touch');
+    await compareCardDetail(page, 'Lettore delle secche', 'Porta con sé le carte delle maree', '18-classe-multiclasse', async dialog => {
+      await dialog.getByText(/Livello di classe 2\s*·\s*Personaggio di livello 4/u).waitFor();
+      await dialog.getByText('Sottoclasse al livello di classe 2.', { exact: true }).waitFor();
+    });
     await moveToStep(page, 'Sottoclasse', 'touch');
     await page.getByText('Passo 2 di 11', { exact: true }).waitFor();
-    await compareCardDetail(page, 'Custode del crepuscolo', 'Il custode osserva le luci riflesse sull’acqua', '19-sottoclasse', 'right');
+    await compareCardDetail(page, 'Custode del crepuscolo', 'Il custode osserva le luci riflesse sull’acqua', '19-sottoclasse');
     await selectCard(page, 'Custode del crepuscolo', 'touch');
     const subclass = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(subclass.wizardStep, 'subclass');
@@ -958,38 +1149,52 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     await selectCard(page, 'Fabbricante di boe', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
     await chooseScores(page);
-    await setOriginPip(page, 'Forza', '+1', 'touch');
-    assert.equal(await originPip(page, 'Costituzione', '+1').count(), 0);
+    for (const ability of ['Forza', 'Destrezza', 'Saggezza']) {
+      for (const token of ['A', 'B', 'C']) {
+        assert.equal(await originToken(page, token, ability).getAttribute('aria-pressed'), 'false');
+      }
+    }
+    await toggleOriginToken(page, 'C', 'Forza', 'touch');
+    assert.equal(await originToken(page, 'A', 'Costituzione').count(), 0);
     const partial = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.deepEqual(partial.build.originAbilityAllocation, { source: ref(content.buoyMaker), increases: { str: 1 } });
+    assert.deepEqual(partial.build.originAbilityTokens, { C: 'str' });
     assert.equal(partial.evaluation.stats.values['ability.str'].value, 8);
     assert.equal(partial.evaluation.complete, false);
     await resumeWizard(page, partial, true);
     await stepTitle(page, 'Punteggi di caratteristica').waitFor();
-    assert.equal(await originPip(page, 'Forza', '+1').isChecked(), true);
+    assert.equal(await originToken(page, 'C', 'Forza').getAttribute('aria-pressed'), 'true');
     for (const [width, height] of [[360, 800], [820, 1180], [1180, 820]]) {
       await page.setViewportSize({ width, height });
       await inspectLayout(page, `21-aumenti-parziali-${width}`, { viewportOnly: true });
     }
-    await setOriginPip(page, 'Destrezza', '+2', 'keyboard');
+    await toggleOriginToken(page, 'A', 'Destrezza', 'keyboard');
+    await toggleOriginToken(page, 'B', 'Destrezza', 'keyboard');
     const split = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.deepEqual(split.build.abilities.scores, standardScores);
+    assert.deepEqual(split.build.originAbilityTokens, { A: 'dex', B: 'dex', C: 'str' });
     assert.equal(split.evaluation.stats.values['ability.str'].value, 9);
     assert.equal(split.evaluation.stats.values['ability.dex'].value, 16);
     const dexterity = page.getByRole('row').filter({ has: field(page, 'Base Destrezza') });
     await dexterity.getByRole('cell', { name: '16', exact: true }).waitFor();
     await dexterity.getByRole('cell', { name: '+3', exact: true }).waitFor();
-    assert.equal(await originPip(page, 'Saggezza', '+2').isDisabled(), true);
-    await setOriginPip(page, 'Destrezza', '+1', 'touch');
-    await setOriginPip(page, 'Saggezza', '+1', 'touch');
+    assert.equal(await originToken(page, 'C', 'Destrezza').isDisabled(), true);
+    await resumeWizard(page, split, true);
+    await originToken(page, 'B', 'Destrezza').waitFor();
+    assert.equal(await originToken(page, 'B', 'Destrezza').getAttribute('aria-pressed'), 'true');
+    await toggleOriginToken(page, 'B', 'Saggezza', 'touch');
+    assert.equal(await originToken(page, 'B', 'Destrezza').getAttribute('aria-pressed'), 'false');
+    await toggleOriginToken(page, 'C', 'Forza', 'touch', false);
+    await toggleOriginToken(page, 'C', 'Forza', 'touch');
     const spread = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(spread.evaluation.stats.values['ability.dex'].value, 15);
     assert.equal(spread.evaluation.stats.values['ability.wis'].value, 16);
+    assert.deepEqual(spread.build.originAbilityTokens, { A: 'dex', B: 'wis', C: 'str' });
     await moveToStep(page, 'Competenze e lingue', 'touch');
     const course = page.getByRole('group', { name: 'Addestramento dell’estuario', exact: true });
     const duplicate = course.getByRole('checkbox', { name: 'Sondaggi', exact: true });
-    assert.equal(await duplicate.isDisabled(), true);
-    await course.getByText('Competenza già acquisita.', { exact: true }).waitFor();
+    assert.equal(await duplicate.count(), 0);
+    await page.getByRole('listitem').getByText('Sondaggi', { exact: true }).waitFor();
     await course.getByRole('checkbox', { name: 'Segnali', exact: true }).tap();
     const training = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     const choiceGroup = training.evaluation.choices.find(group => group.label === 'Addestramento dell’estuario');
@@ -997,7 +1202,8 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     assert.equal(choiceGroup.options.find(option => option.id === 'read-soundings')?.issues[0]?.code, 'duplicate_proficiency');
     assert.deepEqual(training.evaluation.retainedChoices[choiceGroup.id], ['read-signals']);
     await moveToStep(page, 'Equipaggiamento e acquisti', 'touch');
-    const gear = page.getByRole('group', { name: 'Dotazione del fabbricante', exact: true });
+    const source = kitSource(page, 'Fabbricante di boe');
+    const gear = source.getByRole('group', { name: 'Dotazione del fabbricante', exact: true });
     const backgroundKit = gear.getByRole('checkbox', { name: 'Corredo per le boe', exact: true });
     await gear.getByText('1 × Corredo di marea', { exact: true }).waitFor();
     await backgroundKit.tap();
@@ -1005,15 +1211,18 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     assert.equal(kit.evaluation.shop.budgetCopper, 200);
     const received = shop => shop.sources.find(row => row.source.entryId === content.buoyMaker);
     assert.deepEqual(received(kit.evaluation.shop).items.map(item => [item.entry.entryId, item.quantity]), [[content.tideKit, 1]]);
+    await assertCollapsedKit(source, 'Corredo per le boe');
+    await button(source, 'Modifica').tap();
     await gear.getByRole('checkbox', { name: 'Fondo per il molo', exact: true }).tap();
     const money = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     assert.equal(money.evaluation.shop.budgetCopper, 700);
     assert.deepEqual(received(money.evaluation.shop).items, []);
+    await assertCollapsedKit(source, 'Fondo per il molo');
     await moveToStep(page, 'Background', 'keyboard');
     await selectCard(page, 'Cartografo dell’estuario', 'keyboard');
     await moveToStep(page, 'Punteggi di caratteristica', 'keyboard');
     const noIncreases = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
-    assert.equal(await originPip(page, 'Forza', '+1').count(), 0);
+    assert.equal(await originToken(page, 'A', 'Forza').count(), 0);
     assert.equal(noIncreases.evaluation.stats.values['ability.str'].value, 8);
     assert.equal(noIncreases.evaluation.stats.values['ability.dex'].value, 14);
     const outdatedStep = await saveDraft(actor, path, noIncreases, { wizardStep: 'subclass' });
@@ -1028,6 +1237,331 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     throw error;
   } finally {
     await page.close();
+  }
+}
+
+export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, owner, ref }) {
+  const pack = JSON.parse(await readFile(new URL('./fixtures/coast.json', import.meta.url), 'utf8'));
+  const { value: installed } = await owner('/admin/catalog/install', { method: 'POST', body: pack });
+  assert.equal(installed.status, 'installed', JSON.stringify(installed));
+  const { value: lock } = await dm.request(`${path}/catalog/lock`);
+  const nextReleases = [...lock.releaseIds, installed.releaseId];
+  const setLock = (releaseIds, expectedReleaseIds) => dm.request(`${path}/catalog/lock`, {
+    method: 'PUT', body: { ruleset: '2024', releaseIds, expectedReleaseIds },
+  });
+  await setLock(nextReleases, lock.releaseIds);
+  const page = await actor.context.newPage();
+  page.setDefaultTimeout(10_000);
+  try {
+    const coast = entryId => ({ packId: 'qa.coast', packVersion: '1.0.0', entryId, revision: 1 });
+    const draft = await saveDraft(actor, path, await createDraft(actor, path, { mode: 'guided' }), {
+      wizardStep: 'features',
+      name: 'Guida delle quattro maree',
+      build: {
+        species: coast('species.costa.four-tides'), classes: [coast('class.costa.reefer')],
+        background: ref(content.bankChartmaker), abilities: { method: 'standard-array', scores: standardScores }, choices: {},
+      },
+    });
+    const draftPath = `${path}/builder/drafts/${draft.id}`;
+    const evaluatePath = `${draftPath}/evaluate`;
+    await resumeWizard(page, draft, true);
+    await stepTitle(page, 'Privilegi di classe').waitFor();
+    const style = page.getByRole('group', { name: 'Stile di combattimento', exact: true });
+    assert.equal(await choice(style, 'Passo di rupe').isDisabled(), true);
+    const tideStyle = choice(style, 'Passo di marea');
+    const foamStyle = choice(style, 'Passo di schiuma');
+    const tideDetails = button(style, 'Dettagli di Passo di marea');
+    await tideDetails.tap();
+    const styleDetails = page.getByRole('dialog', { name: 'Passo di marea', exact: true });
+    await styleDetails.getByText('Mantieni l’equilibrio sui moli quando sale la marea.', { exact: true }).waitFor();
+    await button(styleDetails, 'Chiudi').tap();
+    await assertFocus(tideDetails);
+    assert.equal(await tideStyle.isChecked(), false);
+    await action(page, 'POST', evaluatePath, 200, () => tideStyle.tap());
+    assert.equal(await tideStyle.isChecked(), true);
+    await action(page, 'POST', evaluatePath, 200, () => foamStyle.press('Space'));
+    assert.equal(await foamStyle.isChecked(), true);
+    assert.equal(await tideStyle.isChecked(), false);
+
+    await moveToStep(page, 'Competenze e lingue', 'touch');
+    const languages = groupName => page.getByRole('group', { name: groupName, exact: true });
+    const harbor = languages('Lingue del porto');
+    const explorer = languages('Lingue di Esploratore Esperto');
+    const language = (group, name) => group.getByRole('checkbox', { name, exact: true });
+    const cant = 'Gergo delle lanterne';
+    const island = 'Parlata delle isole';
+    const brine = 'Parlata del sale';
+    await page.getByRole('listitem').getByText(cant, { exact: true }).waitFor();
+    assert.equal(await language(harbor, cant).count() + await language(explorer, cant).count(), 0);
+    await action(page, 'POST', evaluatePath, 200, () => language(harbor, island).tap());
+    await language(explorer, island).waitFor({ state: 'detached' });
+    assert.equal(await language(harbor, island).isChecked(), true);
+    await action(page, 'POST', evaluatePath, 200, () => language(harbor, island).tap());
+    await language(explorer, island).waitFor();
+    await action(page, 'POST', evaluatePath, 200, () => language(explorer, island).tap());
+    await language(harbor, island).waitFor({ state: 'detached' });
+    await action(page, 'POST', evaluatePath, 200, () => language(harbor, brine).tap());
+    await language(explorer, brine).waitFor({ state: 'detached' });
+    await inspectLayout(page, 'competenze-card-lingue-tablet', { anchor: harbor, viewportOnly: true });
+    const stored = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
+    const languageKeys = stored.evaluation.stats.proficiencies.filter(row => row.key.startsWith('language.costa.')).map(row => row.key).sort();
+    assert.deepEqual(languageKeys, ['language.costa.brine', 'language.costa.cant', 'language.costa.island']);
+    const harborChoice = stored.evaluation.choices.find(group => group.label === 'Lingue del porto');
+    assert.ok(harborChoice);
+    const { value: duplicate } = await actor.request(evaluatePath, {
+      method: 'POST', body: {
+        revision: stored.revision, targetLevel: stored.targetLevel, name: stored.name,
+        build: { ...stored.build, choices: { ...stored.build.choices, [harborChoice.id]: ['island'] } },
+      },
+    });
+    assert.ok(duplicate.evaluation.issues.some(issue => issue.code === 'duplicate_proficiency'));
+    assert.notEqual(duplicate.evaluation.stats.proficiencies.find(row => row.key === 'language.costa.island')?.sources.length, 2);
+    await resumeWizard(page, stored, true);
+    assert.equal(await language(harbor, brine).isChecked(), true);
+    assert.equal(await language(explorer, island).isChecked(), true);
+    await desktopWeaponPreview(actor, stored);
+
+    await moveToStep(page, 'Opzioni', 'touch');
+    await page.setViewportSize({ width: 360, height: 800 });
+    const season = page.getByRole('group', { name: 'Stagione del passo fatato', exact: true });
+    for (const [index, [name, phrase]] of [
+      ['Primavera', 'Una fioritura accompagna il passaggio.'],
+      ['Estate', 'Un bagliore caldo accompagna il passaggio.'],
+      ['Autunno', 'Una foglia rossa accompagna il passaggio.'],
+      ['Inverno', 'Una brina sottile accompagna il passaggio.'],
+    ].entries()) {
+      const description = button(season, `Descrizione di ${name}`);
+      await description.scrollIntoViewIfNeeded();
+      const location = await page.evaluate(() => window.scrollY);
+      await actionModes[index % 2 ? 'keyboard' : 'touch'](description);
+      const overlay = page.getByRole('dialog', { name, exact: true });
+      await overlay.getByText(phrase, { exact: true }).waitFor();
+      if (index === 0) await inspectLayout(page, 'passo-fatato-primavera-mobile', { viewportOnly: true, preserveScroll: true });
+      await page.keyboard.press('Escape');
+      await overlay.waitFor({ state: 'hidden' });
+      await assertFocus(description);
+      assert.equal(await page.evaluate(() => window.scrollY), location);
+      assert.equal(await season.getByRole('radio', { checked: true }).count(), 0);
+    }
+    await action(page, 'POST', evaluatePath, 200, () => choice(season, 'Estate').tap());
+    assert.equal(await choice(season, 'Estate').isChecked(), true);
+
+    const mastery = page.getByRole('group', { name: 'Maestria delle armi', exact: true });
+    assert.equal(await mastery.getByText('Arco da rupe', { exact: true }).count(), 0);
+    await button(mastery, 'Dettagli di Bastone della diga').tap();
+    const illustratedWeapon = page.getByRole('dialog', { name: 'Bastone della diga', exact: true });
+    const art = illustratedWeapon.locator('.weapon-art img');
+    await art.waitFor();
+    assert.ok(await art.evaluate(async image => {
+      await image.decode();
+      return image.src.startsWith('blob:') && image.naturalWidth === 320;
+    }), 'Illustrazione della voce autorizzata');
+    await button(illustratedWeapon, 'Chiudi').tap();
+    const weapon = mastery.getByRole('checkbox', { name: 'Lancia da rete', exact: true })
+      .or(choice(mastery, 'Lancia da rete'));
+    const weaponDetails = button(mastery, 'Dettagli di Lancia da rete');
+    await weaponDetails.tap();
+    const weaponDialog = page.getByRole('dialog', { name: 'Lancia da rete', exact: true });
+    for (const text of ['Galleggiante', 'Sospinta']) await weaponDialog.getByText(text, { exact: false }).first().waitFor();
+    await weaponDialog.locator('.weapon-art > span').waitFor();
+    await inspectLayout(page, 'maestria-arma-mobile', { viewportOnly: true, preserveScroll: true });
+    await button(weaponDialog, 'Chiudi').tap();
+    await assertFocus(weaponDetails);
+    assert.equal(await weapon.isChecked(), false);
+    const picked = await action(page, 'POST', evaluatePath, 200, () => weapon.tap());
+    assert.deepEqual(picked.evaluation.stats.weaponMasteries.map(mastered => mastered.entry.entryId), ['weapon.costa.net-spear']);
+    await revokeWeaponBeforeSnapshot(actor, stored, path, installed.releaseId, nextReleases, setLock);
+  } catch (error) {
+    await screenshot(page, 'errore-card-selezione').catch(() => {});
+    throw error;
+  } finally {
+    await page.close();
+    await setLock(lock.releaseIds, nextReleases);
+  }
+}
+
+async function inspectOptionsBeforeSnapshot(actor, draft, inspect) {
+  const context = await actor.context.browser().newContext({
+    baseURL: origin, storageState: await actor.context.storageState(), viewport: { width: 1180, height: 900 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const releaseHandshake = Promise.withResolvers();
+  const releaseCatalog = Promise.withResolvers();
+  const isInitialHandshake = url => url.pathname === '/socket.io/'
+    && url.searchParams.get('transport') === 'polling' && !url.searchParams.has('sid');
+  const isClassCatalog = url => url.pathname.endsWith('/builder/catalog') && url.searchParams.get('kind') === 'class';
+  let closing = false;
+  const hold = (match, gate) => page.route(match, async route => {
+    await gate.promise;
+    if (!closing) await route.continue().catch(() => {});
+  });
+  await hold(isInitialHandshake, releaseHandshake);
+  await hold(isClassCatalog, releaseCatalog);
+  try {
+    await Promise.all([
+      page.waitForRequest(request => isInitialHandshake(new URL(request.url()))),
+      page.waitForRequest(request => isClassCatalog(new URL(request.url()))),
+      resumeWizard(page, draft),
+    ]);
+    await moveToStep(page, 'Opzioni');
+    await page.evaluate(() => document.fonts.ready);
+    await inspect(page, () => releaseHandshake.resolve(), async () => {
+      const received = page.waitForResponse(response => isClassCatalog(new URL(response.url())));
+      releaseCatalog.resolve();
+      const response = await received;
+      assert.equal(response.status(), 200);
+      assert.equal(await response.finished(), null);
+    });
+  } finally {
+    closing = true;
+    releaseHandshake.resolve();
+    releaseCatalog.resolve();
+    await context.close();
+  }
+}
+
+async function desktopWeaponPreview(actor, draft) {
+  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake, finishCatalog) => {
+    const option = page.locator('.step-option').filter({ hasText: 'Lancia da rete' });
+    // Keep the first campaign snapshot pending until the player is already inspecting a card.
+    await option.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, Math.min(120, document.documentElement.scrollHeight - window.innerHeight)));
+    await option.hover({ position: { x: 16, y: 16 } });
+    // Completing a catalog read during hover must preserve the option's detail control.
+    const details = await button(option, 'Dettagli di Lancia da rete').elementHandle();
+    try {
+      await finishCatalog();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await details.evaluate(el => el.isConnected), true, 'La lettura del catalogo lascia montato il controllo');
+    } finally {
+      await details.dispose();
+    }
+    const tooltip = page.getByRole('tooltip').filter({ hasText: 'Maestria · Sospinta' });
+    await tooltip.getByText(/Il colpo spinge il bersaglio verso il mare/u).waitFor();
+    await tooltip.getByText('Galleggiante', { exact: false }).waitFor();
+    await tooltip.locator('.weapon-art > span').waitFor();
+    assert.equal(await option.locator('input').isChecked(), false);
+    await screenshot(page, 'maestria-arma-anteprima-desktop', { viewportOnly: true, preserveScroll: true });
+
+    const pointer = await option.evaluate(el => {
+      const { x, y } = el.getBoundingClientRect();
+      return { x: x + 17, y: y + 17 };
+    });
+    const view = () => option.evaluate((el, point) => ({
+      scroll: window.scrollY,
+      hoveredCard: el.contains(document.elementFromPoint(point.x, point.y)),
+      selection: el.querySelector('input').checked,
+    }), pointer);
+    const before = await view();
+    assert.ok(before.scroll > 0 && before.hoveredCard, 'La scelta è già in consultazione con pagina scorsa');
+    await page.getByText('Collegamento alla diretta…', { exact: true }).waitFor({ state: 'attached' });
+    releaseHandshake();
+    await page.getByText('Diretta sincronizzata', { exact: true }).waitFor({ state: 'attached' });
+    await option.waitFor();
+    const after = await view();
+    await screenshot(page, 'maestria-dopo-sincronizzazione-desktop', { viewportOnly: true, preserveScroll: true });
+    assert.deepEqual(after, before, 'La prima sincronizzazione mantiene posizione, carta puntata e scelta');
+    await tooltip.getByText(/Il colpo spinge il bersaglio verso il mare/u).waitFor();
+    await page.keyboard.press('Escape');
+    await tooltip.waitFor({ state: 'hidden' });
+  });
+}
+
+async function revokeWeaponBeforeSnapshot(actor, draft, path, releaseId, releaseIds, setLock) {
+  const reduced = releaseIds.filter(release => release !== releaseId);
+  const description = 'Il colpo spinge il bersaglio verso il mare.';
+  await inspectOptionsBeforeSnapshot(actor, draft, async (page, releaseHandshake, finishCatalog) => {
+    await finishCatalog();
+    const option = page.locator('.step-option').filter({ hasText: 'Lancia da rete' });
+    const details = button(option, 'Dettagli di Lancia da rete');
+    const tooltip = page.getByRole('tooltip').filter({ hasText: description });
+    const dialog = page.getByRole('dialog', { name: 'Lancia da rete', exact: true });
+    await option.hover({ position: { x: 16, y: 16 } });
+    await tooltip.waitFor();
+    await details.click();
+    await dialog.getByText(description, { exact: true }).waitFor();
+    await setLock(reduced, releaseIds);
+    try {
+      await actor.request(`${path}/catalog/entries/weapon.costa.net-spear?releaseId=${releaseId}&revision=1`, { status: 404 });
+      assert.equal(await dialog.isVisible(), true, 'La nuova autorizzazione non è ancora arrivata al browser');
+      releaseHandshake();
+      await page.getByText('Diretta sincronizzata', { exact: true }).waitFor({ state: 'attached' });
+      await dialog.waitFor({ state: 'hidden' });
+      await stepTitle(page, 'Opzioni').waitFor();
+      await option.waitFor({ state: 'detached' });
+      assert.equal(await tooltip.count(), 0);
+      assert.equal(await page.getByText(description, { exact: true }).count(), 0);
+      await screenshot(page, 'maestria-revocata-prima-sincronizzazione', { viewportOnly: true, preserveScroll: true });
+    } finally {
+      await setLock(releaseIds, reduced);
+    }
+  });
+}
+
+async function desktopOriginOverlay(actor, draft) {
+  const context = await actor.context.browser().newContext({
+    baseURL: origin, storageState: await actor.context.storageState(), viewport: { width: 1920, height: 1080 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  try {
+    await resumeWizard(page, draft);
+    const details = button(page, 'Dettagli di Gente dei fari');
+    await details.scrollIntoViewIfNeeded();
+    const grid = page.locator('.choice-index-grid').first();
+    const desktopGrid = await grid.boundingBox();
+    assert.ok(desktopGrid.width >= 1920 * 0.85, 'La griglia occupa la larghezza utile');
+    assert.ok(desktopGrid.x > 0 && desktopGrid.x < 1920 * 0.09, 'Il margine non limita il Builder a 74 rem');
+    const before = await choiceGridState(page);
+    const tooltip = page.getByRole('tooltip').filter({ hasText: 'I suoi fari segnalano la via verso l’isola.' });
+    const dialog = page.getByRole('dialog', { name: 'Gente dei fari', exact: true });
+    const option = choice(page, 'Gente dei fari');
+    await page.locator('.choice-card').filter({ has: option }).hover({ position: { x: 16, y: 16 } });
+    await tooltip.waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.deepEqual(await choiceGridState(page), before);
+    const bounds = await tooltip.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 1920 && bounds.y + bounds.height <= 1080);
+    await inspectLayout(page, 'specie-anteprima-hover-desktop', { viewportOnly: true, preserveScroll: true });
+    await page.keyboard.press('Escape');
+    await tooltip.waitFor({ state: 'hidden' });
+    await page.mouse.move(0, 0);
+    await page.keyboard.press('Tab');
+    await option.focus();
+    await tooltip.waitFor();
+    await page.evaluate(() => {
+      document.addEventListener('animationstart', event => {
+        if (event.target instanceof HTMLDialogElement) window.builderTestDialogAnimation = event.animationName;
+      }, { capture: true });
+    });
+    await details.press('Enter');
+    await page.waitForFunction(() => Boolean(window.builderTestDialogAnimation));
+    await dialog.waitFor();
+    await tooltip.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await assertFocus(details);
+    assert.deepEqual(await choiceGridState(page), before);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await details.press('Enter');
+    await dialog.waitFor();
+    assert.ok(await dialog.evaluate(el => el.getAnimations().every(animation => {
+      const duration = animation.effect?.getTiming().duration;
+      return typeof duration === 'number' && duration <= 1;
+    })), 'Il movimento ridotto elimina la transizione del dialog');
+    await button(dialog, 'Chiudi').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await assertFocus(details);
+
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    const zoomedOut = await grid.boundingBox();
+    assert.ok(zoomedOut.width > desktopGrid.width + 480, 'La griglia si amplia a zoom ridotto');
+    assert.ok(zoomedOut.x > 0 && zoomedOut.x < 2560 * 0.09, 'Il gutter rimane proporzionato');
+    await inspectLayout(page, 'specie-desktop-zoom-ridotto', { viewportOnly: true });
+  } finally {
+    await context.close();
   }
 }
 
@@ -1047,6 +1581,7 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
   });
   const thumbnailURL = `${path}/catalog/entries/${content.torchfolk}/thumbnail?releaseId=${fixtureRelease}&revision=1`;
   const thumbnail = page.locator('label').filter({ has: choice(page, 'Gente delle fiaccole') }).locator('img');
+  const portraits = page.locator('.choice-card img');
   const placeholder = page.locator('label').filter({ has: choice(page, 'Gente di sale') }).locator('.species-placeholder');
   try {
     const { value: catalog } = await actor.request(`${path}/builder/catalog`);
@@ -1080,24 +1615,52 @@ export async function thumbnailJourney({ path, dm, assetBuilder: actor, owner, r
     assert.equal(await illustratedChoice.getAttribute('aria-labelledby') !== null, true);
     assert.match(await illustratedChoice.getAttribute('aria-describedby'), /-source$/u);
     await placeholder.waitFor();
-    await button(page, 'Dettagli di Gente delle fiaccole').tap();
-    const description = page.getByText(/Ogni viaggiatore accende una fiaccola/u);
-    await description.waitFor();
-    for (const [width, height] of [[820, 1180], [1180, 820], [360, 800]]) {
-      await page.setViewportSize({ width, height });
-      if (width > 360) {
-        const captions = ['Gente delle fiaccole', 'Gente delle vele', 'Gente di sale'];
-        const boxes = await Promise.all(captions.map(name => page.locator('label').filter({ has: choice(page, name) }).boundingBox()));
-        assert.ok(boxes.every(box => box && Math.abs(box.y - boxes[0].y) <= 1), `${width}: dettaglio sotto la griglia delle specie`);
+
+    await portraits.nth(1).waitFor();
+    assert.equal(await portraits.count(), 2);
+    await portraits.evaluateAll(async images => {
+      await Promise.all(images.map(image => image.decode()));
+      window.builderTestPortraits = images.map(image => ({
+        image, src: image.src, width: image.offsetWidth, height: image.offsetHeight,
+      }));
+    });
+    const requestsAfterLoad = [];
+    const watchThumbnail = request => {
+      if (new URL(request.url()).pathname.endsWith('/thumbnail')) requestsAfterLoad.push(new URL(request.url()).pathname);
+    };
+    page.on('request', watchThumbnail);
+    const samePortraits = async () => {
+      assert.deepEqual(await portraits.evaluateAll(images => images.map((image, index) => {
+        const before = window.builderTestPortraits[index];
+        return image === before.image && image.src === before.src
+          && image.offsetWidth === before.width && image.offsetHeight === before.height;
+      })), [true, true], 'Gli stessi due ritratti restano decodificati, senza cambio di URL o misura');
+      assert.deepEqual(requestsAfterLoad, [], 'Cache HTTP disabilitata da Playwright, nessuna nuova richiesta');
+    };
+    try {
+      for (const name of ['Gente delle fiaccole', 'Gente dei fari']) {
+        await action(page, 'POST', `${path}/builder/drafts/${created.id}/evaluate`, 200, async () => {
+          await selectCard(page, name, 'touch');
+          await samePortraits();
+        });
+        await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+        await samePortraits();
       }
-      await description.waitFor();
-      await inspectLayout(page, `17-specie-illustrata-${width}`, { viewportOnly: true });
+    } finally {
+      page.off('request', watchThumbnail);
     }
+
+    await compareCardDetail(page, 'Gente delle fiaccole', /Ogni viaggiatore accende una fiaccola/u, '17-specie-illustrata');
+    await desktopOriginOverlay(actor, created);
+    await button(page, 'Dettagli di Gente delle fiaccole').tap();
+    const description = page.getByRole('dialog', { name: 'Gente delle fiaccole', exact: true });
+    await description.getByText(/Ogni viaggiatore accende una fiaccola/u).waitFor();
 
     await lock(restrictedLock, releaseIds);
     try {
       const unavailable = await actor.context.request.get(`/api/v1${thumbnailURL}`);
       assert.equal(unavailable.status(), 404);
+      await description.waitFor({ state: 'hidden' });
       await choice(page, 'Gente delle fiaccole').waitFor({ state: 'detached' });
       assert.equal(await description.isVisible(), false);
     } finally {
@@ -1328,13 +1891,14 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
       method: 'PUT', body: { ruleset: '2024', releaseIds, expectedReleaseIds },
     });
     try {
-      await action(page, 'GET', draftPath, 200, () => changeLock(reduced, lock.releaseIds));
+      await action(page, 'GET', draftPath, 200, () => changeLock(reduced, lock.releaseIds), { readBody: false });
       await releasePreview(oldCatalog);
+      await saltCard.waitFor();
       assert.equal(await lineage.count(), 0);
     } finally {
       const { value: current } = await dm.request(lockPath);
       if (current.releaseIds.length !== lock.releaseIds.length) {
-        await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, current.releaseIds));
+        await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, current.releaseIds), { readBody: false });
       }
     }
 
@@ -1374,7 +1938,7 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     const revealPath = `${path}/catalog/entries/${content.secretGlass}/revelations/${challenger.id}?releaseId=${releases['qa.atlas']}`;
     const secretName = 'Lente della carta segreta';
     const secretDetail = page.getByText('Mostra una seconda carta.', { exact: true });
-    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'PUT', body: {}, status: 204 }));
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'PUT', body: {}, status: 204 }), { readBody: false });
     await moveToStep(page, 'Equipaggiamento e acquisti');
     await field(page, 'Cerca nel catalogo').fill(secretName);
     await button(page, `Dettagli di ${secretName}`).click();
@@ -1382,7 +1946,7 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     const beforeConceal = holdPreview();
     await button(page, `Aggiungi ${secretName}`).click();
     assert.equal(await beforeConceal.ready.promise, 200);
-    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'DELETE', status: 204 }));
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'DELETE', status: 204 }), { readBody: false });
     await releasePreview(beforeConceal);
     assert.equal(await secretDetail.count(), 0);
     assert.equal(await page.getByText(secretName, { exact: true }).count(), 0);

@@ -119,7 +119,8 @@ export async function prepare({ browser, rttMs, extraEntries, activations = 1 })
     await ensureOpen(caster);
     await step(caster.page, 'Equipaggiamento e acquisti');
     const funds = caster.page.getByRole('radio', { name: 'Fondo per il viaggio', exact: true });
-    if (!await funds.isChecked()) {
+    const summary = caster.page.locator('.kit-heading').getByText('Fondo per il viaggio', { exact: true });
+    if (!await summary.isVisible() && !await funds.isChecked()) {
       await funds.tap();
       await waiting(caster.page);
     }

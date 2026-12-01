@@ -188,7 +188,7 @@
           {@const item = catalogByKey.get(referenceKey(purchase.entry))}
           {@const name = quote?.name ?? item?.name ?? 'Articolo del Compendium'}
           {@const quantityStep = quote?.price.quantityStep ?? item?.price?.quantityStep ?? 1}
-          <li>
+          <li class="shop-cart-row">
             <div class="shop-row-summary">
               <strong>{name}</strong>
               {#if quote}
@@ -201,7 +201,7 @@
                 <span class="campaign-problem" role="alert">{diagnosticLabel(issue)}</span>
               {/each}
             </div>
-            <div class="shop-row-actions campaign-actions">
+            <div class="shop-cart-controls campaign-actions">
               <label class="shop-quantity">
                 Quantità
                 <input type="number" min={quantityStep} max={maxQuantity} step={quantityStep} value={purchase.quantity}
@@ -212,7 +212,9 @@
                     else field.value = String(purchase.quantity);
                   }} />
               </label>
-              <button type="button" aria-label={`Rimuovi ${name}`} disabled={quantityLocked} onclick={() => changeQuantity(purchase.entry, 0)}>Rimuovi</button>
+              <button type="button" class="shop-remove" aria-label={`Rimuovi ${name}`} disabled={quantityLocked} onclick={() => changeQuantity(purchase.entry, 0)}>
+                <span aria-hidden="true">×</span>
+              </button>
             </div>
           </li>
         {/each}
@@ -264,8 +266,14 @@
   .shop-rows > li + li { border-top: 1px solid var(--border, #ffffff24); }
   .shop-row-actions { align-items: end; }
   .shop-entry { flex-basis: 100%; }
+  .shop-cart-row .shop-row-summary { flex: 1 1 12rem; min-inline-size: 0; overflow-wrap: anywhere; }
+  .shop-cart-row .shop-cart-controls { flex-wrap: nowrap; }
   .shop-quantity { display: grid; gap: .2rem; }
-  .shop-quantity input { inline-size: 5.2rem; }
+  .shop-quantity input { box-sizing: border-box; inline-size: 5.2rem; }
+  .shop-remove {
+    display: grid; place-items: center; align-self: end; box-sizing: border-box;
+    inline-size: 2.75rem; min-block-size: 2.75rem; padding: 0; font-size: 1.4rem; line-height: 1;
+  }
   .shop-search input { inline-size: min(100%, 28rem); }
   .shop-search input, .shop-quantity input { min-block-size: 2.75rem; padding: .45rem .65rem; border: 1px solid var(--border, #ffffff24); border-radius: .55rem; background: var(--surface, transparent); color: inherit; }
   .shop-equipped { margin: 0; }

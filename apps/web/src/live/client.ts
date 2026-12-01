@@ -2,6 +2,7 @@ import { io, type Socket } from 'socket.io-client';
 
 export type LiveNotification = { id: string; senderName: string; message: string; createdAt: string };
 export type LivePlayer = { accountId: string; displayName: string };
+export type LiveCheckpoint = { sessionId: string | null; cursor: string | null };
 type LiveStatus = 'idle' | 'connecting' | 'synchronizing' | 'ready' | 'reconnecting' | 'revoked';
 
 export interface LiveState {
@@ -10,7 +11,7 @@ export interface LiveState {
   status: LiveStatus;
   notifications: LiveNotification[];
   onlinePlayers: LivePlayer[] | null;
-  invalidation?: { revision: number; reset: boolean; kinds: string[] };
+  invalidation?: { revision: number; reset: boolean; kinds: string[]; initialSnapshot?: LiveCheckpoint };
 }
 
 export const initialLiveState: LiveState = {
@@ -110,6 +111,7 @@ export function createLiveClient({
   let state = initialLiveState;
   let socket: LiveSocket | undefined;
   let cursor: string | null = null;
+  let synchronized = false;
   let generation = 0;
   let revision = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -124,8 +126,8 @@ export function createLiveClient({
     onChange(state);
   }
 
-  function invalidation(reset: boolean, kinds: string[] = []) {
-    return { revision: ++revision, reset, kinds };
+  function invalidation(reset: boolean, kinds: string[] = [], initialSnapshot?: LiveCheckpoint) {
+    return { revision: ++revision, reset, kinds, initialSnapshot };
   }
 
   function discardProjection() {
@@ -159,6 +161,10 @@ export function createLiveClient({
 
   function applySync(data: Subscription, restoreCampaignView = false) {
     const { sync, sessionId } = data;
+    const initialSnapshot = !synchronized && !restoreCampaignView && sync.mode === 'snapshot' && !sync.events.length
+      ? { sessionId, cursor: sync.cursor }
+      : undefined;
+    synchronized = true;
     const sessionChanged = sessionId !== state.sessionId;
     const reset = sync.mode === 'snapshot' || sessionChanged;
     if (reset) seen.clear();
@@ -181,7 +187,7 @@ export function createLiveClient({
       sessionId,
       notifications: sessionId ? [...notices.values()].filter((notice) => !dismissed.has(notice.id)) : [],
       onlinePlayers: reset ? null : state.onlinePlayers,
-      invalidation: reloadView || kinds.size ? invalidation(reloadView, [...kinds]) : state.invalidation,
+      invalidation: reloadView || kinds.size ? invalidation(reloadView, [...kinds], initialSnapshot) : state.invalidation,
     });
   }
 
@@ -259,6 +265,7 @@ export function createLiveClient({
     clearTimeout(retry);
     clearInterval(heartbeat);
     discardProjection();
+    synchronized = false;
     if (previous?.connected && state.campaignId) {
       previous.emit('unsubscribe', { protocolVersion: 1, campaignId: state.campaignId });
     }

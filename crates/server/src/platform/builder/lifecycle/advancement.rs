@@ -322,6 +322,7 @@ fn preserve_build(previous: &BuilderInput, build: &mut BuilderInput, to_level: u
         || previous.background != build.background
         || previous.abilities != build.abilities
         || build.origin_ability_allocation.is_some()
+        || !build.origin_ability_tokens.is_empty()
         || previous.equipped != build.equipped
         || previous.purchases != build.purchases
         || build

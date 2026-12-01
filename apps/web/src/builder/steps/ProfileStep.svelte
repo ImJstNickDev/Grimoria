@@ -129,6 +129,7 @@
   .profile-details {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    align-items: start;
     gap: .75rem;
   }
 

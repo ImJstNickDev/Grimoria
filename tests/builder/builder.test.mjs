@@ -6,7 +6,7 @@ import { guidedExitJourney } from './exit-journey.mjs';
 import {
   conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney,
   publishDefinition, publishedDraftJourney, responsiveSheets, resumeLegacyGuidedJourney,
-  simpleGuidedJourney, thumbnailJourney,
+  selectionCardsJourney, simpleGuidedJourney, thumbnailJourney, v042DraftJourney,
 } from './journey.mjs';
 import {
   activateDraft, content, createDraft, draftChoice, physicalScores, provision, readSheet, saveDraft, woundedState,
@@ -40,6 +40,10 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
     await conditionalOriginsJourney(environment);
   });
 
+  await t.test('stili, lingue, stagioni e Maestria separano scelta e consultazione', async () => {
+    await selectionCardsJourney(environment);
+  });
+
   await t.test('l’Owner importa più pack con dipendenze in un’unica transazione', async () => {
     await catalogBatchJourney(environment);
   });
@@ -49,6 +53,10 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
       await publishedDraftJourney(environment);
     });
   }
+
+  await t.test('la bozza v0.4.2 preserva un aumento parziale e il Markdown originale', async () => {
+    await v042DraftJourney(environment);
+  });
 
   await t.test('il client riapre la bozza, attiva la scheda e sale di livello dopo lo sblocco', async () => {
     await guidedJourney(environment);

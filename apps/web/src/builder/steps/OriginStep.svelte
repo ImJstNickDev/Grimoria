@@ -1,5 +1,6 @@
 <script lang="ts">
   import { catalogName, referenceKey } from '../api';
+  import type { CatalogDetail } from '../../catalog/api';
   import type { Ability, Benefit, ChoiceView, EntryRef, Grant } from '../api';
   import { backgroundAlternatives, backgroundTargetCategory, declaredBackgroundBenefits } from '../background-preview';
   import { equipmentChoice, wizardSteps } from '../draft-session';
@@ -9,6 +10,7 @@
   import ChoiceCards from './ChoiceCards.svelte';
   import ChoiceField from './ChoiceField.svelte';
   import { catalogCard } from './choice-cards';
+  import type { ChoiceEntryReader } from './choice-entry-reader';
   import EntryDetails from './EntryDetails.svelte';
   import OptionDescription from './OptionDescription.svelte';
 
@@ -29,7 +31,6 @@
       ...catalogCard(entry, available),
       problem: step === 'background' && !available && eligibilityProblem ? diagnosticLabel(eligibilityProblem) : undefined,
     })));
-  const groups = $derived([{id: step, label, cards, selected: entryKey}]);
   const originChoices = $derived(!pending ? evaluation?.choices.filter(choice => sameEntry(choice.source, reference)) ?? [] : []);
   const choices = $derived(originChoices.filter(choice => choice.step === step && !equipmentChoice(choice, evaluation?.choices ?? [])));
   const otherChoices = $derived(originChoices.filter(choice => choice.step !== step || equipmentChoice(choice, evaluation?.choices ?? [])));
@@ -113,13 +114,42 @@
   const movementLabels: Record<string, string> = {
     walk: 'Camminare', climb: 'Scalare', swim: 'Nuotare', fly: 'Volare', burrow: 'Scavare',
   };
+  const speciesSize = $derived(sizes.map(size => sizeLabels[size] ?? size).join(' o '));
+  const speciesMovement = $derived(movement.map(([key, stat]) => {
+    const mode = key.split('.')[1];
+    const unit = stat.unit === 'feet' ? 'ft' : stat.unit;
+    return {key, label: movementLabels[mode] ?? mode, distance: [stat.value, unit].filter(value => value != null).join(' ')};
+  }));
+  const selectedPreview = $derived(step === 'species' ? [
+    ...speciesMovement.map(({label, distance}) => `${label} ${distance}`),
+    ...grants.flatMap(({benefit}) => benefit.kind === 'entry' && benefit.entry ? [benefitName(benefit)] : []),
+    speciesSize && `Taglia ${speciesSize}`,
+  ].filter(Boolean) : [
+    sourceAbilities.length ? `Aumenti di ${sourceAbilities.join(', ')}` : '',
+    ...backgroundCategories.filter(category => category.id !== 'ability').map(category => category.name),
+  ].filter(Boolean));
+  const groups = $derived([{id: step, label, selected: entryKey, cards: cards.map(card => ({
+    ...card,
+    preview: card.id === entryKey ? [...new Set(selectedPreview)].slice(0, 3).join(' · ') : undefined,
+  }))}]);
+
+  function summarizeOrigin(detail: CatalogDetail) {
+    if (step === 'species') return undefined;
+    const benefits = declaredBackgroundBenefits(detail);
+    return [
+      benefits.abilities.length ? `Aumenti di ${benefits.abilities.map(ability => abilityLabels[ability]).join(', ')}` : '',
+      [...benefits.feat.granted].join(', ') || (benefits.feat.hasChoice ? 'Scelta di talento' : ''),
+      [...benefits.proficiency.granted].join(', ') || (benefits.proficiency.hasChoice ? 'Scelta di competenze o lingue' : ''),
+      benefits.equipment.hasChoice ? 'Dotazione con alternative' : benefits.equipment.granted.size ? 'Dotazione iniziale' : '',
+    ].filter(Boolean).join(' · ');
+  }
 </script>
 
 {#snippet grantDetails(grant: Grant, key: string)}
   {@const entry = grant.benefit.entry}
   {@const quantity = grant.benefit.quantity ?? grant.benefit.amount ?? 1}
   {#if entry}
-    <details name={id + '-benefit'} ontoggle={(event) => {
+    <details name={id + '-benefit'} open={openGrant === key} ontoggle={(event) => {
       if (event.currentTarget.open) openGrant = key;
       else if (openGrant === key) openGrant = '';
     }}>
@@ -139,93 +169,122 @@
   </li>
 {/snippet}
 
+{#snippet speciesTraits()}
+  {#if speciesSize || speciesMovement.length}
+    <ul class="builder-chips">
+      {#if speciesSize}<li>Taglia · {speciesSize}</li>{/if}
+      {#each speciesMovement as {key, label, distance} (key)}<li>{label} · {distance}</li>{/each}
+    </ul>
+  {/if}
+  {#if grants.length}
+    <ul class="builder-detail-list">
+      {#each grants as grant, index (grantKey(grant, index))}
+        <li>{@render grantDetails(grant, grantKey(grant, index))}</li>
+      {/each}
+    </ul>
+  {/if}
+  {#if otherChoices.length}
+    <h3>Scelte nelle altre tappe</h3>
+    <ul class="origin-deferred">
+      {#each otherChoices as choice (choice.id)}{@render deferred(choice)}{/each}
+    </ul>
+  {/if}
+{/snippet}
+
+{#snippet selectedBackgroundBenefits()}
+  {#if pending}
+    <p class="campaign-muted" role="status">Aggiornamento dei benefici…</p>
+  {:else if backgroundCategories.length}
+    <ul class="origin-categories" aria-label="Benefici del background">
+      {#each backgroundCategories as category (category.id)}
+        <li>
+          <h3><span aria-hidden="true">{category.icon}</span>{category.name}</h3>
+          {#if category.id === 'ability' && sourceAbilities.length}
+            <p>{sourceAbilities.join(', ')}</p>
+            <p class="campaign-muted">Distribuisci gli aumenti nella tappa Punteggi di caratteristica.</p>
+          {/if}
+          {#if category.id === 'equipment' && (category.grants.length || category.choices.length || shop)}
+            <p>{category.choices.length ? 'Dotazione con alternative' : 'Dotazione disponibile'}</p>
+            <p class="campaign-muted">Rami, quantità e monete nella tappa Equipaggiamento e acquisti.</p>
+          {:else if category.grants.length}
+            <ul class="origin-grants" aria-label="Benefici acquisiti">
+              {#each category.grants as grant, index (grantKey(grant, index))}
+                <li>{#if category.id === 'feat'}{@render grantDetails(grant, grantKey(grant, index))}{:else}
+                  {benefitName(grant.benefit)}
+                {/if}</li>
+              {/each}
+            </ul>
+          {/if}
+          {#if category.choices.length && (category.id !== 'ability' || !sourceAbilities.length)}
+            <ul class="origin-deferred" aria-label="Scelte associate">
+              {#each category.choices as choice (choice.id)}{@render deferred(choice)}{/each}
+            </ul>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
+{#snippet declaredBackgroundDetail(reference: EntryRef, readDetails: ChoiceEntryReader['read'])}
+  <EntryDetails {campaignId} {catalogRevision} {reference} {readDetails} showMetadata={false} showFacts={false} factsFirst>
+    {#snippet children(detail)}
+      {@const declared = declaredBackgroundBenefits(detail)}
+      {@const shown = categories.filter(({id}) => id === 'ability' ? declared.abilities.length
+        : declared[id].granted.size || declared[id].hasChoice)}
+      {#if shown.length}
+        <ul class="origin-categories" aria-label="Concessioni dichiarate">
+          {#each shown as category (category.id)}
+            <li>
+              <h3><span aria-hidden="true">{category.icon}</span>{category.name}</h3>
+              {#if category.id === 'ability'}
+                <p>{declared.abilities.map(ability => abilityLabels[ability]).join(', ')}</p>
+              {:else if category.id === 'equipment'}
+                <p class="campaign-muted">{declared.equipment.hasChoice
+                  ? 'Rami, quantità e monete nella tappa Equipaggiamento e acquisti.'
+                  : 'Dettagli nella tappa Equipaggiamento e acquisti.'}</p>
+              {:else}
+                {@const summary = declared[category.id]}
+                {@const alternatives = backgroundAlternatives(summary)}
+                {#if summary.granted.size}<p>{[...summary.granted].join(', ')}</p>{/if}
+                {#if alternatives.visible.length}
+                  <p class="campaign-muted">Alternative dichiarate · {alternatives.visible.join(', ')}</p>
+                  {#if alternatives.more.length}
+                    <details>
+                      <summary>{alternatives.more.length === 1 ? '1 altra alternativa' : `${alternatives.more.length} altre alternative`}</summary>
+                      <ul class="origin-grants">
+                        {#each alternatives.more as name (name)}<li>{name}</li>{/each}
+                      </ul>
+                    </details>
+                  {/if}
+                {:else if summary.hasChoice && !summary.granted.size}
+                  <p class="campaign-muted">Scelte nella tappa Competenze e lingue.</p>
+                {/if}
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/snippet}
+  </EntryDetails>
+{/snippet}
+
 <div class="builder-sections">
   <ChoiceCards {campaignId} {catalogRevision} {groups} {disabled} {catalogLoading} {catalogUnavailable} illustrated={step === 'species'}
-    side={step === 'background' ? 'left' : 'none'} initialInspector={step === 'background'} showGroupLabels={false}
-    onChoose={(card) => choose(card.reference)}>
-    {#snippet inspector(card, _group, expanded)}
+    previewLinks={step === 'background'} summarize={summarizeOrigin} showGroupLabels={false} onChoose={(card) => choose(card.reference)}>
+    {#snippet details(card, _group, readDetails)}
       {#if card.reference}
-        <section class="builder-card" aria-label={'Dati di ' + card.name}>
-          <h3 class="builder-section-title">{card.name}</h3>
-          {#if step === 'background' && card.id === entryKey}
-            {#if pending}
-              <p class="campaign-muted" role="status">Aggiornamento dei benefici…</p>
-            {:else if backgroundCategories.length}
-              <ul class="origin-categories" aria-label="Benefici del background">
-                {#each backgroundCategories as category (category.id)}
-                  <li>
-                    <h4><span aria-hidden="true">{category.icon}</span>{category.name}</h4>
-                    {#if category.id === 'ability' && sourceAbilities.length}
-                      <p>{sourceAbilities.join(', ')}</p>
-                      <p class="campaign-muted">Distribuisci gli aumenti nella tappa Punteggi di caratteristica.</p>
-                    {/if}
-                    {#if category.id === 'equipment' && (category.grants.length || category.choices.length || shop)}
-                      <p>{category.choices.length ? 'Dotazione con alternative' : 'Dotazione disponibile'}</p>
-                      <p class="campaign-muted">Rami, quantità e monete nella tappa Equipaggiamento e acquisti.</p>
-                    {:else if category.grants.length}
-                      <ul class="origin-grants" aria-label="Benefici acquisiti">
-                        {#each category.grants as grant, index (grantKey(grant, index))}
-                          <li>{#if category.id === 'feat'}{@render grantDetails(grant, grantKey(grant, index))}{:else}
-                            {benefitName(grant.benefit)}
-                          {/if}</li>
-                        {/each}
-                      </ul>
-                    {/if}
-                    {#if category.choices.length && (category.id !== 'ability' || !sourceAbilities.length)}
-                      <ul class="origin-deferred" aria-label="Scelte associate">
-                        {#each category.choices as choice (choice.id)}{@render deferred(choice)}{/each}
-                      </ul>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-          {/if}
-          {#if expanded && step === 'background' && card.id !== entryKey}
-            <EntryDetails {campaignId} {catalogRevision} reference={card.reference} showMetadata={false} showFacts={false} factsFirst>
-              {#snippet children(detail)}
-                {@const declared = declaredBackgroundBenefits(detail)}
-                {@const shown = categories.filter(({id}) => id === 'ability' ? declared.abilities.length
-                  : declared[id].granted.size || declared[id].hasChoice)}
-                {#if shown.length}
-                  <ul class="origin-categories" aria-label="Concessioni dichiarate">
-                    {#each shown as category (category.id)}
-                      <li>
-                        <h4><span aria-hidden="true">{category.icon}</span>{category.name}</h4>
-                        {#if category.id === 'ability'}
-                          <p>{declared.abilities.map(ability => abilityLabels[ability]).join(', ')}</p>
-                        {:else if category.id === 'equipment'}
-                          <p class="campaign-muted">{declared.equipment.hasChoice
-                            ? 'Rami, quantità e monete nella tappa Equipaggiamento e acquisti.'
-                            : 'Dettagli nella tappa Equipaggiamento e acquisti.'}</p>
-                        {:else}
-                          {@const summary = declared[category.id]}
-                          {@const alternatives = backgroundAlternatives(summary)}
-                          {#if summary.granted.size}<p>{[...summary.granted].join(', ')}</p>{/if}
-                          {#if alternatives.visible.length}
-                            <p class="campaign-muted">Alternative dichiarate · {alternatives.visible.join(', ')}</p>
-                            {#if alternatives.more.length}
-                              <details>
-                                <summary>{alternatives.more.length === 1 ? '1 altra alternativa' : `${alternatives.more.length} altre alternative`}</summary>
-                                <ul class="origin-grants">
-                                  {#each alternatives.more as name (name)}<li>{name}</li>{/each}
-                                </ul>
-                              </details>
-                            {/if}
-                          {:else if summary.hasChoice && !summary.granted.size}
-                            <p class="campaign-muted">Scelte nella tappa Competenze e lingue.</p>
-                          {/if}
-                        {/if}
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              {/snippet}
-            </EntryDetails>
-          {:else if expanded}
-            <EntryDetails {campaignId} {catalogRevision} reference={card.reference} showMetadata={false} showFacts={false} />
-          {/if}
-        </section>
+        {#if step === 'background'}
+          {#if card.id === entryKey}{@render selectedBackgroundBenefits()}{/if}
+        {:else if card.id === entryKey}
+          {#if pending}<p class="campaign-muted" role="status">Aggiornamento dei tratti…</p>
+          {:else}{@render speciesTraits()}{/if}
+        {/if}
+        {#if step === 'background' && card.id !== entryKey}
+          {@render declaredBackgroundDetail(card.reference, readDetails)}
+        {:else}
+          <EntryDetails {campaignId} {catalogRevision} reference={card.reference} {readDetails} showMetadata={false} showFacts={false} />
+        {/if}
       {/if}
     {/snippet}
   </ChoiceCards>
@@ -237,26 +296,10 @@
   {/if}
   {#if step === 'species' && reference && cards.some(card => card.id === entryKey)}
     {#if pending}
-      <p class="campaign-muted" role="status">Aggiornamento dei tratti…</p>
-    {:else if grants.length || choices.length || otherChoices.length || movement.length || sizes.length}
-      <section class="builder-card" aria-label="Tratti e lignaggio">
-        <h3 class="builder-section-title">Tratti e lignaggio</h3>
-        {#if sizes.length || movement.length}
-          <ul class="builder-chips">
-            {#if sizes.length}<li>Taglia · {sizes.map(size => sizeLabels[size] ?? size).join(' o ')}</li>{/if}
-            {#each movement as [key, stat] (key)}
-              {@const mode = key.split('.')[1]}
-              <li>{movementLabels[mode] ?? mode} · {stat.value} {stat.unit === 'feet' ? 'ft' : stat.unit ?? ''}</li>
-            {/each}
-          </ul>
-        {/if}
-        {#if grants.length}
-          <ul class="builder-detail-list">
-            {#each grants as grant, index (grantKey(grant, index))}
-              <li>{@render grantDetails(grant, grantKey(grant, index))}</li>
-            {/each}
-          </ul>
-        {/if}
+      <p class="campaign-muted" role="status">Aggiornamento delle scelte della specie…</p>
+    {:else if choices.length}
+      <section class="builder-card" aria-label="Scelte della specie">
+        <h3 class="builder-section-title">Scelte della specie</h3>
         {#each choices as choice (choice.id)}
           <ChoiceField {choice} {input} {onChange} {disabled} {pending}>
             {#snippet optionDetail(option)}
@@ -266,12 +309,6 @@
             {/snippet}
           </ChoiceField>
         {/each}
-        {#if otherChoices.length}
-          <h4>Scelte nelle altre tappe</h4>
-          <ul class="origin-deferred">
-            {#each otherChoices as choice (choice.id)}{@render deferred(choice)}{/each}
-          </ul>
-        {/if}
       </section>
     {/if}
   {:else if step === 'background'}
@@ -283,13 +320,13 @@
 
 <style>
   .origin-categories, .origin-grants, .origin-deferred { list-style: none; margin: 0; padding: 0; }
-  .origin-categories > li { padding-block: .6rem; border-block-start: 1px solid var(--border); }
+  .origin-categories > li { padding-block: .75rem; border-block-start: 1px solid var(--border); }
   .origin-categories > li:last-child { padding-block-end: 0; }
-  .origin-categories h4 { display: flex; align-items: baseline; gap: .45rem; margin: 0 0 .25rem; font: 650 .93rem/1.35 var(--text); }
-  .origin-categories h4 span { color: var(--gold); flex-shrink: 0; }
+  .origin-categories h3 { display: flex; align-items: baseline; gap: .5rem; margin: 0 0 .25rem; font: 650 .93rem/1.35 var(--text); }
+  .origin-categories h3 span { color: var(--gold); flex-shrink: 0; }
   .origin-grants li + li, .origin-deferred li + li { margin-block-start: .25rem; }
   .origin-deferred strong, .origin-deferred span { display: block; }
   .origin-deferred span { font-size: .85rem; }
-  .origin-categories p { margin: 0 0 .2rem; }
-  summary { display: list-item; padding-block: .45rem; min-height: 44px; color: var(--gold); cursor: pointer; }
+  .origin-categories p { margin: 0 0 .25rem; }
+  summary { display: list-item; padding-block: .5rem; min-height: 44px; color: var(--gold); cursor: pointer; }
 </style>

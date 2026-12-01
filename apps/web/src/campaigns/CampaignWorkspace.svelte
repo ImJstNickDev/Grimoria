@@ -5,7 +5,7 @@
   import { hasUnsavedWizardStep, isGuidedBuilder, newBuilderSession } from '../builder/draft-session';
   import Assets from '../assets/Assets.svelte';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
-  import type { LiveClient, LiveState } from '../live/client';
+  import type { LiveCheckpoint, LiveClient, LiveState } from '../live/client';
   import Settings from '../settings/Settings.svelte';
   import { campaignModules, personalSettings } from '../settings/api';
   import { api } from '../ui/api';
@@ -58,6 +58,7 @@
   let seenSettingsRevision = 0;
   let wasReconnecting = false;
   let focusedTitle = false;
+  let openingCheckpoint: LiveCheckpoint | undefined;
   const requests = latestRequest();
 
   const builderDirty = $derived(builderSession.buffer?.dirty || hasUnsavedWizardStep(builderSession.wizard) || builderSession.provisional !== null);
@@ -82,6 +83,7 @@
 
   function clearProjection() {
     requests.cancel();
+    openingCheckpoint = undefined;
     campaign = null;
     people = null;
     modules = [];
@@ -95,12 +97,24 @@
     onBack(true);
   }
 
-  async function refresh(clear = false) {
+  async function refresh(clear = false, initial = false) {
     if (clear) clearProjection();
     const request = requests.begin();
     const path = campaignPath(campaignId);
     loadError = '';
     try {
+      if (initial && matchedLiveState?.status !== 'ready') {
+        // A cursor read before the REST projection lets its first live snapshot
+        // confirm that no visible campaign event occurred in between.
+        const checkpoint = await api<{sessionId: string | null; sync: {mode: string; cursor: string | null}}>(
+          `${path}/sync`, {signal: request.signal},
+        ).catch(() => undefined);
+        if (!request.current() || disposed) return;
+        if (checkpoint?.sync?.mode === 'snapshot' && (checkpoint.sessionId === null || typeof checkpoint.sessionId === 'string')
+          && (checkpoint.sync.cursor === null || typeof checkpoint.sync.cursor === 'string')) {
+          openingCheckpoint = {sessionId: checkpoint.sessionId, cursor: checkpoint.sync.cursor};
+        }
+      }
       const [nextCampaign, nextPeople, nextModules, nextDensity] = await Promise.all([
         api<Campaign>(path, {signal: request.signal}),
         api<People>(`${path}/people`, {signal: request.signal}),
@@ -220,6 +234,12 @@
     const invalidation = state.invalidation;
     if (invalidation && invalidation.revision !== seenRevision) {
       seenRevision = invalidation.revision;
+      const {initialSnapshot} = invalidation;
+      if (initialSnapshot && openingCheckpoint && initialSnapshot.sessionId === openingCheckpoint.sessionId
+        && initialSnapshot.cursor === openingCheckpoint.cursor) {
+        openingCheckpoint = undefined;
+        return;
+      }
       if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed')) {
         untrack(() => {
           const concealed = invalidation.kinds.includes('catalog.concealed');
@@ -255,7 +275,7 @@
     function foreground() {
       if (!document.hidden) updated();
     }
-    void refresh();
+    void refresh(false, true);
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('online', foreground);
     return () => {

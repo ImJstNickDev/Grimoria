@@ -9,7 +9,7 @@
 </script>
 
 {#if choices.length}
-  <ChoiceTree {...props} {choices} groupBySource />
+  <ChoiceTree {...props} {choices} groupBySource dialogDetails />
 {:else if evaluation}
   <p class="campaign-muted">Le fonti scelte non prevedono opzioni in questa tappa.</p>
 {/if}

@@ -468,8 +468,7 @@ impl<'a> Evaluation<'a> {
         let scores = self.scores();
         let context = self.predicates(&scores);
         let waive = row.kind == "feat" && self.input.prerequisite_waivers.contains(&row.reference);
-        let mut problems =
-            context.check_values(&row.reference, values(&row.data, "prerequisites"), path);
+        let mut problems = context.check_entry(row, path);
         for edge in &row.relations {
             if edge.kind == "prerequisite"
                 && let Err(diagnostic) = context.check(

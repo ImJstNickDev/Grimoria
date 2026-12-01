@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { backstoryLabel, backstoryLimit } from '../profile';
+  import type { createBackstoryEditor } from '../profile-editor';
   import Backstory from '../Backstory.svelte';
   import { editBackstory, type BackstoryCommand } from '../profile-markdown';
 
@@ -10,7 +12,6 @@
   } = $props();
 
   const id = $props.id();
-  const limit = 12000;
   const commands: {id: BackstoryCommand; label: string}[] = [
     {id: 'heading', label: 'Titolo'},
     {id: 'strong', label: 'Grassetto'},
@@ -19,45 +20,107 @@
   ];
   let showPreview = $state(false);
   let editor = $state<HTMLTextAreaElement>();
+  let host = $state<HTMLDivElement>();
+  let enhanced = $state<ReturnType<typeof createBackstoryEditor>>();
+  let factory: typeof createBackstoryEditor | undefined;
+  let formatting = false;
   let toggle = $state<HTMLButtonElement>();
   let selection: {start: number; end: number; direction: HTMLTextAreaElement['selectionDirection']; scroll: number} | undefined;
 
+  function activateEditor() {
+    // Defer replacement while the textarea owns the keyboard or preview is open.
+    if (!factory || !host || enhanced || showPreview || formatting || editor?.matches(':focus')) return;
+    const fallback = editor;
+    const next = factory({
+      parent: host,
+      value,
+      disabled,
+      inputId: id + '-story',
+      headingId: id + '-heading',
+      onChange: (value) => onChange(value),
+    });
+    if (fallback) {
+      const backward = fallback.selectionDirection === 'backward';
+      const anchor = backward ? fallback.selectionEnd : fallback.selectionStart;
+      const head = backward ? fallback.selectionStart : fallback.selectionEnd;
+      next.view.dispatch({selection: {anchor, head}});
+      const scroll = fallback.scrollTop;
+      if (scroll) void tick().then(() => { next.view.scrollDOM.scrollTop = scroll; });
+    }
+    enhanced = next;
+  }
+
+  onMount(() => {
+    let active = true;
+    void import('../profile-editor').then(({createBackstoryEditor}) => {
+      if (!active) return;
+      factory = createBackstoryEditor;
+      activateEditor();
+    }).catch(() => {
+      // The native editor supports the same tools when its optional enhancement is unavailable.
+    });
+    return () => {
+      active = false;
+      enhanced?.view.destroy();
+    };
+  });
+
+  $effect(() => {
+    enhanced?.setValue(value);
+    enhanced?.setDisabled(disabled);
+  });
+
   async function preview() {
-    const input = editor;
-    if (!input) return;
     if (!showPreview) {
-      selection = {start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection, scroll: input.scrollTop};
+      if (editor) {
+        selection = {start: editor.selectionStart, end: editor.selectionEnd, direction: editor.selectionDirection, scroll: editor.scrollTop};
+      }
       showPreview = true;
       toggle?.focus({preventScroll: true});
-    } else {
-      showPreview = false;
-      await tick();
-      input.focus({preventScroll: true});
+      return;
+    }
+
+    showPreview = false;
+    await tick();
+    if (disabled) return;
+    if (enhanced) {
+      enhanced.view.focus();
+    } else if (editor) {
+      editor.focus({preventScroll: true});
       if (selection) {
-        input.setSelectionRange(selection.start, selection.end, selection.direction);
-        input.scrollTop = selection.scroll;
+        editor.setSelectionRange(selection.start, selection.end, selection.direction);
+        editor.scrollTop = selection.scroll;
       }
     }
   }
 
   async function format(command: BackstoryCommand) {
+    if (enhanced) {
+      enhanced.format(command);
+      return;
+    }
     const input = editor;
     if (!input) return;
     const {value: next, start, end} = editBackstory(input.value, input.selectionStart, input.selectionEnd, command);
-    if (next.length > limit) return;
-    onChange(next);
-    await tick();
-    input.focus({preventScroll: true});
-    input.setSelectionRange(start, end);
+    if (next.length > backstoryLimit) return;
+    formatting = true;
+    try {
+      onChange(next);
+      await tick();
+      input.focus({preventScroll: true});
+      input.setSelectionRange(start, end);
+    } finally {
+      formatting = false;
+    }
   }
 </script>
 
 <div class="story-editor">
   <div class="story-heading campaign-actions">
-    {#if showPreview}
-      <span id={id + '-heading'}>Storia personale</span>
+    {#if showPreview || enhanced}
+      <span id={id + '-heading'}>{backstoryLabel}</span>
     {:else}
-      <label id={id + '-heading'} for={id + '-story'}>Storia personale</label>
+      <label id={id + '-heading'} for={id + '-story'}>{backstoryLabel}</label>
     {/if}
     <button type="button" bind:this={toggle} aria-pressed={showPreview} aria-controls={id + '-body'} onclick={preview}>
       Anteprima
@@ -69,8 +132,12 @@
     {/each}
   </div>
   <div id={id + '-body'} class="story-body">
-    <textarea id={id + '-story'} hidden={showPreview} bind:this={editor}
-      {value} maxlength={limit} {disabled} oninput={(event) => onChange(event.currentTarget.value)}></textarea>
+    <div class="story-code" bind:this={host} hidden={!enhanced || showPreview}></div>
+    {#if !enhanced}
+      <textarea id={id + '-story'} hidden={showPreview} bind:this={editor}
+        {value} maxlength={backstoryLimit} {disabled} oninput={(event) => onChange(event.currentTarget.value)}
+        onblur={activateEditor}></textarea>
+    {/if}
     {#if showPreview}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable preview needs keyboard focus.) -->
       <div class="story-preview" role="region" aria-labelledby={id + '-heading'} tabindex="0">
@@ -120,6 +187,7 @@
   }
 
   textarea,
+  .story-code,
   .story-preview {
     box-sizing: border-box;
     inline-size: 100%;
@@ -131,10 +199,44 @@
     color: var(--ink);
   }
 
-  textarea {
-    resize: none;
+  textarea,
+  .story-code {
     background: var(--bg);
     font: 1rem/1.5 var(--sans);
+  }
+
+  textarea {
+    resize: none;
+  }
+
+  .story-code {
+    padding: 0;
+  }
+
+  .story-code:focus-within {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+  }
+
+  .story-code :global(.cm-editor) {
+    block-size: 100%;
+  }
+
+  .story-code :global(.cm-editor.cm-focused) {
+    outline: none;
+  }
+
+  .story-code :global(.cm-scroller) {
+    font: inherit;
+  }
+
+  .story-code :global(.cm-content) {
+    padding-block: .65rem;
+    caret-color: var(--ink);
+  }
+
+  .story-code :global(.cm-line) {
+    padding-inline: .65rem;
   }
 
   .story-preview {

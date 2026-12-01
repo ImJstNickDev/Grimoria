@@ -2395,6 +2395,7 @@ async fn inline_origin_allocation_round_trips_partial_and_legacy_complete_drafts
         .as_object_mut()
         .unwrap()
         .remove("originAbilityAllocation");
+    older["build"]["originAbilityTokens"] = json!({"C":"str"});
     let (status, saved) = request(
         &fixture.app,
         &fixture.player,
@@ -2415,6 +2416,7 @@ async fn inline_origin_allocation_round_trips_partial_and_legacy_complete_drafts
     assert_eq!(status, StatusCode::OK, "{reopened}");
     assert_eq!(reopened["name"], "Brina del Faro");
     assert_eq!(reopened["build"]["originAbilityAllocation"], partial);
+    assert_eq!(reopened["build"]["originAbilityTokens"], json!({"C":"str"}));
     let plans = reopened["evaluation"]["originAbilityPlan"]["combinations"]
         .as_array()
         .unwrap();
@@ -2424,6 +2426,7 @@ async fn inline_origin_allocation_round_trips_partial_and_legacy_complete_drafts
         .unwrap();
     older["revision"] = reopened["revision"].clone();
     older["build"]["choices"] = complete["choices"].clone();
+    older["build"]["originAbilityTokens"] = json!({"A":"dex","B":"str","C":"str"});
     let (status, saved) = request(
         &fixture.app,
         &fixture.player,
@@ -2439,12 +2442,26 @@ async fn inline_origin_allocation_round_trips_partial_and_legacy_complete_drafts
         saved["evaluation"]["stats"]["values"]["ability.str"]["value"],
         17.0
     );
+    let (status, reopened) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::GET,
+        &path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(
+        reopened["build"]["originAbilityTokens"],
+        json!({"A":"dex","B":"str","C":"str"})
+    );
 
     older["revision"] = saved["revision"].clone();
     older["build"]["originAbilityAllocation"] = json!({"source":source,"increases":{}});
     let (status, cleared) = request(&fixture.app, &fixture.player, Method::PUT, &path, older).await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert!(cleared["build"].get("originAbilityAllocation").is_none());
+    assert!(cleared["build"].get("originAbilityTokens").is_none());
     assert_eq!(cleared["build"]["choices"], json!({}));
     assert_eq!(
         cleared["evaluation"]["stats"]["values"]["ability.str"]["value"],

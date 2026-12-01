@@ -3,9 +3,10 @@
   import { readEntry, type CatalogDetail } from '../../catalog/api';
   import EntryFacts from '../../catalog/EntryFacts.svelte';
   import { builderError, referenceKey, type EntryRef } from '../api';
+  import type { ChoiceEntryReader } from './choice-entry-reader';
 
   let {campaignId, catalogRevision, reference, releaseId, label, compact = false, preview = false,
-    showMetadata = true, showFacts = true, factsFirst = false, children}: {
+    showMetadata = true, showFacts = true, factsFirst = false, children, readDetails}: {
     campaignId: string;
     catalogRevision?: number;
     reference: EntryRef & {releaseId?: string};
@@ -17,6 +18,7 @@
     showFacts?: boolean;
     factsFirst?: boolean;
     children?: Snippet<[CatalogDetail]>;
+    readDetails?: ChoiceEntryReader['read'];
   } = $props();
 
   let item = $state<CatalogDetail | null>(null);
@@ -28,6 +30,7 @@
   const identity = $derived(referenceKey(reference));
   const release = $derived(releaseId ?? reference.releaseId);
   const includeLinks = $derived(children !== undefined);
+  const scope = $derived.by(() => [campaignId, catalogRevision, identity, release, includeLinks].join('\0'));
 
   function retryDetails() {
     if (retrying) return;
@@ -37,22 +40,21 @@
 
   $effect(() => {
     void retry;
-    const campaign = campaignId;
-    const revision = catalogRevision;
-    const key = identity;
+    const activeScope = scope;
     const controller = new AbortController();
-    const ref = untrack(() => ({...reference}));
-    const requestedRelease = release;
-    const requestedLinks = includeLinks;
-    const current = () => !controller.signal.aborted && campaign === campaignId && revision === catalogRevision
-      && key === identity && requestedRelease === release && requestedLinks === includeLinks;
+    const [campaign, target, requestedLinks, reader] = untrack(() => [
+      campaignId, {...reference, releaseId: release}, includeLinks, readDetails,
+    ] as const);
+    const current = () => !controller.signal.aborted && activeScope === scope;
     item = null;
     error = '';
-    readEntry(campaign, {...ref, releaseId: requestedRelease, includeLinks: requestedLinks}, undefined, controller.signal)
+    const reading = reader ? untrack(() => reader(target, requestedLinks))
+      : readEntry(campaign, {...target, includeLinks: requestedLinks}, undefined, controller.signal);
+    reading
       .then(async detail => {
         if (!current()) return;
-        if (detail.id !== ref.entryId || detail.packId !== ref.packId || detail.version !== ref.packVersion
-          || detail.revision !== ref.revision || (requestedRelease && detail.releaseId !== requestedRelease)) {
+        if (detail.id !== target.entryId || detail.packId !== target.packId || detail.version !== target.packVersion
+          || detail.revision !== target.revision || (target.releaseId && detail.releaseId !== target.releaseId)) {
           error = 'La revisione selezionata non è disponibile.';
           return;
         }

@@ -256,6 +256,20 @@
   <button class="spell-name" type="button" aria-disabled={locked} onclick={() => inspect(spell)}>{spell.name}</button>
 {/snippet}
 
+{#snippet slotsByRank(resources: typeof slots, label?: string)}
+  <div class="spell-slot-group">
+    {#if label}<h4>{label}</h4>{/if}
+    <dl>
+      {#each resources as slot (slot.key)}
+        <div>
+          <dt>{slot.spellLevel}ª<span class="visually-hidden">&nbsp;cerchia</span></dt>
+          <dd>{slot.maximum}<span class="visually-hidden">&nbsp;slot</span></dd>
+        </div>
+      {/each}
+    </dl>
+  </div>
+{/snippet}
+
 {#if spellChoices.length}
   <div class="spell-overview">
     <strong>Quota complessiva</strong>
@@ -268,6 +282,18 @@
       </ul>
     {/if}
   </div>
+{/if}
+
+{#if slots.length}
+  <section class="spell-slots" aria-labelledby={uid + '-slots'}>
+    <h3 id={uid + '-slots'}>Slot per cerchia</h3>
+    {#if regularSlots.length}
+      {@render slotsByRank(regularSlots, pactSlots.length ? 'Slot condivisi' : undefined)}
+    {/if}
+    {#if pactSlots.length}
+      {@render slotsByRank(pactSlots, 'Magia del Patto')}
+    {/if}
+  </section>
 {/if}
 
 {#each mainRanks as rank (rank)}
@@ -353,26 +379,14 @@
   </fieldset>
 {/each}
 
-{#if slots.length}
-  <section class="spell-slots" aria-labelledby={uid + '-slots'}>
-    <h3 id={uid + '-slots'}>Slot per lanciare gli incantesimi</h3>
-    <p class="campaign-muted">Puoi usare uno slot di livello maggiore per lanciare un incantesimo di livello più basso.</p>
-    <dl>
-      {#each regularSlots as slot (slot.key)}
-        <div><dt>{slot.spellLevel}° livello</dt><dd>{slot.maximum} slot</dd></div>
-      {/each}
-      {#each pactSlots as slot (slot.key)}
-        <div><dt>Magia del Patto · {slot.spellLevel}° livello</dt><dd>{slot.maximum} slot</dd></div>
-      {/each}
-    </dl>
-  </section>
-{/if}
-
 {#if evaluation && !spellChoices.length && !spellReplacements.length && !grants.length && !slots.length}
   <p class="campaign-muted">Nessuna scelta di incantesimi per questa progressione.</p>
 {/if}
 
-<dialog class="spell-dialog" bind:this={picker} aria-labelledby={uid + '-picker-title'} onclose={() => active = undefined}>
+<!-- A queued close event can arrive after the dialog has reopened. -->
+<dialog class="spell-dialog" bind:this={picker} aria-labelledby={uid + '-picker-title'} onclose={(event) => {
+  if (!event.currentTarget.open) active = undefined;
+}}>
   <div class="spell-picker-panel">
     <header class="spell-dialog-heading">
       <div>
@@ -447,7 +461,9 @@
   </div>
 </dialog>
 
-<dialog class="spell-dialog" bind:this={details} aria-labelledby={uid + '-detail-title'} onclose={() => inspected = undefined}>
+<dialog class="spell-dialog" bind:this={details} aria-labelledby={uid + '-detail-title'} onclose={(event) => {
+  if (!event.currentTarget.open) inspected = undefined;
+}}>
   <div class="spell-detail-panel">
     <header class="spell-dialog-heading">
       <h3 id={uid + '-detail-title'}>{inspected?.name ?? 'Dettagli del Compendium'}</h3>
@@ -479,9 +495,21 @@
   .spell-grant { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .65rem; }
   .spell-selected { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: 0; padding: 0; list-style: none; }
   .spell-selected li { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: .35rem; }
-  .spell-slots dl { display: flex; flex-wrap: wrap; gap: .35rem .65rem; margin: 0; }
-  .spell-slots dl > div { display: flex; align-items: baseline; gap: .5rem; border: 1px solid var(--border); border-radius: .35rem; padding: .35rem .6rem; }
-  .spell-slots dd { margin: 0; font-weight: 650; }
+  .spell-slot-group { display: grid; gap: .3rem; }
+  .spell-slot-group h4 { margin: 0; font-size: .85rem; font-weight: 600; }
+  .spell-slot-group dl { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; }
+  .spell-slot-group dl > div {
+    display: flex;
+    align-items: baseline;
+    gap: .3rem;
+    padding: .15rem .4rem;
+    border: 1px solid var(--border);
+    border-radius: .35rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .spell-slot-group dt { color: var(--muted); }
+  .spell-slot-group dd { margin: 0; border-inline-start: 1px solid var(--border); padding-inline-start: .3rem; font-weight: 600; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .spell-dialog {
     box-sizing: border-box;
     width: min(41rem, calc(100% - 1.5rem));

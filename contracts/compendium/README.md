@@ -60,6 +60,10 @@ Le meccaniche possono contenere ulteriori riferimenti `target` tipizzati nel cam
 
 Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo contiene un `id`, un eventuale `count` e un insieme di candidati. Può usare le `categories` dei talenti, le `entries` tipizzate oppure `anyEligible: true`. I candidati rispettano il catalogo autorizzato, i prerequisiti e la ripetibilità del talento.
 
+Il prerequisito `classFeatureChoice` richiede la scelta del gruppo `choice` al livello di classe `level`. `class` e `feature` sono riferimenti tipizzati alla classe e al privilegio già acquisito. Il Builder verifica entrambi nel catalogo autorizzato e applica il requisito anche in multiclasse, usando il livello della singola classe.
+
+Il PHB 2024 fino alla release privata 1.3.0 rappresentava il requisito di Druidic Warrior e Blessed Warrior come testo descrittivo. Il Builder riconosce le revisioni pubblicate di questi due record e applica il prerequisito nel relativo gruppo Fighting Style. Per Druidic Warrior il gruppo si apre al secondo livello da Ranger e la scelta concede due trucchetti da Druido. [D&D Beyond Basic Rules](https://www.dndbeyond.com/sources/dnd/br-2024/character-classes#Ranger)
+
 Il campo facoltativo `spellcasting` definisce le scelte a partire da progressioni cumulative `cantrips`, `prepared` e `spellbook`. A ciascun livello il Builder chiede le nuove selezioni dovute all’aumento della progressione. Gli incantesimi del libro e quelli preparati occupano gruppi distinti. Se esiste un libro, la preparazione usa gli incantesimi già scelti al suo interno, compresi quelli aggiunti nello stesso livello.
 
 Un gruppo di scelta esplicito può dichiarare `spellPurpose` per presentare le proprie voci come `cantrips`, `book`, `prepared` o `known`. Un gruppo `book` di classe o sottoclasse contribuisce al libro di quella progressione. La fonte dichiara gli incantesimi candidati. Il Builder verifica che appartengano alla lista e ai livelli della classe al momento dell’acquisizione. Le aggiunte rispettano la quota e gli identificatori del gruppo.
