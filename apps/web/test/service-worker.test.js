@@ -3,36 +3,79 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-test('reuses the cached public shell for both document URLs and lets API requests reach the server', async () => {
-  const origin = 'http://localhost';
-  const shell = new Response('cached shell');
-  let handleFetch;
-  const worker = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
+const origin = 'https://table.example';
+const current = 'grimoria-shell-22222222222222222222';
+const previous = 'grimoria-shell-11111111111111111111';
+const staging = 'grimoria-pwa-stage-33333333333333333333';
+const worker = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
+
+function fixture() {
+  const listeners = new Map();
+  const caches = new Map([
+    [current, new Map([['/', new Response('current document')], ['/icons/grimoria-192.png', new Response('current icon')]])],
+    [previous, new Map([['/', new Response('old document')], ['/icons/grimoria-192.png', new Response('old icon')], ['/assets/old-asset.js', new Response('old asset')]])],
+    [staging, new Map()],
+    ['unrelated', new Map()],
+  ]);
+  const clients = [{ id: 'tab-a', url: `${origin}/`, postMessage() {} }, { id: 'tab-b', url: `${origin}/index.html`, postMessage() {} }];
+  const intercept = (path, mode, method = 'GET') => {
+    let result;
+    listeners.get('fetch')({
+      request: { url: origin + path, method, mode },
+      respondWith(value) { result = value; },
+    });
+    return result;
+  };
+  const message = (client, data) => {
+    let done;
+    listeners.get('message')?.({ source: client, data, waitUntil(promise) { done = promise; } });
+    return done;
+  };
+
   runInNewContext(worker, {
-    __SHELL_CACHE_NAME__: 'grimoria-shell-fixture',
-    __SHELL_ASSETS__: ['/'],
+    __SHELL_CACHE_NAME__: current,
+    __SHELL_ASSETS__: ['/', '/icons/grimoria-192.png'],
+    __SHELL_INTEGRITY__: { '/': 'sha256-fixture', '/icons/grimoria-192.png': 'sha256-fixture' },
     self: {
       location: { origin },
-      addEventListener(type, listener) {
-        if (type === 'fetch') handleFetch = listener;
-      },
+      clients: { matchAll: async () => clients.slice() },
+      addEventListener(type, listener) { listeners.set(type, listener); },
     },
     caches: {
-      open: async () => ({ match: async path => path === '/' ? shell : undefined }),
+      keys: async () => [...caches.keys()],
+      delete: async (name) => caches.delete(name),
+      match: async (path, { cacheName }) => caches.get(cacheName)?.get(path)?.clone(),
+      open: async (name) => ({ match: async (path) => caches.get(name)?.get(path)?.clone() }),
     },
+    fetch: async () => new Response('network'),
     URL,
   });
 
-  function intercept(path, mode) {
-    let response;
-    handleFetch({
-      request: { url: origin + path, method: 'GET', mode },
-      respondWith(value) { response = value; },
-    });
-    return response;
-  }
+  return { intercept, message, clients, caches };
+}
 
-  assert.equal(await intercept('/', 'navigate'), shell);
-  assert.equal(await intercept('/index.html', 'navigate'), shell);
-  assert.equal(intercept('/api/v1/status', 'cors'), undefined);
+test('loads the active document, keeps assets pinned to the old document and bypasses API data', async () => {
+  const { intercept } = fixture();
+  assert.equal(await (await intercept('/', 'navigate')).text(), 'current document');
+  assert.equal(await (await intercept('/index.html', 'navigate')).text(), 'current document');
+  assert.equal(await (await intercept(`/icons/grimoria-192.png?grimoria-shell=${previous}`, 'no-cors')).text(), 'old icon');
+  assert.equal(await (await intercept('/assets/old-asset.js', 'cors')).text(), 'old asset');
+  assert.equal(intercept(`/api/v1/campaigns?grimoria-shell=${previous}`, 'cors'), undefined);
+  assert.equal(intercept('/api/v1/assets/projected', 'cors'), undefined);
+  assert.equal(intercept('/', 'cors', 'POST'), undefined);
+});
+
+test('reclaims the old shell after its last tab leaves without deleting a staged build or another app cache', async () => {
+  const { caches, clients, message } = fixture();
+  const report = (client, shell) => message(client, { type: 'GRIMORIA_SHELL_STATUS', shell });
+  await report(clients[0], current);
+  assert.ok(caches.has(previous), 'an unknown live tab may still be using the old shell');
+  await report(clients[1], previous);
+  assert.ok(caches.has(previous));
+  clients.pop();
+  await report(clients[0], current);
+  assert.ok(!caches.has(previous));
+  assert.ok(caches.has(current));
+  assert.ok(caches.has(staging));
+  assert.ok(caches.has('unrelated'));
 });

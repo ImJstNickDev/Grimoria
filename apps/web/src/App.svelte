@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { getInstallContext } from './install-context';
   import { createNetworkMonitor } from './network-monitor';
+  import PwaUpdateNotice from './PwaUpdateNotice.svelte';
+  import { pwaAsset } from './pwa-update';
   import { checkServer, type ServerCheck } from './status-client';
 
   interface InstallPrompt extends Event {
@@ -112,10 +114,6 @@
       monitor.setOnline(navigator.onLine);
     }
 
-    function updateWorkerState() {
-      offlineReady = navigator.serviceWorker.controller !== null;
-    }
-
     updateDisplayMode();
     displayMode.addEventListener('change', updateDisplayMode);
     window.addEventListener('beforeinstallprompt', captureInstall);
@@ -123,14 +121,6 @@
     window.addEventListener('online', updateNetwork);
     window.addEventListener('offline', updateNetwork);
     document.addEventListener('visibilitychange', resumeChecks);
-
-    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-      updateWorkerState();
-      navigator.serviceWorker.addEventListener('controllerchange', updateWorkerState);
-      void navigator.serviceWorker.register('/sw.js').catch(() => {
-        offlineReady = false;
-      });
-    }
 
     const timer = setInterval(resumeChecks, 8_000);
     updateNetwork();
@@ -145,14 +135,13 @@
       window.removeEventListener('online', updateNetwork);
       window.removeEventListener('offline', updateNetwork);
       document.removeEventListener('visibilitychange', resumeChecks);
-      navigator.serviceWorker?.removeEventListener('controllerchange', updateWorkerState);
     };
   });
 </script>
 
 <header class="masthead">
   <div class="brand">
-    <img src="/icons/grimoria-192.png" width="38" height="38" alt="" />
+    <img src={pwaAsset('/icons/grimoria-192.png')} width="38" height="38" alt="" />
     <span>Grimoria</span>
   </div>
   {#if canOfferInstallation && installPrompt}
@@ -169,6 +158,8 @@
 </header>
 
 <main>
+  <PwaUpdateNotice bind:offlineReady />
+
   {#if showManualInstall}
     <section id="install-help" class="install-help" hidden={!installationHelp} aria-labelledby="install-title">
       <h2 id="install-title">Aggiungere Grimoria al dispositivo</h2>
@@ -194,7 +185,7 @@
       <div class="orbit orbit-outer"></div>
       <div class="orbit orbit-inner"></div>
       <div class="orbit orbit-vertical"></div>
-      <img src="/icons/grimoria-512.png" alt="" width="216" height="216" />
+      <img src={pwaAsset('/icons/grimoria-512.png')} alt="" width="216" height="216" />
     </div>
 
     <div class="result">
