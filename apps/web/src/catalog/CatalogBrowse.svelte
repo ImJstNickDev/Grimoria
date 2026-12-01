@@ -35,6 +35,8 @@
   let searchProblem = $state('');
   let detail = $state<CatalogDetail>();
   let detailProblem = $state('');
+  let detailRetry = $state(0);
+  let unavailableIllustrations = $state(new Set<string>());
   let queryInput = $state<HTMLInputElement>();
   let backButton = $state<HTMLButtonElement>();
   let detailHeading = $state<HTMLHeadingElement>();
@@ -120,6 +122,18 @@
     }
   }
 
+  function invalidateIllustratedDetail(url: string) {
+    if (unavailableIllustrations.has(url)) return;
+    unavailableIllustrations = new Set([...unavailableIllustrations, url]);
+    details.cancel();
+    searches.cancel();
+    detail = undefined;
+    facets = undefined;
+    result = undefined;
+    detailRetry += 1;
+    searchRetry += 1;
+  }
+
   function openItem(item: CatalogItem, button: HTMLButtonElement) {
     returnTo = button;
     target = { entryId: item.id };
@@ -169,10 +183,18 @@
   });
 
   $effect(() => {
+    void campaignId;
+    void target;
+    void revision;
+    unavailableIllustrations = new Set();
+  });
+
+  $effect(() => {
     const id = campaignId;
     const entry = target;
     const preference = language;
     void revision;
+    void detailRetry;
     detail = undefined;
     detailProblem = '';
     if (!entry || !preference) return;
@@ -293,7 +315,12 @@
           <section class="catalog-stack" aria-labelledby="entry-illustrations-heading">
             <h4 id="entry-illustrations-heading">Illustrazioni</h4>
             {#each detail.illustrations as illustration, index (illustration.url)}
-              <EntryIllustration illustration={illustration} src={authorizedIllustrationUrl(campaignId, detail, index, illustration.url)} />
+              {#if unavailableIllustrations.has(illustration.url)}
+                <p class="catalog-muted" role="status">Illustrazione non disponibile.</p>
+              {:else}
+                <EntryIllustration {illustration} src={authorizedIllustrationUrl(campaignId, detail, index, illustration.url)}
+                  onUnavailable={invalidateIllustratedDetail} />
+              {/if}
             {/each}
           </section>
         {/if}

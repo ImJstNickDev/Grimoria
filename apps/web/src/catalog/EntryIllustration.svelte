@@ -3,14 +3,18 @@
   import { sessionInvalidEvent } from '../ui/api';
   import type { EntryIllustrationView } from './api';
 
-  let { illustration, src }: { illustration: EntryIllustrationView; src?: string } = $props();
+  let { illustration, src, onUnavailable }: {
+    illustration: EntryIllustrationView;
+    src?: string;
+    onUnavailable: (url: string) => void;
+  } = $props();
 
   const imageId = $props.id();
   let figure = $state<HTMLElement>();
   let enlargeButton = $state<HTMLButtonElement>();
   let retryButton = $state<HTMLButtonElement>();
   let imageUrl = $state<string>();
-  let phase = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  let phase = $state<'idle' | 'loading' | 'ready' | 'failed' | 'unavailable'>('idle');
   let expanded = $state(false);
   let retrying = $state(false);
   let controller: AbortController | undefined;
@@ -31,10 +35,10 @@
     }
   }
 
-  function imageFailed() {
+  function imageFailed(next: 'failed' | 'unavailable' = 'failed') {
     discardImage();
     retrying = false;
-    phase = 'failed';
+    phase = next;
   }
 
   async function load() {
@@ -51,7 +55,12 @@
         signal: request.signal,
       });
       if (request.signal.aborted) return;
-      if (response.status === 401) window.dispatchEvent(new Event(sessionInvalidEvent));
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        imageFailed('unavailable');
+        onUnavailable(src);
+        if (response.status === 401) window.dispatchEvent(new Event(sessionInvalidEvent));
+        return;
+      }
       if (!response.ok || !response.headers.get('Content-Type')?.toLowerCase().startsWith('image/')) {
         imageFailed();
         return;
@@ -107,6 +116,8 @@
         <p>Impossibile caricare l’illustrazione.</p>
         <p class="catalog-muted" lang={illustration.language}>{illustration.alt}</p>
       </div>
+    {:else if phase === 'unavailable'}
+      <p class="catalog-muted" role="status">Illustrazione non disponibile.</p>
     {:else if phase === 'loading'}
       <p class="catalog-muted" role="status">Caricamento dell’illustrazione…</p>
     {/if}
@@ -117,13 +128,13 @@
       </div>
     {/if}
   </figcaption>
-  {#if phase !== 'failed'}
+  {#if phase !== 'failed' && phase !== 'unavailable'}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (the enlarged region scrolls with the keyboard) -->
     <div id={imageId} class="illustration-frame" class:expanded role={expanded ? 'region' : undefined}
       aria-label={expanded ? 'Illustrazione ingrandita' : undefined} tabindex={expanded ? 0 : undefined}>
       {#if imageUrl}
         <img src={imageUrl} alt={illustration.alt} lang={illustration.language} decoding="async" loading="lazy"
-          onload={imageReady} onerror={imageFailed} />
+          onload={imageReady} onerror={() => imageFailed()} />
       {/if}
     </div>
   {/if}
