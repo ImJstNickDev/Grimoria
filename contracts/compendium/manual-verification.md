@@ -1,0 +1,45 @@
+# Qualifica sintetica dei contratti dei manuali
+
+Il Lantern Atlas e le sue varianti sono pack inventati. Le prove installano release nel catalogo su PostgreSQL, attivano le release in una campagna 2024 e interrogano ricerca e dettagli come giocatore. La qualifica dei manuali reali usa inventari e rapporti riproducibili nel repository locale dei manuali. [Procedura di conversione e copertura](import.md)
+
+| Issue | Prova pubblica |
+| --- | --- |
+| [#67](https://github.com/ImJstNickDev/Grimoria/issues/67) | Due audit della stessa fonte sintetica producono rapporti identici. Le altre prove distinguono fonte indisponibile, voce non supportata, intervento manuale e traduzione mancante, e impediscono la qualifica con riferimenti irrisolti. |
+| [#69](https://github.com/ImJstNickDev/Grimoria/issues/69) | Una classe espone privilegi al primo livello e una concessione di magia al secondo. Specie e background risolvono tratto ed equipaggiamento. L'incantesimo rimanda alla classe nella release attiva. |
+| [#70](https://github.com/ImJstNickDev/Grimoria/issues/70) | Una regola rimanda a un oggetto e a una creatura. Dopo il cambio di release, la scheda che ha fissato la revisione precedente può recuperare ancora l'oggetto con le cariche originali. |
+| [#71](https://github.com/ImJstNickDev/Grimoria/issues/71) | La creatura trovata in ricerca espone dalla revisione attiva un'azione il cui dettaglio è consultabile. |
+| [#72](https://github.com/ImJstNickDev/Grimoria/issues/72) | Una sottoclasse di un supplemento 2014 è consultabile in campagna 2024. La classe di origine e il privilegio della progressione appartengono alla precisa release 2024 dichiarata come dipendenza. |
+| [#73](https://github.com/ImJstNickDev/Grimoria/issues/73) | Un'opzione supplementare conserva un prerequisito con riferimento alla classe e una concessione con riferimento al privilegio. |
+| [#74](https://github.com/ImJstNickDev/Grimoria/issues/74) | La ricerca restituisce creature omonime con fonti, identificativi, release e blocchi di statistiche distinti. |
+| [#75](https://github.com/ImJstNickDev/Grimoria/issues/75) | Una tabella conserva l'ordine delle righe e il riferimento all'oggetto recuperabile nel catalogo. |
+| [#76](https://github.com/ImJstNickDev/Grimoria/issues/76) | Una classe rimanda alla progressione del proprio supplemento che, a sua volta, punta a una risorsa della release dichiarata come dipendenza. |
+| [#77](https://github.com/ImJstNickDev/Grimoria/issues/77) | Una creatura variante e un lignaggio omonimo conservano benefici o statistiche specifici e il riferimento versionato alla rispettiva voce d'origine. |
+| [#78](https://github.com/ImJstNickDev/Grimoria/issues/78) | Un talento supplementare conserva prerequisiti tipizzati di livello e caratteristica, la propria revisione e un riferimento alla revisione esatta della classe richiesta. |
+
+Dalla radice del progetto, eseguire le prove del convertitore e del rapporto con `cargo test --locked -p grimoria-compendium --test import_cli`. Con `DATABASE_URL` configurato per PostgreSQL 18 e un ruolo che può creare i database di test, eseguire gli scenari di campagna con `cargo test --locked -p grimoria-server --test catalog_browse manuals:: -- --ignored`.
+
+## Esito aggregato della qualifica locale
+
+I dieci pack hanno superato la validazione offline con le dipendenze fissate. I conteggi si riferiscono alle voci canoniche confrontate con l’inventario. I pack ausiliari per i riferimenti e il confronto tra stampe sono fuori dal totale.
+
+| Issue e manuale | Voci in inglese | Italiano verificato | Fallback in inglese | Citazioni testuali | Illustrazioni |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #69 · Player’s Handbook 2024 | 2.706 | 36 | 2.670 | 14 | 0 |
+| #70 · Dungeon Master’s Guide | 2.257 | 0 | 2.257 | 220 | 36 |
+| #71 · Monster Manual | 1.479 | 0 | 1.479 | 64 | 0 |
+| #72 · Xanathar’s Guide to Everything | 953 | 0 | 953 | 387 | 0 |
+| #73 · Tasha’s Cauldron of Everything | 1.109 | 0 | 1.109 | 164 | 6 |
+| #74 · Monsters of the Multiverse | 1.090 | 0 | 1.090 | 68 | 4 |
+| #75 · The Book of Many Things | 897 | 0 | 897 | 196 | 0 |
+| #76 · Eberron: Forge of the Artificer | 621 | 0 | 621 | 9 | 21 |
+| #77 · Fizban’s Treasury of Dragons | 954 | 0 | 954 | 333 | 0 |
+| #78 · Glory of the Giants | 718 | 0 | 718 | 193 | 0 |
+| **Totale** | **12.784** | **36** | **12.748** | **1.648** | **67** |
+
+L’audit bilingue resta incompleto. Il Compendium mostra il testo inglese e la lingua servita quando manca una traduzione italiana allineata alla revisione. I riferimenti tipizzati si risolvono nel catalogo delle release esaminate. Le citazioni testuali conservano i rimandi a fonti esterne o contesti fuori catalogo e i rinvii che introdurrebbero una dipendenza circolare.
+
+La revisione di 44 casi aggiuntivi nel Player’s Handbook 2024 e in Xanathar’s Guide to Everything ha identificato 17 aree con forma, misura e origine sufficienti per compilare i campi del VTT. I 27 casi restanti conservano la descrizione del libro. Fra questi rientrano l’illuminazione, le aree multiple e gli effetti il cui punto d’origine dipende da un’azione successiva.
+
+L’Owner ha installato via HTTP i dieci pacchetti e due ausiliari in PostgreSQL 18. Il confronto con gli ZIP ha verificato 15.394 voci e 12 manifest. La ricerca di campagna ha restituito 12.785 voci con il PHB 2024 attivo, inclusa una voce del pacchetto di confronto. Dal lettore sono state recuperate tutte le 67 immagini, identiche ai byte degli archivi. Le ultime due correzioni di pack sono state ricontrollate su un database nuovo insieme alla loro dipendenza.
+
+Inventari, revisioni delle fonti e rapporti dettagliati sono custoditi nel repository locale dei manuali.

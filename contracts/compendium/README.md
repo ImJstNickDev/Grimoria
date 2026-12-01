@@ -50,3 +50,5 @@ Le meccaniche possono contenere ulteriori riferimenti `target` tipizzati nel cam
 ## Verifica
 
 Dalla radice del repository eseguire `cargo test -p grimoria-compendium --test contract`. Le prove controllano lo schema completo in modalità offline, le edizioni omonime, l’identità dopo un’errata e l’estensione della lista di classe mediante una dipendenza.
+
+La [qualifica sintetica dei contratti dei manuali](manual-verification.md) elenca gli scenari riproducibili di conversione, installazione e consultazione in campagna.
