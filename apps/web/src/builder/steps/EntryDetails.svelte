@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { readEntry, type CatalogDetail } from '../../catalog/api';
   import EntryFacts from '../../catalog/EntryFacts.svelte';
-  import { builderError, type EntryRef } from '../api';
+  import { builderError, referenceKey, type EntryRef } from '../api';
 
   let {campaignId, catalogRevision, reference, releaseId, label, compact = false, children}: {
     campaignId: string;
@@ -20,15 +20,19 @@
 
   $effect(() => {
     void retry;
-    void catalogRevision;
+    const revision = catalogRevision;
+    const campaign = campaignId;
     const controller = new AbortController();
     const ref = reference;
     const release = releaseId ?? ref.releaseId;
+    const key = referenceKey(ref);
+    const current = () => !controller.signal.aborted && campaign === campaignId && revision === catalogRevision
+      && key === referenceKey(reference) && release === (releaseId ?? reference.releaseId);
     item = null;
     error = '';
-    readEntry(campaignId, {...ref, releaseId: release, includeLinks: children !== undefined}, undefined, controller.signal)
+    readEntry(campaign, {...ref, releaseId: release, includeLinks: children !== undefined}, undefined, controller.signal)
       .then(detail => {
-        if (controller.signal.aborted) return;
+        if (!current()) return;
         if (detail.id !== ref.entryId || detail.packId !== ref.packId || detail.version !== ref.packVersion
           || detail.revision !== ref.revision || (release && detail.releaseId !== release)) {
           error = 'La revisione selezionata non è disponibile.';
@@ -37,7 +41,7 @@
         item = detail;
       })
       .catch(cause => {
-        if (!controller.signal.aborted) error = builderError(cause, 'La voce del Compendium non è disponibile.');
+        if (current()) error = builderError(cause, 'La voce del Compendium non è disponibile.');
       });
     return () => controller.abort();
   });

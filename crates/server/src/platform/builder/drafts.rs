@@ -1,7 +1,11 @@
+use std::sync::Arc;
+
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
+    middleware,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use grimoria_compendium::{
@@ -15,7 +19,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    catalog,
+    catalog, performance,
     policy::{self, ArmorClassInput, GuidedEvaluation},
     profile, projection, storage,
     transcription::{self, Transcription, TranscriptionEvaluation},
@@ -26,7 +30,7 @@ use crate::platform::{
 };
 
 pub(super) fn routes() -> Router<PgPool> {
-    Router::new()
+    let router = Router::new()
         .route(
             "/api/v1/campaigns/{campaign}/builder/drafts",
             get(list).post(create),
@@ -37,12 +41,19 @@ pub(super) fn routes() -> Router<PgPool> {
         )
         .route(
             "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/evaluate",
-            post(preview),
+            post(preview).layer(Extension(std::sync::Arc::new(
+                catalog::PreviewCache::default(),
+            ))),
         )
         .route(
             "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/activate",
             post(activate),
-        )
+        );
+    if performance::enabled() {
+        router.route_layer(middleware::from_fn(performance::timing))
+    } else {
+        router
+    }
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -145,6 +156,7 @@ async fn get_draft(
     draft: Uuid,
     write: bool,
 ) -> Result<Draft> {
+    let _phase = performance::phase("draft_read");
     let query = if write {
         "SELECT * FROM grimoria.builder_drafts WHERE campaign_id=$1 AND id=$2 AND ($4 OR account_id=$3) FOR UPDATE"
     } else {
@@ -300,6 +312,7 @@ fn validate_body(value: impl Serialize) -> Result<Value> {
 }
 
 fn prepare_update(draft: &mut Draft, input: &mut Update) -> Result<()> {
+    let _phase = performance::phase("draft_input");
     if draft.character_id.is_some() || draft.revision != input.revision {
         return Err(revision_conflict());
     }
@@ -375,20 +388,37 @@ async fn guided_evaluation(
 
 async fn preview(
     State(pool): State<PgPool>,
+    Extension(cache): Extension<Arc<catalog::PreviewCache>>,
     Path((campaign, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
     Json(mut input): Json<Update>,
-) -> Result<Json<Preview>> {
+) -> Result<Response> {
     let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
     let mut draft = get_draft(&mut tx, campaign, viewer.account, false, id, false).await?;
     prepare_update(&mut draft, &mut input)?;
-    let evaluation = if draft.mode == "guided" {
+    let evaluation = if draft.mode != "guided" {
+        None
+    } else if draft.legacy_character_id.is_some() {
         Some(evaluate_guided(&mut tx, campaign, &draft, &input.build, &input.policy).await?)
     } else {
-        None
+        let catalog = cache.resolve(&mut tx, campaign, draft.account_id).await?;
+        Some(
+            guided_evaluation(
+                &mut tx,
+                campaign,
+                &draft,
+                &input.build,
+                &input.policy,
+                &catalog,
+            )
+            .await?,
+        )
     };
+    let commit = performance::phase("commit");
     tx.commit().await?;
-    Ok(Json(Preview { evaluation }))
+    drop(commit);
+    let _encode = performance::phase("encode");
+    Ok(Json(Preview { evaluation }).into_response())
 }
 
 async fn save(

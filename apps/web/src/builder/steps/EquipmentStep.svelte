@@ -8,7 +8,7 @@
   import EntryDetails from './EntryDetails.svelte';
   import { changePurchaseQuantity, formatCoins, formatCopper, nextPurchaseQuantity } from './equipment';
 
-  let {campaignId, catalogRevision, input, evaluation, options, disabled, pending, onChange}: StepProps = $props();
+  let {campaignId, catalogRevision, input, evaluation, options, disabled, pending, quantityPending, onChange}: StepProps & {quantityPending?: boolean} = $props();
   type EquipItem = {entry: EntryRef; name: string; kind: string; quantity: number};
 
   const pageSize = 12;
@@ -27,6 +27,7 @@
   const searchTerm = $derived(query.trim());
 
   const locked = $derived(disabled || pending);
+  const quantityLocked = $derived(disabled || (pending && !quantityPending));
   const kitChoices = $derived(evaluation?.choices.filter(choice => choice.equipment || choice.step === 'equipment') ?? []);
   const shop = $derived(evaluation?.shop);
   const purchases = $derived(input.purchases ?? []);
@@ -84,9 +85,9 @@
   }
 
   function changeQuantity(entry: EntryRef, quantity: number) {
-    if (locked || !Number.isInteger(quantity) || quantity < 0 || quantity > maxQuantity) return;
+    if (quantityLocked || !Number.isInteger(quantity) || quantity < 0 || quantity > maxQuantity) return;
     if (quantity > 0 && !quantityFor(entry) && purchases.length >= maxLines) return;
-    onChange({...input, purchases: changePurchaseQuantity(purchases, entry, quantity)});
+    onChange({...input, purchases: changePurchaseQuantity(purchases, entry, quantity)}, 'purchase-quantity');
   }
 
   function equip(entry: EntryRef, checked: boolean) {
@@ -162,7 +163,7 @@
               <div class="shop-row-actions campaign-actions">
                 <button type="button" aria-expanded={inspected === key} aria-label={`Dettagli di ${item.name}`}
                   onclick={() => inspected = inspected === key ? undefined : key}>Dettagli</button>
-                <button type="button" aria-label={`Aggiungi ${item.name}`} disabled={locked || nextQuantity > maxQuantity || (!quantity && purchases.length >= maxLines)}
+                <button type="button" aria-label={`Aggiungi ${item.name}`} disabled={quantityLocked || nextQuantity > maxQuantity || (!quantity && purchases.length >= maxLines)}
                   onclick={() => changeQuantity(item.reference, nextQuantity)}>Aggiungi</button>
               </div>
               {#if inspected === key}
@@ -209,14 +210,14 @@
               <label class="shop-quantity">
                 Quantità
                 <input type="number" min={quantityStep} max={maxQuantity} step={quantityStep} value={purchase.quantity}
-                  aria-label={`Quantità di ${name}`} disabled={locked}
+                  aria-label={`Quantità di ${name}`} disabled={quantityLocked}
                   onchange={(event) => {
                     const field = event.currentTarget;
                     if (field.value !== '' && field.validity.valid) changeQuantity(purchase.entry, field.valueAsNumber);
                     else field.value = String(purchase.quantity);
                   }} />
               </label>
-              <button type="button" aria-label={`Rimuovi ${name}`} disabled={locked} onclick={() => changeQuantity(purchase.entry, 0)}>Rimuovi</button>
+              <button type="button" aria-label={`Rimuovi ${name}`} disabled={quantityLocked} onclick={() => changeQuantity(purchase.entry, 0)}>Rimuovi</button>
             </div>
           </li>
         {/each}
