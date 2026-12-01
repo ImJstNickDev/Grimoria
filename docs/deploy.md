@@ -59,7 +59,7 @@ Dopo l’avvio, generare il token di configurazione sul server Compose.
 docker compose exec grimoria grimoria-server setup-token
 ```
 
-Aprire l’origine HTTPS dell’istanza e andare a **Configura Grimoria**. Inserire il token, scegliere le credenziali e creare l’account Owner. Trattare il token come una credenziale. Prima del setup, il comando può generarne uno nuovo e invalida quello precedente. Il completamento del setup consuma il token.
+Aprire l’origine HTTPS dell’istanza e andare a **Configura Grimoria**. Inserire il token e premere **Continua**. Nella schermata successiva scegliere le credenziali, confermare la password e creare l’account Owner. Il server verifica e consuma il token al momento della creazione. Trattare il token come una credenziale. Prima del setup, il comando può generarne uno nuovo e invalida quello precedente.
 
 Dal pannello di amministrazione l’Owner può generare inviti di istanza con scadenza e numero di utilizzi. Dopo aver creato il proprio account, chi riceve un invito di campagna può accettarlo per entrare nel ruolo assegnato. Il Dungeon Master gestisce i membri della campagna e apre la sessione live dai controlli della campagna.
 

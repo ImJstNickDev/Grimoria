@@ -5,10 +5,10 @@
 
   interface Props {
     value: string;
-    submitCredentials: () => void;
+    onEnter: () => void;
   }
 
-  let { value = $bindable(''), submitCredentials }: Props = $props();
+  let { value = $bindable(''), onEnter }: Props = $props();
   let frame: HTMLIFrameElement;
   let template: HTMLTemplateElement;
   let host: HTMLDivElement;
@@ -35,7 +35,7 @@
     input.addEventListener('keydown', (event) => {
       if (event.defaultPrevented || event.isComposing || event.key !== 'Enter') return;
       event.preventDefault();
-      if (input.reportValidity()) submitCredentials();
+      if (input.reportValidity()) onEnter();
     }, { signal: listeners.signal });
 
     let resize: ResizeObserver | undefined;

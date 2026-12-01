@@ -33,7 +33,7 @@ function input(html, id) {
   return html.match(new RegExp(`<input\\b[^>]*\\bid="${id}"[^>]*>`))?.[0] ?? '';
 }
 
-test('the setup token stays masked and outside the credential form', () => {
+test('setup starts with a masked token and no credential fields', () => {
   const html = markup('setup');
   const frame = html.match(/<iframe\b[^>]*><\/iframe>/)?.[0] ?? '';
   assert.match(frame, /\bsandbox="allow-same-origin"/);
@@ -44,22 +44,34 @@ test('the setup token stays masked and outside the credential form', () => {
   assert.match(token, /\bautocomplete="one-time-code"/);
   assert.match(token, /\bdata-op-ignore(?:\s|=|>)/);
   assert.doesNotMatch(token, /\bform="/);
-  assert.doesNotMatch(form(html), /\bid="setup-token"/);
+  assert.match(form(html), /\bid="setup-token-step"/);
+  assert.doesNotMatch(html, /\bautocomplete="(?:username|new-password|current-password)"/);
 });
 
-for (const mode of ['setup', 'register', 'login']) {
-  test(`${mode} identifies its username and password in a POST form`, () => {
+for (const mode of ['register', 'login']) {
+  test(`${mode} identifies its username and password in a dedicated POST form`, () => {
     const credentialForm = form(markup(mode));
+    const signup = mode === 'register';
+    const formName = signup ? 'signup' : 'login';
+    const usernameId = `${formName}-username`;
+    const passwordId = signup ? 'new-password' : 'current-password';
     assert.match(credentialForm, /\bmethod="post"/i);
-    const username = input(credentialForm, 'access-username');
-    const password = input(credentialForm, 'access-password');
-    assert.match(username, /\bname="username"/);
+    assert.ok(credentialForm.includes(`id="${formName}"`));
+    assert.ok(credentialForm.includes(`name="${formName}"`));
+    assert.ok(credentialForm.includes(`action="/api/v1/auth/${mode}"`));
+    const username = input(credentialForm, usernameId);
+    const password = input(credentialForm, passwordId);
+    assert.ok(username.includes(`name="${usernameId}"`));
     assert.match(username, /\bautocomplete="username"/);
-    assert.match(password, /\bname="password"/);
+    assert.ok(password.includes(`name="${passwordId}"`));
     assert.match(password, /\btype="password"/);
-    assert.match(password, new RegExp(`\\bautocomplete="${mode === 'login' ? 'current' : 'new'}-password"`));
-    if (mode === 'login') assert.doesNotMatch(password, /\bpasswordrules="/);
-    else assert.match(password, /\bpasswordrules="minlength: 12; maxlength: 128;"/);
+    assert.ok(password.includes(`autocomplete="${passwordId}"`));
+    if (signup) {
+      assert.match(password, /\bpasswordrules="minlength: 12; maxlength: 128;"/);
+    } else {
+      assert.doesNotMatch(password, /\bpasswordrules="/);
+    }
+    assert.equal(input(credentialForm, 'confirm-password'), '');
     assert.doesNotMatch(username + password, /\bdata-op-ignore/);
   });
 }
