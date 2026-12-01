@@ -4,12 +4,15 @@ Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il
 
 ## Dove riprendere
 
-La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) è pubblicata. Comprende le fondamenta del server, il client condiviso, Studio con Electron e il collaudo del runtime. La [release](pubblicazione.md) distribuisce i pacchetti Studio per Windows e Linux e l'immagine OCI per Linux amd64. Il prossimo ambito è la [v0.2](https://github.com/ImJstNickDev/Grimoria/milestone/2), dedicata a Platform Core, autorizzazioni, PWA e realtime. Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
+La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) ha distribuito le fondamenta del server, il client condiviso e Studio con Electron. La [v0.2](https://github.com/ImJstNickDev/Grimoria/milestone/2) comprende il Platform Core con accesso a invito, campagne e ruoli, personaggi con visibilità per pubblico, impostazioni, PWA e funzioni realtime di sessione. Seguire il [deploy](deploy.md) per inizializzare un’istanza, creare il primo Owner e invitare il gruppo. La [pipeline di pubblicazione](pubblicazione.md) distribuisce Studio per Windows e Linux e l’immagine OCI per Linux amd64.
+
+Il prossimo ambito della roadmap è il Compendium con manuali, traduzioni e homebrew. Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
-| Studio v0.1, launcher e pacchetti desktop | [Grimoria Studio](studio.md) | Launcher locale, client web condiviso e separazione delle API native. |
-| Account, campagne, realtime, piattaforme client, integrazione OBS | [Architettura](architettura.md) | Il server valida i comandi e costruisce la vista autorizzata per ciascun destinatario. |
+| Studio, launcher e pacchetti desktop | [Grimoria Studio](studio.md) | Launcher locale, client web condiviso e separazione delle API native. |
+| Account, campagne, realtime e PWA | [Platform Core](platform-core.md) | Il server valida i comandi e costruisce la vista autorizzata per ciascun destinatario. |
+| Piattaforme client, integrazione OBS e sviluppi successivi | [Architettura](architettura.md) | Client web, app desktop e runtime locale cooperano attraverso interfacce definite. |
 | Manuali, homebrew, regole, scelta e progressione del personaggio | [Compendium e builder](compendium.md) | La scheda deve poter risalire al contenuto e alla versione effettivamente scelti. |
 | RTDungeon, scheda in partita, VTT, regia, audio e presentazioni | [Sessione di gioco](sessione.md) | Il DM decide cosa entra in diretta, chi lo riceve e cosa può modificare il giocatore. |
 | Repository, issue, milestone, PR, pubblicazione e Compose di produzione | [Sviluppo e release](sviluppo-e-release.md) | Il sistema deve poter essere costruito e distribuito pubblicamente tenendo privati i dati dei manuali. |

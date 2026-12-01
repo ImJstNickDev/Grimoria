@@ -1,0 +1,293 @@
+<script lang="ts">
+  import { onMount, tick, untrack } from 'svelte';
+  import Assets from '../assets/Assets.svelte';
+  import LiveWorkspace from '../live/LiveWorkspace.svelte';
+  import type { LiveClient, LiveState } from '../live/client';
+  import Settings from '../settings/Settings.svelte';
+  import { campaignModules, personalSettings } from '../settings/api';
+  import { api } from '../ui/api';
+  import CampaignAudit from './CampaignAudit.svelte';
+  import CampaignInvites from './CampaignInvites.svelte';
+  import Characters from './Characters.svelte';
+  import Participants from './Participants.svelte';
+  import { campaignDate, campaignError, campaignPath, errorStatus, roleLabel } from './api';
+  import type { Campaign, People } from './api';
+  import { characterDraftPending, inviteDraftPending, newCharacterDraft, newIdentityDraft, newInviteDraft } from './drafts';
+  import { campaignPages, latestRequest } from './view';
+  import type { CampaignPage } from './view';
+
+  let { campaignId, live, liveState, settingsRevision = 0, onBack }: {
+    campaignId: string;
+    live: LiveClient;
+    liveState: LiveState;
+    settingsRevision?: number;
+    onBack: (lostAccess?: boolean) => void;
+  } = $props();
+
+  let campaign = $state<Campaign | null>(null);
+  let people = $state<People | null>(null);
+  let modules = $state<Awaited<ReturnType<typeof campaignModules>>['modules']>([]);
+  let assetsManagement = $state<boolean | null>(null);
+  let density = $state<'comfortable' | 'compact'>('comfortable');
+  let currentPage = $state<CampaignPage>('live');
+  let revision = $state(0);
+  let loadError = $state('');
+  let problem = $state('');
+  let writing = $state(false);
+  let characterDraft = $state(newCharacterDraft());
+  let identityDraft = $state(newIdentityDraft());
+  let inviteDraft = $state(newInviteDraft());
+  let confirmingEnd = $state(false);
+  let title = $state<HTMLHeadingElement>();
+  let pageTitle = $state<HTMLHeadingElement>();
+  let confirmButton = $state<HTMLButtonElement>();
+  let endButton = $state<HTMLButtonElement>();
+  let focusPageAfterRefresh = $state(false);
+  let disposed = false;
+  let seenRevision: number | undefined;
+  let seenSettingsRevision = 0;
+  let wasReconnecting = false;
+  let focusedTitle = false;
+  const requests = latestRequest();
+
+  const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft));
+  const pages = $derived(campaign ? campaignPages(campaign, modules) : []);
+  const players = $derived((people?.people ?? [])
+    .filter(person => person.role === 'player').map(person => ({id: person.accountId, name: person.displayName})));
+  const matchedLiveState = $derived(liveState.campaignId === campaignId ? liveState : undefined);
+
+  function clearProjection() {
+    requests.cancel();
+    campaign = null;
+    people = null;
+    modules = [];
+    confirmingEnd = false;
+    revision += 1;
+  }
+
+  function revoke() {
+    clearProjection();
+    onBack(true);
+  }
+
+  async function refresh(clear = false) {
+    if (clear) clearProjection();
+    const request = requests.begin();
+    const path = campaignPath(campaignId);
+    loadError = '';
+    try {
+      const [nextCampaign, nextPeople, nextModules, nextDensity] = await Promise.all([
+        api<Campaign>(path, {signal: request.signal}),
+        api<People>(`${path}/people`, {signal: request.signal}),
+        campaignModules(campaignId, request.signal),
+        personalSettings(campaignId, request.signal),
+      ]);
+      if (!request.current() || disposed) return;
+      const availablePages = campaignPages(nextCampaign, nextModules.modules);
+      if (!availablePages.some(page => page.id === currentPage)) currentPage = 'live';
+      assetsManagement = availablePages.some(page => page.id === 'assets') ? nextCampaign.role === 'dm' : null;
+      campaign = nextCampaign;
+      people = nextPeople;
+      modules = nextModules.modules;
+      density = nextDensity.effectiveDensity;
+    } catch (error) {
+      if (!request.current() || disposed) return;
+      const status = errorStatus(error);
+      if (status === 401 || status === 403 || status === 404) {
+        revoke();
+      } else {
+        clearProjection();
+        loadError = campaignError(error, 'Impossibile aggiornare la campagna.');
+      }
+    }
+  }
+
+  function updated(clear = false) {
+    if (!clear) revision += 1;
+    void refresh(clear);
+  }
+
+  async function navigate(page: CampaignPage) {
+    currentPage = page;
+    problem = '';
+    confirmingEnd = false;
+    await tick();
+    pageTitle?.focus();
+  }
+
+  async function showEndConfirmation(open: boolean) {
+    confirmingEnd = open;
+    await tick();
+    (open ? confirmButton : endButton)?.focus();
+  }
+
+  async function manageSession(end: boolean) {
+    if (!campaign?.capabilities.manageLiveSession || writing) return;
+    const active = campaign.liveSession;
+    if (end && !active) return;
+    writing = true;
+    problem = '';
+    const base = `${campaignPath(campaignId)}/sessions`;
+    try {
+      await api(end && active ? `${base}/${active.id}/end` : base, {method: 'POST', body: {}});
+      if (disposed) return;
+      confirmingEnd = false;
+      focusPageAfterRefresh = true;
+      updated();
+    } catch (error) {
+      problem = errorStatus(error) === 404 && end
+        ? 'La sessione risulta già chiusa.'
+        : campaignError(error, 'Non è stato possibile aggiornare la sessione.');
+      if (!disposed) updated();
+    } finally {
+      writing = false;
+    }
+  }
+
+  $effect(() => {
+    const state = matchedLiveState;
+    if (!state) return;
+    if (state.status === 'revoked') {
+      untrack(revoke);
+      return;
+    }
+    if (state.status === 'reconnecting' && !wasReconnecting) {
+      wasReconnecting = true;
+      untrack(clearProjection);
+    } else if (state.status !== 'reconnecting') {
+      wasReconnecting = false;
+    }
+    const invalidation = state.invalidation;
+    if (invalidation && invalidation.revision !== seenRevision) {
+      seenRevision = invalidation.revision;
+      if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed')) {
+        untrack(() => updated(invalidation.reset || invalidation.kinds.includes('membership.revoked')));
+      }
+    }
+  });
+
+  $effect(() => {
+    if (title && !focusedTitle) {
+      focusedTitle = true;
+      title.focus();
+    }
+  });
+
+  $effect(() => {
+    if (focusPageAfterRefresh && pageTitle && campaign) {
+      focusPageAfterRefresh = false;
+      pageTitle.focus();
+    }
+  });
+
+  $effect(() => {
+    if (settingsRevision !== seenSettingsRevision) {
+      seenSettingsRevision = settingsRevision;
+      untrack(updated);
+    }
+  });
+
+  onMount(() => {
+    function foreground() {
+      if (!document.hidden) updated();
+    }
+    void refresh();
+    document.addEventListener('visibilitychange', foreground);
+    window.addEventListener('online', foreground);
+    return () => {
+      disposed = true;
+      requests.cancel();
+      document.removeEventListener('visibilitychange', foreground);
+      window.removeEventListener('online', foreground);
+    };
+  });
+</script>
+
+<section class="campaign-workspace" data-density={density} data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}>
+  <button type="button" class="campaign-back" onclick={() => onBack()}><span aria-hidden="true">←</span> Tutte le campagne</button>
+  {#if campaign}
+    <header class="campaign-heading workspace-heading">
+      <h1 tabindex="-1" bind:this={title}>{campaign.name}</h1>
+      <p class="campaign-muted">{roleLabel(campaign.role)}</p>
+    </header>
+  {/if}
+  <div class="campaign-workspace-grid" class:campaign-single={!campaign}>
+    {#if campaign}
+      <nav class="campaign-navigation" aria-label="Navigazione campagna">
+        {#each pages as page (page.id)}
+          <button type="button" aria-current={currentPage === page.id ? 'page' : undefined} aria-controls="campaign-page" onclick={() => navigate(page.id)}>{page.label}</button>
+        {/each}
+      </nav>
+    {/if}
+    <section class="campaign-page campaign-stack" id="campaign-page" aria-labelledby={campaign ? 'campaign-page-title' : undefined}>
+      {#if campaign}
+        <h2 tabindex="-1" id="campaign-page-title" bind:this={pageTitle}>{pages.find(page => page.id === currentPage)?.label}</h2>
+        {#if currentPage === 'live'}
+          <section class="campaign-panel live-session-card" aria-label="Stato sessione">
+            {#if campaign.liveSession}
+              <div>
+                <p class="session-status session-live">Sessione in corso</p>
+                <p class="campaign-muted">Aperta il <time datetime={campaign.liveSession.startedAt}>{campaignDate.format(new Date(campaign.liveSession.startedAt))}</time></p>
+              </div>
+              {#if campaign.capabilities.manageLiveSession}
+                {#if confirmingEnd}
+                  <div class="campaign-stack">
+                    <p class="campaign-muted">La sessione si chiuderà per tutti i partecipanti.</p>
+                    <div class="campaign-actions">
+                      <button type="button" class="campaign-danger" disabled={writing} bind:this={confirmButton} onclick={() => manageSession(true)}>Conferma chiusura</button>
+                      <button type="button" disabled={writing} onclick={() => showEndConfirmation(false)}>Annulla</button>
+                    </div>
+                  </div>
+                {:else}
+                  <button type="button" disabled={writing} bind:this={endButton} onclick={() => showEndConfirmation(true)}>Chiudi sessione</button>
+                {/if}
+              {/if}
+            {:else}
+              <p class="session-status">Nessuna sessione in corso</p>
+              {#if campaign.capabilities.manageLiveSession}
+                <button type="button" class="campaign-primary" disabled={writing} onclick={() => manageSession(false)}>{writing ? 'Avvio in corso…' : 'Avvia sessione'}</button>
+              {/if}
+            {/if}
+          </section>
+          {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+        {/if}
+
+      {/if}
+      {#if matchedLiveState}
+        <LiveWorkspace {live} state={matchedLiveState} {campaignId}
+          isDungeonMaster={campaign ? campaign.role === 'dm' : undefined} {players}
+          visible={currentPage === 'live' && campaign !== null} />
+      {/if}
+      {#if campaign}
+        {#if currentPage === 'characters' && people}
+          <Characters bind:draft={characterDraft} {campaign} {people} {revision} onUpdate={updated} />
+        {:else if currentPage === 'people' && people}
+          <Participants bind:draft={identityDraft} {campaign} {people} {revision} onUpdate={updated} />
+        {:else if currentPage === 'invites' && (campaign.capabilities.invitePlayers || campaign.capabilities.inviteDungeonMasters)}
+          <CampaignInvites bind:draft={inviteDraft} {campaign} {revision} onUpdate={updated} />
+        {:else if currentPage === 'settings' && campaign.role === 'dm'}
+          <Settings scope="campaign" {campaignId} onUpdate={updated} />
+        {:else if currentPage === 'audit' && campaign.role === 'dm'}
+          <CampaignAudit {campaignId} {revision} people={people?.people ?? []} />
+        {/if}
+      {:else if loadError}
+        <p class="campaign-problem" role="alert">{loadError}</p>
+        <button type="button" onclick={() => refresh()}>Riprova</button>
+      {:else}
+        <div class="campaign-workspace-pending">
+          {#if matchedLiveState?.status === 'reconnecting'}
+            <p class="campaign-muted" role="status">Riconnessione alla diretta…</p>
+            <button type="button" onclick={() => refresh()}>Verifica ora</button>
+          {:else}
+            <p class="campaign-muted" role="status">Verifica dell’accesso alla campagna…</p>
+          {/if}
+        </div>
+      {/if}
+      {#if currentPage === 'assets' && assetsManagement !== null}
+        {#key assetsManagement}
+          <Assets {campaignId} canManage={assetsManagement} invalidation={revision} paused={!campaign} />
+        {/key}
+      {/if}
+    </section>
+  </div>
+</section>

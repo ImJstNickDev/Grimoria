@@ -1,0 +1,213 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import type { Account } from '../auth/account';
+  import type { LiveClient, LiveState } from '../live/client';
+  import { api } from '../ui/api';
+  import CampaignWorkspace from './CampaignWorkspace.svelte';
+  import { campaignError, errorStatus, getCampaigns, roleLabel } from './api';
+  import type { Campaign } from './api';
+  import { latestRequest } from './view';
+  import './campaign.css';
+
+  let { account, pendingInvite, dismissInvite, live, liveState, settingsRevision }: {
+    account: Account;
+    pendingInvite?: string;
+    dismissInvite: () => void;
+    live: LiveClient;
+    liveState: LiveState;
+    settingsRevision?: number;
+  } = $props();
+
+  let campaigns = $state<Campaign[] | null>(null);
+  let campaignId = $state<string | null>(null);
+  let campaignName = $state('');
+  let inviteCode = $state('');
+  let action = $state<'create' | 'join' | null>(null);
+  let problem = $state('');
+  let notice = $state('');
+  let loadError = $state('');
+  let heading = $state<HTMLHeadingElement>();
+  let disposed = false;
+  const requests = latestRequest();
+
+  async function load() {
+    const request = requests.begin();
+    loadError = '';
+    try {
+      const { campaigns: entries } = await getCampaigns(request.signal);
+      if (request.current()) campaigns = entries;
+    } catch (error) {
+      if (request.current()) {
+        campaigns = null;
+        loadError = campaignError(error, 'Impossibile caricare le campagne.');
+      }
+    }
+  }
+
+  function select(id: string) {
+    requests.cancel();
+    problem = '';
+    notice = '';
+    campaignId = id;
+  }
+
+  async function returnToCampaigns(lostAccess = false) {
+    campaignId = null;
+    campaigns = null;
+    notice = lostAccess ? 'L’accesso alla campagna è terminato.' : '';
+    void load();
+    await tick();
+    if (!disposed) heading?.focus();
+  }
+
+  async function create(event: SubmitEvent) {
+    event.preventDefault();
+    if (action || !campaignName.trim()) return;
+    action = 'create';
+    problem = '';
+    try {
+      const created = await api<Campaign>('/campaigns', {method: 'POST', body: {name: campaignName.trim()}});
+      if (disposed) return;
+      campaignName = '';
+      select(created.id);
+    } catch (error) {
+      problem = campaignError(error, 'La campagna non è stata creata. Riprova.');
+    } finally {
+      action = null;
+    }
+  }
+
+  function invitationToken(value: string) {
+    const input = value.trim();
+    if (!input.includes('#')) return input;
+    return new URLSearchParams(input.split('#', 2)[1]).get('campaign') ?? '';
+  }
+
+  async function join(value: string) {
+    if (action) return;
+    const token = invitationToken(value);
+    if (!token) {
+      problem = 'Inserisci un link o codice di invito alla campagna.';
+      return;
+    }
+    action = 'join';
+    problem = '';
+    try {
+      const joined = await api<Campaign>('/campaign-invites/accept', {method: 'POST', body: {token}});
+      if (disposed) return;
+      dismissInvite();
+      inviteCode = '';
+      select(joined.id);
+    } catch (error) {
+      switch (errorStatus(error)) {
+        case 404:
+          problem = 'L’invito è scaduto, è stato revocato o ha esaurito gli utilizzi.';
+          break;
+        case 409:
+          problem = 'Fai già parte di questa campagna.';
+          break;
+        default:
+          problem = campaignError(error, 'Impossibile accettare l’invito. Riprova.');
+      }
+    } finally {
+      action = null;
+    }
+  }
+
+  $effect(() => {
+    live.select(campaignId);
+  });
+
+  onMount(() => {
+    function foreground() {
+      if (!document.hidden && !campaignId) void load();
+    }
+    void load();
+    document.addEventListener('visibilitychange', foreground);
+    window.addEventListener('online', foreground);
+    return () => {
+      disposed = true;
+      live.select(null);
+      requests.cancel();
+      document.removeEventListener('visibilitychange', foreground);
+      window.removeEventListener('online', foreground);
+    };
+  });
+</script>
+
+<div class="campaign-area" data-pwa-update-blocked={action !== null || campaignName || inviteCode ? '' : undefined}>
+  {#if pendingInvite}
+    <section class="campaign-panel invite-prompt" aria-labelledby="campaign-invitation">
+      <h2 id="campaign-invitation">Invito a una campagna</h2>
+      <p class="campaign-muted">Accedi alla campagna associata all’invito con il tuo account.</p>
+      <div class="campaign-actions">
+        <button type="button" class="campaign-primary" disabled={action !== null} onclick={() => join(pendingInvite ?? '')}>
+          {action === 'join' ? 'Accesso in corso…' : 'Accetta invito'}
+        </button>
+        <button type="button" disabled={action !== null} onclick={() => { dismissInvite(); problem = ''; }}>Ignora</button>
+      </div>
+    </section>
+  {/if}
+
+  {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+
+  {#if campaignId}
+    {#key `${account.id}/${campaignId}`}
+      <CampaignWorkspace {campaignId} {live} {liveState} {settingsRevision} onBack={returnToCampaigns} />
+    {/key}
+  {:else}
+    <header class="campaign-heading">
+      <h1 tabindex="-1" bind:this={heading}>Campagne</h1>
+      {#if notice}<p class="campaign-muted" role="status">{notice}</p>{/if}
+    </header>
+    <div class="campaign-directory">
+      <section class="campaign-directory-list" aria-label="Le tue campagne" aria-busy={campaigns === null && !loadError}>
+        {#if loadError}
+          <p class="campaign-problem" role="alert">{loadError}</p>
+          <button type="button" onclick={load}>Riprova</button>
+        {:else if campaigns === null}
+          <p class="campaign-muted" role="status">Caricamento campagne…</p>
+        {:else if campaigns.length === 0}
+          <div class="campaign-panel campaign-empty">
+            <h2>Non fai ancora parte di una campagna</h2>
+            <p class="campaign-muted">Crea una campagna o unisciti con un invito.</p>
+          </div>
+        {:else}
+          <ul class="campaign-cards">
+            {#each campaigns as campaign (campaign.id)}
+              <li>
+                <button class="campaign-tile" type="button" onclick={() => select(campaign.id)}>
+                  <span class="campaign-tile-name">{campaign.name}</span>
+                  <span class="campaign-tile-role">{roleLabel(campaign.role)}</span>
+                  <span class="campaign-tile-arrow" aria-hidden="true">→</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+      <div class="campaign-stack">
+        <section class="campaign-panel" aria-labelledby="new-campaign-title">
+          <h2 id="new-campaign-title">Nuova campagna</h2>
+          <form class="campaign-form" onsubmit={create}>
+            <label for="campaign-name">Nome della campagna</label>
+            <input id="campaign-name" bind:value={campaignName} maxlength="100" required />
+            <button type="submit" class="campaign-primary" disabled={action !== null || !campaignName.trim()}>
+              {action === 'create' ? 'Creazione in corso…' : 'Crea campagna'}
+            </button>
+          </form>
+        </section>
+        <section class="campaign-panel" aria-labelledby="join-campaign-title">
+          <h2 id="join-campaign-title">Unisciti a una campagna</h2>
+          <form class="campaign-form" onsubmit={(event) => { event.preventDefault(); void join(inviteCode); }}>
+            <label for="campaign-invite-code">Link o codice di invito</label>
+            <input id="campaign-invite-code" bind:value={inviteCode} required autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <button type="submit" disabled={action !== null || !inviteCode.trim()}>
+              {action === 'join' ? 'Accesso in corso…' : 'Unisciti'}
+            </button>
+          </form>
+        </section>
+      </div>
+    </div>
+  {/if}
+</div>

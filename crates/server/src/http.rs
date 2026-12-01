@@ -27,6 +27,8 @@ pub fn router(status: StatusService, database: PgPool, web_dir: &Path) -> Router
         .route("/api/{*path}", any(api_not_found))
         .with_state(status);
 
+    let platform = crate::platform::router(database.clone());
+
     let health = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
@@ -43,6 +45,7 @@ pub fn router(status: StatusService, database: PgPool, web_dir: &Path) -> Router
 
     diagnostics
         .merge(health)
+        .merge(platform)
         .merge(shell)
         .fallback_service(ServeDir::new(web_dir))
 }

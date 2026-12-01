@@ -1,7 +1,12 @@
-use std::time::Duration;
+use std::{borrow::Cow, time::Duration};
 
 use grimoria_storage::{PgPool, StorageError, check_ready, migrate, pool};
-use sqlx::{ConnectOptions, migrate::Migrate};
+use sqlx::{
+    ConnectOptions,
+    migrate::{Migrate, Migrator},
+};
+
+static MIGRATIONS: Migrator = sqlx::migrate!();
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
@@ -16,10 +21,45 @@ async fn migrates_a_blank_database_once(db: PgPool) {
     migrate(url.as_str()).await.unwrap();
     check_ready(&pool).await.unwrap();
     let installed = migration_history(&db).await;
-    assert_eq!(installed.len(), 1);
+    assert_complete_history(&installed);
 
     migrate(url.as_str()).await.unwrap();
     assert_eq!(migration_history(&db).await, installed);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn upgrades_v01_without_rewriting_history_or_data(db: PgPool) {
+    let baseline = MIGRATIONS
+        .iter()
+        .find(|migration| migration.version == 1)
+        .unwrap();
+    assert_eq!(baseline.sql.as_ref(), "CREATE SCHEMA grimoria;\n");
+    let mut v01 = Migrator {
+        migrations: Cow::Borrowed(std::slice::from_ref(baseline)),
+        ..Migrator::DEFAULT
+    };
+    v01.dangerous_set_table_name("public._sqlx_migrations");
+    v01.run(&db).await.unwrap();
+    let installed_v01 = migration_history(&db).await;
+    assert_eq!(installed_v01.len(), 1);
+    sqlx::raw_sql("CREATE TABLE grimoria.upgrade_probe (marker text); INSERT INTO grimoria.upgrade_probe VALUES ('preserved')")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(matches!(check_ready(&db).await, Err(StorageError::Schema)));
+
+    let url = db.connect_options().to_url_lossy();
+    migrate(url.as_str()).await.unwrap();
+    check_ready(&db).await.unwrap();
+    let upgraded = migration_history(&db).await;
+    assert_complete_history(&upgraded);
+    assert_eq!(upgraded[..installed_v01.len()], installed_v01);
+    let marker: String = sqlx::query_scalar("SELECT marker FROM grimoria.upgrade_probe")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(marker, "preserved");
 }
 
 #[sqlx::test(migrations = false)]
@@ -40,7 +80,7 @@ async fn serializes_concurrent_migration_commands(db: PgPool) {
     lock.unlock().await.unwrap();
     both.await.unwrap();
     check_ready(&db).await.unwrap();
-    assert_eq!(migration_history(&db).await.len(), 1);
+    assert_complete_history(&migration_history(&db).await);
 }
 
 #[sqlx::test(migrations = false)]
@@ -91,9 +131,25 @@ async fn bounds_readiness_when_the_database_blocks_the_query(db: PgPool) {
     blocker.rollback().await.unwrap();
 }
 
-async fn migration_history(db: &PgPool) -> Vec<(i64, String, i64)> {
+type MigrationRecord = (i64, bool, Vec<u8>, String, i64);
+
+fn assert_complete_history(history: &[MigrationRecord]) {
+    let expected: Vec<_> = MIGRATIONS
+        .iter()
+        .filter(|migration| !migration.migration_type.is_down_migration())
+        .map(|migration| (migration.version, true, migration.checksum.as_ref()))
+        .collect();
+    let applied: Vec<_> = history
+        .iter()
+        .map(|(version, success, checksum, _, _)| (*version, *success, checksum.as_slice()))
+        .collect();
+    assert_eq!(applied, expected);
+}
+
+async fn migration_history(db: &PgPool) -> Vec<MigrationRecord> {
     sqlx::query_as(
-        "SELECT version, installed_on::text, execution_time FROM public._sqlx_migrations ORDER BY version",
+        "SELECT version, success, checksum, installed_on::text, execution_time
+         FROM public._sqlx_migrations ORDER BY version",
     )
     .fetch_all(db)
     .await

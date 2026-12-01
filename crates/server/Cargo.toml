@@ -6,14 +6,24 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+argon2 = "0.5"
 axum = "0.8"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+socketioxide = "0.18"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "macros", "uuid", "time", "json", "runtime-tokio", "tls-rustls-ring-native-roots"] }
+time = { version = "0.3", features = ["formatting", "parsing", "serde-well-known"] }
+url = "2"
 grimoria-protocol = { path = "../protocol" }
 grimoria-storage = { path = "../storage" }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
-serde_json = "1"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

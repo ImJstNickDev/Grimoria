@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Shell from './Shell.svelte';
   import { getInstallContext } from './install-context';
   import { createNetworkMonitor } from './network-monitor';
   import { checkServer, type ServerCheck } from './status-client';
@@ -18,6 +19,8 @@
   let standalone = $state(false);
   let installationHelp = $state(false);
   let offlineReady = $state(false);
+  let platform = $state(false);
+  let showStatus = $state(false);
 
   const timeFormatter = new Intl.DateTimeFormat('it-IT', { timeStyle: 'medium' });
   const installContext = getInstallContext(navigator);
@@ -155,36 +158,67 @@
     <img src="/icons/grimoria-192.png" width="38" height="38" alt="" />
     <span>Grimoria</span>
   </div>
-  {#if canOfferInstallation && installPrompt}
-    <button class="install" onclick={install} aria-disabled={promptingInstall}>
-      <span class="download-icon" aria-hidden="true"></span>
-      Installa app
-    </button>
-  {:else if showManualInstall}
-    <button class="install" onclick={() => installationHelp = !installationHelp} aria-expanded={installationHelp} aria-controls="install-help">
-      <span class="download-icon" aria-hidden="true"></span>
-      Come installare
-    </button>
-  {/if}
+  <div class="masthead-actions">
+    {#if platform}
+      <button class="shell-button" type="button" onclick={() => showStatus = !showStatus}
+        aria-expanded={showStatus} aria-controls="server-status">
+        {showStatus ? 'Torna a Grimoria' : 'Stato del server'}
+      </button>
+    {/if}
+    {#if canOfferInstallation && installPrompt}
+      <button class="install" onclick={install} aria-disabled={promptingInstall}>
+        <span class="download-icon" aria-hidden="true"></span>
+        Installa app
+      </button>
+    {:else if showManualInstall}
+      <button class="install" onclick={() => installationHelp = !installationHelp} aria-expanded={installationHelp} aria-controls="install-help">
+        <span class="download-icon" aria-hidden="true"></span>
+        Come installare
+      </button>
+    {/if}
+  </div>
 </header>
 
-<main>
-  {#if showManualInstall}
-    <section id="install-help" class="install-help" hidden={!installationHelp} aria-labelledby="install-title">
-      <h2 id="install-title">Aggiungere Grimoria al dispositivo</h2>
-      {#if installContext === 'home-screen'}
-        <p>Se vuoi aggiungere Grimoria alla schermata Home, apri <strong>Condividi</strong> e scegli <strong>Aggiungi alla schermata Home</strong>. Se disponibile, attiva <strong>Apri come app web</strong>.</p>
-      {:else if installContext === 'safari-dock'}
-        <p>Se vuoi aggiungere Grimoria al Dock, apri <strong>Condividi</strong> e scegli <strong>Aggiungi al Dock</strong> se l’opzione è disponibile.</p>
-      {:else if installContext === 'firefox-android'}
-        <p>Se vuoi aggiungere Grimoria alla schermata Home, apri il menu di Firefox e scegli <strong>Installa</strong> se l’opzione è disponibile.</p>
-      {/if}
-      {#if !window.isSecureContext}
-        <p>Per riaprire la schermata offline, accedi all’istanza con un indirizzo HTTPS attendibile.</p>
-      {/if}
-    </section>
-  {/if}
+{#snippet installationInstructions()}
+  <section id="install-help" class="install-help" hidden={!installationHelp} aria-labelledby="install-title">
+    <h2 id="install-title">Aggiungere Grimoria al dispositivo</h2>
+    {#if installContext === 'home-screen'}
+      <p>Se vuoi aggiungere Grimoria alla schermata Home, apri <strong>Condividi</strong> e scegli <strong>Aggiungi alla schermata Home</strong>. Se disponibile, attiva <strong>Apri come app web</strong>.</p>
+    {:else if installContext === 'safari-dock'}
+      <p>Se vuoi aggiungere Grimoria al Dock, apri <strong>Condividi</strong> e scegli <strong>Aggiungi al Dock</strong> se l’opzione è disponibile.</p>
+    {:else if installContext === 'firefox-android'}
+      <p>Se vuoi aggiungere Grimoria alla schermata Home, apri il menu di Firefox e scegli <strong>Installa</strong> se l’opzione è disponibile.</p>
+    {/if}
+    {#if !window.isSecureContext}
+      <p>Per riaprire la schermata offline, accedi all’istanza con un indirizzo HTTPS attendibile.</p>
+    {/if}
+  </section>
+{/snippet}
 
+{#if showManualInstall && platform && !showStatus}
+  <div class="workspace-install-help">
+    {@render installationInstructions()}
+  </div>
+{/if}
+
+{#if platform && !showStatus}
+  <div class="workspace-connection" role="status">
+    {#if connection.tone === 'issue'}
+      <div class="shell-alert">
+        <strong>{connection.label}</strong>
+        {#if connection.detail}<span>{connection.detail}</span>{/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<Shell checkedAt={serverCheck?.kind === 'ready' ? checkedAt : undefined}
+  hidden={showStatus} onAvailability={(available) => platform = available} />
+
+<main id="server-status" hidden={platform && !showStatus}>
+  {#if showManualInstall && (!platform || showStatus)}
+    {@render installationInstructions()}
+  {/if}
   <section class="status-card" aria-labelledby="page-title">
     <div class="intro">
       <h1 id="page-title">Stato del server</h1>

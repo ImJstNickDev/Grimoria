@@ -6,7 +6,9 @@ x-grimoria-database: &grimoria-database
 services:
   grimoria:
     image: *grimoria-image
-    environment: *grimoria-database
+    environment:
+      <<: *grimoria-database
+      GRIMORIA_PUBLIC_ORIGIN:
     depends_on:
       migrate:
         condition: service_completed_successfully

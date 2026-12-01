@@ -6,7 +6,9 @@ Il Compose usa `ghcr.io/imjstnickdev/grimoria:latest`. Il proxy dell'host raggiu
 
 L'immagine pubblicata su GHCR è per Linux amd64 (x86-64). Per compilare l'immagine in locale su una piattaforma per cui sono disponibili le immagini base del Dockerfile, seguire [Build e verifica OCI](#build-e-verifica-oci).
 
-Verificare che il proxy sia collegato alla rete esterna e che possa inoltrare HTTP a `http://grimoria:8080`.
+Configurare sul proxy un’origine HTTPS attendibile dai browser, da Studio e dai tablet del gruppo. Il proxy termina TLS e inoltra a `http://grimoria:8080` sulla rete esterna, preservando l’header `Host`, il percorso delle richieste e l’upgrade WebSocket su `/socket.io/`. Le richieste di polling Socket.IO usano lo stesso percorso. In LAN il nome del server deve risolversi sui tablet e il suo certificato deve essere attendibile dai dispositivi.
+
+Se il proxy limita il corpo delle richieste, un limite di 8 MiB consente il caricamento degli allegati fino a 5 MiB anche dopo la codifica Base64 nel corpo JSON.
 
 ```sh
 docker network inspect prod-frontend
@@ -27,10 +29,18 @@ GRIMORIA_DB_PASSWORD='Audit\'word'
 
 Compose passa il valore letterale a PostgreSQL, al servizio di migrazione e a Grimoria tramite l'ambiente. Il valore di `DATABASE_URL` contiene host, utente e database. La password viaggia in `PGPASSWORD` e non richiede la codifica dei caratteri riservati in una URL.
 
+Si può fissare l’origine pubblica attesa in `.env` usando solo schema, host ed eventuale porta.
+
+```dotenv
+GRIMORIA_PUBLIC_ORIGIN=https://grimoria.example
+```
+
+Il valore deve corrispondere all’origine aperta nel browser. In assenza di configurazione Grimoria usa HTTPS e l’header `Host` per validare l’origine. Impostare un’origine HTTP solo per lo sviluppo in loopback. Il cookie di sessione in produzione richiede HTTPS.
+
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.1.0
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.2.0
 ```
 
 ```sh
@@ -40,6 +50,26 @@ docker compose ps -a
 ```
 
 Il servizio `migrate` esegue il comando `grimoria-server migrate` quando PostgreSQL è pronto. Il server parte dopo che il comando è terminato con codice 0. La diagnostica è disponibile su `/health/live`, `/health/ready` e `/api/v1/status`. Ripetere `pull` e `up -d --wait` per applicare un aggiornamento dell'immagine selezionata.
+
+## Primo accesso e inviti
+
+Dopo l’avvio, generare il token di configurazione sul server Compose.
+
+```sh
+docker compose exec grimoria grimoria-server setup-token
+```
+
+Aprire l’origine HTTPS dell’istanza e andare a **Configura Grimoria**. Inserire il token, scegliere le credenziali e creare l’account Owner. Trattare il token come una credenziale. Prima del setup, il comando può generarne uno nuovo e invalida quello precedente. Il completamento del setup consuma il token.
+
+Dal pannello di amministrazione l’Owner può generare inviti di istanza con scadenza e numero di utilizzi. Dopo aver creato il proprio account, chi riceve un invito di campagna può accettarlo per entrare nel ruolo assegnato. Il Dungeon Master gestisce i membri della campagna e apre la sessione live dai controlli della campagna.
+
+## Cache e aggiornamenti
+
+Per installare la Player PWA, aprire l’istanza sul tablet con un browser compatibile e seguire il comando di installazione o l’indicazione per aggiungerla alla schermata Home. La PWA rende disponibile offline la shell pubblica. I dati della campagna, gli allegati e le notifiche richiedono una sessione autorizzata e il collegamento al server.
+
+Il proxy deve rispettare `Cache-Control: no-store` per le API e gli allegati autorizzati. Lasciare che Grimoria gestisca gli header anche per HTML, manifest e service worker.
+
+Prima di aggiornare dalla v0.1, eseguire un backup del database. Il migratore conserva lo storico delle migrazioni già applicate e aggiorna lo schema sul volume esistente. Dopo l’aggiornamento usare il percorso di primo accesso se non è ancora stato creato un Owner.
 
 ## Riavvio
 
@@ -58,4 +88,4 @@ docker build --build-arg VERSION="$version" --build-arg REVISION="$revision" -t 
 scripts/test-container.sh grimoria:local "$version" "$revision"
 ```
 
-La build include il bundle web e dichiara origine, versione e commit nelle etichette OCI. Lo smoke test avvia uno stack temporaneo e verifica il bundle, le risposte HTTP, i metadati di versione e le reti Docker. Usa nomi distinti per progetto, volume e rete esterna e rimuove le risorse della prova al termine.
+La build include il bundle web e dichiara origine, versione e commit nelle etichette OCI. Lo smoke test avvia uno stack temporaneo e verifica bundle, risposte HTTP, metadati di versione, reti Docker, storico delle migrazioni e bootstrap dell’Owner. Prova la persistenza dei dati e della sessione dopo il riavvio. Usa nomi distinti per progetto, volume e rete esterna e rimuove le risorse della prova al termine.

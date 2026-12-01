@@ -5,7 +5,7 @@ use grimoria_server::{application::StatusService, http::router};
 use grimoria_storage::{migrate, pool};
 use tokio::net::TcpListener;
 
-const USAGE: &str = "Usage: grimoria-server [serve|migrate]";
+const USAGE: &str = "Usage: grimoria-server [serve|migrate|setup-token]";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -20,6 +20,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some("migrate") => {
             migrate(&database_url()?).await?;
             println!("PostgreSQL schema is current");
+            Ok(())
+        }
+        Some("setup-token") => {
+            let database = pool(&database_url()?)?;
+            match grimoria_server::platform::auth::issue_setup_token(&database).await? {
+                Some(token) => println!("{token}"),
+                None => return Err("The instance already has an Owner".into()),
+            }
             Ok(())
         }
         Some("--help" | "-h") => {
@@ -39,6 +47,7 @@ fn database_url() -> Result<String, Box<dyn Error>> {
 }
 
 async fn serve(database_url: &str) -> Result<(), Box<dyn Error>> {
+    grimoria_server::platform::validate_public_origin()?;
     let bind = env::var("GRIMORIA_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let web_dir = env::var_os("GRIMORIA_WEB_DIR")
         .map(PathBuf::from)
