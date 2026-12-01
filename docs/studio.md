@@ -1,18 +1,24 @@
 # Grimoria Studio v0.1
 
-Studio usa Electron 45.5.0 per avviare il client Svelte servito dall’istanza di Grimoria. La finestra **Connessione** è inclusa nel pacchetto e permette di impostare il server anche senza connettività. Il client web si apre in una seconda finestra e continua a usare le stesse API e la stessa interfaccia del browser.
+Studio usa Electron 45.5.0 per avviare il client Svelte servito dall’istanza di Grimoria. La finestra **Connessione** è inclusa nel pacchetto e permette di impostare il server anche senza connettività. Studio mostra una sola finestra alla volta. Il client web continua a usare le stesse API e la stessa interfaccia del browser.
 
 ## Avvio e correzione dell’indirizzo
 
 1. Avviare **Grimoria Studio** e inserire l’origine dell’istanza, per esempio `https://grimoria.example` oppure `http://127.0.0.1:8080` per lo sviluppo locale.
-2. Selezionare **Connetti**. Studio verifica `GET /api/v1/status` e la pagina web. Mostra versione e revisione del server e apre il frontend quando l’istanza risponde con il protocollo 1 e serve la pagina Grimoria con il suo modulo JavaScript.
-3. Se la verifica fallisce, correggere l’indirizzo nella finestra **Connessione** e selezionare di nuovo **Connetti**. La finestra resta disponibile dalla barra delle applicazioni dopo l’apertura del client. Chiuderla termina Studio.
+2. Selezionare **Connetti**. Studio verifica `GET /api/v1/status` e la pagina web. Apre il frontend quando l’istanza risponde con il protocollo 1 e serve la pagina Grimoria con il suo modulo JavaScript.
+3. Per modificare l’indirizzo dal client, scegliere **Studio → Cambia server…** oppure premere `Ctrl+,`. Se la verifica fallisce, correggere l’indirizzo e riprovare. **Torna al client**, `Esc` e la chiusura di **Connessione** riportano all’ultimo client aperto e annullano l’eventuale verifica in corso.
 
-Dopo che il client web segnala di essersi avviato, Studio salva l’indirizzo verificato nella configurazione dell’utente, nel file `dev.grimoria.studio/server-url`, e lo riprova al prossimo avvio. Se si prova un altro indirizzo e la verifica fallisce, Studio conserva la finestra e l’indirizzo salvato in precedenza. La radice dell’origine deve servire la pagina HTML con il metadato `application-name` impostato a `Grimoria` e il modulo JavaScript dichiarato dalla pagina deve rispondere sulla stessa origine. In presenza di un reindirizzamento del proxy, usare l’origine finale da cui l’API e il client rispondono direttamente.
+Dopo l’avvio del client, Studio salva l’indirizzo verificato e lo riprova al successivo avvio. Un secondo avvio con lo stesso profilo ripristina la finestra attiva anche se è minimizzata. Chiudendo il client, o chiudendo **Connessione** prima di una connessione riuscita, si esce da Studio.
+
+La radice dell’origine deve servire la pagina HTML con il metadato `application-name` impostato a `Grimoria` e il modulo JavaScript dichiarato dalla pagina deve rispondere sulla stessa origine. In presenza di un reindirizzamento del proxy, usare l’origine finale da cui l’API e il client rispondono direttamente. Se il server non risponde al riavvio, Studio mostra **Connessione** con l’errore e permette di riprovare.
+
+## Profili
+
+Studio usa il file `server-url` nella directory `dev.grimoria.studio` del profilo applicativo predefinito. Il parametro `--user-data-dir=/percorso/al/profilo` seleziona un’altra directory per quel file, i dati di sessione Chromium e il lock del processo. Due profili distinti possono essere aperti insieme. Per i test Linux, usare anche una `HOME` temporanea e directory `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` e `XDG_RUNTIME_DIR` dedicate.
 
 ## Confine nativo
 
-Il launcher carica solo tre risorse locali del pacchetto. Il suo preload espone la lettura delle informazioni di Studio e la connessione. Il processo principale accetta entrambi i comandi solo dalla pagina del launcher e dal suo frame principale. Il client dell’istanza usa una seconda finestra Chromium con sandbox e isolamento del contesto, senza preload né Node.js. La finestra blocca i popup e limita la navigazione principale all’origine configurata. Il controllo HTTP usa la rete di Chromium, rifiuta i redirect e usa lo stesso parser della risposta di stato del client Svelte.
+Il launcher carica solo tre risorse locali del pacchetto. Il suo preload espone la lettura delle informazioni di Studio, la connessione e l’annullamento. Il processo principale accetta questi comandi solo dalla pagina del launcher e dal suo frame principale. Il client dell’istanza usa una finestra Chromium con sandbox e isolamento del contesto, senza preload né Node.js. Il token `GrimoriaStudio/<versione>`, aggiunto allo user agent della sessione del client, permette all’interfaccia condivisa di evitare gli inviti all’installazione PWA e alla riapertura offline. La finestra blocca i popup e limita la navigazione principale all’origine configurata. Il controllo HTTP usa la rete di Chromium, rifiuta i redirect e usa lo stesso parser della risposta di stato del client Svelte.
 
 Questo pacchetto contiene il percorso minimo delle issue [#9](https://github.com/ImJstNickDev/Grimoria/issues/9) e [#10](https://github.com/ImJstNickDev/Grimoria/issues/10). La [prova multimediale](prova-studio.md) documenta la scelta di Electron e il collaudo delle uscite audio, del video e dell’overlay. Le funzioni di regia seguono la roadmap.
 
@@ -29,7 +35,7 @@ Su Linux l’AppImage richiede che il sistema consenta i namespace utente a Chro
 
 Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa Node `24.20.0`, Electron `45.5.0`, electron-builder `26.18.0` e due lockfile npm. Studio include JavaScript generato durante il build dal pacchetto TypeScript condiviso `@grimoria/protocol`. Il workflow riutilizzabile richiede `version` (SemVer senza prefisso `v`) e `revision` (SHA completo). Le esecuzioni PR e `main` usano `0.1.0-dev` e lo SHA del checkout.
 
-I job di smoke scaricano il pacchetto e il frontend da runner separati. Eseguono il vero launcher e verificano indirizzo invalido, server irraggiungibile, reindirizzamento della pagina e frontend assente anche quando l’API risponde e mancato avvio con un modulo JavaScript vuoto. Controllano versione e revisione di Studio, poi interrogano il DOM renderizzato dal client condiviso e verificano che la finestra del client non esponga né l’API del launcher né Node.js e blocchi i popup. Chiudono il launcher con un handler `beforeunload` attivo nella pagina del server, verificano l’uscita di Studio e riavviano il pacchetto per verificare la connessione automatica con l’indirizzo salvato. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
+I job di smoke scaricano il pacchetto e il frontend da runner separati. Verificano gli errori d’indirizzo, rete, redirect e frontend, il cambio server, il ritorno al client durante una verifica e la presenza di una sola finestra visibile. Controllano il DOM del client anche dopo un reload con service worker attivo e verificano l’isolamento del client. Chiudono Studio con un handler `beforeunload` attivo, verificano la connessione automatica al riavvio e provano due profili espliciti in parallelo e in sequenza. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
 
 I job caricano `grimoria-studio-linux-x86_64` e `grimoria-studio-windows-x86_64` solo dopo il rispettivo smoke. Ogni artifact include il pacchetto, `SHA256SUMS` e `build.json` con piattaforma, versione, SHA sorgente, nome del pacchetto e SHA-256. I file sono destinati alla pipeline di pubblicazione.
 

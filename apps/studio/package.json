@@ -28,6 +28,7 @@
       "electron/**",
       "!electron/prepare-protocol.cjs",
       "launcher/**",
+      "icons/icon.png",
       "smoke/launcher.js",
       "build-version.json"
     ],

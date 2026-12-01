@@ -23,6 +23,7 @@ pub fn router(status: StatusService, database: PgPool, web_dir: &Path) -> Router
     let diagnostics = Router::new()
         .route(STATUS_PATH, get(get_status).fallback(method_not_allowed))
         .route("/api", any(api_not_found))
+        .route("/api/", any(api_not_found))
         .route("/api/{*path}", any(api_not_found))
         .with_state(status);
 

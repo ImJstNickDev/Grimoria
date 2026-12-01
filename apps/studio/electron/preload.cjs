@@ -9,4 +9,8 @@ async function call(channel, ...args) {
 contextBridge.exposeInMainWorld('grimoriaStudio', {
   info: () => call('studio:info'),
   connect: address => call('studio:connect', address),
+  cancel: () => call('studio:cancel'),
+  onEdit(callback) {
+    ipcRenderer.on('studio:edit', (_event, server) => callback(server));
+  },
 });

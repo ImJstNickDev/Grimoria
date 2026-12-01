@@ -6,13 +6,17 @@ const status = { protocolVersion: 1, correlationId: '0123', release: { version: 
 const origin = new URL('http://127.0.0.1:8080/');
 const html = (source = '/assets/index.js') =>
   '<meta name="application-name" content="Grimoria"><script type="module" src="' + source + '"></script>';
-const fixtures = ({ envelope = status, page = html(), moduleType = 'text/javascript', redirect } = {}) => {
+const fixtures = ({ envelope = status, statusCode = 200, statusBody, page = html(), moduleType = 'text/javascript', redirect } = {}) => {
   const request = async (url, options) => {
     assert.equal(url.origin, origin.origin);
     assert.equal(options.redirect, 'manual');
     assert.equal(options.credentials, 'omit');
     if (url.pathname === redirect) return new Response(null, { status: 302 });
-    if (url.pathname === '/api/v1/status') return Response.json(envelope);
+    if (url.pathname === '/api/v1/status') {
+      return statusBody === undefined
+        ? Response.json(envelope, { status: statusCode })
+        : new Response(statusBody, { status: statusCode });
+    }
     if (url.pathname === '/') return new Response(page, { headers: { 'content-type': 'text/html' } });
     assert.equal(url.pathname, '/assets/index.js');
     return new Response('export {};', { headers: { 'content-type': moduleType } });
@@ -41,6 +45,33 @@ test('requires a valid protocol envelope', async () => {
   for (const envelope of [{ ...status, error: null }, { ...status, correlationId: ' ' }, { ...status, release: {} }]) {
     await assert.rejects(fixtures({ envelope }), /stato Grimoria valido/);
   }
+});
+
+test('reports incompatible versions even when the status endpoint returns an HTTP error', async () => {
+  await assert.rejects(fixtures({
+    envelope: {
+      protocolVersion: 2,
+      correlationId: 'future-protocol-request',
+      error: { code: 'upgrade_required', message: 'Upgrade required' },
+    },
+    statusCode: 426,
+  }), /Il protocollo 2 non è supportato.*HTTP 426.*future-protocol-request/);
+});
+
+test('keeps the HTTP status when an error body cannot provide protocol diagnostics', async () => {
+  await assert.rejects(fixtures({
+    statusCode: 503,
+    envelope: {
+      protocolVersion: 1,
+      correlationId: 'request',
+      error: { code: 'service_unavailable', message: 'Unavailable' },
+    },
+  }), /HTTP 503/);
+  await assert.rejects(fixtures({ statusCode: 502, statusBody: '<html></html>' }), /HTTP 502/);
+  await assert.rejects(fixtures({
+    statusCode: 426,
+    envelope: { protocolVersion: 2, padding: 'x'.repeat(16 * 1024) },
+  }), /ha risposto con HTTP 426/);
 });
 
 test('rejects default pages, inert HTML, cross-origin and invalid modules', async () => {

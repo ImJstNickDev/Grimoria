@@ -42,6 +42,35 @@ test('reports an incompatible protocol before relying on its release data', asyn
   assert.deepEqual(result, { kind: 'unsupported-version', version: 2 });
 });
 
+test('preserves incompatibility and diagnostics from an HTTP error envelope', async () => {
+  const result = await checkServer(async () => Response.json({
+    protocolVersion: 2,
+    correlationId: 'future-protocol-request',
+    error: { code: 'upgrade_required', message: 'Upgrade required' },
+  }, { status: 426 }));
+  assert.deepEqual(result, {
+    kind: 'unsupported-version',
+    version: 2,
+    statusCode: 426,
+    correlationId: 'future-protocol-request',
+  });
+});
+
+test('detects an opaque browser redirect without following it', async () => {
+  const opaqueRedirect = Object.defineProperty(Response.error(), 'type', { value: 'opaqueredirect' });
+  assert.deepEqual(await checkServer(async (_url, { redirect }) => {
+    assert.equal(redirect, 'manual');
+    return opaqueRedirect;
+  }), { kind: 'redirect' });
+});
+
+test('detects a direct redirect response from the transport', async () => {
+  for (const code of [302, 307]) {
+    const result = await checkServer(async () => Response.redirect('http://127.0.0.1/login', code));
+    assert.deepEqual(result, { kind: 'redirect' });
+  }
+});
+
 test('distinguishes an HTTP error page from a malformed success response', async () => {
   assert.deepEqual(
     await checkServer(async () => new Response('<html></html>', { status: 502 })),
@@ -71,4 +100,16 @@ test('aborts an unresponsive request at the deadline', async () => {
     });
   }, 10);
   assert.deepEqual(result, { kind: 'timeout' });
+});
+
+test('cancels the request when its caller stops the check', async () => {
+  const caller = new AbortController();
+  let transportSignal;
+  const result = checkServer(async (_url, { signal }) => {
+    transportSignal = signal;
+    caller.abort();
+    throw signal.reason;
+  }, 100, caller.signal);
+  assert.deepEqual(await result, { kind: 'unreachable' });
+  assert.equal(transportSignal.aborted, true);
 });

@@ -1,27 +1,31 @@
 // Injected only when Studio is launched with the local smoke option.
-async ({ server, unavailable, redirected, broken }) => {
+async ({ server, unavailable, redirected, broken }, phase) => {
   const form = document.querySelector('#server-form');
   const address = document.querySelector('#address');
+  const connect = document.querySelector('#connect');
+  const cancel = document.querySelector('#cancel');
   const feedback = document.querySelector('#feedback');
+
+  async function waitFor(test, error) {
+    const deadline = Date.now() + 12000;
+    while (!test()) {
+      if (Date.now() >= deadline) throw new Error(error);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
 
   async function submit(value, expected) {
     address.value = value;
     form.requestSubmit();
-    const deadline = Date.now() + 12000;
-    while (feedback.dataset.state === 'pending' && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
+    await waitFor(() => feedback.dataset.state !== 'pending', 'Verifica del server scaduta.');
     if (feedback.dataset.state !== expected || !feedback.textContent.trim()) {
       throw new Error(`Atteso ${expected}, ottenuto ${feedback.dataset.state}: ${feedback.textContent}`);
     }
     return feedback.textContent.trim();
   }
 
-  try {
-    const deadline = Date.now() + 12000;
-    while (document.querySelector('#connect').disabled && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
+  if (phase === 'initial') {
+    await waitFor(() => !connect.disabled, 'Connessione non inizializzata.');
     const build = document.querySelector('#studio-build').textContent.trim();
     if (address.value === server) {
       if (feedback.dataset.state !== 'success') {
@@ -33,10 +37,22 @@ async ({ server, unavailable, redirected, broken }) => {
     const unreachableServer = await submit('http://127.0.0.1:0', 'error');
     const redirect = await submit(redirected, 'error');
     const connected = await submit(server, 'success');
-    const unavailableClient = await submit(unavailable, 'error');
-    const brokenClient = await submit(broken, 'error');
-    return { invalidAddress, unreachableServer, redirect, connected, unavailableClient, brokenClient, build };
-  } catch (error) {
-    return { error: String(error) };
+    return { invalidAddress, unreachableServer, redirect, connected, build };
   }
+
+  if (phase === 'cancel') {
+    address.value = broken;
+    form.requestSubmit();
+    if (feedback.dataset.state !== 'pending') throw new Error('Verifica da annullare non avviata.');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    return;
+  }
+
+  await waitFor(() => !cancel.hidden && address.value === server && !connect.disabled, 'Indirizzo valido non proposto.');
+  if (phase === 'replace') {
+    return { reconnected: await submit(server, 'success') };
+  }
+  const unavailableClient = await submit(unavailable, 'error');
+  const brokenClient = await submit(broken, 'error');
+  return { unavailableClient, brokenClient };
 }

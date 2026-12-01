@@ -20,16 +20,31 @@ function serverAddress(input) {
   return server;
 }
 
-function parseRelease(body) {
+async function readRelease(response) {
+  if (redirected(response)) {
+    cancel(response);
+    throw new Error(STATUS_REDIRECT);
+  }
+
   let envelope;
   try {
-    envelope = JSON.parse(body);
+    envelope = JSON.parse(await readText(response, 16 * 1024, INVALID_STATUS));
   } catch {
-    throw new Error(INVALID_STATUS);
+    // Proxy error pages and unreadable bodies still have useful HTTP status codes.
   }
+
   const parsed = parseStatusResponse(envelope);
   if (parsed.kind === 'unsupported-version') {
-    throw new Error(`Il protocollo ${parsed.version} non è supportato da questa versione di Studio.`);
+    const diagnostics = [];
+    if (!response.ok) diagnostics.push(`HTTP ${response.status}`);
+    if (typeof envelope.correlationId === 'string' && envelope.correlationId.trim()) {
+      diagnostics.push(`ID richiesta ${envelope.correlationId}`);
+    }
+    const detail = diagnostics.length ? ` (${diagnostics.join(', ')})` : '';
+    throw new Error(`Il protocollo ${parsed.version} non è supportato da questa versione di Studio${detail}.`);
+  }
+  if (!response.ok) {
+    throw new Error(`Il server ha risposto con HTTP ${response.status} al controllo di stato.`);
   }
   if (parsed.kind !== 'ok') throw new Error(INVALID_STATUS);
   return parsed.value.release;
@@ -111,12 +126,7 @@ function redirected(response) {
 async function verifyServer(server, request) {
   const status = await get(request, new URL(STATUS_PATH, server), 'application/json',
     `Impossibile raggiungere ${server}. Verifica l’indirizzo e la connessione.`);
-  if (!status.ok) {
-    cancel(status);
-    if (redirected(status)) throw new Error(STATUS_REDIRECT);
-    throw new Error(`Il server ha risposto con HTTP ${status.status} al controllo di stato.`);
-  }
-  const release = parseRelease(await readText(status, 16 * 1024, INVALID_STATUS));
+  const release = await readRelease(status);
 
   const page = await get(request, server, 'text/html', UNAVAILABLE);
   if (!page.ok || mediaType(page) !== 'text/html') {
