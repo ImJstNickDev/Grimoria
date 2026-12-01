@@ -17,7 +17,8 @@
     <form id="server-form" novalidate>
       <label for="address">Indirizzo del server</label>
       <div class="controls">
-        <input id="address" name="address" type="text" inputmode="url" spellcheck="false" placeholder="https://grimoria.example" aria-describedby="feedback">
+        <input id="address" name="server-url" type="url" inputmode="url" autocomplete="off" data-op-ignore
+          spellcheck="false" placeholder="https://grimoria.example" aria-describedby="feedback">
         <button id="connect" type="submit" disabled>Connetti</button>
       </div>
       <p id="feedback" role="status" aria-live="polite"></p>

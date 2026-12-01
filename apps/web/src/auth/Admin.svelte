@@ -207,7 +207,8 @@
         <section class="invite-result" aria-label="Nuovo invito">
           <label class="shell-field">
             Link di registrazione
-            <input value={newLink} readonly spellcheck="false" bind:this={linkField} />
+            <input id="instance-invite-link" type="url" autocomplete="off" data-op-ignore value={newLink}
+              readonly spellcheck="false" bind:this={linkField} />
           </label>
           <p>Il link è disponibile qui una sola volta.</p>
           <div class="shell-actions">

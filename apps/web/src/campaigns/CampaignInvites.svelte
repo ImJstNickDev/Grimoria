@@ -160,7 +160,7 @@
       <div class="campaign-form campaign-inline">
         <p>Condividi questo link con chi vuoi invitare. Il link è disponibile qui fino alla chiusura del pannello.</p>
         <label for="campaign-invite-link">Link d’invito</label>
-        <input id="campaign-invite-link" type="text" readonly value={link.url} bind:this={linkField} />
+        <input id="campaign-invite-link" type="url" autocomplete="off" data-op-ignore readonly value={link.url} bind:this={linkField} />
         <div class="campaign-actions">
           <button type="button" class="campaign-primary" onclick={copy}>Copia link</button>
           <button type="button" onclick={closeLink}>Chiudi link</button>
