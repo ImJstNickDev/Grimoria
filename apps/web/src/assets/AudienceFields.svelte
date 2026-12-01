@@ -5,11 +5,13 @@
     audience = $bindable(),
     characterId = $bindable(),
     characters,
+    focusPrefix,
     disabled = false,
   }: {
     audience: Audience;
     characterId: string;
     characters: Character[];
+    focusPrefix: string;
     disabled?: boolean;
   } = $props();
 </script>
@@ -17,7 +19,7 @@
 <div class="audience-fields">
   <label>
     Visibilità
-    <select bind:value={audience} {disabled}>
+    <select data-asset-focus={focusPrefix + '-audience'} bind:value={audience} {disabled}>
       <option value="private">Solo Dungeon Master</option>
       <option value="campaign">Tutta la campagna</option>
       <option value="character" disabled={characters.length === 0 && audience !== 'character'}>Un personaggio</option>
@@ -26,7 +28,7 @@
   {#if audience === 'character'}
     <label>
       Personaggio
-      <select bind:value={characterId} {disabled} required>
+      <select data-asset-focus={focusPrefix + '-character'} bind:value={characterId} {disabled} required>
         <option value="">Scegli un personaggio attivo</option>
         {#each characters as character (character.id)}
           <option value={character.id}>{character.name}</option>

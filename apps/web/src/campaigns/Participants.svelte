@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
+  import { validateTextInput } from '../ui/text-input';
   import { api } from '../ui/api';
   import { campaignError, campaignPath, errorStatus, roleLabel } from './api';
   import type { Campaign, Identity, Member, People } from './api';
@@ -23,6 +24,8 @@
   const path = $derived(campaignPath(campaign.id));
   const isDm = $derived(campaign.role === 'dm');
   const canRemove = $derived(campaign.capabilities.revokeMembers);
+  const aliasInput = $derived(validateTextInput(draft.alias ?? '', 100, false));
+  const invalidAlias = $derived(draft.mode === 'alias' && (!aliasInput.value || Boolean(aliasInput.error)));
   const dirty = $derived(identity !== null && (draft.mode !== identity.mode || draft.alias !== identity.alias));
   const requests = latestRequest();
   let disposed = false;
@@ -68,12 +71,12 @@
 
   async function updateIdentity(event: SubmitEvent) {
     event.preventDefault();
-    if (draft.writing || isDm || !identity || !dirty || (draft.mode === 'alias' && !draft.alias?.trim())) return;
+    if (draft.writing || isDm || !identity || !dirty || invalidAlias) return;
     draft.writing = true;
     problem = '';
     result = '';
     try {
-      const saved = await api<Identity>(`${path}/identity`, {method: 'PUT', body: {mode: draft.mode, alias: draft.alias?.trim() || null}});
+      const saved = await api<Identity>(`${path}/identity`, {method: 'PUT', body: {mode: draft.mode, alias: aliasInput.error ? identity.alias : aliasInput.value || null}});
       draft.mode = saved.mode;
       draft.alias = saved.alias;
       draft.dirty = false;
@@ -200,11 +203,13 @@
             <input id="campaign-identity-alias" value={draft.alias ?? ''} oninput={(event) => {
               draft.alias = event.currentTarget.value || null;
               draft.dirty = dirty;
-            }} maxlength="100" required disabled={draft.writing} />
+            }} required disabled={draft.writing} aria-invalid={Boolean(aliasInput.error)}
+              aria-describedby={aliasInput.error ? 'campaign-identity-alias-error' : undefined} />
+            {#if aliasInput.error}<p id="campaign-identity-alias-error" class="campaign-problem" role="alert">{aliasInput.error}</p>{/if}
           {:else if draft.mode === 'character'}
             <p class="campaign-muted">Chi conosce il nome del tuo personaggio lo vede nell’elenco. Puoi rivelarlo da Personaggi.</p>
           {/if}
-          <button type="submit" class="campaign-primary" disabled={draft.writing || !dirty || (draft.mode === 'alias' && !draft.alias?.trim())}>Salva identità</button>
+          <button type="submit" class="campaign-primary" disabled={draft.writing || !dirty || invalidAlias}>Salva identità</button>
         </form>
       {:else}
         <p class="campaign-muted" role="status">Caricamento identità…</p>

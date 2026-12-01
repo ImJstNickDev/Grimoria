@@ -22,8 +22,36 @@ FIXTURE_VERSION = "9.8.7-smoke"
 FIXTURE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
+class FixtureServer(ThreadingHTTPServer):
+    # The renderer and the service worker open loopback connections in the same burst.
+    request_queue_size = 128
+
+    def get_request(self):
+        connection, address = super().get_request()
+        print(f"{time.time():.6f} :{self.server_port} <{address[1]} accepted", flush=True, file=self.trace)
+        return connection, address
+
+
 class Server(SimpleHTTPRequestHandler):
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
+
+    def log_message(self, message, *args):
+        print(f"{time.time():.6f} :{self.server.server_port} <{self.client_address[1]} {message % args}",
+              flush=True, file=self.server.trace)
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except ConnectionError as error:
+            self.log_message("response aborted for %s: %r", getattr(self, "requestline", ""), error)
+
+    def log_request(self, code="-", size="-"):
+        self.log_message('"%s" %s: headers', self.requestline, code)
+
+    def do_GET(self):
+        self.log_message("request: %s", self.requestline)
+        self.serve_get()
+        self.log_message("response complete: %s", self.requestline)
 
     def respond(self, status, content_type, body):
         self.send_response(status)
@@ -33,7 +61,7 @@ class Server(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
+    def serve_get(self):
         if self.path == "/":
             if self.server.frontend_status == 302:
                 self.send_response(302)
@@ -74,11 +102,14 @@ class Server(SimpleHTTPRequestHandler):
 
 
 @contextmanager
-def fixture(handler, frontend_status=200):
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+def fixture(handler, trace, frontend_status=200):
+    with FixtureServer(("127.0.0.1", 0), handler) as server:
+        server.trace = trace
         server.frontend_status = frontend_status
         server.origin = f"http://127.0.0.1:{server.server_port}/"
         server.webview_results = Queue()
+        print(f"{time.time():.6f} :{server.server_port} listening backlog={server.request_queue_size}",
+              flush=True, file=trace)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -164,12 +195,12 @@ def check_launcher(process, result_path, version, revision, restore):
         raise RuntimeError("Studio did not reconnect after returning from the editor")
 
 
-def check_client(results, studio_version):
+def check_client(results, studio_version, phase):
     try:
         result = results.get(timeout=40)
     except Empty as error:
-        raise TimeoutError("The shared client did not report from its Studio WebView") from error
-    print(f"Shared Studio WebView: {result}", flush=True)
+        raise TimeoutError(f"The shared client did not report from its Studio WebView at {phase}") from error
+    print(f"Shared Studio WebView ({phase}): {result}", flush=True)
     if result.get("version") != FIXTURE_VERSION or result.get("revision") != FIXTURE_REVISION:
         raise RuntimeError("The shared client did not render the requested server release")
     if result.get("ipc") != "undefined" or result.get("node") != ["undefined"] * 3:
@@ -178,7 +209,7 @@ def check_client(results, studio_version):
     if any(token not in result.get(key, "").split() for key in ("userAgent", "requestUserAgent")):
         raise RuntimeError("The remote browser session did not identify itself as the expected Studio version")
     if not result.get("serviceWorkerActive"):
-        raise RuntimeError("The web fixture did not activate its service worker")
+        raise RuntimeError(f"The service worker did not control the Studio WebView at {phase}")
     if result.get("install") or result.get("installHelpVisible") or result.get("offlinePromise"):
         raise RuntimeError("Studio displayed PWA installation or offline availability messaging")
     if not result.get("popupDenied"):
@@ -254,10 +285,14 @@ def launch(server, unavailable, redirected, broken, args, app, directory, enviro
     flags = [f"--user-data-dir={profile}"]
     if args.platform == "linux":
         flags.append("--ozone-platform=x11")
-    chromium_log = directory / f"{label}-chromium.log"
+
+    log_directory = args.diagnostics or directory
+    chromium_log = log_directory / f"{label}-chromium.log"
+    if args.diagnostics:
+        flags.append(f"--log-net-log={log_directory / f'{label}-netlog.json'}")
     if args.platform == "windows":
         flags += ["--enable-logging=file", f"--log-file={chromium_log}"]
-    output = directory / f"{label}.log"
+    output = log_directory / f"{label}.log"
     with output.open("wb") as log:
         process = subprocess.Popen(
             # Electron's Windows entrypoint rejects positional arguments after a URL
@@ -269,19 +304,30 @@ def launch(server, unavailable, redirected, broken, args, app, directory, enviro
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+        failed = True
         try:
+            print(f"Studio smoke: {label}, fixture {server.origin}", flush=True)
             check_launcher(process, result_path, args.version, args.revision, restore)
-            for _ in range(2 if restore else 3):
-                check_client(server.webview_results, args.version)
+            phases = ("first opening", "reload") if restore else ("first opening", "replacement", "reload")
+            for phase in phases:
+                check_client(server.webview_results, args.version, phase)
             yield
             result_path.with_suffix(".json.close").touch()
             if process.wait(timeout=10) != 0:
                 raise RuntimeError("Studio did not exit cleanly when closing the launcher")
             print("Closing the client exited Studio with a beforeunload handler", flush=True)
+            failed = False
         finally:
+            # Give Chromium a normal shutdown to flush its NetLog even when a client assertion fails.
+            if result_path.exists() and process.poll() is None:
+                result_path.with_suffix(".json.close").touch()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
             stop(process, args.platform)
             print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-            if chromium_log.is_file() and process.returncode:
+            if failed and chromium_log.is_file():
                 print(chromium_log.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
 
 
@@ -301,7 +347,14 @@ def main():
     parser.add_argument("--web", type=Path, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--diagnostics", type=Path, help="directory for Chromium and HTTP fixture logs")
+    parser.add_argument("--cold-runs", type=int, default=1, help="number of launches with a fresh profile")
     args = parser.parse_args()
+    if args.cold_runs < 1:
+        parser.error("--cold-runs must be at least one")
+    if args.diagnostics:
+        args.diagnostics = args.diagnostics.resolve()
+        args.diagnostics.mkdir(parents=True, exist_ok=True)
 
     if not (args.web / "index.html").is_file():
         raise FileNotFoundError(f"Build the shared client before smoke: {args.web / 'index.html'}")
@@ -316,26 +369,38 @@ def main():
         environment = launch_environment(args, directory)
         profile = directory / "first profile"
         other_profile = directory / "second profile"
-        with (fixture(handler) as server, fixture(handler) as other, fixture(handler, 404) as unavailable,
-              fixture(handler, 302) as redirected, fixture(handler, "blank") as broken):
-            other_profile.mkdir()
-            (other_profile / "server-url").write_text(other.origin, encoding="utf-8")
-            with launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, "first-run"):
-                with launch(other, unavailable, redirected, broken, args, app, directory, environment,
-                            other_profile, "concurrent", restore=True):
-                    pass
-            if (profile / "server-url").read_text(encoding="utf-8") != server.origin:
-                raise RuntimeError("Studio did not keep the previously verified address")
-            with launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, "restart", restore=True):
-                pass
-            snapshot = profile_snapshot(profile)
-            with launch(other, unavailable, redirected, broken, args, app, directory, environment,
-                        other_profile, "isolated", restore=True):
-                pass
-            if profile_snapshot(profile) != snapshot:
-                raise RuntimeError("Starting another Studio profile changed the first profile")
-            if args.platform == "linux" and (directory / "home/config/dev.grimoria.studio").exists():
-                raise RuntimeError("Studio used the default Linux profile despite an explicit profile path")
+        log_directory = args.diagnostics or directory
+        with (log_directory / "fixture.log").open("w", encoding="utf-8") as trace:
+            try:
+                with (fixture(handler, trace) as server, fixture(handler, trace) as other,
+                      fixture(handler, trace, 404) as unavailable, fixture(handler, trace, 302) as redirected,
+                      fixture(handler, trace, "blank") as broken):
+                    other_profile.mkdir()
+                    (other_profile / "server-url").write_text(other.origin, encoding="utf-8")
+                    for index in range(1, args.cold_runs + 1):
+                        cold_profile = profile if index == 1 else directory / f"cold profile {index}"
+                        with launch(server, unavailable, redirected, broken, args, app, directory, environment,
+                                    cold_profile, f"first-run-{index}"):
+                            if index == 1:
+                                with launch(other, unavailable, redirected, broken, args, app, directory, environment,
+                                            other_profile, "concurrent", restore=True):
+                                    pass
+                        if (cold_profile / "server-url").read_text(encoding="utf-8") != server.origin:
+                            raise RuntimeError("Studio did not keep the previously verified address")
+                    with launch(server, unavailable, redirected, broken, args, app, directory, environment,
+                                profile, "restart", restore=True):
+                        pass
+                    snapshot = profile_snapshot(profile)
+                    with launch(other, unavailable, redirected, broken, args, app, directory, environment,
+                                other_profile, "isolated", restore=True):
+                        pass
+                    if profile_snapshot(profile) != snapshot:
+                        raise RuntimeError("Starting another Studio profile changed the first profile")
+                    if args.platform == "linux" and (directory / "home/config/dev.grimoria.studio").exists():
+                        raise RuntimeError("Studio used the default Linux profile despite an explicit profile path")
+            except Exception:
+                print(Path(trace.name).read_text(encoding="utf-8"), end="", flush=True)
+                raise
         if args.platform == "linux" and args.directory:
             check_appimage_rejects_unsandboxed_launch(app, directory, environment)
 

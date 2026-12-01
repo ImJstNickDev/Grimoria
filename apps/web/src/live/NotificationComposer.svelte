@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { validateTextInput } from '../ui/text-input';
   import { api, errorMessage } from '../ui/api';
   import { LiveCommandError, type LiveClient, type NotificationCommand } from './client';
 
@@ -23,9 +24,10 @@
   let revisionRetry = $state(0);
   let destroyed = false;
   const recipient = $derived(players.find(player => player.id === recipientId));
-  const pendingWork = $derived(Boolean(message.trim()) || submitting || uncertain !== undefined);
+  const messageInput = $derived(validateTextInput(message, 2000));
+  const pendingWork = $derived(Boolean(messageInput.value) || submitting || uncertain !== undefined);
   const canSend = $derived(ready && !submitting && Boolean(recipient)
-    && (uncertain !== undefined || (Boolean(message.trim()) && prepared?.recipientId === recipientId)));
+    && (uncertain !== undefined || (Boolean(messageInput.value) && !messageInput.error && prepared?.recipientId === recipientId)));
   const base = $derived(`/campaigns/${campaignId}/sessions/${sessionId}`);
 
   $effect(() => {
@@ -79,7 +81,7 @@
       commandId: crypto.randomUUID(),
       type: 'notification.send',
       expectedRevision: prepared?.revision ?? null,
-      payload: { recipientId: recipient.id, message: message.trim() },
+      payload: { recipientId: recipient.id, message: messageInput.value },
     };
     submitting = true;
     outcome = '';
@@ -131,9 +133,11 @@
       </label>
       <label>
         Messaggio
-        <textarea bind:value={message} maxlength="2000" rows="3" required
+        <textarea bind:value={message} rows="3" required aria-invalid={Boolean(messageInput.error)}
+          aria-describedby={messageInput.error ? 'notification-message-error' : undefined}
           disabled={!ready || submitting || Boolean(uncertain)}></textarea>
       </label>
+      {#if messageInput.error}<p id="notification-message-error" class="validation-error" role="alert">{messageInput.error}</p>{/if}
       <div class="composer-actions">
         <button type="submit" class="primary" disabled={!canSend}>
           {submitting ? 'Invio in corso…' : uncertain ? 'Riprova l’invio' : 'Invia notifica'}
@@ -259,7 +263,7 @@
     padding-top: .6rem;
   }
 
-  .revision-feedback p {
+  .validation-error, .revision-feedback p {
     color: #efb4ad;
   }
 </style>

@@ -16,12 +16,13 @@
   import { campaignPages, latestRequest } from './view';
   import type { CampaignPage } from './view';
 
-  let { campaignId, live, liveState, settingsRevision = 0, onBack }: {
+  let { campaignId, live, liveState, settingsRevision = 0, onBack, contextTitle = $bindable() }: {
     campaignId: string;
     live: LiveClient;
     liveState: LiveState;
     settingsRevision?: number;
     onBack: (lostAccess?: boolean) => void;
+    contextTitle: string;
   } = $props();
 
   let campaign = $state<Campaign | null>(null);
@@ -52,9 +53,14 @@
 
   const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft));
   const pages = $derived(campaign ? campaignPages(campaign, modules) : []);
+  const sectionName = $derived(pages.find(page => page.id === currentPage)?.label);
   const players = $derived((people?.people ?? [])
     .filter(person => person.role === 'player').map(person => ({id: person.accountId, name: person.displayName})));
   const matchedLiveState = $derived(liveState.campaignId === campaignId ? liveState : undefined);
+
+  $effect(() => {
+    contextTitle = campaign && sectionName ? campaign.name + ' · ' + sectionName : 'Campagna';
+  });
 
   function clearProjection() {
     requests.cancel();
@@ -221,7 +227,7 @@
     {/if}
     <section class="campaign-page campaign-stack" id="campaign-page" aria-labelledby={campaign ? 'campaign-page-title' : undefined}>
       {#if campaign}
-        <h2 tabindex="-1" id="campaign-page-title" bind:this={pageTitle}>{pages.find(page => page.id === currentPage)?.label}</h2>
+        <h2 tabindex="-1" id="campaign-page-title" bind:this={pageTitle}>{sectionName}</h2>
         {#if currentPage === 'live'}
           <section class="campaign-panel live-session-card" aria-label="Stato sessione">
             {#if campaign.liveSession}
