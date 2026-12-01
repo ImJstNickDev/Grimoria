@@ -27,6 +27,7 @@ export function createPwaUpdates({ serviceWorker, shell, isBlocked, onChange, re
   let candidate: ServiceWorker | null = null;
   let controller: ServiceWorker | null = null;
   let controllingShell: string | undefined;
+  let controllerAtApply: ServiceWorker | null = null;
   let applyTimer: ReturnType<typeof setTimeout> | undefined;
   let failed = false;
   let reloading = false;
@@ -44,6 +45,7 @@ export function createPwaUpdates({ serviceWorker, shell, isBlocked, onChange, re
   function clearApplyTimer() {
     clearTimeout(applyTimer);
     applyTimer = undefined;
+    controllerAtApply = null;
   }
 
   function reportShell() {
@@ -84,8 +86,14 @@ export function createPwaUpdates({ serviceWorker, shell, isBlocked, onChange, re
       updateController();
     } else if (data?.type === 'GRIMORIA_SHELL_STATUS' && typeof data.shell === 'string') {
       controllingShell = data.shell;
-      if (controllingShell !== shell && applyTimer !== undefined) reloadTab();
-      else publish();
+      if (applyTimer !== undefined && controller !== controllerAtApply) {
+        if (controllingShell !== shell) {
+          reloadTab();
+          return;
+        }
+        clearApplyTimer();
+      }
+      publish();
     }
   }
 
@@ -118,8 +126,9 @@ export function createPwaUpdates({ serviceWorker, shell, isBlocked, onChange, re
     }
     const waiting = registration?.waiting;
     if (!waiting) return;
+    controllerAtApply = controller;
     applyTimer = setTimeout(() => {
-      applyTimer = undefined;
+      clearApplyTimer();
       failed = true;
       updateController();
     }, 10_000);
