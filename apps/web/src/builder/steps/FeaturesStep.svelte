@@ -6,6 +6,7 @@
   import { sameEntry } from '../origin-progression';
   import type { StepProps } from '../step-types';
   import ChoiceField from './ChoiceField.svelte';
+  import { createChoiceEntryReader } from './choice-entry-reader';
   import EntryDetails from './EntryDetails.svelte';
   import OptionDescription from './OptionDescription.svelte';
   import ProgressionPreview from './ProgressionPreview.svelte';
@@ -18,6 +19,14 @@
     classRows.some(row => sameEntry(row.class, choice.source)) &&
     (choice.subclass ?? choice.options.some(option => option.entry?.entryId.startsWith('subclass.')))) ?? []);
   const featureChoices = $derived(evaluation?.choices.filter(choice => choice.step === 'features') ?? []);
+  const styleReader = $derived.by(() => {
+    void catalogRevision;
+    return createChoiceEntryReader(campaignId);
+  });
+  $effect(() => {
+    const currentReader = styleReader;
+    return () => currentReader.dispose();
+  });
   const selectedOptions = $derived(new Set((evaluation?.choices ?? []).flatMap(choice => choice.options
     .filter(option => (evaluation?.retainedChoices[choice.id] ?? []).includes(option.id))
     .flatMap(option => [option.entry, ...(option.benefits ?? []).map(benefit => benefit.entry)]
@@ -53,18 +62,10 @@
 
   let openDetail = $state('');
   let futureOpen = $state(false);
-  let inspected = $state<{choiceId: string; optionId: string; entryKey: string}>();
 
   function isFightingStyle(choiceId: string) {
     return /(?:^|\/)fighting-style(?:-\d+)?$/.test(choiceId);
   }
-  $effect(() => {
-    if (!inspected) return;
-    const choice = featureChoices.find(choice => choice.id === inspected?.choiceId);
-    const option = choice?.options.find(option => option.id === inspected?.optionId);
-    if (!option?.entry || referenceKey(option.entry) !== inspected.entryKey) inspected = undefined;
-  });
-
   function name(reference: EntryRef) {
     return catalogName(reference, options);
   }
@@ -104,28 +105,14 @@
       {/each}
       {#each choices as choice (choice.id)}
         {#if isFightingStyle(choice.id)}
-          {@const active = inspected?.choiceId === choice.id ? choice.options.find(option =>
-            option.id === inspected?.optionId && option.entry && referenceKey(option.entry) === inspected?.entryKey) : undefined}
-          {@const inspectorId = `${id}-${choice.id}-inspector`}
-          <div class="style-inspection" class:inspecting={Boolean(active?.entry)}>
-            <ChoiceField {choice} {input} {onChange} {disabled} {pending} cards>
-              {#snippet optionDetail(option)}
-                {#if option.entry}
-                  {@const entryKey = referenceKey(option.entry)}
-                  <button type="button" class="shell-button inspect-style" aria-label={`Dettagli di ${option.name}`}
-                    aria-expanded={active?.id === option.id} aria-controls={inspectorId}
-                    onclick={() => inspected = active?.id === option.id ? undefined : {choiceId: choice.id, optionId: option.id, entryKey}}>Dettagli</button>
-                {/if}
-              {/snippet}
-            </ChoiceField>
-            <div class="style-detail" id={inspectorId} hidden={!active?.entry}>
-              {#if active?.entry}
-                {#key referenceKey(active.entry)}
-                  <EntryDetails {campaignId} {catalogRevision} reference={active.entry} label={`Scheda di ${active.name}`} preview />
-                {/key}
-              {/if}
-            </div>
-          </div>
+          <ChoiceField {choice} {input} {onChange} {disabled} {pending} tiles="selection" optionHasPreview={option => Boolean(option.entry)}>
+            {#snippet optionDetail(option, previewId)}
+              {#key styleReader}
+                <OptionDescription {campaignId} {catalogRevision} {option} dialog buttonLabel="Dettagli"
+                  {previewId} previewReader={styleReader} />
+              {/key}
+            {/snippet}
+          </ChoiceField>
         {:else}
           <ChoiceField {choice} {input} {onChange} {disabled} {pending}>
             {#snippet optionDetail(option)}
@@ -210,14 +197,7 @@
   .automatic-grants { padding-block: .2rem; }
   .feature-level .builder-detail-list { margin: .25rem 0 0; }
   .feature-level .builder-detail-list > li { padding-block: .2rem; }
-  .style-inspection { display: grid; min-width: 0; }
-  .style-detail { min-width: 0; padding: .65rem; border: 1px solid var(--border); border-radius: .45rem; }
-  .inspect-style { min-height: 2.75rem; padding: .2rem .45rem; }
-  .inspect-style[aria-expanded='true'] { color: var(--gold); background: var(--raised); }
   .future { border: 1px solid var(--border); border-radius: .45rem; padding: .65rem; }
   .future > details { margin-block-start: .45rem; }
-  @media (min-width: 960px) {
-    .inspecting { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: .7rem; }
-  }
   summary { color: var(--gold); cursor: pointer; }
 </style>

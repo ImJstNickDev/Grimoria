@@ -132,6 +132,13 @@ pub enum OriginRules {
     Historical,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum OriginAbilityToken {
+    A,
+    B,
+    C,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuilderInput {
@@ -141,6 +148,9 @@ pub struct BuilderInput {
     pub abilities: Option<AbilityAssignment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin_ability_allocation: Option<OriginAbilityAllocation>,
+    /// Draft UI metadata. The allocator derives rules exclusively from choices or increases.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub origin_ability_tokens: BTreeMap<OriginAbilityToken, String>,
     pub choices: BTreeMap<String, Vec<String>>,
     pub equipped: Vec<EntryRef>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

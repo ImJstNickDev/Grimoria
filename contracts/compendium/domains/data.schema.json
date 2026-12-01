@@ -154,6 +154,50 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "classFeatureChoice"
+            },
+            "class": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": ["class"]
+                }
+              },
+              "additionalProperties": false,
+              "required": ["target"]
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "feature": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^feature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": ["feature"]
+                }
+              },
+              "additionalProperties": false,
+              "required": ["target"]
+            },
+            "choice": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "class", "level", "feature", "choice"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "all"
             },
             "conditions": {

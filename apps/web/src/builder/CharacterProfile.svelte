@@ -1,6 +1,6 @@
 <script lang="ts">
   import Backstory from './Backstory.svelte';
-  import { formatProfileDetail, profileDetails, profileLocale, profileNotes, type CharacterProfile } from './profile';
+  import { backstoryLabel, formatProfileDetail, profileDetails, profileLocale, profileNotes, type CharacterProfile } from './profile';
 
   let {profile}: {profile: CharacterProfile} = $props();
   const heading = $props.id();
@@ -33,7 +33,7 @@
     {/each}
     {#if story}
       <div>
-        <h5>Storia personale</h5>
+        <h5>{backstoryLabel}</h5>
         <Backstory value={story} />
       </div>
     {/if}

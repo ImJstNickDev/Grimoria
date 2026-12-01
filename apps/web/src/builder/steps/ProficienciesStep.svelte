@@ -83,7 +83,8 @@
         {#each choices as choice (choice.id)}
           <div class="proficiency-choice">
             <p class="campaign-muted">{choice.sourceName ?? catalogName(choice.source, options)}</p>
-            <ChoiceField {choice} {input} {onChange} {disabled} {pending} confirmed={evaluation?.retainedChoices[choice.id] ?? []} />
+            <ChoiceField {choice} {input} {onChange} {disabled} {pending} tiles="compact"
+              confirmed={evaluation?.retainedChoices[choice.id] ?? []} />
           </div>
         {/each}
       </section>
@@ -94,10 +95,10 @@
 {/if}
 
 <style>
-  .proficiencies, .proficiency-domain { display: grid; gap: .75rem; min-width: 0; }
+  .proficiencies, .proficiency-domain { display: grid; gap: 12px; min-width: 0; }
   h3, .proficiency-choice p { margin: 0; }
-  .proficiency-list { list-style: none; padding: 0; margin: 0; display: flex; gap: .4rem; flex-wrap: wrap; }
-  li { border: 1px solid var(--border); border-radius: .45rem; padding: .35rem .55rem; display: grid; gap: .15rem; overflow-wrap: anywhere; min-width: 0; }
+  .proficiency-list { list-style: none; padding: 0; margin: 0; display: flex; gap: 8px; flex-wrap: wrap; }
+  li { border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; display: grid; gap: 4px; overflow-wrap: anywhere; min-width: 0; }
   .expertise { color: var(--gold); }
-  .proficiency-choice { border-block-start: 1px solid var(--border); padding-block-start: .55rem; }
+  .proficiency-choice { border-block-start: 1px solid var(--border); padding-block-start: 8px; }
 </style>

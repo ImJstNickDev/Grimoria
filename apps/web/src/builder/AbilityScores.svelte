@@ -1,10 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { catalogName } from './api';
-  import type { Ability, AbilityAssignment, CatalogOption, DerivedContribution, EntryRef, Evaluation, OriginIncreases } from './api';
+  import type { Ability, AbilityAssignment, CatalogOption, DerivedContribution, EntryRef, Evaluation, OriginAbilityToken, OriginAbilityTokens } from './api';
   import { abilityLabels, abilityMethods } from './labels';
-  import { allocationValues } from './origin-abilities';
-  import type { AllocationValue } from './origin-abilities';
+  import { originAbilityTokens } from './origin-abilities';
   import { sameEntry } from './origin-progression';
   import { abilityBreakdown, canAdjustPointBuy, pointBuyBudget, pointBuyCosts, pointBuySpent, standardArray } from './stats-steps';
 
@@ -18,10 +17,10 @@
     origin?: {
       source: EntryRef;
       eligible: Ability[];
-      increases: OriginIncreases;
+      tokens: OriginAbilityTokens;
       remaining: number;
-      canSelect: (ability: Ability, amount: AllocationValue) => boolean;
-      select: (ability: Ability, amount: AllocationValue) => void;
+      canSelect: (ability: Ability, token: OriginAbilityToken) => boolean;
+      select: (ability: Ability, token: OriginAbilityToken) => void;
     };
     children?: Snippet<[string | undefined]>;
   } = $props();
@@ -161,15 +160,14 @@
             <td role="cell" class="increases" class:inline-origin={inlineOrigin}>
               <span class="measure" aria-hidden="true">Aumenti</span>
               {#if inlineOrigin}
-                <div class="origin-pips" role="group" aria-label={'Aumenti d’origine di ' + abilityLabels[key]} aria-describedby={formId + '-origin'}>
-                  {#each allocationValues as amount (amount)}
-                    <label class="pip">
-                      <input type="radio" name={fieldId + '-origin'} value={amount}
-                        checked={(inlineOrigin.increases[key] ?? 0) === amount}
-                        disabled={!inlineOrigin.canSelect(key, amount)}
-                        onchange={() => inlineOrigin.select(key, amount)} />
-                      <span>{amount === 0 ? '0' : '+' + amount}</span>
-                    </label>
+                <div class="origin-tokens" role="group" aria-label={'Aumenti d’origine di ' + abilityLabels[key]} aria-describedby={formId + '-origin'}>
+                  {#each originAbilityTokens as token (token)}
+                    <button class="origin-token" type="button" aria-label={`Gettone ${token} (+1) — ${abilityLabels[key]}`}
+                      aria-pressed={inlineOrigin.tokens[token] === key}
+                      disabled={!inlineOrigin.canSelect(key, token)}
+                      onclick={() => inlineOrigin.select(key, token)}>
+                      <span>{token}</span><small>+1</small>
+                    </button>
                   {/each}
                 </div>
               {/if}
@@ -295,44 +293,40 @@
   .origin-budget, .origin-budget strong { color: var(--gold); }
   .origin-budget { font-variant-numeric: tabular-nums; }
   .with-origin thead th:nth-child(3) { width: 30%; }
-  .origin-pips {
+  .origin-tokens {
     display: inline-grid;
     grid-template-columns: repeat(3, minmax(2.75rem, 1fr));
     gap: .2rem;
   }
   .inline-origin ul { margin-block-start: .35rem; }
-  .pip { position: relative; }
-  .pip input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-  }
-  .pip span {
+  .origin-token {
     display: flex;
     min-height: 2.75rem;
     align-items: center;
     justify-content: center;
-    gap: .25rem;
+    gap: .2rem;
+    padding: .2rem;
     border: 1px solid var(--border);
     border-radius: .35rem;
     background: var(--bg);
     color: var(--muted);
+    cursor: pointer;
+    font: inherit;
     font-size: .88rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
-  .pip span::before { content: ''; width: .43rem; height: .43rem; border: 1px solid currentColor; border-radius: 50%; }
-  .pip input:checked + span { border-color: var(--gold); color: var(--gold); background: color-mix(in srgb, var(--gold) 13%, var(--bg)); }
-  .pip input:checked + span::before { background: currentColor; }
-  .pip input:hover:not(:disabled) + span { border-color: var(--gold); }
-  .pip input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 2px; }
-  .pip input:disabled { cursor: default; }
-  .pip input:disabled:not(:checked) + span { opacity: .46; }
+  .origin-token small { font-size: .73rem; }
+  .origin-token[aria-pressed='true'] {
+    border-color: var(--gold);
+    color: var(--gold);
+    background: color-mix(in srgb, var(--gold) 13%, var(--bg));
+    box-shadow: inset 0 -2px var(--gold);
+  }
+  .origin-token:hover:not(:disabled) { border-color: var(--gold); }
+  .origin-token:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .origin-token:disabled { cursor: default; }
+  .origin-token:disabled[aria-pressed='false'] { opacity: .46; }
 
   @container abilities (width < 36rem) {
     .ability-table, .ability-table tbody { display: grid; gap: .6rem; }

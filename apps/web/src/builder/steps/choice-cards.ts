@@ -4,6 +4,7 @@ export type ChoiceCard = {
   id: string;
   name: string;
   source?: string;
+  preview?: string;
   available: boolean;
   historical?: boolean;
   problem?: string;
@@ -14,7 +15,6 @@ export type ChoiceCard = {
 export type CardGroup = {
   id: string;
   label: string;
-  context?: string;
   cards: ChoiceCard[];
   selected?: string;
   empty?: string;

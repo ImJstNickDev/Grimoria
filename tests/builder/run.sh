@@ -64,6 +64,9 @@ fi
 if [[ -n "${GRIMORIA_BUILDER_V041_SERVER:-}" ]]; then
   seed_release "$GRIMORIA_BUILDER_V041_SERVER" "${GRIMORIA_BUILDER_V041_WEB_DIR:-$GRIMORIA_WEB_DIR}" 0.4.1
 fi
+if [[ -n "${GRIMORIA_BUILDER_V042_SERVER:-}" ]]; then
+  seed_release "$GRIMORIA_BUILDER_V042_SERVER" "${GRIMORIA_BUILDER_V042_WEB_DIR:-$GRIMORIA_WEB_DIR}" 0.4.2
+fi
 
 "$server" migrate
 token=

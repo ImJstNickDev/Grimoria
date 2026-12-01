@@ -17,6 +17,9 @@ export const profileNotes = [
   {key: 'flaws', label: 'Difetti'},
 ] as const;
 
+export const backstoryLabel = 'Backstory';
+export const backstoryLimit = 12000;
+
 export type ProfileField = typeof profileDetails[number]['key'] | typeof profileNotes[number]['key'] | 'backstory';
 export type MeasureField = 'age' | 'height' | 'weight';
 
@@ -117,7 +120,7 @@ export function profileValidationError(profile: CharacterProfile | undefined): s
   const groups = [
     {fields: profileDetails, limit: 100, multiline: false},
     {fields: profileNotes, limit: 2000, multiline: true},
-    {fields: [{key: 'backstory', label: 'Storia personale'}] as const, limit: 12000, multiline: true},
+    {fields: [{key: 'backstory', label: backstoryLabel}] as const, limit: backstoryLimit, multiline: true},
   ];
   for (const {fields, limit, multiline} of groups) {
     for (const {key, label} of fields) {

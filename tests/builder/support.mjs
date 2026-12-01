@@ -173,7 +173,27 @@ export async function provision(browser, { legacyOnly = false, published = false
   assert.deepEqual(new Set(lock.releaseIds), new Set(Object.values(releases)));
   const ref = id => references[id];
   const oldDraft = previous?.oldDraft ?? await seedOldDraft(oldBuilder, path, ref);
-  return { path, releases, owner, ...sessions, legacy, oldDraft, releasedDrafts: previous?.releasedDrafts, ref };
+  return {
+    path, releases, owner, ...sessions, legacy, oldDraft, ref,
+    releasedDrafts: previous?.releasedDrafts, v042Draft: previous?.v042Draft,
+  };
+}
+
+export async function seedV042Draft({ publishedBuilder: actor, path, ref }) {
+  const background = ref(content.buoyMaker);
+  const draft = await saveDraft(actor, path, await createDraft(actor, path, { mode: 'guided' }), {
+    name: 'Mira · aumento dalla v0.4.2',
+    wizardStep: 'abilities',
+    build: {
+      species: ref(content.saltfolk), classes: [ref(content.estuaryReader)], background,
+      abilities: { method: 'standard-array', scores: standardScores }, choices: {},
+      originAbilityAllocation: { source: background, increases: { wis: 1 } },
+      profile: { backstory: '**Nella marea**\n\nUna storia tra le onde. Καλημέρα.' },
+    },
+  });
+  assert.equal(draft.build.originAbilityTokens, undefined);
+  assert.deepEqual(draft.build.originAbilityAllocation, { source: background, increases: { wis: 1 } });
+  return draft;
 }
 
 export async function seedReleasedDrafts({ publishedBuilder: actor, path, ref }) {

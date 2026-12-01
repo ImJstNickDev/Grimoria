@@ -4,7 +4,6 @@
   import type { ChoiceView } from '../api';
   import { abilityChoiceLabel, diagnosticLabel } from '../labels';
   import { allocationGroups, allocationState, canAllocate, withAllocation } from '../origin-abilities';
-  import type { AllocationValue } from '../origin-abilities';
   import { sameEntry } from '../origin-progression';
   import type { StepProps } from '../step-types';
   import ChoiceField from './ChoiceField.svelte';
@@ -24,7 +23,7 @@
     const source = evaluation?.originAbilityPlan?.source;
     if (!evaluation || !source || !pending) return evaluation;
     // The old preview may still contain the last complete allocation. Current
-    // pips stay responsive while the authoritative score is recalculated.
+    // tokens stay responsive while the authoritative score is recalculated.
     return {
       ...evaluation, stats: undefined,
       grants: evaluation.grants.filter(grant => !sameEntry(grant.source, source)
@@ -45,8 +44,8 @@
 <AbilityScores value={input.abilities} evaluation={displayedEvaluation} {options} {disabled} {pending}
   origin={plan && allocation ? {
     source: plan.source, eligible: plan.eligible, ...allocation,
-    canSelect: (key, amount) => canAllocate(input, plan, key, amount),
-    select: (key, amount: AllocationValue) => onChange(withAllocation(input, plan, key, amount)),
+    canSelect: (key, token) => canAllocate(input, plan, key, token),
+    select: (key, token) => onChange(withAllocation(input, plan, key, token)),
   } : undefined}
   onChange={(abilities) => onChange({...input, abilities})}>
   {#snippet children(tableId)}

@@ -76,8 +76,8 @@ test('only Equipment shows every legacy kit branch and its active nested choice'
   }
 });
 
-test('season effects and optional specialties appear together in Options', () => {
-  const season = group('season', trait, 'options', 'Stagione iniziale', [
+test('season descriptions and weapon mastery have independent detail controls in Options', () => {
+  const season = group('fey-step-season', trait, 'options', 'Stagione iniziale', [
     option('spring', 'Primavera', [{kind: 'rule', description: 'Teletrasporta un alleato.'}]),
     option('summer', 'Estate', [{kind: 'rule', description: 'Infligge danni da fuoco.'}]),
     option('autumn', 'Autunno', [{kind: 'rule', description: 'Affascina una creatura.'}]),
@@ -87,29 +87,39 @@ test('season effects and optional specialties appear together in Options', () =>
   const specialty = group('specialty', background, 'options', 'Specialità', [option('restorer', 'Restauro')], {min: 0});
   const crossing = group('crossing', trait, 'options', 'Destinazione', [option('island', 'Isola')]);
   const mastery = group('mastery', classRef, 'options', 'Maestria delle armi', [
-    option('maul', 'Maglio', [{kind: 'weaponMastery', entry: reference('weapon.atlas.maul'), mastery: reference('rule.atlas.topple'), name: 'Abbattere'}]),
+    {...option('maul', 'Maglio', [{kind: 'weaponMastery', entry: reference('weapon.atlas.maul'),
+      mastery: reference('feature.atlas.topple'), name: 'Abbattere'}]), entry: reference('weapon.atlas.maul')},
+    {...option('bow', 'Arco non idoneo', [{kind: 'weaponMastery', entry: reference('weapon.atlas.bow'),
+      mastery: reference('feature.atlas.slow'), name: 'Rallentare'}]), available: false},
   ]);
-  const html = markup(0, [season, specialty, crossing, mastery], {season: ['winter']});
+  const html = markup(0, [season, specialty, crossing, mastery], {[season.id]: ['winter']});
   assert.equal(html.match(/<h3\b[^>]*>Fey Step<\/h3>/g)?.length, 1);
-  assert.match(html, /Destinazione|Abbattere/);
+  assert.match(html, /Destinazione/);
   assert.match(html, /Maestria delle armi[\s\S]*Abbattere/);
-  assert.equal(html.match(/Inverno/g)?.length, 1);
-  for (const text of ['Primavera', 'Estate', 'Autunno', 'Inverno', 'Spaventa una creatura.', 'Restauro', 'Scelta facoltativa']) {
+  for (const text of ['Descrizione di Fey Step', 'Descrizione di Primavera', 'Descrizione di Estate', 'Descrizione di Autunno',
+    'Descrizione di Inverno', 'Dettagli di Maglio', 'Restauro', 'Scelta facoltativa']) {
     assert.ok(html.includes(text), text);
   }
+  assert.doesNotMatch(html, /Spaventa una creatura\.|Arco non idoneo/);
   assert.doesNotMatch(markup(1, [season, specialty], {}), /Restauro|Stagione iniziale/);
 });
 
 test('proficiencies enter each domain once with combined origins and separate expertise', () => {
   const proficiency = {...option('navigation', 'Navigazione'), entry: navigation};
-  const choice = group('class-skill', classRef, 'proficiencies', 'Abilità di classe', [proficiency, {...option('owned', 'Storia'), available: false, issues: [{code: 'duplicate_proficiency', message: 'technical duplicate'}]}], {min: 2, max: 2});
+  const unavailable = {...option('owned', 'Storia'), available: false, issues: [{code: 'duplicate_proficiency', message: 'technical duplicate'}]};
+  const choice = group('class-skill', classRef, 'proficiencies', 'Abilità di classe', [proficiency, unavailable], {min: 2, max: 2});
   const common = reference('language.atlas.common');
   const elven = reference('language.atlas.elven');
   const dwarven = reference('language.atlas.dwarven');
   const languages = group('standard-languages', background, 'proficiencies', 'Scegli lingue standard', [
     {...option('elven', 'Elfico'), entry: elven}, {...option('dwarven', 'Nanico'), entry: dwarven},
   ], {min: 2, max: 2});
-  const html = markup(2, [choice, languages], {'class-skill': ['navigation', 'owned']}, {retainedChoices: {'class-skill': ['navigation']}, stats: {proficiencies: [
+  const explorer = group('explorer-languages', reference('feature.atlas.expert-explorer'), 'proficiencies', 'Lingue da esploratore', [
+    {...option('elven', 'Elfico bloccato'), entry: elven, available: false, issues: unavailable.issues},
+    {...option('dwarven', 'Nanico'), entry: dwarven},
+  ]);
+  const html = markup(2, [choice, languages, explorer], {'class-skill': ['navigation', 'owned', 'missing'], 'standard-languages': ['elven']},
+    {retainedChoices: {'class-skill': ['navigation'], 'standard-languages': ['elven']}, stats: {proficiencies: [
     {entry: navigation, key: navigation.entryId, sources: [classRef], expertiseSources: [background]},
     {entry: history, key: history.entryId, sources: [classRef, background]},
     {entry: cartography, key: cartography.entryId, sources: [background]},
@@ -117,13 +127,16 @@ test('proficiencies enter each domain once with combined origins and separate ex
   ]}});
   assert.match(html, /<h3\b[^>]*>Abilità<\/h3>/);
   assert.match(html, /<h3\b[^>]*>Strumenti<\/h3>/);
-  assert.match(html, /<h3\b[^>]*>Lingue<\/h3>[\s\S]*Scegli lingue standard[\s\S]*0 di 2 scelte confermate/);
+  assert.match(html, /<h3\b[^>]*>Lingue<\/h3>[\s\S]*Scegli lingue standard[\s\S]*1 di 2 scelte confermate/);
   assert.match(html, /Storia[\s\S]*Viandante[\s\S]*Conservatore/);
   assert.match(html, /Maestria[\s\S]*Conservatore/);
-  assert.match(html, /Competen[\s\S]*già acquisita/);
+  assert.match(html, /Lingue da esploratore[\s\S]*type="checkbox"[^>]*>[\s\S]*Nanico/);
+  const stale = html.match(/<input (?=[^>]*aria-invalid="true")[^>]*>/)?.[0] ?? '';
+  assert.match(stale, /type="checkbox"[^>]*checked/);
+  assert.doesNotMatch(stale, /disabled/);
+  assert.match(html, /Rimuovi scelte non disponibili/);
   assert.match(html, /1 di 2 scelte confermate/);
-  assert.doesNotMatch(html, />Concesse<|>Selezionate<|technical duplicate/);
-
+  assert.doesNotMatch(html, />Concesse<|>Selezionate<|Elfico bloccato|già acquisita|technical duplicate/);
 });
 
 
@@ -149,7 +162,7 @@ test('equipment keeps armor from later progression available outside the startin
 });
 
 
-test('features keep the actual level and offer separate inspectors for styles', () => {
+test('features keep the actual level and open details independently of style selection', () => {
   const otherClass = reference('class.atlas.scout');
   const defense = reference('feat.atlas.defense');
   const dueling = reference('feat.atlas.dueling');
@@ -166,6 +179,7 @@ test('features keep the actual level and offer separate inspectors for styles', 
   assert.doesNotMatch(html, /Nessun privilegio aggiuntivo a questo livello|Livello 2/);
   assert.match(html, /aria-label="Dettagli di Difesa"/);
   assert.match(html, /aria-label="Dettagli di Duello"/);
+  assert.equal(html.match(/aria-haspopup="dialog"/g)?.length, 2);
   assert.match(html, /<summary\b[^>]*>Progressione futura<\/summary>/);
   assert.equal(html.match(/type="radio"/g)?.length, 2);
 });
@@ -243,6 +257,31 @@ test('the rules summary preserves both expertise and the mastery property of a w
   }}).body;
   assert.match(html, /Navigazione[\s\S]*Viandante[\s\S]*Maestria[\s\S]*Conservatore/);
   assert.match(html, /Maestria delle armi[\s\S]*Maglio[\s\S]*Abbattere[\s\S]*Viandante/);
+});
+
+test('weapon damage, range, and properties use display values from authorized links', async () => {
+  const {weaponFacts} = await vite.ssrLoadModule('/src/builder/steps/weapon-choice.ts');
+  const slashing = 'damage-type.atlas.slashing';
+  const versatile = 'rule.atlas.versatile';
+  const protectedProperty = 'rule.atlas.protected';
+  const facts = weaponFacts({
+    data: {
+      category: 'martial',
+      damage: [{dice: {count: 1, sides: 8}, type: {target: slashing}}],
+      alternateDamage: [{dice: {count: 1, sides: 10, bonus: -1}, type: {target: slashing}}],
+      rangeFeet: 20,
+      longRangeFeet: 60,
+      properties: [{target: versatile}, {target: protectedProperty}],
+    },
+    links: [{target: slashing, name: 'Tagliente'}, {target: versatile, name: 'Versatile'}],
+  });
+  assert.deepEqual(facts, [
+    ['Categoria', 'Arma da guerra'],
+    ['Danni', '1d8 Tagliente'],
+    ['Danni alternativi', '1d10 − 1 Tagliente'],
+    ['Gittata', '20/60 piedi'],
+    ['Proprietà', 'Versatile'],
+  ]);
 });
 
 test('a legacy kit and its unflagged child are excluded by their saved choice path', () => {

@@ -34,19 +34,13 @@
     .map(entry => ({
       ...catalogCard(entry, entry.selectable !== false),
       problem: sameEntry(entry.reference, selected) ? [...new Set(classProblems)].join(' · ') : undefined,
+      preview: classPreview(entry.reference),
     })));
   const groups = $derived([{
     id: 'class', label: editLevel === 1 ? 'Classe iniziale' : `Classe al livello ${editLevel}`,
     cards, selected: selectedKey,
   }]);
   const classChoices = $derived(!pending ? evaluation?.choices.filter(choice => choice.step === 'class' && !choice.subclass) ?? [] : []);
-  const futureUnlocks = $derived(!pending ? evaluation?.subclassUnlocks?.flatMap(unlock => {
-    const level = evaluation?.classLevels.find(item => sameEntry(item.class, unlock.class))?.level ?? 0;
-    const next = unlock.classLevels.find(value => value > level);
-    if (!next || sameEntry(unlock.class, selected)
-      || evaluation?.choices.some(choice => choice.subclass && sameEntry(choice.source, unlock.class))) return [];
-    return [{name: catalogName(unlock.class, options), level: next, class: unlock.class}];
-  }) ?? [] : []);
 
   function chooseTarget(level: number) {
     reducedFrom = level < targetLevel ? targetLevel : null;
@@ -66,11 +60,19 @@
     onChange({...input, classes: classAllocations(classes, targetLevel, multiclass, reference)});
   }
 
-  function declaredUnlock(data: Record<string, unknown>) {
-    return Array.isArray(data.levels) ? data.levels.find(row => row && typeof row.level === 'number'
-      && Array.isArray(row.subclasses) && row.subclasses.length)?.level : undefined;
+  function evaluatedHitDie(reference: EntryRef) {
+    return !pending ? evaluation?.levels.find(item => sameEntry(item.class, reference))?.hitDie : undefined;
   }
 
+  function classPreview(reference: EntryRef) {
+    const hitDie = evaluatedHitDie(reference);
+    return hitDie ? `Dado Vita d${hitDie}` : undefined;
+  }
+
+  function declaredUnlocks(data: Record<string, unknown>): number[] {
+    return Array.isArray(data.levels) ? data.levels.flatMap(row => row && typeof row.level === 'number'
+      && Array.isArray(row.subclasses) && row.subclasses.length ? [row.level] : []) : [];
+  }
 </script>
 
 <div class="builder-sections">
@@ -113,39 +115,33 @@
       {awaitingLabel ? 'Caricamento della classe salvata…' : 'La classe precedentemente scelta richiede una nuova selezione.'}
     </p>
   {/if}
-  <ChoiceCards {campaignId} {catalogRevision} {groups} {disabled} {catalogLoading} {catalogUnavailable} side="right" grid initialInspector onChoose={(card) => chooseClass(card.reference)}>
-    {#snippet inspector(card, _group, expanded)}
-      {@const reference = card.reference!}
-      {@const row = !pending ? evaluation?.classLevels.find(item => sameEntry(item.class, reference)) : undefined}
-      {@const hitDie = !pending ? evaluation?.levels.find(item => sameEntry(item.class, reference))?.hitDie : undefined}
-      {@const unlocks = !pending ? evaluation?.subclassUnlocks?.find(item => sameEntry(item.class, reference))?.classLevels ?? [] : []}
-      {@const futureUnlock = unlocks.find(level => level > (row?.level ?? 0))}
-      <section class="builder-card" aria-label={'Dati della classe ' + card.name}>
-        <h3 class="builder-section-title">{card.name}</h3>
+  <ChoiceCards {campaignId} {catalogRevision} {groups} {disabled} {catalogLoading} {catalogUnavailable} previewLinks
+    summarize={(detail) => typeof detail.data.hitDie === 'string' ? `Dado Vita ${detail.data.hitDie}` : undefined}
+    onChoose={(card) => chooseClass(card.reference)}>
+    {#snippet details(card, _group, readDetails)}
+      {#if card.reference}
+        {@const reference = card.reference}
+        {@const row = !pending ? evaluation?.classLevels.find(item => sameEntry(item.class, reference)) : undefined}
+        {@const hitDie = evaluatedHitDie(reference)}
+        {@const unlocks = !pending ? evaluation?.subclassUnlocks?.find(item => sameEntry(item.class, reference))?.classLevels ?? [] : []}
         {#if pending && card.id === selectedKey}<p class="campaign-muted" role="status">Aggiornamento dei livelli di classe…</p>{/if}
-        {#if row}<p class="campaign-muted">Livello di classe {row.level} · Personaggio di livello {targetLevel}</p>{/if}
+        <p class="campaign-muted">{row ? `Livello di classe ${row.level} · ` : ''}Personaggio di livello {targetLevel}</p>
         {#if hitDie}<p>Dado Vita d{hitDie}</p>{/if}
-        {#if futureUnlock}<p>Sottoclasse disponibile al livello di classe {futureUnlock}.</p>
-        {:else if unlocks.length}<p>Sottoclasse al livello di classe {unlocks.join(' o ')}.</p>{/if}
-        {#if expanded}
-          <EntryDetails {campaignId} {catalogRevision} {reference} showMetadata={false} showFacts={false} factsFirst>
-            {#snippet children(detail)}
-              {@const unlock = declaredUnlock(detail.data)}
-              {#if !hitDie && typeof detail.data.hitDie === 'string'}<p>Dado Vita {detail.data.hitDie}</p>{/if}
-              {#if unlock && !unlocks.length}<p>Sottoclasse al livello di classe {unlock}.</p>{/if}
-            {/snippet}
-          </EntryDetails>
-        {/if}
-      </section>
+        {#if unlocks.length}<p>Sottoclasse al livello di classe {unlocks.join(' o ')}.</p>{/if}
+        <EntryDetails {campaignId} {catalogRevision} {reference} {readDetails} showMetadata={false} showFacts={false} factsFirst>
+          {#snippet children(detail)}
+            {@const declared = declaredUnlocks(detail.data)}
+            {#if !hitDie && typeof detail.data.hitDie === 'string'}<p>Dado Vita {detail.data.hitDie}</p>{/if}
+            {#if declared.length && !unlocks.length}<p>Sottoclasse al livello di classe {declared.join(' o ')}.</p>{/if}
+          {/snippet}
+        </EntryDetails>
+      {/if}
     {/snippet}
   </ChoiceCards>
 
   {#if reducedFrom !== null}
     <p class="campaign-feedback" role="status">Livello ridotto da {reducedFrom} a {targetLevel}. Controlla le scelte segnalate nelle tappe successive.</p>
   {/if}
-  {#each futureUnlocks as unlock (referenceKey(unlock.class))}
-    <p class="campaign-muted">{unlock.name} · Sottoclasse disponibile al livello di classe {unlock.level}.</p>
-  {/each}
   {#each classChoices as choice (choice.id)}
     <ChoiceField {choice} {input} {onChange} {disabled} {pending}>
       {#snippet optionDetail(option)}<OptionDescription {campaignId} {catalogRevision} {option} />{/snippet}

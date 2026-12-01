@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import BuilderTooltip from '../overlays/BuilderTooltip.svelte';
   import {
     convertMeasure, formatMeasureInput, measureErrors, measureUnits, parseMeasure, unitName,
     type MeasureField, type MeasureUnit, type ProfileMeasure,
@@ -83,13 +84,20 @@
   <div class="measure">
     <label class="shell-field" for={id}>{label}</label>
     <div class="measure-input shell-field">
-      <input {id} bind:this={input} value={displayed} {disabled} inputmode={field === 'age' ? 'numeric' : 'decimal'}
-        autocomplete="off" data-op-ignore aria-invalid={invalid}
-        aria-describedby={[units.length === 1 ? id + '-unit' : '', invalid ? id + '-error' : ''].filter(Boolean).join(' ') || undefined}
-        oninput={(event) => enterValue(event.currentTarget.value)}
-        onblur={() => { if (!invalid) raw = undefined; }} />
+      <div class="measure-control">
+        <BuilderTooltip text={invalid ? measureErrors[field] : ''} touch>
+          {#snippet children(trigger)}
+            <input {...trigger} {id} bind:this={input} value={displayed} {disabled}
+              inputmode={field === 'age' ? 'numeric' : 'decimal'} autocomplete="off" data-op-ignore aria-invalid={invalid}
+              aria-describedby={[units.length === 1 ? id + '-unit' : '', trigger['aria-describedby']].filter(Boolean).join(' ') || undefined}
+              oninput={(event) => enterValue(event.currentTarget.value)}
+              onblur={() => { trigger.onblur(); if (!invalid) raw = undefined; }} />
+          {/snippet}
+        </BuilderTooltip>
+        {#if invalid}<span class="measure-indicator" aria-hidden="true">!</span>{/if}
+      </div>
       {#if units.length === 1}
-        <span id={id + '-unit'}>{unitName(unit, locale)}</span>
+        <span class="measure-unit" id={id + '-unit'}>{unitName(unit, locale)}</span>
       {:else}
         <select value={unit} aria-label={unitLabel} disabled={disabled || invalid} onchange={selectUnit}>
           {#each units as option (option)}
@@ -98,9 +106,7 @@
         </select>
       {/if}
     </div>
-    {#if invalid}
-      <p class="campaign-problem" role="alert" id={id + '-error'}>{measureErrors[field]}</p>
-    {/if}
+    <span class="measure-announcement" role="status">{invalid ? measureErrors[field] : ''}</span>
     {#if legacy !== undefined}
       <div class="campaign-actions">
         <button type="button" {disabled} onclick={cancelConversion}>Mantieni il testo</button>
@@ -134,7 +140,42 @@
     align-items: center;
   }
 
-  .measure-input span {
+  .measure-control {
+    position: relative;
+    min-inline-size: 0;
+  }
+
+  .measure-input input[aria-invalid="true"] {
+    padding-inline-end: 1.9rem;
+    border-color: #ef9daa;
+  }
+
+  .measure-indicator {
+    position: absolute;
+    inset-inline-end: .45rem;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    inline-size: 1rem;
+    block-size: 1rem;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    color: #ffccd1;
+    font: 700 .8rem/1 var(--sans);
+    pointer-events: none;
+  }
+
+  .measure-announcement {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .measure-unit {
     align-self: stretch;
     display: grid;
     place-items: center;

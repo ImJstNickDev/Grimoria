@@ -15,7 +15,10 @@ export function withOrigin(build: BuildInput, field: 'species' | 'background', r
     if (sameEntry(group.source, previous)) delete choices[group.id];
   }
   const updated = {...build, [field]: reference, choices};
-  if (field === 'background') delete updated.originAbilityAllocation;
+  if (field === 'background') {
+    delete updated.originAbilityAllocation;
+    delete updated.originAbilityTokens;
+  }
   return updated;
 }
 

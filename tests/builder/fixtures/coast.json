@@ -1,0 +1,162 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "qa.coast",
+    "name": "Synthetic Coast",
+    "version": "1.0.0",
+    "sources": [{"id": "costa", "name": "Synthetic Coast", "edition": "2024", "family": "coast"}],
+    "languages": ["en", "it"],
+    "dependencies": [{"id": "qa.handbooks", "version": "1.0.0"}]
+  },
+  "entries": [
+    {
+      "id": "species.costa.four-tides",
+      "kind": "species", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Gente delle quattro maree", "description": "Segna le maree su una ruota di legno."}, "it": {"name": "Gente delle quattro maree", "description": "Segna le maree su una ruota di legno."}},
+      "data": {
+        "size": ["medium"],
+        "movement": [{"mode": "walk", "feet": 30}],
+        "grants": [{"kind": "proficiency", "entry": {"target": "language.costa.cant"}}],
+        "choices": [
+          {
+            "id": "harbor-languages", "label": "Lingue del porto", "step": "proficiencies", "min": 1, "max": 1,
+            "options": [
+              {"id": "cant", "entry": {"target": "language.costa.cant"}},
+              {"id": "island", "entry": {"target": "language.costa.island"}},
+              {"id": "brine", "entry": {"target": "language.costa.brine"}}
+            ]
+          },
+          {
+            "id": "fey-step-season", "label": "Stagione del passo fatato", "step": "options", "min": 1, "max": 1,
+            "options": [
+              {"id": "spring", "entry": {"target": "option.costa.spring"}},
+              {"id": "summer", "entry": {"target": "option.costa.summer"}},
+              {"id": "autumn", "entry": {"target": "option.costa.autumn"}},
+              {"id": "winter", "entry": {"target": "option.costa.winter"}}
+            ]
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "class.costa.reefer",
+      "kind": "class", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Guida della scogliera", "description": "Segue le correnti intorno alle rocce."}, "it": {"name": "Guida della scogliera", "description": "Segue le correnti intorno alle rocce."}},
+      "data": {
+        "hitDie": "d8",
+        "grants": [{"kind": "proficiency", "entry": {"target": "proficiency.costa.simple-weapons"}}],
+        "levels": [{
+          "level": 1,
+          "features": [{"target": "feature.costa.coastal-explorer"}],
+          "choices": [
+            {
+              "id": "fighting-style", "label": "Stile di combattimento", "step": "features", "min": 1, "max": 1,
+              "options": [
+                {"id": "tide", "entry": {"target": "option.costa.tide-style"}},
+                {"id": "foam", "entry": {"target": "option.costa.foam-style"}},
+                {"id": "cliff", "entry": {"target": "option.costa.cliff-style"}}
+              ]
+            },
+            {"id": "weapon-mastery", "label": "Maestria delle armi", "min": 1, "max": 1, "selection": {"kind": "weaponMastery"}}
+          ]
+        }]
+      },
+      "relations": []
+    },
+    {
+      "id": "feature.costa.coastal-explorer",
+      "kind": "feature", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Esploratore Esperto", "description": "Impara i nomi delle correnti dagli abitanti della costa."}, "it": {"name": "Esploratore Esperto", "description": "Impara i nomi delle correnti dagli abitanti della costa."}},
+      "data": {"choices": [{
+        "id": "explorer-languages", "label": "Lingue di Esploratore Esperto", "step": "proficiencies", "min": 1, "max": 1,
+        "options": [
+          {"id": "cant", "entry": {"target": "language.costa.cant"}},
+          {"id": "island", "entry": {"target": "language.costa.island"}},
+          {"id": "brine", "entry": {"target": "language.costa.brine"}}
+        ]
+      }]},
+      "relations": []
+    },
+    {
+      "id": "language.costa.cant",
+      "kind": "language", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Gergo delle lanterne", "description": "Usato nei porti della costa."}, "it": {"name": "Gergo delle lanterne", "description": "Usato nei porti della costa."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "language.costa.island",
+      "kind": "language", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Parlata delle isole", "description": "La lingua dei pescatori delle isole."}, "it": {"name": "Parlata delle isole", "description": "La lingua dei pescatori delle isole."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "language.costa.brine",
+      "kind": "language", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Parlata del sale", "description": "Si insegna nei magazzini del sale."}, "it": {"name": "Parlata del sale", "description": "Si insegna nei magazzini del sale."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "option.costa.spring",
+      "kind": "option", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Primavera", "description": "Una fioritura accompagna il passaggio."}, "it": {"name": "Primavera", "description": "Una fioritura accompagna il passaggio."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "option.costa.summer",
+      "kind": "option", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Estate", "description": "Un bagliore caldo accompagna il passaggio."}, "it": {"name": "Estate", "description": "Un bagliore caldo accompagna il passaggio."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "option.costa.autumn",
+      "kind": "option", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Autunno", "description": "Una foglia rossa accompagna il passaggio."}, "it": {"name": "Autunno", "description": "Una foglia rossa accompagna il passaggio."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "option.costa.winter",
+      "kind": "option", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Inverno", "description": "Una brina sottile accompagna il passaggio."}, "it": {"name": "Inverno", "description": "Una brina sottile accompagna il passaggio."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "option.costa.tide-style",
+      "kind": "option", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Passo di marea", "description": "Mantieni l’equilibrio sui moli quando sale la marea."}, "it": {"name": "Passo di marea", "description": "Mantieni l’equilibrio sui moli quando sale la marea."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "option.costa.foam-style",
+      "kind": "option", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Passo di schiuma", "description": "Sfrutta il riflusso tra gli scogli."}, "it": {"name": "Passo di schiuma", "description": "Sfrutta il riflusso tra gli scogli."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "option.costa.cliff-style",
+      "kind": "option", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Passo di rupe", "description": "Le rocce ripide richiedono molta forza."}, "it": {"name": "Passo di rupe", "description": "Le rocce ripide richiedono molta forza."}},
+      "data": {"prerequisites": [{"kind": "ability", "ability": "str", "minimum": 15}]}, "relations": []
+    },
+    {
+      "id": "proficiency.costa.simple-weapons",
+      "kind": "proficiency", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Armi semplici della costa", "description": "Addestramento con attrezzi da pesca."}, "it": {"name": "Armi semplici della costa", "description": "Addestramento con attrezzi da pesca."}},
+      "data": {"category": "weapon", "weaponCategories": ["simple"]}, "relations": []
+    },
+    {
+      "id": "weapon.costa.net-spear",
+      "kind": "weapon", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Lancia da rete", "description": "Una lancia corta usata dalle barche costiere."}, "it": {"name": "Lancia da rete", "description": "Una lancia corta usata dalle barche costiere."}},
+      "data": {"category": "simple", "weightLb": 2, "rangeFeet": 20,
+        "properties": [{"target": "feature.costa.buoyant"}], "mastery": {"target": "feature.costa.push"}}, "relations": []
+    },
+    {
+      "id": "weapon.costa.cliff-bow",
+      "kind": "weapon", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Arco da rupe", "description": "Fatto per le raffiche in cima alla rupe."}, "it": {"name": "Arco da rupe", "description": "Fatto per le raffiche in cima alla rupe."}},
+      "data": {"category": "martial", "mastery": {"target": "feature.costa.push"}}, "relations": []
+    },
+    {
+      "id": "feature.costa.buoyant",
+      "kind": "feature", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Galleggiante", "description": "L’impugnatura di sughero resta a galla."}, "it": {"name": "Galleggiante", "description": "L’impugnatura di sughero resta a galla."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "feature.costa.push",
+      "kind": "feature", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Sospinta", "description": "Il colpo spinge il bersaglio verso il mare."}, "it": {"name": "Sospinta", "description": "Il colpo spinge il bersaglio verso il mare."}}, "data": {}, "relations": []
+    }
+  ]
+}

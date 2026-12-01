@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.2
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.3
 ```
 
 ```sh
@@ -65,14 +65,16 @@ Dal pannello di amministrazione l’Owner può generare inviti di istanza con sc
 
 ## Installare i manuali
 
-Dopo l’accesso, l’Owner apre **Manuali**, seleziona un pack JSON o ZIP, verifica la diagnostica e conferma l’installazione. Il Dungeon Master apre il **Compendium** della campagna e sceglie le release da attivare. I personaggi che conservano un riferimento a una revisione precedente continuano a usare quella revisione. Pack installati, lock, bozze homebrew e concessioni di visibilità risiedono nel volume PostgreSQL.
+Dopo l’accesso, l’Owner apre **Manuali** e seleziona o trascina uno o più file JSON o ZIP. Con **Importa e attiva**, Grimoria verifica l’intero gruppo e risolve le dipendenze tra i manuali selezionati. Se tutti i file sono validi, attiva insieme tutte le release del gruppo. Per un singolo file l’Owner può anche usare **Verifica pacchetto** per consultare l’anteprima e poi **Installa release**.
+
+Il Dungeon Master apre il **Compendium** della campagna e sceglie quali release rendere disponibili in quella campagna. I personaggi che conservano un riferimento a una revisione precedente continuano a usarla. Pack installati, lock, bozze homebrew e concessioni di visibilità risiedono nel volume PostgreSQL.
 
 Per validare un file locale con la stessa versione del server si può usare la CLI contenuta nell’immagine. Il volume di questo comando rende disponibile un solo file e il processo funziona offline.
 
 ```sh
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
-  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.2 validate /manuale.zip
+  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.3 validate /manuale.zip
 ```
 
 Per verificare pacchetti che richiedono altre release, fornire alla CLI anche il file delle dipendenze esatte. Formato e comandi di conversione sono nel [contratto di importazione](../contracts/compendium/import.md).
@@ -105,6 +107,12 @@ L’aggiornamento dell’applicazione può essere fatto mantenendo i manuali e l
 Prima di aggiornare un’istanza v0.4.1, eseguire il backup e verificare il dump con i comandi riportati sopra. Se `GRIMORIA_IMAGE` è fissata in `.env`, aggiornare il riferimento a `ghcr.io/imjstnickdev/grimoria:0.4.2` dopo il backup. Eseguire `docker compose pull`, `docker compose up -d --wait` e `docker compose ps -a`. Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano `healthy`. Per ripristinare la v0.4.1, avviare l’immagine corrispondente con il backup precedente ripristinato su un volume separato.
 
 Riaprire una bozza guidata in corso e una scheda confermata per controllare le scelte salvate e il profilo. Le scelte di sottoclasse si ritrovano nella tappa **Sottoclasse**, dopo **Classe**. L’aggiornamento dell’applicazione preserva i riferimenti alle release dei manuali. Per adottare una release di contenuto seguire la procedura del Compendium descritta sopra. Se una classe usa ancora un manuale ritirato dalla campagna, i privilegi già acquisiti restano consultabili. Per acquisire quelli del prossimo livello dalla nuova release, il Dungeon Master apre **Revisioni dei manuali → Rivedi aggiornamenti** sulla scheda, seleziona le release, calcola le differenze e applica i riferimenti desiderati prima di riprendere l’avanzamento.
+
+### Aggiornare alla v0.4.3
+
+Eseguire e verificare il dump con i comandi riportati sopra mentre è ancora in funzione la v0.4.2. Se `GRIMORIA_IMAGE` è fissata in `.env`, aggiornare il riferimento a `ghcr.io/imjstnickdev/grimoria:0.4.3` dopo il backup. Eseguire `docker compose pull`, `docker compose up -d --wait` e `docker compose ps -a`. Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano `healthy`. Per tornare alla v0.4.2, ripristinare il dump precedente in un volume PostgreSQL separato e avviare lo stack con `ghcr.io/imjstnickdev/grimoria:0.4.2`, conservando il volume aggiornato.
+
+Riaprire una bozza salvata e una scheda confermata per verificare le scelte e i riferimenti alle release dei manuali. Per installare più manuali, usare **Importa e attiva** come descritto in [Installare i manuali](#installare-i-manuali).
 
 ## Riavvio
 

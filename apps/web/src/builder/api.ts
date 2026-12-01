@@ -29,6 +29,8 @@ export type AbilityMethod = 'point-buy' | 'physical-rolls' | 'standard-array';
 export type AbilityAssignment = {method: AbilityMethod; scores: Record<Ability, number>};
 export type OriginIncreases = Partial<Record<Ability, number>>;
 export type OriginAbilityAllocation = {source: EntryRef; increases: OriginIncreases};
+export type OriginAbilityToken = 'A' | 'B' | 'C';
+export type OriginAbilityTokens = Partial<Record<OriginAbilityToken, Ability>>;
 export type OriginAbilityPlan = {
   source: EntryRef; eligible: Ability[];
   combinations: {increases: OriginIncreases; choices: Record<string, string[]>}[];
@@ -40,6 +42,7 @@ export type BuildInput = {
   classes: EntryRef[];
   abilities?: AbilityAssignment | null;
   originAbilityAllocation?: OriginAbilityAllocation;
+  originAbilityTokens?: OriginAbilityTokens;
   choices: Record<string, string[]>;
   equipped?: EntryRef[];
   purchases?: StartingPurchase[];

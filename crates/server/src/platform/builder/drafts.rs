@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Extension, Json, Router,
@@ -9,7 +9,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use grimoria_compendium::{
-    builder::{BuilderInput, Diagnostic, INVALID_ALLOCATION},
+    builder::{BuilderInput, BuilderResult, Diagnostic, INVALID_ALLOCATION},
     check_text_encoding,
 };
 use serde::{Deserialize, Serialize};
@@ -350,8 +350,12 @@ async fn read(
         let evaluation = evaluate_guided(&mut tx, campaign, &draft, &build, &policy).await?;
         draft.build["choices"] = storage::serialize(&evaluation.result.retained_choices)?;
         draft.build["replacements"] = storage::serialize(&evaluation.result.retained_replacements)?;
+        let keep_tokens = matches_origin_ability_tokens(&build, &evaluation.result);
         if let Some(build) = draft.build.as_object_mut() {
             build.remove("originAbilityAllocation");
+            if !keep_tokens {
+                build.remove("originAbilityTokens");
+            }
         }
         if let Some(allocation) = &evaluation.result.draft_origin_ability_allocation {
             draft.build["originAbilityAllocation"] = storage::serialize(allocation)?;
@@ -381,6 +385,11 @@ async fn redact_draft(
     )
     .await?;
     projection.redact(&mut draft.build);
+    if draft.build["background"].is_null()
+        && let Some(build) = draft.build.as_object_mut()
+    {
+        build.remove("originAbilityTokens");
+    }
     if let Some(profile) = profile {
         draft.build["profile"] = profile;
     }
@@ -417,7 +426,10 @@ fn prepare_update(draft: &mut Draft, input: &mut Update) -> Result<()> {
     if draft.mode != "guided" && (input.wizard_step.is_some() || input.multiclass.is_some()) {
         return Err(Problem::bad("La tappa appartiene alla creazione guidata."));
     }
-    if draft.mode == "transcription" && input.build.origin_ability_allocation.is_some() {
+    if draft.mode == "transcription"
+        && (input.build.origin_ability_allocation.is_some()
+            || !input.build.origin_ability_tokens.is_empty())
+    {
         return Err(Problem::bad(
             "Gli aumenti d’origine appartengono alla creazione guidata.",
         ));
@@ -486,6 +498,28 @@ async fn guided_evaluation(
         ));
     }
     Ok(evaluation)
+}
+
+fn matches_origin_ability_tokens(build: &BuilderInput, result: &BuilderResult) -> bool {
+    let Some(plan) = result.origin_ability_plan.as_ref().filter(|plan| {
+        build.background.as_ref() == Some(&plan.source) && !build.origin_ability_tokens.is_empty()
+    }) else {
+        return false;
+    };
+    let mut increases = BTreeMap::new();
+    for ability in build.origin_ability_tokens.values() {
+        *increases.entry(ability.clone()).or_insert(0) += 1;
+    }
+    if let Some(partial) = &result.draft_origin_ability_allocation {
+        return partial.source == plan.source && partial.increases == increases;
+    }
+    plan.combinations.iter().any(|combination| {
+        combination.increases == increases
+            && combination
+                .choices
+                .iter()
+                .all(|(id, selection)| result.retained_choices.get(id) == Some(selection))
+    })
 }
 
 async fn preview(
@@ -593,6 +627,12 @@ async fn save(
     input.build.origin_ability_allocation = evaluation
         .as_ref()
         .and_then(|evaluation| evaluation.result.draft_origin_ability_allocation.clone());
+    if !evaluation
+        .as_ref()
+        .is_some_and(|evaluation| matches_origin_ability_tokens(&input.build, &evaluation.result))
+    {
+        input.build.origin_ability_tokens.clear();
+    }
     let build = validate_body(input.build)?;
     let policy = validate_body(input.policy)?;
     let transcription = input.transcription.map(validate_body).transpose()?;
@@ -667,6 +707,7 @@ async fn activate(
         draft.build["replacements"] = storage::serialize(&evaluation.result.retained_replacements)?;
         if let Some(build) = draft.build.as_object_mut() {
             build.remove("originAbilityAllocation");
+            build.remove("originAbilityTokens");
         }
         evaluation.result.origin_ability_plan = None;
         let finalization = TranscriptionEvaluation {

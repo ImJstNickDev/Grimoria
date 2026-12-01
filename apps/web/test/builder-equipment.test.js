@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changePurchaseQuantity, formatCoins, formatCopper, formatPrice, nextPurchaseQuantity } from '../src/builder/steps/equipment.ts';
+import { changePurchaseQuantity, equipmentChoiceComplete, equipmentSelectionStatus, formatCoins, formatCopper, formatPrice, nextPurchaseQuantity } from '../src/builder/steps/equipment.ts';
 
 const packId = 'manual';
 const packVersion = '1.0.0';
@@ -21,6 +21,22 @@ test('removing a purchase keeps the remaining lines', () => {
   assert.deepEqual(changePurchaseQuantity([{entry: torch, quantity: 1}, {entry: rope, quantity: 2}], torch, 0), [
     {entry: rope, quantity: 2},
   ]);
+});
+
+test('a newly selected kit awaiting evaluation has a neutral status', () => {
+  const previous = ['kit'];
+  assert.equal(equipmentSelectionStatus('funds', previous, true), 'selected');
+  assert.equal(equipmentSelectionStatus('funds', ['funds'], false), 'active');
+  assert.equal(equipmentSelectionStatus('funds', previous, false), 'review');
+});
+
+test('a complete kit choice retains all selected options within its limits', () => {
+  const choice = {min: 1, max: 2, options: [{id: 'sword', available: true}, {id: 'bow', available: true}]};
+  assert.equal(equipmentChoiceComplete(choice, ['sword'], ['sword']), true);
+  assert.equal(equipmentChoiceComplete(choice, [], []), false);
+  assert.equal(equipmentChoiceComplete(choice, ['bow'], ['sword']), false);
+  assert.equal(equipmentChoiceComplete(choice, ['sword', 'bow'], ['sword']), false);
+  assert.equal(equipmentChoiceComplete(choice, ['retired'], ['retired']), false);
 });
 
 test('formatting copper keeps fractional gold amounts and a visible shortfall', () => {

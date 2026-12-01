@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { EntryRef } from '../api';
   import { declaredProgression } from '../origin-progression';
+  import type { ChoiceEntryReader } from './choice-entry-reader';
   import EntryDetails from './EntryDetails.svelte';
 
-  let {campaignId, catalogRevision, reference, classLevel, unlock, futureOnly = false, showMetadata = true}: {
+  let {campaignId, catalogRevision, reference, classLevel, unlock, futureOnly = false, showMetadata = true, readDetails}: {
     campaignId: string;
     catalogRevision?: number;
     reference: EntryRef;
@@ -11,12 +12,13 @@
     unlock?: number;
     futureOnly?: boolean;
     showMetadata?: boolean;
+    readDetails?: ChoiceEntryReader['read'];
   } = $props();
   const id = $props.id();
   let open = $state('');
 </script>
 
-<EntryDetails {campaignId} {catalogRevision} {reference} {showMetadata}>
+<EntryDetails {campaignId} {catalogRevision} {reference} {showMetadata} {readDetails}>
   {#snippet children(detail)}
     {@const rows = declaredProgression(detail, unlock).filter(row => !futureOnly || row.level > classLevel)}
     {#if rows.length}

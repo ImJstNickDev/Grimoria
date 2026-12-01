@@ -12,18 +12,27 @@
   let frame = $state<HTMLElement>();
   let image = $state<string>();
 
-  $effect(() => {
-    void catalogRevision;
+  // Rebuilt catalog rows can represent the same portrait. Only its validated URL
+  // and a catalog invalidation may restart the request.
+  const authorizationRevision = $derived.by(() => catalogRevision);
+  const portraitUrl = $derived.by(() => {
     const prefix = `/api/v1${campaignPath(campaignId)}/catalog/entries/${encodeURIComponent(reference.entryId)}/thumbnail`;
     const target = src;
     const query = target?.startsWith(prefix + '?') ? new URLSearchParams(target.slice(prefix.length + 1)) : null;
     if (!target || !query || query.size !== 2 || query.get('revision') !== String(reference.revision)
       || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(query.get('releaseId') ?? '')) return;
+    return target;
+  });
+
+  $effect(() => {
+    void authorizationRevision;
+    const target = portraitUrl;
+    if (!target) return;
     const controller = new AbortController();
     let blobUrl: string | undefined;
-    async function load() {
+    async function load(url: string) {
       try {
-        const response = await fetch(target!, {credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal});
+        const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal});
         if (controller.signal.aborted) return;
         if (response.status === 401) window.dispatchEvent(new Event(sessionInvalidEvent));
         if (!response.ok || response.headers.get('Content-Type')?.toLowerCase() !== 'image/webp') return;
@@ -37,10 +46,10 @@
     const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(records => {
       if (!records.some(record => record.isIntersecting)) return;
       observer?.disconnect();
-      void load();
+      void load(target);
     });
     if (frame && observer) observer.observe(frame);
-    else void load();
+    else void load(target);
     return () => {
       observer?.disconnect();
       controller.abort();

@@ -73,5 +73,5 @@ test('local write validation accepts optional and mixed profiles and flags bad f
   assert.equal(profileValidationError({ age: { value: 0, unit: 'year' }, height: 'alto come una porta' }), '');
   assert.match(profileValidationError({ height: { value: 184.5, unit: 'lb' } }), /altezza/);
   assert.match(profileValidationError({ alignment: { code: 'Nessuno' } }), /allineamento/);
-  assert.match(profileValidationError({ backstory: 'Prima\0riga' }), /Storia personale/);
+  assert.match(profileValidationError({ backstory: 'Prima\0riga' }), /Backstory/u);
 });
