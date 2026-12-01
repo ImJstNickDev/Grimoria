@@ -104,7 +104,8 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     assert.equal(saved.evaluation.stats.values['movement.walk'].value, 30);
     const embers = saved.evaluation.stats.resources.find(resource => resource.entry?.entryId === content.embers);
     assert.equal(embers?.maximum, 2);
-    await page.getByRole('group', { name: 'Equipaggiamento iniziale' }).getByText('Corredo di marea', { exact: true }).waitFor();
+    const equipmentName = page.getByRole('group', { name: 'Equipaggiamento iniziale' }).getByText('Corredo di marea', { exact: true });
+    await equipmentName.waitFor();
     await inspectLayout(page, '01-creazione-guidata-desktop');
 
     // The production UI must recover the saved choices from a new document.
@@ -116,6 +117,7 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     assert.equal(await field(page, 'Saggezza').inputValue(), '15');
     assert.equal(await page.getByRole('checkbox', { name: 'Sondaggi' }).isChecked(), true);
     assert.equal(await page.getByRole('checkbox', { name: 'Segnali' }).isChecked(), true);
+    await equipmentName.waitFor();
     for (const [label, width, height] of [['tablet', 820, 1180], ['mobile', 360, 800]]) {
       await page.setViewportSize({ width, height });
       await inspectLayout(page, `01-creazione-guidata-${label}`);
