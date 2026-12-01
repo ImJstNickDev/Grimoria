@@ -137,6 +137,48 @@ test('reconnects with the campaign cursor and replaces the previously authorized
   assert.deepEqual(app.state.notifications, []);
 });
 
+for (const kind of [null, 'notifications.changed']) {
+  test(`an acknowledged reconnect restores campaign views once on ${kind ?? 'empty'} replay`, (t) => {
+    const app = fixture(t);
+    app.live.select(first);
+    app.socket.next('subscribe').resolve({ ok: true, data: sync(first) });
+    const initialRevision = app.state.invalidation.revision;
+    app.socket.disconnect();
+    assert.equal(app.state.status, 'reconnecting');
+    app.socket.connect();
+    const subscribe = app.socket.next('subscribe');
+    assert.equal(subscribe.sent.cursor, cursorA);
+    assert.equal(app.state.status, 'synchronizing');
+    assert.equal(app.state.invalidation.revision, initialRevision);
+
+    const data = sync(first, { sync: {
+      mode: 'replay', cursor: kind ? cursorB : cursorA,
+      events: kind ? [{ cursor: cursorB, kind }] : [],
+    } });
+    subscribe.resolve({ ok: true, data });
+    assert.equal(app.state.status, 'ready');
+    const restored = app.state.invalidation;
+    assert.ok(restored.revision > initialRevision);
+    assert.equal(restored.reset, true);
+
+    app.socket.receive('sync', data);
+    assert.equal(app.state.invalidation.revision, restored.revision);
+  });
+}
+
+test('rejected reconnect keeps a revoked member out of the campaign', (t) => {
+  const app = fixture(t);
+  app.live.select(first);
+  app.socket.next('subscribe').resolve({ ok: true, data: sync(first) });
+  app.socket.disconnect();
+  app.socket.connect();
+  app.socket.next('subscribe').resolve({ ok: false, error: { code: 'not_found' } });
+  assert.equal(app.state.status, 'revoked');
+  app.socket.receive('sync', sync(first));
+  assert.equal(app.state.status, 'revoked');
+  assert.deepEqual(app.state.notifications, []);
+});
+
 test('applies idle campaign snapshots and deduplicates replayed invalidations', async (t) => {
   const app = fixture(t);
   app.live.select(first);

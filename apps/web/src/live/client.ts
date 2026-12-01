@@ -157,7 +157,7 @@ export function createLiveClient({
     else scheduleActivation();
   }
 
-  function applySync(data: Subscription) {
+  function applySync(data: Subscription, restoreCampaignView = false) {
     const { sync, sessionId } = data;
     const sessionChanged = sessionId !== state.sessionId;
     const reset = sync.mode === 'snapshot' || sessionChanged;
@@ -174,13 +174,14 @@ export function createLiveClient({
       }
     }
     cursor = sync.cursor;
+    const reloadView = reset || restoreCampaignView;
     const notices = new Map(sync.notifications.map((notice) => [notice.id, notice]));
     publish({
       status: 'ready',
       sessionId,
       notifications: sessionId ? [...notices.values()].filter((notice) => !dismissed.has(notice.id)) : [],
       onlinePlayers: reset ? null : state.onlinePlayers,
-      invalidation: reset || kinds.size ? invalidation(reset, [...kinds]) : state.invalidation,
+      invalidation: reloadView || kinds.size ? invalidation(reloadView, [...kinds]) : state.invalidation,
     });
   }
 
@@ -195,6 +196,9 @@ export function createLiveClient({
     const { campaignId } = state;
     if (!campaignId || !currentSocket?.connected || state.status === 'synchronizing' || state.status === 'revoked') return;
 
+    // The workspace hides its REST projection on disconnect. An empty replay
+    // can confirm access without delivering any new campaign events.
+    const restoreCampaignView = state.status === 'reconnecting';
     pause('synchronizing');
     const attempt = generation;
     // A polling payload can carry the ack and the first presence update in one batch.
@@ -212,7 +216,7 @@ export function createLiveClient({
         else if (['not_found', 'forbidden'].includes(result.error.code)) revoke('campaign_access_lost');
         else revoke('view_unavailable');
       } else if (result.data?.campaignId === campaignId && result.data.sync) {
-        applySync(result.data);
+        applySync(result.data, restoreCampaignView);
       } else {
         revoke('view_unavailable');
       }
