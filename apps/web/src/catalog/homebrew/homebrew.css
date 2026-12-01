@@ -52,6 +52,10 @@
   border-inline-start: 2px solid var(--gold);
 }
 
+.brew-result > .shell-button {
+  justify-self: start;
+}
+
 .brew-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
@@ -201,7 +205,12 @@
 }
 
 .brew-diagnostics code {
+  display: block;
   font-size: .78rem;
+}
+
+.brew-save-status {
+  color: #a4d5ba;
 }
 
 .brew-notice {
@@ -240,4 +249,12 @@
   .brew-relation > label {
     width: 100%;
   }
+}
+
+.brew-illustration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .15rem .65rem;
 }

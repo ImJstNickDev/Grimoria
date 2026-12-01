@@ -15,6 +15,11 @@ export interface CatalogReference {
   name: string;
 }
 
+export interface Illustration {
+  path: string;
+  alt: Partial<Record<string, string>>;
+}
+
 export interface Entry {
   id: string;
   kind: string;
@@ -24,6 +29,7 @@ export interface Entry {
   translations: Partial<Record<string, Translation>>;
   data: Record<string, unknown>;
   relations: {kind: string; target: string}[];
+  illustrations?: Illustration[];
 }
 
 export interface Draft {
@@ -36,6 +42,7 @@ export interface Draft {
     source: string;
     draftId?: string;
     releaseId?: string;
+    catalogOrigin?: {entryId: string; releaseId: string};
   };
   publishedReleaseId: string | null;
 }
@@ -89,8 +96,20 @@ export function entryName(entry: Entry, preferred: Language = 'it') {
   return entry.translations?.[preferred]?.name || entry.translations?.[preferred === 'it' ? 'en' : 'it']?.name || entry.id || 'Senza titolo';
 }
 
+export function originReleaseIds(drafts: Draft[]) {
+  const releases = new Set<string>();
+  for (const {provenance} of drafts) {
+    const id = provenance?.catalogOrigin?.releaseId ?? provenance?.releaseId;
+    if (id) releases.add(id);
+  }
+  return releases;
+}
+
 export function publicationRequest(drafts: Draft[], manual: Manual) {
-  const languages = new Set(drafts.flatMap(({entry}) => Object.keys(entry.translations ?? {})));
+  const languages = new Set(drafts.flatMap(({entry}) => [
+    ...Object.keys(entry.translations ?? {}),
+    ...(entry.illustrations ?? []).flatMap(({alt}) => Object.keys(alt ?? {})),
+  ]));
   return {
     drafts: drafts.map(({id, version}) => ({id, version})),
     scope: manual.scope,

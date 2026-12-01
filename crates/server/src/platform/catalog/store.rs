@@ -138,23 +138,32 @@ impl Prepared<'_> {
 
 pub(super) async fn preview(
     tx: &mut Tx<'_>,
-    pack: &Pack,
-    assets: &Assets,
+    pack: Pack,
+    assets: Assets,
     campaign_id: Option<Uuid>,
 ) -> Result<Vec<ValidationError>> {
-    Ok(match assess(tx, pack, assets, campaign_id, false).await? {
-        Assessment::Valid(_) => vec![],
-        Assessment::Invalid(errors) => errors,
-    })
+    let candidate = match validate_publication(pack, assets).await? {
+        Ok(candidate) => candidate,
+        Err(error) => return Ok(vec![error]),
+    };
+    Ok(
+        match assess_verified(tx, &candidate.pack, &candidate.assets, campaign_id, false).await? {
+            Assessment::Valid(_) => vec![],
+            Assessment::Invalid(errors) => errors,
+        },
+    )
 }
 
 pub(super) async fn install(
     tx: &mut Tx<'_>,
-    pack: &Pack,
-    assets: &Assets,
+    pack: Pack,
+    assets: Assets,
     campaign_id: Option<Uuid>,
 ) -> Result<Uuid> {
-    match assess(tx, pack, assets, campaign_id, true).await? {
+    let candidate = validate_publication(pack, assets)
+        .await?
+        .map_err(|error| Problem::bad(&format!("{} · {}", error.path, error.message)))?;
+    match assess_verified(tx, &candidate.pack, &candidate.assets, campaign_id, true).await? {
         Assessment::Valid(candidate) => candidate.write(tx).await,
         Assessment::Invalid(errors) => {
             let error = &errors[0];
@@ -190,17 +199,19 @@ pub(super) fn verify_pack_assets(
     verify_illustrations(pack, assets)
 }
 
-async fn assess<'a>(
-    tx: &mut Tx<'_>,
-    pack: &'a Pack,
-    assets: &'a Assets,
-    campaign_id: Option<Uuid>,
-    writing: bool,
-) -> Result<Assessment<'a>> {
-    if let Err(error) = verify_pack_assets(pack, assets) {
-        return Ok(Assessment::Invalid(vec![error]));
-    }
-    assess_verified(tx, pack, assets, campaign_id, writing).await
+// A homebrew variant can inherit several fully decoded illustrations from an
+// installed release. Keep image parsing off the async executor and retain the
+// checked bytes without cloning them.
+async fn validate_publication(
+    pack: Pack,
+    assets: Assets,
+) -> Result<std::result::Result<DecodedArchive, ValidationError>> {
+    tokio::task::spawn_blocking(move || {
+        verify_pack_assets(&pack, &assets)?;
+        Ok(DecodedArchive { pack, assets })
+    })
+    .await
+    .map_err(|_| Problem::internal())
 }
 
 // The upload decoder has already verified every asset in its blocking task,

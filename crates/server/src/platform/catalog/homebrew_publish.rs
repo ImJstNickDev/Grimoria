@@ -122,14 +122,12 @@ async fn validate_campaign_sources(
                 "La variante richiede un identificativo distinto dall’origine.",
             ));
         }
-        if let Some(release_id) = origin["releaseId"].as_str() {
-            let pinned = origins
-                .get(original_id)
-                .is_some_and(|id| id.to_string() == release_id);
+        if let Some(anchor) = assets::origin(draft) {
+            let pinned = origins.get(&anchor.entry_id) == Some(&anchor.release_id);
             let attached = entry
                 .relations
                 .iter()
-                .any(|r| r.kind == "variantOf" && r.target == original_id);
+                .any(|r| r.kind == "variantOf" && r.target == anchor.entry_id);
             if !pinned || !attached {
                 errors.push(diagnostic(
                     format!("/entries/{i}/relations"),
@@ -144,6 +142,7 @@ async fn validate_campaign_sources(
 struct Candidate {
     drafts: Vec<Draft>,
     pack: Option<Pack>,
+    assets: store::Assets,
     errors: Vec<ValidationError>,
 }
 
@@ -154,9 +153,32 @@ async fn candidate(
     request: &Publication,
 ) -> Result<Candidate> {
     let drafts = request.selection(tx, campaign).await?;
-    let entries: Vec<_> = drafts.iter().map(|d| &d.entry).collect();
-    let document = json!({"manifest":request.manifest,"entries":entries});
-    let (pack, errors) = match parse_pack(&document) {
+    let mut entries: Vec<_> = drafts.iter().map(|d| d.entry.clone()).collect();
+    let mut manifest = request.manifest.clone();
+    let retry = drafts
+        .iter()
+        .all(|draft| draft.published_release_id.is_some());
+    let mut plan = assets::Plan::new(campaign, scope, retry);
+    if let Some(supplied) = manifest.get("assets")
+        && !supplied.as_array().is_some_and(|files| files.is_empty())
+    {
+        plan.errors.push(diagnostic(
+            "/manifest/assets".into(),
+            "L’elenco dei file viene generato dagli allegati delle voci duplicate.",
+        ));
+    }
+    for (index, (draft, entry)) in drafts.iter().zip(&mut entries).enumerate() {
+        plan.entry(tx, draft, index, entry).await?;
+    }
+    if let Some(object) = manifest.as_object_mut() {
+        object.insert("assets".into(), plan.manifest());
+    }
+    let parsed = if plan.errors.is_empty() {
+        parse_pack(&json!({"manifest":manifest,"entries":entries}))
+    } else {
+        Err(std::mem::take(&mut plan.errors))
+    };
+    let (pack, errors) = match parsed {
         Ok(pack) => {
             let published: Vec<_> = drafts
                 .iter()
@@ -180,10 +202,7 @@ async fn candidate(
             }
             // An acknowledged, immutable publication can be retried after the campaign
             // changes manuals. The store still compares its entire canonical digest.
-            let errors = if drafts
-                .iter()
-                .all(|draft| draft.published_release_id.is_some())
-            {
+            let errors = if retry {
                 Vec::new()
             } else {
                 validate_campaign_sources(tx, campaign, scope, &pack, &drafts).await?
@@ -192,9 +211,15 @@ async fn candidate(
         }
         Err(errors) => (None, errors),
     };
+    let assets = if errors.is_empty() {
+        plan.load(tx).await?
+    } else {
+        store::Assets::new()
+    };
     Ok(Candidate {
         drafts,
         pack,
+        assets,
         errors,
     })
 }
@@ -208,12 +233,8 @@ pub(super) async fn review(
     let (mut tx, actor) = dm_transaction(&pool, campaign, &headers).await?;
     let scope = request.scope(campaign, &actor)?;
     let mut candidate = candidate(&mut tx, campaign, scope, &request).await?;
-    if let Some(pack) = candidate
-        .pack
-        .as_ref()
-        .filter(|_| candidate.errors.is_empty())
-    {
-        candidate.errors = store::preview(&mut tx, pack, &BTreeMap::new(), scope).await?;
+    if let Some(pack) = candidate.pack.filter(|_| candidate.errors.is_empty()) {
+        candidate.errors = store::preview(&mut tx, pack, candidate.assets, scope).await?;
     }
     let entries: Vec<_> = candidate.drafts.iter().map(|d| &d.entry).collect();
     tx.commit().await?;
@@ -235,7 +256,7 @@ pub(super) async fn publish(
         return Err(Problem::bad(&format!("{} · {}", first.path, first.message)));
     }
     let pack = candidate.pack.ok_or_else(Problem::internal)?;
-    let release_id = store::install(&mut tx, &pack, &BTreeMap::new(), scope).await?;
+    let release_id = store::install(&mut tx, pack, candidate.assets, scope).await?;
     let mut pending = Vec::new();
     for draft in candidate.drafts {
         match draft.published_release_id {

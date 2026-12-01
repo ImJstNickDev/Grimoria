@@ -480,3 +480,296 @@ async fn grouped_publication_preserves_history_and_reveal_is_per_recipient_and_m
     )
     .await;
 }
+
+fn image_archive(book: &str, color: [u8; 3], visibility: &str) -> (Value, Vec<u8>) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::io::{Cursor, Write};
+
+    let mut buffer = Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(2, 2, image::Rgb(color))
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .unwrap();
+    let png = buffer.into_inner();
+    let path = "assets/map.png";
+    let unrelated = "assets/secret.png";
+    let digest = format!("{:x}", Sha256::digest(&png));
+    let manifest = json!({
+        "id":format!("fixture.{book}"),"name":book,"schemaVersion":1,"version":"1.0.0",
+        "sources":[{"id":book,"name":book,"edition":"system","family":book}],
+        "languages":["en"],"dependencies":[],
+        "assets":[{"path":path,"sha256":digest},{"path":unrelated,"sha256":digest}],
+    });
+    let mut original = entry("rule", "sky", visibility, json!({}));
+    original["source"] = json!(book);
+    original["id"] = json!(format!("rule.{book}.sky"));
+    original["illustrations"] = json!([{"path":path,"alt":{"en":format!("Map of {book}")}}]);
+    let mut other = original.clone();
+    other["kind"] = json!("creature");
+    other["id"] = json!(format!("creature.{book}.answer"));
+    other["visibility"] = json!("dm");
+    other.as_object_mut().unwrap().remove("illustrations");
+    other["data"] = json!({
+        "statBlock":{"size":"small","hitPoints":7,"traits":[]},
+        "vtt":{"size":"small","footprint":{"width":1,"height":1},"tokenAsset":unrelated}
+    });
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let manifest = serde_json::to_vec(&manifest).unwrap();
+    let entries = serde_json::to_vec(&[original, other]).unwrap();
+    for (name, bytes) in [
+        ("manifest.json", &manifest),
+        ("entries.json", &entries),
+        (path, &png),
+        (unrelated, &png),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    (
+        json!({"archiveBase64":STANDARD.encode(zip.finish().unwrap().into_inner())}),
+        png,
+    )
+}
+
+async fn served_image(client: &Client, path: &str) -> Vec<u8> {
+    let response = client
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(path)
+                .header(header::COOKIE, &client.cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap()
+        .to_vec()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn derived_manual_copies_only_its_authorized_illustrations_and_preserves_audience(
+    db: PgPool,
+) {
+    let app = app(&db).await;
+    let dm = Client::new(&app, &db, "owner").await;
+    let player = Client::new(&app, &db, "member").await;
+    let (campaign, base) = dm.campaign().await;
+    membership(&db, campaign, player.account, "player").await;
+    let lock = format!("{base}/lock");
+    let review = format!("{base}/review");
+    let publish = format!("{base}/publish");
+    let draft_url = format!("{base}/drafts");
+    let (night_book, night_png) = image_archive("night", [11, 22, 33], "dm");
+    let (day_book, day_png) = image_archive("day", [88, 99, 111], "public");
+    let install = "/api/v1/admin/catalog/install";
+    let night = dm.expect("POST", install, night_book, StatusCode::OK).await["releaseId"].clone();
+    let day = dm.expect("POST", install, day_book, StatusCode::OK).await["releaseId"].clone();
+    let source_lock = json!({"ruleset":"2024","releaseIds":[day,night]});
+    dm.expect("PUT", &lock, source_lock.clone(), StatusCode::OK)
+        .await;
+    let copy = |release: &Value, book: &str| {
+        json!({
+            "releaseId":release, "originEntryId":format!("rule.{book}.sky"),
+            "entryId":format!("rule.quartz.{book}"),"source":"quartz"
+        })
+    };
+    let copy_path = format!("{draft_url}/duplicate");
+    let night_draft = dm
+        .expect(
+            "POST",
+            &copy_path,
+            copy(&night, "night"),
+            StatusCode::CREATED,
+        )
+        .await;
+    let day_draft = dm
+        .expect("POST", &copy_path, copy(&day, "day"), StatusCode::CREATED)
+        .await;
+    let edit_url = format!("{draft_url}/{}", night_draft["id"].as_str().unwrap());
+    // Deleting the initial working copy must not detach its child's catalog ancestry.
+    let mut child = dm
+        .expect(
+            "POST",
+            &format!("{edit_url}/duplicate"),
+            json!({"version":1,"entryId":"rule.quartz.night-copy","source":"quartz"}),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(child["provenance"]["catalogOrigin"]["releaseId"], night);
+    dm.expect(
+        "DELETE",
+        &format!("{edit_url}?version=1"),
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let child_url = format!("{draft_url}/{}", child["id"].as_str().unwrap());
+    let mut changed_entry = child["entry"].clone();
+    changed_entry["visibility"] = json!("public");
+    child = dm
+        .expect(
+            "PUT",
+            &child_url,
+            json!({"version":1,"entry":changed_entry}),
+            StatusCode::OK,
+        )
+        .await;
+    let manual = |drafts: &[&Value]| {
+        let mut req = publication(drafts, "campaign");
+        req["manifest"]["dependencies"] = json!([{"id":"fixture.day","version":"1.0.0"},{"id":"fixture.night","version":"1.0.0"}]);
+        req
+    };
+    let invalid = dm
+        .expect("POST", &review, manual(&[&child]), StatusCode::OK)
+        .await;
+    assert_eq!(invalid["diagnostics"][0]["code"], "inherited_asset");
+    changed_entry["visibility"] = json!("dm");
+    changed_entry["illustrations"][0]["path"] = json!("assets/secret.png");
+    child = dm
+        .expect(
+            "PUT",
+            &child_url,
+            json!({"version":child["version"],"entry":changed_entry}),
+            StatusCode::OK,
+        )
+        .await;
+    let invalid = dm
+        .expect("POST", &review, manual(&[&child]), StatusCode::OK)
+        .await;
+    assert_eq!(
+        invalid["diagnostics"][0]["path"],
+        "/entries/0/illustrations/0/path"
+    );
+    changed_entry["illustrations"][0]["path"] = json!("assets/map.png");
+    child = dm
+        .expect(
+            "PUT",
+            &child_url,
+            json!({"version":child["version"],"entry":changed_entry}),
+            StatusCode::OK,
+        )
+        .await;
+    let request = manual(&[&child, &day_draft]);
+    let report = dm
+        .expect("POST", &review, request.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(report["valid"], true, "{report}");
+    let release = dm
+        .expect("POST", &publish, request.clone(), StatusCode::OK)
+        .await["releaseId"]
+        .clone();
+    let active = json!({"ruleset":"2024","releaseIds":[day,night,release]});
+    dm.expect("PUT", &lock, active, StatusCode::OK).await;
+    let day_url = format!("{base}/entries/rule.quartz.day");
+    let night_url = format!("{base}/entries/rule.quartz.night-copy");
+    let day_view = player
+        .expect("GET", &day_url, Value::Null, StatusCode::OK)
+        .await;
+    let night_view = dm
+        .expect("GET", &night_url, Value::Null, StatusCode::OK)
+        .await;
+    for (view, expected, viewer, book) in [
+        (&day_view, &day_png, &player, "day"),
+        (&night_view, &night_png, &dm, "night"),
+    ] {
+        assert_eq!(view["illustrations"][0]["alt"], format!("Map of {book}"));
+        let url = view["illustrations"][0]["url"].as_str().unwrap();
+        assert_eq!(served_image(viewer, url).await, *expected);
+    }
+    player
+        .expect(
+            "GET",
+            night_view["illustrations"][0]["url"].as_str().unwrap(),
+            Value::Null,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    // The published draft's source paths can differ from its compiled release.
+    let copy_of_published = dm
+        .expect(
+            "POST",
+            &format!("{child_url}/duplicate"),
+            json!({"version":child["version"],"entryId":"rule.quartz.third","source":"quartz"}),
+            StatusCode::CREATED,
+        )
+        .await;
+    let mut derived = publication(&[&copy_of_published], "instance");
+    derived["manifest"]["id"] = json!("fixture.third");
+    derived["manifest"]["dependencies"] = json!([{"id":"fixture.quartz","version":"1.0.0"}]);
+    let denied = dm
+        .expect("POST", &review, derived.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(denied["diagnostics"][0]["code"], "inherited_asset");
+    derived["scope"] = json!("campaign");
+    assert_eq!(
+        dm.expect("POST", &review, derived.clone(), StatusCode::OK)
+            .await["valid"],
+        true
+    );
+    let mut removed = copy_of_published["entry"].clone();
+    removed.as_object_mut().unwrap().remove("illustrations");
+    removed["visibility"] = json!("public");
+    let no_images = dm
+        .expect(
+            "PUT",
+            &format!("{draft_url}/{}", copy_of_published["id"].as_str().unwrap()),
+            json!({"version":1,"entry":removed}),
+            StatusCode::OK,
+        )
+        .await;
+    derived["drafts"][0]["version"] = no_images["version"].clone();
+    let clean = dm.expect("POST", &publish, derived, StatusCode::OK).await["releaseId"].clone();
+    let files: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM grimoria.catalog_assets WHERE release_id=$1")
+            .bind(serde_json::from_value::<Uuid>(clean).unwrap())
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(files, 0);
+    let token_draft = dm
+        .expect(
+            "POST",
+            &copy_path,
+            json!({
+                "releaseId":night, "originEntryId":"creature.night.answer",
+                "source":"quartz","entryId":"creature.quartz.answer"
+            }),
+            StatusCode::CREATED,
+        )
+        .await;
+    let mut tokens = manual(&[&token_draft]);
+    tokens["manifest"]["id"] = json!("fixture.tokens");
+    let token_pack = dm.expect("POST", &publish, tokens, StatusCode::OK).await;
+    let stored_token: Vec<u8> = sqlx::query_scalar(
+        "SELECT a.content FROM grimoria.catalog_entries e JOIN grimoria.catalog_assets a
+         ON a.release_id=e.release_id AND a.path=e.entry#>>'{data,vtt,tokenAsset}'
+         WHERE e.release_id=$1 AND e.entry_id='creature.quartz.answer'",
+    )
+    .bind(serde_json::from_value::<Uuid>(token_pack["releaseId"].clone()).unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(stored_token, night_png);
+    dm.expect(
+        "PUT",
+        &lock,
+        json!({"ruleset":"2024","releaseIds":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        dm.expect("POST", &publish, request, StatusCode::OK).await["releaseId"],
+        release
+    );
+}

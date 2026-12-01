@@ -34,12 +34,15 @@
   let loadProblem = $state('');
   let lockProblem = $state('');
   let problem = $state('');
+  let saveProblem = $state('');
+  let savedNotice = $state('');
   let notice = $state('');
   let heading = $state<HTMLHeadingElement>();
   let editorHeading = $state<HTMLHeadingElement>();
   let unsavedHeading = $state<HTMLHeadingElement>();
   let manualHeading = $state<HTMLHeadingElement>();
   let duplicateHeading = $state<HTMLHeadingElement>();
+  let duplicateButton = $state<HTMLButtonElement>();
   let pendingDuplicate = $state<{name: string; kind: string; draft?: Draft; origin?: DuplicateOrigin}>();
   let duplicateSource = $state('');
   let duplicateId = $state('');
@@ -164,6 +167,8 @@
   }
 
   async function setEditor(value: Entry, draft?: Draft) {
+    saveProblem = '';
+    savedNotice = '';
     current = draft;
     entry = copyEntry(value);
     baseline = JSON.stringify(entry);
@@ -219,7 +224,8 @@
     busy = true;
     unsavedConfirmation = false;
     problem = '';
-    notice = '';
+    saveProblem = '';
+    savedNotice = '';
     const draftId = current ? `/${encodeURIComponent(current.id)}` : '';
     try {
       const saved = await api<Draft>(`${path}/drafts${draftId}`, {
@@ -231,9 +237,9 @@
       current = saved;
       entry = copyEntry(saved.entry);
       baseline = JSON.stringify(entry);
-      notice = 'Bozza salvata.';
+      savedNotice = 'Bozza salvata.';
     } catch (error) {
-      problem = error instanceof ApiError && error.status === 409
+      saveProblem = error instanceof ApiError && error.status === 409
         ? 'La bozza è cambiata in un’altra sessione. Le modifiche sono ancora qui. Copiale prima di riaprire la versione salvata.'
         : catalogError(error, 'Impossibile salvare la bozza.');
     } finally {
@@ -270,12 +276,20 @@
   }
 
   async function startDuplicate(value: NonNullable<typeof pendingDuplicate>) {
+    if (page === 'manual') page = 'drafts';
     pendingDuplicate = value;
     duplicateSource = defaultSource;
     autoDuplicateId = true;
     updateDuplicateId();
     await tick();
     duplicateHeading?.focus();
+  }
+
+  async function cancelDuplicate() {
+    pendingDuplicate = undefined;
+    problem = '';
+    await tick();
+    (page === 'editor' ? duplicateButton : heading)?.focus();
   }
 
   function updateDuplicateId() {
@@ -326,15 +340,15 @@
     <header class="brew-header">
       <h3 tabindex="-1" bind:this={heading}>Bozze homebrew</h3>
       <div class="shell-actions">
-        <button type="button" class="shell-button shell-primary" onclick={newDraft} disabled={busy || !drafts}>Nuova bozza</button>
-        <button type="button" class="shell-button" onclick={openManual} disabled={busy || !drafts?.some((draft) => !draft.publishedReleaseId)}>Prepara manuale</button>
+        <button type="button" class="shell-button shell-primary" onclick={newDraft} disabled={busy || !!pendingDuplicate || !drafts}>Nuova bozza</button>
+        <button type="button" class="shell-button" onclick={openManual} disabled={busy || !!pendingDuplicate || !drafts?.some((draft) => !draft.publishedReleaseId)}>Prepara manuale</button>
       </div>
     </header>
     {#if drafts?.length}
       <ul class="brew-draft-list">
         {#each drafts as draft (draft.id)}
           <li>
-            <button type="button" class="shell-button brew-draft" onclick={() => openDraft(draft.id)} disabled={busy}>
+            <button type="button" class="shell-button brew-draft" onclick={() => openDraft(draft.id)} disabled={busy || !!pendingDuplicate}>
               <span>
                 <strong>{entryName(draft.entry)}</strong>
                 <small>{kindLabel(draft.entry.kind)} · {draft.publishedReleaseId ? 'Pubblicata' : 'Bozza'}</small>
@@ -386,7 +400,7 @@
         </div>
         <div class="shell-actions">
           <button type="submit" class="shell-button shell-primary">Salva variante</button>
-          <button type="button" class="shell-button" onclick={() => pendingDuplicate = undefined}>Annulla duplicazione</button>
+          <button type="button" class="shell-button" onclick={cancelDuplicate}>Annulla duplicazione</button>
         </div>
       </fieldset>
     </form>
@@ -399,7 +413,7 @@
         {#if readonly}<p class="shell-hint">Pubblicata · revisione {entry.revision}</p>{/if}
       </div>
       {#if current && !pendingDuplicate}
-        <button type="button" class="shell-button shell-plain" disabled={busy} onclick={() => {
+        <button type="button" class="shell-button shell-plain" disabled={busy || dirty} bind:this={duplicateButton} onclick={() => {
           if (current) void startDuplicate({name: entryName(current.entry), kind: current.entry.kind, draft: current});
         }}>Duplica bozza</button>
       {/if}
@@ -468,8 +482,13 @@
             <button type="submit" class="shell-button shell-primary" disabled={busy || (!dirty && Boolean(current))}>
               {busy ? 'Salvataggio…' : 'Salva bozza'}
             </button>
-            {#if dirty}<span class="shell-hint">Modifiche da salvare</span>{/if}
+            {#if dirty}
+              <span class="shell-hint">Modifiche da salvare</span>
+            {:else if savedNotice}
+              <span class="brew-save-status" role="status">{savedNotice}</span>
+            {/if}
           </div>
+          {#if saveProblem}<p class="shell-alert" role="alert">{saveProblem}</p>{/if}
         {/if}
       </fieldset>
     </form>

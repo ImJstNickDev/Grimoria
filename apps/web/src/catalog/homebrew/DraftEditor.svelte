@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import TypedFields from './TypedFields.svelte';
   import { defaultData, editableKinds, kindLabel } from './fields/schema';
   import { entryIdentifier, identifierPattern, sourcePattern } from './model';
@@ -17,6 +17,7 @@
   const uid = $props.id();
   let language = $state('it');
   let automaticId = $state(true);
+  let illustrationHeading = $state<HTMLHeadingElement>();
   const emptyTranslation: Translation = {name: '', description: '', aliases: []};
   const translation = $derived(entry.translations[language] ?? emptyTranslation);
   const relationKinds = [
@@ -38,6 +39,12 @@
     entry.kind = (event.currentTarget as HTMLSelectElement).value;
     entry.data = defaultData(entry.kind);
     updateId();
+  }
+
+  async function removeIllustration(index: number) {
+    entry.illustrations?.splice(index, 1);
+    await tick();
+    illustrationHeading?.focus();
   }
 
   function changeTranslation<K extends keyof Translation>(key: K, value: Translation[K]) {
@@ -84,7 +91,7 @@
       Visibilità dopo la pubblicazione
       <select bind:value={entry.visibility} disabled={readonly}>
         <option value="dm">Solo Dungeon Master</option>
-        <option value="public">Partecipanti con accesso al manuale</option>
+        <option value="public">Partecipanti autorizzati</option>
       </select>
     </label>
   </div>
@@ -128,6 +135,30 @@
     }}>Rimuovi il testo in questa lingua</button></div>
   {/if}
 </div>
+
+{#if entry.illustrations}
+  <section class="brew-section" aria-labelledby={`${uid}-illustrations`}>
+    <h3 id={`${uid}-illustrations`} tabindex="-1" bind:this={illustrationHeading}>Illustrazioni</h3>
+    {#if entry.illustrations.length}
+      <ul class="brew-reference-list">
+        {#each entry.illustrations as illustration, index}
+          {@const locale = illustration.alt?.[language] ? language : 'en'}
+          <li class="brew-illustration">
+            <span id={`${uid}-caption-${index}`} lang={locale}>
+              {illustration.alt?.[locale] ?? illustration.path}
+            </span>
+            {#if !readonly}
+              <button class="shell-button shell-plain" type="button" aria-label="Rimuovi illustrazione"
+                aria-describedby={`${uid}-caption-${index}`} onclick={() => removeIllustration(index)}>Rimuovi</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="shell-hint">Nessuna illustrazione nella bozza.</p>
+    {/if}
+  </section>
+{/if}
 
 <div class="brew-section">
   <h3>Dati di gioco</h3>

@@ -16,6 +16,8 @@ use crate::platform::{
     campaigns, events, options,
 };
 
+#[path = "homebrew_assets.rs"]
+mod assets;
 #[path = "homebrew_publish.rs"]
 mod release;
 
@@ -279,6 +281,8 @@ fn copy_entry(mut entry: Value, id: String, source: String, origin: Option<Uuid>
         let relations = entry["relations"]
             .as_array_mut()
             .ok_or_else(Problem::internal)?;
+        // The immediate catalog origin retains its own ancestry.
+        relations.retain(|relation| relation["kind"] != "variantOf");
         relations.push(json!({"kind":"variantOf","target":target}));
     }
     entry["id"] = json!(id);
@@ -306,8 +310,22 @@ async fn duplicate_draft(
     provenance["entryId"] = draft.entry["id"].clone();
     provenance["revision"] = draft.entry["revision"].clone();
     provenance["source"] = draft.entry["source"].clone();
+    let source_entry = if let Some(release) = draft.published_release_id {
+        // A published working copy may reference an inherited file which was
+        // assigned a collision-free path during publication.
+        sqlx::query_scalar("SELECT e.entry FROM grimoria.catalog_entries e
+            JOIN grimoria.catalog_releases r ON r.id=e.release_id
+            WHERE e.release_id=$1 AND e.entry_id=$2 AND (r.campaign_id IS NULL OR r.campaign_id=$3)")
+            .bind(release).bind(draft.entry["id"].as_str()).bind(campaign)
+            .fetch_one(&mut *tx).await?
+    } else {
+        if let Some(anchor) = assets::origin(&draft) {
+            provenance["catalogOrigin"] = json!(anchor);
+        }
+        draft.entry
+    };
     let entry = copy_entry(
-        draft.entry,
+        source_entry,
         body.entry_id,
         body.source,
         draft.published_release_id,

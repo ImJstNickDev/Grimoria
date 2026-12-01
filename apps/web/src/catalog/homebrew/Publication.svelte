@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { api, ApiError, errorMessage } from '../../ui/api';
+  import { api, ApiError } from '../../ui/api';
+  import { catalogError } from '../api';
   import { kindLabel } from './fields/schema';
-  import { entryName, publicationRequest, slug, sourcePattern } from './model';
+  import { entryName, originReleaseIds, publicationRequest, slug, sourcePattern } from './model';
   import type { Draft, Release, Review, Scope, Source } from './model';
 
   let { path, drafts, releases, activeReleaseIds, canPublishInstance, onPublished, onBusy }: {
@@ -35,7 +36,7 @@
   const sourceIds = $derived([...new Set(selected.map(({entry}) => entry.source))]);
   const needsSource = $derived(sourceIds.includes(''));
   const sources = $derived(sourceIds.filter(Boolean).map(resolveSource));
-  const requiredDependencies = $derived(new Set(selected.flatMap(({provenance}) => provenance?.releaseId ? [provenance.releaseId] : [])));
+  const requiredDependencies = $derived(originReleaseIds(selected));
   const activeReleases = $derived(releases.filter(({id}) => activeReleaseIds.includes(id)));
   const dependencies = $derived(activeReleases
     .filter(({id}) => manualDependencyIds.includes(id) || requiredDependencies.has(id))
@@ -51,7 +52,7 @@
   const reviewName = $derived(selected.length === 1 ? '1 voce selezionata' : `${selected.length} voci selezionate`);
 
   function beforeUnload(event: BeforeUnloadEvent) {
-    if (editing && !published) event.preventDefault();
+    if (editing) event.preventDefault();
   }
 
   function resolveSource(id: string): Source {
@@ -82,8 +83,8 @@
       reportHeading?.focus();
     } catch (error) {
       problem = error instanceof ApiError && error.status === 409
-        ? 'Una delle bozze è cambiata. Riapri Homebrew per aggiornare le versioni prima della verifica.'
-        : errorMessage(error, 'Impossibile verificare il manuale.');
+        ? 'Una delle bozze è cambiata. Torna alle bozze e riapri il manuale per aggiornare le versioni.'
+        : catalogError(error, 'Impossibile verificare il manuale.');
     } finally {
       busy = null;
       onBusy(false);
@@ -100,6 +101,13 @@
       await api<{releaseId: string}>(`${path}/publish`, {method: 'POST', body});
       published = {name: body.manifest.name, version: body.manifest.version};
       selectedIds = [];
+      manualDependencyIds = [];
+      sourceDetails = {};
+      packName = '';
+      packId = '';
+      packVersion = '1.0.0';
+      automaticId = true;
+      scope = 'campaign';
       reviewed = undefined;
       onPublished();
       await tick();
@@ -108,7 +116,7 @@
       reviewed = undefined;
       problem = error instanceof ApiError && (error.status === 409 || error.status === 422)
         ? error.detail ?? 'Le versioni selezionate sono cambiate. Verifica di nuovo il manuale.'
-        : errorMessage(error, 'Impossibile pubblicare il manuale.');
+        : catalogError(error, 'Impossibile pubblicare il manuale.');
     } finally {
       busy = null;
       onBusy(false);
@@ -126,7 +134,7 @@
 {/if}
 
 {#if availableDrafts.length}
-  <form class="brew-flow" data-pwa-update-blocked={editing && !published ? '' : undefined} onsubmit={review}>
+  <form class="brew-flow" data-pwa-update-blocked={editing ? '' : undefined} onsubmit={review}>
     <fieldset class="brew-reset brew-flow" disabled={busy !== null}>
       <div class="brew-section">
         <h3>Manuale</h3>
@@ -152,9 +160,9 @@
           <label class="shell-field">
             Disponibilità
             <select bind:value={scope}>
-              <option value="campaign">Solo questa campagna</option>
+              <option value="campaign">Questa campagna</option>
               {#if canPublishInstance}
-                <option value="instance">Tutte le campagne dell’istanza</option>
+                <option value="instance">Tutte le campagne</option>
               {/if}
             </select>
           </label>
@@ -260,7 +268,10 @@
     {#if activeReview.diagnostics.length}
       <ul class="brew-diagnostics">
         {#each activeReview.diagnostics as diagnostic}
+          {@const index = diagnostic.path.match(/^\/entries\/(\d+)(?:\/|$)/)?.[1]}
+          {@const entry = index !== undefined ? activeReview.entries[Number(index)] : undefined}
           <li>
+            {#if entry}<strong>{entryName(entry)}</strong>{/if}
             {#if diagnostic.path}<code>{diagnostic.path}</code>{/if}
             <p>{diagnostic.message}</p>
           </li>
