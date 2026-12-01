@@ -383,7 +383,10 @@
   <p class="campaign-muted">Nessuna scelta di incantesimi per questa progressione.</p>
 {/if}
 
-<dialog class="spell-dialog" bind:this={picker} aria-labelledby={uid + '-picker-title'} onclose={() => active = undefined}>
+<!-- A queued close event can arrive after the dialog has reopened. -->
+<dialog class="spell-dialog" bind:this={picker} aria-labelledby={uid + '-picker-title'} onclose={(event) => {
+  if (!event.currentTarget.open) active = undefined;
+}}>
   <div class="spell-picker-panel">
     <header class="spell-dialog-heading">
       <div>
@@ -458,7 +461,9 @@
   </div>
 </dialog>
 
-<dialog class="spell-dialog" bind:this={details} aria-labelledby={uid + '-detail-title'} onclose={() => inspected = undefined}>
+<dialog class="spell-dialog" bind:this={details} aria-labelledby={uid + '-detail-title'} onclose={(event) => {
+  if (!event.currentTarget.open) inspected = undefined;
+}}>
   <div class="spell-detail-panel">
     <header class="spell-dialog-heading">
       <h3 id={uid + '-detail-title'}>{inspected?.name ?? 'Dettagli del Compendium'}</h3>

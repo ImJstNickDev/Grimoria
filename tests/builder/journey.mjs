@@ -210,6 +210,25 @@ async function openSpellPicker(page, groupName, mode = 'mouse', rank) {
   return { group, opener, picker };
 }
 
+async function reopenBeforeClose(dialog, opener) {
+  const openingButton = await opener.elementHandle();
+  try {
+    // Close and reopen in the same browser task, before the queued native close.
+    const reopenedAtClose = await dialog.evaluate((modal, button) => {
+      const closed = new Promise(resolve => modal.addEventListener('close', event => {
+        resolve(event.isTrusted && modal.open);
+      }, { once: true }));
+      modal.close();
+      button.focus();
+      button.click();
+      return closed;
+    }, openingButton);
+    assert.equal(reopenedAtClose, true);
+  } finally {
+    await openingButton.dispose();
+  }
+}
+
 async function addSpell(page, groupName, spell, mode = 'mouse') {
   const { group, opener, picker } = await openSpellPicker(page, groupName, mode);
   await actionModes[mode](button(picker, `Aggiungi ${spell}`));
@@ -551,6 +570,8 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await inspectLayout(page, '11-incantesimo-tablet-verticale', { viewportOnly: true });
     await page.setViewportSize({ width: 1180, height: 820 });
     await inspectLayout(page, '12-incantesimo-tablet-orizzontale', { viewportOnly: true });
+    await reopenBeforeClose(detail, spellDetails);
+    await detail.getByText(/Controtracciaturadellecorrentiintermediedelbassofondodellestuario/u).waitFor();
     await page.keyboard.press('Escape');
     await detail.waitFor({ state: 'hidden' });
     assert.equal(await search.inputValue(), 'correnti');
@@ -564,12 +585,16 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await actionModes.keyboard(button(book, 'Chiudi il Compendium'));
     await book.waitFor({ state: 'hidden' });
     await assertFocus(bookOpener);
-    const { picker: selectedPrepared } = await openSpellPicker(page, 'Da preparare', 'keyboard');
+    await openSpellPicker(page, 'Da aggiungere al libro', 'keyboard');
+    const preparedOpener = button(page.getByRole('group', { name: 'Da preparare', exact: true }), 'Apri il Compendium');
+    await reopenBeforeClose(book, preparedOpener);
+    const selectedPrepared = page.getByRole('dialog', { name: 'Compendium · Da preparare', exact: true });
     await button(selectedPrepared, 'Aggiungi Piega delle correnti').waitFor();
     assert.equal(await button(selectedPrepared, 'Sigillo di carta').count(), 0);
     await actionModes.keyboard(button(selectedPrepared, 'Aggiungi Piega delle correnti'));
     await selectedPrepared.getByText('1 / 1 selezionati', { exact: true }).waitFor();
     await actionModes.keyboard(button(selectedPrepared, 'Chiudi il Compendium'));
+    await assertFocus(preparedOpener);
 
     await consultCompendium(page, 'touch', async (dialog, search) => {
       await search.fill('Piega delle correnti');
