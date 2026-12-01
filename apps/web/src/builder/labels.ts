@@ -35,6 +35,8 @@ export function proficiencyLabel(key: string) {
 }
 
 export function resourceLabel(resource: {key: string; spellLevel?: number | null}) {
+  const die = /^hit-dice\.(d[1-9][0-9]*)$/.exec(resource.key);
+  if (die) return `Dadi Vita · ${die[1]}`;
   if (!resource.spellLevel) return resource.key;
   return resource.key.includes('pact') ? `Slot del patto · livello ${resource.spellLevel}` : `Slot incantesimo · livello ${resource.spellLevel}`;
 }

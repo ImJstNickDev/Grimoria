@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { errorStatus } from '../campaigns/api';
   import { changeDeath, dmError, unlockLevel } from './dm-api';
   import type { AdvancementWindow, DeathAction, DeathState } from './dm-api';
   import './dm-controls.css';
@@ -54,6 +55,11 @@
       actionRevision = null;
       onUpdate();
     } catch (error) {
+      if (errorStatus(error) === 409) {
+        confirmArchive = false;
+        actionRevision = null;
+        onUpdate();
+      }
       problem = dmError(error, 'Impossibile aggiornare la scheda.');
     } finally {
       writing = false;

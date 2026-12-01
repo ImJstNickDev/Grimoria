@@ -144,7 +144,7 @@ export function woundedState(ref) {
     ],
     coins: { cp: 2, sp: 4, ep: 0, gp: 19, pp: 0 },
     items: [
-      { id: randomUUID(), name: 'Corredo di marea', description: 'Logorato dal sale', quantity: 1, reference: ref(content.tideKit) },
+      { id: randomUUID(), name: '', description: 'Logorato dal sale', quantity: 1, reference: ref(content.tideKit) },
       { id: randomUUID(), name: 'Fibbia delle secche', description: 'Una fibbia donata dal Dungeon Master', quantity: 1 },
     ],
     effects: [{ id: randomUUID(), name: 'Sale sulle mani', description: 'Una scia bianca lungo i polsi' }],

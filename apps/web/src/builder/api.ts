@@ -26,6 +26,10 @@ export type ChoiceOption = {id: string; entry?: EntryRef | null; name: string; a
 export type ChoiceView = {
   id: string; label: string; level: number; source: EntryRef; min: number; max: number; options: ChoiceOption[];
 };
+export type ReplacementView = {
+  id: string; level: number; source: EntryRef; kind: 'feat' | 'spell'; options: ChoiceOption[]; candidates: ChoiceView[];
+};
+export type AppliedReplacement = {id: string; level: number; source: EntryRef; removed: EntryRef; acquired: EntryRef};
 export type DerivedContribution = {source: EntryRef | null; level: number | null; operation: string; amount: number; description: string; applied: boolean};
 export type DerivedValue = {
   base: number; value: number; unit?: string | null; contributions: DerivedContribution[]; overrideValue?: number | null;
@@ -42,14 +46,17 @@ export type Benefit = {
   kind: 'entry' | 'proficiency' | 'modifier' | 'resource' | 'rule'; entry?: EntryRef | null; quantity?: number;
   amount?: number; description?: string;
 };
-export type Grant = {source: EntryRef; level: number; benefit: Benefit};
+export type Grant = {source: EntryRef; level: number; benefit: Benefit; alsoGrantedBy?: {source: EntryRef; level: number}[]};
 export type ArmorMode = 'manual' | 'assisted' | 'automatic';
 export type DraftPolicy = {armorClass?: number | null; acceptArmorClassSuggestion?: boolean};
 export type ArmorClassPolicy = {mode: ArmorMode; rule: string; suggestedValue: number | null; appliedValue: number | null; corrected: boolean};
 export type Evaluation = {
   complete: boolean;
+  references?: EntryRef[];
   choices: ChoiceView[];
   retainedChoices: Record<string, string[]>;
+  replacements?: ReplacementView[];
+  appliedReplacements?: AppliedReplacement[];
   issues: Diagnostic[];
   levels: {level: number; class: EntryRef; classLevel: number}[];
   classLevels: {class: EntryRef; level: number}[];
@@ -142,7 +149,7 @@ export function referenceKey(ref: EntryRef) {
 export function catalogName(ref: EntryRef, options: readonly CatalogOption[], references: readonly SheetReference[] = []) {
   const key = referenceKey(ref);
   return references.find(candidate => referenceKey(candidate) === key)?.name
-    ?? options.find(candidate => referenceKey(candidate.reference) === key)?.name ?? ref.entryId;
+    ?? options.find(candidate => referenceKey(candidate.reference) === key)?.name ?? 'Voce del Compendium';
 }
 
 export function builderError(error: unknown, fallback: string) {

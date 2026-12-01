@@ -195,7 +195,7 @@
         <ul class="campaign-records">
           {#each sheet.references as pin (referenceKey(pin))}
             <li class="campaign-record">
-              <div class="campaign-record-line">
+              <div class="campaign-record-line campaign-action-line">
                 <div>
                   <strong>{pin.name ?? pin.entryId}</strong>
                   <p class="campaign-muted">{pin.sourceName ?? pin.packId} · {pin.packVersion} · Revisione {pin.revision}</p>

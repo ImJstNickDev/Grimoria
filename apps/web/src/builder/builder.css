@@ -206,9 +206,6 @@
     position: sticky;
     top: 1rem;
   }
-  .builder-abilities {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
 }
 
 .builder-description {

@@ -2,8 +2,9 @@
   import { tick } from 'svelte';
   import { validateTextInput } from '../ui/text-input';
   import AbilityScores from './AbilityScores.svelte';
+  import AdvancementReplacements from './AdvancementReplacements.svelte';
   import { catalogName, referenceKey } from './api';
-  import type { BuilderOptions, BuildInput, EntryRef, Evaluation } from './api';
+  import type { BuilderOptions, BuildInput, ChoiceReplacement, EntryRef, Evaluation } from './api';
   import { diagnosticLabel } from './labels';
 
   let { name, input, targetLevel, evaluation, options, busy = false, onName, onChange, onTargetLevel }: {
@@ -38,6 +39,7 @@
   const previousClass = $derived(input.classes[currentLevel - 2]);
   const classAtLevel = $derived(evaluation?.levels.find(level => level.level === currentLevel));
   const choices = $derived(evaluation?.choices.filter(choice => choice.level === currentLevel) ?? []);
+  const replacements = $derived(evaluation?.replacements?.filter(rule => rule.level === currentLevel) ?? []);
   const catalogEntries = $derived(new Map(options.map(entry => [referenceKey(entry.reference), entry])));
   const choiceNames = $derived(new Map(evaluation?.choices.flatMap(choice => choice.options.flatMap(option =>
     option.entry ? [[referenceKey(option.entry), option.name] as const] : []))));
@@ -56,7 +58,7 @@
       } else {
         grantedItems.set(key, {
           reference: entry,
-          name: catalogEntry?.name ?? choiceNames.get(key) ?? entry.entryId,
+          name: catalogEntry?.name ?? choiceNames.get(key) ?? 'Voce del Compendium',
           kind,
           quantity: quantity ?? 1,
         });
@@ -71,6 +73,13 @@
   function chooseIdentity(field: PrimaryField, key: string) {
     const reference = options.find(entry => entry.kind === field && referenceKey(entry.reference) === key)?.reference;
     onChange({...input, [field]: reference});
+  }
+
+  function changeReplacement(id: string, value: ChoiceReplacement | undefined) {
+    const updated = {...input.replacements};
+    if (value) updated[id] = value;
+    else delete updated[id];
+    onChange({...input, replacements: updated});
   }
 
   function chooseClass(key: string) {
@@ -248,9 +257,13 @@
           {/if}
         </fieldset>
       {:else}
-        {#if currentClass && classAtLevel && referenceKey(classAtLevel.class) === referenceKey(currentClass)}
+        {#if !replacements.length && currentClass && classAtLevel && referenceKey(classAtLevel.class) === referenceKey(currentClass)}
           <p class="campaign-muted class-level">Nessuna scelta aggiuntiva a questo livello.</p>
         {/if}
+      {/each}
+      {#each replacements as rule (rule.id)}
+        <AdvancementReplacements {rule} value={input.replacements?.[rule.id]} disabled={busy}
+          onChange={(value) => changeReplacement(rule.id, value)} />
       {/each}
       {#if targetLevel > 1}
         <div class="campaign-actions level-actions">

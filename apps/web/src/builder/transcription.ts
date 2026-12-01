@@ -4,6 +4,7 @@ import type { EntryRef } from './api';
 
 type TranscribedResource = {
   id: string;
+  key?: string;
   kind: 'spellSlot' | 'pactSlot' | 'custom';
   name?: string;
   slotLevel?: number;

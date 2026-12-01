@@ -6,7 +6,7 @@
   import { validateTextInput } from '../ui/text-input';
   import {
     activateDraft, builderError, evaluateDraft, readBuilderCatalog, readCatalogKinds, readDraft, referenceKey, saveDraft,
-    type CatalogOption, type Draft, type DraftChanges, type Evaluation,
+    type CatalogOption, type Draft, type DraftChanges, type EntryRef, type Evaluation,
   } from './api';
   import DraftArmorPolicy from './DraftArmorPolicy.svelte';
   import { draftModeLabel, draftOnRefresh, pruneTranscription, transcriptionReferences, type BuilderSession, type DraftBuffer } from './draft-session';
@@ -34,6 +34,7 @@
   const freshTranscription = newTranscription();
   const dataRequests = latestRequest();
   const catalogRequests = latestRequest();
+  const nameRequests = latestRequest();
   const previews = latestRequest();
   let disposed = false;
   let heading = $state<HTMLHeadingElement>();
@@ -41,6 +42,7 @@
   let focused = false;
   let draft = $state<Draft | null>(null);
   let catalog = $state<CatalogOption[]>([]);
+  let referenceLabels = $state<CatalogOption[]>([]);
   let evaluation = $state<Evaluation | null>(null);
   let failure = $state('');
   let catalogError = $state('');
@@ -53,6 +55,7 @@
   let writing = $state<'save' | 'activate' | null>(null);
   let refreshPreview = $state(0);
   const work = $derived(session.buffer?.draftId === draftId ? session.buffer : null);
+  const options = $derived([...new Map([...referenceLabels, ...catalog].map(option => [referenceKey(option.reference), option])).values()]);
   const ownsDraft = $derived(draft?.accountId === accountId && !isDm);
   const nameInput = $derived(validateTextInput(work?.name ?? '', 100, false));
   const busy = $derived(!ownsDraft || writing !== null || conflict);
@@ -130,6 +133,7 @@
   async function loadCatalog() {
     const request = catalogRequests.begin();
     catalog = [];
+    referenceLabels = [];
     catalogError = '';
     try {
       const kinds = draft?.mode === 'transcription' ? ['class', 'species', 'background'] : ['class', 'species', 'background', 'armor', 'shield'];
@@ -140,6 +144,30 @@
       catalog = [];
       catalogError = builderError(error, 'Le opzioni del Compendium non sono disponibili.');
     }
+  }
+
+  $effect(() => {
+    const report = evaluation;
+    const source = catalog;
+    const transcription = draft?.mode === 'transcription' ? work?.transcription : null;
+    const refs = transcription ? transcriptionReferences(transcription) : report?.references
+      ?? report?.grants.flatMap(grant => grant.benefit.entry ? [grant.source, grant.benefit.entry] : [grant.source]);
+    if (refs?.length) untrack(() => void resolveReferenceLabels(refs, source));
+    return () => nameRequests.cancel();
+  });
+
+  async function resolveReferenceLabels(refs: EntryRef[], primary: CatalogOption[]) {
+    const request = nameRequests.begin();
+    const known = new Set([...primary, ...referenceLabels].map(option => referenceKey(option.reference)));
+    const distinct = new Map(refs.map(ref => [referenceKey(ref), ref]));
+    const results = await Promise.allSettled([...distinct].filter(([key]) => !known.has(key)).map(async ([, reference]) => {
+      const {id, packId, version, revision, kind, name, source, sourceName, edition} = await readEntry(campaignId, reference, 'it', request.signal);
+      if (id !== reference.entryId || packId !== reference.packId || version !== reference.packVersion || revision !== reference.revision) return null;
+      return {reference, kind, name, source, sourceName, edition};
+    }));
+    if (!request.current()) return;
+    const entries = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+    if (entries.length) referenceLabels = [...referenceLabels, ...entries];
   }
 
   $effect(() => {
@@ -269,6 +297,7 @@
     disposed = true;
     dataRequests.cancel();
     catalogRequests.cancel();
+    nameRequests.cancel();
     previews.cancel();
   });
 </script>
@@ -301,7 +330,7 @@
     {#if draft.mode === 'guided'}
       <div class="builder-editor-grid">
         <div class="builder-sections">
-          <GuidedBuilder name={work.name} input={work.build} targetLevel={work.targetLevel} {evaluation} options={catalog} {busy}
+          <GuidedBuilder name={work.name} input={work.build} targetLevel={work.targetLevel} {evaluation} {options} {busy}
             onName={(name) => update({name})} onChange={(build) => update({build})} onTargetLevel={changeTargetLevel} />
           <DraftArmorPolicy policy={work.policy ?? {}} {evaluation} disabled={busy} onChange={(policy) => update({policy})} />
           {#if isDm}
@@ -316,7 +345,7 @@
             <p class="campaign-problem" role="alert">{previewProblem}</p>
             <div class="campaign-actions"><button type="button" onclick={() => refreshPreview += 1}>Ricalcola</button></div>
           {/if}
-          <RulesSummary {evaluation} {catalog} />
+          <RulesSummary {evaluation} catalog={options} />
         </section>
       </div>
     {:else}
@@ -331,7 +360,7 @@
         <TranscriptionIdentity build={work.build} options={catalog} level={work.transcription?.level ?? freshTranscription.level}
           disabled={busy} onChange={(build) => update({build})} />
         <Transcription bind:value={() => work?.transcription ?? freshTranscription, (transcription) => update({transcription})}
-          references={catalog} disabled={busy} {searchReferences} />
+          references={options} disabled={busy} {searchReferences} />
       </form>
     {/if}
     {#if ownsDraft}

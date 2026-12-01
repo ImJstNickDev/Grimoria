@@ -44,7 +44,7 @@ async function screenshot(page, label) {
   await page.screenshot({ path: join(artifacts, `${label}.png`), fullPage: true, animations: 'disabled' });
 }
 
-export async function inspectLayout(page, label) {
+async function inspectLayout(page, label) {
   await page.evaluate(() => document.fonts.ready);
   const geometry = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
@@ -103,6 +103,7 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     assert.equal(saved.evaluation.stats.values['movement.walk'].value, 30);
     const embers = saved.evaluation.stats.resources.find(resource => resource.entry?.entryId === content.embers);
     assert.equal(embers?.maximum, 2);
+    await page.getByRole('group', { name: 'Equipaggiamento iniziale' }).getByText('Corredo di marea', { exact: true }).waitFor();
     await inspectLayout(page, '01-creazione-guidata-desktop');
 
     // The production UI must recover the saved choices from a new document.
@@ -135,7 +136,7 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     const character = `${path}/characters/${sheet.id}`;
     await page.getByText(/sarà disponibile quando Il Dungeon Master/u).waitFor();
     await player.request(`${character}/advancement/complete`, {
-      method: 'POST', status: [400, 409, 422], body: {
+      method: 'POST', status: 409, body: {
         revision: sheet.revision, advancementId: randomUUID(),
         build: { ...sheet.build, classes: [ref(content.lamplighter), ref(content.lamplighter)] },
       },
@@ -153,12 +154,13 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     const advanced = await finishAdvancement(page, character, unlocked);
     assert.equal(advanced.id, sheet.id);
     assert.equal(advanced.state.level, 2);
-    assert.deepEqual(advanced.state.hitPoints, { current: 15, maximum: 15, temporary: 0 });
+    assert.deepEqual(advanced.state.hitPoints, { current: 9, maximum: 15, temporary: 0 });
     assert.deepEqual(advanced.state.items, sheet.state.items);
     assert.ok(advanced.references.some(entry => entry.entryId === content.fogSignal && entry.releaseId === releases['qa.supplement']));
     assert.ok(advanced.references.some(entry => entry.entryId === content.safeCrossing));
     assert.deepEqual(advanced.evaluation.appliedReplacements.map(({ removed, acquired }) => [removed.entryId, acquired.entryId]),
       [[content.warmWick, content.tideMark]]);
+    assert.ok(Object.values(advanced.build.choices).some(options => options.includes('soundings') && options.includes('signals')));
     assert.equal(advanced.evaluation.stats.resources.find(resource => resource.entry?.entryId === content.embers)?.maximum, 3);
     assert.deepEqual((await readSheet(player, path, sheet.id)).history.map(event => event.actorId), [player.id, dm.id, player.id]);
     await page.getByText(/Attivo.*Livello 2/u).waitFor();
@@ -168,7 +170,6 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     await page.getByText('Mostra un anello di luce ambrata sopra il palmo.', { exact: true }).waitFor();
     await inspectLayout(page, '04-scheda-avanzata-desktop');
     assert.deepEqual(errors, []);
-    return sheet.id;
   } catch (error) {
     await Promise.allSettled([screenshot(page, 'errore-giocatore'), screenshot(dmPage, 'errore-dungeon-master')]);
     throw error;
@@ -185,11 +186,19 @@ export async function confirmLegacySheet({ transcriber, path, legacy }, draft) {
     await button(page, `Riprendi bozza di ${legacy.name}`).click();
     await heading(page, 'Trascrizione').waitFor();
     assert.equal(await field(page, 'Nome del personaggio').inputValue(), legacy.name);
+    const inventory = page.getByRole('group', { name: 'Oggetti posseduti' });
+    const alias = field(inventory, 'Nome personale (facoltativo)');
+    assert.equal(await alias.inputValue(), '');
+    await button(inventory, 'Cambia voce del Compendium').click();
+    await field(inventory, 'Nome o manuale').fill('Corredo di marea');
+    await button(inventory, /^Corredo di marea ·/u).click();
+    assert.equal(await alias.inputValue(), '');
     await inspectLayout(page, '05-bozza-trascritta-desktop');
     const sheet = await action(page, 'POST', `${path}/builder/drafts/${draft.id}/activate`, 201,
       () => button(page, 'Conferma scheda').click());
     await heading(page, legacy.name).waitFor();
     await page.getByText('Fibbia delle secche', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Stato della scheda' }).getByText('Corredo di marea', { exact: true }).waitFor();
     await inspectLayout(page, '06-scheda-trascritta-desktop');
     return sheet;
   } catch (error) {

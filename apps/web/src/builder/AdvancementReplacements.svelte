@@ -1,6 +1,5 @@
 <script lang="ts">
-  import type { ChoiceReplacement } from './api';
-  import type { ReplacementView } from './dm-api';
+  import type { ChoiceReplacement, ReplacementView } from './api';
   import { diagnosticLabel } from './labels';
 
   let {rule, value, disabled, onChange}: {

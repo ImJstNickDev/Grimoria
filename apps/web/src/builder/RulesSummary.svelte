@@ -88,6 +88,19 @@
       {/each}
     </dl>
   {/if}
+  {#if evaluation.appliedReplacements?.length}
+    <details class="builder-details">
+      <summary>Sostituzioni</summary>
+      <ul class="builder-detail-list">
+        {#each evaluation.appliedReplacements as replacement (replacement.id)}
+          <li>
+            <strong>{named(replacement.acquired)}</strong>
+            <span class="campaign-muted">Sostituisce {named(replacement.removed)} · Livello {replacement.level}</span>
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
   {#if evaluation.stats?.proficiencies.length || evaluation.stats?.resources.length || evaluation.grants.some(grant => grant.benefit.kind === 'entry' || grant.benefit.kind === 'rule')}
     <details class="builder-details">
       <summary>Competenze, risorse e concessioni</summary>
@@ -119,6 +132,9 @@
               <li><strong>{grant.benefit.entry ? named(grant.benefit.entry) : grant.benefit.description}</strong>
                 {#if grant.benefit.quantity && grant.benefit.quantity > 1} × {grant.benefit.quantity}{/if}
                 <span class="campaign-muted">Livello {grant.level} · {named(grant.source)}</span>
+                {#each grant.alsoGrantedBy ?? [] as origin}
+                  <span class="campaign-muted">Livello {origin.level} · {named(origin.source)}</span>
+                {/each}
               </li>
             {/if}
           {/each}

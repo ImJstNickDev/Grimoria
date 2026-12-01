@@ -102,8 +102,6 @@
       builderRequests.cancel();
       drafts = null;
       configured = null;
-      session.view = null;
-      session.buffer = null;
     }
   });
 

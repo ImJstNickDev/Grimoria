@@ -387,8 +387,8 @@
       <div class="transcription-row">
         <div class="field-grid">
           <label class="shell-field">
-            Nome
-            <input id={`${uid}-row-items-${item.id}`} type="text" autocomplete="off" data-op-ignore required bind:value={() => item.name,
+            {item.reference ? 'Nome personale (facoltativo)' : 'Nome'}
+            <input id={`${uid}-row-items-${item.id}`} type="text" autocomplete="off" data-op-ignore required={!item.reference} bind:value={() => item.name,
               name => value = { ...value, items: replaceRow(value.items, item.id, { name }) }} />
           </label>
           <label class="shell-field">
@@ -404,7 +404,7 @@
         </label>
         {@render attachedReference(`items-${item.id}`, item.reference, true,
           option => value = { ...value, items: replaceRow(value.items, item.id, {
-            reference: option.reference, name: item.name.trim() ? item.name : option.name,
+            reference: option.reference,
           }) },
           () => value = { ...value, items: replaceRow(value.items, item.id, { reference: undefined }) })}
         <button class="shell-button" type="button" aria-label={`Rimuovi oggetto ${item.name || index + 1}`}
@@ -419,8 +419,8 @@
     {#each value.effects as effect, index (effect.id)}
       <div class="transcription-row">
         <label class="shell-field">
-          Nome
-          <input id={`${uid}-row-effects-${effect.id}`} type="text" autocomplete="off" data-op-ignore required bind:value={() => effect.name,
+          {effect.reference ? 'Nome personale (facoltativo)' : 'Nome'}
+          <input id={`${uid}-row-effects-${effect.id}`} type="text" autocomplete="off" data-op-ignore required={!effect.reference} bind:value={() => effect.name,
             name => value = { ...value, effects: replaceRow(value.effects, effect.id, { name }) }} />
         </label>
         <label class="shell-field">
@@ -430,7 +430,7 @@
         </label>
         {@render attachedReference(`effects-${effect.id}`, effect.reference, false,
           option => value = { ...value, effects: replaceRow(value.effects, effect.id, {
-            reference: option.reference, name: effect.name.trim() ? effect.name : option.name,
+            reference: option.reference,
           }) },
           () => value = { ...value, effects: replaceRow(value.effects, effect.id, { reference: undefined }) })}
         <button class="shell-button" type="button" aria-label={`Rimuovi effetto ${effect.name || index + 1}`}

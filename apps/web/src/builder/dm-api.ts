@@ -1,6 +1,6 @@
 import { campaignPath } from '../campaigns/api';
 import { api } from '../ui/api';
-import type { ArmorMode, BuildInput, ChoiceOption, ChoiceView, EntryRef, Evaluation, Grant, Sheet, SheetState } from './api';
+import type { ArmorMode, BuildInput, EntryRef, Evaluation, Grant, Sheet, SheetState } from './api';
 export { builderError as dmError } from './api';
 import type { MigrationPair, MigrationPreview } from './migration';
 
@@ -49,22 +49,9 @@ export const readOverrides = (campaignId: string, draftId: string, signal?: Abor
 export const addOverride = (campaignId: string, draftId: string, revision: number, entry: Override) =>
   api<RecordedOverride>(`${draftPath(campaignId, draftId)}/overrides`, {method: 'POST', body: {revision, ...entry}});
 
-export type ReplacementView = {
-  id: string;
-  level: number;
-  source: EntryRef;
-  kind: 'feat' | 'spell';
-  options: ChoiceOption[];
-  candidates: ChoiceView[];
-};
-type AppliedReplacement = {id: string; level: number; source: EntryRef; removed: EntryRef; acquired: EntryRef};
-export type AdvancementEvaluation = Evaluation & {
-  replacements?: ReplacementView[];
-  appliedReplacements?: AppliedReplacement[];
-};
 export type AdvancementInput = {revision: number; advancementId: string; build: BuildInput; constitutionModifier?: number};
 export type AdvancementPreview = {
-  evaluation: AdvancementEvaluation;
+  evaluation: Evaluation;
   state: SheetState | null;
   additions: Grant[];
   references?: {reference: EntryRef; name: string; sourceName: string}[];

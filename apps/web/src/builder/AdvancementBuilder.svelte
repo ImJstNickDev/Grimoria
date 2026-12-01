@@ -65,7 +65,12 @@
       replacements: {...sheet.build.replacements, ...replacements},
       hpRolls,
     };
-    return {revision: sheet.revision, advancementId: advancement.id, build, constitutionModifier} satisfies AdvancementInput;
+    return {
+      revision: sheet.revision,
+      advancementId: advancement.id,
+      build,
+      constitutionModifier: needsConstitution ? constitutionModifier : undefined,
+    } satisfies AdvancementInput;
   });
   const fingerprint = $derived(candidate ? JSON.stringify(candidate) : null);
   const newChoices = $derived(preview?.evaluation.choices.filter(choice => choice.level === advancement?.toLevel) ?? []);

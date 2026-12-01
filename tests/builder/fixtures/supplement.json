@@ -43,6 +43,7 @@
             "choices": [
               {
                 "id": "training",
+                "label": "Competenze del lanternaio",
                 "min": 2,
                 "max": 2,
                 "options": [
@@ -53,6 +54,7 @@
               },
               {
                 "id": "wick-lights",
+                "label": "Luci di segnalazione",
                 "min": 1,
                 "max": 1,
                 "options": [
@@ -67,6 +69,7 @@
             "choices": [
               {
                 "id": "lantern-signals",
+                "label": "Segnali nella nebbia",
                 "min": 1,
                 "max": 1,
                 "options": [

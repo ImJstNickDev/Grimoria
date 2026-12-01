@@ -57,7 +57,8 @@
     <h5>Risorse</h5>
     <ul class="builder-detail-list">
       {#each resources as resource (resource.id)}
-        <li><strong>{resource.name ?? resourceLabel({key: resource.kind, spellLevel: resource.slotLevel})}</strong> · {resource.current} / {resource.maximum}</li>
+        {@const name = resource.name && resource.name !== resource.key ? resource.name : resourceLabel({key: resource.key ?? resource.kind, spellLevel: resource.slotLevel})}
+        <li><strong>{name}</strong> · {resource.current} / {resource.maximum}</li>
       {/each}
     </ul>
   {/if}
@@ -82,7 +83,7 @@
     <ul class="builder-detail-list">
       {#each items as item (item.id)}
         <li>
-          <strong>{item.name || (item.reference ? catalogName(item.reference, [], sheet.references) : 'Oggetto')}</strong> × {item.quantity}
+          <strong>{item.name.trim() ? item.name : item.reference ? catalogName(item.reference, [], sheet.references) : 'Oggetto'}</strong> × {item.quantity}
           {#if item.description}<p class="builder-description">{item.description}</p>{/if}
           {#if isDm && !item.reference && sheet.mode === 'transcription'}
             <div class="campaign-actions">
@@ -101,7 +102,7 @@
     <ul class="builder-detail-list">
       {#each effects as effect (effect.id)}
         <li>
-          <strong>{effect.name || (effect.reference ? catalogName(effect.reference, [], sheet.references) : 'Effetto')}</strong>
+          <strong>{effect.name.trim() ? effect.name : effect.reference ? catalogName(effect.reference, [], sheet.references) : 'Effetto'}</strong>
           {#if effect.description}<p class="builder-description">{effect.description}</p>{/if}
         </li>
       {/each}
