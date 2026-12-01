@@ -28,7 +28,7 @@
     instance: 'Impostazioni istanza',
   };
   let page = $state<Page>('campaigns');
-  let navigationOpen = $state(false);
+  let mobileNavigation = $state<HTMLDetailsElement>();
   let mobileSummary = $state<HTMLElement>();
   let density = $state<'compact' | 'comfortable'>('comfortable');
   let settingsRevision = $state(0);
@@ -50,8 +50,8 @@
 
   async function navigate(next: Page) {
     const current = activePage === next;
-    const wasOpen = navigationOpen;
-    navigationOpen = false;
+    const wasOpen = mobileNavigation?.open;
+    if (mobileNavigation) mobileNavigation.open = false;
     page = next;
     await tick();
     if (current) {
@@ -60,6 +60,14 @@
     }
     const heading = content?.querySelector<HTMLHeadingElement>(':scope > div:not([hidden]) h1');
     heading?.focus();
+  }
+
+  function closeNavigation(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !mobileNavigation?.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    mobileNavigation.open = false;
+    mobileSummary?.focus();
   }
 
   async function applyDensity(signal?: AbortSignal) {
@@ -82,12 +90,12 @@
   });
 </script>
 
-{#snippet navigation(className: string)}
-  <nav aria-label="Area di lavoro" class={className}>
+{#snippet navigation(mobile: boolean)}
+  <nav aria-label="Area di lavoro" class="workspace-nav" class:workspace-nav-wide={!mobile}>
     {#each Object.entries(pages) as [key, label] (key)}
       {#if admin || key === 'campaigns' || key === 'profile'}
         <button type="button" aria-current={activePage === key ? 'page' : undefined}
-          onclick={() => navigate(key as Page)}>{label}</button>
+          onclick={() => navigate(key as Page)} onkeydown={mobile ? closeNavigation : undefined}>{label}</button>
       {/if}
     {/each}
   </nav>
@@ -95,10 +103,10 @@
 
 <div class="account-workspace" data-density={density}>
   <div class="workspace-bar">
-    {@render navigation('workspace-nav workspace-nav-wide')}
-    <details class="workspace-nav-mobile" bind:open={navigationOpen}>
-      <summary bind:this={mobileSummary}>{pages[activePage]}</summary>
-      {@render navigation('workspace-nav')}
+    {@render navigation(false)}
+    <details class="workspace-nav-mobile" bind:this={mobileNavigation}>
+      <summary bind:this={mobileSummary} onkeydown={closeNavigation}>{pages[activePage]}</summary>
+      {@render navigation(true)}
     </details>
     <div class="workspace-user">
       <button class="shell-button" type="button" onclick={onSignOut} disabled={signingOut}>
@@ -121,19 +129,21 @@
       <Campaigns {account} pendingInvite={invite?.kind === 'campaign' ? invite.token : undefined} {dismissInvite} {live} {liveState} {settingsRevision} />
     </div>
     {#if activePage !== 'campaigns'}
-      <div>
+      <div class:instance-settings-page={activePage === 'instance'}>
         {#if activePage === 'admin'}
           <Admin viewer={account} onOwnAccountChange={onAccountChange} />
         {:else if activePage === 'instance'}
           <h1 class="shell-view-title" tabindex="-1">Impostazioni istanza</h1>
           <Settings scope="instance" onUpdate={settingsUpdated} />
         {:else}
-          <h1 class="shell-view-title" tabindex="-1">Il tuo profilo</h1>
-          <div class="shell-panel profile">
-            <h2>{account.name}</h2>
-            <p>@{account.username} · {instanceRoles[account.role]}</p>
+          <div class="profile-page">
+            <h1 class="shell-view-title" tabindex="-1">Il tuo profilo</h1>
+            <div class="profile">
+              <h2>{account.name}</h2>
+              <p>@{account.username} · {instanceRoles[account.role]}</p>
+            </div>
+            <Settings scope="personal" onUpdate={settingsUpdated} />
           </div>
-          <Settings scope="personal" onUpdate={settingsUpdated} />
         {/if}
       </div>
     {/if}

@@ -9,7 +9,11 @@
 </head>
 <body>
   <main>
-    <h1>Grimoria Studio</h1>
+    <header class="masthead">
+      <span class="emblem" aria-hidden="true"></span>
+      <h1>Grimoria <span>Studio</span></h1>
+    </header>
+
     <form id="server-form" novalidate>
       <label for="address">Indirizzo del server</label>
       <div class="controls">
@@ -19,7 +23,10 @@
       <p id="feedback" role="status" aria-live="polite"></p>
       <button id="cancel" type="button" hidden>Torna al client</button>
     </form>
-    <p id="studio-build" class="build"></p>
+
+    <footer>
+      <p id="studio-build"></p>
+    </footer>
   </main>
 </body>
 </html>

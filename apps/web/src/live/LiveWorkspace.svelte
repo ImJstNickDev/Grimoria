@@ -37,81 +37,104 @@
 <section class="live-workspace" hidden={!visible} aria-label="Diretta della campagna">
   <p class="live-status" class:ready role="status">{statusLabel}</p>
 
-  {#if ready && currentSession && isDungeonMaster}
-    <section class="campaign-panel live-panel" aria-label="Presenza dei giocatori">
-      <h3>Presenza dei giocatori</h3>
-      {#if players.length === 0}
-        <p class="muted">Nessun giocatore nella campagna.</p>
-      {:else}
-        <ul class="presence-list">
-          {#each players as player (player.id)}
-            <li>
-              <span>{player.name}</span>
-              <span class="presence" class:online={onlineIds.has(player.id)}>
-                {onlinePlayers === null ? 'In verifica' : onlineIds.has(player.id) ? 'Online' : 'Offline'}
-              </span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
-  {/if}
+  <div class="live-tools">
+    {#if composerSession}
+      {#key composerSession}
+        <NotificationComposer
+          {campaignId}
+          {live}
+          {players}
+          sessionId={composerSession}
+          ready={ready && currentSession === composerSession && isDungeonMaster === true}
+          visible={visible && isDungeonMaster === true && (currentSession === composerSession || !ready)}
+        />
+      {/key}
+    {/if}
 
-  {#if composerSession}
-    {#key composerSession}
-      <NotificationComposer
-        {campaignId}
-        {live}
-        {players}
-        sessionId={composerSession}
-        ready={ready && currentSession === composerSession && isDungeonMaster === true}
-        visible={visible && isDungeonMaster === true && (currentSession === composerSession || !ready)}
-      />
-    {/key}
-  {/if}
+    {#if ready && currentSession && isDungeonMaster}
+      <section class="presence-panel" aria-label="Presenza dei giocatori">
+        <h3>Presenza dei giocatori</h3>
+        {#if players.length === 0}
+          <p class="muted">Nessun giocatore nella campagna.</p>
+        {:else}
+          <ul class="presence-list">
+            {#each players as player (player.id)}
+              <li>
+                <span class="player-name">{player.name}</span>
+                <span class="presence" class:online={onlineIds.has(player.id)}>
+                  {onlinePlayers === null ? 'In verifica' : onlineIds.has(player.id) ? 'Online' : 'Offline'}
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
+  </div>
 </section>
 
 <style>
-  .live-workspace, .live-panel {
-    display: grid;
-    gap: .75rem;
+  .live-workspace {
+    container-type: inline-size;
+    min-width: 0;
   }
 
   .live-workspace[hidden] {
     display: none;
   }
 
-  .live-status, h3, .muted {
-    margin: 0;
-  }
-
   .live-status {
     display: flex;
     align-items: center;
-    gap: .5rem;
+    gap: .55rem;
+    margin: 0;
     color: var(--muted);
-    font-size: .88rem;
+    font-size: .86rem;
+    line-height: 1.35;
   }
 
   .live-status::before {
     content: '';
-    width: .5rem;
-    height: .5rem;
+    flex: 0 0 .42rem;
+    height: .42rem;
     border-radius: 50%;
     background: currentColor;
   }
 
   .live-status.ready {
-    color: #b4e2c5;
+    color: #b4cfb9;
+  }
+
+  .live-tools {
+    display: grid;
+    gap: var(--campaign-space, 1rem);
+  }
+
+  .live-tools:not(:empty) {
+    margin-top: .8rem;
+  }
+
+  .presence-panel {
+    min-width: 0;
+    padding: var(--campaign-card-space, 1.15rem);
+    border: 1px solid var(--border);
+    border-radius: .55rem;
+    background: var(--surface);
+  }
+
+  h3 {
+    margin: 0 0 .65rem;
+    color: var(--ink);
+    font: 1.65rem/1.1 var(--heading);
   }
 
   .muted {
+    margin: 0;
     color: var(--muted);
+    font-size: .88rem;
   }
 
   .presence-list {
-    display: grid;
-    gap: .15rem;
     padding: 0;
     margin: 0;
     list-style: none;
@@ -119,23 +142,34 @@
 
   li {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: .8rem;
-    padding: .6rem 0;
-    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: baseline;
+    gap: .65rem;
+    padding-block: .55rem;
   }
 
   li + li {
     border-top: 1px solid var(--border);
   }
 
+  .player-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .presence {
     color: var(--muted);
-    font-size: .85rem;
+    font-size: .82rem;
   }
 
   .presence.online {
-    color: #b4e2c5;
+    color: #b4cfb9;
+  }
+
+  @container (min-width: 42rem) {
+    .live-tools:has(.presence-panel) {
+      grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+      align-items: start;
+    }
   }
 </style>

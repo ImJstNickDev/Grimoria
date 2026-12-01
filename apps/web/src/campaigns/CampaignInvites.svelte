@@ -136,7 +136,7 @@
 <div class="campaign-stack" data-pwa-update-blocked={link !== null || selected !== null ? '' : undefined}>
   {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
   {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
-  <section class="campaign-panel" aria-labelledby="campaign-new-invite">
+  <section class="campaign-panel campaign-form-panel" aria-labelledby="campaign-new-invite">
     <h3 id="campaign-new-invite">Nuovo invito</h3>
     <form class="campaign-form" onsubmit={create}>
       <label for="campaign-invite-role">Ruolo nella campagna</label>
@@ -184,14 +184,14 @@
           {@const expiration = new Date(invite.expiresAt)}
           {@const status = inviteStatus(invite)}
           <li class="campaign-record">
-            <div class="campaign-record-line">
+            <div class="campaign-record-line campaign-action-line">
               <div>
                 <strong>{roleLabel(invite.role)}</strong>
-                <p class="campaign-muted">{status} · {invite.uses}/{invite.maxUses} utilizzi</p>
+                <p class="campaign-muted"><span class:campaign-feedback={status === 'Valido'}>{status}</span> · {invite.uses}/{invite.maxUses} utilizzi</p>
                 <p class="campaign-muted">Scadenza <time datetime={invite.expiresAt}>{campaignDate.format(expiration)}</time></p>
               </div>
-              {#if status === 'Valido' && selected !== invite.id}
-                <button type="button" id={`campaign-revoke-invite-${invite.id}`} aria-label={`Revoca invito per ${roleLabel(invite.role)}, scadenza ${campaignDate.format(expiration)}`} disabled={draft.writing} onclick={() => askRevocation(invite)}>Revoca invito</button>
+              {#if status === 'Valido'}
+                <button type="button" id={`campaign-revoke-invite-${invite.id}`} aria-label={`Revoca invito per ${roleLabel(invite.role)}, scadenza ${campaignDate.format(expiration)}`} aria-expanded={selected === invite.id} disabled={draft.writing || selected === invite.id} onclick={() => askRevocation(invite)}>Revoca invito</button>
               {/if}
             </div>
             {#if selected === invite.id && status === 'Valido'}

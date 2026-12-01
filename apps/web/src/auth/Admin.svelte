@@ -35,6 +35,8 @@
   let revoking = $state('');
   let statusTime = $state(Date.now());
   let linkField = $state<HTMLInputElement>();
+  let createButton = $state<HTMLButtonElement>();
+  let refreshButton = $state<HTMLButtonElement>();
   const dates = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short' });
   const owner = $derived(viewer.role === 'owner');
 
@@ -127,8 +129,16 @@
     }
   }
 
+  async function hideInvite() {
+    newLink = '';
+    copyMessage = '';
+    await tick();
+    createButton?.focus();
+  }
+
   async function revokeInvite(invite: InstanceInvite) {
     if (revoking || creating || loadingInvites) return;
+    const active = document.activeElement;
     revoking = invite.id;
     invitesError = '';
 
@@ -140,7 +150,9 @@
       invitesError = errorMessage(error, 'Impossibile revocare l’invito.');
     } finally {
       revoking = '';
-      }
+      await tick();
+      if (!active?.isConnected && document.activeElement === document.body) refreshButton?.focus();
+    }
   }
 
   function inviteStatus(invite: InstanceInvite, now: number) {
@@ -152,10 +164,15 @@
 </script>
 
 <div class="account-admin" data-pwa-update-blocked={creating || revoking || (newLink && !copied) || (owner && (maxUses !== 1 || expiresInHours !== 72)) ? "" : undefined}>
-  <h1 class="shell-view-title" tabindex="-1">Amministrazione</h1>
-  <section class="shell-panel admin-section" aria-labelledby="accounts-heading">
+  <header class="admin-heading">
+    <h1 class="shell-view-title" tabindex="-1">Amministrazione</h1>
+    {#if owner}
+      <a class="shell-button shell-plain admin-jump" href="#instance-invite-heading">Vai agli inviti</a>
+    {/if}
+  </header>
+  <section class="admin-section" aria-labelledby="accounts-heading">
     <h2 id="accounts-heading">Account dell’istanza</h2>
-    <p>La sospensione revoca le sessioni attive dell’account.</p>
+    <p class="section-description">La sospensione revoca le sessioni attive dell’account.</p>
     {#if accountsError}
       <p class="shell-alert" role="alert">{accountsError}</p>
       <button class="shell-button" type="button" onclick={() => loadAccounts()}>Riprova</button>
@@ -171,9 +188,9 @@
   </section>
 
   {#if owner}
-    <section class="shell-panel admin-section" aria-labelledby="instance-invite-heading">
-      <h2 id="instance-invite-heading">Inviti all’istanza</h2>
-      <p>Chi riceve il link può creare un account utente.</p>
+    <section class="admin-section" aria-labelledby="instance-invite-heading">
+      <h2 id="instance-invite-heading" tabindex="-1">Inviti all’istanza</h2>
+      <p class="section-description">Chi riceve il link può creare un account utente.</p>
       <form class="invite-options" onsubmit={createInvite}>
         <label class="shell-field">
           Utilizzi
@@ -183,7 +200,7 @@
           Validità in ore
           <input type="number" min="1" max="720" required bind:value={expiresInHours} />
         </label>
-        <button class="shell-button shell-primary" type="submit" disabled={loadingInvites || creating || !!revoking}>{creating ? 'Creazione…' : 'Crea invito'}</button>
+        <button class="shell-button shell-primary" type="submit" bind:this={createButton} disabled={loadingInvites || creating || !!revoking}>{creating ? 'Creazione…' : 'Crea invito'}</button>
       </form>
 
       {#if newLink}
@@ -194,30 +211,37 @@
           </label>
           <p>Il link è disponibile qui una sola volta.</p>
           <div class="shell-actions">
-            <button type="button" class="shell-button shell-primary" onclick={copyInvite}>Copia link</button>
-            <button type="button" class="shell-button" onclick={() => { newLink = ''; copyMessage = ''; }}>Nascondi</button>
+            <button type="button" class="shell-button shell-plain" onclick={copyInvite}>Copia link</button>
+            <button type="button" class="shell-button" onclick={hideInvite}>Nascondi</button>
           </div>
           {#if copyMessage}<p role="status">{copyMessage}</p>{/if}
         </section>
       {/if}
 
+      <div class="invite-list-heading">
+        <h3 id="invite-list-heading">Inviti creati</h3>
+        {#if invites || invitesError}
+          <button class="shell-button" type="button" bind:this={refreshButton} disabled={loadingInvites || creating || !!revoking}
+            onclick={() => loadInvites()}>Aggiorna elenco</button>
+        {/if}
+      </div>
       {#if invitesError}<p class="shell-alert" role="alert">{invitesError}</p>{/if}
-      {#if invites || invitesError}
-        <button class="shell-button invite-refresh" type="button" disabled={loadingInvites || creating || !!revoking}
-          onclick={() => loadInvites()}>Aggiorna elenco</button>
-      {/if}
       {#if invites?.length}
-        <ul class="invite-rows">
+        <ul class="invite-rows" aria-labelledby="invite-list-heading">
           {#each invites as invite (invite.id)}
             {@const state = inviteStatus(invite, statusTime)}
             <li>
-              <div>
-                <strong>{state}</strong>
-                <span> · {invite.remainingUses} su {invite.maxUses} utilizzi residui</span>
-                <div class="shell-hint">Scadenza <time datetime={invite.expiresAt}>{dates.format(new Date(invite.expiresAt))}</time></div>
+              <div class="invite-state">
+                <strong class:available={state === 'Attivo'}>{state}</strong>
+                <span class="shell-hint">{invite.remainingUses} su {invite.maxUses} utilizzi residui</span>
+              </div>
+              <div class="invite-dates" id={`invite-dates-${invite.id}`}>
+                <span>Creato <time datetime={invite.createdAt}>{dates.format(new Date(invite.createdAt))}</time></span>
+                <span>Scadenza <time datetime={invite.expiresAt}>{dates.format(new Date(invite.expiresAt))}</time></span>
               </div>
               {#if state === 'Attivo'}
-                <button class="shell-button" type="button" disabled={loadingInvites || creating || !!revoking} onclick={() => revokeInvite(invite)}>
+                <button class="shell-button invite-revoke" type="button" aria-describedby={`invite-dates-${invite.id}`}
+                  disabled={loadingInvites || creating || !!revoking} onclick={() => revokeInvite(invite)}>
                   {revoking === invite.id ? 'Revoca…' : 'Revoca'}
                 </button>
               {/if}

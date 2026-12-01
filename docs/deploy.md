@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.2.0
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.2.1
 ```
 
 ```sh

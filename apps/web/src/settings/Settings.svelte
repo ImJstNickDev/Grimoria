@@ -128,7 +128,7 @@
 
   {#if density}
     <div class="shell-panel card">
-      <form class="controls" onsubmit={saveDensity}>
+      <form class="density-controls" onsubmit={saveDensity} aria-busy={busy}>
         <label class="shell-field">
           Densità dell’interfaccia
           <select bind:value={selected} disabled={busy}>
@@ -141,7 +141,10 @@
           Salva
         </button>
       </form>
-      <p class="shell-hint effective">Densità effettiva per questo ambito: {density.effectiveDensity === 'compact' ? 'compatta' : 'comoda'}.</p>
+      <p class="effective">
+        <span>Densità effettiva</span>
+        <strong>{density.effectiveDensity === 'compact' ? 'Compatta' : 'Comoda'}</strong>
+      </p>
     </div>
 
     {#if modules && entries.length > 0}
@@ -149,35 +152,37 @@
         <h3>Moduli</h3>
         <ul class="entries">
           {#each entries as module (module.id)}
-            <li class="controls">
-              <div>
-                <strong>{module.label}</strong>
-                <p class="shell-hint module-note">{module.available ? 'Disponibile' : 'Non disponibile'}</p>
+            <li class="module-row">
+              <div class="module-summary">
+                <div class="module-identity">
+                  <strong>{module.label}</strong>
+                  <span class="module-status" class:available={module.available}>
+                    {module.available ? 'Disponibile' : module.enabled ? 'Non disponibile' : 'Disabilitato'}
+                  </span>
+                </div>
                 {#if module.dependencies.length}
-                  <p class="shell-hint module-note">
+                  <p class="shell-hint">
                     Richiede {module.dependencies.map(id => entries.find(entry => entry.id === id)?.label ?? id).join(', ')}.
                   </p>
                 {/if}
               </div>
-              <label class="shell-field">
-                Configurazione di {module.label}
-                <select
-                  value={module.override === null ? '' : String(module.override)}
-                  onchange={event => saveModule(event, module)}
-                  disabled={busy}
-                >
-                  <option value="">Predefinita</option>
-                  <option value="true">Abilitata</option>
-                  <option value="false">Disabilitata</option>
-                </select>
-              </label>
+              <select
+                aria-label={`Configurazione di ${module.label}`}
+                value={module.override === null ? '' : String(module.override)}
+                onchange={event => saveModule(event, module)}
+                disabled={busy}
+              >
+                <option value="">Predefinita</option>
+                <option value="true">Abilitata</option>
+                <option value="false">Disabilitata</option>
+              </select>
             </li>
           {/each}
         </ul>
       </div>
     {/if}
   {:else if error}
-    <button class="shell-button" type="button" onclick={() => retry += 1}>Riprova</button>
+    <button class="shell-button shell-plain retry-settings" type="button" onclick={() => retry += 1}>Riprova</button>
   {:else}
     <p class="shell-hint" role="status">Caricamento delle impostazioni…</p>
   {/if}
@@ -187,45 +192,141 @@
   .settings {
     display: grid;
     gap: var(--settings-gap, 1rem);
+    min-width: 0;
+    container-type: inline-size;
   }
+
   :global([data-density='compact']) {
     --settings-gap: .65rem;
-    --settings-padding: .9rem;
+    --settings-padding: .85rem;
   }
+
   :global([data-density='comfortable']) {
     --settings-gap: 1rem;
-    --settings-padding: 1.3rem;
+    --settings-padding: 1.15rem;
   }
+
   h2, h3, p, ul {
     margin: 0;
   }
+
   h3 {
-    font: 1.55rem var(--heading);
+    margin-bottom: .65rem;
+    color: var(--ink);
+    font: 1.65rem/1.1 var(--heading);
   }
+
+  p {
+    overflow-wrap: anywhere;
+  }
+
   .card {
-    padding: var(--settings-padding, 1.3rem);
+    padding: var(--settings-padding, 1.15rem);
+    border-radius: .55rem;
   }
-  .controls {
+
+  .density-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .55rem .85rem;
+    align-items: end;
+    width: min(100%, 33rem);
+  }
+
+  .density-controls button, .retry-settings {
+    justify-self: start;
+  }
+
+  .shell-field {
+    color: var(--muted);
+  }
+
+  .settings select {
+    min-height: 2.75rem;
+    min-width: 0;
+    width: 100%;
+    padding: .5rem .65rem;
+    border: 1px solid var(--border);
+    border-radius: .35rem;
+    color: var(--ink);
+    background: var(--bg);
+    font: 1rem/1.4 var(--sans);
+  }
+
+  select:disabled {
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+
+  select:focus-visible {
+    outline: 2px solid var(--focus, var(--gold));
+    outline-offset: 3px;
+  }
+
+  .effective, .module-status {
+    color: var(--muted);
+    font-size: .82rem;
+  }
+
+  .effective {
     display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: .75rem 1rem;
+    gap: .2rem .55rem;
+    margin-top: .75rem;
   }
-  .effective, .module-note {
-    margin-top: .5rem;
+
+  .effective strong {
+    color: var(--ink);
+    font-weight: 600;
   }
+
   .entries {
     padding: 0;
     list-style: none;
   }
-  .entries li {
+
+  .module-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-items: center;
+    gap: .45rem .85rem;
+    padding-block: .6rem;
     border-top: 1px solid var(--border);
-    margin-top: var(--settings-gap, 1rem);
-    padding-top: var(--settings-gap, 1rem);
   }
-  .shell-field {
-    max-width: 100%;
+
+  .module-row:last-child {
+    padding-bottom: 0;
+  }
+
+  .module-summary, .module-identity {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .module-identity {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .15rem .65rem;
+  }
+
+  .module-identity strong {
+    min-width: 0;
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .module-status.available {
+    color: #b4cfb9;
+  }
+
+  @container (min-width: 26rem) {
+    .density-controls {
+      grid-template-columns: minmax(0, 1fr) max-content;
+    }
+
+    .module-row {
+      grid-template-columns: minmax(0, 1fr) minmax(10rem, 13rem);
+    }
   }
 </style>

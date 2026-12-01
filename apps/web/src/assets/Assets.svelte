@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { ApiError, api, errorMessage } from '../ui/api';
   import AudienceFields from './AudienceFields.svelte';
   import { acceptedFiles, asBase64, maxBytes, mediaType, sizeLabel } from './assets';
   import type { Asset, Audience, Character } from './assets';
+
+  type MutationTarget = 'upload' | 'audience' | 'delete';
 
   let { campaignId, canManage, invalidation = 0, paused = false }: {
     campaignId: string;
@@ -23,6 +25,7 @@
   let loadError = $state('');
   let message = $state('');
   let mutationError = $state('');
+  let mutationTarget = $state<MutationTarget>();
   let writing = $state(false);
   let uploads = $state<FileList>();
   let uploadInput = $state<HTMLInputElement>();
@@ -139,9 +142,11 @@
     return { audience: value, ...(value === 'character' ? { characterId: target } : {}) };
   }
 
-  async function mutate(action: () => Promise<unknown>, success: string, fallback: string) {
+  async function mutate(target: MutationTarget, action: () => Promise<unknown>, success: string, fallback: string) {
     if (!current || !canManage || writing) return;
     const campaign = campaignId;
+    const focused = document.activeElement;
+    mutationTarget = target;
     writing = true;
     mutationError = '';
     message = '';
@@ -158,10 +163,20 @@
     } finally {
       writing = false;
     }
+
+    // Disabled controls can lose focus during a failed write.
+    if (mutationError && focused instanceof HTMLElement && document.activeElement === document.body) {
+      await tick();
+      if (focused.isConnected && document.activeElement === document.body) {
+        focused.focus({ preventScroll: true });
+      }
+    }
   }
 
   async function upload(event: SubmitEvent) {
     event.preventDefault();
+    if (!current || !canManage || writing) return;
+    mutationTarget = 'upload';
     message = '';
     mutationError = '';
     const file = uploads?.[0];
@@ -172,7 +187,7 @@
     }
     const url = path;
     const visibility = audienceBody(uploadAudience, uploadCharacter);
-    await mutate(async () => {
+    await mutate('upload', async () => {
       const content = await asBase64(file);
       if (disposed || url !== path || !canManage) return;
       await api<Asset>(url, {
@@ -200,6 +215,7 @@
     event.preventDefault();
     const body = audienceBody(audience, characterId);
     return mutate(
+      'audience',
       () => api<Asset>(`${path}/${encodeURIComponent(id)}/audience`, { method: 'PUT', body }),
       'Visibilità aggiornata.',
       'Modifica della visibilità non riuscita.',
@@ -208,6 +224,7 @@
 
   function remove(id: string) {
     return mutate(
+      'delete',
       () => api<void>(`${path}/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} }),
       'Allegato eliminato.',
       'Eliminazione dell’allegato non riuscita.',
@@ -242,7 +259,7 @@
     <button type="button" onclick={() => void refresh()}>Riprova</button>
   {:else if current}
     {#if canManage}
-      <form class="upload" onsubmit={upload}>
+      <form class="upload" onsubmit={upload} aria-busy={writing && mutationTarget === 'upload'}>
         <div>
           <h3>Carica un allegato</h3>
           <p>PNG, JPEG, WebP, PDF o TXT · fino a 5 MiB. Immagini fino a 4096 × 4096 px.</p>
@@ -251,11 +268,18 @@
           File
           <input type="file" accept={acceptedFiles} bind:this={uploadInput} bind:files={uploads} disabled={writing} required={!uploads?.length} />
         </label>
-        <div class="fields">
-          <AudienceFields bind:audience={uploadAudience} bind:characterId={uploadCharacter} {characters} disabled={writing} />
+        <AudienceFields bind:audience={uploadAudience} bind:characterId={uploadCharacter} {characters} disabled={writing} />
+        {#if mutationError && mutationTarget === 'upload'}
+          <p class="error" role="alert">{mutationError}</p>
+        {/if}
+        <div class="actions">
           <button type="submit" class="primary" disabled={writing}>Carica</button>
         </div>
       </form>
+    {/if}
+
+    {#if canManage && message}
+      <p class="feedback" role="status">{message}</p>
     {/if}
 
     {#if current.assets.length === 0}
@@ -271,7 +295,7 @@
               </div>
               <div class="actions">
                 {#if asset.mediaType.startsWith('image/')}
-                  <button type="button" aria-expanded={previewAsset?.id === asset.id} aria-label={`Anteprima di ${asset.name}`} onclick={() => togglePreview(asset.id)}>
+                  <button type="button" aria-expanded={previewAsset?.id === asset.id} aria-label={`${previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'} di ${asset.name}`} onclick={() => togglePreview(asset.id)}>
                     {previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'}
                   </button>
                 {/if}
@@ -296,19 +320,21 @@
             {/if}
 
             {#if canManage && editingId === asset.id}
-              <form class="fields edit" onsubmit={(event) => updateAudience(event, asset.id)}>
+              <form class="edit" onsubmit={(event) => updateAudience(event, asset.id)} aria-busy={writing && mutationTarget === 'audience'}>
                 <AudienceFields bind:audience bind:characterId {characters} disabled={writing} />
+                {#if mutationError && mutationTarget === 'audience'}<p class="error" role="alert">{mutationError}</p>{/if}
                 <div class="actions">
                   <button type="submit" class="primary" disabled={writing}>Salva visibilità</button>
-                  <button type="button" disabled={writing} onclick={() => { editingId = ''; }}>Annulla</button>
+                  <button type="button" disabled={writing} onclick={() => { editingId = ''; mutationError = ''; }}>Annulla</button>
                 </div>
               </form>
             {:else if canManage && deletingId === asset.id}
-              <div class="confirm">
+              <div class="confirm" aria-busy={writing && mutationTarget === 'delete'}>
                 <p>Eliminare «{asset.name}» per tutti?</p>
+                {#if mutationError && mutationTarget === 'delete'}<p class="error" role="alert">{mutationError}</p>{/if}
                 <div class="actions">
                   <button class="danger" type="button" disabled={writing} onclick={() => void remove(asset.id)}>Elimina allegato</button>
-                  <button type="button" disabled={writing} onclick={() => { deletingId = ''; }}>Annulla</button>
+                  <button type="button" disabled={writing} onclick={() => { deletingId = ''; mutationError = ''; }}>Annulla</button>
                 </div>
               </div>
             {/if}
@@ -317,107 +343,143 @@
       </ul>
     {/if}
   {/if}
-
-  {#if canManage && current}
-    {#if mutationError}<p class="error" role="alert">{mutationError}</p>{/if}
-    {#if message}<p role="status">{message}</p>{/if}
-  {/if}
 </div>
 
 <style>
-  .asset-workspace, .upload {
+  .asset-workspace, .upload, .edit, .confirm {
     display: grid;
-    gap: 1rem;
-    justify-items: start;
+    gap: .75rem;
+    min-width: 0;
   }
 
-  .asset-workspace p { margin: 0; color: var(--muted); }
-  .asset-workspace .error { color: #ffb1ad; }
+  .asset-workspace {
+    container-type: inline-size;
+    gap: var(--campaign-space, 1rem);
+  }
 
-  .upload, .asset-list { width: 100%; }
+  .asset-workspace p {
+    margin: 0;
+    color: var(--muted);
+    font-size: .88rem;
+    overflow-wrap: anywhere;
+  }
 
-  .upload {
-    padding: clamp(1rem, 3vw, 1.4rem);
+  .asset-workspace .error,
+  .asset-workspace p[role='alert'] {
+    color: #efb4ad;
+  }
+
+  .asset-workspace .feedback {
+    color: #b4cfb9;
+  }
+
+  .asset-workspace > button {
+    justify-self: start;
+  }
+
+  .upload, .asset-list {
     border: 1px solid var(--border);
-    border-radius: .85rem;
+    border-radius: .55rem;
     background: var(--surface);
   }
 
-  h3 { margin: 0 0 .25rem; font-size: 1.05rem; }
-  .upload p { font-size: .9rem; }
+  .upload {
+    padding: var(--campaign-card-space, 1.15rem);
+  }
+
+  h3 {
+    margin: 0 0 .25rem;
+    color: var(--ink);
+    font: 1.65rem/1.1 var(--heading);
+  }
 
   .file {
     display: grid;
+    min-width: 0;
     gap: .35rem;
-    width: 100%;
-    max-width: 31rem;
     color: var(--muted);
-    font-size: .9rem;
+    font-size: .86rem;
+    font-weight: 600;
   }
 
   input[type='file'] {
-    max-width: 100%;
+    display: block;
+    width: 100%;
+    min-width: 0;
     min-height: 2.75rem;
-    padding: .25rem;
+    padding: .2rem .35rem;
     border: 1px solid var(--border);
-    border-radius: .45rem;
-    background: #17141e;
-    font: inherit;
+    border-radius: .35rem;
+    background: var(--bg);
+    color: var(--ink);
+    font: 1rem/1.4 var(--sans);
   }
 
   input[type='file']::file-selector-button {
-    margin-inline-end: .6rem;
-    min-height: 2.25rem;
-    border: 1px solid var(--border);
-    border-radius: .35rem;
-    background: #302939;
-    color: #f7eee8;
-    font: inherit;
+    margin-inline-end: .5rem;
+    min-height: 2.75rem;
+    max-width: 100%;
+    padding: .25rem .55rem;
+    border: 1px solid transparent;
+    border-radius: .25rem;
+    background: var(--raised);
+    color: var(--ink);
+    font: 600 .85rem/1.25 var(--sans);
     cursor: pointer;
   }
 
-  .fields {
-    display: flex;
-    flex-wrap: wrap;
-    gap: .75rem;
-    align-items: end;
-    width: 100%;
+  input[type='file']:disabled,
+  input[type='file']:disabled::file-selector-button {
+    cursor: not-allowed;
   }
 
   .asset-list {
     margin: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--border);
-    border-radius: .85rem;
-    background: #1b1723;
   }
 
-  .asset-list li { padding: .8rem 1rem; }
-  .asset-list li + li { border-top: 1px solid var(--border); }
+  .asset-list li {
+    padding: .65rem var(--campaign-card-space, 1.15rem);
+  }
+
+  .asset-list li + li {
+    border-top: 1px solid var(--border);
+  }
 
   .asset-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: .6rem 1rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .25rem .9rem;
   }
 
   .asset-details {
     display: grid;
     min-width: 0;
-    gap: .2rem;
+    align-content: center;
+    gap: .15rem;
     overflow-wrap: anywhere;
   }
 
-  .asset-details span { color: var(--muted); font-size: .86rem; }
+  .asset-details strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .asset-details span {
+    color: var(--muted);
+    font-size: .82rem;
+  }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: .4rem;
+    gap: 0 .3rem;
+  }
+
+  .asset-row .actions {
+    margin-inline-start: -.45rem;
   }
 
   button, .button {
@@ -425,25 +487,58 @@
     align-items: center;
     justify-content: center;
     min-height: 2.75rem;
-    border: 1px solid var(--border);
-    border-radius: .45rem;
-    background: #24202c;
-    padding: .45rem .75rem;
-    color: #f7eee8;
-    font-size: .88rem;
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid transparent;
+    border-radius: .35rem;
+    background: transparent;
+    padding: .4rem .55rem;
+    color: var(--muted);
+    font: 600 .86rem/1.25 var(--sans);
+    text-align: center;
     text-decoration: none;
+    overflow-wrap: anywhere;
   }
 
-  button:hover, .button:hover { background: #383044; }
-  button:disabled { opacity: .6; cursor: default; }
-  .primary { background: var(--gold); border-color: var(--gold); color: #211721; font-weight: 700; }
-  .primary:hover { background: #ffd2ad; }
-  .danger { border-color: #9c5457; color: #ffb1ad; }
-  input:focus-visible, .button:focus-visible { outline: 2px solid #ffe4b9; outline-offset: 3px; }
+  .button {
+    color: var(--gold);
+  }
+
+  button:hover:not(:disabled), .button:hover {
+    background: var(--raised);
+    color: var(--ink);
+  }
+
+  button:disabled {
+    opacity: .6;
+    cursor: not-allowed;
+  }
+
+  .primary {
+    border-color: var(--gold);
+    background: var(--gold);
+    color: var(--bg);
+    padding-inline: .75rem;
+  }
+
+  .primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--gold) 78%, var(--ink));
+    color: var(--bg);
+  }
+
+  .danger {
+    border-color: #936061;
+    color: #efb4ad;
+  }
+
+  :is(button, input, .button):focus-visible {
+    outline: 2px solid var(--focus, var(--gold));
+    outline-offset: 3px;
+  }
 
   .preview, .edit, .confirm {
-    margin-top: .75rem;
-    padding-top: .75rem;
+    margin-top: .55rem;
+    padding-block: .75rem .35rem;
     border-top: 1px solid var(--border);
   }
 
@@ -455,11 +550,19 @@
     border-radius: .35rem;
   }
 
-  .confirm { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
-  .empty { padding: .7rem 0; }
+  .empty {
+    padding: .45rem 0;
+  }
 
-  @media (max-width: 32rem) {
-    .fields { display: grid; }
-    .fields .primary { justify-self: start; }
+  @container (min-width: 39rem) {
+    .asset-row {
+      grid-template-columns: minmax(0, 1fr) max-content;
+      align-items: center;
+    }
+
+    .asset-row .actions {
+      justify-content: end;
+      margin-inline-start: 0;
+    }
   }
 </style>

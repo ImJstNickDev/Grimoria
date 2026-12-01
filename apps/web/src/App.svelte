@@ -88,6 +88,11 @@
     }
   }
 
+  function handleInstallAction() {
+    if (installPrompt) void install();
+    else installationHelp = !installationHelp;
+  }
+
   onMount(() => {
     const displayMode = window.matchMedia('(display-mode: standalone)');
 
@@ -143,28 +148,34 @@
 </script>
 
 <header class="masthead">
-  <div class="brand">
-    <img src={pwaAsset('/icons/grimoria-192.png')} width="38" height="38" alt="" />
-    <span>Grimoria</span>
-  </div>
-  <div class="masthead-actions">
-    {#if platform}
-      <button class="shell-button" type="button" onclick={() => showStatus = !showStatus}
-        aria-expanded={showStatus} aria-controls="server-status">
-        {showStatus ? 'Torna a Grimoria' : 'Stato del server'}
-      </button>
-    {/if}
-    {#if canOfferInstallation && installPrompt}
-      <button class="install" onclick={install} aria-disabled={promptingInstall}>
-        <span class="download-icon" aria-hidden="true"></span>
-        Installa app
-      </button>
-    {:else if showManualInstall}
-      <button class="install" onclick={() => installationHelp = !installationHelp} aria-expanded={installationHelp} aria-controls="install-help">
-        <span class="download-icon" aria-hidden="true"></span>
-        Come installare
-      </button>
-    {/if}
+  <div class="masthead-inner">
+    <div class="brand">
+      <img src={pwaAsset('/icons/grimoria-192.png')} width="46" height="46" alt="" />
+      <span>Grimoria</span>
+    </div>
+    <div class="masthead-actions">
+      {#if platform}
+        <button class="status-tool" type="button" onclick={() => showStatus = !showStatus}
+          aria-expanded={showStatus} aria-controls="server-status" title={showStatus ? 'Torna a Grimoria' : 'Stato del server'}>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            {#if showStatus}
+              <path d="m10 5-7 7 7 7M4 12h17"/>
+            {:else}
+              <path d="M2 12h4l3-7 5 14 3-7h5"/>
+            {/if}
+          </svg>
+          <span>{showStatus ? 'Torna a Grimoria' : 'Stato del server'}</span>
+        </button>
+      {/if}
+      {#if canOfferInstallation && (installPrompt || showManualInstall)}
+        <button class="install" type="button" onclick={handleInstallAction}
+          aria-disabled={promptingInstall} aria-expanded={installPrompt ? undefined : installationHelp}
+          aria-controls={installPrompt ? undefined : 'install-help'}>
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          {installPrompt ? 'Installa app' : 'Come installare'}
+        </button>
+      {/if}
+    </div>
   </div>
 </header>
 
@@ -217,13 +228,6 @@
       <h1 id="page-title">Stato del server</h1>
     </div>
 
-    <div class="ornament" aria-hidden="true">
-      <div class="orbit orbit-outer"></div>
-      <div class="orbit orbit-inner"></div>
-      <div class="orbit orbit-vertical"></div>
-      <img src={pwaAsset('/icons/grimoria-512.png')} alt="" width="216" height="216" />
-    </div>
-
     <div class="result">
       <div class="message" aria-live="polite">
         <p class="result-label" class:ready={connection.tone === 'ready'} class:issue={connection.tone === 'issue'}>
@@ -235,7 +239,7 @@
         {/if}
       </div>
       <button class="retry" class:checking onclick={monitor.refresh} aria-disabled={checking || browserOffline}>
-        <span class="refresh-icon" aria-hidden="true">↻</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M19.6 9a8 8 0 1 0 .1 6"/></svg>
         {checking ? 'Verifica in corso' : 'Verifica ora'}
       </button>
     </div>
