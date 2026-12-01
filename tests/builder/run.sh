@@ -60,4 +60,9 @@ if [[ -z "$legacy_server" ]]; then
 fi
 start_server "$server"
 
-GRIMORIA_BUILDER_TEST_TOKEN="$token" GRIMORIA_BUILDER_LEGACY_STATE="$legacy_state" node --test tests/builder/builder.test.mjs
+if [[ "${GRIMORIA_BUILDER_PERFORMANCE:-0}" == 1 ]]; then
+  GRIMORIA_BUILDER_TEST_TOKEN="$token" node tests/builder/performance.mjs
+else
+  GRIMORIA_BUILDER_TEST_TOKEN="$token" GRIMORIA_BUILDER_LEGACY_STATE="$legacy_state" node --test \
+    tests/builder/builder.test.mjs tests/builder/performance-report.test.mjs
+fi

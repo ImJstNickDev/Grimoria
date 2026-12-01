@@ -24,3 +24,5 @@ bash tests/builder/run.sh
 Puoi impostare `GRIMORIA_BUILDER_TEST_PORT` per usare una porta diversa da 18081 o `GRIMORIA_BUILDER_BROWSER` per indicare un eseguibile Chromium locale. Per raccogliere le schermate, imposta `GRIMORIA_BUILDER_ARTIFACTS` su una cartella fuori dal checkout.
 
 Per ripetere la migrazione reale su un database vuoto, imposta `GRIMORIA_BUILDER_LEGACY_SERVER` sul binario della v0.4.0. Lo script avvia la v0.4.0, salva la bozza con il vecchio contratto e poi migra lo stesso database con il server corrente prima di aprirla in Chromium. La CI prepara lo stesso contenuto della bozza con il server corrente e lascia assente la tappa salvata.
+
+Il [benchmark del Builder](PERFORMANCE.md) misura singole azioni, tempi HTTP e fasi del server con fixture sintetiche o locali private.

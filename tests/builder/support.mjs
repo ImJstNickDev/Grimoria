@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { extendAtlas } from './performance-fixture-size.mjs';
 
 const origin = process.env.GRIMORIA_PUBLIC_ORIGIN;
 export const campaignName = 'Il porto delle lanterne';
@@ -75,7 +76,7 @@ const actors = [
   ['oldBuilder', 'player-v040', 'Leda dei Due Ponti'],
 ];
 
-export async function provision(browser, { legacyOnly = false } = {}) {
+export async function provision(browser, { legacyOnly = false, extraEntries = 0 } = {}) {
   const previous = process.env.GRIMORIA_BUILDER_LEGACY_STATE
     ? JSON.parse(await readFile(process.env.GRIMORIA_BUILDER_LEGACY_STATE, 'utf8'))
     : null;
@@ -95,8 +96,10 @@ export async function provision(browser, { legacyOnly = false } = {}) {
   }
   const packNames = ['handbooks', 'supplement', 'homebrew'];
   if (!legacyOnly) packNames.push('atlas');
-  const packs = await Promise.all(packNames.map(async name =>
-    JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'))));
+  const packs = await Promise.all(packNames.map(async name => {
+    const pack = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+    return name === 'atlas' && extraEntries > 0 ? extendAtlas(pack, extraEntries) : pack;
+  }));
   const releases = { ...previous?.releases };
   const references = {};
   for (const pack of packs) {
