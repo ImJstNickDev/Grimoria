@@ -41,6 +41,8 @@ Il workflow [desktop.yml](../.github/workflows/desktop.yml) usa Node `24.20.0`, 
 
 I job di smoke scaricano il pacchetto e il frontend da runner separati. Verificano gli errori d’indirizzo, rete, redirect e frontend, il cambio server, il ritorno al client durante una verifica e la presenza di una sola finestra visibile. Controllano il DOM del client anche dopo un reload con service worker attivo e verificano l’isolamento del client. Chiudono Studio con un handler `beforeunload` attivo, verificano la connessione automatica al riavvio e provano due profili espliciti in parallelo e in sequenza. Il server HTTP locale del test restituisce una release sintetica, distinta dalla versione di Studio.
 
+Il job Windows ripete il primo avvio su tre profili vuoti. Ogni avvio richiede che il service worker controlli la prima finestra del client. La fixture HTTP accoda fino a 128 connessioni per assorbire le richieste simultanee del renderer e del service worker. Lo smoke serve i file originali del frontend, compresi i digest di integrità usati dal precache. L’artefatto `studio-smoke-diagnostics-windows` raccoglie i NetLog di Chromium, i log di processo e la traccia HTTP con orario, porta del client e completamento delle risposte. Per raccogliere gli stessi log da una verifica locale aggiungere `--diagnostics percorso` e, per ripetere l’avvio a freddo, `--cold-runs N`.
+
 I job caricano `grimoria-studio-linux-x86_64` e `grimoria-studio-windows-x86_64` solo dopo il rispettivo smoke. Ogni artifact include il pacchetto, `SHA256SUMS` e `build.json` con piattaforma, versione, SHA sorgente, nome del pacchetto e SHA-256. I file sono destinati alla pipeline di pubblicazione.
 
 ## Sviluppo locale

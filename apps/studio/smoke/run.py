@@ -23,6 +23,9 @@ FIXTURE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
 class FixtureServer(ThreadingHTTPServer):
+    # The renderer and the service worker open loopback connections in the same burst.
+    request_queue_size = 128
+
     def get_request(self):
         connection, address = super().get_request()
         print(f"{time.time():.6f} :{self.server_port} <{address[1]} accepted", flush=True, file=self.trace)
@@ -39,7 +42,7 @@ class Server(SimpleHTTPRequestHandler):
     def handle_one_request(self):
         try:
             super().handle_one_request()
-        except (BrokenPipeError, ConnectionError) as error:
+        except ConnectionError as error:
             self.log_message("response aborted for %s: %r", getattr(self, "requestline", ""), error)
 
     def log_request(self, code="-", size="-"):
@@ -105,6 +108,8 @@ def fixture(handler, trace, frontend_status=200):
         server.frontend_status = frontend_status
         server.origin = f"http://127.0.0.1:{server.server_port}/"
         server.webview_results = Queue()
+        print(f"{time.time():.6f} :{server.server_port} listening backlog={server.request_queue_size}",
+              flush=True, file=trace)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -190,12 +195,12 @@ def check_launcher(process, result_path, version, revision, restore):
         raise RuntimeError("Studio did not reconnect after returning from the editor")
 
 
-def check_client(results, studio_version):
+def check_client(results, studio_version, phase):
     try:
         result = results.get(timeout=40)
     except Empty as error:
-        raise TimeoutError("The shared client did not report from its Studio WebView") from error
-    print(f"Shared Studio WebView: {result}", flush=True)
+        raise TimeoutError(f"The shared client did not report from its Studio WebView at {phase}") from error
+    print(f"Shared Studio WebView ({phase}): {result}", flush=True)
     if result.get("version") != FIXTURE_VERSION or result.get("revision") != FIXTURE_REVISION:
         raise RuntimeError("The shared client did not render the requested server release")
     if result.get("ipc") != "undefined" or result.get("node") != ["undefined"] * 3:
@@ -204,7 +209,7 @@ def check_client(results, studio_version):
     if any(token not in result.get(key, "").split() for key in ("userAgent", "requestUserAgent")):
         raise RuntimeError("The remote browser session did not identify itself as the expected Studio version")
     if not result.get("serviceWorkerActive"):
-        raise RuntimeError("The web fixture did not activate its service worker")
+        raise RuntimeError(f"The service worker did not control the Studio WebView at {phase}")
     if result.get("install") or result.get("installHelpVisible") or result.get("offlinePromise"):
         raise RuntimeError("Studio displayed PWA installation or offline availability messaging")
     if not result.get("popupDenied"):
@@ -299,15 +304,19 @@ def launch(server, unavailable, redirected, broken, args, app, directory, enviro
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+        failed = True
         try:
+            print(f"Studio smoke: {label}, fixture {server.origin}", flush=True)
             check_launcher(process, result_path, args.version, args.revision, restore)
-            for _ in range(2 if restore else 3):
-                check_client(server.webview_results, args.version)
+            phases = ("first opening", "reload") if restore else ("first opening", "replacement", "reload")
+            for phase in phases:
+                check_client(server.webview_results, args.version, phase)
             yield
             result_path.with_suffix(".json.close").touch()
             if process.wait(timeout=10) != 0:
                 raise RuntimeError("Studio did not exit cleanly when closing the launcher")
             print("Closing the client exited Studio with a beforeunload handler", flush=True)
+            failed = False
         finally:
             # Give Chromium a normal shutdown to flush its NetLog even when a client assertion fails.
             if result_path.exists() and process.poll() is None:
@@ -318,7 +327,7 @@ def launch(server, unavailable, redirected, broken, args, app, directory, enviro
                     pass
             stop(process, args.platform)
             print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-            if chromium_log.is_file():
+            if failed and chromium_log.is_file():
                 print(chromium_log.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
 
 
@@ -389,8 +398,9 @@ def main():
                         raise RuntimeError("Starting another Studio profile changed the first profile")
                     if args.platform == "linux" and (directory / "home/config/dev.grimoria.studio").exists():
                         raise RuntimeError("Studio used the default Linux profile despite an explicit profile path")
-            finally:
+            except Exception:
                 print(Path(trace.name).read_text(encoding="utf-8"), end="", flush=True)
+                raise
         if args.platform == "linux" and args.directory:
             check_appimage_rejects_unsandboxed_launch(app, directory, environment)
 
