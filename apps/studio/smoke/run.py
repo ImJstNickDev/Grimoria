@@ -13,7 +13,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 
 from artifact import ARTIFACTS
@@ -23,7 +23,18 @@ FIXTURE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
 class FixtureServer(ThreadingHTTPServer):
+    request_queue_size = int(os.environ.get("GRIMORIA_PROBE_BACKLOG", "5"))
+
+    def __init__(self, *args, **kwargs):
+        self.pause_accept = Event()
+        super().__init__(*args, **kwargs)
+
     def get_request(self):
+        if self.pause_accept.is_set():
+            self.pause_accept.clear()
+            print(f"{time.time():.6f} :{self.server_port} intentionally holding accept for 200 ms",
+                  flush=True, file=self.trace)
+            time.sleep(.2)
         connection, address = super().get_request()
         print(f"{time.time():.6f} :{self.server_port} <{address[1]} accepted", flush=True, file=self.trace)
         return connection, address
@@ -47,6 +58,8 @@ class Server(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         self.log_message("request: %s", self.requestline)
+        if self.path == "/sw.js" and "If-Modified-Since" not in self.headers:
+            self.server.pause_accept.set()
         self.serve_get()
         self.log_message("response complete: %s", self.requestline)
 
