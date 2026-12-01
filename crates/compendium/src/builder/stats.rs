@@ -134,6 +134,11 @@ pub struct ClassStatsInput<'a> {
     pub subclass: Option<&'a CatalogEntry>,
 }
 
+pub(super) struct ProgressionStatsInput<'a> {
+    pub classes: &'a [ClassStatsInput<'a>],
+    pub baseline: u8,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contribution {
@@ -161,6 +166,16 @@ pub struct Proficiency {
     pub key: String,
     pub entry: Option<EntryRef>,
     pub sources: Vec<EntryRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expertise_sources: Vec<EntryRef>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeaponMastery {
+    pub entry: EntryRef,
+    pub mastery: EntryRef,
+    pub sources: Vec<EntryRef>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -180,6 +195,8 @@ pub struct DerivedResource {
 pub struct DerivedStatistics {
     pub values: BTreeMap<String, DerivedValue>,
     pub proficiencies: Vec<Proficiency>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weapon_masteries: Vec<WeaponMastery>,
     pub resources: Vec<DerivedResource>,
     pub diagnostics: Vec<Diagnostic>,
     #[serde(skip)]
@@ -470,6 +487,45 @@ impl Statistics<'_> {
             .map(|stat| stat.value)
     }
 
+    fn add_skill_bonuses(&mut self, catalog: &Catalog<'_>, proficiencies: &[Proficiency]) {
+        let Some(bonus) = self
+            .result
+            .values
+            .get("proficiency.bonus")
+            .map(|stat| stat.value)
+        else {
+            return;
+        };
+        for proficiency in proficiencies {
+            let Some(skill) = proficiency
+                .entry
+                .as_ref()
+                .and_then(|entry| catalog.get(entry))
+                .filter(|row| row.kind == "skill")
+            else {
+                continue;
+            };
+            let Some(base) = skill.data["ability"]
+                .as_str()
+                .and_then(|ability| self.ability_modifier(ability))
+            else {
+                continue;
+            };
+            let mut stat = DerivedValue::new(base, None);
+            stat.origin(
+                Some(&skill.reference),
+                None,
+                base,
+                "Modificatore di caratteristica",
+            );
+            stat.add(proficiency.sources.first(), None, bonus, "Competenza");
+            if let Some(source) = proficiency.expertise_sources.first() {
+                stat.add(Some(source), None, bonus, "Maestria");
+            }
+            self.insert(proficiency.key.clone(), stat);
+        }
+    }
+
     fn ability_modifier(&self, key: &str) -> Option<f64> {
         self.result
             .values
@@ -478,15 +534,16 @@ impl Statistics<'_> {
     }
 }
 
-pub(crate) fn derive_statistics(
+pub(super) fn derive_statistics(
     catalog: &Catalog<'_>,
     input: &BuilderInput,
     abilities: Option<&AbilityEvaluation>,
-    classes: &[ClassStatsInput<'_>],
+    progression: ProgressionStatsInput<'_>,
     species: Option<&CatalogEntry>,
     grants: &[AppliedGrant],
-    baseline: u8,
+    proficiency_equivalents: &BTreeMap<EntryRef, EntryRef>,
 ) -> DerivedStatistics {
+    let ProgressionStatsInput { classes, baseline } = progression;
     let mut stats = Statistics {
         input,
         modifiers: sourced_modifiers(grants),
@@ -516,7 +573,10 @@ pub(crate) fn derive_statistics(
     stats.add_hit_points(classes);
     let equipment = equipped_entries(catalog, input, &mut stats.result.diagnostics);
     stats.add_armor_and_movement(species, &equipment, catalog, grants);
-    stats.result.proficiencies = proficiencies(classes, grants);
+    let proficiencies = proficiencies(classes, grants, proficiency_equivalents);
+    stats.add_skill_bonuses(catalog, &proficiencies);
+    stats.result.proficiencies = proficiencies;
+    stats.result.weapon_masteries = weapon_masteries(grants);
     let mut resources = class_resources(
         catalog,
         classes,
@@ -812,26 +872,49 @@ impl Statistics<'_> {
     }
 }
 
-fn proficiencies(classes: &[ClassStatsInput<'_>], grants: &[AppliedGrant]) -> Vec<Proficiency> {
-    let mut entries: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+fn grant_sources(grant: &AppliedGrant) -> impl Iterator<Item = &EntryRef> {
+    std::iter::once(&grant.source).chain(grant.also_granted_by.iter().map(|origin| &origin.source))
+}
+
+fn proficiencies(
+    classes: &[ClassStatsInput<'_>],
+    grants: &[AppliedGrant],
+    equivalents: &BTreeMap<EntryRef, EntryRef>,
+) -> Vec<Proficiency> {
+    let mut entries = BTreeMap::new();
+    let mut masteries = BTreeMap::<_, BTreeSet<_>>::new();
+    let canonical = |entry| equivalents.get(entry).unwrap_or(entry);
     for grant in grants {
-        if let Benefit::Proficiency { entry } = &grant.benefit {
-            let sources = entries.entry(entry).or_default();
-            sources.insert(grant.source.clone());
-            sources.extend(
-                grant
-                    .also_granted_by
-                    .iter()
-                    .map(|origin| origin.source.clone()),
-            );
+        match &grant.benefit {
+            Benefit::Proficiency { entry } => {
+                entries.insert(
+                    canonical(entry),
+                    (
+                        entry,
+                        grant_sources(grant).cloned().collect::<BTreeSet<_>>(),
+                    ),
+                );
+            }
+            Benefit::Expertise { entry } => {
+                masteries
+                    .entry(canonical(entry))
+                    .or_default()
+                    .extend(grant_sources(grant).cloned());
+            }
+            _ => {}
         }
     }
     let mut entries: Vec<_> = entries
         .into_iter()
-        .map(|(entry, sources)| Proficiency {
+        .map(|(identity, (entry, sources))| Proficiency {
             key: entry.entry_id.clone(),
             entry: Some(entry.clone()),
             sources: sources.into_iter().collect(),
+            expertise_sources: masteries
+                .remove(identity)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
         })
         .collect();
     if let Some(first) = classes.first() {
@@ -845,12 +928,32 @@ fn proficiencies(classes: &[ClassStatsInput<'_>], grants: &[AppliedGrant]) -> Ve
                 key: format!("saving-throw.{ability}"),
                 entry: None,
                 sources: vec![first.class.reference.clone()],
+                expertise_sources: Vec::new(),
             });
         }
     }
     entries.sort_by(|left, right| left.key.cmp(&right.key).then(left.entry.cmp(&right.entry)));
     entries.dedup();
     entries
+}
+
+fn weapon_masteries(grants: &[AppliedGrant]) -> Vec<WeaponMastery> {
+    let mut result: Vec<_> = grants
+        .iter()
+        .filter_map(|grant| {
+            let Benefit::WeaponMastery { entry, mastery } = &grant.benefit else {
+                return None;
+            };
+            let sources = grant_sources(grant).cloned().collect::<BTreeSet<_>>();
+            Some(WeaponMastery {
+                entry: entry.clone(),
+                mastery: mastery.clone(),
+                sources: sources.into_iter().collect(),
+            })
+        })
+        .collect();
+    result.sort_by(|left, right| left.entry.cmp(&right.entry));
+    result
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -1431,6 +1534,7 @@ mod tests {
             data,
             relations: Vec::new(),
             dependencies: BTreeMap::new(),
+            homebrew: false,
             selectable: true,
         }
     }
@@ -1514,10 +1618,13 @@ mod tests {
                 &catalog,
                 &input,
                 Some(&evaluation),
-                &classes,
+                ProgressionStatsInput {
+                    classes: &classes,
+                    baseline: 0,
+                },
                 Some(&rows[2]),
                 grants,
-                0,
+                &BTreeMap::new(),
             )
         };
         let original = calculate([15, 8, 14, 12, 10, 9], &rows, &grants);
@@ -1573,7 +1680,18 @@ mod tests {
                 },
             },
         });
-        let stats = derive_statistics(&Catalog::new(&[]), &input, None, &[], None, &grants, 3);
+        let stats = derive_statistics(
+            &Catalog::new(&[]),
+            &input,
+            None,
+            ProgressionStatsInput {
+                classes: &[],
+                baseline: 3,
+            },
+            None,
+            &grants,
+            &BTreeMap::new(),
+        );
         assert_eq!(stats.values["ability.con"].base, 15.0);
         assert_eq!(stats.values["ability.con"].value, 16.0);
         assert_eq!(

@@ -1,0 +1,68 @@
+.builder-guided > .builder-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem 1.5rem;
+  min-width: 0;
+  padding-block-end: 1rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.builder-guided > .builder-header h1 {
+  margin: 0;
+  font: clamp(2.15rem, 5vw, 3.5rem)/1.04 var(--heading);
+  overflow-wrap: anywhere;
+}
+
+.builder-guided .wizard-heading h2 {
+  font-size: clamp(1.7rem, 3.4vw, 2.4rem);
+}
+
+.builder-guided .wizard-footer {
+  padding-block: .35rem max(.35rem, env(safe-area-inset-bottom));
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+
+.builder-guided .wizard-footer.footer-in-flow {
+  position: static;
+}
+
+.builder-guided .wizard-body :where(input, select, textarea, button, a[href], summary, [tabindex], [contenteditable]):not(:where(dialog *)) {
+  scroll-margin-block-end: calc(var(--wizard-footer-space, 4rem) + .75rem);
+}
+
+.builder-dialog {
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - 1.5rem));
+  max-inline-size: 100%;
+  max-block-size: calc(100dvh - 1.5rem);
+  overflow: auto;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.builder-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.builder-dialog h2 {
+  margin: 0;
+  font: clamp(1.7rem, 4vw, 2.25rem)/1.1 var(--heading);
+}
+
+.builder-dialog-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-block-end: 1rem;
+}
+
+.builder-compendium-dialog {
+  inline-size: min(64rem, calc(100% - 1.5rem));
+}

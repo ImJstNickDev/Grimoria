@@ -10,7 +10,7 @@
   import { latestRequest } from './view';
   import './campaign.css';
 
-  let { account, pendingInvite, dismissInvite, live, liveState, settingsRevision, contextTitle = $bindable() }: {
+  let { account, pendingInvite, dismissInvite, live, liveState, settingsRevision, contextTitle = $bindable(), builderFocused = $bindable(false) }: {
     account: Account;
     pendingInvite?: string;
     dismissInvite: () => void;
@@ -18,6 +18,7 @@
     liveState: LiveState;
     settingsRevision?: number;
     contextTitle: string;
+    builderFocused?: boolean;
   } = $props();
 
   let campaigns = $state<Campaign[] | null>(null);
@@ -151,7 +152,7 @@
 
 <div class="campaign-area" bind:this={area}
   data-pwa-update-blocked={action !== null || campaignName || inviteCode || pendingInvite ? '' : undefined}>
-  {#if pendingInvite}
+  {#if pendingInvite && !builderFocused}
     <section class="campaign-panel invite-prompt" aria-labelledby="campaign-invitation">
       <h2 id="campaign-invitation">Invito a una campagna</h2>
       <p class="campaign-muted">Accedi alla campagna associata all’invito con il tuo account.</p>
@@ -164,13 +165,13 @@
     </section>
   {/if}
 
-  {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+  {#if problem && !builderFocused}<p class="campaign-problem" role="alert">{problem}</p>{/if}
 
   {#if campaignId}
-    {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
+    {#if notice && !builderFocused}<p class="campaign-feedback" role="status">{notice}</p>{/if}
     {#key `${account.id}/${campaignId}`}
       <CampaignWorkspace {campaignId} canPublishInstance={account.role === 'owner'} {live} {liveState} {settingsRevision}
-        onBack={returnToCampaigns} bind:contextTitle={selectedTitle} />
+        onBack={returnToCampaigns} bind:contextTitle={selectedTitle} bind:builderFocused />
     {/key}
   {:else}
     <header class="campaign-heading campaign-masthead">

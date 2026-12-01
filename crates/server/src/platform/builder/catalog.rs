@@ -7,7 +7,7 @@ use axum::{
 };
 use grimoria_compendium::{
     Relation,
-    builder::{CatalogEntry, EntryRef},
+    builder::{CatalogEntry, EntryRef, guided_background_issue},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,6 +39,7 @@ pub(super) struct ResolvedEntry {
     pub metadata: Metadata,
     pub release_id: Uuid,
     pub engine: CatalogEntry,
+    sheet_pin: bool,
 }
 
 #[derive(Default)]
@@ -57,6 +58,18 @@ impl ResolvedCatalog {
         self.pinned
             .get(reference)
             .or_else(|| self.active.get(reference))
+    }
+
+    pub(super) fn pinned_creation_language_rules(&self) -> impl Iterator<Item = &EntryRef> {
+        self.active
+            .values()
+            .chain(self.pinned.values())
+            .filter(|row| {
+                row.sheet_pin
+                    && row.engine.kind == "rule"
+                    && row.engine.data["characterLanguages"] == "2024"
+            })
+            .map(|row| &row.engine.reference)
     }
 
     pub(super) fn entries(&self) -> Vec<CatalogEntry> {
@@ -80,6 +93,8 @@ struct Row {
     source_id: String,
     source_name: String,
     edition: String,
+    homebrew: bool,
+    sheet_pin: bool,
     data: Value,
     relations: SqlJson<Vec<Relation>>,
     dependencies: SqlJson<BTreeMap<String, String>>,
@@ -100,6 +115,7 @@ impl From<Row> for ResolvedEntry {
             kind: row.kind.clone(),
             name: row.name.clone(),
             edition: row.edition.clone(),
+            homebrew: row.homebrew,
             data: row.data,
             relations: row.relations.0,
             dependencies: row.dependencies.0,
@@ -115,6 +131,7 @@ impl From<Row> for ResolvedEntry {
                 edition: row.edition,
             },
             release_id: row.release_id,
+            sheet_pin: row.sheet_pin,
             engine,
         }
     }
@@ -280,17 +297,34 @@ pub(super) async fn list(
         return Err(Problem::bad("La pagina può contenere da 1 a 200 voci."));
     }
 
-    let result = sqlx::query_scalar(include_str!("catalog/list.sql"))
-        .bind(campaign)
-        .bind(viewer.account)
-        .bind(viewer.is_dm)
-        .bind(kind)
-        .bind(q)
-        .bind(i64::from(query.offset.unwrap_or_default()))
-        .bind(i64::from(limit))
-        .bind(query.purchasable.unwrap_or_default())
-        .fetch_one(&mut *tx)
-        .await?;
+    let mut result: Value = sqlx::query_scalar(concat!(
+        include_str!("catalog/list.sql"),
+        include_str!("../catalog/price.sql"),
+        include_str!("catalog/list_page.sql"),
+    ))
+    .bind(campaign)
+    .bind(viewer.account)
+    .bind(viewer.is_dm)
+    .bind(kind)
+    .bind(q)
+    .bind(i64::from(query.offset.unwrap_or_default()))
+    .bind(i64::from(limit))
+    .bind(query.purchasable.unwrap_or_default())
+    .fetch_one(&mut *tx)
+    .await?;
+    for entry in result["entries"]
+        .as_array_mut()
+        .ok_or_else(Problem::internal)?
+    {
+        let entry = entry.as_object_mut().ok_or_else(Problem::internal)?;
+        if let Some(policy) = entry.remove("_backgroundPolicy") {
+            let edition = entry["edition"].as_str().ok_or_else(Problem::internal)?;
+            let homebrew = policy["homebrew"].as_bool().ok_or_else(Problem::internal)?;
+            if guided_background_issue(edition, homebrew, &policy["data"]).is_some() {
+                entry.insert("guidedSelectable".into(), Value::Bool(false));
+            }
+        }
+    }
     tx.commit().await?;
     Ok(Json(result))
 }

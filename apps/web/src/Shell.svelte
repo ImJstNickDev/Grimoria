@@ -12,9 +12,10 @@
     hidden: boolean;
     onAvailability: (available: boolean) => void;
     contextTitle: string;
+    builderFocused?: boolean;
   }
 
-  let { checkedAt, hidden, onAvailability, contextTitle = $bindable() }: Props = $props();
+  let { checkedAt, hidden, onAvailability, contextTitle = $bindable(), builderFocused = $bindable(false) }: Props = $props();
   let active = $state(false);
   let required = $state<boolean>();
   let account = $state<Account>();
@@ -186,7 +187,7 @@
   <main class="game-shell" {hidden}>
     {#if account}
       {#key account.id}
-        <Workspace {account} {invite} {signingOut} {logoutFailure} bind:contextTitle={workspaceTitle}
+        <Workspace {account} {invite} {signingOut} {logoutFailure} bind:contextTitle={workspaceTitle} bind:builderFocused
           onSignOut={signOut} onAccountChange={() => checkAccount()} dismissInvite={() => invite = undefined} />
       {/key}
     {:else if pending || checkingProfile}

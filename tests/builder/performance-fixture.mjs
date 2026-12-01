@@ -8,12 +8,14 @@ const heading = (page, name) => page.getByRole('heading', { name, exact: true })
 const navLabel = 'Navigazione della creazione guidata';
 const notice = '.builder-workspace [role="status"]';
 const steps = [
-  'Specie', 'Classe e livello', 'Background', 'Punteggi di caratteristica', 'Privilegi di classe',
+  'Specie', 'Classe', 'Sottoclasse', 'Background', 'Punteggi di caratteristica', 'Privilegi di classe',
   'Competenze e lingue', 'Opzioni', 'Punti ferita', 'Incantesimi e trucchetti', 'Equipaggiamento e acquisti', 'Identità e profilo',
 ];
 const entryKey = ({ packId, packVersion, entryId, revision }) => `${packId}/${packVersion}/${entryId}/${revision}`;
 const preview = state => `${state.draftPath}/evaluate`;
 const waiting = page => page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+const stepLabel = name => name === 'Classe e livello' ? 'Classe' : name;
+const radio = (page, name) => page.getByRole('radio', { name, exact: true });
 
 export async function roster(page, name) {
   await page.goto('/');
@@ -23,14 +25,21 @@ export async function roster(page, name) {
 }
 
 export async function step(page, name) {
-  const marker = page.getByText(/^Passo \d+ di 11$/u);
-  const position = Number((await marker.innerText()).match(/\d+/u)?.[0]);
-  const destination = steps.indexOf(name) + 1;
-  assert.ok(position > 0 && destination > 0);
+  const headings = page.locator('.wizard-heading').getByRole('heading');
+  const destination = steps.indexOf(stepLabel(name));
+  assert.ok(destination >= 0);
+  let title = await headings.innerText();
+  let position = steps.indexOf(stepLabel(title));
+  assert.ok(position >= 0, title);
   const direction = Math.sign(destination - position);
-  for (let cursor = position; cursor !== destination; cursor += direction) {
+  while (position !== destination) {
     await button(page.getByRole('navigation', { name: navLabel }), direction > 0 ? 'Avanti' : 'Indietro').tap();
-    await page.getByText(`Passo ${cursor + direction} di 11`, { exact: true }).waitFor();
+    await headings.and(page.getByRole('heading', { name: title, exact: true })).waitFor({ state: 'hidden' });
+    title = await headings.innerText();
+    const next = steps.indexOf(stepLabel(title));
+    assert.ok(next >= 0 && Math.sign(next - position) === direction
+      && Math.abs(next - destination) < Math.abs(position - destination), title);
+    position = next;
   }
 }
 
@@ -38,7 +47,7 @@ async function setupDraft(environment, actor, name, classId, speciesId, wizardSt
   const { path, ref } = environment;
   const draft = await createDraft(actor, path, { mode: 'guided' });
   const build = {
-    species: ref(speciesId), background: ref(content.chartmaker), classes: [ref(classId)],
+    species: ref(speciesId), background: ref(content.foldsmith), classes: [ref(classId)],
     abilities: { method: 'standard-array', scores: standardScores }, choices: {},
   };
   return saveDraft(actor, path, draft, { name, build, wizardStep });
@@ -51,9 +60,12 @@ async function openDraft(context, path, draft, rttMs) {
   return { page, draftPath: `/api/v1${path}/builder/drafts/${draft.id}`, draft };
 }
 
-async function picker(page, group) {
-  await button(page.getByRole('group', { name: group, exact: true }), 'Apri il Compendium').tap();
-  const dialog = page.getByRole('dialog', { name: `Compendium · ${group}` });
+async function picker(page, currentLabel, previousLabel) {
+  const group = name => page.getByRole('group', { name, exact: true });
+  const opener = button(group(currentLabel).or(group(previousLabel)), 'Apri il Compendium');
+  await opener.tap();
+  const dialog = page.getByRole('dialog', { name: `Compendium · ${currentLabel}`, exact: true })
+    .or(page.getByRole('dialog', { name: `Compendium · ${previousLabel}`, exact: true }));
   await dialog.waitFor();
   return dialog;
 }
@@ -88,13 +100,16 @@ async function readyToActivate(environment, index) {
   return draft;
 }
 
-export async function prepare({ browser, rttMs, extraEntries, activations }) {
-  const environment = await provision(browser, { extraEntries });
+export async function prepare({ browser, rttMs, extraEntries, activations = 1 }) {
+  const environment = await provision(browser, { extraEntries, performance: true });
   const { path, ref, prepared, simple } = environment;
   const preparedDraft = await setupDraft(environment, prepared, 'Collaudo incantatore', content.inkstitcher, content.veilfolk);
   const simpleDraft = await setupDraft(environment, simple, 'Collaudo competenze', content.lamplighter, content.saltfolk);
   const caster = await openDraft(prepared.context, path, preparedDraft, rttMs);
   const martial = await openDraft(simple.context, path, simpleDraft, rttMs);
+  const lamplighter = 'Lanternaio della bruma';
+  const sounder = 'Scandagliatore dei canali';
+  const initialClass = field(martial.page, 'Classe iniziale').and(martial.page.locator('select'));
   const openButton = state => button(state.page, `Riprendi bozza ${state.draft.name}`);
   async function ensureOpen(state) {
     if (!await state.page.locator('[data-builder-editor]').isVisible()) await openButton(state).tap();
@@ -121,14 +136,16 @@ export async function prepare({ browser, rttMs, extraEntries, activations }) {
         feedback: ['[data-builder-editor]', 'present', true],
         confirmation: [`nav[aria-label="${navLabel}"]`, 'present', true],
       }),
-      after: () => button(caster.page, 'Tutti i personaggi').tap(),
+      after: () => button(caster.page, 'Torna ai personaggi').or(button(caster.page, 'Tutti i personaggi')).tap(),
     },
     {
       name: 'lignaggio',
       page: caster.page,
       before: async () => {
         await ensureOpen(caster);
-        await field(caster.page, 'Specie').locator('option', { hasText: 'Gente delle vele' }).waitFor({ state: 'attached' });
+        await radio(caster.page, 'Gente delle vele')
+          .or(field(caster.page, 'Specie').locator('option', { hasText: 'Gente delle vele' }))
+          .waitFor({ state: 'attached' });
       },
       measurement: async index => ({
         target: caster.page.getByRole('radio', { name: index % 2 ? 'Mani di canna' : 'Sangue di foschia', exact: true }),
@@ -141,7 +158,7 @@ export async function prepare({ browser, rttMs, extraEntries, activations }) {
       before: async () => {
         await ensureOpen(caster);
         await step(caster.page, 'Incantesimi e trucchetti');
-        caster.book = await picker(caster.page, 'Libro degli incantesimi');
+        caster.book = await picker(caster.page, 'Da aggiungere al libro', 'Libro degli incantesimi');
       },
       measurement: index => spellMeasurement(caster, caster.book, 'Piega delle correnti', Boolean(index % 2)),
       done: () => button(caster.book, 'Chiudi il Compendium').tap(),
@@ -152,14 +169,14 @@ export async function prepare({ browser, rttMs, extraEntries, activations }) {
       before: async () => {
         await ensureOpen(caster);
         await step(caster.page, 'Incantesimi e trucchetti');
-        const book = await picker(caster.page, 'Libro degli incantesimi');
+        const book = await picker(caster.page, 'Da aggiungere al libro', 'Libro degli incantesimi');
         const add = button(book, 'Aggiungi Piega delle correnti');
         if (await add.isVisible()) {
           await add.tap();
           await waiting(caster.page);
         }
         await button(book, 'Chiudi il Compendium').tap();
-        caster.preparation = await picker(caster.page, 'Incantesimi preparati');
+        caster.preparation = await picker(caster.page, 'Da preparare', 'Incantesimi preparati');
         await button(caster.preparation, 'Piega delle correnti').waitFor();
         assert.equal(await button(caster.preparation, 'Sigillo di carta').count(), 0);
       },
@@ -215,17 +232,30 @@ export async function prepare({ browser, rttMs, extraEntries, activations }) {
       page: martial.page,
       before: async () => {
         await ensureOpen(martial);
-        await step(martial.page, 'Classe e livello');
-        await field(martial.page, 'Classe iniziale').locator(`option[value="${entryKey(ref(content.lamplighter))}"]`).waitFor({ state: 'attached' });
+        await step(martial.page, 'Classe');
+        await radio(martial.page, lamplighter)
+          .or(initialClass.locator(`option[value="${entryKey(ref(content.lamplighter))}"]`))
+          .waitFor({ state: 'attached' });
       },
-      measurement: index => {
-        const target = field(martial.page, 'Classe iniziale');
+      measurement: async index => {
+        if (await radio(martial.page, lamplighter).count()) {
+          return {
+            target: radio(martial.page, index % 2 ? lamplighter : sounder),
+            path: preview(martial), feedback: [null, 'checked', true],
+          };
+        }
+        const target = initialClass;
         const value = entryKey(ref(index % 2 ? content.lamplighter : content.sounder));
         return { target, path: preview(martial), event: 'change', feedback: [null, 'value', value],
           run: () => target.selectOption(value) };
       },
       done: async () => {
-        await field(martial.page, 'Classe iniziale').selectOption(entryKey(ref(content.lamplighter)));
+        const current = radio(martial.page, lamplighter);
+        if (await current.count()) {
+          if (!await current.isChecked()) await current.tap();
+        } else {
+          await initialClass.selectOption(entryKey(ref(content.lamplighter)));
+        }
         await waiting(martial.page);
       },
     },

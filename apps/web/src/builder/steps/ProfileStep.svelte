@@ -1,24 +1,48 @@
 <script lang="ts">
   import { validateTextInput } from '../../ui/text-input';
-  import Backstory from '../Backstory.svelte';
-  import { profileDetails, profileNotes, type ProfileField } from '../profile';
+  import { onDestroy } from 'svelte';
+  import { alignmentName, alignments, profileDetails, profileLocale, profileNotes, type CharacterProfile, type MeasureField } from '../profile';
+  import BackstoryEditor from './BackstoryEditor.svelte';
+  import ProfileMeasureInput from './ProfileMeasureInput.svelte';
   import type { StepProps } from '../step-types';
 
-  let {input, disabled, onChange, name, onName}: StepProps & {
+  let {input, disabled, onChange, name, onName, onValidity}: StepProps & {
     name: string;
     onName: (value: string) => void;
+    onValidity?: (valid: boolean) => void;
   } = $props();
 
   const id = $props.id();
   const nameInput = $derived(validateTextInput(name, 100, false));
   const profile = $derived(input.profile ?? {});
-  const story = $derived(profile.backstory ?? '');
+  const locale = profileLocale();
+  const alignment = $derived(profile.alignment);
+  const alignmentCodes = Object.keys(alignments) as (keyof typeof alignments)[];
+  const invalidMeasures = new Set<MeasureField>();
+  let customAlignment = $state(false);
+  const showCustomAlignment = $derived(typeof alignment === 'string' || (alignment === undefined && customAlignment));
   const notes = profileNotes.filter(({key}) => key !== 'appearance');
-  let showPreview = $state(false);
 
-  function change(field: ProfileField, value: string) {
+  function change<K extends keyof CharacterProfile>(field: K, value: CharacterProfile[K]) {
     onChange({...input, profile: {...profile, [field]: value}}, 'profile');
   }
+
+  function measureValidity(field: MeasureField, valid: boolean) {
+    if (valid) invalidMeasures.delete(field);
+    else invalidMeasures.add(field);
+    onValidity?.(invalidMeasures.size === 0);
+  }
+
+  function changeAlignment(selected: string) {
+    customAlignment = selected === 'custom';
+    if (customAlignment) {
+      if (typeof alignment !== 'string') change('alignment', undefined);
+    } else {
+      change('alignment', selected ? {code: selected as keyof typeof alignments} : undefined);
+    }
+  }
+
+  onDestroy(() => onValidity?.(true));
 </script>
 
 <fieldset class="profile-editor" aria-label="Identità e profilo">
@@ -36,10 +60,36 @@
 
   <div class="profile-details">
     {#each profileDetails as {key, label} (key)}
-      <label class="shell-field">
-        {label}
-        <input value={profile[key] ?? ''} maxlength="100" {disabled} oninput={(event) => change(key, event.currentTarget.value)} />
-      </label>
+      {#if key === 'age' || key === 'height' || key === 'weight'}
+        <ProfileMeasureInput field={key} {label} value={profile[key]} {locale} {disabled}
+          onChange={(value) => change(key, value)} onValidity={(valid) => measureValidity(key, valid)} />
+      {:else if key === 'alignment'}
+        <div class="alignment-field">
+          <div class="shell-field">
+            <label for={id + '-alignment'}>{label}</label>
+            <select id={id + '-alignment'} value={showCustomAlignment ? 'custom' : typeof alignment === 'object' ? alignment.code : ''}
+              {disabled} onchange={(event) => changeAlignment(event.currentTarget.value)}>
+              <option value="">Nessun valore</option>
+              {#each alignmentCodes as code (code)}
+                <option value={code}>{alignmentName(code, locale)}</option>
+              {/each}
+              <option value="custom">Testo personalizzato</option>
+            </select>
+          </div>
+          {#if showCustomAlignment}
+            <label class="shell-field">
+              Testo dell’allineamento
+              <input value={typeof alignment === 'string' ? alignment : ''} {disabled} maxlength="100"
+                oninput={(event) => change('alignment', event.currentTarget.value || undefined)} />
+            </label>
+          {/if}
+        </div>
+      {:else}
+        <label class="shell-field">
+          {label}
+          <input value={profile[key] ?? ''} maxlength="100" {disabled} oninput={(event) => change(key, event.currentTarget.value)} />
+        </label>
+      {/if}
     {/each}
   </div>
 
@@ -49,29 +99,7 @@
       oninput={(event) => change('appearance', event.currentTarget.value)}></textarea>
   </label>
 
-  <div class="story-editor">
-    <div class="story-heading campaign-actions">
-      {#if showPreview}
-        <span class="shell-field" id={id + '-preview'}>Storia personale</span>
-      {:else}
-        <label class="shell-field" for={id + '-story'}>Storia personale</label>
-      {/if}
-      <button type="button" aria-pressed={showPreview} onclick={() => showPreview = !showPreview}>Anteprima</button>
-    </div>
-    {#if showPreview}
-      <div class="story-preview" role="region" aria-labelledby={id + '-preview'}>
-        {#if story.trim()}
-          <Backstory value={story} />
-        {:else}
-          <p class="campaign-muted">La storia è vuota.</p>
-        {/if}
-      </div>
-    {:else}
-      <textarea id={id + '-story'} value={story} rows="7" maxlength="12000" {disabled} aria-describedby={id + '-markdown'}
-        oninput={(event) => change('backstory', event.currentTarget.value)}></textarea>
-      <p class="campaign-muted" id={id + '-markdown'}>Markdown con paragrafi, elenchi ed enfasi.</p>
-    {/if}
-  </div>
+  <BackstoryEditor value={profile.backstory ?? ''} {disabled} onChange={(value) => change('backstory', value)} />
 
   <div class="profile-details">
     {#each notes as {key, label} (key)}
@@ -104,21 +132,15 @@
     gap: .75rem;
   }
 
-  .story-editor {
+  .alignment-field {
     display: grid;
-    gap: .45rem;
+    gap: .35rem;
     min-width: 0;
   }
 
-  .story-heading {
-    align-items: center;
-    justify-content: space-between;
-    margin: 0;
-  }
-
-  .story-heading button[aria-pressed="true"] {
-    color: var(--gold);
-    border-color: var(--gold);
+  .alignment-field select {
+    inline-size: 100%;
+    min-inline-size: 0;
   }
 
   textarea {
@@ -131,13 +153,5 @@
     color: var(--ink);
     background: var(--bg);
     font: 1rem/1.5 var(--sans);
-  }
-
-  .story-preview {
-    min-height: 4rem;
-    padding: .8rem;
-    border: 1px solid var(--border);
-    border-radius: .35rem;
-    background: var(--raised);
   }
 </style>

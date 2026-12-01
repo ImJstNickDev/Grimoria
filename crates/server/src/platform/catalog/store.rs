@@ -410,6 +410,16 @@ async fn assess_verified<'a>(
                 .collect::<Result<Vec<_>>>()?;
             revision.push(json!(illustration_digests));
         }
+        if let Some(path) = &e.thumbnail {
+            let thumbnail_digest = asset_hashes
+                .get(path.as_str())
+                .ok_or_else(Problem::internal)?;
+            revision.push(json!({"thumbnail": thumbnail_digest}));
+        }
+        if let Some(origin) = &e.thumbnail_source {
+            let target = targets.get(origin).ok_or_else(Problem::internal)?;
+            revision.push(json!({"thumbnailSourceRevision": target.revision}));
+        }
         let fingerprint = digest(&Value::Array(revision))?;
         candidate
             .entries

@@ -1,3 +1,4 @@
+import type { ShopPrice } from '../builder/api';
 import { campaignPath } from '../campaigns/api';
 import { api, ApiError, errorMessage, sessionInvalidEvent } from '../ui/api';
 
@@ -28,8 +29,10 @@ export type EntryIllustrationView = { alt: string; language: string; url: string
 export type CatalogLink = {
   target: string; releaseId: string; revision: number; name: string; packId: string; packVersion: string;
 };
+export type CatalogPrice = ShopPrice | {amount: string; symbol?: string; name: string};
 export type CatalogDetail = CatalogItem & {
   description: string;
+  price?: CatalogPrice;
   illustrations?: EntryIllustrationView[];
   data: Record<string, unknown>;
   relations: { kind: string; target: string; releaseId: string; revision: number; name?: string; language?: string }[];

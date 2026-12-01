@@ -1,0 +1,510 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::{
+    Benefit, BuilderResult, Catalog, CatalogEntry, ChoiceStep, EntryRef, Grant, Target, issue,
+    values,
+};
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum Selection {
+    SkillExpertise,
+    WeaponMastery,
+}
+
+impl Selection {
+    pub(super) fn step(self) -> ChoiceStep {
+        match self {
+            Self::SkillExpertise => ChoiceStep::Proficiencies,
+            Self::WeaponMastery => ChoiceStep::Options,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::SkillExpertise => "Maestria nelle abilità",
+            Self::WeaponMastery => "Maestria delle armi",
+        }
+    }
+
+    pub(super) fn kind(self) -> Kind {
+        match self {
+            Self::SkillExpertise => Kind::Expertise,
+            Self::WeaponMastery => Kind::WeaponMastery,
+        }
+    }
+
+    pub(super) fn rows<'a>(
+        self,
+        catalog: &'_ Catalog<'a>,
+    ) -> impl Iterator<Item = &'a CatalogEntry> {
+        catalog.entries().filter(move |entry| match self {
+            Self::SkillExpertise => entry.kind == "skill",
+            Self::WeaponMastery => weapon_mastery(catalog, entry).is_some(),
+        })
+    }
+
+    pub(super) fn benefit(self, catalog: &Catalog<'_>, row: &CatalogEntry) -> Option<Benefit> {
+        let entry = row.reference.clone();
+        match self {
+            Self::SkillExpertise if row.kind == "skill" => Some(Benefit::Expertise { entry }),
+            Self::WeaponMastery => Some(Benefit::WeaponMastery {
+                entry,
+                mastery: weapon_mastery(catalog, row)?.reference.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+fn weapon_mastery<'a>(catalog: &Catalog<'a>, weapon: &CatalogEntry) -> Option<&'a CatalogEntry> {
+    (weapon.kind == "weapon").then_some(())?;
+    catalog
+        .target(
+            &weapon.reference,
+            weapon.data["mastery"]["target"].as_str()?,
+        )
+        .filter(|property| matches!(property.kind.as_str(), "feature" | "option"))
+}
+
+pub(super) fn direct(kind: &str) -> bool {
+    matches!(kind, "skill" | "language" | "proficiency")
+}
+
+pub(super) fn valid_target(kind: &str) -> bool {
+    direct(kind) || matches!(kind, "weapon" | "armor" | "shield" | "equipment")
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Kind {
+    Proficiency,
+    Expertise,
+    WeaponMastery,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Proficiency => "duplicate_proficiency",
+            Self::Expertise => "duplicate_expertise",
+            Self::WeaponMastery => "duplicate_weapon_mastery",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::Proficiency => "Questa competenza è già concessa da un'altra fonte o scelta.",
+            Self::Expertise => "Questa abilità possiede già Maestria.",
+            Self::WeaponMastery => "Hai già acquisito la Maestria per questo tipo di arma.",
+        }
+    }
+}
+
+pub(super) type Key = (String, String);
+pub(super) type Blocked = BTreeMap<Key, Kind>;
+
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct Identity(Kind, EntryRef);
+
+struct Claim {
+    level: u8,
+    owners: Vec<Key>,
+    identity: Identity,
+}
+
+/// Equivalence is scoped to the authorized catalog and always preserves the original references
+/// on the applied benefits. A variant may change the rule and does not imply equality.
+fn equivalents(catalog: &Catalog<'_>) -> BTreeMap<EntryRef, EntryRef> {
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut connect = |left, right| {
+        groups.entry(left).or_default().insert(right);
+        groups.entry(right).or_default().insert(left);
+    };
+    for revisions in catalog.by_id.values().filter(|rows| rows.len() > 1) {
+        let mut releases = BTreeMap::new();
+        for row in revisions.iter().filter(|row| valid_target(&row.kind)) {
+            if let Some(previous) = releases.insert(&row.reference.pack_id, &row.reference) {
+                connect(previous, &row.reference);
+            }
+        }
+    }
+    for row in catalog.entries().filter(|row| valid_target(&row.kind)) {
+        for edge in &row.relations {
+            if !matches!(edge.kind.as_str(), "revisionOf" | "equivalentTo") {
+                continue;
+            }
+            if let Some(other) = catalog
+                .target(&row.reference, &edge.target)
+                .filter(|other| other.kind == row.kind)
+            {
+                connect(&row.reference, &other.reference);
+            }
+        }
+    }
+    let mut canonical = BTreeMap::new();
+    for root in groups.keys().copied() {
+        let mut pending = vec![root];
+        while let Some(member) = pending.pop() {
+            if !canonical.contains_key(member) {
+                canonical.insert(member.clone(), root.clone());
+                pending.extend(groups[member].iter().copied());
+            }
+        }
+    }
+    canonical
+}
+
+pub(super) struct Rules {
+    equivalents: BTreeMap<EntryRef, EntryRef>,
+    claims: Vec<Claim>,
+    trained_weapons: BTreeSet<String>,
+    offered: BTreeMap<Key, BTreeSet<Identity>>,
+    groups: BTreeSet<String>,
+}
+
+impl Rules {
+    pub(super) fn new(catalog: &Catalog<'_>) -> Self {
+        Self {
+            equivalents: equivalents(catalog),
+            claims: Vec::new(),
+            trained_weapons: BTreeSet::new(),
+            offered: BTreeMap::new(),
+            groups: BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn equivalents(&self) -> &BTreeMap<EntryRef, EntryRef> {
+        &self.equivalents
+    }
+
+    pub(super) fn canonical<'a>(&'a self, entry: &'a EntryRef) -> &'a EntryRef {
+        self.equivalents.get(entry).unwrap_or(entry)
+    }
+
+    fn identity(&self, kind: Kind, entry: &EntryRef) -> Identity {
+        Identity(kind, self.canonical(entry).clone())
+    }
+
+    pub(super) fn record(
+        &mut self,
+        catalog: &Catalog<'_>,
+        level: u8,
+        owners: Vec<Key>,
+        benefit: &Benefit,
+    ) {
+        let (kind, entry) = match benefit {
+            Benefit::Proficiency { entry } => {
+                if let Some(row) = catalog.get(entry).filter(|row| row.kind == "proficiency") {
+                    self.trained_weapons.extend(
+                        values(&row.data, "weaponCategories")
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned),
+                    );
+                }
+                (Kind::Proficiency, entry)
+            }
+            Benefit::Expertise { entry } => (Kind::Expertise, entry),
+            Benefit::WeaponMastery { entry, .. } => (Kind::WeaponMastery, entry),
+            _ => return,
+        };
+        self.claims.push(Claim {
+            identity: self.identity(kind, entry),
+            level,
+            owners,
+        });
+    }
+
+    pub(super) fn record_shared_source(
+        &mut self,
+        catalog: &Catalog<'_>,
+        source: &CatalogEntry,
+        level: u8,
+        owners: Vec<Key>,
+        acquired: &BTreeSet<EntryRef>,
+    ) {
+        if !matches!(
+            source.kind.as_str(),
+            "feature" | "feat" | "trait" | "option"
+        ) {
+            return;
+        }
+        // Mechanics are applied once per entry. A second route to the same entry
+        // still carries the active automatic benefits for choice precedence.
+        let benefits = self.preview(catalog, source, Some(source), &[], None, Some(acquired));
+        for identity in benefits {
+            if self.claims.iter().any(|claim| claim.identity == identity) {
+                self.claims.push(Claim {
+                    identity,
+                    level,
+                    owners: owners.clone(),
+                });
+            }
+        }
+    }
+
+    pub(super) fn eligible(&self, selection: Selection, entry: &CatalogEntry) -> bool {
+        let trained = self.identity(Kind::Proficiency, &entry.reference);
+        self.claims.iter().any(|claim| claim.identity == trained)
+            || matches!(selection, Selection::WeaponMastery)
+                && entry.data["category"]
+                    .as_str()
+                    .is_some_and(|category| self.trained_weapons.contains(category))
+    }
+
+    pub(super) fn offer(&mut self, key: Key, claims: BTreeSet<Identity>) {
+        if !claims.is_empty() {
+            self.groups.insert(key.0.clone());
+            self.offered.insert(key, claims);
+        }
+    }
+
+    pub(super) fn group(&mut self, id: &str) {
+        self.groups.insert(id.to_owned());
+    }
+
+    /// Confirmed historical selections and fixed grants reserve their identities before any
+    /// draft selection. An option's descendants follow their parent, then compete by level
+    /// and stable IDs. A conflicting option cannot reserve its other benefits.
+    pub(super) fn conflicts(&self, baseline: u8) -> Blocked {
+        let mut owned = BTreeSet::new();
+        let mut choices = BTreeMap::<_, BTreeSet<_>>::new();
+        for claim in &self.claims {
+            if claim.level <= baseline || claim.owners.is_empty() {
+                owned.insert(&claim.identity);
+            } else {
+                choices
+                    .entry((claim.level, claim.owners.len(), &claim.owners))
+                    .or_default()
+                    .insert(&claim.identity);
+            }
+        }
+        let mut rejected = Blocked::new();
+        for ((_, _, owners), benefits) in choices {
+            let (owner, ancestors) = owners.split_last().expect("chosen grant");
+            if ancestors
+                .iter()
+                .any(|ancestor| rejected.contains_key(ancestor))
+            {
+                continue;
+            }
+            if let Some(conflict) = benefits.iter().find(|identity| owned.contains(*identity)) {
+                rejected.insert(owner.clone(), conflict.0);
+            } else {
+                owned.extend(benefits);
+            }
+        }
+        rejected
+    }
+
+    pub(super) fn restorable<'a>(&'a self, blocked: &'a Blocked) -> impl Iterator<Item = &'a Key> {
+        blocked.keys().filter(|key| {
+            self.offered.get(*key).is_some_and(|offered| {
+                !offered
+                    .iter()
+                    .any(|identity| self.claims.iter().any(|claim| claim.identity == *identity))
+            })
+        })
+    }
+
+    pub(super) fn annotate(&self, result: &mut BuilderResult, baseline: u8) {
+        let owned: BTreeSet<_> = self.claims.iter().map(|claim| &claim.identity).collect();
+        for choice in &mut result.choices {
+            if !self.groups.contains(&choice.id) || choice.level <= baseline {
+                continue;
+            }
+            let accepted = result.retained_choices.get(&choice.id);
+            let mut distinct = BTreeSet::new();
+            let mut other_options = 0;
+            for option in &mut choice.options {
+                let key = (choice.id.clone(), option.id.clone());
+                let offered = self.offered.get(&key);
+                if !accepted.is_some_and(|accepted| accepted.contains(&option.id))
+                    && let Some(conflict) = offered.and_then(|offered| {
+                        offered.iter().find(|identity| owned.contains(*identity))
+                    })
+                {
+                    option.available = false;
+                    let diagnostic = conflict_issue(&choice.id, conflict.0);
+                    if !option.issues.contains(&diagnostic) {
+                        option.issues.push(diagnostic);
+                    }
+                }
+                if option.available {
+                    if let Some(offered) = offered {
+                        distinct.insert(offered);
+                    } else {
+                        other_options += 1;
+                    }
+                }
+            }
+            if distinct.len() + other_options < choice.min {
+                result.issues.push(issue(
+                    &choice.id,
+                    "proficiency_options_unavailable",
+                    "Le opzioni di catalogo idonee non bastano a completare questa scelta.",
+                ));
+                result.complete = false;
+            }
+        }
+    }
+
+    pub(super) fn preview(
+        &self,
+        catalog: &Catalog<'_>,
+        source: &CatalogEntry,
+        target: Option<&CatalogEntry>,
+        grants: &[Value],
+        selection: Option<Selection>,
+        acquired: Option<&BTreeSet<EntryRef>>,
+    ) -> BTreeSet<Identity> {
+        if let Some(selection) = selection {
+            return target
+                .into_iter()
+                .map(|row| self.identity(selection.kind(), &row.reference))
+                .collect();
+        }
+        let mut targets = Vec::new();
+        let mut claimed = BTreeSet::new();
+        self.preview_grants(catalog, source, grants, &mut targets, &mut claimed);
+        targets.extend(target);
+        let mut visited = BTreeSet::new();
+        while let Some(row) = targets.pop() {
+            if !visited.insert(&row.reference)
+                || acquired.is_some_and(|acquired| !acquired.contains(&row.reference))
+            {
+                continue;
+            }
+            if direct(&row.kind) {
+                claimed.insert(self.identity(Kind::Proficiency, &row.reference));
+            } else if matches!(
+                row.kind.as_str(),
+                "option" | "feature" | "feat" | "trait" | "lineage"
+            ) {
+                self.preview_grants(
+                    catalog,
+                    row,
+                    values(&row.data, "grants"),
+                    &mut targets,
+                    &mut claimed,
+                );
+                targets.extend(
+                    ["features", "traits", "feats"]
+                        .into_iter()
+                        .flat_map(|key| values(&row.data, key))
+                        .filter_map(|reference| {
+                            catalog.target(&row.reference, reference["target"].as_str()?)
+                        }),
+                );
+                targets.extend(
+                    row.relations
+                        .iter()
+                        .filter(|edge| edge.kind == "grants")
+                        .filter_map(|edge| catalog.target(&row.reference, &edge.target)),
+                );
+            }
+        }
+        claimed
+    }
+
+    fn preview_grants<'a>(
+        &self,
+        catalog: &Catalog<'a>,
+        source: &CatalogEntry,
+        grants: &[Value],
+        targets: &mut Vec<&'a CatalogEntry>,
+        claimed: &mut BTreeSet<Identity>,
+    ) {
+        for grant in grants
+            .iter()
+            .filter_map(|value| serde_json::from_value::<Grant>(value.clone()).ok())
+        {
+            let row = |entry: Target| catalog.target(&source.reference, &entry.target);
+            let (kind, target) = match grant {
+                Grant::Proficiency { entry } => (Kind::Proficiency, row(entry)),
+                Grant::Expertise { entry } => (Kind::Expertise, row(entry)),
+                Grant::WeaponMastery { entry } => (Kind::WeaponMastery, row(entry)),
+                Grant::Entry { entry, .. } => {
+                    targets.extend(row(entry));
+                    continue;
+                }
+                _ => continue,
+            };
+            if let Some(target) = target {
+                claimed.insert(self.identity(kind, &target.reference));
+            }
+        }
+    }
+}
+
+pub(super) fn conflict_issue(path: &str, kind: Kind) -> super::Diagnostic {
+    issue(path, kind.name(), kind.message())
+}
+
+pub(super) fn base_languages<'a>(
+    catalog: &Catalog<'a>,
+    replay: bool,
+    input: &crate::builder::BuilderInput,
+) -> Option<&'a CatalogEntry> {
+    catalog
+        .entries()
+        .filter(|row| {
+            row.kind == "rule" && row.edition == "2024" && row.data["characterLanguages"] == "2024"
+        })
+        .filter_map(|row| {
+            if !replay {
+                return row.selectable.then_some((false, row));
+            }
+            // A release adoption remaps saved choice IDs to the approved revision.
+            let prefix = format!("{}/character-languages/", row.reference.key());
+            let selected = input
+                .choices
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|(key, _)| key.starts_with(&prefix));
+            (selected || input.historical_references.contains(&row.reference))
+                .then_some((selected, row))
+        })
+        .min_by_key(|(selected, row)| {
+            (
+                !selected,
+                row.reference.entry_id != "rule.phb-2024.character-languages",
+                &row.reference,
+            )
+        })
+        .map(|(_, row)| row)
+}
+
+pub(super) fn without_legacy_languages(
+    source: &CatalogEntry,
+    definition: &mut Value,
+) -> Option<Vec<String>> {
+    if source.edition != "2014" || !matches!(source.kind.as_str(), "species" | "lineage") {
+        return None;
+    }
+    let defaults = source.data.get("legacyDefaultLanguages")?;
+    let entries: BTreeSet<_> = values(defaults, "entries")
+        .iter()
+        .filter_map(|entry| entry["target"].as_str())
+        .filter(|id| id.starts_with("language."))
+        .collect();
+    if let Some(grants) = definition["grants"].as_array_mut() {
+        grants.retain(|grant| {
+            !(matches!(grant["kind"].as_str(), Some("proficiency" | "entry"))
+                && grant["entry"]["target"]
+                    .as_str()
+                    .is_some_and(|id| entries.contains(id)))
+        });
+    }
+    let ids: BTreeSet<_> = values(defaults, "choices")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(groups) = definition["choices"].as_array_mut() {
+        groups.retain(|group| !group["id"].as_str().is_some_and(|id| ids.contains(id)));
+    }
+    Some(ids.into_iter().map(str::to_owned).collect())
+}

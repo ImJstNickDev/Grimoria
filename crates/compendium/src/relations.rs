@@ -21,6 +21,19 @@ pub(crate) fn check_types(entry: &Entry, path: &str) -> Vec<ValidationError> {
         let allowed = match edge.kind.as_str() {
             "addToSpellList" => target_kind == "class",
             "revisionOf" | "variantOf" => target_kind == entry.kind,
+            "equivalentTo" => {
+                target_kind == entry.kind
+                    && matches!(
+                        target_kind,
+                        "skill"
+                            | "language"
+                            | "proficiency"
+                            | "weapon"
+                            | "armor"
+                            | "shield"
+                            | "equipment"
+                    )
+            }
             "grants" | "prerequisite" => {
                 domain_schema::KINDS.contains(&target_kind)
                     && !matches!(target_kind, "setting" | "adventure" | "lore")

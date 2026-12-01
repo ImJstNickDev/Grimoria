@@ -7,25 +7,29 @@
   import type { CharacterDraft } from './drafts';
   import { latestRequest, revealTargets } from './view';
   import { builderError, createDraft, listDrafts, readBuilderCatalog, type DraftMode, type DraftSummary } from '../builder/api';
-  import { draftModeLabel, type BuilderSession } from '../builder/draft-session';
+  import { draftModeLabel, type BuilderSession, type BuilderView } from '../builder/draft-session';
   import DraftEditor from '../builder/DraftEditor.svelte';
+  import GuidedBuilderHeader from '../builder/GuidedBuilderHeader.svelte';
   import SheetWorkspace from '../builder/SheetWorkspace.svelte';
   import '../builder/builder.css';
 
-  let { draft = $bindable(), session = $bindable(), campaign, people, revision, builderAvailable, onUpdate }: {
+  let { draft = $bindable(), session = $bindable(), campaign, people, revision, builderAvailable, compendiumAvailable, onUpdate }: {
     draft: CharacterDraft;
     session: BuilderSession;
     campaign: Campaign;
     people: People;
     revision: number;
     builderAvailable: boolean;
+    compendiumAvailable: boolean;
     onUpdate: (clear?: boolean) => void;
   } = $props();
+  const uid = $props.id();
   let characters = $state<Character[] | null>(null);
   let drafts = $state<DraftSummary[] | null>(null);
   let adoptionId = $state<string | null>(null);
   let configured = $state<boolean | null>(null);
   let opening = $state<DraftMode | null>(null);
+  let openingTitle = $state<HTMLHeadingElement>();
   let listHeading = $state<HTMLHeadingElement>();
   let adoptionHeading = $state<HTMLHeadingElement>();
   let editingReveal = $state<string | null>(null);
@@ -48,6 +52,10 @@
   const activeCharacter = $derived(people.activeCharacterId ?? characters?.find(character => character.accountId === people.viewerAccountId && character.status === 'active')?.id);
   const view = $derived(builderAvailable ? session.view : null);
   const displayStatus = {inactive: 'In preparazione', active: 'Attivo', archived: 'Archiviato'};
+
+  $effect(() => {
+    openingTitle?.focus();
+  });
 
   onDestroy(() => {
     disposed = true;
@@ -105,19 +113,24 @@
     }
   });
 
-  function open(type: 'sheet' | 'draft', id: string) {
-    if (view?.id !== id) session.buffer = null;
+  function open(next: BuilderView) {
+    session.buffer = null;
+    session.wizard = null;
+    session.provisional = null;
     editingReveal = null;
     archiveId = null;
     adoptionId = null;
     notice = '';
     problem = '';
-    session.view = {type, id};
+    session.view = next;
   }
 
-  async function listView() {
+  async function listView(unavailable = false) {
     session.view = null;
     session.buffer = null;
+    session.wizard = null;
+    session.provisional = null;
+    problem = unavailable ? 'La bozza non è più disponibile.' : '';
     void load();
     if (builderAvailable) void loadBuilder();
     await tick();
@@ -129,13 +142,19 @@
     opening = mode;
     problem = '';
     notice = '';
+    if (mode === 'guided') open({type: 'opening-guided', legacyCharacterId});
     try {
       const next = await createDraft(campaign.id, mode, legacyCharacterId);
       if (disposed || !builderAvailable) return;
-      open('draft', next.id);
-      void loadBuilder();
+      open({type: 'draft', id: next.id, mode: next.mode});
+      if (next.discardToken) session.provisional = {draftId: next.id, revision: next.revision, discardToken: next.discardToken};
     } catch (error) {
-      if (!disposed) problem = builderError(error, 'Non è stato possibile aprire una nuova bozza.');
+      if (disposed) return;
+      if (mode === 'guided' && [401, 403, 404].includes(errorStatus(error) ?? 0)) {
+        await listView(true);
+      } else {
+        problem = builderError(error, 'Non è stato possibile aprire una nuova bozza.');
+      }
     } finally {
       if (!disposed) opening = null;
     }
@@ -244,18 +263,38 @@
   }
 </script>
 
-{#if view?.type === 'draft'}
+{#if view?.type === 'opening-guided'}
+  {@const legacyCharacterId = view.legacyCharacterId}
+  <section class="builder-workspace builder-guided" aria-labelledby={uid + '-opening-builder'}
+    data-pwa-update-blocked={opening ? '' : undefined} data-builder-writing={opening ? '' : undefined}>
+    <GuidedBuilderHeader titleId={uid + '-opening-builder'} bind:heading={openingTitle}>
+      {#snippet actions()}
+        <button type="button" class="campaign-back" onclick={() => listView()} disabled={opening !== null}>
+          <span aria-hidden="true">←</span> Torna ai personaggi
+        </button>
+      {/snippet}
+    </GuidedBuilderHeader>
+    {#if opening}
+      <p class="campaign-muted" role="status">Apertura bozza…</p>
+    {:else}
+      {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+      <div class="campaign-actions"><button type="button" onclick={() => begin('guided', legacyCharacterId)}>Riprova</button></div>
+    {/if}
+  </section>
+{:else if view?.type === 'draft'}
   {#key view.id}
-    <DraftEditor campaignId={campaign.id} draftId={view.id} accountId={people.viewerAccountId} activeCharacterId={activeCharacter} {isDm} bind:session {revision}
-      onBack={listView} onOpenSheet={(id) => open('sheet', id)} onUpdate={onUpdate} />
+    <DraftEditor campaignId={campaign.id} draftId={view.id} mode={view.mode} accountId={people.viewerAccountId}
+      activeCharacterId={activeCharacter} {isDm} bind:session {revision} {compendiumAvailable}
+      onBack={listView} onOpenSheet={(id) => open({type: 'sheet', id})} onUpdate={onUpdate} />
   {/key}
 {:else if view?.type === 'sheet'}
   {#key view.id}
     <SheetWorkspace campaignId={campaign.id} characterId={view.id} accountId={people.viewerAccountId} {isDm} {revision}
-      onBack={listView} onUpdate={onUpdate} />
+      onBack={() => listView()} onUpdate={onUpdate} />
   {/key}
 {:else}
-<div class="campaign-stack" data-pwa-update-blocked={editingReveal !== null || archiveId !== null || opening !== null ? '' : undefined}>
+<div class="campaign-stack" data-pwa-update-blocked={editingReveal !== null || archiveId !== null || opening !== null ? '' : undefined}
+  data-builder-writing={opening === 'guided' ? '' : undefined}>
   {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
   {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
   <section class="campaign-panel" aria-labelledby="campaign-characters-title">
@@ -289,10 +328,11 @@
               {#if character.status !== 'archived' || (builderAvailable && character.sheetBacked)}
                 <div class="campaign-actions">
                   {#if builderAvailable && character.sheetBacked}
-                    <button type="button" class:campaign-primary={active} aria-label={`Apri scheda di ${character.name}`} onclick={() => open('sheet', character.id)}>Apri scheda</button>
+                    <button type="button" class:campaign-primary={active} aria-label={`Apri scheda di ${character.name}`} onclick={() => open({type: 'sheet', id: character.id})}>Apri scheda</button>
                   {:else if canAdopt}
                     {#if pending}
-                      <button type="button" class="campaign-primary" aria-label={`Riprendi bozza di ${character.name}`} onclick={() => open('draft', pending.id)}>Riprendi bozza</button>
+                      <button type="button" class="campaign-primary" aria-label={`Riprendi bozza di ${character.name}`}
+                        onclick={() => open({type: 'draft', id: pending.id, mode: pending.mode})}>Riprendi bozza</button>
                     {:else}
                       <button type="button" class="campaign-primary" id={`character-adopt-${character.id}`} aria-expanded={adoptionId === character.id}
                         disabled={opening !== null || editingReveal !== null || archiveId !== null} onclick={() => showAdoption(character)}>Completa la scheda</button>
@@ -391,7 +431,8 @@
                 <strong>{entry.name || 'Bozza senza nome'}</strong>
                 <p class="campaign-muted">{draftModeLabel[entry.mode]}{#if isDm && owner} · {owner.accountName ?? owner.displayName}{/if}</p>
               </div>
-              <button type="button" aria-label={`${isDm ? 'Apri' : 'Riprendi'} bozza ${entry.name || draftModeLabel[entry.mode]}`} onclick={() => open('draft', entry.id)}>{isDm ? 'Apri bozza' : 'Riprendi bozza'}</button>
+              <button type="button" aria-label={`${isDm ? 'Apri' : 'Riprendi'} bozza ${entry.name || draftModeLabel[entry.mode]}`}
+                onclick={() => open({type: 'draft', id: entry.id, mode: entry.mode})}>{isDm ? 'Apri bozza' : 'Riprendi bozza'}</button>
             </li>
           {/each}
         </ul>

@@ -4,9 +4,10 @@
   import type { CatalogPage, EntryRef } from '../api';
   import { diagnosticLabel } from '../labels';
   import type { StepProps } from '../step-types';
-  import ChoiceTree from './ChoiceTree.svelte';
+  import { equipmentChoice } from '../draft-session';
+  import EquipmentKits from './EquipmentKits.svelte';
   import EntryDetails from './EntryDetails.svelte';
-  import { changePurchaseQuantity, formatCoins, formatCopper, nextPurchaseQuantity } from './equipment';
+  import { changePurchaseQuantity, formatCoins, formatCopper, formatPrice, nextPurchaseQuantity } from './equipment';
 
   let {campaignId, catalogRevision, input, evaluation, options, disabled, pending, quantityPending, onChange}: StepProps & {quantityPending?: boolean} = $props();
   type EquipItem = {entry: EntryRef; name: string; kind: string; quantity: number};
@@ -28,7 +29,7 @@
 
   const locked = $derived(disabled || pending);
   const quantityLocked = $derived(disabled || (pending && !quantityPending));
-  const kitChoices = $derived(evaluation?.choices.filter(choice => choice.equipment || choice.step === 'equipment') ?? []);
+  const kitChoices = $derived(evaluation?.choices.filter(choice => equipmentChoice(choice, evaluation.choices)) ?? []);
   const shop = $derived(evaluation?.shop);
   const purchases = $derived(input.purchases ?? []);
   const purchaseByKey = $derived(new Map(shop?.purchases.map(row => [referenceKey(row.entry), row])));
@@ -102,37 +103,26 @@
 </script>
 
 <div class="equipment-step">
-  {#if kitChoices.length}
-    <ChoiceTree {campaignId} {catalogRevision} {input} {options} {disabled} {pending} {onChange} choices={kitChoices} />
-  {/if}
-
-  <section class="builder-card shop-card">
+  <section class="builder-card shop-card shop-balance">
     <h3>Dotazione e fondi</h3>
     {#if shop}
-      {#each shop.sources as source (referenceKey(source.source))}
-        <section class="shop-source">
-          <h4>{catalogName(source.source, options)}</h4>
-          {#if formatCoins(source.coins)}
-            <p>{formatCoins(source.coins)}</p>
-          {/if}
-          {#if source.items.length}
-            <ul class="shop-items">
-              {#each source.items as item (referenceKey(item.entry))}
-                <li>{item.quantity} × {item.name}</li>
-              {/each}
-            </ul>
-          {/if}
-        </section>
-      {/each}
       <dl class="shop-totals" aria-busy={pending}>
         <div><dt>Fondi iniziali</dt><dd>{formatCopper(shop.budgetCopper)}</dd></div>
         <div><dt>Spesa</dt><dd>{formatCopper(shop.spentCopper)}</dd></div>
-        <div><dt>Saldo</dt><dd aria-live="polite">{formatCopper(shop.remainingCopper)}</dd></div>
+        <div><dt>Saldo</dt><dd class:campaign-problem={shop.remainingCopper < 0} aria-live="polite">{formatCopper(shop.remainingCopper)}</dd></div>
       </dl>
+      {#if formatCoins(shop.coins)}
+        <details>
+          <summary>{shop.remainingCopper < 0 ? 'Monete prima degli acquisti' : 'Monete nel borsellino'}</summary>
+          <p>{formatCoins(shop.coins)}</p>
+        </details>
+      {/if}
     {:else if evaluation}
       <p class="campaign-muted">Scegli la dotazione per vedere i fondi disponibili.</p>
     {/if}
   </section>
+
+  <EquipmentKits choices={kitChoices} sources={shop?.sources ?? []} {input} {evaluation} {options} {disabled} {pending} {onChange} />
 
   <section class="builder-card shop-card">
     <h3>Acquisti</h3>
@@ -152,13 +142,15 @@
           {@const quantity = quantityFor(item.reference)}
           {@const key = referenceKey(item.reference)}
           {#if item.price}
+            {@const price = formatPrice(item.price)}
             {@const quantityStep = item.price.quantityStep ?? 1}
             {@const nextQuantity = nextPurchaseQuantity(quantity, quantityStep)}
             <li>
               <div class="shop-row-summary">
                 <strong>{item.name}</strong>
-                <span class="campaign-muted">{formatCoins({[item.price.currency]: item.price.amount}) || '0 mr'} · {item.sourceName}</span>
-                {#if quantityStep > 1}<small class="campaign-muted">Acquisto in multipli di {quantityStep}</small>{/if}
+                <span class="campaign-muted">{price.unit} · {item.sourceName}</span>
+                {#if price.lot}<small class="campaign-muted">Lotto da {price.lot}</small>{/if}
+                {#if price.original !== price.unit}<small class="campaign-muted">Prezzo originale: {price.original}</small>{/if}
               </div>
               <div class="shop-row-actions campaign-actions">
                 <button type="button" aria-expanded={inspected === key} aria-label={`Dettagli di ${item.name}`}
@@ -200,7 +192,10 @@
             <div class="shop-row-summary">
               <strong>{name}</strong>
               {#if quote}
-                <span class="campaign-muted">{formatCoins({[quote.price.currency]: quote.price.amount}) || '0 mr'} per unità · {formatCopper(quote.totalCopper)} in totale</span>
+                {@const price = formatPrice(quote.price)}
+                <span class="campaign-muted">{price.unit} per unità · {formatCopper(quote.totalCopper)} in totale</span>
+                {#if price.lot}<small class="campaign-muted">Lotto da {price.lot}</small>{/if}
+                {#if price.original !== price.unit}<small class="campaign-muted">Prezzo originale: {price.original}</small>{/if}
               {/if}
               {#each cartIssues.filter(issue => issue.path === `/purchases/${index}` || issue.path.startsWith(`/purchases/${index}/`)) as issue}
                 <span class="campaign-problem" role="alert">{diagnosticLabel(issue)}</span>
@@ -257,12 +252,13 @@
 
 <style>
   .equipment-step, .shop-card { display: grid; gap: .9rem; min-width: 0; }
-  .shop-card h3, .shop-card h4, .shop-card p { margin: 0; overflow-wrap: anywhere; }
-  .shop-source, .shop-row-summary, .shop-search { display: grid; gap: .35rem; }
-  .shop-items { margin: 0; padding-inline-start: 1.25rem; }
-  .shop-totals { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .5rem; }
+  .shop-card h3, .shop-card p { margin: 0; overflow-wrap: anywhere; }
+  .shop-row-summary, .shop-search { display: grid; gap: .35rem; }
+  .shop-balance { position: sticky; inset-block-start: .45rem; z-index: 1; background: var(--surface); }
+  .shop-balance details summary { cursor: pointer; min-block-size: 2rem; }
+  .shop-totals { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
   .shop-totals div { padding: .6rem .7rem; border: 1px solid var(--border, #ffffff24); border-radius: .55rem; }
-  .shop-totals dd { margin: .25rem 0 0; font-weight: 700; }
+  .shop-totals dd { margin: .25rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
   .shop-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
   .shop-rows > li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .65rem; padding-block: .45rem; }
   .shop-rows > li + li { border-top: 1px solid var(--border, #ffffff24); }

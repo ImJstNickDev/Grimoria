@@ -7,8 +7,8 @@ use axum::{
     routing::get,
 };
 use grimoria_compendium::builder::{
-    BuilderInput, BuilderResult, DerivedValue, EntryRef, OriginRules, evaluate as evaluate_build,
-    evaluate_advancement,
+    BuilderInput, BuilderResult, DerivedValue, Diagnostic, EntryRef, OriginRules,
+    evaluate_advancement, evaluate_draft as evaluate_build, guided_background_issue,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +28,7 @@ use crate::platform::{
 
 const ARMOR_CLASS: &str = "armor.class";
 const ARMOR_RULE: &str = "La Classe Armatura senza protezioni parte da 10 più il modificatore di Destrezza. L’equipaggiamento e le regole del personaggio possono cambiarla.";
+pub(super) const BACKGROUND_NOT_SELECTABLE: &str = "guided_background_unavailable";
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -182,6 +183,9 @@ impl PolicyContext {
     pub(super) fn prepare(&self, build: &BuilderInput, catalog: &ResolvedCatalog) -> BuilderInput {
         let mut prepared = build.clone();
         prepared.origin_rules = self.origin_rules;
+        prepared
+            .historical_references
+            .extend(catalog.pinned_creation_language_rules().cloned());
         prepared.overrides.clear();
         prepared.prerequisite_waivers = self
             .waivers
@@ -296,6 +300,7 @@ pub(super) async fn evaluate(
     catalog: &ResolvedCatalog,
     build: &BuilderInput,
     input: &ArmorClassInput,
+    saved: &BuilderInput,
 ) -> Result<GuidedEvaluation> {
     let policy = super::performance::phase("policy");
     let mut context = load_context(tx, campaign, Some(draft), input.clone(), 0).await?;
@@ -309,12 +314,56 @@ pub(super) async fn evaluate(
         context.origin_rules = OriginRules::Compatibility2024;
     }
     drop(policy);
-    let input = super::performance::phase("rule_input");
+    let rule_input = super::performance::phase("rule_input");
     let entries = catalog.entries();
-    let prepared = context.prepare(build, catalog);
-    drop(input);
+    let mut prepared = context.prepare(build, catalog);
+    let background_issue = prepared.background.as_ref().and_then(|reference| {
+        let Some(entry) = catalog.find_active(reference).filter(|entry| entry.engine.kind == "background") else {
+            return Some("Il background non è disponibile. Il Dungeon Master può verificare i manuali attivi.");
+        };
+        let row = &entry.engine;
+        if context.origin_rules != OriginRules::Compatibility2024
+            || (row.edition == "2014" && saved.background.as_ref() == Some(reference))
+        {
+            return None;
+        }
+        guided_background_issue(&row.edition, row.homebrew, &row.data)
+    });
+    if background_issue.is_some() {
+        prepared.background = None;
+    }
+    drop(rule_input);
     let _rules = super::performance::phase("rules");
-    Ok(context.finish(evaluate_build(&entries, &prepared)))
+    let mut result = evaluate_build(
+        &entries,
+        &prepared,
+        saved.origin_ability_allocation.as_ref(),
+    );
+    for choice in result.choices.iter_mut().filter(|choice| choice.subclass) {
+        for option in &mut choice.options {
+            if let Some(entry) = option
+                .entry
+                .as_ref()
+                .and_then(|reference| catalog.find(reference))
+            {
+                option.source_name = Some(entry.metadata.source_name.clone());
+                option.edition = Some(entry.metadata.edition.clone());
+                option.historical = !entry.engine.selectable;
+            }
+        }
+    }
+    if let Some(message) = background_issue {
+        result.complete = false;
+        result
+            .issues
+            .retain(|issue| issue.path != "/background" || issue.code != "required");
+        result.issues.push(Diagnostic::new(
+            "/background",
+            BACKGROUND_NOT_SELECTABLE,
+            message,
+        ));
+    }
+    Ok(context.finish(result))
 }
 
 pub(super) async fn sheet_context(

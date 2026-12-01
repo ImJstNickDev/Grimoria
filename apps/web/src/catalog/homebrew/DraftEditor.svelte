@@ -38,6 +38,7 @@
   function changeKind(event: Event) {
     entry.kind = (event.currentTarget as HTMLSelectElement).value;
     entry.data = defaultData(entry.kind);
+    if (entry.kind !== 'species' && entry.kind !== 'lineage') delete entry.thumbnail;
     updateId();
   }
 
@@ -156,6 +157,18 @@
       </ul>
     {:else}
       <p class="shell-hint">Nessuna illustrazione nella bozza.</p>
+    {/if}
+  </section>
+{/if}
+
+{#if entry.thumbnail}
+  <section class="brew-section" aria-labelledby={`${uid}-thumbnail`}>
+    <h3 id={`${uid}-thumbnail`}>Miniatura</h3>
+    <p class="shell-hint">Miniatura ereditata dalla voce di origine.</p>
+    {#if !readonly}
+      <button class="shell-button shell-plain" type="button" onclick={() => delete entry.thumbnail}>
+        Rimuovi miniatura
+      </button>
     {/if}
   </section>
 {/if}

@@ -32,12 +32,30 @@ const diagnostics: Record<string, string> = {
   missing_class: 'Scegli una classe.',
   missing_abilities: 'Assegna i punteggi di caratteristica.',
   invalid_choice_count: 'Completa il numero di scelte richieste.',
+  duplicate_proficiency: 'Competenza già acquisita.',
   duplicate_choice: 'Ogni opzione va scelta una sola volta.',
   prerequisite_not_met: 'Manca un prerequisito per questa scelta.',
 };
 
 export function diagnosticLabel(issue: Diagnostic) {
+  const count = issue.count ?? 1;
+  if (issue.code === 'grant_unavailable' && count > 1) {
+    return unavailableGrantsLabel(count);
+  }
   return diagnostics[issue.code] ?? issue.message;
+}
+
+function unavailableGrantsLabel(count: number) {
+  return `${count} benefici non disponibili. Il Dungeon Master può verificare i manuali attivi.`;
+}
+
+export function wizardIssueLabels(issues: Diagnostic[]) {
+  const missingGrants = issues.filter(issue => issue.code === 'grant_unavailable');
+  const count = missingGrants.reduce((total, issue) => total + (issue.count ?? 1), 0);
+  const labels = new Set(issues.filter(issue => issue.code !== 'grant_unavailable').map(diagnosticLabel));
+  if (count > 1) labels.add(unavailableGrantsLabel(count));
+  else if (missingGrants[0]) labels.add(diagnosticLabel(missingGrants[0]));
+  return [...labels];
 }
 
 export function proficiencyLabel(key: string) {

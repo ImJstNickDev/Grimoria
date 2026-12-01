@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
+use grimoria_compendium::Relation;
 use grimoria_compendium::builder::{
     AbilityAssignment, AbilityMethod, Benefit, BuilderInput, CatalogEntry, EntryRef, OriginRules,
-    evaluate, evaluate_advancement,
+    evaluate, evaluate_advancement, guided_background_issue,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +25,7 @@ fn row(kind: &str, name: &str, data: Value) -> CatalogEntry {
         data,
         relations: Vec::new(),
         dependencies: BTreeMap::new(),
+        homebrew: false,
         selectable: true,
     }
 }
@@ -65,6 +67,59 @@ fn modern_background() -> CatalogEntry {
             }]
         }),
     )
+}
+
+#[test]
+fn guided_eligibility_checks_the_source_edition_mechanics_and_provenance() {
+    let updated = modern_background().data;
+    assert!(guided_background_issue("2014", false, &updated).is_none());
+    assert!(guided_background_issue("2024", false, &updated).is_none());
+    assert!(guided_background_issue("2014", false, &json!({})).is_some());
+    assert!(guided_background_issue("2024", false, &json!({})).is_some());
+    assert!(
+        guided_background_issue("2024", false, &json!({"originAbilityIncreases":"none"})).is_none()
+    );
+    let declared_compatible = json!({
+        "guidedCompatibility":"2024",
+        "modifiers":[modifier("wis", 1)]
+    });
+    assert!(guided_background_issue("2014", false, &declared_compatible).is_some());
+    assert!(guided_background_issue("2024", false, &declared_compatible).is_some());
+    assert!(guided_background_issue("2024", true, &declared_compatible).is_none());
+    assert!(
+        guided_background_issue("system", true, &json!({"guidedCompatibility":"historical"}))
+            .is_some()
+    );
+}
+
+#[test]
+fn upgraded_supplement_keeps_its_choice_ids_and_exposes_a_standard_allocation() {
+    let mut background = modern_background();
+    background.edition = "2014".into();
+    background.data["choices"][0]["step"] = json!("background");
+    background.data["choices"][0]["options"][0]["choices"][0]["step"] = json!("options");
+    let catalog = [
+        background,
+        row("class", "delver", json!({"hitDie":"d8"})),
+        row("species", "reedfolk", json!({})),
+    ];
+    let input = character(&catalog, "reedfolk", "scribe", 12);
+    let result = grimoria_compendium::builder::evaluate_draft(&catalog, &input, None);
+    let plan = result.origin_ability_plan.expect("standard ASI plan");
+    assert_eq!(plan.eligible, ["str", "dex", "wis"]);
+    assert_eq!(plan.combinations.len(), 7);
+    assert!(
+        result
+            .choices
+            .iter()
+            .any(|choice| choice.id.ends_with("/ability-package")
+                && choice.step == grimoria_compendium::builder::ChoiceStep::Abilities)
+    );
+    assert!(plan.combinations.iter().all(|plan| {
+        plan.choices
+            .keys()
+            .any(|id| id.ends_with("/ability-package"))
+    }));
 }
 
 fn character(
@@ -113,6 +168,67 @@ fn select(input: &mut BuilderInput, catalog: &[CatalogEntry], suffix: &str, opti
     input
         .choices
         .insert(choice.id.clone(), vec![option.to_owned()]);
+}
+
+#[test]
+fn missing_species_grants_are_counted_without_exposing_targets() {
+    let mut species = row(
+        "species",
+        "reedfolk",
+        json!({
+            "grants": [
+                {"kind":"proficiency","entry":{"target":"language.legacy.cipher"}},
+                {"kind":"proficiency","entry":{"target":"proficiency.legacy.instrument"}},
+                {"kind":"proficiency","entry":{"target":"language.legacy.cipher"}}
+            ]
+        }),
+    );
+    species.relations.push(Relation {
+        kind: "grants".into(),
+        target: "language.legacy.cipher".into(),
+    });
+    let background = row("background", "scribe", json!({}));
+    let class = row("class", "delver", json!({"hitDie":"d8"}));
+    let input = character(
+        &[species.clone(), background.clone(), class.clone()],
+        "reedfolk",
+        "scribe",
+        12,
+    );
+    let result = evaluate(
+        &[species.clone(), background.clone(), class.clone()],
+        &input,
+    );
+    assert!(!result.complete);
+    let issues: Vec<_> = serde_json::to_value(result.issues)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|issue| issue["code"] == "grant_unavailable")
+        .cloned()
+        .collect();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["path"], "species");
+    assert_eq!(issues[0]["count"], 2);
+    assert!(!issues[0].to_string().contains(".legacy."));
+
+    let language = row("language", "cipher", json!({}));
+    let proficiency = row("proficiency", "instrument", json!({}));
+    species.data["grants"][0]["entry"]["target"] = json!(language.reference.entry_id);
+    species.data["grants"][1]["entry"]["target"] = json!(proficiency.reference.entry_id);
+    species.data["grants"][2]["entry"]["target"] = json!(language.reference.entry_id);
+    species.relations[0].target = language.reference.entry_id.clone();
+    let result = evaluate(&[species, background, class, language, proficiency], &input);
+    assert!(result.complete, "{:?}", result.issues);
+    assert_eq!(
+        result
+            .grants
+            .iter()
+            .filter(|grant| matches!(grant.benefit, Benefit::Proficiency { .. }))
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -464,4 +580,234 @@ fn legacy_background_reports_when_no_origin_feat_is_available_at_creation() {
     assert_eq!(result.issues.len(), 1);
     assert_eq!(result.issues[0].path, feat.id);
     assert_eq!(result.issues[0].code, "origin_feat_unavailable");
+}
+
+#[test]
+fn draft_projects_declared_nested_ids_and_uses_them_to_apply_both_distributions() {
+    use grimoria_compendium::builder::{OriginAbilityAllocation, evaluate_draft};
+
+    let catalog = [
+        modern_background(),
+        row("class", "delver", json!({"hitDie": "d8"})),
+        row("species", "plainfolk", json!({})),
+    ];
+    let mut input = character(&catalog, "plainfolk", "scribe", 18);
+    let result = evaluate_draft(&catalog, &input, None);
+    let plan = result.origin_ability_plan.unwrap();
+    assert_eq!(plan.eligible, ["str", "dex", "wis"]);
+    assert_eq!(plan.combinations.len(), 7);
+    assert_eq!(plan.source, catalog[0].reference);
+    for (increases, strength, parent, child) in [
+        (
+            BTreeMap::from([("str".into(), 2), ("dex".into(), 1)]),
+            20.0,
+            "split",
+            "strength-dexterity",
+        ),
+        (
+            BTreeMap::from([("str".into(), 1), ("dex".into(), 1), ("wis".into(), 1)]),
+            19.0,
+            "spread",
+            "all",
+        ),
+    ] {
+        input.origin_ability_allocation = Some(OriginAbilityAllocation {
+            source: plan.source.clone(),
+            increases,
+        });
+        let result = evaluate_draft(&catalog, &input, None);
+        assert!(result.complete, "{:?}", result.issues);
+        assert_eq!(result.stats.values["ability.str"].value, strength);
+        assert_eq!(result.stats.values["ability.str"].base, 18.0);
+        let root = format!("{}/background/ability-package", plan.source.key());
+        let nested = format!("{}/{root}/{parent}/{parent}", plan.source.key());
+        assert_eq!(result.retained_choices[&root], [parent]);
+        assert_eq!(result.retained_choices[&nested], [child]);
+        assert!(result.draft_origin_ability_allocation.is_none());
+    }
+}
+
+#[test]
+fn partial_draft_preserves_only_choices_viable_under_an_authorized_distribution() {
+    use grimoria_compendium::builder::{OriginAbilityAllocation, evaluate_draft};
+
+    let class = row(
+        "class",
+        "delver",
+        json!({
+            "hitDie": "d8",
+            "levels": [{"level": 1, "choices": [{"id": "training", "min": 0, "max": 2, "options": [
+                {"id": "strength", "prerequisites": [{"kind": "ability", "ability": "str", "minimum": 14}]},
+                {"id": "constitution", "prerequisites": [{"kind": "ability", "ability": "con", "minimum": 14}]}
+            ]}]}]
+        }),
+    );
+    let catalog = [
+        modern_background(),
+        class,
+        row("species", "plainfolk", json!({})),
+    ];
+    let mut input = character(&catalog, "plainfolk", "scribe", 12);
+    let result = evaluate_draft(&catalog, &input, None);
+    let id = result
+        .choices
+        .iter()
+        .find(|row| row.id.ends_with("/training"))
+        .unwrap()
+        .id
+        .clone();
+    input
+        .choices
+        .insert(id.clone(), vec!["strength".into(), "constitution".into()]);
+    let partial = OriginAbilityAllocation {
+        source: catalog[0].reference.clone(),
+        increases: BTreeMap::from([("dex".into(), 1)]),
+    };
+    let result = evaluate_draft(&catalog, &input, Some(&partial));
+    assert_eq!(
+        result.draft_origin_ability_allocation.as_ref(),
+        Some(&partial)
+    );
+    assert!(!result.complete);
+    assert!(
+        result
+            .issues
+            .iter()
+            .any(|issue| issue.code == "incomplete_origin_ability_allocation")
+    );
+    assert_eq!(result.stats.values["ability.dex"].value, 12.0);
+    assert_eq!(result.retained_choices[&id], ["strength"]);
+    assert!(
+        !result
+            .grants
+            .iter()
+            .any(|grant| grant.source == catalog[0].reference)
+    );
+    input.origin_ability_allocation = Some(OriginAbilityAllocation {
+        source: partial.source.clone(),
+        increases: BTreeMap::new(),
+    });
+    let cleared = evaluate_draft(&catalog, &input, Some(&partial));
+    assert!(cleared.draft_origin_ability_allocation.is_none());
+    assert_eq!(
+        cleared.retained_choices.get(&id),
+        Some(&vec!["strength".into()])
+    );
+    input.origin_ability_allocation = None;
+    assert_eq!(
+        evaluate_draft(&catalog, &input, None).retained_choices[&id],
+        ["strength"]
+    );
+    input.origin_ability_allocation = Some(OriginAbilityAllocation {
+        source: partial.source,
+        increases: BTreeMap::from([("dex".into(), 2), ("wis".into(), 1)]),
+    });
+    assert!(
+        !evaluate_draft(&catalog, &input, None)
+            .retained_choices
+            .contains_key(&id)
+    );
+}
+
+#[test]
+fn invalid_draft_vectors_are_reported_without_applying_origin_increases() {
+    use grimoria_compendium::builder::{OriginAbilityAllocation, evaluate_draft};
+
+    let catalog = [
+        modern_background(),
+        row("class", "delver", json!({"hitDie": "d8"})),
+        row("species", "plainfolk", json!({})),
+    ];
+    let mut input = character(&catalog, "plainfolk", "scribe", 19);
+    for increases in [
+        BTreeMap::from([("str".into(), 3)]),
+        BTreeMap::from([("dex".into(), 2), ("wis".into(), 2)]),
+        BTreeMap::from([("cha".into(), 1)]),
+        BTreeMap::from([("str".into(), 2)]),
+    ] {
+        input.origin_ability_allocation = Some(OriginAbilityAllocation {
+            source: catalog[0].reference.clone(),
+            increases,
+        });
+        let result = evaluate_draft(&catalog, &input, None);
+        assert!(!result.complete);
+        assert!(
+            result
+                .issues
+                .iter()
+                .any(|issue| issue.code == "invalid_draft_origin_ability_allocation")
+        );
+        assert!(result.draft_origin_ability_allocation.is_none());
+        assert!(
+            !result
+                .grants
+                .iter()
+                .any(|grant| grant.source == catalog[0].reference)
+        );
+    }
+}
+
+#[test]
+fn saved_legacy_background_exposes_all_six_abilities_with_original_choice_ids() {
+    use grimoria_compendium::builder::{OriginAbilityAllocation, evaluate_draft};
+
+    let catalog = [
+        row("background", "sailmaker", json!({})),
+        row("class", "delver", json!({"hitDie": "d8"})),
+        row("species", "plainfolk", json!({})),
+        row("feat", "trail", json!({"category": "origin"})),
+    ];
+    let mut input = character(&catalog, "plainfolk", "sailmaker", 12);
+    input.origin_ability_allocation = Some(OriginAbilityAllocation {
+        source: catalog[0].reference.clone(),
+        increases: BTreeMap::from([("con".into(), 1), ("int".into(), 2)]),
+    });
+    let result = evaluate_draft(&catalog, &input, None);
+    let plan = result.origin_ability_plan.unwrap();
+    assert_eq!(plan.eligible, ["str", "dex", "con", "int", "wis", "cha"]);
+    assert_eq!(plan.combinations.len(), 50);
+    let root = format!(
+        "{}/background/origin-ability-increases",
+        catalog[0].reference.key()
+    );
+    assert_eq!(result.retained_choices[&root], ["con-1-int-2"]);
+    assert_eq!(result.stats.values["ability.int"].value, 14.0);
+}
+
+#[test]
+fn custom_homebrew_and_backgrounds_without_increases_keep_their_own_controls() {
+    use grimoria_compendium::builder::evaluate_draft;
+
+    let plain = row(
+        "background",
+        "plain",
+        json!({"originAbilityIncreases":"none"}),
+    );
+    let mut custom = row(
+        "background",
+        "custom",
+        json!({"guidedCompatibility":"2024", "abilityOptions":[
+            {"choose":1,"abilities":["cha","int"],"increase":1}
+        ]}),
+    );
+    custom.homebrew = true;
+    let catalog = [
+        plain,
+        custom,
+        row("class", "delver", json!({"hitDie": "d8"})),
+        row("species", "plainfolk", json!({})),
+    ];
+    for (background, has_choice) in [("plain", false), ("custom", true)] {
+        let input = character(&catalog, "plainfolk", background, 12);
+        let result = evaluate_draft(&catalog, &input, None);
+        assert!(result.origin_ability_plan.is_none());
+        assert_eq!(
+            result
+                .choices
+                .iter()
+                .any(|choice| choice.id.ends_with("/ability-increase-1")),
+            has_choice
+        );
+        assert_eq!(result.complete, !has_choice);
+    }
 }

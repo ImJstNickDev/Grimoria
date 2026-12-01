@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changePurchaseQuantity, formatCoins, formatCopper, nextPurchaseQuantity } from '../src/builder/steps/equipment.ts';
+import { changePurchaseQuantity, formatCoins, formatCopper, formatPrice, nextPurchaseQuantity } from '../src/builder/steps/equipment.ts';
 
 const packId = 'manual';
 const packVersion = '1.0.0';
@@ -39,4 +39,21 @@ test('bulk pricing starts at one payable lot and repairs invalid old quantities'
 
 test('fractional per-unit prices retain precision in Italian', () => {
   assert.equal(formatCoins({cp: 0.2}), '0,2 mr');
+});
+
+test('large copper quotes use gold while preserving the original denomination', () => {
+  assert.deepEqual(formatPrice({amount: 4000000, originalAmount: '4000000', currency: 'cp', lotCopper: 4000000}), {
+    unit: '40.000 mo', original: '4.000.000 mr', lot: undefined,
+  });
+  assert.equal(formatCopper(4000006), '40.000 mo, 6 mr');
+  assert.equal(formatCoins({pp: 2, ep: 3, cp: 4000000}), '2 mp, 3 me, 4.000.000 mr');
+});
+
+test('fractional prices stay exact and expose the payable lot', () => {
+  assert.deepEqual(formatPrice({amount: 0.2, originalAmount: '0.2', currency: 'cp', lotCopper: 1, quantityStep: 5}), {
+    unit: '0,2 mr', original: '0,2 mr', lot: '5 per 1 mr',
+  });
+  assert.deepEqual(formatPrice({amount: 1.2625, originalAmount: '1.2625', currency: 'gp', lotCopper: 505, quantityStep: 4}), {
+    unit: '1 mo, 2 ma, 6,25 mr', original: '1,2625 mo', lot: '4 per 5 mo, 5 mr',
+  });
 });

@@ -50,6 +50,66 @@ fn package_with_illustration(path: &str, content: &[u8]) -> Vec<u8> {
     zip_pack(&pack, vec![(path, content)])
 }
 
+#[test]
+fn species_thumbnails_are_manifest_bound_static_webp() {
+    let path = "assets/portrait.webp";
+    let mut image = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(320, 320)
+        .write_to(&mut image, ImageFormat::WebP)
+        .unwrap();
+    let bytes = image.into_inner();
+    let mut pack = synthetic_pack();
+    let entry = &mut pack["entries"][0];
+    entry["id"] = json!(format!(
+        "species.{}.portrait",
+        entry["source"].as_str().unwrap()
+    ));
+    entry["kind"] = json!("species");
+    entry["data"] = json!({});
+    entry["relations"] = json!([]);
+    entry["thumbnail"] = json!(path);
+    pack["entries"].as_array_mut().unwrap().truncate(1);
+    pack["manifest"]["assets"] = assets_for(path, &bytes);
+    decode_archive(&zip_pack(&pack, vec![(path, &bytes)])).unwrap();
+
+    pack["entries"][0]["thumbnailSource"] = json!("rule.test.source");
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, &bytes)]),
+        "/entries/0/thumbnailSource",
+        "invalid_thumbnail_source",
+    );
+    pack["entries"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("thumbnailSource");
+
+    pack["entries"][0]["thumbnail"] = json!("assets/missing.webp");
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, &bytes)]),
+        "/entries/0/thumbnail",
+        "unknown_asset",
+    );
+    pack["entries"][0]["thumbnail"] = json!(path);
+    pack["manifest"]["assets"] = assets_for(path, b"not an image");
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, b"not an image")]),
+        path,
+        "invalid_thumbnail",
+    );
+
+    let mut small = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(80, 80)
+        .write_to(&mut small, ImageFormat::WebP)
+        .unwrap();
+    let small = small.into_inner();
+    pack["manifest"]["assets"] = assets_for(path, &small);
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, &small)]),
+        path,
+        "invalid_thumbnail",
+    );
+}
+
 fn zip_pack(pack: &Value, files: Vec<(&str, &[u8])>) -> Vec<u8> {
     let manifest = serde_json::to_vec(&pack["manifest"]).unwrap();
     let entries = serde_json::to_vec(&pack["entries"]).unwrap();
@@ -277,4 +337,76 @@ fn rejects_oversized_and_animated_illustrations() {
         assert_eq!(errors[0].code, "invalid_illustration");
         assert_eq!(errors[0].message, "Illustration must be a static image");
     }
+}
+
+#[test]
+fn json_and_zip_keep_exact_prices_and_legacy_numeric_spelling() {
+    let mut pack = synthetic_pack();
+    let make = |kind, id, data| {
+        json!({
+            "kind":kind,"id":id,"source":"glass2024","revision":1,"visibility":"public",
+            "translations":{"en":{"name":"A synthetic fixture","description":"Example."}},
+            "data":data,"relations":[]
+        })
+    };
+    let row = |amount, label| {
+        make(
+            "item",
+            label,
+            json!({
+                "weightLb":101,
+                "cost":{"amount":amount,"currency":{"target":"currency.glass2024.gold"}}
+            }),
+        )
+    };
+    pack["entries"].as_array_mut().unwrap().extend([
+        make(
+            "currency",
+            "currency.glass2024.gold",
+            json!({"symbol":"gp"}),
+        ),
+        row(102, "item.glass2024.large"),
+        row(103, "item.glass2024.maximum"),
+        row(104, "item.glass2024.too-expensive"),
+        row(105, "item.glass2024.ordinary"),
+    ]);
+    let raw = |value: &Value| {
+        value
+            .to_string()
+            .replace("\"weightLb\":101", "\"weightLb\":1.00e+3")
+            .replace("\"amount\":102", "\"amount\":80000000000000.01")
+            .replace("\"amount\":103", "\"amount\":90071992547409.91")
+            .replace("\"amount\":104", "\"amount\":90071992547409.92")
+            .replace("\"amount\":105", "\"amount\":0.200")
+    };
+    let plain =
+        grimoria_compendium::parse_pack(&serde_json::from_str(&raw(&pack)).unwrap()).unwrap();
+    let archived = decode_archive(&zip(
+        &[
+            (MANIFEST, pack["manifest"].to_string().as_bytes()),
+            (ENTRIES, raw(&pack["entries"]).as_bytes()),
+        ],
+        CompressionMethod::Stored,
+    ))
+    .unwrap();
+    assert_eq!(json!(plain), json!(archived.pack));
+    let prices: Vec<_> = plain.entries[3..]
+        .iter()
+        .map(|entry| entry.data["cost"]["amount"].to_string())
+        .collect();
+    assert_eq!(
+        prices,
+        [
+            "80000000000000.01",
+            "90071992547409.91",
+            "90071992547409.92",
+            "0.2"
+        ]
+    );
+    assert_eq!(plain.entries[3].data["weightLb"].to_string(), "1000.0");
+    let digits_outside_storage = raw(&pack).replace("80000000000000.01", "1e-16384");
+    let errors =
+        grimoria_compendium::parse_pack(&serde_json::from_str(&digits_outside_storage).unwrap())
+            .unwrap_err();
+    assert_eq!(errors[0].path, "/entries/3/data");
 }

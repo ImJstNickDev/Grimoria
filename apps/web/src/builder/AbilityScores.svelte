@@ -1,17 +1,28 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { catalogName } from './api';
-  import type { Ability, AbilityAssignment, CatalogOption, DerivedContribution, Evaluation } from './api';
+  import type { Ability, AbilityAssignment, CatalogOption, DerivedContribution, EntryRef, Evaluation, OriginIncreases } from './api';
   import { abilityLabels, abilityMethods } from './labels';
+  import { allocationValues } from './origin-abilities';
+  import type { AllocationValue } from './origin-abilities';
+  import { sameEntry } from './origin-progression';
   import { abilityBreakdown, canAdjustPointBuy, pointBuyBudget, pointBuyCosts, pointBuySpent, standardArray } from './stats-steps';
 
-  let {value, evaluation = null, options = [], onChange, disabled = false, pending = false, children}: {
+  let {value, evaluation = null, options = [], onChange, disabled = false, pending = false, origin, children}: {
     value: AbilityAssignment | null | undefined;
     evaluation?: Evaluation | null;
     options?: readonly CatalogOption[];
     onChange: (value: AbilityAssignment) => void;
     disabled?: boolean;
     pending?: boolean;
+    origin?: {
+      source: EntryRef;
+      eligible: Ability[];
+      increases: OriginIncreases;
+      remaining: number;
+      canSelect: (ability: Ability, amount: AllocationValue) => boolean;
+      select: (ability: Ability, amount: AllocationValue) => void;
+    };
     children?: Snippet<[string | undefined]>;
   } = $props();
 
@@ -75,8 +86,18 @@
   {@render children?.(value ? tableId : undefined)}
 
   {#if value}
+    {#if origin}
+      <div class="origin-status">
+        <p class="origin-source"><strong>Aumenti d’origine</strong><span>{catalogName(origin.source, options)}</span></p>
+        <p id={formId + '-origin'} class="origin-budget" aria-live="polite">
+          {#if origin.remaining === 1}<strong>1</strong> punto da assegnare
+          {:else}<strong>{origin.remaining}</strong> punti da assegnare{/if}
+        </p>
+      </div>
+    {/if}
     <!-- svelte-ignore a11y_no_redundant_roles (The compact layout uses CSS grid to render the table.) -->
-    <table id={tableId} class="ability-table" aria-label="Punteggi per caratteristica" aria-busy={pending} role="table">
+    <table id={tableId} class="ability-table" class:with-origin={origin}
+      aria-label="Punteggi per caratteristica" aria-busy={pending} role="table">
       <thead>
         <tr>
           <th scope="col" role="columnheader">Caratteristica</th>
@@ -92,6 +113,10 @@
           {@const score = value.scores[key]}
           {@const fieldId = formId + '-' + key}
           {@const row = abilityBreakdown(key, value, evaluation)}
+          {@const inlineOrigin = origin?.eligible.includes(key) ? origin : undefined}
+          {@const otherIncreases = inlineOrigin
+            ? row.increases.filter(increase => !sameEntry(increase.source, inlineOrigin.source))
+            : row.increases}
           <!-- svelte-ignore a11y_no_redundant_roles (The compact layout uses CSS grid.) -->
           <tr role="row" class:has-increase={row.increases.length > 0}>
             <th scope="row" role="rowheader" class="ability-name">{abilityLabels[key]}</th>
@@ -133,18 +158,31 @@
                 {/if}
               </div>
             </td>
-            <td role="cell" class="increases">
+            <td role="cell" class="increases" class:inline-origin={inlineOrigin}>
               <span class="measure" aria-hidden="true">Aumenti</span>
-              {#if row.increases.length}
+              {#if inlineOrigin}
+                <div class="origin-pips" role="group" aria-label={'Aumenti d’origine di ' + abilityLabels[key]} aria-describedby={formId + '-origin'}>
+                  {#each allocationValues as amount (amount)}
+                    <label class="pip">
+                      <input type="radio" name={fieldId + '-origin'} value={amount}
+                        checked={(inlineOrigin.increases[key] ?? 0) === amount}
+                        disabled={!inlineOrigin.canSelect(key, amount)}
+                        onchange={() => inlineOrigin.select(key, amount)} />
+                      <span>{amount === 0 ? '0' : '+' + amount}</span>
+                    </label>
+                  {/each}
+                </div>
+              {/if}
+              {#if otherIncreases.length}
                 <ul>
-                  {#each row.increases as increase}
+                  {#each otherIncreases as increase}
                     <li>
                       <strong>{contributionLabel(increase)}</strong>
                       {#if increase.source}<span>{catalogName(increase.source, options)}</span>{/if}
                     </li>
                   {/each}
                 </ul>
-              {:else}
+              {:else if !inlineOrigin}
                 <span class="empty">—</span>
               {/if}
             </td>
@@ -242,6 +280,60 @@
   .total { font-weight: 600; }
   .has-increase .total { color: var(--gold); }
 
+  .origin-status {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .3rem 1rem;
+    color: var(--muted);
+    font-size: .9rem;
+  }
+  .origin-status p { margin: 0; }
+  .origin-status strong { color: var(--ink); }
+  .origin-source { display: flex; flex-wrap: wrap; column-gap: .35rem; }
+  .origin-source span::before { content: '·'; margin-inline-end: .35rem; }
+  .origin-budget, .origin-budget strong { color: var(--gold); }
+  .origin-budget { font-variant-numeric: tabular-nums; }
+  .with-origin thead th:nth-child(3) { width: 30%; }
+  .origin-pips {
+    display: inline-grid;
+    grid-template-columns: repeat(3, minmax(2.75rem, 1fr));
+    gap: .2rem;
+  }
+  .inline-origin ul { margin-block-start: .35rem; }
+  .pip { position: relative; }
+  .pip input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .pip span {
+    display: flex;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+    gap: .25rem;
+    border: 1px solid var(--border);
+    border-radius: .35rem;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: .88rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .pip span::before { content: ''; width: .43rem; height: .43rem; border: 1px solid currentColor; border-radius: 50%; }
+  .pip input:checked + span { border-color: var(--gold); color: var(--gold); background: color-mix(in srgb, var(--gold) 13%, var(--bg)); }
+  .pip input:checked + span::before { background: currentColor; }
+  .pip input:hover:not(:disabled) + span { border-color: var(--gold); }
+  .pip input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .pip input:disabled { cursor: default; }
+  .pip input:disabled:not(:checked) + span { opacity: .46; }
+
   @container abilities (width < 36rem) {
     .ability-table, .ability-table tbody { display: grid; gap: .6rem; }
     .ability-table { border: 0; background: transparent; }
@@ -266,9 +358,15 @@
     }
 
     .ability-table tbody :where(td, th) { padding: 0; border: 0; text-align: left; }
+    .with-origin tbody tr { grid-template-columns: minmax(0, 1fr) minmax(8.65rem, 1fr); column-gap: .65rem; }
     .ability-name { grid-column: 1 / -1; }
     .measure { display: block; margin-block-end: .15rem; }
     .point-buy { gap: .25rem; }
     .point-buy-value small { font-size: .73rem; }
+  }
+
+  @container abilities (width < 17.5rem) {
+    .with-origin tbody tr { grid-template-columns: 1fr 1fr; }
+    .with-origin .score-base, .with-origin .increases { grid-column: 1 / -1; }
   }
 </style>

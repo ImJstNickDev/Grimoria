@@ -8,7 +8,21 @@
     WHERE NOT c.is_current OR EXISTS (SELECT FROM visible v
         WHERE (v.release_id,v.entry_id)=(t.release_id,t.entry_id))
 )
-SELECT e.release_id, l.summary, l.description, e.entry,
+, price_currencies AS (
+    SELECT a.release_id,a.entry_id,e.entry
+    FROM authorized a JOIN grimoria.catalog_entries e USING(release_id,entry_id)
+    WHERE e.kind='currency' AND (
+        NOT (SELECT is_current FROM chosen)
+        OR EXISTS (SELECT FROM visible v WHERE (v.release_id,v.entry_id)=(a.release_id,a.entry_id))
+    )
+)
+SELECT v.release_id, l.summary, l.description, v.entry,
+    coalesce(price.value, CASE WHEN price.custom_amount IS NOT NULL THEN (
+        SELECT jsonb_strip_nulls(jsonb_build_object(
+            'amount', price.custom_amount, 'symbol', price.custom_symbol, 'name', currency.summary->'name'
+        ))
+        FROM grimoria.catalog_localized_entry(price.currency_release,price.currency_entry,$7) currency
+    ) END) AS price,
     ARRAY(SELECT DISTINCT target_entry_id FROM edges) AS allowed_targets,
     to_jsonb(ARRAY(
         SELECT jsonb_build_object('kind',kind,'target',target_entry_id,
@@ -25,5 +39,5 @@ SELECT e.release_id, l.summary, l.description, e.entry,
         CROSS JOIN LATERAL grimoria.catalog_localized_entry(edge.target_release_id,edge.target_entry_id,$7) target
         ORDER BY edge.target_entry_id,edge.target_release_id
     )) ELSE '[]'::jsonb END AS links
-FROM chosen c JOIN grimoria.catalog_entries e USING(release_id,entry_id)
+FROM chosen c JOIN grimoria.catalog_entries v USING(release_id,entry_id)
 CROSS JOIN LATERAL grimoria.catalog_localized_entry(c.release_id,c.entry_id,$7) l

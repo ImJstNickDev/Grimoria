@@ -129,8 +129,12 @@ impl Plan {
             }
         }
         const TOKEN: &str = "/data/vtt/tokenAsset";
+        const THUMBNAIL: &str = "/thumbnail";
         if let Some(path) = entry.pointer(TOKEN).and_then(Value::as_str) {
             slots.push((TOKEN.into(), path.into()));
+        }
+        if let Some(path) = entry.pointer(THUMBNAIL).and_then(Value::as_str) {
+            slots.push((THUMBNAIL.into(), path.into()));
         }
         if slots.is_empty() {
             return Ok(());
@@ -171,8 +175,10 @@ impl Plan {
             .collect();
         let mut approved = BTreeMap::<String, Vec<String>>::new();
         for (slot, path) in slots {
-            let attached = if slot == TOKEN {
-                source.pointer(TOKEN).and_then(Value::as_str) == Some(path.as_str())
+            let attached = if slot == THUMBNAIL && source.get("thumbnailSource").is_some() {
+                false
+            } else if slot == TOKEN || slot == THUMBNAIL {
+                source.pointer(&slot).and_then(Value::as_str) == Some(path.as_str())
             } else {
                 allowed.contains(path.as_str())
             };

@@ -20,6 +20,7 @@ fn entry(id: &str, data: Value) -> CatalogEntry {
         data,
         relations: Vec::new(),
         dependencies: BTreeMap::new(),
+        homebrew: false,
         selectable: true,
     }
 }
@@ -163,13 +164,13 @@ fn kit_branches_preview_authorized_grants_and_nested_components_before_selection
     let result = serde_json::to_value(evaluate(&catalog, &input)).unwrap();
     let kit = choice(&result, "/initial-supplies");
     assert_eq!(kit["equipment"], true);
-    assert_eq!(kit["step"], "options");
+    assert_eq!(kit["step"], "equipment");
     assert_eq!(kit["options"].as_array().unwrap().len(), 3);
     assert_eq!(
         kit["options"][0]["benefits"],
         json!([
             {"kind":"entry", "entry":lantern.reference, "quantity":3, "name":"lantern"},
-            {"kind":"entry", "entry":copper.reference, "quantity":7, "name":"copper"}
+            {"kind":"entry", "entry":copper.reference, "quantity":7, "name":"copper", "coin":"cp"}
         ])
     );
     assert_eq!(
@@ -185,11 +186,31 @@ fn kit_branches_preview_authorized_grants_and_nested_components_before_selection
     let result = serde_json::to_value(evaluate(&catalog, &input)).unwrap();
     let component = choice(&result, "/tool");
     assert_eq!(component["equipment"], true);
-    assert_eq!(component["step"], "options");
+    assert_eq!(component["step"], "equipment");
     assert_eq!(component["parentChoiceId"], kit_id);
     assert_eq!(component["parentOptionId"], "a");
     assert_eq!(component["options"].as_array().unwrap().len(), 1);
     assert_eq!(component["options"][0]["id"], "public");
+    assert!(
+        result["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["path"] == component["id"] && issue["code"] == "required_choices")
+    );
+
+    input.choices.insert(
+        component["id"].as_str().unwrap().into(),
+        vec!["other".into()],
+    );
+    let result = serde_json::to_value(evaluate(&catalog, &input)).unwrap();
+    assert!(
+        result["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["path"] == component["id"] && issue["code"] == "invalid_choice")
+    );
 }
 
 #[test]
@@ -210,6 +231,9 @@ fn legacy_rule_kits_and_weapon_proficiencies_use_their_own_stages() {
                     {"id":"sabre", "grants":[{"kind":"proficiency", "entry":{"target":"weapon.demo.sabre"}}]}
                 ]}]}
             ]},
+                {"id":"weapon-option", "step":"options", "min":0, "max":1, "options":[
+                    {"id":"sabre", "entry":{"target":"weapon.demo.sabre"}}
+                ]},
                 {"id":"favorite", "step":"options", "min":0, "max":1, "options":[
                     {"id":"spark", "entry":{"target":"spell.demo.spark"}}
                 ]}
@@ -228,7 +252,7 @@ fn legacy_rule_kits_and_weapon_proficiencies_use_their_own_stages() {
     let result = serde_json::to_value(evaluate(&catalog, &input)).unwrap();
     let kit = choice(&result, "/starting-equipment-1");
     assert_eq!(kit["equipment"], true);
-    assert_eq!(kit["step"], "options");
+    assert_eq!(kit["step"], "equipment");
     let training = choice(&result, "/training");
     assert_eq!(training["equipment"], false);
     assert_eq!(training["step"], "proficiencies");
@@ -239,4 +263,5 @@ fn legacy_rule_kits_and_weapon_proficiencies_use_their_own_stages() {
     assert_eq!(training["options"][0]["benefits"][0]["kind"], "proficiency");
     assert_eq!(choice(&result, "/training-set")["step"], "proficiencies");
     assert_eq!(choice(&result, "/favorite")["step"], "options");
+    assert_eq!(choice(&result, "/weapon-option")["step"], "options");
 }

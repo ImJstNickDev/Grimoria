@@ -1,6 +1,6 @@
 use super::{
-    Benefit, CatalogEntry, ChoiceStep, Evaluation, Grant, Group, OptionRule, Value, is_equipment,
-    label, values,
+    Benefit, CatalogEntry, ChoiceStep, Evaluation, Grant, Group, OptionRule, Value, gaming,
+    is_equipment, label, values,
 };
 use crate::builder::{ChoiceBenefit, ChoiceSummary};
 
@@ -37,7 +37,9 @@ fn target_step(id: &str) -> Option<ChoiceStep> {
 
 fn grant_step(source: &CatalogEntry, grant: &Value) -> Option<ChoiceStep> {
     match grant["kind"].as_str()? {
-        "proficiency" => Some(ChoiceStep::Proficiencies),
+        "proficiency" | "expertise" => Some(ChoiceStep::Proficiencies),
+        "weaponMastery" => Some(ChoiceStep::Options),
+        "gamingSet" => Some(ChoiceStep::Equipment),
         "entry" => target_step(grant["entry"]["target"].as_str()?),
         "modifier"
             if matches!(source.kind.as_str(), "species" | "lineage" | "background")
@@ -56,12 +58,16 @@ fn common_step(mut steps: impl Iterator<Item = ChoiceStep>) -> Option<ChoiceStep
     steps.all(|step| step == first).then_some(first)
 }
 
-fn legacy_kit(id: &str) -> bool {
+pub(super) fn legacy_kit(id: &str) -> bool {
     // Older manual releases generated this ID even for branches described only by rules.
     id == "starting-equipment"
         || id
             .strip_prefix("starting-equipment-")
             .is_some_and(|number| number.parse::<u32>().is_ok())
+}
+
+pub(super) fn is_legacy_kit_path(path: &str) -> bool {
+    path.split('/').any(legacy_kit)
 }
 
 impl<'a> Evaluation<'a> {
@@ -72,28 +78,31 @@ impl<'a> Evaluation<'a> {
         parent: Option<&ChoiceParent>,
     ) -> Presentation {
         let inferred = self.infer_group_step(source, group);
-        let equipment = group.equipment.unwrap_or_else(|| {
-            group.step == Some(ChoiceStep::Equipment)
-                || inferred == Some(ChoiceStep::Equipment)
-                || legacy_kit(&group.id)
-                || parent.is_some_and(|parent| parent.presentation.equipment)
-        });
-        let step = group.step.unwrap_or_else(|| {
-            if equipment || inferred == Some(ChoiceStep::Equipment) {
-                ChoiceStep::Options
-            } else if let Some(step) = inferred {
-                step
-            } else if matches!(
-                source.kind.as_str(),
-                "class" | "subclass" | "feature" | "feat"
-            ) || parent
-                .is_some_and(|parent| parent.presentation.step == ChoiceStep::Features)
-            {
-                ChoiceStep::Features
-            } else {
-                ChoiceStep::Options
-            }
-        });
+        let equipment = group.equipment == Some(true)
+            || group.step == Some(ChoiceStep::Equipment)
+            || legacy_kit(&group.id)
+            || parent.is_some_and(|parent| parent.presentation.equipment)
+            || (group.step.is_none()
+                && group.equipment != Some(false)
+                && inferred == Some(ChoiceStep::Equipment));
+        let step = if equipment {
+            ChoiceStep::Equipment
+        } else {
+            group.step.unwrap_or_else(|| {
+                if let Some(step) = inferred.filter(|step| *step != ChoiceStep::Equipment) {
+                    step
+                } else if matches!(
+                    source.kind.as_str(),
+                    "class" | "subclass" | "feature" | "feat"
+                ) || parent
+                    .is_some_and(|parent| parent.presentation.step == ChoiceStep::Features)
+                {
+                    ChoiceStep::Features
+                } else {
+                    ChoiceStep::Options
+                }
+            })
+        };
         Presentation { step, equipment }
     }
 
@@ -121,7 +130,7 @@ impl<'a> Evaluation<'a> {
                 .or_else(|| {
                     common_step(option.choices.iter().filter_map(|definition| {
                         let nested = serde_json::from_value::<Group>(definition.clone()).ok()?;
-                        if nested.equipment == Some(true) {
+                        if nested.equipment == Some(true) || legacy_kit(&nested.id) {
                             Some(ChoiceStep::Equipment)
                         } else {
                             nested
@@ -138,16 +147,23 @@ impl<'a> Evaluation<'a> {
         source: &CatalogEntry,
         option: &OptionRule,
         entry: Option<&CatalogEntry>,
+        scope: &str,
     ) -> Vec<ChoiceBenefit> {
+        if let Some(selection) = option.specialization {
+            return entry
+                .and_then(|row| self.specialization_benefit(selection, row))
+                .into_iter()
+                .collect();
+        }
         let implicit_entry = entry.filter(|row| !option.grants_target(&row.reference.entry_id));
         implicit_entry
-            .map(|row| Self::entry_benefit(row, 1))
+            .map(|row| self.entry_benefit(row, 1))
             .into_iter()
             .chain(
                 option
                     .grants
                     .iter()
-                    .filter_map(|grant| self.declared_benefit(source, grant, entry)),
+                    .filter_map(|grant| self.declared_benefit(source, grant, entry, scope)),
             )
             .chain(
                 entry
@@ -156,20 +172,59 @@ impl<'a> Evaluation<'a> {
                     .flat_map(|row| {
                         values(&row.data, "grants")
                             .iter()
-                            .filter_map(|grant| self.declared_benefit(row, grant, None))
+                            .filter_map(|grant| self.declared_benefit(row, grant, None, scope))
                     }),
             )
             .collect()
     }
 
-    fn entry_benefit(row: &CatalogEntry, quantity: u64) -> ChoiceBenefit {
+    fn entry_benefit(&self, row: &CatalogEntry, quantity: u64) -> ChoiceBenefit {
+        if super::proficiencies::direct(&row.kind) {
+            return Self::proficiency_benefit(row);
+        }
         ChoiceBenefit {
             benefit: Benefit::Entry {
                 entry: row.reference.clone(),
                 quantity,
             },
             name: Some(row.name.clone()),
+            coin: crate::builder::shop::currency(self.catalog, row).map(|(coin, _)| coin),
+            proficiency_category: None,
         }
+    }
+
+    fn proficiency_benefit(row: &CatalogEntry) -> ChoiceBenefit {
+        let proficiency_category = if row.kind == "proficiency" {
+            row.data["category"].as_str().map(str::to_owned)
+        } else {
+            None
+        };
+        ChoiceBenefit {
+            benefit: Benefit::Proficiency {
+                entry: row.reference.clone(),
+            },
+            name: Some(row.name.clone()),
+            coin: None,
+            proficiency_category,
+        }
+    }
+
+    fn specialization_benefit(
+        &self,
+        selection: super::proficiencies::Selection,
+        row: &CatalogEntry,
+    ) -> Option<ChoiceBenefit> {
+        let benefit = selection.benefit(self.catalog, row)?;
+        let name = match &benefit {
+            Benefit::WeaponMastery { mastery, .. } => self.catalog.get(mastery)?.name.clone(),
+            _ => row.name.clone(),
+        };
+        Some(ChoiceBenefit {
+            benefit,
+            name: Some(name),
+            coin: None,
+            proficiency_category: None,
+        })
     }
 
     fn declared_benefit(
@@ -177,15 +232,30 @@ impl<'a> Evaluation<'a> {
         source: &CatalogEntry,
         definition: &Value,
         entry: Option<&CatalogEntry>,
+        scope: &str,
     ) -> Option<ChoiceBenefit> {
         let target = |id: &str| self.catalog.target(&source.reference, id);
+        let grant = serde_json::from_value::<Grant>(definition.clone()).ok()?;
+        if let Grant::GamingSet(set) = &grant {
+            let rule = || ChoiceBenefit {
+                benefit: Benefit::Rule {
+                    description: set.note.clone(),
+                },
+                name: None,
+                coin: None,
+                proficiency_category: None,
+            };
+            return Some(
+                self.starting_set(source, scope, set)
+                    .map_or_else(rule, |item| self.entry_benefit(item, set.quantity)),
+            );
+        }
         if crate::domain_schema::references(definition)
             .iter()
             .any(|(_, id)| target(id).is_none())
         {
             return None;
         }
-        let grant = serde_json::from_value::<Grant>(definition.clone()).ok()?;
         let (benefit, name) = match grant {
             Grant::Entry {
                 entry: reference,
@@ -195,16 +265,18 @@ impl<'a> Evaluation<'a> {
                 let row = entry
                     .filter(|row| row.reference.entry_id == reference.target)
                     .or_else(|| target(&reference.target))?;
-                return Some(Self::entry_benefit(row, quantity.unwrap_or(1)));
+                return Some(self.entry_benefit(row, quantity.unwrap_or(1)));
             }
             Grant::Proficiency { entry } => {
-                let row = target(&entry.target)?;
-                (
-                    Benefit::Proficiency {
-                        entry: row.reference.clone(),
-                    },
-                    Some(row.name.clone()),
-                )
+                return Some(Self::proficiency_benefit(target(&entry.target)?));
+            }
+            grant @ (Grant::Expertise { .. } | Grant::WeaponMastery { .. }) => {
+                let selection = if matches!(grant, Grant::Expertise { .. }) {
+                    super::proficiencies::Selection::SkillExpertise
+                } else {
+                    super::proficiencies::Selection::WeaponMastery
+                };
+                return self.specialization_benefit(selection, target(grant.target()?)?);
             }
             Grant::Resource { entry, amount } => {
                 let row = target(&entry.target).filter(|row| row.kind == "resource")?;
@@ -217,9 +289,21 @@ impl<'a> Evaluation<'a> {
                 )
             }
             Grant::Modifier { modifier } => (Benefit::Modifier { modifier }, None),
-            Grant::Rule { description } => (Benefit::Rule { description }, None),
+            Grant::Rule { description } => (
+                Benefit::Rule {
+                    description: gaming::legacy_set_note(&description)
+                        .map_or(description, str::to_owned),
+                },
+                None,
+            ),
+            Grant::GamingSet(_) => return None,
         };
-        Some(ChoiceBenefit { benefit, name })
+        Some(ChoiceBenefit {
+            benefit,
+            name,
+            coin: None,
+            proficiency_category: None,
+        })
     }
 
     pub(super) fn pending_components(
@@ -243,15 +327,16 @@ impl<'a> Evaluation<'a> {
             )
             .filter_map(|(source, definition)| {
                 let group = serde_json::from_value::<Group>(definition.clone()).ok()?;
-                group
-                    .options
-                    .iter()
-                    .any(|option| self.option_is_visible(source, option))
-                    .then(|| ChoiceSummary {
-                        label: group.label.unwrap_or_else(|| label(&group.id)),
-                        min: group.min,
-                        max: group.max,
-                    })
+                (group.selection.is_some()
+                    || group
+                        .options
+                        .iter()
+                        .any(|option| self.option_is_visible(source, option)))
+                .then(|| ChoiceSummary {
+                    label: group.label.unwrap_or_else(|| label(&group.id)),
+                    min: group.min,
+                    max: group.max,
+                })
             })
             .collect()
     }

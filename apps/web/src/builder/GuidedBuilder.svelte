@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { unretainedChoices, wizardIssues, wizardSteps } from './draft-session';
-  import { diagnosticLabel } from './labels';
+  import { unretainedChoices, visitedWizardSteps, wizardIssues, wizardPhase, wizardPhaseCount, wizardSteps } from './draft-session';
+  import { wizardIssueLabels } from './labels';
   import RulesSummary from './RulesSummary.svelte';
   import type { StepProps, WizardStep } from './step-types';
   import AbilitiesStep from './steps/AbilitiesStep.svelte';
@@ -14,21 +14,24 @@
   import ProfileStep from './steps/ProfileStep.svelte';
   import ProficienciesStep from './steps/ProficienciesStep.svelte';
   import SpellsStep from './steps/SpellsStep.svelte';
+  import SubclassStep from './steps/SubclassStep.svelte';
 
   let {
-    campaignId, input, evaluation, options, disabled, pending, quantityPending, catalogRevision, onChange,
-    step, targetLevel, multiclass, name, originReview, onStep, onTargetLevel, onMulticlass, onName,
-    armor, overrides, feedback, save, activate, navigationDisabled,
+    campaignId, input, evaluation, options, disabled, pending, quantityPending, catalogRevision, catalogLoading, catalogUnavailable, onChange,
+    step, targetLevel, multiclass, name, originReview, subclassSkipped, onStep, onTargetLevel, onMulticlass, onName,
+    armor, overrides, feedback, save, activate, navigationDisabled, onProfileValidity,
   }: StepProps & {
     step: WizardStep;
     targetLevel: number;
     multiclass: boolean;
     name: string;
     originReview: boolean;
+    subclassSkipped: boolean;
     onStep: (step: WizardStep) => void;
     onTargetLevel: (level: number, build?: StepProps['input']) => void;
     onMulticlass: (active: boolean, build?: StepProps['input']) => void;
     onName: (name: string) => void;
+    onProfileValidity?: (valid: boolean) => void;
     armor: Snippet;
     overrides: Snippet;
     feedback?: Snippet;
@@ -40,31 +43,65 @@
 
   const uid = $props.id();
   let heading = $state<HTMLHeadingElement>();
-  const index = $derived(wizardSteps.findIndex(item => item.id === step));
-  const current = $derived(wizardSteps[index]);
-  const previous = $derived(wizardSteps[index - 1]);
-  const next = $derived(wizardSteps[index + 1]);
+  let footer = $state<HTMLElement>();
+  let footerHeight = $state(0);
+  let footerInFlow = $state(false);
+  let focusedStep: WizardStep | undefined;
+  const visited = $derived(visitedWizardSteps(evaluation));
+  const index = $derived(visited.findIndex(item => item.id === step));
+  const current = $derived(wizardSteps.find(item => item.id === step)!);
+  const phase = $derived(wizardPhase(step));
+  const previous = $derived(step === 'subclass' ? wizardSteps.find(item => item.id === 'class') : visited[index - 1]);
+  const next = $derived(step === 'subclass' && index < 0 ? visited[2] : visited[index + 1]);
+  const stepPending = $derived(pending && (!quantityPending || step === 'equipment'));
+  const backDisabled = $derived(navigationDisabled || (stepPending && step === 'background'));
+  const forwardDisabled = $derived(navigationDisabled || (stepPending && (step === 'class' || step === 'subclass')));
   const common = $derived({
-    campaignId, input, evaluation, options, disabled, catalogRevision, onChange,
-    pending: pending && (!quantityPending || step === 'equipment'),
+    campaignId, input, evaluation, options, disabled, catalogRevision, catalogLoading, catalogUnavailable, onChange,
+    pending: stepPending,
   });
   const issues = $derived(wizardIssues(pending ? null : evaluation));
-  const currentIssues = $derived([...new Set<string>((issues.get(step) ?? []).map(diagnosticLabel))]);
+  const currentIssues = $derived(wizardIssueLabels(issues.get(step) ?? []));
   const toReview = $derived(!pending && evaluation ? unretainedChoices(input, evaluation) : []);
   const namedReviews = $derived([...new Set(toReview.flatMap(change => change.label ? [change.label] : []))]);
   const obsoleteCount = $derived(toReview.filter(change => !change.label).length);
 
   $effect(() => {
-    void step;
-    heading?.focus();
+    if (focusedStep && focusedStep !== step) heading?.focus();
+    focusedStep = step;
+  });
+
+  $effect(() => {
+    const toolbar = footer;
+    if (!toolbar) return;
+    const viewport = window.visualViewport;
+    const measure = () => {
+      const height = toolbar.getBoundingClientRect().height;
+      const visibleHeight = viewport?.height ?? window.innerHeight;
+      // Pinching the page scales the visible height. The keyboard reduces the available screen space.
+      const keyboardInset = window.innerHeight - visibleHeight * (viewport?.scale ?? 1);
+      footerHeight = height;
+      footerInFlow = keyboardInset >= 80 || visibleHeight < height * 3;
+    };
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(toolbar);
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+    };
   });
 </script>
 
-<div class="guided-builder">
+<div class="guided-builder" style:--wizard-footer-space={footerInFlow ? '0px' : `${footerHeight}px`}>
   <header class="wizard-heading">
-    <p id={uid + '-position'} class="campaign-muted">Passo {index + 1} di {wizardSteps.length}</p>
-    <h4 id={uid + '-step'} tabindex="-1" aria-describedby={uid + '-position'} bind:this={heading}>{current.label}</h4>
-    <progress max={wizardSteps.length} value={index + 1} aria-hidden="true"></progress>
+    <p id={uid + '-position'} class="campaign-muted">Passo {phase} di {wizardPhaseCount}</p>
+    <h2 id={uid + '-step'} tabindex="-1" aria-describedby={uid + '-position'} bind:this={heading}>{current.label}</h2>
+    <progress max={wizardPhaseCount} value={phase} aria-hidden="true"></progress>
   </header>
 
   <section class="wizard-body" aria-labelledby={uid + '-step'}>
@@ -84,7 +121,12 @@
     {#if step === 'species' || step === 'background'}
       <OriginStep {...common} {step} />
     {:else if step === 'class'}
+      {#if subclassSkipped}
+        <p class="campaign-feedback" role="status">La selezione di una sottoclasse non è più richiesta per i livelli attuali.</p>
+      {/if}
       <ClassStep {...common} {targetLevel} {multiclass} {onTargetLevel} {onMulticlass} />
+    {:else if step === 'subclass'}
+      <SubclassStep {...common} {targetLevel} />
     {:else if step === 'abilities'}
       <AbilitiesStep {...common} />
     {:else if step === 'features'}
@@ -103,12 +145,12 @@
       {@render armor()}
       {@render overrides()}
     {:else if step === 'profile'}
-      <ProfileStep {...common} {name} {onName} />
+      <ProfileStep {...common} {name} {onName} onValidity={onProfileValidity} />
       {#if issues.size}
         <section class="builder-card wizard-checklist" aria-labelledby={uid + '-checklist'}>
           <h5 id={uid + '-checklist'}>Scelte da completare</h5>
           <ul>
-            {#each wizardSteps as item (item.id)}
+            {#each visited as item (item.id)}
               {@const stepIssues = issues.get(item.id)}
               {#if stepIssues?.length}
                 <li>
@@ -120,7 +162,7 @@
                     </div>
                   {/if}
                   <ul class="builder-issues">
-                    {#each new Set<string>(stepIssues.map(diagnosticLabel)) as label (label)}
+                    {#each wizardIssueLabels(stepIssues) as label (label)}
                       <li>{label}</li>
                     {/each}
                   </ul>
@@ -145,15 +187,15 @@
     {@render feedback?.()}
   </section>
 
-  <footer class="builder-footer wizard-footer">
+  <footer class="builder-footer wizard-footer" class:footer-in-flow={footerInFlow} bind:this={footer}>
     <nav aria-label="Navigazione della creazione guidata" class="campaign-actions wizard-actions">
-      <button type="button" disabled={!previous || navigationDisabled} onclick={() => onStep(previous.id)}>
+      <button type="button" disabled={!previous || backDisabled} onclick={() => { if (previous) onStep(previous.id); }}>
         <span aria-hidden="true">←</span> Indietro
       </button>
       <div class="campaign-actions wizard-forward">
         {@render save?.()}
         {#if next}
-          <button type="button" class="campaign-primary" disabled={navigationDisabled} onclick={() => onStep(next.id)}>
+          <button type="button" class="campaign-primary" disabled={forwardDisabled} onclick={() => onStep(next.id)}>
             Avanti <span aria-hidden="true">→</span>
           </button>
         {:else}
@@ -182,7 +224,7 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .wizard-heading h4 {
+  .wizard-heading h2 {
     margin: 0;
     font: clamp(2rem, 5vw, 3.25rem)/1.07 var(--heading);
     overflow-wrap: anywhere;

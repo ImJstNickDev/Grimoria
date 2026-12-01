@@ -35,6 +35,22 @@
       "relations": []
     },
     {
+      "id": "background.molo.pier-keeper",
+      "kind": "background",
+      "source": "molo",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Pier Keeper", "description": "You keep watch from a small hut on the pier."},
+        "it": {"name": "Custode dei pali", "description": "Vegli da una piccola capanna sul molo."}
+      },
+      "data": {
+        "abilityOptions": [{"choose": 1, "abilities": ["int", "cha"], "increase": 1}],
+        "equipment": [{"target": "item.molo.copper-box"}]
+      },
+      "relations": []
+    },
+    {
       "id": "item.molo.copper-box",
       "kind": "item",
       "source": "molo",

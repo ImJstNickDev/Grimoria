@@ -1,10 +1,13 @@
 <script lang="ts">
   import Backstory from './Backstory.svelte';
-  import { profileDetails, profileNotes, type CharacterProfile } from './profile';
+  import { formatProfileDetail, profileDetails, profileLocale, profileNotes, type CharacterProfile } from './profile';
 
   let {profile}: {profile: CharacterProfile} = $props();
   const heading = $props.id();
-  const details = $derived(profileDetails.filter(({key}) => profile[key]?.trim()));
+  const locale = profileLocale();
+  const details = $derived(profileDetails
+    .map(({key, label}) => ({key, label, value: formatProfileDetail(profile[key], locale)}))
+    .filter(({value}) => value.trim()));
   const notes = $derived(profileNotes.filter(({key}) => profile[key]?.trim()));
   const story = $derived(profile.backstory?.trim() ? profile.backstory : '');
 </script>
@@ -14,10 +17,10 @@
     <h4 id={heading}>Profilo del personaggio</h4>
     {#if details.length}
       <dl>
-        {#each details as {key, label} (key)}
+        {#each details as {key, label, value} (key)}
           <div>
             <dt>{label}</dt>
-            <dd>{profile[key]}</dd>
+            <dd>{value}</dd>
           </div>
         {/each}
       </dl>
@@ -51,6 +54,11 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
     gap: .7rem;
+  }
+
+  dd {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
   }
 
   dt {

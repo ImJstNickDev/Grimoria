@@ -563,6 +563,265 @@ fn image_bytes(format: image::ImageFormat, color: u8) -> Vec<u8> {
     bytes.into_inner()
 }
 
+fn thumbnail_bytes(color: u8) -> Vec<u8> {
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        320,
+        320,
+        image::Rgb([color, 32, 90]),
+    ));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut bytes, image::ImageFormat::WebP)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn species_thumbnail_follows_campaign_release_revision_and_revelation(db: PgPool) {
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let app = grimoria_server::platform::router(db.clone());
+    let (dm, owner) = account(&db, "owner").await;
+    let (recipient, player) = account(&db, "member").await;
+    let (observer, peer) = account(&db, "member").await;
+    let campaign = campaign_with_members(&db, dm, recipient, observer).await;
+    let other_campaign = campaign_with_members(&db, dm, recipient, observer).await;
+    sqlx::query("INSERT INTO grimoria.campaign_modules(campaign_id,module_id,enabled) VALUES($1,'character-builder',true)")
+        .bind(campaign).execute(&db).await.unwrap();
+
+    let sources = vec![source("ink", "2024", "phb"), source("past", "2014", "phb")];
+    let species = |source, slug| {
+        let mut entry = rule(source, slug, "Synthetic species");
+        entry["id"] = json!(format!("species.{source}.{slug}"));
+        entry["kind"] = json!("species");
+        entry
+    };
+    let path = "assets/test.webp";
+    let mut visible = species("ink", "visible");
+    visible["thumbnail"] = json!(path);
+    let mut restricted = species("ink", "restricted");
+    restricted["thumbnail"] = json!(path);
+    restricted["visibility"] = json!("dm");
+    let mut historical = species("past", "visible");
+    historical["thumbnail"] = json!(path);
+    let missing = species("ink", "missing");
+    let mut origin = rule("ink", "origin", "Restricted illustration");
+    origin["visibility"] = json!("dm");
+    origin["illustrations"] =
+        json!([{"path":"assets/detail.png","alt":{"en":"Restricted detail"}}]);
+    let mut derived = species("ink", "derived");
+    derived["thumbnail"] = json!(path);
+    derived["thumbnailSource"] = origin["id"].clone();
+    let files = vec![
+        (path, thumbnail_bytes(100)),
+        (
+            "assets/detail.png",
+            image_bytes(image::ImageFormat::Png, 60),
+        ),
+    ];
+    let release = install(
+        &app,
+        &owner,
+        illustrated_archive(
+            pack(
+                "demo.species",
+                "1.0.0",
+                sources.clone(),
+                vec![
+                    visible.clone(),
+                    restricted,
+                    historical,
+                    missing.clone(),
+                    derived,
+                    origin,
+                ],
+            ),
+            &files,
+        ),
+    )
+    .await;
+    let base = format!("/api/v1/campaigns/{campaign}");
+    let lock_url = format!("{base}/catalog/lock");
+    let lock = |id| json!({"ruleset":"2024","releaseIds":[id]});
+    assert_eq!(
+        request(&app, &owner, Method::PUT, &lock_url, lock(release))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let list_url = format!("{base}/builder/catalog?kind=species");
+    let list = get(&app, &player, &list_url).await;
+    let entries = list["entries"].as_array().unwrap();
+    let exact = format!(
+        "{base}/catalog/entries/species.ink.visible/thumbnail?releaseId={release}&revision=1"
+    );
+    assert_eq!(entries.len(), 3);
+    assert!(entries[0].get("thumbnailUrl").is_none());
+    assert!(entries[1].get("thumbnailUrl").is_none());
+    assert_eq!(entries[2]["thumbnailUrl"], exact);
+    assert!(!list.to_string().contains(path));
+    assert_eq!(
+        read_image(&app, &player, &exact, "image/webp").await,
+        files[0].1
+    );
+    let restricted_url = exact.replace("species.ink.visible", "species.ink.restricted");
+    let derived_url = exact.replace("species.ink.visible", "species.ink.derived");
+    assert_eq!(
+        read_image(&app, &owner, &derived_url, "image/webp").await,
+        files[0].1
+    );
+    for denied in [
+        restricted_url.clone(),
+        derived_url.clone(),
+        exact.replace("species.ink.visible", "species.past.visible"),
+        exact.replace("species.ink.visible", "species.ink.missing"),
+        exact.replace("revision=1", "revision=2"),
+        exact.replace(&campaign.to_string(), &other_campaign.to_string()),
+    ] {
+        assert_eq!(
+            request(&app, &player, Method::GET, &denied, Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND,
+            "{denied}"
+        );
+    }
+
+    let change_revelation = |method, entry| {
+        let reveal =
+            format!("{base}/catalog/entries/{entry}/revelations/{recipient}?releaseId={release}");
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(&reveal)
+                .header(header::COOKIE, &owner)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        change_revelation(Method::PUT, "species.ink.restricted")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        read_image(&app, &player, &restricted_url, "image/webp").await,
+        files[0].1
+    );
+    assert_eq!(
+        request(&app, &peer, Method::GET, &restricted_url, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        change_revelation(Method::DELETE, "species.ink.restricted")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(&app, &player, Method::GET, &restricted_url, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(get(&app, &player, &list_url).await, list);
+    assert_eq!(
+        change_revelation(Method::PUT, "rule.ink.origin")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        get(&app, &player, &list_url).await["entries"][0]["thumbnailUrl"],
+        derived_url
+    );
+    assert_eq!(
+        read_image(&app, &player, &derived_url, "image/webp").await,
+        files[0].1
+    );
+    assert_eq!(get(&app, &peer, &list_url).await, list);
+    assert_eq!(
+        change_revelation(Method::DELETE, "rule.ink.origin")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(get(&app, &player, &list_url).await, list);
+    assert_eq!(
+        request(&app, &player, Method::GET, &derived_url, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let replacement = vec![(path, thumbnail_bytes(210))];
+    let conflict = illustrated_archive(
+        pack(
+            "demo.species",
+            "2.0.0",
+            sources.clone(),
+            vec![visible.clone()],
+        ),
+        &replacement,
+    );
+    assert_ne!(
+        request(
+            &app,
+            &owner,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            conflict
+        )
+        .await
+        .0,
+        StatusCode::OK,
+        "reusing the revision with new bytes at the same path must fail"
+    );
+    visible["revision"] = json!(2);
+    let next = install(
+        &app,
+        &owner,
+        illustrated_archive(
+            pack("demo.species", "2.0.0", sources, vec![visible, missing]),
+            &replacement,
+        ),
+    )
+    .await;
+    assert_eq!(
+        request(&app, &owner, Method::PUT, &lock_url, lock(next))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(&app, &player, Method::GET, &exact, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let next_url = exact
+        .replace(&release.to_string(), &next.to_string())
+        .replace("revision=1", "revision=2");
+    assert_eq!(
+        get(&app, &player, &list_url).await["entries"][1]["thumbnailUrl"],
+        next_url
+    );
+    assert_eq!(
+        read_image(&app, &player, &next_url, "image/webp").await,
+        replacement[0].1
+    );
+}
+
 async fn read_image(app: &Router, cookie: &str, url: &str, mime: &str) -> Vec<u8> {
     let response = app
         .clone()

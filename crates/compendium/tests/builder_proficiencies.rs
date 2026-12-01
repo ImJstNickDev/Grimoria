@@ -1,0 +1,591 @@
+use std::collections::BTreeMap;
+
+use grimoria_compendium::{
+    Relation,
+    builder::{
+        AbilityAssignment, AbilityMethod, BuilderInput, BuilderResult, CatalogEntry, ChoiceView,
+        EntryRef, OriginRules, evaluate, evaluate_advancement,
+    },
+    domain_schema::validate_data,
+};
+use serde_json::{Value, json};
+
+fn row(id: &str, data: Value) -> CatalogEntry {
+    CatalogEntry {
+        reference: EntryRef {
+            pack_id: "demo.core".into(),
+            pack_version: "1.1.0".into(),
+            entry_id: id.into(),
+            revision: 1,
+        },
+        kind: id.split('.').next().unwrap().into(),
+        name: id.rsplit('.').next().unwrap().into(),
+        edition: "2024".into(),
+        data,
+        relations: Vec::new(),
+        dependencies: BTreeMap::new(),
+        homebrew: false,
+        selectable: true,
+    }
+}
+
+fn proficiency(id: &str) -> Value {
+    json!({"kind":"proficiency","entry":{"target":id}})
+}
+
+fn choice<'a>(result: &'a BuilderResult, id: &str) -> &'a ChoiceView {
+    result
+        .choices
+        .iter()
+        .find(|row| row.id.ends_with(&format!("/{id}")))
+        .unwrap()
+}
+
+fn select(input: &mut BuilderInput, result: &BuilderResult, group: &str, options: &[&str]) {
+    input.choices.insert(
+        choice(result, group).id.clone(),
+        options.iter().map(|id| (*id).into()).collect(),
+    );
+}
+
+#[test]
+fn fixed_and_equivalent_proficiencies_win_before_distinct_selection_quotas() {
+    let mut alias = row("skill.demo.climbing", json!({"ability":"str"}));
+    alias.relations.push(Relation {
+        kind: "equivalentTo".into(),
+        target: "skill.demo.athletics".into(),
+    });
+    let species = row(
+        "species.demo.traveller",
+        json!({"choices":[{
+            "id":"species-skills","min":2,"max":2,"options":[
+                {"id":"a-climbing","grants":[proficiency("skill.demo.climbing")]},
+                {"id":"b-stealth","grants":[proficiency("skill.demo.stealth")]},
+                {"id":"c-stealth","grants":[proficiency("skill.demo.stealth")]},
+                {"id":"d-nature","entry":{"target":"skill.demo.nature"}}
+            ]
+        }]}),
+    );
+    let class = row(
+        "class.demo.explorer",
+        json!({
+            "grants":[proficiency("skill.demo.athletics")],
+            "choices":[{"id":"class-skills","min":1,"max":1,"options":[
+                {"id":"stealth","grants":[proficiency("skill.demo.stealth")]},
+                {"id":"nature","entry":{"target":"skill.demo.nature"}}
+            ]}]
+        }),
+    );
+    let background = row(
+        "background.demo.guide",
+        json!({"grants":[proficiency("skill.demo.athletics")] }),
+    );
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        classes: vec![class.reference.clone()],
+        ..Default::default()
+    };
+    let mut catalog = vec![species, class, background.clone(), alias];
+    for id in ["athletics", "stealth", "nature"] {
+        catalog.push(row(&format!("skill.demo.{id}"), json!({"ability":"str"})));
+    }
+    let initial = evaluate(&catalog, &input);
+    let species_group = choice(&initial, "species-skills");
+    assert!(
+        !species_group
+            .options
+            .iter()
+            .find(|option| option.id == "a-climbing")
+            .unwrap()
+            .available
+    );
+    select(
+        &mut input,
+        &initial,
+        "species-skills",
+        &["c-stealth", "b-stealth"],
+    );
+    select(&mut input, &initial, "class-skills", &["stealth"]);
+    input.background = Some(background.reference);
+    let first = evaluate(&catalog, &input);
+    let retained_count = first.retained_choices.values().map(Vec::len).sum::<usize>();
+    assert_eq!(retained_count, 1);
+    assert!(
+        first
+            .issues
+            .iter()
+            .any(|issue| issue.code == "duplicate_proficiency")
+    );
+    let athletics = first
+        .stats
+        .proficiencies
+        .iter()
+        .find(|entry| entry.key == "skill.demo.athletics")
+        .unwrap();
+    assert_eq!(athletics.sources.len(), 2);
+    catalog.reverse();
+    input.choices.get_mut(&species_group.id).unwrap().reverse();
+    assert_eq!(
+        evaluate(&catalog, &input).retained_choices,
+        first.retained_choices
+    );
+    let past = evaluate_advancement(&catalog, &input, 1);
+    assert_eq!(
+        past.retained_choices.values().map(Vec::len).sum::<usize>(),
+        3
+    );
+}
+
+#[test]
+fn authorized_language_rule_replaces_only_marked_legacy_defaults() {
+    let common = proficiency("language.demo.common");
+    let legacy_default = json!({"id":"legacy-default","min":1,"max":1,"options":[
+        {"id":"old", "grants":[proficiency("language.demo.rare")]}
+    ]});
+    let mut species = row(
+        "species.demo.reader",
+        json!({
+            "legacyDefaultLanguages":{"entries":[{"target":"language.demo.common"}],"choices":["legacy-default"]},
+            "grants":[common, proficiency("language.demo.secret")], "choices":[legacy_default]
+        }),
+    );
+    species.edition = "2014".into();
+    let rule = row(
+        "rule.demo.character-languages",
+        json!({
+            "characterLanguages":"2024", "grants":[common], "choices":[{
+                "id":"standard-languages", "step":"proficiencies", "min":2,"max":2,"options":[
+                    {"id":"trade","grants":[proficiency("language.demo.trade")]},
+                    {"id":"forest","grants":[proficiency("language.demo.forest")]},
+                    {"id":"hidden","grants":[proficiency("language.demo.hidden")]}
+                ]
+            }]
+        }),
+    );
+    assert!(validate_data("rule", &rule.data, "").is_empty());
+    assert!(validate_data("species", &species.data, "").is_empty());
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..Default::default()
+    };
+    let mut catalog = vec![species.clone(), rule.clone()];
+    for id in ["common", "secret", "rare", "trade", "forest", "hidden"] {
+        let mut language = row(&format!("language.demo.{id}"), json!({}));
+        language.selectable = id != "hidden";
+        catalog.push(language);
+    }
+    let preview = evaluate(&catalog, &input);
+    assert_eq!(preview.choices.len(), 1);
+    assert_eq!(choice(&preview, "standard-languages").options.len(), 2);
+    let sources = &preview.stats.proficiencies;
+    assert_eq!(
+        sources
+            .iter()
+            .find(|row| row.key == "language.demo.common")
+            .unwrap()
+            .sources,
+        vec![rule.reference]
+    );
+    assert_eq!(
+        sources
+            .iter()
+            .find(|row| row.key == "language.demo.secret")
+            .unwrap()
+            .sources,
+        vec![species.reference.clone()]
+    );
+    select(
+        &mut input,
+        &preview,
+        "standard-languages",
+        &["trade", "hidden"],
+    );
+    assert_eq!(
+        evaluate(&catalog, &input)
+            .retained_choices
+            .values()
+            .next()
+            .unwrap(),
+        &vec!["trade"]
+    );
+    input.origin_rules = OriginRules::Historical;
+    input.choices.clear();
+    let historical = evaluate(&catalog, &input);
+    assert_eq!(historical.choices.len(), 1);
+    assert!(choice(&historical, "legacy-default").options[0].available);
+    assert_eq!(
+        historical
+            .stats
+            .proficiencies
+            .iter()
+            .find(|row| row.key == "language.demo.common")
+            .unwrap()
+            .sources,
+        vec![species.reference]
+    );
+}
+
+#[test]
+fn specialization_is_earned_only_from_prior_competence_and_available_catalog() {
+    let class = row(
+        "class.demo.pathfinder",
+        json!({
+            "hitDie": "d10",
+            "multiclassGrants":[proficiency("proficiency.demo.training"),proficiency("skill.demo.navigate"),
+                proficiency("skill.demo.balance"), proficiency("skill.demo.trace")],
+            "levels":[
+                {"level":1,"features":[{"target":"feature.demo.weapon-training"}]},
+                {"level":2,"choices":[{"id":"expertise-first","min":1,"max":1,"selection":{"kind":"skillExpertise"}}]},
+                {"level":9,"choices":[{"id":"expertise-later","min":2,"max":2,"selection":{"kind":"skillExpertise"}}]}
+            ]
+        }),
+    );
+    assert!(validate_data("class", &class.data, "").is_empty());
+    let other = row("class.demo.diver", json!({"hitDie":"d8"}));
+    let mut input = BuilderInput {
+        classes: std::iter::once(other.reference.clone())
+            .chain(std::iter::repeat_n(class.reference.clone(), 9))
+            .collect(),
+        abilities: Some(AbilityAssignment {
+            method: AbilityMethod::StandardArray,
+            scores: ["str", "dex", "con", "int", "wis", "cha"]
+                .into_iter()
+                .zip([15, 14, 13, 12, 10, 8])
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        }),
+        ..Default::default()
+    };
+    let catalog = vec![
+        class.clone(),
+        other,
+        row(
+            "feature.demo.weapon-training",
+            json!({"choices":[
+                {"id":"weapon-mastery","min":2,"max":2,"selection":{"kind":"weaponMastery"}}
+            ]}),
+        ),
+        row(
+            "proficiency.demo.training",
+            json!({"category":"weapon","weaponCategories":["simple"]}),
+        ),
+        row(
+            "weapon.demo.sling",
+            json!({"category":"simple","mastery":{"target":"feature.demo.push"}}),
+        ),
+        row(
+            "weapon.demo.club",
+            json!({"category":"simple","mastery":{"target":"feature.demo.push"}}),
+        ),
+        row(
+            "weapon.demo.bow",
+            json!({"category":"martial","mastery":{"target":"feature.demo.push"}}),
+        ),
+        row("feature.demo.push", json!({})),
+        row("skill.demo.navigate", json!({"ability":"wis"})),
+        row("skill.demo.gamble", json!({"ability":"wis"})),
+        row("skill.demo.balance", json!({"ability":"wis"})),
+        row("skill.demo.trace", json!({"ability":"wis"})),
+    ];
+    let initial = evaluate(&catalog, &input);
+    assert_eq!(choice(&initial, "weapon-mastery").level, 2);
+    assert_eq!(choice(&initial, "expertise-first").level, 3);
+    assert_eq!(choice(&initial, "expertise-later").level, 10);
+    let option_id = |group, suffix| -> String {
+        choice(&initial, group)
+            .options
+            .iter()
+            .find(|option| {
+                option
+                    .entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.entry_id.ends_with(suffix))
+            })
+            .unwrap()
+            .id
+            .clone()
+    };
+    let sling = option_id("weapon-mastery", ".sling");
+    let club = option_id("weapon-mastery", ".club");
+    let bow = option_id("weapon-mastery", ".bow");
+    let navigate = option_id("expertise-first", ".navigate");
+    let gamble = option_id("expertise-first", ".gamble");
+    assert!(
+        !choice(&initial, "weapon-mastery")
+            .options
+            .iter()
+            .find(|option| option.id == bow)
+            .unwrap()
+            .available
+    );
+    assert!(
+        !choice(&initial, "expertise-first")
+            .options
+            .iter()
+            .find(|option| option.id == gamble)
+            .unwrap()
+            .available
+    );
+    select(&mut input, &initial, "weapon-mastery", &[&sling, &club]);
+    select(&mut input, &initial, "expertise-first", &[&navigate]);
+    select(&mut input, &initial, "expertise-later", &[&navigate]);
+    let result = evaluate(&catalog, &input);
+    assert!(
+        !result
+            .retained_choices
+            .contains_key(&choice(&result, "expertise-later").id)
+    );
+    assert_eq!(
+        choice(&result, "expertise-first").step,
+        grimoria_compendium::builder::ChoiceStep::Proficiencies
+    );
+    assert_eq!(
+        choice(&result, "weapon-mastery").step,
+        grimoria_compendium::builder::ChoiceStep::Options
+    );
+    assert!(!choice(&result, "weapon-mastery").equipment);
+    let statistics = serde_json::to_value(&result.stats).unwrap();
+    assert_eq!(statistics["weaponMasteries"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        statistics["weaponMasteries"][0]["mastery"]["entryId"],
+        "feature.demo.push"
+    );
+    assert_eq!(statistics["values"]["skill.demo.navigate"]["value"], 8.0);
+    assert_eq!(
+        statistics["proficiencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == "skill.demo.navigate")
+            .unwrap()["expertiseSources"][0],
+        json!(class.reference)
+    );
+    assert!(result.grants.iter().all(|grant| {
+        !matches!(&grant.benefit, grimoria_compendium::builder::Benefit::Entry { entry, .. } if entry.entry_id.starts_with("weapon."))
+    }));
+    let balance = option_id("expertise-later", ".balance");
+    let trace = option_id("expertise-later", ".trace");
+    select(&mut input, &initial, "expertise-later", &[&balance, &trace]);
+    let result = evaluate(&catalog, &input);
+    assert_eq!(
+        result.retained_choices[&choice(&result, "expertise-later").id],
+        [balance, trace]
+    );
+    assert_eq!(result.stats.values["skill.demo.balance"].value, 8.0);
+}
+
+#[test]
+fn a_competing_choice_is_restored_when_its_winner_loses_a_prerequisite() {
+    let species = row(
+        "species.demo.traveller",
+        json!({"choices":[
+            {"id":"permit","min":0,"max":1,"options":[
+                {"id":"permit","grants":[proficiency("skill.demo.athletics"), {"kind":"entry","entry":{"target":"trait.demo.permit"}}]}
+            ]},
+            {"id":"native","min":0,"max":1,"options":[
+                {"id":"words","grants":[proficiency("language.demo.words")]}
+            ]}
+        ]}),
+    );
+    let background = row(
+        "background.demo.adventurer",
+        json!({"choices":[{
+            "id":"study","min":0,"max":1,"options":[{"id":"words","grants":[proficiency("language.demo.words")],
+                "prerequisites":[{"kind":"entry","entry":{"target":"trait.demo.permit"}}]}]
+        }]}),
+    );
+    let class = row(
+        "class.demo.explorer",
+        json!({"grants":[proficiency("skill.demo.athletics")]}),
+    );
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        background: Some(background.reference.clone()),
+        classes: vec![class.reference.clone()],
+        ..Default::default()
+    };
+    let catalog = [
+        species,
+        background,
+        class,
+        row("trait.demo.permit", json!({})),
+        row("skill.demo.athletics", json!({})),
+        row("language.demo.words", json!({})),
+    ];
+    let initial = evaluate(&catalog, &input);
+    select(&mut input, &initial, "permit", &["permit"]);
+    select(&mut input, &initial, "native", &["words"]);
+    select(&mut input, &initial, "study", &["words"]);
+    let result = evaluate(&catalog, &input);
+    assert!(
+        !result
+            .retained_choices
+            .contains_key(&choice(&result, "permit").id)
+    );
+    assert!(
+        !result
+            .retained_choices
+            .contains_key(&choice(&result, "study").id)
+    );
+    assert_eq!(
+        result.retained_choices.get(&choice(&result, "native").id),
+        Some(&vec!["words".into()])
+    );
+}
+
+#[test]
+fn a_later_fixed_acquisition_reserves_the_training_of_a_shared_feature() {
+    let feature = row(
+        "feature.demo.academy",
+        json!({"grants":[proficiency("skill.demo.athletics")]}),
+    );
+    let species = row(
+        "species.demo.traveller",
+        json!({"choices":[{
+            "id":"training","min":1,"max":1,"options":[
+                {"id":"academy","entry":{"target":"feature.demo.academy"}},
+                {"id":"nature","entry":{"target":"skill.demo.nature"}}
+            ]
+        }]}),
+    );
+    let class = row(
+        "class.demo.explorer",
+        json!({"features":[{"target":"feature.demo.academy"}]}),
+    );
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        classes: vec![class.reference.clone()],
+        ..Default::default()
+    };
+    let catalog = [
+        species,
+        class,
+        feature.clone(),
+        row("skill.demo.athletics", json!({})),
+        row("skill.demo.nature", json!({})),
+    ];
+    let initial = evaluate(&catalog, &input);
+    select(&mut input, &initial, "training", &["academy"]);
+    let result = evaluate(&catalog, &input);
+    assert!(
+        !result
+            .retained_choices
+            .contains_key(&choice(&result, "training").id)
+    );
+    assert!(
+        result
+            .issues
+            .iter()
+            .any(|issue| issue.code == "duplicate_proficiency")
+    );
+    assert_eq!(result.stats.proficiencies[0].sources, [feature.reference]);
+}
+
+#[test]
+fn a_pinned_competence_reserves_the_same_catalog_identity_after_release_upgrade() {
+    let mut species = row(
+        "species.demo.traveller",
+        json!({"grants":[proficiency("skill.demo.athletics")] }),
+    );
+    species.reference.pack_version = "1.0.0".into();
+    species.selectable = false;
+    let mut old_skill = row("skill.demo.athletics", json!({"ability":"str"}));
+    old_skill.reference.pack_version = "1.0.0".into();
+    old_skill.selectable = false;
+    let mut current_skill = row("skill.demo.athletics", json!({"ability":"str"}));
+    current_skill.reference.revision = 2;
+    let first_class = row("class.demo.diver", json!({"hitDie":"d8"}));
+    let dual_class = row(
+        "class.demo.explorer",
+        json!({
+            "hitDie":"d10", "multiclassChoices":[{"id":"training","min":1,"max":1,"options":[
+                {"id":"athletics","grants":[proficiency("skill.demo.athletics")]},
+                {"id":"nature","entry":{"target":"skill.demo.nature"}}
+            ]}]
+        }),
+    );
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        classes: vec![first_class.reference.clone(), dual_class.reference.clone()],
+        ..Default::default()
+    };
+    let catalog = [
+        species,
+        old_skill,
+        current_skill,
+        first_class,
+        dual_class,
+        row("skill.demo.nature", json!({})),
+    ];
+    let initial = evaluate_advancement(&catalog, &input, 1);
+    select(&mut input, &initial, "training", &["athletics"]);
+    let result = evaluate_advancement(&catalog, &input, 1);
+    assert!(
+        !result
+            .retained_choices
+            .contains_key(&choice(&result, "training").id)
+    );
+    assert!(
+        result
+            .issues
+            .iter()
+            .any(|issue| issue.code == "duplicate_proficiency")
+    );
+}
+
+#[test]
+fn aliases_cannot_make_an_unfillable_quota_look_complete() {
+    let species = row(
+        "species.demo.traveller",
+        json!({"choices":[{
+            "id":"training","min":2,"max":2,"options":[
+                {"id":"first","grants":[proficiency("skill.demo.athletics")]},
+                {"id":"second","grants":[proficiency("skill.demo.athletics")]}
+            ]
+        }]}),
+    );
+    let input = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..Default::default()
+    };
+    let catalog = [species, row("skill.demo.athletics", json!({}))];
+    let result = evaluate(&catalog, &input);
+    let training = choice(&result, "training");
+    assert!(
+        result
+            .issues
+            .iter()
+            .any(|issue| issue.path == training.id
+                && issue.code == "proficiency_options_unavailable")
+    );
+}
+
+#[test]
+fn unselected_proficiency_benefits_project_the_same_category_as_selected_ones() {
+    let species = row(
+        "species.demo.traveller",
+        json!({"choices":[{
+            "id":"training","min":1,"max":1,"options":[
+                {"id":"first","grants":[proficiency("proficiency.demo.distilling")]}
+            ]
+        }]}),
+    );
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..Default::default()
+    };
+    let catalog = [
+        species,
+        row(
+            "proficiency.demo.distilling",
+            json!({"category":"artisan-tool"}),
+        ),
+    ];
+    let category = |result: &BuilderResult| {
+        serde_json::to_value(&choice(result, "training").options[0].benefits[0]).unwrap()["proficiencyCategory"].clone()
+    };
+    let preview = evaluate(&catalog, &input);
+    assert_eq!(category(&preview), "artisan-tool");
+    select(&mut input, &preview, "training", &["first"]);
+    assert_eq!(category(&evaluate(&catalog, &input)), "artisan-tool");
+}

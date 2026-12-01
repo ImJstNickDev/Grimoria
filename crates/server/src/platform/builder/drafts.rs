@@ -6,10 +6,10 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use grimoria_compendium::{
-    builder::{BuilderInput, ChoiceStep, Diagnostic},
+    builder::{BuilderInput, Diagnostic, INVALID_ALLOCATION},
     check_text_encoding,
 };
 use serde::{Deserialize, Serialize};
@@ -49,11 +49,15 @@ pub(super) fn routes() -> Router<PgPool> {
             "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/activate",
             post(activate),
         );
-    if performance::enabled() {
+    let router = if performance::enabled() {
         router.route_layer(middleware::from_fn(performance::timing))
     } else {
         router
-    }
+    };
+    router.route(
+        "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/provisional",
+        delete(discard_provisional),
+    )
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -80,13 +84,15 @@ struct Start {
     mode: Mode,
     name: Option<String>,
     legacy_character_id: Option<Uuid>,
+    #[serde(default)]
+    provisional: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Update {
     revision: i32,
-    wizard_step: Option<ChoiceStep>,
+    wizard_step: Option<WizardStep>,
     multiclass: Option<bool>,
     name: String,
     target_level: Option<i16>,
@@ -96,10 +102,43 @@ struct Update {
     transcription: Option<Transcription>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum WizardStep {
+    Species,
+    Class,
+    Subclass,
+    Background,
+    Abilities,
+    Features,
+    Proficiencies,
+    Options,
+    Hp,
+    Spells,
+    Equipment,
+    Profile,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Activate {
     revision: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Discard {
+    revision: i32,
+    discard_token: Uuid,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedDraft {
+    #[serde(flatten)]
+    draft: Draft,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discard_token: Option<Uuid>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -223,10 +262,15 @@ async fn create(
     Path(campaign): Path<Uuid>,
     headers: HeaderMap,
     Json(input): Json<Start>,
-) -> Result<(StatusCode, Json<Draft>)> {
+) -> Result<(StatusCode, Json<CreatedDraft>)> {
     let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
     if viewer.is_dm {
         return Err(Problem::forbidden());
+    }
+    if input.provisional && !matches!(input.mode, Mode::Guided) {
+        return Err(Problem::bad(
+            "Solo una bozza guidata può essere provvisoria.",
+        ));
     }
     let legacy_name = if let Some(character) = input.legacy_character_id {
         legacy_target(&mut tx, campaign, viewer.account, character).await?
@@ -234,18 +278,63 @@ async fn create(
         String::new()
     };
     let name = normalize_name(input.name.as_deref().unwrap_or(&legacy_name))?;
-    let draft = sqlx::query_as("INSERT INTO grimoria.builder_drafts (id,campaign_id,account_id,mode,name,legacy_character_id)
-        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *")
+    let discard_token = input.provisional.then(Uuid::new_v4);
+    let draft = sqlx::query_as("INSERT INTO grimoria.builder_drafts (id,campaign_id,account_id,mode,name,legacy_character_id,discard_token)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *")
         .bind(Uuid::new_v4())
         .bind(campaign)
         .bind(viewer.account)
         .bind(input.mode.as_str())
         .bind(name)
         .bind(input.legacy_character_id)
+        .bind(discard_token)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(draft)))
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedDraft {
+            draft,
+            discard_token,
+        }),
+    ))
+}
+
+async fn discard_provisional(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<Discard>,
+) -> Result<StatusCode> {
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    if viewer.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let target: Option<(String, i32, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT mode,revision,character_id,discard_token FROM grimoria.builder_drafts
+         WHERE campaign_id=$1 AND id=$2 AND account_id=$3 FOR UPDATE",
+    )
+    .bind(campaign)
+    .bind(id)
+    .bind(viewer.account)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((mode, revision, character, token)) = target {
+        if mode != "guided" || token != Some(input.discard_token) {
+            return Err(Problem::missing());
+        }
+        // Every save, activation and DM override increments the original draft revision.
+        if revision != 1 || revision != input.revision || character.is_some() {
+            return Err(revision_conflict());
+        }
+        sqlx::query("DELETE FROM grimoria.builder_drafts WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // An absent draft includes replay of a committed discard and drafts outside the actor's scope.
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn read(
@@ -261,6 +350,12 @@ async fn read(
         let evaluation = evaluate_guided(&mut tx, campaign, &draft, &build, &policy).await?;
         draft.build["choices"] = storage::serialize(&evaluation.result.retained_choices)?;
         draft.build["replacements"] = storage::serialize(&evaluation.result.retained_replacements)?;
+        if let Some(build) = draft.build.as_object_mut() {
+            build.remove("originAbilityAllocation");
+        }
+        if let Some(allocation) = &evaluation.result.draft_origin_ability_allocation {
+            draft.build["originAbilityAllocation"] = storage::serialize(allocation)?;
+        }
         draft.evaluation = Some(evaluation);
     }
     redact_draft(&mut tx, campaign, &viewer, &mut draft).await?;
@@ -322,6 +417,11 @@ fn prepare_update(draft: &mut Draft, input: &mut Update) -> Result<()> {
     if draft.mode != "guided" && (input.wizard_step.is_some() || input.multiclass.is_some()) {
         return Err(Problem::bad("La tappa appartiene alla creazione guidata."));
     }
+    if draft.mode == "transcription" && input.build.origin_ability_allocation.is_some() {
+        return Err(Problem::bad(
+            "Gli aumenti d’origine appartengono alla creazione guidata.",
+        ));
+    }
     if draft.mode == "transcription" && !input.build.purchases.is_empty() {
         return Err(Problem::bad(
             "Registra nella trascrizione l’inventario e le monete già posseduti.",
@@ -366,22 +466,24 @@ async fn guided_evaluation(
     input: &ArmorClassInput,
     catalog: &catalog::ResolvedCatalog,
 ) -> Result<GuidedEvaluation> {
-    let mut evaluation = policy::evaluate(tx, campaign, draft.id, catalog, build, input).await?;
+    let saved: BuilderInput = deserialize(&draft.build)?;
+    let mut evaluation =
+        policy::evaluate(tx, campaign, draft.id, catalog, build, input, &saved).await?;
     if draft.name.is_empty() {
         evaluation.result.complete = false;
-        evaluation.result.issues.push(Diagnostic {
-            code: "missing_name".into(),
-            path: "/name".into(),
-            message: "Indica il nome del personaggio.".into(),
-        });
+        evaluation.result.issues.push(Diagnostic::new(
+            "/name",
+            "missing_name",
+            "Indica il nome del personaggio.",
+        ));
     }
     if build.classes.len() != draft.target_level as usize {
         evaluation.result.complete = false;
-        evaluation.result.issues.push(Diagnostic {
-            code: "incomplete_levels".into(),
-            path: "/classes".into(),
-            message: "Indica una classe per ciascun livello iniziale.".into(),
-        });
+        evaluation.result.issues.push(Diagnostic::new(
+            "/classes",
+            "incomplete_levels",
+            "Indica una classe per ciascun livello iniziale.",
+        ));
     }
     Ok(evaluation)
 }
@@ -441,6 +543,30 @@ async fn save(
             &catalog,
         )
         .await?;
+        if let Some(issue) = evaluation
+            .result
+            .issues
+            .iter()
+            .find(|issue| issue.code == policy::BACKGROUND_NOT_SELECTABLE)
+        {
+            return Err(Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                policy::BACKGROUND_NOT_SELECTABLE,
+                &issue.message,
+            ));
+        }
+        if let Some(issue) = evaluation
+            .result
+            .issues
+            .iter()
+            .find(|issue| issue.code == INVALID_ALLOCATION)
+        {
+            return Err(Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                INVALID_ALLOCATION,
+                &issue.message,
+            ));
+        }
         if input.build.choices == evaluation.result.retained_choices
             && input.build.replacements == evaluation.result.retained_replacements
         {
@@ -464,6 +590,9 @@ async fn save(
     } else {
         None
     };
+    input.build.origin_ability_allocation = evaluation
+        .as_ref()
+        .and_then(|evaluation| evaluation.result.draft_origin_ability_allocation.clone());
     let build = validate_body(input.build)?;
     let policy = validate_body(input.policy)?;
     let transcription = input.transcription.map(validate_body).transpose()?;
@@ -525,7 +654,7 @@ async fn activate(
     } else {
         let catalog = catalog::active(&mut tx, campaign, viewer.account, false).await?;
         let policy = deserialize(&draft.policy)?;
-        let evaluation =
+        let mut evaluation =
             guided_evaluation(&mut tx, campaign, &draft, &build, &policy, &catalog).await?;
         if !evaluation.result.complete {
             return Err(Problem::new(
@@ -536,6 +665,10 @@ async fn activate(
         }
         draft.build["choices"] = storage::serialize(&evaluation.result.retained_choices)?;
         draft.build["replacements"] = storage::serialize(&evaluation.result.retained_replacements)?;
+        if let Some(build) = draft.build.as_object_mut() {
+            build.remove("originAbilityAllocation");
+        }
+        evaluation.result.origin_ability_plan = None;
         let finalization = TranscriptionEvaluation {
             state: super::initial_state::guided(draft.target_level, &evaluation.result, &catalog)?,
             references: evaluation.result.references.clone(),

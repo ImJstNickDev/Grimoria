@@ -99,9 +99,16 @@ export function verifiedHitPoints(rows: HitPointRow[], evaluation: Evaluation | 
     if (!origin || origin.amount !== row.base || constitution?.amount !== row.constitution) return null;
     origins.add(origin);
   }
-  return {
-    value: hp.value,
-    overrideValue: hp.overrideValue,
-    adjustments: hp.contributions.filter(contribution => contribution.applied && contribution.source && !origins.has(contribution)),
-  };
+  const adjustments = hp.contributions.filter(contribution => contribution.applied && contribution.source && !origins.has(contribution));
+  const calculated = adjustments.reduce((total, {operation, amount}) => {
+    switch (operation) {
+      case 'set': return amount;
+      case 'add': return total + amount;
+      case 'multiply': return total * amount;
+      case 'minimum': return Math.max(total, amount);
+      case 'maximum': return Math.min(total, amount);
+      default: return total;
+    }
+  }, rows.reduce((total, row) => total + (row.total ?? 0), 0));
+  return {value: hp.value, calculated, overrideValue: hp.overrideValue, adjustments};
 }

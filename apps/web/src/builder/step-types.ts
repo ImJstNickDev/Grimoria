@@ -1,13 +1,16 @@
 import type { BuildInput, BuilderOptions, Evaluation } from './api';
 
-export type WizardStep = 'species' | 'class' | 'background' | 'abilities' | 'features' | 'proficiencies'
+export type ChoiceStep = 'species' | 'class' | 'background' | 'abilities' | 'features' | 'proficiencies'
   | 'options' | 'hp' | 'spells' | 'equipment' | 'profile';
+export type WizardStep = ChoiceStep | 'subclass';
 
 export type BuildChange = 'profile' | 'purchase-quantity';
 
 export type StepProps = {
   campaignId: string;
   catalogRevision?: number;
+  catalogLoading?: boolean;
+  catalogUnavailable?: boolean;
   input: BuildInput;
   evaluation: Evaluation | null;
   options: BuilderOptions;

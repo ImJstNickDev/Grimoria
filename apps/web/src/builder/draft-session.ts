@@ -1,26 +1,35 @@
-import type { BuildInput, Diagnostic, Draft, DraftChanges, DraftMode, EntryRef, Evaluation } from './api';
+import type { BuildInput, ChoiceView, Diagnostic, Draft, DraftChanges, DraftMode, EntryRef, Evaluation } from './api';
 import type { WizardStep } from './step-types';
 import type { Transcription } from './transcription';
 
 export type DraftBuffer = DraftChanges & {draftId: string; dirty: boolean; mechanicsDirty: boolean};
-export type BuilderView = {type: 'draft' | 'sheet'; id: string};
+export type BuilderView =
+  | {type: 'opening-guided'; legacyCharacterId?: string}
+  | {type: 'draft'; id: string; mode: DraftMode}
+  | {type: 'sheet'; id: string};
+
+export function isGuidedBuilder(view: BuilderView | null): boolean {
+  return view?.type === 'opening-guided' || (view?.type === 'draft' && view.mode === 'guided');
+}
 type WizardPosition = {draftId: string; step: WizardStep; savedStep: WizardStep};
 export type BuilderSession = {
   view: BuilderView | null;
   buffer: DraftBuffer | null;
   needsReferenceCheck: boolean;
   wizard: WizardPosition | null;
+  provisional: {draftId: string; revision: number; discardToken: string} | null;
 };
 
 export const draftModeLabel: Record<DraftMode, string> = {guided: 'Creazione guidata', transcription: 'Trascrizione'};
 
 export function newBuilderSession(): BuilderSession {
-  return {view: null, buffer: null, needsReferenceCheck: false, wizard: null};
+  return {view: null, buffer: null, needsReferenceCheck: false, wizard: null, provisional: null};
 }
 
 export const wizardSteps = [
   {id: 'species', label: 'Specie'},
-  {id: 'class', label: 'Classe e livello'},
+  {id: 'class', label: 'Classe'},
+  {id: 'subclass', label: 'Sottoclasse'},
   {id: 'background', label: 'Background'},
   {id: 'abilities', label: 'Punteggi di caratteristica'},
   {id: 'features', label: 'Privilegi di classe'},
@@ -32,21 +41,58 @@ export const wizardSteps = [
   {id: 'profile', label: 'Identità e profilo'},
 ] as const satisfies readonly {id: WizardStep; label: string}[];
 
+const logicalSteps = wizardSteps.filter(step => step.id !== 'subclass');
+export const wizardPhaseCount = logicalSteps.length;
+
+export function wizardPhase(step: WizardStep) {
+  return logicalSteps.findIndex(item => item.id === (step === 'subclass' ? 'class' : step)) + 1;
+}
+
+export function hasSubclassStep(evaluation: Evaluation | null | undefined) {
+  return evaluation?.choices.some(choice => choice.subclass === true) ?? false;
+}
+
+export function visitedWizardSteps(evaluation: Evaluation | null | undefined) {
+  return hasSubclassStep(evaluation) ? wizardSteps : logicalSteps;
+}
+
+export function isLegacyKitPath(path: string) {
+  return /(?:^|\/)starting-equipment(?:-\d+)?(?:\/|$)/.test(path);
+}
+
+export function equipmentChoice(choice: ChoiceView, choices: readonly ChoiceView[]): boolean {
+  if (choice.step === 'equipment' || choice.equipment || isLegacyKitPath(choice.id)) return true;
+  return choices.some(parent => (parent.step === 'equipment' || parent.equipment)
+    && (choice.parentChoiceId === parent.id || choice.id.startsWith(`${parent.id}/`) || choice.id.includes(`/${parent.id}/`)));
+}
+
+function stepForChoice(choice: ChoiceView, choices: readonly ChoiceView[]): WizardStep {
+  return equipmentChoice(choice, choices) ? 'equipment' : choice.subclass ? 'subclass' : choice.step;
+}
+
 const stepByField: Partial<Record<string, WizardStep>> = {
   species: 'species', classes: 'class', background: 'background', abilities: 'abilities',
   choices: 'options', replacements: 'features', hpRolls: 'hp', equipped: 'equipment',
-  purchases: 'equipment', armorClass: 'equipment', policy: 'equipment', name: 'profile', profile: 'profile',
+  purchases: 'equipment', equipment: 'equipment', armorClass: 'equipment', policy: 'equipment', name: 'profile', profile: 'profile',
 };
 
 export function wizardIssues(evaluation: Evaluation | null | undefined) {
   const grouped = new Map<WizardStep, Diagnostic[]>();
   if (!evaluation) return grouped;
   for (const issue of evaluation.issues) {
-    const choice = evaluation.choices.find(({id}) => issue.path === id || issue.path.startsWith(`${id}/`));
-    const replacement = evaluation.replacements?.find(({id}) => issue.path === id || issue.path.startsWith(`${id}/`));
-    const field = issue.path.split('/')[1];
-    const step = choice?.step ?? (replacement && (replacement.kind === 'spell' ? 'spells' : 'features'))
-      ?? (issue.path.startsWith('/') ? stepByField[field] : undefined) ?? 'profile';
+    const path = issue.path.replace(/^\//, '');
+    const matches = ({id}: {id: string}) => {
+      const key = id.replace(/^\//, '');
+      return path === key || path.startsWith(`${key}/`);
+    };
+    let choice: ChoiceView | undefined;
+    for (const candidate of evaluation.choices) {
+      if (matches(candidate) && (!choice || candidate.id.length > choice.id.length)) choice = candidate;
+    }
+    const replacement = evaluation.replacements?.find(matches);
+    const field = path.split('/')[0];
+    const step = (choice && stepForChoice(choice, evaluation.choices)) ?? (replacement && (replacement.kind === 'spell' ? 'spells' : 'features'))
+      ?? (isLegacyKitPath(path) ? 'equipment' : stepByField[field]) ?? 'profile';
     const current = grouped.get(step) ?? [];
     current.push(issue);
     grouped.set(step, current);
@@ -65,10 +111,11 @@ export function resolveWizardStep(draft: Draft): WizardStep {
   const evaluation = draft.evaluation;
   if (evaluation?.originChoicesNeedReview) missing.add('abilities');
   const issues = wizardIssues(evaluation);
-  for (const choice of evaluation?.choices ?? []) {
-    if ((evaluation?.retainedChoices?.[choice.id]?.length ?? 0) < choice.min) missing.add(choice.step);
+  const choices = evaluation?.choices ?? [];
+  for (const choice of choices) {
+    if ((evaluation?.retainedChoices?.[choice.id]?.length ?? 0) < choice.min) missing.add(stepForChoice(choice, choices));
   }
-  return wizardSteps.find(({id}) => missing.has(id) || issues.has(id))?.id ?? 'profile';
+  return visitedWizardSteps(evaluation).find(({id}) => missing.has(id) || issues.has(id))?.id ?? 'profile';
 }
 
 export function hasUnsavedWizardStep(wizard: WizardPosition | null): boolean {

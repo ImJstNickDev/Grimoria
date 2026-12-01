@@ -125,7 +125,7 @@ pub fn verify_assets(
     Ok(())
 }
 
-/// Verifies that every entry illustration is a decodable static image with the declared extension.
+/// Verifies that every entry illustration and thumbnail is a decodable static image.
 pub fn verify_illustrations(
     pack: &Pack,
     assets: &BTreeMap<String, Vec<u8>>,
@@ -143,7 +143,36 @@ pub fn verify_illustrations(
         validate_illustration(path, bytes)
             .map_err(|message| ValidationError::new(path, "invalid_illustration", message))?;
     }
+    let thumbnails: BTreeSet<_> = pack
+        .entries
+        .iter()
+        .filter_map(|entry| entry.thumbnail.as_ref())
+        .collect();
+    for path in thumbnails {
+        let bytes = assets.get(path).ok_or_else(|| {
+            ValidationError::new(path, "missing_asset", "Declared thumbnail is missing")
+        })?;
+        validate_thumbnail(bytes)
+            .map_err(|message| ValidationError::new(path, "invalid_thumbnail", message))?;
+    }
     Ok(())
+}
+
+const THUMBNAIL_BYTES: usize = 24 * 1024;
+const THUMBNAIL_DIMENSION: u32 = 320;
+
+fn validate_thumbnail(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() > THUMBNAIL_BYTES {
+        return Err("Thumbnail exceeds 24 KiB");
+    }
+    let decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(|_| "Thumbnail must be WebP")?;
+    if decoder.has_animation() {
+        return Err("Thumbnail must be static");
+    }
+    if decoder.dimensions() != (THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION) {
+        return Err("Thumbnail must be 320 × 320 pixels");
+    }
+    decode_illustration(decoder, Limits::default())
 }
 
 fn validate_illustration(path: &str, bytes: &[u8]) -> Result<(), &'static str> {

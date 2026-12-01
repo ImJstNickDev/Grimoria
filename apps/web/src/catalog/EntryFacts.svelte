@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { legacyLanguageRuleLabel } from './legacy-labels';
+  import type { CatalogPrice } from './api';
+  import { formatPrice, moneyAmount } from './money';
   import { fieldLabel, optionLabel } from './homebrew/fields/schema';
 
-  let { data, language }: { data: Record<string, unknown>; language: string } = $props();
+  let { data, language, price }: { data: Record<string, unknown>; language: string; price?: CatalogPrice } = $props();
 
   const optionFields = new Set([
     'ability', 'category', 'endsOn', 'kind', 'mode', 'operation', 'orientation',
@@ -41,7 +44,7 @@
   function scalar(value: unknown, key: string): string {
     if (typeof value === 'boolean') return value ? 'Sì' : 'No';
     if (typeof value === 'number') return numberFormat.format(value);
-    if (typeof value === 'string') return optionFields.has(key) ? optionLabel(value) : value;
+    if (typeof value === 'string') return optionFields.has(key) ? optionLabel(value) : value.replace('setGaming', 'set da gioco');
     return '';
   }
 
@@ -56,14 +59,20 @@
 {#snippet facts(record: Record<string, unknown>, nested = false)}
   <dl class="facts-list" class:nested>
     {#each values(record) as [key, value] (key)}
+      {@const legacyLanguage = key === 'description' && record.kind === 'rule' && typeof value === 'string'
+        ? legacyLanguageRuleLabel(value) : undefined}
+      {#if nested || key !== 'cost'}
       <div class:wide={typeof value === 'object'}>
         <dt>{fieldLabel(key)}</dt>
-        {#if key === 'levels' && Array.isArray(value) && value.length > 4}
+        {#if legacyLanguage !== undefined && legacyLanguage !== value}
+          <dd lang="it">{legacyLanguage}</dd>
+        {:else if key === 'levels' && Array.isArray(value) && value.length > 4}
           <dd><details><summary>Mostra i livelli</summary>{@render fact(value, key)}</details></dd>
         {:else}
           <dd>{@render fact(value, key)}</dd>
         {/if}
       </div>
+      {/if}
     {/each}
   </dl>
 {/snippet}
@@ -106,6 +115,24 @@
 
 <section class="catalog-stack entry-facts" aria-label="Dati della voce">
   <h4>Dati della voce</h4>
+  {#if price}
+    <dl class="facts-list price-facts">
+      <div>
+        <dt>{fieldLabel('cost')}</dt>
+        <dd>
+          {#if 'currency' in price}
+            {@const quote = formatPrice(price)}
+            <strong>{quote.unit}</strong>
+            {#if quote.lot}<span>Lotto da {quote.lot}</span>{/if}
+            {#if quote.original !== quote.unit}<small>Prezzo originale: {quote.original}</small>{/if}
+          {:else}
+            <strong>{moneyAmount(price.amount)} {price.symbol ?? price.name}</strong>
+            {#if price.symbol}<small>{price.name}</small>{/if}
+          {/if}
+        </dd>
+      </div>
+    </dl>
+  {/if}
   {@render facts(data)}
 </section>
 
@@ -121,6 +148,9 @@
     gap: .55rem 1rem;
     min-width: 0;
   }
+
+  .price-facts dd { display: grid; gap: .15rem; }
+  .price-facts small { color: var(--muted); }
 
   .facts-list > .wide {
     grid-column: 1 / -1;

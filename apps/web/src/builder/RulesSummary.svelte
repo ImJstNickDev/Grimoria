@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { legacyLanguageRuleLabel } from '../catalog/legacy-labels';
   import { catalogName, referenceKey } from './api';
   import type { Ability, CatalogOption, EntryRef, Evaluation, SheetReference } from './api';
   import { abilityAbbreviations, abilityLabels, abilityMethods, diagnosticLabel, proficiencyLabel, resourceLabel } from './labels';
@@ -101,15 +102,28 @@
       </ul>
     </details>
   {/if}
-  {#if evaluation.stats?.proficiencies.length || evaluation.stats?.resources.length || evaluation.grants.some(grant => grant.benefit.kind === 'entry' || grant.benefit.kind === 'rule')}
+  {#if evaluation.stats?.proficiencies.length || evaluation.stats?.weaponMasteries?.length || evaluation.stats?.resources.length || evaluation.grants.some(grant => grant.benefit.kind === 'entry' || grant.benefit.kind === 'rule')}
     <details class="builder-details">
       <summary>Competenze, risorse e concessioni</summary>
       {#if evaluation.stats?.proficiencies.length}
         <h5>Competenze</h5>
         <ul class="builder-detail-list">
-          {#each evaluation.stats.proficiencies as proficiency (proficiency.key)}
-            <li><strong>{proficiency.entry ? named(proficiency.entry) : proficiencyLabel(proficiency.key)}</strong>
+          {#each evaluation.stats.proficiencies as proficiency (proficiency.entry ? referenceKey(proficiency.entry) : proficiency.key)}
+            <li><strong>{proficiency.entry ? named(proficiency.entry) : proficiencyLabel(proficiency.entry ? referenceKey(proficiency.entry) : proficiency.key)}</strong>
               <span class="campaign-muted">{proficiency.sources.map(named).join(' · ')}</span>
+              {#if proficiency.expertiseSources?.length}
+                <span class="campaign-muted">Maestria · {proficiency.expertiseSources.map(named).join(' · ')}</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if evaluation.stats?.weaponMasteries?.length}
+        <h5>Maestria delle armi</h5>
+        <ul class="builder-detail-list">
+          {#each evaluation.stats.weaponMasteries as mastery (`${referenceKey(mastery.entry)}/${referenceKey(mastery.mastery)}`)}
+            <li><strong>{named(mastery.entry)} · {named(mastery.mastery)}</strong>
+              <span class="campaign-muted">{mastery.sources.map(named).join(' · ')}</span>
             </li>
           {/each}
         </ul>
@@ -129,7 +143,7 @@
         <ul class="builder-detail-list">
           {#each evaluation.grants as grant}
             {#if (grant.benefit.kind === 'entry' && grant.benefit.entry) || (grant.benefit.kind === 'rule' && grant.benefit.description)}
-              <li><strong>{grant.benefit.entry ? named(grant.benefit.entry) : grant.benefit.description}</strong>
+              <li><strong>{grant.benefit.entry ? named(grant.benefit.entry) : legacyLanguageRuleLabel(grant.benefit.description ?? '')}</strong>
                 {#if grant.benefit.quantity && grant.benefit.quantity > 1} × {grant.benefit.quantity}{/if}
                 <span class="campaign-muted">Livello {grant.level} · {named(grant.source)}</span>
                 {#each grant.alsoGrantedBy ?? [] as origin}

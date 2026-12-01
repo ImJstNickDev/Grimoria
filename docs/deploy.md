@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.1
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.2
 ```
 
 ```sh
@@ -72,7 +72,7 @@ Per validare un file locale con la stessa versione del server si può usare la C
 ```sh
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
-  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.1 validate /manuale.zip
+  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.2 validate /manuale.zip
 ```
 
 Per verificare pacchetti che richiedono altre release, fornire alla CLI anche il file delle dipendenze esatte. Formato e comandi di conversione sono nel [contratto di importazione](../contracts/compendium/import.md).
@@ -99,6 +99,12 @@ Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d
 Prima di aggiornare un’istanza v0.4.0, eseguire il backup e il controllo del dump descritti sopra sullo stack ancora in funzione. Se `GRIMORIA_IMAGE` è fissata in `.env`, aggiornare il riferimento a `ghcr.io/imjstnickdev/grimoria:0.4.1` dopo il backup. Eseguire `docker compose pull`, `docker compose up -d --wait` e `docker compose ps -a`. Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano `healthy`. Per ripristinare la v0.4.0, usare l’immagine corrispondente e il backup precedente su un volume separato.
 
 L’aggiornamento dell’applicazione può essere fatto mantenendo i manuali e le selezioni di campagna già in uso. Per adottare scelte o dotazioni aggiunte in una nuova release di un manuale, l’Owner valida e installa lo ZIP dal proprio archivio privato. Il Dungeon Master attiva poi la nuova release nel **Compendium** della campagna. Tenere i file ZIP e i relativi percorsi nell’archivio privato del gruppo. Le schede che puntano a revisioni precedenti continuano a usarle. Il Dungeon Master può aprire il confronto dalla scheda e confermare la migrazione dei riferimenti interessati.
+
+### Aggiornare alla v0.4.2
+
+Prima di aggiornare un’istanza v0.4.1, eseguire il backup e verificare il dump con i comandi riportati sopra. Se `GRIMORIA_IMAGE` è fissata in `.env`, aggiornare il riferimento a `ghcr.io/imjstnickdev/grimoria:0.4.2` dopo il backup. Eseguire `docker compose pull`, `docker compose up -d --wait` e `docker compose ps -a`. Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano `healthy`. Per ripristinare la v0.4.1, avviare l’immagine corrispondente con il backup precedente ripristinato su un volume separato.
+
+Riaprire una bozza guidata in corso e una scheda confermata per controllare le scelte salvate e il profilo. Le scelte di sottoclasse si ritrovano nella tappa **Sottoclasse**, dopo **Classe**. L’aggiornamento dell’applicazione preserva i riferimenti alle release dei manuali. Per adottare una release di contenuto seguire la procedura del Compendium descritta sopra. Se una classe usa ancora un manuale ritirato dalla campagna, i privilegi già acquisiti restano consultabili. Per acquisire quelli del prossimo livello dalla nuova release, il Dungeon Master apre **Revisioni dei manuali → Rivedi aggiornamenti** sulla scheda, seleziona le release, calcola le differenze e applica i riferimenti desiderati prima di riprendere l’avanzamento.
 
 ## Riavvio
 

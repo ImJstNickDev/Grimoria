@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
   import RulePolicy from '../builder/RulePolicy.svelte';
-  import { hasUnsavedWizardStep, newBuilderSession } from '../builder/draft-session';
+  import { hasUnsavedWizardStep, isGuidedBuilder, newBuilderSession } from '../builder/draft-session';
   import Assets from '../assets/Assets.svelte';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
   import type { LiveClient, LiveState } from '../live/client';
@@ -19,7 +19,8 @@
   import { campaignPages, latestRequest } from './view';
   import type { CampaignPage } from './view';
 
-  let { campaignId, canPublishInstance, live, liveState, settingsRevision = 0, onBack, contextTitle = $bindable() }: {
+  let { campaignId, canPublishInstance, live, liveState, settingsRevision = 0, onBack,
+    contextTitle = $bindable(), builderFocused = $bindable(false) }: {
     campaignId: string;
     canPublishInstance: boolean;
     live: LiveClient;
@@ -27,6 +28,7 @@
     settingsRevision?: number;
     onBack: (lostAccess?: boolean) => void;
     contextTitle: string;
+    builderFocused?: boolean;
   } = $props();
 
   let campaign = $state<Campaign | null>(null);
@@ -58,17 +60,20 @@
   let focusedTitle = false;
   const requests = latestRequest();
 
-  const builderDirty = $derived(builderSession.buffer?.dirty || hasUnsavedWizardStep(builderSession.wizard));
+  const builderDirty = $derived(builderSession.buffer?.dirty || hasUnsavedWizardStep(builderSession.wizard) || builderSession.provisional !== null);
   const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft) || builderDirty);
   const builderAvailable = $derived(modules.some(module => module.id === 'character-builder' && module.available));
   const pages = $derived(campaign ? campaignPages(campaign, modules) : []);
   const sectionName = $derived(pages.find(page => page.id === currentPage)?.label);
+  const compendiumAvailable = $derived(pages.some(page => page.id === 'compendium'));
+  const guided = $derived(Boolean(campaign && builderAvailable && currentPage === 'characters' && isGuidedBuilder(builderSession.view)));
   const players = $derived((people?.people ?? [])
     .filter(person => person.role === 'player').map(person => ({id: person.accountId, name: person.displayName})));
   const matchedLiveState = $derived(liveState.campaignId === campaignId ? liveState : undefined);
 
   $effect(() => {
-    contextTitle = campaign && sectionName ? campaign.name + ' · ' + sectionName : 'Campagna';
+    builderFocused = guided;
+    contextTitle = guided ? 'Character Builder' : campaign && sectionName ? campaign.name + ' · ' + sectionName : 'Campagna';
   });
 
   $effect(() => {
@@ -136,8 +141,6 @@
     if (!canLeaveCatalog()) return false;
     if (characterPanel?.querySelector('[data-builder-writing]')) return false;
     if (next === 'characters') return true;
-    if (next === 'compendium' && currentPage === 'characters' && builderSession.wizard
-      && !characterPanel?.querySelector('[data-pwa-update-blocked]:not([data-builder-editor])')) return true;
     const pendingCharacters = currentPage === 'characters' && characterPanel?.querySelector('[data-pwa-update-blocked]');
     if (builderDirty || pendingCharacters) {
       if (!window.confirm('Vuoi uscire da Personaggi e scartare le modifiche non salvate?')) return false;
@@ -157,7 +160,10 @@
   }
 
   function beforeUnload(event: BeforeUnloadEvent) {
-    if (builderDirty) event.preventDefault();
+    if (builderDirty || characterPanel?.querySelector('[data-builder-writing], [data-builder-dirty]')) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
   }
 
   function openCharacterFromCatalog(id: string) {
@@ -254,6 +260,7 @@
     window.addEventListener('online', foreground);
     return () => {
       disposed = true;
+      builderFocused = false;
       requests.cancel();
       document.removeEventListener('visibilitychange', foreground);
       window.removeEventListener('online', foreground);
@@ -265,23 +272,25 @@
 
 <section class="campaign-workspace" data-density={density} data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}
   data-builder-dirty={builderDirty ? '' : undefined}>
-  <button type="button" class="campaign-back" onclick={() => { if (canLeavePage()) onBack(); }}><span aria-hidden="true">←</span> Tutte le campagne</button>
-  {#if campaign}
-    <header class="campaign-heading workspace-heading">
-      <h1 tabindex="-1" bind:this={title}>{campaign.name}</h1>
-      <p class="campaign-muted">{roleLabel(campaign.role)}</p>
-    </header>
-  {/if}
-  <div class="campaign-workspace-grid" class:campaign-single={!campaign}>
+  {#if !guided}
+    <button type="button" class="campaign-back" onclick={() => { if (canLeavePage()) onBack(); }}><span aria-hidden="true">←</span> Tutte le campagne</button>
     {#if campaign}
+      <header class="campaign-heading workspace-heading">
+        <h1 tabindex="-1" bind:this={title}>{campaign.name}</h1>
+        <p class="campaign-muted">{roleLabel(campaign.role)}</p>
+      </header>
+    {/if}
+  {/if}
+  <div class="campaign-workspace-grid" class:campaign-single={!campaign || guided}>
+    {#if campaign && !guided}
       <nav class="campaign-navigation" aria-label="Navigazione campagna">
         {#each pages as page (page.id)}
           <button type="button" aria-current={currentPage === page.id ? 'page' : undefined} aria-controls="campaign-page" onclick={() => navigate(page.id)}>{page.label}</button>
         {/each}
       </nav>
     {/if}
-    <section class="campaign-page campaign-stack" id="campaign-page" aria-labelledby={campaign ? 'campaign-page-title' : undefined}>
-      {#if campaign}
+    <section class="campaign-page campaign-stack" id="campaign-page" aria-labelledby={campaign && !guided ? 'campaign-page-title' : undefined}>
+      {#if campaign && !guided}
         <h2 tabindex="-1" id="campaign-page-title" bind:this={pageTitle}>{sectionName}</h2>
         {#if currentPage === 'live'}
           <section class="campaign-panel live-session-card" aria-label="Stato sessione">
@@ -320,7 +329,8 @@
       {#if campaign}
         {#if currentPage === 'characters' && people}
           <div bind:this={characterPanel}>
-            <Characters bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision} {builderAvailable} onUpdate={updated} />
+            <Characters bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision}
+              {builderAvailable} {compendiumAvailable} onUpdate={updated} />
           </div>
         {:else if currentPage === 'people' && people}
           <Participants bind:draft={identityDraft} {campaign} {people} {revision} onUpdate={updated} />

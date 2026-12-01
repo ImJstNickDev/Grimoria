@@ -24,6 +24,7 @@
   let platform = $state(false);
   let showStatus = $state(false);
   let shellTitle = $state('');
+  let builderFocused = $state(false);
 
   const timeFormatter = new Intl.DateTimeFormat('it-IT', { timeStyle: 'medium' });
   const installContext = getInstallContext(navigator);
@@ -154,6 +155,7 @@
     : shellTitle ? 'Grimoria · ' + shellTitle : 'Grimoria'}</title>
 </svelte:head>
 
+{#if !builderFocused}
 <header class="masthead">
   <div class="masthead-inner">
     <div class="brand">
@@ -185,6 +187,7 @@
     </div>
   </div>
 </header>
+{/if}
 
 <div class="workspace-update">
   <PwaUpdateNotice bind:offlineReady />
@@ -206,7 +209,7 @@
   </section>
 {/snippet}
 
-{#if showManualInstall && platform && !showStatus}
+{#if showManualInstall && platform && !showStatus && !builderFocused}
   <div class="workspace-install-help">
     {@render installationInstructions()}
   </div>
@@ -224,7 +227,7 @@
 {/if}
 
 <Shell checkedAt={serverCheck?.kind === 'ready' ? checkedAt : undefined}
-  hidden={showStatus} onAvailability={(available) => platform = available} bind:contextTitle={shellTitle} />
+  hidden={showStatus} onAvailability={(available) => platform = available} bind:contextTitle={shellTitle} bind:builderFocused />
 
 <main id="server-status" hidden={platform && !showStatus}>
   {#if showManualInstall && (!platform || showStatus)}

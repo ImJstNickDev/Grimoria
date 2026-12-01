@@ -4,6 +4,7 @@ pub mod archive;
 pub mod builder;
 pub mod domain_schema;
 mod model;
+mod price_numbers;
 mod relations;
 
 use std::collections::BTreeSet;
@@ -137,7 +138,7 @@ pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    let pack: Pack = serde_path_to_error::deserialize(value).map_err(|error| {
+    let mut pack: Pack = serde_path_to_error::deserialize(value).map_err(|error| {
         use serde_path_to_error::Segment;
         let mut path = String::new();
         for part in error.path() {
@@ -155,6 +156,15 @@ pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
             error.inner().to_string(),
         )]
     })?;
+    for (index, entry) in pack.entries.iter_mut().enumerate() {
+        price_numbers::normalize(&mut entry.data).map_err(|()| {
+            vec![ValidationError::new(
+                format!("/entries/{index}/data"),
+                "domain_value",
+                "Numeric value is outside the supported range.",
+            )]
+        })?;
+    }
     let errors = validate_pack(&pack);
     if errors.is_empty() {
         Ok(pack)
@@ -218,6 +228,12 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
         }
     }
     let languages: BTreeSet<_> = manifest.languages.iter().map(String::as_str).collect();
+    let illustrated: BTreeSet<_> = pack
+        .entries
+        .iter()
+        .filter(|entry| !entry.illustrations.is_empty())
+        .map(|entry| entry.id.as_str())
+        .collect();
     let mut ids = BTreeSet::new();
     for (index, entry) in pack.entries.iter().enumerate() {
         let path = format!("/entries/{index}");
@@ -251,6 +267,34 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
             &format!("{path}/translations"),
             &mut errors,
         );
+        if let Some(thumbnail) = &entry.thumbnail {
+            let thumbnail_path = format!("{path}/thumbnail");
+            if !matches!(entry.kind.as_str(), "species" | "lineage") {
+                errors.push(ValidationError::new(
+                    thumbnail_path.clone(),
+                    "invalid_thumbnail",
+                    "Only species and lineages may have a thumbnail.",
+                ));
+            }
+            if !assets.contains(thumbnail.as_str()) {
+                errors.push(ValidationError::new(
+                    thumbnail_path,
+                    "unknown_asset",
+                    "Declare the thumbnail in this pack's manifest.",
+                ));
+            }
+        }
+        if let Some(source) = &entry.thumbnail_source
+            && (entry.thumbnail.is_none()
+                || source == &entry.id
+                || !illustrated.contains(source.as_str()))
+        {
+            errors.push(ValidationError::new(
+                format!("{path}/thumbnailSource"),
+                "invalid_thumbnail_source",
+                "A thumbnail source must be a different illustrated entry in the same release.",
+            ));
+        }
         let mut attached = BTreeSet::new();
         for (index, illustration) in entry.illustrations.iter().enumerate() {
             let illustration_path = format!("{path}/illustrations/{index}");

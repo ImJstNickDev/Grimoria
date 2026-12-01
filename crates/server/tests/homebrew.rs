@@ -130,6 +130,68 @@ fn publication(drafts: &[&Value], scope: &str) -> Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn publishing_cannot_change_the_provenance_of_an_imported_release(db: PgPool) {
+    let app = app(&db).await;
+    let owner = Client::new(&app, &db, "owner").await;
+    let (_, base) = owner.campaign().await;
+    let authored = entry(
+        "background",
+        "weaver",
+        "public",
+        json!({
+            "guidedCompatibility":"2024",
+            "originAbilityIncreases":"none"
+        }),
+    );
+    let draft = owner
+        .expect(
+            "POST",
+            &format!("{base}/drafts"),
+            json!({"entry":authored}),
+            StatusCode::CREATED,
+        )
+        .await;
+    let publish = publication(&[&draft], "instance");
+    let package = owner
+        .expect(
+            "POST",
+            "/api/v1/admin/catalog/install",
+            json!({
+                "manifest":publish["manifest"], "entries":[draft["entry"]]
+            }),
+            StatusCode::OK,
+        )
+        .await;
+    let review = owner
+        .expect(
+            "POST",
+            &format!("{base}/review"),
+            publish.clone(),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(review["valid"], false);
+    assert_eq!(review["diagnostics"][0]["path"], "/manifest/version");
+    owner
+        .expect(
+            "POST",
+            &format!("{base}/publish"),
+            publish,
+            StatusCode::CONFLICT,
+        )
+        .await;
+    let release: Uuid = serde_json::from_value(package["releaseId"].clone()).unwrap();
+    let provenance: bool =
+        sqlx::query_scalar("SELECT homebrew FROM grimoria.catalog_releases WHERE id=$1")
+            .bind(release)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(!provenance);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn concurrent_draft_edits_have_one_winner_and_reopen_with_exact_content(db: PgPool) {
     let app = app(&db).await;
     let dm = Client::new(&app, &db, "member").await;

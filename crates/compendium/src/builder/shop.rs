@@ -4,7 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 use super::{Catalog, CatalogEntry, Diagnostic, EntryRef, choices::is_equipment};
 
@@ -62,8 +62,10 @@ pub struct PurchaseInput {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShopPrice {
-    pub amount: f64,
+    pub amount: Number,
     pub currency: Coin,
+    pub original_amount: String,
+    pub lot_copper: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity_step: Option<u64>,
 }
@@ -92,6 +94,9 @@ pub struct ShopSource {
     pub source: EntryRef,
     pub items: Vec<ShopItem>,
     pub coins: BTreeMap<Coin, u64>,
+    pub copper: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -132,15 +137,16 @@ fn add_quantity(count: &mut u64, quantity: u64, issues: &mut Vec<Diagnostic>) {
 fn grouped_grants(
     catalog: &Catalog<'_>,
     grants: &[StartingGrant<'_>],
+    notes: &[(&EntryRef, String)],
     shop: &mut Shop,
     issues: &mut Vec<Diagnostic>,
 ) -> Vec<ShopSource> {
-    let mut groups = BTreeMap::<_, (BTreeMap<_, u64>, BTreeMap<_, u64>)>::new();
+    let mut groups = BTreeMap::<_, (BTreeMap<_, u64>, BTreeMap<_, u64>, BTreeSet<_>)>::new();
     for (source, entry, quantity) in grants.iter().copied() {
         if !is_equipment(&entry.kind) && entry.kind != "currency" {
             continue;
         }
-        let (items, coins) = groups.entry(source).or_default();
+        let (items, coins, _) = groups.entry(source).or_default();
         let count = if let Some((coin, exchange)) = currency(catalog, entry) {
             shop.granted_coins.insert(entry.reference.clone());
             record_currency(&mut shop.currency_references, &entry.reference, exchange);
@@ -150,9 +156,12 @@ fn grouped_grants(
         };
         add_quantity(count, quantity, issues);
     }
+    for (source, note) in notes {
+        groups.entry(source).or_default().2.insert(note.clone());
+    }
     groups
         .into_iter()
-        .map(|(source, (items, coins))| ShopSource {
+        .map(|(source, (items, coins, notes))| ShopSource {
             source: source.clone(),
             items: items
                 .into_iter()
@@ -162,7 +171,9 @@ fn grouped_grants(
                     quantity,
                 })
                 .collect(),
+            copper: total(&coins),
             coins,
+            notes: notes.into_iter().collect(),
         })
         .collect()
 }
@@ -213,7 +224,7 @@ fn currency_symbol(entry: &CatalogEntry) -> Option<Coin> {
     Coin::from_symbol(entry.data.get("symbol")?.as_str()?)
 }
 
-fn currency<'a>(
+pub(super) fn currency<'a>(
     catalog: &Catalog<'a>,
     entry: &CatalogEntry,
 ) -> Option<(Coin, Option<&'a EntryRef>)> {
@@ -270,6 +281,8 @@ fn price<'a>(
     let price = ShopPrice {
         amount: amount.parse().ok()?,
         currency,
+        original_amount: amount.into_owned(),
+        lot_copper: numerator as u64,
         quantity_step: (step > 1).then_some(step),
     };
     Some((price, numerator, &denomination.reference, exchange))
@@ -312,11 +325,12 @@ impl Shop {
     pub(super) fn evaluate(
         catalog: &Catalog<'_>,
         grants: &[StartingGrant<'_>],
+        notes: &[(&EntryRef, String)],
         purchases: &[PurchaseInput],
         issues: &mut Vec<Diagnostic>,
     ) -> Self {
         let mut shop = Self::default();
-        shop.sources = grouped_grants(catalog, grants, &mut shop, issues);
+        shop.sources = grouped_grants(catalog, grants, notes, &mut shop, issues);
         for source in &shop.sources {
             for (coin, quantity) in &source.coins {
                 add_quantity(shop.coins.entry(*coin).or_default(), *quantity, issues);

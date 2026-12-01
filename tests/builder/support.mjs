@@ -32,10 +32,21 @@ export const content = {
   secretSpell: 'spell.atlante.secret',
   mapGlass: 'item.atlante.mapglass',
   secretGlass: 'item.atlante.secret-glass',
+  estuaryReader: 'class.estuario.reader',
+  eveningKeeper: 'subclass.estuario.evening',
+  marginBinder: 'subclass.estuario.binder',
+  buoyMaker: 'background.estuario.buoy-maker',
+  oldOars: 'background.vecchio-estuario.old-oars',
+  bankChartmaker: 'background.argine.chartmaker',
+  torchfolk: 'species.argine.torchfolk',
 };
 
 export const standardScores = { str: 8, dex: 14, con: 13, int: 12, wis: 15, cha: 10 };
 export const physicalScores = { str: 10, dex: 14, con: 14, int: 12, wis: 14, cha: 8 };
+export const legacyProfile = {
+  age: 'Cent’anni', height: 'Alto come una porta', weight: 'Leggero come una vela',
+  alignment: 'Segue soltanto il suo giuramento',
+};
 
 export function api(context) {
   return async (path, { method = 'GET', body, status = 200 } = {}) => {
@@ -74,9 +85,14 @@ const actors = [
   ['simple', 'player-simple', 'Ivo delle Rive'],
   ['prepared', 'player-prepared', 'Nerea delle Correnti'],
   ['oldBuilder', 'player-v040', 'Leda dei Due Ponti'],
+  ['publishedBuilder', 'player-v041', 'Mira delle Boe'],
+  ['estuaryBuilder', 'player-estuary', 'Lea dell’Estuario'],
+  ['assetBuilder', 'player-portraits', 'Noa delle Fiaccole'],
+  ['exitBuilder', 'player-exit', 'Elia dei Traghettatori'],
+  ['previewBuilder', 'player-preview', 'Bruno delle Vele'],
 ];
 
-export async function provision(browser, { legacyOnly = false, extraEntries = 0 } = {}) {
+export async function provision(browser, { legacyOnly = false, published = false, performance = false, extraEntries = 0 } = {}) {
   const previous = process.env.GRIMORIA_BUILDER_LEGACY_STATE
     ? JSON.parse(await readFile(process.env.GRIMORIA_BUILDER_LEGACY_STATE, 'utf8'))
     : null;
@@ -96,6 +112,7 @@ export async function provision(browser, { legacyOnly = false, extraEntries = 0 
   }
   const packNames = ['handbooks', 'supplement', 'homebrew'];
   if (!legacyOnly) packNames.push('atlas');
+  if (!legacyOnly && !performance) packNames.push('estuary');
   const packs = await Promise.all(packNames.map(async name => {
     const pack = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
     return name === 'atlas' && extraEntries > 0 ? extendAtlas(pack, extraEntries) : pack;
@@ -113,8 +130,20 @@ export async function provision(browser, { legacyOnly = false, extraEntries = 0 
       references[id] = { packId, packVersion, entryId: id, revision };
     }
   }
+  if (!legacyOnly && !published && !performance) {
+    const archive = await readFile(new URL('./fixtures/bank.zip', import.meta.url));
+    const { value: installed } = await owner('/admin/catalog/install', {
+      method: 'POST', body: { archiveBase64: archive.toString('base64') },
+    });
+    assert.equal(installed.status, 'installed');
+    const packId = 'qa.bank';
+    releases[packId] = installed.releaseId;
+    for (const entryId of [content.bankChartmaker, content.torchfolk]) {
+      references[entryId] = { packId, packVersion: '1.0.0', entryId, revision: 1 };
+    }
+  }
   const sessions = Object.fromEntries(await Promise.all(actors.map(async ([key, username, name, role]) => {
-    const tablet = key === 'prepared' || key === 'simple';
+    const tablet = ['prepared', 'simple', 'estuaryBuilder', 'assetBuilder', 'exitBuilder'].includes(key);
     const context = await browser.newContext({
       baseURL: origin, viewport: tablet ? { width: 820, height: 1180 } : { width: 1440, height: 900 },
       hasTouch: tablet, isMobile: tablet,
@@ -144,7 +173,64 @@ export async function provision(browser, { legacyOnly = false, extraEntries = 0 
   assert.deepEqual(new Set(lock.releaseIds), new Set(Object.values(releases)));
   const ref = id => references[id];
   const oldDraft = previous?.oldDraft ?? await seedOldDraft(oldBuilder, path, ref);
-  return { path, releases, ...sessions, legacy, oldDraft, ref };
+  return { path, releases, owner, ...sessions, legacy, oldDraft, releasedDrafts: previous?.releasedDrafts, ref };
+}
+
+export async function seedReleasedDrafts({ publishedBuilder: actor, path, ref }) {
+  const species = ref(content.saltfolk);
+  const reader = ref(content.estuaryReader);
+  const background = ref(content.buoyMaker);
+  const base = { species, background, classes: [reader, reader], abilities: { method: 'standard-array', scores: standardScores }, choices: {} };
+
+  const drafts = [];
+  for (const [wizardStep, updates] of [
+    ['class', {}],
+    ['background', { background: ref(content.oldOars) }],
+    ['hp', {}],
+    ['equipment', {}],
+    ['profile', { profile: legacyProfile }],
+    ['spells', { classes: [ref(content.inkstitcher)], background }],
+  ]) {
+    const build = { ...base, ...updates };
+    const created = await createDraft(actor, path, { mode: 'guided' });
+    const initial = await saveDraft(actor, path, created, { targetLevel: build.classes.length, build });
+    const choices = { ...build.choices };
+    const select = entryId => {
+      const choice = initial.evaluation.choices.find(group => group.options.some(option => option.entry?.entryId === entryId));
+      assert.ok(choice, entryId);
+      choices[choice.id] = [choice.options.find(option => option.entry?.entryId === entryId).id];
+    };
+    if (wizardStep === 'spells') {
+      for (const id of [content.marginBinder, content.pageLight, content.fold]) select(id);
+    } else {
+      select(content.eveningKeeper);
+    }
+    let prepared = initial;
+    if (build.background.entryId === content.buoyMaker) {
+      choices[draftChoice(initial.evaluation, 'split').id] = ['split'];
+      prepared = await saveDraft(actor, path, initial, { build: { ...build, choices } });
+      choices[draftChoice(prepared.evaluation, 'str-2-dex-1').id] = ['str-2-dex-1'];
+    }
+    const saved = await saveDraft(actor, path, prepared, {
+      wizardStep, name: `Mira · ${wizardStep}`, build: { ...build, choices },
+    });
+    assert.equal(saved.wizardStep, wizardStep);
+    const { id, revision, name, targetLevel } = saved;
+    drafts.push({ id, revision, name, targetLevel, wizardStep, build: saved.build });
+  }
+  const profile = drafts.find(draft => draft.wizardStep === 'profile');
+  const { value: sheet } = await activateDraft(actor, path, profile);
+  assert.deepEqual(sheet.build.profile, legacyProfile);
+  assert.ok(sheet.references.some(reference => reference.entryId === content.eveningKeeper));
+  // Keep the active profile and a separate pending profile to check both readers.
+  const pending = await createDraft(actor, path, { mode: 'guided' });
+  const resumed = await saveDraft(actor, path, pending, {
+    name: 'Mira · profilo da completare', targetLevel: profile.targetLevel, build: profile.build, wizardStep: 'profile',
+  });
+  return {
+    drafts: [...drafts.filter(draft => draft.id !== profile.id), resumed],
+    sheet: { id: sheet.id, name: sheet.name, profile: sheet.build.profile, references: sheet.references },
+  };
 }
 
 async function seedOldDraft(actor, path, ref) {

@@ -1,0 +1,526 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "qa.estuary",
+    "name": "Synthetic Estuary",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "estuario",
+        "name": "Synthetic Estuary",
+        "edition": "2024",
+        "family": "estuary"
+      },
+      {
+        "id": "vecchio-estuario",
+        "name": "Synthetic Estuary 2014",
+        "edition": "2014",
+        "family": "estuary-legacy"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": [
+      {
+        "id": "qa.atlas",
+        "version": "1.0.0"
+      },
+      {
+        "id": "qa.handbooks",
+        "version": "1.0.0"
+      }
+    ]
+  },
+  "entries": [
+    {
+      "id": "class.estuario.reader",
+      "kind": "class",
+      "source": "estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Lettore delle secche",
+          "description": "Porta con sé le carte delle maree e un registro delle piene."
+        },
+        "it": {
+          "name": "Lettore delle secche",
+          "description": "Porta con sé le carte delle maree e un registro delle piene."
+        }
+      },
+      "data": {
+        "hitDie": "d8",
+        "savingThrows": [
+          "dex",
+          "wis"
+        ],
+        "levels": [
+          {
+            "level": 1
+          },
+          {
+            "level": 2,
+            "subclasses": [
+              {
+                "target": "subclass.estuario.evening"
+              },
+              {
+                "target": "subclass.estuario.morning"
+              }
+            ]
+          },
+          {
+            "level": 3
+          },
+          {
+            "level": 4
+          }
+        ],
+        "multiclassChoices": [
+          {
+            "id": "estuary-training",
+            "label": "Addestramento dell’estuario",
+            "step": "proficiencies",
+            "min": 0,
+            "max": 1,
+            "options": [
+              {
+                "id": "read-soundings",
+                "entry": {
+                  "target": "skill.leggio2024.soundings"
+                }
+              },
+              {
+                "id": "read-signals",
+                "entry": {
+                  "target": "skill.leggio2024.signals"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "subclass.estuario.evening",
+      "kind": "subclass",
+      "source": "estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Custode del crepuscolo",
+          "description": "Il custode osserva le luci riflesse sull’acqua. All’ultima campana annota i punti in cui le barche raggiungono il molo e i percorsi sicuri per chi rientra dalle secche."
+        },
+        "it": {
+          "name": "Custode del crepuscolo",
+          "description": "Il custode osserva le luci riflesse sull’acqua. All’ultima campana annota i punti in cui le barche raggiungono il molo e i percorsi sicuri per chi rientra dalle secche."
+        }
+      },
+      "data": {
+        "parent": {
+          "target": "class.estuario.reader"
+        },
+        "levels": [
+          {
+            "level": 2,
+            "features": [
+              {
+                "target": "feature.estuario.lantern-notes"
+              }
+            ]
+          },
+          {
+            "level": 4
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "subclass.estuario.morning",
+      "kind": "subclass",
+      "source": "estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Custode dell’alba",
+          "description": "Il custode prepara le carte per i primi traghetti."
+        },
+        "it": {
+          "name": "Custode dell’alba",
+          "description": "Il custode prepara le carte per i primi traghetti."
+        }
+      },
+      "data": {
+        "parent": {
+          "target": "class.estuario.reader"
+        },
+        "levels": [
+          {
+            "level": 2
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "subclass.estuario.binder",
+      "kind": "subclass",
+      "source": "estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Legatrice delle margini",
+          "description": "Rilega le carte con filo di sale."
+        },
+        "it": {
+          "name": "Legatrice delle margini",
+          "description": "Rilega le carte con filo di sale."
+        }
+      },
+      "data": {
+        "parent": {
+          "target": "class.atlante.inkstitcher"
+        },
+        "levels": [
+          {
+            "level": 1
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "feature.estuario.lantern-notes",
+      "kind": "feature",
+      "source": "estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Appunti di lanterna",
+          "description": "Registra la successione delle luci lungo l’estuario."
+        },
+        "it": {
+          "name": "Appunti di lanterna",
+          "description": "Registra la successione delle luci lungo l’estuario."
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "background.estuario.buoy-maker",
+      "kind": "background",
+      "source": "estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Fabbricante di boe",
+          "description": "Intaglia il legno che emerge dalla marea. Conosce le correnti e segna con vernici diverse il confine fra le acque basse e i canali percorribili."
+        },
+        "it": {
+          "name": "Fabbricante di boe",
+          "description": "Intaglia il legno che emerge dalla marea. Conosce le correnti e segna con vernici diverse il confine fra le acque basse e i canali percorribili."
+        }
+      },
+      "data": {
+        "choices": [
+          {
+            "id": "ability-package",
+            "label": "Aumenti della fabbricante",
+            "min": 1,
+            "max": 1,
+            "options": [
+              {
+                "id": "split",
+                "label": "Su due caratteristiche",
+                "choices": [
+                  {
+                    "id": "split-abilities",
+                    "min": 1,
+                    "max": 1,
+                    "options": [
+                      {
+                        "id": "str-2-dex-1",
+                        "label": "Forza +2, Destrezza +1",
+                        "grants": [
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.str",
+                              "operation": "add",
+                              "value": 2
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.dex",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "str-2-wis-1",
+                        "label": "Forza +2, Saggezza +1",
+                        "grants": [
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.str",
+                              "operation": "add",
+                              "value": 2
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.wis",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "dex-2-str-1",
+                        "label": "Destrezza +2, Forza +1",
+                        "grants": [
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.dex",
+                              "operation": "add",
+                              "value": 2
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.str",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "dex-2-wis-1",
+                        "label": "Destrezza +2, Saggezza +1",
+                        "grants": [
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.dex",
+                              "operation": "add",
+                              "value": 2
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.wis",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "wis-2-str-1",
+                        "label": "Saggezza +2, Forza +1",
+                        "grants": [
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.wis",
+                              "operation": "add",
+                              "value": 2
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.str",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "wis-2-dex-1",
+                        "label": "Saggezza +2, Destrezza +1",
+                        "grants": [
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.wis",
+                              "operation": "add",
+                              "value": 2
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.dex",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "spread",
+                "label": "Su tre caratteristiche",
+                "choices": [
+                  {
+                    "id": "spread-abilities",
+                    "min": 1,
+                    "max": 1,
+                    "options": [
+                      {
+                        "id": "str-1-dex-1-wis-1",
+                        "label": "Forza +1, Destrezza +1, Saggezza +1",
+                        "grants": [
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.str",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.dex",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          },
+                          {
+                            "kind": "modifier",
+                            "modifier": {
+                              "stat": "ability.wis",
+                              "operation": "add",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "buoy-maker-kit",
+            "label": "Dotazione del fabbricante",
+            "step": "equipment",
+            "min": 0,
+            "max": 1,
+            "options": [
+              {
+                "id": "buoy-kit",
+                "label": "Corredo per le boe",
+                "grants": [
+                  {
+                    "kind": "entry",
+                    "entry": {
+                      "target": "item.leggio2024.tide-kit"
+                    }
+                  },
+                  {
+                    "kind": "entry",
+                    "entry": {
+                      "target": "currency.atlante.gold"
+                    },
+                    "quantity": 2
+                  }
+                ]
+              },
+              {
+                "id": "buoy-funds",
+                "label": "Fondo per il molo",
+                "grants": [
+                  {
+                    "kind": "entry",
+                    "entry": {
+                      "target": "currency.atlante.gold"
+                    },
+                    "quantity": 7
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "grants": [
+          {
+            "kind": "proficiency",
+            "entry": {
+              "target": "skill.leggio2024.soundings"
+            }
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "background.vecchio-estuario.old-oars",
+      "kind": "background",
+      "source": "vecchio-estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Traghettatore del vecchio estuario",
+          "description": "Attraversa l’acqua con una barca a remi."
+        },
+        "it": {
+          "name": "Traghettatore del vecchio estuario",
+          "description": "Attraversa l’acqua con una barca a remi."
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "feat.estuario.dry-rope",
+      "kind": "feat",
+      "source": "estuario",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Fune asciutta",
+          "description": "Protegge la fune dalla pioggia."
+        },
+        "it": {
+          "name": "Fune asciutta",
+          "description": "Protegge la fune dalla pioggia."
+        }
+      },
+      "data": {
+        "category": "O"
+      },
+      "relations": []
+    }
+  ]
+}

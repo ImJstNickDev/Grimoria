@@ -77,6 +77,8 @@ WITH RECURSIVE visible AS MATERIALIZED (
 )
 SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.name,
        e.source_id, e.source_name, e.edition,
+       r.homebrew,
+       EXISTS (SELECT FROM sheet_pins f WHERE (f.release_id,f.entry_id)=(s.release_id,s.entry_id)) AS sheet_pin,
        CASE
            WHEN jsonb_typeof(mechanical.data#>'{cost,amount}')='number'
                THEN jsonb_set(mechanical.data,'{cost,amount}',to_jsonb(mechanical.data#>>'{cost,amount}'))
@@ -96,6 +98,7 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.nam
        (SELECT CASE WHEN $7 THEN grimoria.builder_catalog_fingerprint($1,$2) END) AS fingerprint
 FROM selected s
 JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
+JOIN grimoria.catalog_releases r ON r.id=s.release_id
 LEFT JOIN dependencies d ON d.root=s.release_id
 -- Preserve the subquery so the mechanical projection reads the full
 -- stored entry only once before normalizing numeric costs and exchange rates.

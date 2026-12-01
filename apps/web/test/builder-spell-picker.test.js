@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { eligibleSpellOptions, changeSpellSelection } from '../src/builder/steps/spell-picker.ts';
+import { eligibleSpellOptions, changeSpellSelection, spellPools, poolCandidates } from '../src/builder/steps/spell-picker.ts';
 
 const reference = (entryId) => ({packId: 'demo', packVersion: '1.0.0', entryId, revision: 1});
 const option = (id, name, available) => ({
@@ -28,4 +28,22 @@ test('selection refuses unavailable, unknown, and over-limit additions while all
   assert.equal(changeSpellSelection(choice, [], 'outside-this-group'), undefined);
   assert.equal(changeSpellSelection(choice, ['fire'], lightning.id), undefined);
   assert.deepEqual(changeSpellSelection(choice, ['outside-this-group'], 'outside-this-group'), []);
+});
+
+test('eligible spells sort trucchetti before progressively higher spell levels', () => {
+  const second = {...eligible, spellLevel: 2};
+  const first = {...lightning, spellLevel: 1};
+  const cantrip = {...option('light', 'Luce', true), spellLevel: 0};
+  assert.deepEqual(eligibleSpellOptions([second, first, cantrip]), [cantrip, first, second]);
+});
+
+test('a subclass spellbook shares ownership without pooling its quota into the class', () => {
+  const wizard = {...choice, id: 'wizard-book', selectionTrack: 'wizard/book', spellPurpose: 'book'};
+  const savant = {...wizard, id: 'school-book', source: reference('subclass.school'), options: [{...eligible, id: 'school-fire'}]};
+  const {pools} = spellPools([wizard, savant], entry => entry.entryId);
+  assert.equal(pools.length, 2);
+  const picks = { 'school-book': ['school-fire'] };
+  const catalog = poolCandidates(pools[0], picks, [wizard, savant], entry => entry.entryId);
+  assert.equal(catalog.get(eligible.entry.entryId).targets.length, 0);
+  assert.deepEqual(catalog.get(lightning.entry.entryId).targets.map(target => target.optionId), [lightning.id]);
 });

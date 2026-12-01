@@ -4,6 +4,7 @@ import {
   draftOnRefresh, hasUnsavedWizardStep, pruneTranscription, resolveWizardStep,
   trimBuildLevels, unretainedChoices, wizardIssues, wizardOnRefresh,
 } from '../src/builder/draft-session.ts';
+import { wizardIssueLabels } from '../src/builder/labels.ts';
 
 const current = {draftId: 'draft-1', revision: 3, name: 'Fiamma', dirty: true};
 
@@ -81,12 +82,32 @@ test('a legacy wizard with core selections resumes at the earliest unresolved ch
 });
 
 test('choice and replacement problems lead to their own wizard step', () => {
-  const languageIssue = {code: 'invalid_choice', path: 'species.ref/language/old', message: 'Lingua indisponibile.'};
+  const languageIssue = {code: 'invalid_choice', path: '/species.ref/lineage/language/old', message: 'Lingua indisponibile.'};
   const replacementIssue = {code: 'invalid_replacement', path: 'class.ref/replacement-spell', message: 'Sostituzione non valida.'};
-  const issues = wizardIssues({choices: [{id: 'species.ref/language', step: 'proficiencies'}],
+  const issues = wizardIssues({choices: [
+    {id: 'species.ref/lineage', step: 'species'},
+    {id: 'species.ref/lineage/language', step: 'proficiencies'},
+  ],
     replacements: [{id: 'class.ref/replacement-spell', kind: 'spell'}], issues: [replacementIssue, languageIssue]});
   assert.deepEqual(issues.get('proficiencies'), [languageIssue]);
   assert.deepEqual(issues.get('spells'), [replacementIssue]);
+});
+
+test('origin grants use their own step for paths with or without a leading slash', () => {
+  const speciesIssue = {code: 'grant_unavailable', path: 'species', count: 2, message: 'Beneficio non disponibile.'};
+  const backgroundIssue = {code: 'reference_unavailable', path: '/background', message: 'Voce non disponibile.'};
+  const evaluation = {choices: [], issues: [speciesIssue, backgroundIssue]};
+  assert.deepEqual(wizardIssues(evaluation).get('species'), [speciesIssue]);
+  assert.deepEqual(wizardIssues(evaluation).get('background'), [backgroundIssue]);
+  assert.equal(resolveWizardStep({...remote(4), build, evaluation}), 'species');
+});
+
+test('the checklist preserves the total number of unavailable grants for the step', () => {
+  const missing = {code: 'grant_unavailable', path: 'species', count: 2, message: 'Beneficio non disponibile.'};
+  const other = {code: 'reference_unavailable', path: '/species', message: 'Voce non disponibile.'};
+  const labels = wizardIssueLabels([missing, {...missing, path: 'species/lineage'}, other, other]);
+  assert.equal(labels.length, 2);
+  assert.match(labels.find(label => label !== other.message), /\b4\b/);
 });
 
 test('choices to revisit are named when the group remains and counted when it disappeared', () => {
@@ -114,4 +135,13 @@ test('withdrawing a reference removes linked row content and preserves independe
   assert.deepEqual(next.items.map(item => item.name), ['Cambio di equipaggiamento', 'Carro']);
   assert.deepEqual(next.effects, []);
   assert.deepEqual(next.hitPoints, transcription.hitPoints);
+});
+
+test('legacy equipment routes missing and invalid nested choices to equipment', () => {
+  const kit = {id: 'background.demo/background/starting-equipment-2', step: 'options', equipment: true, min: 1};
+  const tool = {id: kit.id + '/a/tool', parentChoiceId: kit.id, step: 'options', min: 1};
+  const issue = {code: 'invalid_choice', path: tool.id + '/old', message: 'Oggetto indisponibile.'};
+  const evaluation = {choices: [kit, tool], retainedChoices: {[kit.id]: ['a']}, issues: [issue]};
+  assert.deepEqual(wizardIssues(evaluation).get('equipment'), [issue]);
+  assert.equal(resolveWizardStep({...remote(4), build, evaluation}), 'equipment');
 });

@@ -29,6 +29,7 @@ export interface Entry {
   translations: Partial<Record<string, Translation>>;
   data: Record<string, unknown>;
   relations: {kind: string; target: string}[];
+  thumbnail?: string;
   illustrations?: Illustration[];
 }
 
