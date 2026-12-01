@@ -302,6 +302,7 @@ pub(super) async fn evaluate(
     input: &ArmorClassInput,
     saved: &BuilderInput,
 ) -> Result<GuidedEvaluation> {
+    let policy = super::performance::phase("policy");
     let mut context = load_context(tx, campaign, Some(draft), input.clone(), 0).await?;
     let ruleset: Option<String> = sqlx::query_scalar(
         "SELECT ruleset FROM grimoria.campaign_catalog_locks WHERE campaign_id=$1",
@@ -312,6 +313,9 @@ pub(super) async fn evaluate(
     if ruleset.as_deref() == Some("2024") {
         context.origin_rules = OriginRules::Compatibility2024;
     }
+    drop(policy);
+    let rule_input = super::performance::phase("rule_input");
+    let entries = catalog.entries();
     let mut prepared = context.prepare(build, catalog);
     let background_issue = prepared.background.as_ref().and_then(|reference| {
         let Some(entry) = catalog.find_active(reference).filter(|entry| entry.engine.kind == "background") else {
@@ -328,8 +332,10 @@ pub(super) async fn evaluate(
     if background_issue.is_some() {
         prepared.background = None;
     }
+    drop(rule_input);
+    let _rules = super::performance::phase("rules");
     let mut result = evaluate_build(
-        &catalog.entries(),
+        &entries,
         &prepared,
         saved.origin_ability_allocation.as_ref(),
     );

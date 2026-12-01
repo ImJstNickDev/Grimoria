@@ -14,7 +14,7 @@ use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction, types::Json as SqlJson};
 use uuid::Uuid;
 
-use super::storage;
+use super::{performance, storage};
 use crate::platform::{Problem, Result};
 
 #[cfg(test)]
@@ -212,6 +212,7 @@ async fn resolve(
     kinds: &[&str],
     references: &[EntryRef],
 ) -> Result<ResolvedCatalog> {
+    let sql = performance::phase("catalog_sql");
     let rows = sqlx::query_as::<_, Row>(include_str!("catalog/resolve.sql"))
         .bind(campaign)
         .bind(account)
@@ -221,6 +222,9 @@ async fn resolve(
         .bind(SqlJson(references))
         .fetch_all(&mut **tx)
         .await?;
+    drop(sql);
+    performance::count("catalog_rows", rows.len());
+    let _map = performance::phase("catalog_map");
     let mut resolved = ResolvedCatalog::default();
     for row in rows {
         let entry = ResolvedEntry::from(row);

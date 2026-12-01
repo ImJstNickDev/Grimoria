@@ -4,6 +4,7 @@ mod drafts;
 mod initial_state;
 mod lifecycle;
 mod migration;
+mod performance;
 mod policy;
 mod profile;
 mod projection;

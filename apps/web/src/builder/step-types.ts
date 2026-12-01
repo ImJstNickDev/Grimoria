@@ -4,6 +4,8 @@ export type ChoiceStep = 'species' | 'class' | 'background' | 'abilities' | 'fea
   | 'options' | 'hp' | 'spells' | 'equipment' | 'profile';
 export type WizardStep = ChoiceStep | 'subclass';
 
+export type BuildChange = 'profile' | 'purchase-quantity';
+
 export type StepProps = {
   campaignId: string;
   catalogRevision?: number;
@@ -14,5 +16,5 @@ export type StepProps = {
   options: BuilderOptions;
   disabled: boolean;
   pending?: boolean;
-  onChange: (input: BuildInput) => void;
+  onChange: (input: BuildInput, kind?: BuildChange) => void;
 };

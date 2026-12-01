@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { guidedExitJourney } from './exit-journey.mjs';
 import {
-  conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney,
+  conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney,
   publishDefinition, publishedDraftJourney, responsiveSheets, resumeLegacyGuidedJourney,
   simpleGuidedJourney, thumbnailJourney,
 } from './journey.mjs';
@@ -191,5 +191,9 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
 
   await t.test('le schede guidata e trascritta si aprono con tocco a 820 e 360 px', async () => {
     await responsiveSheets(browser, environment);
+  });
+
+  await t.test('l’anteprima scarta risposte precedenti alla scelta, al salvataggio e alla nuova autorizzazione', { timeout: 45_000 }, async () => {
+    await previewRaceJourney(environment);
   });
 });

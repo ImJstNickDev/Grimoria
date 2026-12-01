@@ -2,7 +2,7 @@ import type { BuildInput, ChoiceView, Diagnostic, Draft, DraftChanges, DraftMode
 import type { WizardStep } from './step-types';
 import type { Transcription } from './transcription';
 
-export type DraftBuffer = DraftChanges & {draftId: string; dirty: boolean};
+export type DraftBuffer = DraftChanges & {draftId: string; dirty: boolean; mechanicsDirty: boolean};
 export type BuilderView =
   | {type: 'opening-guided'; legacyCharacterId?: string}
   | {type: 'draft'; id: string; mode: DraftMode}
@@ -157,6 +157,7 @@ export function draftBuffer(draft: Draft): DraftBuffer {
     transcription: draft.transcription,
     policy: draft.policy,
     dirty: false,
+    mechanicsDirty: false,
   };
 }
 

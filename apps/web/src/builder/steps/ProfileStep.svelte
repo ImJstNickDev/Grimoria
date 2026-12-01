@@ -24,7 +24,7 @@
   const notes = profileNotes.filter(({key}) => key !== 'appearance');
 
   function change<K extends keyof CharacterProfile>(field: K, value: CharacterProfile[K]) {
-    onChange({...input, profile: {...profile, [field]: value}});
+    onChange({...input, profile: {...profile, [field]: value}}, 'profile');
   }
 
   function measureValidity(field: MeasureField, valid: boolean) {
