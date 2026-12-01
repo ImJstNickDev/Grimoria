@@ -1,0 +1,238 @@
+//! Mechanical data is validated against the same category definitions used by pack authors and Studio.
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{LazyLock, OnceLock},
+};
+
+use jsonschema::Validator;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::{Entry, ValidationError};
+
+pub const KINDS: &[&str] = &[
+    "class",
+    "subclass",
+    "progression",
+    "resource",
+    "feature",
+    "option",
+    "species",
+    "lineage",
+    "trait",
+    "background",
+    "feat",
+    "spell",
+    "currency",
+    "item",
+    "weapon",
+    "armor",
+    "shield",
+    "equipment",
+    "magic-item",
+    "creature",
+    "npc",
+    "action",
+    "condition",
+    "effect",
+    "table",
+    "rule",
+    "setting",
+    "adventure",
+    "lore",
+    "damage-type",
+    "language",
+    "skill",
+    "proficiency",
+];
+
+pub const DATA_SCHEMA: &str =
+    include_str!("../../../contracts/compendium/domains/data.schema.json");
+
+static VALIDATORS: LazyLock<BTreeMap<&str, OnceLock<Validator>>> =
+    LazyLock::new(|| KINDS.iter().map(|&kind| (kind, OnceLock::new())).collect());
+
+fn validator(kind: &str) -> Option<&'static Validator> {
+    Some(VALIDATORS.get(kind)?.get_or_init(|| {
+        let mut schema: Value = serde_json::from_str(DATA_SCHEMA).expect("shipped JSON schema");
+        schema["$ref"] = Value::String(format!("#/$defs/{kind}"));
+        jsonschema::validator_for(&schema).expect("shipped category definition")
+    }))
+}
+
+pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    let Some(schema) = validator(kind) else {
+        return vec![ValidationError::new(
+            path,
+            "unknown_kind",
+            format!("Categoria sconosciuta: {kind}"),
+        )];
+    };
+    let mut errors: Vec<_> = schema
+        .iter_errors(data)
+        .map(|err| {
+            ValidationError::new(
+                format!("{path}{}", err.instance_path()),
+                "domain_schema",
+                err.masked().to_string(),
+            )
+        })
+        .collect();
+    if errors.is_empty() {
+        check_semantics(data, path, &mut errors);
+    }
+    errors
+}
+
+fn pointer_child(parent: &str, key: &str) -> String {
+    format!("{parent}/{}", key.replace('~', "~0").replace('/', "~1"))
+}
+
+fn walk(data: &Value, path: &str, visit: &mut impl FnMut(&Value, &str)) {
+    match data {
+        Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                walk(value, &format!("{path}/{index}"), visit);
+            }
+        }
+        Value::Object(object) => {
+            visit(data, path);
+            for (key, value) in object {
+                walk(value, &pointer_child(path, key), visit);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// All catalog references in category-specific mechanics use a target property.
+/// The validator checks target kinds; the pack resolver checks existence and dependency ownership.
+pub fn references(data: &Value) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    walk(data, "", &mut |node, path| {
+        if let Some(target) = node.get("target").and_then(Value::as_str) {
+            result.push((format!("{path}/target"), target.to_owned()));
+        }
+    });
+    result
+}
+
+fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) {
+    let mut report = |path: String, message: &str| {
+        errors.push(ValidationError::new(path, "domain_value", message));
+    };
+    if let Some(asset) = data.pointer("/vtt/tokenAsset").and_then(Value::as_str)
+        && !crate::archive::is_asset_path(asset)
+    {
+        report(
+            format!("{root}/vtt/tokenAsset"),
+            "Il token deve riferirsi a un asset del pacchetto.",
+        );
+    }
+    walk(data, root, &mut |node, path| {
+        if let Some(levels) = node["levels"].as_array() {
+            for (index, pair) in levels.windows(2).enumerate() {
+                if pair[0]["level"].as_f64() >= pair[1]["level"].as_f64() {
+                    report(
+                        format!("{path}/levels/{}/level", index + 1),
+                        "I livelli devono essere univoci e in ordine crescente.",
+                    );
+                }
+            }
+        }
+        for field in ["options", "choices"] {
+            if let Some(rows) = node[field].as_array() {
+                let mut ids = HashSet::new();
+                for (i, row) in rows.iter().enumerate() {
+                    if !ids.insert(row["id"].as_str()) {
+                        report(
+                            format!("{path}/{field}/{i}/id"),
+                            "Identificativo duplicato nel gruppo.",
+                        );
+                    }
+                }
+            }
+        }
+        if let (Some(min), Some(max), Some(options)) = (
+            node["min"].as_f64(),
+            node["max"].as_f64(),
+            node["options"].as_array(),
+        ) && (min > max || max > options.len() as f64)
+        {
+            report(
+                format!("{path}/max"),
+                "Numero di selezioni incompatibile con le opzioni disponibili.",
+            );
+        }
+        if let (Some(n), Some(abilities)) = (node["choose"].as_f64(), node["abilities"].as_array())
+            && n > abilities.len() as f64
+        {
+            report(
+                format!("{path}/choose"),
+                "La scelta supera le caratteristiche disponibili.",
+            );
+        }
+        if let (Some(min), Some(max)) = (node["roll"]["min"].as_i64(), node["roll"]["max"].as_i64())
+            && min > max
+        {
+            report(format!("{path}/roll/max"), "Intervallo di tiro invertito.");
+        }
+        if let (Some(cols), Some(rows)) = (node["columns"].as_array(), node["rows"].as_array()) {
+            for (i, row) in rows.iter().enumerate() {
+                if row["cells"]
+                    .as_array()
+                    .is_some_and(|cells| cells.len() != cols.len())
+                {
+                    report(
+                        format!("{path}/rows/{i}/cells"),
+                        "Il numero di celle deve corrispondere alle colonne.",
+                    );
+                }
+            }
+        }
+    });
+}
+
+/// Input is an already authorized entry revision. Only these fields may cross
+/// the VTT boundary; catalog stat blocks can contain hidden encounter details.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatureToken<'a> {
+    pub entry_id: &'a str,
+    pub revision: i32,
+    pub size: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_asset: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<TokenFootprint>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct TokenFootprint {
+    pub width: u64,
+    pub height: u64,
+}
+
+pub fn creature_token(entry: &Entry) -> Option<CreatureToken<'_>> {
+    if !matches!(entry.kind.as_str(), "creature" | "npc") {
+        return None;
+    }
+    let vtt = &entry.data["vtt"];
+    let footprint = vtt.get("footprint").and_then(|f| {
+        Some(TokenFootprint {
+            width: f["width"].as_u64()?,
+            height: f["height"].as_u64()?,
+        })
+    });
+    Some(CreatureToken {
+        entry_id: &entry.id,
+        revision: entry.revision,
+        size: vtt["size"].as_str()?,
+        token_asset: vtt["tokenAsset"].as_str(),
+        footprint,
+    })
+}
+
+#[cfg(test)]
+#[path = "domains/tests.rs"]
+mod tests;

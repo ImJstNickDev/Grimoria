@@ -27,13 +27,22 @@ struct Module {
     dependencies: &'static [&'static str],
 }
 
-const MODULES: &[Module] = &[Module {
-    id: "campaign-assets",
-    label: "Allegati",
-    page: "assets",
-    enabled_by_default: true,
-    dependencies: &[],
-}];
+const MODULES: &[Module] = &[
+    Module {
+        id: "campaign-assets",
+        label: "Allegati",
+        page: "assets",
+        enabled_by_default: true,
+        dependencies: &[],
+    },
+    Module {
+        id: "compendium",
+        label: "Compendium",
+        page: "compendium",
+        enabled_by_default: true,
+        dependencies: &[],
+    },
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -162,7 +162,8 @@
 
   {#if campaignId}
     {#key `${account.id}/${campaignId}`}
-      <CampaignWorkspace {campaignId} {live} {liveState} {settingsRevision} onBack={returnToCampaigns} bind:contextTitle={selectedTitle} />
+      <CampaignWorkspace {campaignId} canPublishInstance={account.role === 'owner'} {live} {liveState} {settingsRevision}
+        onBack={returnToCampaigns} bind:contextTitle={selectedTitle} />
     {/key}
   {:else}
     <header class="campaign-heading campaign-masthead">

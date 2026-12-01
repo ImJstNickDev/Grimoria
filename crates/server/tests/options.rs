@@ -252,7 +252,11 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     let response = call(&app, Method::GET, &active, Some(&player), None).await;
     assert_eq!(json_body(response).await["modules"][0]["page"], "assets");
     let response = call(&app, Method::GET, &inactive, Some(&player), None).await;
-    assert_eq!(json_body(response).await["modules"], json!([]));
+    let modules = json_body(response).await;
+    let modules = modules["modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 1);
+    assert_eq!(modules[0]["id"], "compendium");
+    assert_eq!(modules[0]["available"], true);
     let response = call(&app, Method::GET, &assets(allowed), Some(&player), None).await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = call(&app, Method::GET, &assets(disabled), Some(&player), None).await;
@@ -321,7 +325,11 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     let response = call(&app, Method::GET, &content, Some(&owner), None).await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = call(&app, Method::GET, &inactive, Some(&player), None).await;
-    assert_eq!(json_body(response).await["modules"], json!([]));
+    let modules = json_body(response).await;
+    let modules = modules["modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 1);
+    assert_eq!(modules[0]["id"], "compendium");
+    assert_eq!(modules[0]["available"], true);
 }
 
 async fn install(database: &PgPool) {

@@ -1,0 +1,65 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.mirror",
+    "name": "Glass Almanac",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "mirror",
+        "name": "Mirror Notes",
+        "edition": "2024",
+        "family": "mirror"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": [
+      {
+        "id": "demo.almanac",
+        "version": "1.0.0"
+      }
+    ]
+  },
+  "entries": [
+    {
+      "id": "spell.mirror.glimmer",
+      "kind": "spell",
+      "source": "mirror",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Glimmer",
+          "description": "A synthetic example.",
+          "aliases": []
+        }
+      },
+      "data": {
+        "level": 0,
+        "castingTime": {
+          "amount": 1,
+          "unit": "action"
+        },
+        "range": {
+          "kind": "self"
+        },
+        "components": {
+          "verbal": true
+        },
+        "duration": {
+          "kind": "instantaneous"
+        },
+        "concentration": false
+      },
+      "relations": [
+        {
+          "kind": "addToSpellList",
+          "target": "class.glass2024.prism-keeper"
+        }
+      ]
+    }
+  ]
+}

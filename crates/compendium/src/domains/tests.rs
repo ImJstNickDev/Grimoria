@@ -1,0 +1,210 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{Pack, parse_pack, validate_relations};
+
+const FIXTURE: &str =
+    include_str!("../../../../contracts/compendium/domains/lantern-atlas.fixture.json");
+
+fn atlas() -> Pack {
+    let source = serde_json::from_str(FIXTURE).unwrap();
+    parse_pack(&source).expect("all fixture entries satisfy their category contract")
+}
+
+fn find<'a>(pack: &'a Pack, id: &str) -> &'a Entry {
+    pack.entries.iter().find(|e| e.id == id).unwrap()
+}
+
+fn invalid(kind: &str, data: &Value) -> Vec<ValidationError> {
+    let errors = validate_data(kind, data, "/data");
+    assert!(!errors.is_empty(), "unexpectedly valid {kind}");
+    errors
+}
+
+#[test]
+fn every_category_has_an_installable_original_example() {
+    let pack = atlas();
+    let errors = validate_relations(&pack, &BTreeMap::new());
+    assert!(errors.is_empty(), "{errors:?}");
+    let expected: BTreeSet<_> = KINDS.iter().copied().collect();
+    let found = pack.entries.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(expected, found);
+    let schema: Value = serde_json::from_str(DATA_SCHEMA).unwrap();
+    let kinds = schema["x-entry-kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(expected, kinds);
+}
+
+#[test]
+fn class_and_subclass_preserve_the_level_that_grants_a_feature_or_choice() {
+    let pack = atlas();
+    let class = &find(&pack, "class.lantern.keeper").data;
+    let levels: Vec<_> = class["levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["level"].as_u64().unwrap())
+        .collect();
+    assert_eq!(levels, (1..=20).collect::<Vec<_>>());
+    let reference = &class["levels"][4]["subclasses"][0]["target"];
+    let subclass = &find(&pack, reference.as_str().unwrap()).data;
+    assert_eq!(subclass["levels"][0]["level"], 5);
+    assert_eq!(
+        subclass["levels"][0]["features"][0]["target"],
+        "feature.lantern.fold"
+    );
+    assert_eq!(
+        invalid("class", &json!({"levels":[{"level":3},{"level":3}]}))[0].path,
+        "/data/levels/1/level"
+    );
+    invalid(
+        "subclass",
+        &json!({"parent":{"target":"feat.lantern.reread"},"levels":[{"level":3}]}),
+    );
+}
+
+#[test]
+fn lineage_and_species_have_independent_benefits_and_feats_can_nest_choices() {
+    let pack = atlas();
+    let species = &find(&pack, "species.lantern.vellum").data;
+    let lineage = &find(&pack, "lineage.lantern.reed").data;
+    assert_eq!(lineage["parent"]["target"], "species.lantern.vellum");
+    assert_ne!(
+        lineage["grants"][0]["entry"]["target"],
+        species["traits"][0]["target"]
+    );
+    let mut feat = find(&pack, "feat.lantern.branch").data.clone();
+    let typed = references(&feat);
+    assert!(typed.contains(&(
+        "/choices/0/options/0/choices/0/options/1/entry/target".to_owned(),
+        "trait.lantern.corner".to_owned()
+    )));
+    feat["choices"][0]["options"][0]["choices"][0]["max"] = json!(3);
+    assert_eq!(
+        invalid("feat", &feat)[0].path,
+        "/data/choices/0/options/0/choices/0/max"
+    );
+    invalid(
+        "feat",
+        &json!({"prerequisites":[{"kind":"ability","minimum":12}]}),
+    );
+}
+
+#[test]
+fn spell_area_placement_and_termination_have_independent_contracts() {
+    let pack = atlas();
+    let mut cone = find(&pack, "spell.lantern.fan").data.clone();
+    cone["area"].as_object_mut().unwrap().remove("origin");
+    invalid("spell", &cone);
+    cone["area"]["origin"] = json!("caster");
+    cone["area"]["orientation"] = json!("none");
+    invalid("spell", &cone);
+    let mut persistent = find(&pack, "spell.lantern.pool").data.clone();
+    assert_eq!(persistent["area"]["origin"], "point");
+    assert_eq!(
+        persistent["duration"]["endsOn"],
+        json!(["elapsed", "concentration-lost", "dismissed"])
+    );
+    persistent["duration"]
+        .as_object_mut()
+        .unwrap()
+        .remove("endsOn");
+    invalid("spell", &persistent);
+}
+
+#[test]
+fn inventory_instances_share_a_revision_and_cannot_store_instance_state_in_the_catalog() {
+    let pack = atlas();
+    let item = find(&pack, "magic-item.lantern.reel");
+    let instance_a = json!({"definition":item.id,"revision":item.revision,"currentCharges":0});
+    let instance_b = json!({"definition":item.id,"revision":item.revision,"currentCharges":2});
+    for instance in [instance_a, instance_b] {
+        let resolved = find(&pack, instance["definition"].as_str().unwrap());
+        assert_eq!(json!(resolved.revision), instance["revision"]);
+        assert_eq!(resolved.data["charges"]["maximum"], 3);
+    }
+    let mut invalid_state = item.data.clone();
+    invalid_state["charges"]["current"] = json!(0);
+    invalid("magic-item", &invalid_state);
+}
+
+#[test]
+fn token_projection_omits_encounter_statistics_and_nested_private_fields() {
+    let pack = atlas();
+    let mut moth = find(&pack, "creature.lantern.moth").clone();
+    assert_eq!(moth.data["statBlock"]["traits"][0]["name"], "Quiet pages");
+    assert_eq!(
+        moth.data["statBlock"]["actions"][0]["entry"]["target"],
+        "action.lantern.flick"
+    );
+    // Even malformed stored JSON cannot expand the allowlisted token projection.
+    moth.data["vtt"]["secret"] = json!("Hidden from the map");
+    moth.data["vtt"]["footprint"]["secret"] = json!(true);
+    invalid("creature", &moth.data);
+    assert_eq!(
+        serde_json::to_value(creature_token(&moth).unwrap()).unwrap(),
+        json!({"entryId":moth.id,"revision":3,"size":"small","footprint":{"width":1,"height":1}})
+    );
+    assert!(creature_token(find(&pack, "spell.lantern.pool")).is_none());
+}
+
+#[test]
+fn table_rows_keep_their_order_and_condition_points_to_a_localized_effect_definition() {
+    let pack = atlas();
+    let condition = find(&pack, "condition.lantern.creased");
+    assert_eq!(condition.translations["it"].name, "Piegatura");
+    assert_eq!(
+        find(
+            &pack,
+            condition.data["effects"][0]["target"].as_str().unwrap()
+        )
+        .kind,
+        "effect"
+    );
+    let mut table = find(&pack, "table.lantern.visitors").data.clone();
+    assert_eq!(table["rows"][0]["cells"][0], "Dawn");
+    assert_eq!(
+        table["rows"][1]["references"][0]["target"],
+        "npc.lantern.cartographer"
+    );
+    table["rows"][0]["cells"] = json!(["single"]);
+    assert_eq!(invalid("table", &table)[0].path, "/data/rows/0/cells");
+}
+
+#[test]
+fn creature_token_assets_must_be_safe_paths_declared_in_this_release() {
+    let source: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut value = json!({
+        "manifest":source["manifest"],
+        "entries":[source["entries"].as_array().unwrap().iter().find(|e|e["kind"]=="npc").unwrap()]
+    });
+    let field = "/entries/0/data/vtt/tokenAsset";
+    let token = "assets/tokens/surveyor.png";
+    value["entries"][0]["data"]["vtt"]["tokenAsset"] = json!(token);
+    let diagnostics = parse_pack(&value).expect_err("missing asset");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|e| e.path == field && e.code == "unknown_asset"),
+        "{diagnostics:?}"
+    );
+    value["manifest"]["assets"] = json!([{"path":token,"sha256":"0".repeat(64)}]);
+    let parsed = parse_pack(&value).expect("declared manifest asset");
+    assert_eq!(
+        creature_token(&parsed.entries[0]).unwrap().token_asset,
+        Some(token)
+    );
+    value["entries"][0]["data"]["vtt"]["tokenAsset"] = json!("assets/../hidden.png");
+    assert!(
+        parse_pack(&value)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.code == "domain_value" && e.path == field)
+    );
+}
