@@ -406,6 +406,8 @@ async fn migration_updates_only_the_selected_sheet_and_preserves_retired_details
 const CLASS: &str = "class.migration.ringer";
 const BACKGROUND: &str = "background.migration.archivist";
 const SPECIES: &str = "species.migration.fogfolk";
+const GOLD: &str = "currency.migration.gold";
+const COPPER: &str = "currency.migration.copper";
 
 fn guide_entry(id: &str, name: &str, revision: i32, data: Value) -> Value {
     let mut entry = item(id, name, revision);
@@ -415,6 +417,11 @@ fn guide_entry(id: &str, name: &str, revision: i32, data: Value) -> Value {
 }
 
 fn guided_entries(revision: i32) -> Vec<Value> {
+    let bell = if revision == 1 {
+        "Bronze Bell"
+    } else {
+        "Silver Bell"
+    };
     vec![
         guide_entry(
             CLASS,
@@ -422,7 +429,10 @@ fn guided_entries(revision: i32) -> Vec<Value> {
             revision,
             json!({
                 "hitDie":"d8",
-                "levels":[{"level":1,"grants":[{"kind":"entry","entry":{"target":ITEM}}],"choices":[{"id":"ringing", "min":1, "max":1,
+                "levels":[{"level":1,"grants":[
+                    {"kind":"entry","entry":{"target":ITEM}},
+                    {"kind":"entry","entry":{"target":GOLD},"quantity":1}
+                ],"choices":[{"id":"ringing", "min":1, "max":1,
                 "options":[{"id":"dawn","choices":[{"id":"tempo","min":1,"max":1,
                     "options":[{"id":"steady","grants":[{"kind":"rule","description":"Steady rhythm."}]}]}]}]
                 }]}]
@@ -440,15 +450,14 @@ fn guided_entries(revision: i32) -> Vec<Value> {
             1,
             json!({"originAbilityIncreases":"none"}),
         ),
-        item(
+        guide_entry(
             ITEM,
-            if revision == 1 {
-                "Bronze Bell"
-            } else {
-                "Silver Bell"
-            },
+            bell,
             revision,
+            json!({"weightLb":1,"cost":{"amount":2,"currency":{"target":COPPER}}}),
         ),
+        guide_entry(GOLD, "Gold coin", 1, json!({"symbol":"gp"})),
+        guide_entry(COPPER, "Copper coin", 1, json!({"symbol":"cp"})),
     ]
 }
 
@@ -477,6 +486,7 @@ async fn guided_migration_keeps_nested_selections_and_requires_applied_dependenc
         "species":reference(SPECIES,"1.0.0",1),"background":reference(BACKGROUND,"1.0.0",1),
         "classes":[reference(CLASS,"1.0.0",1)],
         "abilities":{"method":"standard-array","scores":{"str":15,"dex":14,"con":13,"int":12,"wis":10,"cha":8}},
+        "purchases":[{"entry":reference(ITEM,"1.0.0",1),"quantity":1}],
         "choices":{}
     });
     let mut revision = draft["revision"].clone();
@@ -526,8 +536,45 @@ async fn guided_migration_keeps_nested_selections_and_requires_applied_dependenc
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{sheet}");
+    assert_eq!(sheet["evaluation"]["shop"]["spentCopper"], 2);
+    assert!(
+        sheet["evaluation"]["shop"]["currencyReferences"]
+            .as_array()
+            .unwrap()
+            .contains(&reference(COPPER, "1.0.0", 1))
+    );
+    assert!(
+        !sheet["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pin| pin["entryId"] == COPPER)
+    );
     set_lock(&app, &dm, &campaign, vec![second]).await;
     let character = format!("{campaign}/characters/{}", sheet["id"].as_str().unwrap());
+    let (status, reopened) = request(
+        &app,
+        &player,
+        Method::GET,
+        &format!("{character}/sheet"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(reopened["references"], sheet["references"]);
+    assert_eq!(reopened["state"], sheet["state"]);
+    assert_eq!(reopened["build"]["choices"], sheet["build"]["choices"]);
+    assert_eq!(
+        reopened["evaluation"]["retainedChoices"],
+        sheet["evaluation"]["retainedChoices"]
+    );
+    assert!(reopened["evaluation"].get("shop").is_none());
+    assert!(
+        reopened["history"][0]["details"]
+            .get("startingShop")
+            .is_none()
+    );
+    assert!(!reopened.to_string().contains(COPPER));
     let (status, preview) = request(
         &app,
         &dm,
@@ -566,7 +613,7 @@ async fn guided_migration_keeps_nested_selections_and_requires_applied_dependenc
         Value::Null,
     )
     .await;
-    assert_eq!(unchanged, sheet);
+    assert_eq!(unchanged, reopened);
 
     command["selectedRefs"] = json!([reference(SPECIES, "1.0.0", 1)]);
     let (status, independent) = request(&app, &dm, Method::POST, &apply, command.clone()).await;

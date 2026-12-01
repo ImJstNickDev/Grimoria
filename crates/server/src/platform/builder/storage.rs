@@ -137,8 +137,14 @@ pub(super) async fn sheet(
         &references,
     )
     .await?;
-    let restricts_build =
-        projection.restricts_any(std::iter::once(&build).chain(evaluation.iter()));
+    // Price and currency dependencies are projected on the quote itself.
+    let mechanics = evaluation
+        .as_ref()
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| (key != "shop").then_some(value));
+    let restricts_build = projection.restricts_any(std::iter::once(&build).chain(mechanics));
     projection.redact(&mut build);
     if let Some(profile) = profile {
         build["profile"] = profile;

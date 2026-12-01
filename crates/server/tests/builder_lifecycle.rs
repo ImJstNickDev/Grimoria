@@ -1891,8 +1891,12 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             "languages":["en"],"dependencies":[]},
         "entries":[
             entry("class.shop.explorer","Explorer","public",json!({"hitDie":"d8","levels":[
-                {"level":1,"grants":[{"kind":"entry","entry":{"target":"currency.shop.gold"},"quantity":12}]}
+                {"level":1,"grants":[{"kind":"entry","entry":{"target":"currency.shop.gold"},"quantity":12}],
+                    "choices":[{"id":"language","min":0,"max":1,"options":[
+                        {"id":"sealed-tongue","grants":[{"kind":"proficiency","entry":{"target":"language.shop.sealed"}}]}
+                    ]}]}
             ]})),
+            entry("language.shop.sealed","Sealed Tongue","dm",json!({})),
             entry("species.shop.human","Human","public",json!({"size":["medium"],"movement":[{"mode":"walk","feet":30}]})),
             entry("background.shop.trader","Trader","public",json!({
                 "grants":[
@@ -1990,26 +1994,28 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
             .len(),
         1
     );
-    let reveal_currency = format!(
-        "{campaign}/catalog/entries/currency.shop.copper/revelations/{}?releaseId={}",
-        fixture.player.id,
-        pack["releaseId"].as_str().unwrap(),
-    );
-    let reveal = |method: Method| {
+    let reveal = |entry: &str, method: Method| {
+        let url = format!(
+            "{campaign}/catalog/entries/{entry}/revelations/{}?releaseId={}",
+            fixture.player.id,
+            pack["releaseId"].as_str().unwrap(),
+        );
         fixture.app.clone().oneshot(
             Request::builder()
                 .method(method)
-                .uri(&reveal_currency)
+                .uri(url)
                 .header(header::COOKIE, &fixture.dm.cookie)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from("{}"))
                 .unwrap(),
         )
     };
-    assert_eq!(
-        reveal(Method::PUT).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
+    for entry in ["currency.shop.copper", "language.shop.sealed"] {
+        assert_eq!(
+            reveal(entry, Method::PUT).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+    }
     let (status, entries) = request(
         &fixture.app,
         &fixture.player,
@@ -2107,7 +2113,10 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
         "build":{
             "species":reference("species.shop.human"), "background":reference("background.shop.trader"),
             "classes":[reference("class.shop.explorer")],
-            "choices":{"background.shop.trader@synthetic.shop@1.0.0@1/background/gaming-set-proficiency":["tiles"]},
+            "choices":{
+                "background.shop.trader@synthetic.shop@1.0.0@1/background/gaming-set-proficiency":["tiles"],
+                "class.shop.explorer@synthetic.shop@1.0.0@1/levels/class.shop.explorer@synthetic.shop@1.0.0@1/1/language":["sealed-tongue"]
+            },
             "abilities":{"method":"standard-array","scores":{"str":15,"dex":14,"con":13,"int":12,"wis":10,"cha":8}},
             "purchases":[{"entry":reference("item.shop.rope"),"quantity":2},{"entry":reference("item.shop.bullet"),"quantity":5}]
         }
@@ -2247,16 +2256,51 @@ async fn starting_shop_charges_exactly_once_and_pins_purchased_items(db: PgPool)
     assert_eq!(after_retry["history"], active["history"]);
 
     assert_eq!(
-        reveal(Method::DELETE).await.unwrap().status(),
+        reveal("currency.shop.copper", Method::DELETE)
+            .await
+            .unwrap()
+            .status(),
         StatusCode::NO_CONTENT
     );
     let restricted = fixture.read_sheet(character).await;
     assert_eq!(restricted["state"], active["state"]);
+    assert_eq!(restricted["build"]["choices"], active["build"]["choices"]);
+    assert_eq!(
+        restricted["evaluation"]["retainedChoices"],
+        active["evaluation"]["retainedChoices"]
+    );
     assert!(restricted["evaluation"].get("shop").is_none());
     assert!(
         restricted["history"][0]["details"]
             .get("startingShop")
             .is_none()
+    );
+    assert!(!restricted.to_string().contains("currency.shop.copper"));
+
+    assert_eq!(
+        reveal("currency.shop.copper", Method::PUT)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        reveal("language.shop.sealed", Method::DELETE)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let restricted = fixture.read_sheet(character).await;
+    assert!(!restricted.to_string().contains("language.shop.sealed"));
+    assert!(!restricted.to_string().contains("sealed-tongue"));
+    assert_eq!(
+        restricted["evaluation"]["shop"],
+        active["evaluation"]["shop"]
+    );
+    assert_eq!(
+        restricted["history"][0]["details"]["startingShop"],
+        active["history"][0]["details"]["startingShop"]
     );
 }
 
