@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { activateDraft, api, campaignName, content, password, readSheet, standardScores } from './support.mjs';
+import { activateDraft, api, campaignName, content, password, readSheet, saveDraft, standardScores } from './support.mjs';
 
 const origin = process.env.GRIMORIA_PUBLIC_ORIGIN;
 const artifacts = process.env.GRIMORIA_BUILDER_ARTIFACTS;
@@ -371,7 +371,31 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
     await page.getByText('Nessuna scelta di incantesimi per questa progressione.', { exact: true }).waitFor();
     await moveToStep(page, 'Identità e profilo', 'touch');
     const name = 'Ivo delle Rive';
-    await field(page, 'Nome del personaggio').fill(name);
+    const evaluatePath = `/api/v1${path}/builder/drafts/${created.id}/evaluate`;
+    const previews = [];
+    await page.route(url => url.pathname === evaluatePath, route => {
+      previews.push(route.request().postDataJSON());
+      return route.continue();
+    });
+    const nameField = field(page, 'Nome del personaggio');
+    const story = field(page, 'Storia personale');
+    await nameField.fill('x'.repeat(101));
+    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+    await nameField.fill('');
+    await nameField.pressSequentially(name);
+    await story.evaluate(element => {
+      element.value = 'Testo\u007f';
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.getByRole('alert').filter({ hasText: /caratteri di controllo/u }).waitFor();
+    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+    assert.equal(await button(page, 'Attiva personaggio').isDisabled(), true);
+    await story.fill('');
+    await story.pressSequentially('Il profilo e locale.');
+    // Let the old per-input debounce expire to detect an unexpected network call.
+    await page.waitForTimeout(300);
+    assert.deepEqual(previews, [], 'Nome e profilo locali non inviano anteprime');
+    assert.equal(await button(page, 'Attiva personaggio').isEnabled(), true);
     const sheet = await activateWizard(page, path, saved, name, 'touch');
     assert.deepEqual(sheet.build.classes, Array(3).fill(ref(content.sounder)));
     assert.deepEqual(sheet.state.hitPoints, { current: 21, maximum: 21, temporary: 0 });
@@ -477,11 +501,21 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await page.getByText('Nessun articolo acquistabile trovato.', { exact: true }).waitFor();
     await shopSearch.fill('Vetrino da mappa');
     const addGlass = button(page, 'Aggiungi Vetrino da mappa');
-    await addGlass.tap();
-    await addGlass.tap();
+    const purchases = [];
+    await page.route(url => url.pathname === `/api/v1${draftPath}/evaluate`, route => {
+      purchases.push(route.request().postDataJSON().build.purchases);
+      return route.continue();
+    });
+    await addGlass.evaluate(async button => {
+      button.click();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (button.disabled) throw new Error('Il carrello deve accettare una nuova quantità durante il ricalcolo');
+      button.click();
+    });
     const quantity = field(page, 'Quantità di Vetrino da mappa');
     assert.equal(await quantity.inputValue(), '2');
     await page.getByText(/6 mo in totale/u).waitFor();
+    assert.deepEqual(purchases, [[{ entry: ref(content.mapGlass), quantity: 2 }]]);
     await inspectLayout(page, '13-carrello-tablet-orizzontale', { anchor: heading(page, 'Dotazione e fondi'), viewportOnly: true });
     await page.setViewportSize({ width: 820, height: 1180 });
     await inspectLayout(page, '14-carrello-tablet-verticale', { anchor: heading(page, 'Dotazione e fondi'), viewportOnly: true });
@@ -677,5 +711,184 @@ export async function responsiveSheets(browser, { player, transcriber, legacy })
         await context.close();
       }
     }
+  }
+}
+
+export async function previewRaceJourney({ path, challenger, dm, ref, releases }) {
+  const page = await challenger.context.newPage();
+  page.setDefaultTimeout(10_000);
+  const holds = [];
+  const queued = [];
+  let reconnect;
+  const holdPreview = () => {
+    const hold = { ready: Promise.withResolvers(), release: Promise.withResolvers(), delivered: Promise.withResolvers() };
+    queued.push(hold);
+    holds.push(hold);
+    return hold;
+  };
+  // Exercise late delivery even for a transport that ignores cancellation.
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => nativeFetch(input, typeof input === 'string' && input.endsWith('/evaluate')
+      ? { ...init, signal: undefined } : init);
+    const nativeWebSocket = window.WebSocket;
+    window.WebSocket = class extends nativeWebSocket {
+      send(packet) {
+        super.send(packet);
+        if (packet === '5' && new URL(this.url).pathname === '/socket.io/') window.builderTestSocket = this;
+      }
+    };
+  });
+  await page.route(url => url.pathname === '/socket.io/', async route => {
+    if (reconnect && !new URL(route.request().url()).searchParams.has('sid')) await reconnect.promise;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await characterPage(page);
+    const draft = await beginWizard(page, path);
+    const draftPath = `${path}/builder/drafts/${draft.id}`;
+    const evaluatePath = `${draftPath}/evaluate`;
+    await page.route(url => url.pathname === `/api/v1${evaluatePath}`, async route => {
+      const hold = queued.shift();
+      if (!hold) return route.continue();
+      const response = await route.fetch();
+      hold.ready.resolve(response.status());
+      await hold.release.promise;
+      try {
+        await route.fulfill({ response });
+      } finally {
+        hold.delivered.resolve();
+      }
+    });
+    async function releasePreview(hold) {
+      hold.release.resolve();
+      await hold.delivered.promise;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+
+    const species = field(page, 'Specie');
+    const saltfolk = ref(content.saltfolk);
+    const veilfolk = ref(content.veilfolk);
+    const lineage = page.getByRole('radio', { name: 'Sangue di foschia' });
+    const first = holdPreview();
+    await species.selectOption(entryKey(veilfolk));
+    assert.equal(await species.inputValue(), entryKey(veilfolk));
+    assert.equal(await first.ready.promise, 200);
+    const { value: unchanged } = await challenger.request(draftPath);
+    assert.equal(unchanged.revision, draft.revision);
+    assert.equal(unchanged.build.species, undefined);
+    await moveToStep(page, 'Identità e profilo');
+    const name = field(page, 'Nome del personaggio');
+    await name.fill('Bozza in attesa');
+    assert.equal(await name.inputValue(), 'Bozza in attesa');
+    assert.equal(await button(page, 'Attiva personaggio').isDisabled(), true);
+    await moveToStep(page, 'Specie');
+
+    const latest = await action(page, 'POST', evaluatePath, 200, () => species.selectOption(entryKey(saltfolk)));
+    assert.ok(latest.evaluation.choices.every(choice => choice.source.entryId !== veilfolk.entryId));
+    await releasePreview(first);
+    assert.equal(await lineage.count(), 0);
+    assert.equal(await species.inputValue(), entryKey(saltfolk));
+
+    const beforeSave = holdPreview();
+    await species.selectOption(entryKey(veilfolk));
+    assert.equal(await beforeSave.ready.promise, 200);
+    const saved = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').click());
+    assert.deepEqual(saved.build.species, veilfolk);
+    await releasePreview(beforeSave);
+    await lineage.waitFor();
+    await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+
+    const concurrent = await saveDraft(challenger, path, saved, { name: 'Bozza modificata in un’altra sessione' });
+    await action(page, 'POST', evaluatePath, 409, () => species.selectOption(entryKey(saltfolk)));
+    const reload = button(page, 'Scarta modifiche e ricarica');
+    await reload.waitFor();
+    assert.equal(await species.inputValue(), entryKey(saltfolk));
+    const restored = await action(page, 'GET', draftPath, 200, () => reload.click());
+    assert.equal(restored.revision, concurrent.revision);
+    assert.equal(await species.inputValue(), entryKey(veilfolk));
+
+    await action(page, 'POST', evaluatePath, 200, () => species.selectOption(entryKey(saltfolk)));
+    const oldCatalog = holdPreview();
+    await species.selectOption(entryKey(veilfolk));
+    assert.equal(await oldCatalog.ready.promise, 200);
+    const lockPath = `${path}/catalog/lock`;
+    const { value: lock } = await dm.request(lockPath);
+    const reduced = lock.releaseIds.filter(id => id !== releases['qa.atlas']);
+    const changeLock = (releaseIds, expectedReleaseIds) => dm.request(lockPath, {
+      method: 'PUT', body: { ruleset: '2024', releaseIds, expectedReleaseIds },
+    });
+    try {
+      await action(page, 'GET', draftPath, 200, () => changeLock(reduced, lock.releaseIds));
+      await releasePreview(oldCatalog);
+      assert.equal(await lineage.count(), 0);
+    } finally {
+      await action(page, 'GET', draftPath, 200, () => changeLock(lock.releaseIds, reduced));
+    }
+
+    await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+    const beforeSwitch = holdPreview();
+    await species.selectOption(entryKey(saltfolk));
+    assert.equal(await beforeSwitch.ready.promise, 200);
+    const leave = button(page, 'Tutti i personaggi');
+    page.once('dialog', dialog => dialog.dismiss());
+    await leave.click();
+    assert.equal(await species.inputValue(), entryKey(saltfolk));
+    page.once('dialog', dialog => dialog.accept());
+    await leave.click();
+    const other = await beginWizard(page, path);
+    assert.notEqual(other.id, draft.id);
+    await releasePreview(beforeSwitch);
+    assert.equal(await species.inputValue(), '');
+    await leave.click();
+    await button(page, `Riprendi bozza ${concurrent.name}`).click();
+    await lineage.waitFor();
+
+    const revealPath = `${path}/catalog/entries/${content.secretGlass}/revelations/${challenger.id}?releaseId=${releases['qa.atlas']}`;
+    const secretName = 'Lente della carta segreta';
+    const secretDetail = page.getByText('Mostra una seconda carta.', { exact: true });
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'PUT', body: {}, status: 204 }));
+    await moveToStep(page, 'Equipaggiamento e acquisti');
+    await field(page, 'Cerca nel catalogo').fill(secretName);
+    await button(page, `Dettagli di ${secretName}`).click();
+    await secretDetail.waitFor();
+    const beforeConceal = holdPreview();
+    await button(page, `Aggiungi ${secretName}`).click();
+    assert.equal(await beforeConceal.ready.promise, 200);
+    await action(page, 'GET', draftPath, 200, () => dm.request(revealPath, { method: 'DELETE', status: 204 }));
+    await releasePreview(beforeConceal);
+    assert.equal(await secretDetail.count(), 0);
+    assert.equal(await page.getByText(secretName, { exact: true }).count(), 0);
+
+    await moveToStep(page, 'Specie');
+    await page.waitForFunction(() => window.builderTestSocket?.readyState === WebSocket.OPEN);
+    const beforeReconnect = holdPreview();
+    await species.selectOption(entryKey(saltfolk));
+    assert.equal(await beforeReconnect.ready.promise, 200);
+    reconnect = Promise.withResolvers();
+    try {
+      await page.evaluate(() => window.builderTestSocket.close());
+      await page.locator('[data-builder-editor]').waitFor({ state: 'detached' });
+      await releasePreview(beforeReconnect);
+      assert.equal(await page.locator('[data-builder-editor]').count(), 0);
+    } finally {
+      reconnect.resolve();
+      reconnect = undefined;
+    }
+    await species.waitFor();
+    assert.equal(await species.inputValue(), entryKey(saltfolk));
+
+    const beforeRevoke = holdPreview();
+    await species.selectOption(entryKey(veilfolk));
+    assert.equal(await beforeRevoke.ready.promise, 200);
+    await dm.request(`${path}/members/${challenger.id}`, { method: 'DELETE', status: 204 });
+    await heading(page, 'Creazione guidata').waitFor({ state: 'hidden' });
+    await releasePreview(beforeRevoke);
+    assert.equal(await page.locator('[data-builder-editor]').count(), 0);
+  } finally {
+    reconnect?.resolve();
+    for (const hold of holds) hold.release.resolve();
+    await page.close();
   }
 }

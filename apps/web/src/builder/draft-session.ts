@@ -2,7 +2,7 @@ import type { BuildInput, Diagnostic, Draft, DraftChanges, DraftMode, EntryRef, 
 import type { WizardStep } from './step-types';
 import type { Transcription } from './transcription';
 
-export type DraftBuffer = DraftChanges & {draftId: string; dirty: boolean};
+export type DraftBuffer = DraftChanges & {draftId: string; dirty: boolean; mechanicsDirty: boolean};
 export type BuilderView = {type: 'draft' | 'sheet'; id: string};
 type WizardPosition = {draftId: string; step: WizardStep; savedStep: WizardStep};
 export type BuilderSession = {
@@ -110,6 +110,7 @@ export function draftBuffer(draft: Draft): DraftBuffer {
     transcription: draft.transcription,
     policy: draft.policy,
     dirty: false,
+    mechanicsDirty: false,
   };
 }
 

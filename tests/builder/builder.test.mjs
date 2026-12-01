@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import {
-  confirmLegacySheet, guidedJourney, preparedGuidedJourney, publishDefinition,
+  confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney, publishDefinition,
   responsiveSheets, resumeLegacyGuidedJourney, simpleGuidedJourney,
 } from './journey.mjs';
 import {
@@ -171,5 +171,9 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
 
   await t.test('le schede guidata e trascritta si aprono con tocco a 820 e 360 px', async () => {
     await responsiveSheets(browser, environment);
+  });
+
+  await t.test('l’anteprima scarta risposte precedenti alla scelta, al salvataggio e alla nuova autorizzazione', { timeout: 45_000 }, async () => {
+    await previewRaceJourney(environment);
   });
 });

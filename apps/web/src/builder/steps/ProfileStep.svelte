@@ -17,7 +17,7 @@
   let showPreview = $state(false);
 
   function change(field: ProfileField, value: string) {
-    onChange({...input, profile: {...profile, [field]: value}});
+    onChange({...input, profile: {...profile, [field]: value}}, 'profile');
   }
 </script>
 

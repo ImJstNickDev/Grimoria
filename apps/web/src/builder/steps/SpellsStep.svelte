@@ -6,7 +6,7 @@
   import { changeSpellSelection, eligibleSpellOptions } from './spell-picker';
   import type { StepProps } from '../step-types';
 
-  let {campaignId, input, evaluation, options, disabled, pending, onChange}: StepProps = $props();
+  let {campaignId, catalogRevision, input, evaluation, options, disabled, pending, onChange}: StepProps = $props();
   const uid = $props.id();
   const spellChoices = $derived(evaluation?.choices.filter(choice => choice.step === 'spells') ?? []);
   const spellReplacements = $derived(evaluation?.replacements?.filter(rule => rule.kind === 'spell') ?? []);
@@ -229,7 +229,7 @@
     </header>
     {#if inspected}
       {#key referenceKey(inspected.entry)}
-        <EntryDetails {campaignId} reference={inspected.entry} />
+        <EntryDetails {campaignId} {catalogRevision} reference={inspected.entry} />
       {/key}
     {/if}
   </div>

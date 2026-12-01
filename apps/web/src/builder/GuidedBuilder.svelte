@@ -16,7 +16,7 @@
   import SpellsStep from './steps/SpellsStep.svelte';
 
   let {
-    campaignId, input, evaluation, options, disabled, pending, catalogRevision, onChange,
+    campaignId, input, evaluation, options, disabled, pending, quantityPending, catalogRevision, onChange,
     step, targetLevel, multiclass, name, originReview, onStep, onTargetLevel, onMulticlass, onName,
     armor, overrides, feedback, save, activate, navigationDisabled,
   }: StepProps & {
@@ -35,6 +35,7 @@
     save?: Snippet;
     activate?: Snippet;
     navigationDisabled: boolean;
+    quantityPending?: boolean;
   } = $props();
 
   const uid = $props.id();
@@ -43,7 +44,10 @@
   const current = $derived(wizardSteps[index]);
   const previous = $derived(wizardSteps[index - 1]);
   const next = $derived(wizardSteps[index + 1]);
-  const common = $derived({campaignId, input, evaluation, options, disabled, pending, catalogRevision, onChange});
+  const common = $derived({
+    campaignId, input, evaluation, options, disabled, catalogRevision, onChange,
+    pending: pending && (!quantityPending || step === 'equipment'),
+  });
   const issues = $derived(wizardIssues(pending ? null : evaluation));
   const currentIssues = $derived([...new Set<string>((issues.get(step) ?? []).map(diagnosticLabel))]);
   const toReview = $derived(!pending && evaluation ? unretainedChoices(input, evaluation) : []);
@@ -95,7 +99,7 @@
     {:else if step === 'spells'}
       <SpellsStep {...common} />
     {:else if step === 'equipment'}
-      <EquipmentStep {...common} />
+      <EquipmentStep {...common} {quantityPending} />
       {@render armor()}
       {@render overrides()}
     {:else if step === 'profile'}
