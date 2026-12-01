@@ -1954,17 +1954,17 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     await releasePreview(beforeSave);
     await moveToStep(page, lineageStep);
     await lineage.waitFor();
+    await moveToStep(page, 'Specie');
+    await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+
     await moveToStep(page, 'Livello');
     const levelPreview = holdPreview();
     await chooseLevel(page, 2);
     assert.equal(await levelPreview.ready.promise, 200);
     await moveToStep(page, lineageStep);
     await releasePreview(levelPreview);
-    await moveToStep(page, 'Livello');
-    await action(page, 'POST', evaluatePath, 200, () => chooseLevel(page, 1));
     await moveToStep(page, 'Specie');
-    await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
-    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
 
     const concurrent = await saveDraft(challenger, path, saved, { name: 'Bozza modificata in un’altra sessione' });
     await action(page, 'POST', evaluatePath, 409, () => selectCard(page, saltName));
