@@ -92,7 +92,8 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.nam
            -- Keep mandatory prerequisites and grants intact. The engine can
            -- resolve their targets only against the authorized catalog.
            ORDER BY rel.kind,rel.target_entry_id
-       )) AS relations
+       )) AS relations,
+       (SELECT CASE WHEN $7 THEN grimoria.builder_catalog_fingerprint($1,$2) END) AS fingerprint
 FROM selected s
 JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
 LEFT JOIN dependencies d ON d.root=s.release_id
