@@ -19,10 +19,12 @@
     onAccountChange: () => void;
     dismissInvite: () => void;
     contextTitle: string;
+    builderFocused?: boolean;
   }
   type Page = 'campaigns' | 'profile' | 'admin' | 'instance' | 'manuals';
 
-  let { account, invite, signingOut, logoutFailure, onSignOut, onAccountChange, dismissInvite, contextTitle = $bindable() }: Props = $props();
+  let { account, invite, signingOut, logoutFailure, onSignOut, onAccountChange, dismissInvite,
+    contextTitle = $bindable(), builderFocused = $bindable(false) }: Props = $props();
   const pages: Record<Page, string> = {
     campaigns: 'Campagne',
     profile: 'Profilo',
@@ -52,7 +54,10 @@
   }
   const activePage = $derived(canVisit(page) ? page : 'campaigns');
 
-  onDestroy(() => live.stop());
+  onDestroy(() => {
+    builderFocused = false;
+    live.stop();
+  });
 
   $effect(() => {
     contextTitle = activePage === 'campaigns' ? campaignTitle : pages[activePage];
@@ -69,7 +74,7 @@
 
   function canDiscardSection(signOut = false) {
     if (creatingInvite) return false;
-    if (signOut && content?.querySelector('[data-builder-writing]')) return false;
+    if (content?.querySelector('[data-builder-writing]')) return false;
     if (changingSection?.querySelector('[data-uncopied-invite]')) {
       return window.confirm('Vuoi uscire da questa sezione? Il link di registrazione e le eventuali modifiche non salvate andranno persi.');
     }
@@ -134,6 +139,7 @@
 {/snippet}
 
 <div class="account-workspace" data-density={density}>
+  {#if !builderFocused}
   <div class="workspace-bar">
     {@render navigation(false)}
     <details class="workspace-nav-mobile" bind:this={mobileNavigation}>
@@ -155,10 +161,12 @@
       <button class="shell-button" type="button" onclick={dismissInvite}>Ignora invito</button>
     </aside>
   {/if}
+  {/if}
 
   <div bind:this={content}>
     <div hidden={activePage !== 'campaigns'}>
-      <Campaigns {account} pendingInvite={invite?.kind === 'campaign' ? invite.token : undefined} {dismissInvite} {live} {liveState} {settingsRevision} bind:contextTitle={campaignTitle} />
+      <Campaigns {account} pendingInvite={invite?.kind === 'campaign' ? invite.token : undefined} {dismissInvite} {live} {liveState}
+        {settingsRevision} bind:contextTitle={campaignTitle} bind:builderFocused />
     </div>
     {#if activePage !== 'campaigns'}
       <div class:instance-settings-page={activePage === 'instance'} bind:this={changingSection}>

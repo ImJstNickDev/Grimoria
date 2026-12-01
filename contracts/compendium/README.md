@@ -2,6 +2,8 @@
 
 Il contratto JSON Schema 2020-12 parte da [pack.schema.json](pack.schema.json). Il documento combina il [manifest multifonte](manifest.schema.json), la [struttura comune delle voci](envelope.schema.json) e le [meccaniche di ogni categoria](domains/data.schema.json). Gli identificativi assoluti degli schemi servono alla risoluzione dei riferimenti con un registro locale. Il server e il convertitore includono gli schemi nella build.
 
+Un background 2024 senza aumenti di caratteristica dichiara `originAbilityIncreases: "none"` nella definizione. Qualificare l’assenza durante la verifica della fonte. Per i background pubblicati dall’editor homebrew, `guidedCompatibility` dichiara la compatibilità con il percorso guidato (`"2024"`) o con il percorso storico (`"historical"`). Il Builder verifica comunque la disponibilità della revisione nella campagna.
+
 Il documento canonico contiene `manifest` ed `entries`. Nell’archivio ZIP i valori delle due proprietà occupano rispettivamente `manifest.json` ed `entries.json`. Il manifest può dichiarare un elenco `assets` con percorsi relativi sotto `assets/` e digest SHA-256 esadecimali minuscoli. Ogni asset dichiarato deve essere presente e verificabile. Il percorso occupa al massimo 1024 byte UTF-8.
 
 ## Identità, provenienza e lingue
@@ -32,6 +34,12 @@ Una voce può dichiarare `illustrations` per presentare una tavola, un indizio o
 
 Dichiarare percorso e SHA-256 nel manifest e inserire il file nel ZIP. I formati ammessi per le illustrazioni sono PNG, JPEG e WebP statici, con estensione minuscola `.png`, `.jpg`, `.jpeg` o `.webp`. Il lettore verifica il formato e decodifica l’immagine, fino a 4096 pixel per lato e 64 MiB di dati pixel decodificati. Un file può illustrare più voci e comparire una volta in ciascuna. Una correzione che cambia i byte dell’immagine richiede una nuova revisione di ogni voce che la allega.
 
+Le voci `species` e `lineage` possono dichiarare una `thumbnail` per la scelta nel Character Builder, per esempio `"thumbnail": "assets/species/selkie.webp"`. Il manifest ne dichiara percorso e digest. Il file è un WebP statico da 320 × 320 pixel e al massimo 24 KiB. Ogni modifica al file richiede una nuova revisione delle voci che lo allegano. Le voci senza miniatura usano il segnaposto del Builder.
+
+La lista del Builder espone `thumbnailUrl` per le voci autorizzate con miniatura. L’URL punta alla campagna, alla release e alla revisione esatte. Il server ricontrolla l’autorizzazione a ogni richiesta e consegna il file con `Cache-Control: private, no-store`.
+
+Quando la miniatura deriva dall’illustrazione di un’altra voce della stessa release, `thumbnailSource` può indicare l’identificativo della voce illustrata. Il giocatore deve poter consultare entrambe le voci per vedere la miniatura. Una modifica alla revisione della sorgente richiede una nuova revisione della voce con miniatura. La duplicazione homebrew di questa voce conserva il diritto di consultare l’originale e omette l’allegato vincolato alla release di partenza.
+
 ## Relazioni
 
 Una relazione appartiene alla voce di origine e contiene `kind` e `target`. Il target è una chiave canonica. La risoluzione considera le voci del pacchetto e le release esatte dichiarate fra le sue dipendenze.
@@ -43,6 +51,7 @@ Una relazione appartiene alla voce di origine e contiene `kind` e `target`. Il t
 | `prerequisite` | La voce richiede una voce di gioco. Valgono le stesse destinazioni di `grants`. |
 | `revisionOf` | La voce rimanda a un’altra identità della stessa categoria, per esempio la variante di un’altra edizione. |
 | `variantOf` | Una variante rimanda all’identità d’origine, della stessa categoria. |
+| `equivalentTo` | Due voci della stessa categoria rappresentano la medesima competenza o il medesimo tipo di arma. Il motore risolve entrambe nel catalogo autorizzato. |
 | `references` | Una citazione collega due voci di qualsiasi categoria. |
 
 Le meccaniche possono contenere ulteriori riferimenti `target` tipizzati nel campo `data`. Il validatore controlla l’esistenza anche di questi target. I percorsi di diagnostica JSON sono JSON Pointer RFC 6901. Per esempio, un target errato nella prima relazione della prima voce riceve il percorso `/entries/0/relations/0/target`.
@@ -52,6 +61,8 @@ Le meccaniche possono contenere ulteriori riferimenti `target` tipizzati nel cam
 Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo contiene un `id`, un eventuale `count` e un insieme di candidati. Può usare le `categories` dei talenti, le `entries` tipizzate oppure `anyEligible: true`. I candidati rispettano il catalogo autorizzato, i prerequisiti e la ripetibilità del talento.
 
 Il campo facoltativo `spellcasting` definisce le scelte a partire da progressioni cumulative `cantrips`, `prepared` e `spellbook`. A ciascun livello il Builder chiede le nuove selezioni dovute all’aumento della progressione. Gli incantesimi del libro e quelli preparati occupano gruppi distinti. Se esiste un libro, la preparazione usa gli incantesimi già scelti al suo interno, compresi quelli aggiunti nello stesso livello.
+
+Un gruppo di scelta esplicito può dichiarare `spellPurpose` per presentare le proprie voci come `cantrips`, `book`, `prepared` o `known`. Il gruppo conserva quota, candidati e identificatore dichiarati dalla fonte.
 
 - Una concessione `{"kind":"entry","entry":{"target":"spell.esempio.luce"},"preparedFor":{"target":"class.esempio.custode"}}` rende l’incantesimo sempre preparato per la classe indicata. Non occupa un posto nella preparazione né offre un duplicato tra le nuove selezioni e sostituzioni di quella classe. Il libro e le liste delle altre classi seguono le proprie regole. Le concessioni senza `preparedFor` mantengono il comportamento precedente.
 - `preparedReplacement: true` consente di sostituire un incantesimo preparato a partire dall’avanzamento successivo alla prima preparazione. Il nuovo incantesimo rispetta la lista, gli slot e l’eventuale libro della classe o sottoclasse.
@@ -64,6 +75,16 @@ Le release che dichiarano già gruppi di scelta espliciti in `choices` possono c
 La classe può dichiarare requisiti, concessioni e scelte specifici per il multiclassing con `multiclassPrerequisites`, `multiclassGrants` e `multiclassChoices`. Un record di livello può dichiarare `replacements` per sostituire un talento o un incantesimo, specificando le opzioni ammesse.
 
 Una modifica a una voce già pubblicata richiede una nuova revisione e una nuova versione del pack. Quando cambia una dipendenza esatta va aggiornata anche la release che la dichiara. I pacchetti v1 precedenti restano importabili. Una progressione disponibile soltanto nella descrizione resta consultabile come testo.
+
+## Competenze, lingue e Maestria
+
+Un gruppo di nuove competenze può concedere un beneficio `proficiency` oppure riferirsi direttamente a una voce `skill`, `language` o `proficiency`. Il Builder risolve ogni beneficio alla sua revisione. Le revisioni della stessa voce e dello stesso pacchetto condividono l’identità della competenza. `revisionOf` ed `equivalentTo` dichiarano ulteriori equivalenze quando entrambe le voci sono autorizzate. Le concessioni da fonti diverse conservano la provenienza.
+
+Durante la creazione, le concessioni fisse applicabili alla build hanno precedenza sulle scelte. Durante l’avanzamento si conservano anche le scelte già confermate. Tra le scelte ancora modificabili, la precedenza segue il livello di personaggio, la profondità del gruppo annidato, l’identificativo del gruppo e quello dell’opzione. Il motore rivaluta le concessioni e le scelte figlie quando rimuove un’opzione incompatibile.
+
+Una scelta linguistica usa `options` e riferimenti espliciti alle voci della tabella applicabile alla fonte e alla sua revisione. La regola base di creazione 2024 è una voce `rule` con `characterLanguages: "2024"`, il Comune nei `grants` e un gruppo di due lingue standard. In una specie o in un lignaggio precedente, `legacyDefaultLanguages` può identificare le sole concessioni implicite con `entries` e gli ID dei relativi gruppi con `choices`. Il Builder applica questa compatibilità quando usa la regola base 2024. Le lingue esplicite continuano a provenire dalla propria fonte.
+
+Un gruppo con `selection: {"kind":"skillExpertise"}` sceglie abilità già competenti. Un gruppo con `selection: {"kind":"weaponMastery"}` sceglie tipi di arma con una proprietà `mastery` autorizzata. Ogni arma richiede competenza diretta oppure una voce di competenza con la relativa categoria in `weaponCategories`. Entrambi i gruppi usano `min` e `max`. I benefici tipizzati `expertise` e `weaponMastery` registrano la fonte e il grado acquisito. Nelle statistiche dell’abilità, la Maestria aggiunge il secondo contributo del bonus di competenza. La Maestria di un’arma registra il tipo e la proprietà senza aggiungere l’arma all’inventario.
 
 ## Verifica
 

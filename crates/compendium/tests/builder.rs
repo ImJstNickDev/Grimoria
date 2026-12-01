@@ -115,6 +115,7 @@ fn authorized_pack() -> Vec<CatalogEntry> {
             data: entry.data,
             relations: entry.relations,
             dependencies: BTreeMap::new(),
+            homebrew: false,
             selectable: true,
         })
         .collect()
@@ -507,7 +508,7 @@ fn an_embedded_reference_uses_its_declared_dependency_release() {
         incompatible
             .issues
             .iter()
-            .any(|issue| issue.code == "reference_unavailable")
+            .any(|issue| issue.code == "grant_unavailable" && issue.count == Some(1))
     );
 }
 

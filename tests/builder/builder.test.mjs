@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
+import { guidedExitJourney } from './exit-journey.mjs';
 import {
-  confirmLegacySheet, guidedJourney, preparedGuidedJourney, publishDefinition,
-  responsiveSheets, resumeLegacyGuidedJourney, simpleGuidedJourney,
+  conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney,
+  publishDefinition, publishedDraftJourney, responsiveSheets, resumeLegacyGuidedJourney,
+  simpleGuidedJourney, thumbnailJourney,
 } from './journey.mjs';
 import {
   activateDraft, content, createDraft, draftChoice, physicalScores, provision, readSheet, saveDraft, woundedState,
@@ -15,6 +17,10 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
   const environment = await provision(browser);
   const { path, dm, player, transcriber, reconstruction, challenger, legacy, ref, releases } = environment;
 
+  await t.test('il Character Builder protegge la tappa e le bozze durante l’uscita', async () => {
+    await guidedExitJourney(environment);
+  });
+
   await t.test('l’intero PHB 2014 è escluso e il supplemento 5e rimane selezionabile', async () => {
     const { value: catalog } = await player.request(`${path}/builder/catalog`);
     for (const id of [content.sounder, content.saltfolk, content.lamplighter, content.fogSignal, content.foldsmith]) {
@@ -24,6 +30,20 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
     await player.request(`${path}/catalog/entries/${content.olderClass}`, { status: 404 });
     await player.request(`${path}/catalog/entries/${content.olderSpecies}`, { status: 404 });
   });
+
+  await t.test('le miniature autorizzate si caricano dal pack e seguono il lock dei manuali', async () => {
+    await thumbnailJourney(environment);
+  });
+
+  await t.test('sottoclassi condizionali, competenze distinte e aumenti parziali sopravvivono al salvataggio', async () => {
+    await conditionalOriginsJourney(environment);
+  });
+
+  if (environment.releasedDrafts) {
+    await t.test('le bozze salvate con v0.4.1 riprendono la tappa, le selezioni e i testi del profilo', async () => {
+      await publishedDraftJourney(environment);
+    });
+  }
 
   await t.test('il client riapre la bozza, attiva la scheda e sale di livello dopo lo sblocco', async () => {
     await guidedJourney(environment);

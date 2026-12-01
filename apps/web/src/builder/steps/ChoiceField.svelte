@@ -3,18 +3,23 @@
   import { diagnosticLabel } from '../labels';
   import type { BuildInput, ChoiceOption, ChoiceView } from '../api';
 
-  let {choice, input, onChange, disabled = false, pending = false, optionDetail}: {
+  let {choice, input, onChange, disabled = false, pending = false, optionDetail, cards = false, confirmed}: {
     choice: ChoiceView;
     input: BuildInput;
     onChange: (value: BuildInput) => void;
     disabled?: boolean;
     pending?: boolean;
+    cards?: boolean;
+    confirmed?: readonly string[];
     optionDetail?: Snippet<[ChoiceOption]>;
   } = $props();
 
   const uid = $props.id();
   const selected = $derived(input.choices[choice.id] ?? []);
   const missing = $derived(selected.filter(id => !choice.options.some(option => option.id === id)));
+
+  const acceptedCount = $derived(confirmed?.length ?? selected.length);
+  const needsReview = $derived(confirmed !== undefined && selected.some(id => !confirmed?.includes(id)));
 
   function update(ids: string[]) {
     if (pending || disabled) return;
@@ -30,12 +35,7 @@
   }
 </script>
 
-<fieldset class="step-choices" {disabled} aria-busy={pending} aria-describedby={uid + '-count'}>
-  <legend>{choice.label}</legend>
-  <p id={uid + '-count'} class="campaign-muted" aria-live="polite">
-    {#if choice.min === choice.max}{selected.length} di {choice.max} {choice.max === 1 ? 'scelta' : 'scelte'}
-    {:else}{selected.length} selezionate · da {choice.min} a {choice.max}{/if}
-  </p>
+{#snippet options()}
   {#each choice.options as option (option.id)}
     {@const checked = selected.includes(option.id)}
     <div class="step-option">
@@ -56,6 +56,20 @@
       {@render optionDetail?.(option)}
     </div>
   {/each}
+{/snippet}
+
+<fieldset class="step-choices" class:cards {disabled} aria-busy={pending} aria-describedby={uid + '-count'}>
+  <legend>{choice.label}</legend>
+  <p id={uid + '-count'} class="campaign-muted" aria-live="polite">
+    {#if choice.min === choice.max}{acceptedCount} di {choice.max} {choice.max === 1 ? 'scelta' : 'scelte'}{confirmed === undefined ? '' : choice.max === 1 ? ' confermata' : ' confermate'}
+    {:else}{acceptedCount} {confirmed === undefined ? 'selezionate' : 'confermate'} · da {choice.min} a {choice.max}{/if}
+  </p>
+  {#if needsReview && !pending}<p class="campaign-problem">Rivedi le opzioni che richiedono una nuova selezione.</p>{/if}
+  {#if cards}
+    <div class="card-options">{@render options()}</div>
+  {:else}
+    {@render options()}
+  {/if}
   {#if missing.length}
     <p class="campaign-problem">Una scelta precedente richiede una nuova selezione.</p>
     <button type="button" aria-disabled={pending || undefined} onclick={() => update(selected.filter(id => !missing.includes(id)))}>Rimuovi scelte non disponibili</button>
@@ -71,5 +85,10 @@
   .step-option label:has(input:disabled) { cursor: default; }
   .step-option label span { overflow-wrap: anywhere; }
   .step-option input { width: 1.15rem; height: 1.15rem; flex-shrink: 0; }
+  .card-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .45rem; }
+  .cards .step-option { border: 1px solid var(--border); border-radius: .45rem; padding: 0 .45rem .25rem; }
+  .cards .step-option:has(input:checked) { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 8%, transparent); }
+  .cards .step-option:focus-within { outline: 1px solid var(--gold); outline-offset: 2px; }
+  .cards .step-option label { width: 100%; }
   .step-option small { display: block; margin-inline-start: 1.7rem; }
 </style>

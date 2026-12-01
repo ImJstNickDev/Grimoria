@@ -3,19 +3,20 @@
   import { declaredProgression } from '../origin-progression';
   import EntryDetails from './EntryDetails.svelte';
 
-  let {campaignId, catalogRevision, reference, classLevel, unlock, futureOnly = false}: {
+  let {campaignId, catalogRevision, reference, classLevel, unlock, futureOnly = false, showMetadata = true}: {
     campaignId: string;
     catalogRevision?: number;
     reference: EntryRef;
     classLevel: number;
     unlock?: number;
     futureOnly?: boolean;
+    showMetadata?: boolean;
   } = $props();
   const id = $props.id();
   let open = $state('');
 </script>
 
-<EntryDetails {campaignId} {catalogRevision} {reference}>
+<EntryDetails {campaignId} {catalogRevision} {reference} {showMetadata}>
   {#snippet children(detail)}
     {@const rows = declaredProgression(detail, unlock).filter(row => !futureOnly || row.level > classLevel)}
     {#if rows.length}

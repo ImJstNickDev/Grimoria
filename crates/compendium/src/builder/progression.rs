@@ -133,6 +133,9 @@ fn subclasses<'a>(
 }
 
 pub(crate) fn subclass_unlock_levels(catalog: &Catalog<'_>, class: &CatalogEntry) -> Vec<u8> {
+    if let Some(level) = declared_subclass_level(class) {
+        return vec![level];
+    }
     let mut levels: Vec<_> = subclasses(catalog, class)
         .filter_map(|(entry, level)| entry.selectable.then_some(level))
         .collect();
@@ -156,7 +159,7 @@ pub(crate) fn subclass_choice(
             })
         })
         .collect::<Vec<_>>();
-    if options.is_empty() {
+    if options.is_empty() && declared_subclass_level(class) != Some(class_level) {
         return None;
     }
     Some(json!({
@@ -165,6 +168,7 @@ pub(crate) fn subclass_choice(
         "step": "class",
         "min": 1,
         "max": 1,
+        "dynamic": true,
         "options": options,
     }))
 }
@@ -228,6 +232,7 @@ mod tests {
             }),
             relations: Vec::new(),
             dependencies: BTreeMap::new(),
+            homebrew: false,
             selectable: true,
         };
         let row = level_records(&entry, 1);
@@ -256,6 +261,7 @@ mod tests {
             data,
             relations: Vec::new(),
             dependencies: BTreeMap::new(),
+            homebrew: false,
             selectable: true,
         }
     }
@@ -336,6 +342,100 @@ mod tests {
             .map(|row| row["level"].as_u64().unwrap())
             .collect();
         assert_eq!(received, [4]);
+    }
+
+    #[test]
+    fn declared_subclass_slot_remains_required_when_no_subclass_is_authorized() {
+        let keeper = entry(
+            "lantern",
+            "class.lantern.keeper",
+            json!({"levels": [{"level": 3, "subclasses": [{"target": "subclass.lantern.indexer"}]}]}),
+        );
+        let input = BuilderInput {
+            classes: vec![keeper.reference.clone(); 3],
+            ..Default::default()
+        };
+        let result = evaluate(&[keeper], &input);
+        assert_eq!(result.subclass_unlocks[0].class_levels, [3]);
+        let group = result
+            .choices
+            .iter()
+            .find(|choice| choice.subclass)
+            .unwrap();
+        assert!(group.subclass);
+        assert!(group.options.is_empty());
+        assert_eq!(group.min, 1);
+        assert!(
+            result
+                .issues
+                .iter()
+                .any(|issue| { issue.path == group.id && issue.code == "subclass_unavailable" })
+        );
+    }
+
+    #[test]
+    fn multiclass_subclass_groups_keep_independent_saved_choices() {
+        let keeper = entry(
+            "lantern",
+            "class.lantern.keeper",
+            json!({"levels": [{"level": 2, "subclasses": [{"target": "subclass.lantern.indexer"}]}]}),
+        );
+        let indexer = entry(
+            "lantern",
+            "subclass.lantern.indexer",
+            json!({"parent": {"target": "class.lantern.keeper"}, "levels": [{"level": 2}]}),
+        );
+        let mapper = entry(
+            "lantern",
+            "class.lantern.mapper",
+            json!({"levels": [{"level": 2, "subclasses": [{"target": "subclass.lantern.reader"}]}]}),
+        );
+        let reader = entry(
+            "lantern",
+            "subclass.lantern.reader",
+            json!({"parent": {"target": "class.lantern.mapper"}, "levels": [{"level": 2}]}),
+        );
+        let keeper_id = format!(
+            "{}/levels/{}/2/subclass",
+            keeper.reference.key(),
+            keeper.reference.key()
+        );
+        let mapper_id = format!(
+            "{}/levels/{}/2/subclass",
+            mapper.reference.key(),
+            mapper.reference.key()
+        );
+        let mut input = BuilderInput {
+            classes: [&keeper, &mapper, &keeper, &mapper]
+                .map(|row| row.reference.clone())
+                .into(),
+            choices: BTreeMap::from([(keeper_id.clone(), vec![indexer.reference.key()])]),
+            ..Default::default()
+        };
+        let entries = [keeper, indexer, mapper, reader];
+        let result = evaluate(&entries, &input);
+        assert_eq!(
+            result
+                .choices
+                .iter()
+                .filter(|choice| choice.subclass)
+                .count(),
+            2
+        );
+        assert!(result.retained_choices.contains_key(&keeper_id));
+        assert!(result.issues.iter().any(|issue| issue.path == mapper_id));
+
+        input.classes.pop();
+        let reduced = evaluate(&entries, &input);
+        assert_eq!(
+            reduced
+                .choices
+                .iter()
+                .filter(|choice| choice.subclass)
+                .count(),
+            1
+        );
+        assert!(reduced.retained_choices.contains_key(&keeper_id));
     }
 
     #[test]

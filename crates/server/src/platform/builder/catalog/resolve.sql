@@ -66,6 +66,8 @@ WITH RECURSIVE visible AS MATERIALIZED (
 )
 SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.summary->>'name' AS name,
        e.source_id, e.source_name, e.edition,
+       r.homebrew,
+       EXISTS (SELECT FROM sheet_pins f WHERE (f.release_id,f.entry_id)=(s.release_id,s.entry_id)) AS sheet_pin,
        CASE
            WHEN jsonb_typeof(e.entry#>'{data,cost,amount}')='number'
                THEN jsonb_set(e.entry->'data','{cost,amount}',to_jsonb(e.entry#>>'{data,cost,amount}'))
@@ -84,6 +86,7 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.sum
        )) AS relations
 FROM selected s
 JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
+JOIN grimoria.catalog_releases r ON r.id=s.release_id
 LEFT JOIN dependencies d ON d.root=s.release_id
 CROSS JOIN preferred
 CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,preferred.language) l

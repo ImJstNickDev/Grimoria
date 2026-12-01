@@ -140,6 +140,19 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
                 }
             }
         }
+        if node["kind"] == "gamingSet"
+            && let Some(options) = node["options"].as_array()
+        {
+            let mut proficiencies = HashSet::new();
+            for (index, option) in options.iter().enumerate() {
+                if !proficiencies.insert(option["proficiency"]["target"].as_str()) {
+                    report(
+                        format!("{path}/options/{index}/proficiency"),
+                        "Una competenza può corrispondere a un solo set da gioco.",
+                    );
+                }
+            }
+        }
         for field in [
             "options",
             "choices",
@@ -147,7 +160,9 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             "replacements",
             "featChoices",
         ] {
-            if let Some(rows) = node[field].as_array() {
+            if !(field == "options" && node["kind"] == "gamingSet")
+                && let Some(rows) = node[field].as_array()
+            {
                 let mut ids = HashSet::new();
                 for (i, row) in rows.iter().enumerate() {
                     if !ids.insert(row["id"].as_str()) {
@@ -170,11 +185,11 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
                 }
             }
         }
-        if let (Some(min), Some(max), Some(options)) = (
-            node["min"].as_f64(),
-            node["max"].as_f64(),
-            node["options"].as_array(),
-        ) && (min > max || max > options.len() as f64)
+        if let (Some(min), Some(max)) = (node["min"].as_f64(), node["max"].as_f64())
+            && (min > max
+                || node["options"]
+                    .as_array()
+                    .is_some_and(|options| max > options.len() as f64))
         {
             report(
                 format!("{path}/max"),

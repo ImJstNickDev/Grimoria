@@ -64,7 +64,7 @@ LEFT JOIN LATERAL (
         JOIN grimoria.catalog_entry_details target
           ON target.release_id=rel.target_release_id AND target.entry_id=rel.target_entry_id
         CROSS JOIN LATERAL grimoria.catalog_localized_entry(target.release_id,target.entry_id,$3) t
-        WHERE rel.kind NOT IN ('references','revisionOf','variantOf') AND rel.kind NOT LIKE '/references/%'
+        WHERE rel.kind NOT IN ('references','revisionOf','variantOf','equivalentTo') AND rel.kind NOT LIKE '/references/%'
     ), previous AS (
         SELECT * FROM versions WHERE release_id=old.release_id AND entry_id=old.entry_id
     ), next AS (

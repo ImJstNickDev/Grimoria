@@ -69,8 +69,25 @@ pub enum ModifierOperation {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct GamingSet {
+    pub from_choice: String,
+    pub quantity: u64,
+    pub options: Vec<GamingSetOption>,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GamingSetOption {
+    pub entry: Target,
+    pub proficiency: Target,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Grant {
+    GamingSet(GamingSet),
     Entry {
         entry: Target,
         quantity: Option<u64>,
@@ -78,6 +95,12 @@ pub(super) enum Grant {
         prepared_for: Option<Target>,
     },
     Proficiency {
+        entry: Target,
+    },
+    Expertise {
+        entry: Target,
+    },
+    WeaponMastery {
         entry: Target,
     },
     Modifier {
@@ -97,6 +120,8 @@ impl Grant {
         match self {
             Self::Entry { entry, .. }
             | Self::Proficiency { entry }
+            | Self::Expertise { entry }
+            | Self::WeaponMastery { entry }
             | Self::Resource { entry, .. } => Some(&entry.target),
             _ => None,
         }

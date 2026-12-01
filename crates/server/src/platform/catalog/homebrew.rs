@@ -307,6 +307,11 @@ fn copy_entry(mut entry: Value, id: String, source: String, origin: Option<Uuid>
     entry["id"] = json!(id);
     entry["source"] = json!(source);
     entry["revision"] = json!(1);
+    // A cross-entry image grant is bound to the original release.
+    let fields = entry.as_object_mut().ok_or_else(Problem::internal)?;
+    if fields.remove("thumbnailSource").is_some() {
+        fields.remove("thumbnail");
+    }
     Ok(entry)
 }
 

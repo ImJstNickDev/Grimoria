@@ -58,6 +58,14 @@ pub struct Entry {
     pub translations: BTreeMap<String, Translation>,
     pub data: Value,
     pub relations: Vec<Relation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+    #[serde(
+        default,
+        rename = "thumbnailSource",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub thumbnail_source: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub illustrations: Vec<Illustration>,
 }

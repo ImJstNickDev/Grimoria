@@ -190,7 +190,8 @@
   function benefitName(grant: Grant) {
     const benefit = grant.benefit;
     return benefit.entry ? name(benefit.entry) : benefit.description ??
-      ({resource: 'Risorsa', proficiency: 'Competenza', modifier: 'Modificatore', rule: 'Regola', entry: 'Voce'})[benefit.kind];
+      ({resource: 'Risorsa', proficiency: 'Competenza', expertise: 'Maestria', weaponMastery: 'Maestria delle armi',
+        modifier: 'Modificatore', rule: 'Regola', entry: 'Voce'})[benefit.kind];
   }
 
   async function complete(event: SubmitEvent) {

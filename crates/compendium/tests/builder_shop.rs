@@ -23,6 +23,7 @@ fn entry(id: &str, data: Value, selectable: bool) -> CatalogEntry {
         data,
         relations: Vec::new(),
         dependencies: BTreeMap::new(),
+        homebrew: false,
         selectable,
     }
 }
@@ -292,6 +293,11 @@ fn fractional_copper_prices_are_payable_in_whole_coin_lots() {
     assert!(result.complete, "{:?}", result.issues);
     let shop = serde_json::to_value(result).unwrap();
     assert_eq!(shop["shop"]["purchases"][0]["price"]["quantityStep"], 5);
+    assert_eq!(shop["shop"]["purchases"][0]["price"]["lotCopper"], 1);
+    assert_eq!(
+        shop["shop"]["purchases"][0]["price"]["originalAmount"],
+        "0.2"
+    );
     assert_eq!(shop["shop"]["spentCopper"], 1);
     let odd = build(
         &catalog,

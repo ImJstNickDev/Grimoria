@@ -9,11 +9,14 @@ use super::stats::{self, ClassStatsInput};
 use super::{
     AlwaysPreparedSpell, AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult,
     Catalog, CatalogEntry, ChoiceOptionView, ChoiceStep, ChoiceView, ClassLevel, Diagnostic,
-    EntryRef, GrantOrigin, Modifier, OriginRules, ReplacementInput, ReplacementView,
+    EntryRef, GrantOrigin, GrantedSpell, Modifier, OriginRules, ReplacementInput, ReplacementView,
+    SpellPurpose,
 };
 use super::{dynamic_choices, origin, progression};
 
+mod gaming;
 mod presentation;
+mod proficiencies;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,8 +24,11 @@ struct Group {
     id: String,
     min: usize,
     max: usize,
+    #[serde(default)]
     options: Vec<OptionRule>,
+    selection: Option<proficiencies::Selection>,
     selection_track: Option<String>,
+    spell_purpose: Option<SpellPurpose>,
     label: Option<String>,
     step: Option<ChoiceStep>,
     equipment: Option<bool>,
@@ -30,13 +36,15 @@ struct Group {
     dynamic: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OptionRule {
     id: String,
     label: Option<String>,
     entry: Option<Target>,
     resolved_entry: Option<EntryRef>,
+    #[serde(skip)]
+    specialization: Option<proficiencies::Selection>,
     exclude_track: Option<String>,
     requires_track: Option<String>,
     #[serde(default)]
@@ -63,9 +71,12 @@ struct Choice<'a> {
     id: String,
     source: &'a CatalogEntry,
     level: u8,
+    subclass: bool,
     rule: Group,
     presentation: presentation::Presentation,
     parent: Option<presentation::ChoiceParent>,
+    proficiency_owners: Vec<proficiencies::Key>,
+    proficiency_choice: bool,
 }
 
 struct Pending<'a> {
@@ -75,6 +86,7 @@ struct Pending<'a> {
     quantity: u64,
     repeatable: bool,
     prepared_for: Option<&'a CatalogEntry>,
+    projected_as_spell_choice: bool,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -98,14 +110,24 @@ struct Declaration<'a> {
     rule: Value,
 }
 
+struct PendingSpecialization<'a> {
+    source: &'a CatalogEntry,
+    entry: &'a CatalogEntry,
+    selection: proficiencies::Selection,
+    scope: String,
+}
+
 struct Evaluation<'a> {
     catalog: &'a Catalog<'a>,
     input: &'a BuilderInput,
     baseline: u8,
     replay: bool,
     starting_grants: Vec<StartingGrant<'a>>,
+    starting_notes: Vec<(&'a EntryRef, String)>,
+    pending_sets: Vec<gaming::PendingSet<'a>>,
     level: u8,
     issues: Vec<Diagnostic>,
+    unavailable_grants: BTreeMap<String, BTreeSet<UnavailableGrant<'a>>>,
     levels: Vec<super::LevelStep>,
     class_levels: BTreeMap<EntryRef, u8>,
     class_stats: Vec<ClassStatsInput<'a>>,
@@ -117,9 +139,15 @@ struct Evaluation<'a> {
     retained: BTreeMap<String, Vec<String>>,
     selected: Vec<SelectedOption<'a>>,
     tracks: BTreeMap<String, BTreeSet<EntryRef>>,
-    always_prepared: BTreeMap<EntryRef, BTreeMap<EntryRef, AlwaysPreparedSpell>>,
+    always_prepared: BTreeMap<EntryRef, BTreeMap<EntryRef, Vec<AlwaysPreparedSpell>>>,
+    granted_spells: BTreeMap<(EntryRef, EntryRef), GrantedSpell>,
     acquired: BTreeSet<EntryRef>,
-    unique_grants: BTreeMap<(bool, EntryRef), usize>,
+    unique_grants: BTreeMap<(u8, EntryRef), usize>,
+    proficiency_rules: proficiencies::Rules,
+    blocked_proficiencies: &'a proficiencies::Blocked,
+    proficiency_owners: BTreeMap<String, Vec<proficiencies::Key>>,
+    pending_specializations: Vec<PendingSpecialization<'a>>,
+    base_languages: Option<&'a CatalogEntry>,
     references: BTreeSet<EntryRef>,
     grants: Vec<AppliedGrant>,
     pending: Vec<Pending<'a>>,
@@ -131,6 +159,15 @@ struct Evaluation<'a> {
     ability_scores: BTreeMap<String, i32>,
     transcribed: bool,
     superseded_origin_choices: BTreeSet<String>,
+}
+
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+struct UnavailableGrant<'a> {
+    source: &'a EntryRef,
+    kind: &'static str,
+    target: String,
+    prepared_for: Option<String>,
+    quantity: u64,
 }
 
 fn issue(path: &str, code: &str, message: impl Into<String>) -> Diagnostic {
@@ -216,6 +253,7 @@ impl<'a> Evaluation<'a> {
         baseline: u8,
         replay: bool,
         suppressed: &'a BTreeSet<(String, String)>,
+        blocked_proficiencies: &'a proficiencies::Blocked,
     ) -> Self {
         Self {
             catalog,
@@ -223,8 +261,11 @@ impl<'a> Evaluation<'a> {
             baseline,
             replay,
             starting_grants: Vec::new(),
+            starting_notes: Vec::new(),
+            pending_sets: Vec::new(),
             level: 1,
             issues: Vec::new(),
+            unavailable_grants: BTreeMap::new(),
             levels: Vec::new(),
             class_levels: BTreeMap::new(),
             class_stats: Vec::new(),
@@ -237,8 +278,18 @@ impl<'a> Evaluation<'a> {
             selected: Vec::new(),
             tracks: BTreeMap::new(),
             always_prepared: BTreeMap::new(),
+            granted_spells: BTreeMap::new(),
             acquired: BTreeSet::new(),
             unique_grants: BTreeMap::new(),
+            proficiency_rules: proficiencies::Rules::new(catalog),
+            blocked_proficiencies,
+            proficiency_owners: BTreeMap::new(),
+            pending_specializations: Vec::new(),
+            base_languages: if input.origin_rules == OriginRules::Compatibility2024 {
+                proficiencies::base_languages(catalog, replay, input)
+            } else {
+                None
+            },
             references: BTreeSet::new(),
             grants: Vec::new(),
             pending: Vec::new(),
@@ -454,9 +505,17 @@ impl<'a> Evaluation<'a> {
                         && !(row.kind == "feat" && row.data["repeatable"] == true)
                 }) =>
             {
-                Some((false, entry.clone()))
+                Some((0, entry.clone()))
             }
-            Benefit::Proficiency { entry } => Some((true, entry.clone())),
+            Benefit::Proficiency { entry } => {
+                Some((1, self.proficiency_rules.canonical(entry).clone()))
+            }
+            Benefit::Expertise { entry } => {
+                Some((2, self.proficiency_rules.canonical(entry).clone()))
+            }
+            Benefit::WeaponMastery { entry, .. } => {
+                Some((3, self.proficiency_rules.canonical(entry).clone()))
+            }
             _ => None,
         };
         if let Some(identity) = identity {
@@ -483,6 +542,45 @@ impl<'a> Evaluation<'a> {
         });
     }
 
+    fn add_proficiency_grant(&mut self, source: &CatalogEntry, benefit: Benefit, scope: &str) {
+        let owners = self
+            .proficiency_owners
+            .get(scope)
+            .cloned()
+            .unwrap_or_default();
+        self.proficiency_rules
+            .record(self.catalog, self.level, owners, &benefit);
+        self.add_grant(source, benefit);
+    }
+
+    fn train(&mut self, source: &CatalogEntry, row: &CatalogEntry, scope: &str) {
+        self.references.insert(row.reference.clone());
+        if proficiencies::direct(&row.kind) {
+            self.acquired.insert(row.reference.clone());
+        }
+        self.add_proficiency_grant(
+            source,
+            Benefit::Proficiency {
+                entry: row.reference.clone(),
+            },
+            scope,
+        );
+    }
+
+    fn apply_specialization(&mut self, source: &CatalogEntry, benefit: Benefit, scope: &str) {
+        match &benefit {
+            Benefit::Expertise { entry } => {
+                self.references.insert(entry.clone());
+            }
+            Benefit::WeaponMastery { entry, mastery } => {
+                self.references.insert(entry.clone());
+                self.references.insert(mastery.clone());
+            }
+            _ => unreachable!("specialization grant"),
+        }
+        self.add_proficiency_grant(source, benefit, scope);
+    }
+
     fn add_target(
         &mut self,
         source: &'a CatalogEntry,
@@ -490,6 +588,7 @@ impl<'a> Evaluation<'a> {
         scope: &str,
         quantity: u64,
         repeatable: bool,
+        projected_as_spell_choice: bool,
     ) {
         self.pending.push(Pending {
             entry: target,
@@ -498,11 +597,12 @@ impl<'a> Evaluation<'a> {
             quantity,
             repeatable,
             prepared_for: None,
+            projected_as_spell_choice,
         });
     }
 
     fn start_root(&mut self, row: &'a CatalogEntry, scope: &str) {
-        self.add_target(row, row, scope, 1, false);
+        self.add_target(row, row, scope, 1, false, false);
     }
 
     fn acquire(&mut self, pending: Pending<'a>) {
@@ -511,34 +611,47 @@ impl<'a> Evaluation<'a> {
         self.references.insert(row.reference.clone());
         if let Some(class) = pending.prepared_for {
             self.references.insert(class.reference.clone());
-            self.always_prepared
+            let grants = self
+                .always_prepared
                 .entry(class.reference.clone())
                 .or_default()
                 .entry(row.reference.clone())
-                .or_insert_with(|| AlwaysPreparedSpell {
+                .or_default();
+            if !grants
+                .iter()
+                .any(|grant| grant.source == pending.source.reference)
+            {
+                grants.push(AlwaysPreparedSpell {
                     class: class.reference.clone(),
+                    class_name: class.name.clone(),
                     entry: row.reference.clone(),
                     source: pending.source.reference.clone(),
+                    source_name: pending.source.name.clone(),
                     name: row.name.clone(),
+                    spell_level: dynamic_choices::spell_level(row),
                 });
+            }
+        } else if row.kind == "spell" && !pending.projected_as_spell_choice {
+            self.granted_spells
+                .entry((pending.source.reference.clone(), row.reference.clone()))
+                .or_insert_with(|| GrantedSpell {
+                    entry: row.reference.clone(),
+                    name: row.name.clone(),
+                    source: pending.source.reference.clone(),
+                    source_name: pending.source.name.clone(),
+                    spell_level: dynamic_choices::spell_level(row),
+                });
+        }
+        if proficiencies::direct(&row.kind) {
+            self.train(pending.source, row, &pending.scope);
+            return;
         }
         if pending.source.reference != row.reference {
             if !self.replay
                 && self.level == 1
                 && (is_equipment(&row.kind) || row.kind == "currency")
             {
-                // Nested options and granted features retain the starting root in their scope.
-                let origin = pending
-                    .scope
-                    .split('/')
-                    .find(|segment| !segment.contains('@'));
-                let source = match origin {
-                    Some("background") => self.input.background.as_ref(),
-                    Some("species") => self.input.species.as_ref(),
-                    Some("levels") => self.input.classes.first(),
-                    _ => None,
-                }
-                .unwrap_or(&pending.source.reference);
+                let source = self.starting_source(pending.source, &pending.scope);
                 self.starting_grants.push((source, row, pending.quantity));
             }
             self.add_grant(
@@ -560,7 +673,7 @@ impl<'a> Evaluation<'a> {
                 self.subclasses.insert(parent.reference.clone(), row);
             }
             if !is_equipment(&row.kind) {
-                let definition = if self.uses_origin_rules() {
+                let mut definition = if self.uses_origin_rules() {
                     origin::note_superseded_selections(
                         row,
                         &pending.scope,
@@ -571,6 +684,17 @@ impl<'a> Evaluation<'a> {
                 } else {
                     std::borrow::Cow::Borrowed(&row.data)
                 };
+                if self.base_languages.is_some()
+                    && row.data.get("legacyDefaultLanguages").is_some()
+                    && let Some(superseded) =
+                        proficiencies::without_legacy_languages(row, definition.to_mut())
+                {
+                    self.superseded_origin_choices
+                        .extend(superseded.into_iter().filter_map(|id| {
+                            let key = format!("{}/{}/{id}", row.reference.key(), pending.scope);
+                            self.input.choices.contains_key(&key).then_some(key)
+                        }));
+                }
                 self.mechanics(row, &definition, &pending.scope);
                 for edge in &row.relations {
                     if edge.kind == "grants" {
@@ -578,19 +702,76 @@ impl<'a> Evaluation<'a> {
                     }
                 }
             }
+        } else {
+            let owners = self
+                .proficiency_owners
+                .get(&pending.scope)
+                .cloned()
+                .unwrap_or_default();
+            self.proficiency_rules.record_shared_source(
+                self.catalog,
+                row,
+                self.level,
+                owners,
+                &self.acquired,
+            );
         }
+    }
+
+    fn starting_source(&self, source: &'a CatalogEntry, scope: &str) -> &'a EntryRef {
+        // Nested options and granted features retain the starting root in their scope.
+        match scope.split('/').find(|segment| !segment.contains('@')) {
+            Some("background") => self.input.background.as_ref(),
+            Some("species") => self.input.species.as_ref(),
+            Some("levels") => self.input.classes.first(),
+            _ => None,
+        }
+        .unwrap_or(&source.reference)
     }
 
     fn target_grant(&mut self, source: &'a CatalogEntry, id: &str, scope: &str, quantity: u64) {
         if let Some(row) = self.catalog.target(&source.reference, id) {
-            self.add_target(source, row, scope, quantity, false);
+            self.add_target(source, row, scope, quantity, false, false);
+        } else if id
+            .split_once('.')
+            .is_some_and(|(kind, _)| proficiencies::direct(kind))
+        {
+            // These entry grants resolve to a proficiency when their target is visible.
+            self.unavailable_grant(source, scope, "proficiency", id, None, 1);
         } else {
-            self.issues.push(unavailable(scope));
+            self.unavailable_grant(source, scope, "entry", id, None, quantity);
         }
     }
 
+    fn unavailable_grant(
+        &mut self,
+        source: &'a CatalogEntry,
+        scope: &str,
+        kind: &'static str,
+        target: &str,
+        prepared_for: Option<String>,
+        quantity: u64,
+    ) {
+        self.unavailable_grants
+            .entry(scope.to_owned())
+            .or_default()
+            .insert(UnavailableGrant {
+                source: &source.reference,
+                kind,
+                target: target.to_owned(),
+                prepared_for,
+                quantity,
+            });
+    }
+
     fn apply_grant(&mut self, source: &'a CatalogEntry, grant: Grant, scope: &str) {
+        let grant_kind_expertise = matches!(grant, Grant::Expertise { .. });
         match grant {
+            Grant::GamingSet(definition) => self.pending_sets.push(gaming::PendingSet {
+                source,
+                scope: scope.to_owned(),
+                definition,
+            }),
             Grant::Entry {
                 entry,
                 quantity,
@@ -615,24 +796,55 @@ impl<'a> Evaluation<'a> {
                             quantity: quantity.unwrap_or(1),
                             repeatable: false,
                             prepared_for: Some(class),
+                            projected_as_spell_choice: false,
                         });
                     }
-                    _ => self.issues.push(unavailable(scope)),
+                    _ => self.unavailable_grant(
+                        source,
+                        scope,
+                        "entry",
+                        &entry.target,
+                        Some(class.target),
+                        quantity.unwrap_or(1),
+                    ),
                 }
             }
             Grant::Proficiency { entry } => {
                 match self.catalog.target(&source.reference, &entry.target) {
-                    Some(row) => {
-                        self.references.insert(row.reference.clone());
-                        self.acquired.insert(row.reference.clone());
-                        self.add_grant(
-                            source,
-                            Benefit::Proficiency {
-                                entry: row.reference.clone(),
-                            },
-                        );
+                    Some(row) if proficiencies::valid_target(&row.kind) => {
+                        self.train(source, row, scope)
                     }
-                    None => self.issues.push(unavailable(scope)),
+                    _ => {
+                        self.unavailable_grant(source, scope, "proficiency", &entry.target, None, 1)
+                    }
+                }
+            }
+            Grant::Expertise { entry } | Grant::WeaponMastery { entry } => {
+                let selection = if grant_kind_expertise {
+                    proficiencies::Selection::SkillExpertise
+                } else {
+                    proficiencies::Selection::WeaponMastery
+                };
+                if let Some(row) = self.catalog.target(&source.reference, &entry.target)
+                    && let Some(benefit) = selection.benefit(self.catalog, row)
+                {
+                    if self.proficiency_rules.eligible(selection, row) {
+                        self.apply_specialization(source, benefit, scope);
+                    } else {
+                        self.pending_specializations.push(PendingSpecialization {
+                            source,
+                            entry: row,
+                            selection,
+                            scope: scope.to_owned(),
+                        });
+                    }
+                } else {
+                    let kind = if grant_kind_expertise {
+                        "expertise"
+                    } else {
+                        "weaponMastery"
+                    };
+                    self.unavailable_grant(source, scope, kind, &entry.target, None, 1);
                 }
             }
             Grant::Modifier { modifier } => self.add_declared_modifier(source, modifier),
@@ -649,10 +861,23 @@ impl<'a> Evaluation<'a> {
                             },
                         );
                     }
-                    _ => self.issues.push(unavailable(scope)),
+                    _ => self.unavailable_grant(
+                        source,
+                        scope,
+                        "resource",
+                        &entry.target,
+                        None,
+                        amount,
+                    ),
                 }
             }
-            Grant::Rule { description } => self.add_grant(source, Benefit::Rule { description }),
+            Grant::Rule { description } => {
+                if let Some(note) = gaming::legacy_set_note(&description) {
+                    self.starting_gear_note(source, scope, note.to_owned());
+                } else {
+                    self.add_grant(source, Benefit::Rule { description });
+                }
+            }
         }
     }
 
@@ -736,23 +961,65 @@ impl<'a> Evaluation<'a> {
     }
 
     fn add_choice(&mut self, source: &'a CatalogEntry, scope: &str, definition: &Value) {
+        self.add_choice_with_kind(source, scope, definition, false);
+    }
+
+    fn add_choice_with_kind(
+        &mut self,
+        source: &'a CatalogEntry,
+        scope: &str,
+        definition: &Value,
+        subclass: bool,
+    ) {
         match serde_json::from_value::<Group>(definition.clone()) {
-            Ok(rule)
+            Ok(mut rule)
                 if rule.min <= rule.max
                     && rule.max > 0
-                    && (rule.dynamic || rule.max <= rule.options.len()) =>
+                    && (rule.dynamic
+                        || rule.selection.is_some() && rule.options.is_empty()
+                        || rule.max <= rule.options.len()) =>
             {
+                if let Some(selection) = rule.selection {
+                    rule.step = Some(selection.step());
+                    rule.label.get_or_insert_with(|| selection.label().into());
+                    rule.options = selection
+                        .rows(self.catalog)
+                        .filter(|row| {
+                            row.selectable
+                                || self.input.historical_references.contains(&row.reference)
+                                || self.replay && self.level <= self.baseline
+                        })
+                        .map(|row| OptionRule {
+                            id: row.reference.key(),
+                            resolved_entry: Some(row.reference.clone()),
+                            specialization: Some(selection),
+                            ..Default::default()
+                        })
+                        .collect();
+                }
                 let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
                 if self.choice_keys.insert(id.clone()) {
                     let parent = self.choice_parents.get(scope);
                     let presentation = self.choice_presentation(source, &rule, parent);
+                    let proficiency_choice =
+                        presentation.step == ChoiceStep::Proficiencies || rule.selection.is_some();
+                    if proficiency_choice {
+                        self.proficiency_rules.group(&id);
+                    }
                     self.choices.push(Choice {
                         id,
                         source,
                         level: self.level,
+                        subclass,
                         rule,
                         presentation,
                         parent: parent.cloned(),
+                        proficiency_owners: self
+                            .proficiency_owners
+                            .get(scope)
+                            .cloned()
+                            .unwrap_or_default(),
+                        proficiency_choice,
                     });
                 } else {
                     self.issues.push(invalid_rule(scope));
@@ -784,9 +1051,10 @@ impl<'a> Evaluation<'a> {
                 .iter()
                 .chain(&option.prerequisites)
                 .all(|rule| {
-                    crate::domain_schema::references(rule)
-                        .iter()
-                        .all(|(_, id)| self.catalog.target(&source.reference, id).is_some())
+                    rule["kind"] == "gamingSet"
+                        || crate::domain_schema::references(rule)
+                            .iter()
+                            .all(|(_, id)| self.catalog.target(&source.reference, id).is_some())
                 })
     }
 
@@ -804,6 +1072,12 @@ impl<'a> Evaluation<'a> {
             return Vec::new();
         }
         let mut problems = Vec::new();
+        if let Some(kind) = self
+            .blocked_proficiencies
+            .get(&(path.to_owned(), option.id.clone()))
+        {
+            problems.push(proficiencies::conflict_issue(path, *kind));
+        }
         if let Some(issue) = self.origin_cap_issue(
             source,
             path,
@@ -819,7 +1093,17 @@ impl<'a> Evaluation<'a> {
             {
                 problems.push(unavailable(path));
             }
-            if (option.exclude_owned || row.kind == "feat" && row.data["repeatable"] != true)
+            if let Some(selection) = option.specialization
+                && !self.proficiency_rules.eligible(selection, row)
+            {
+                problems.push(issue(
+                    path,
+                    "prerequisite",
+                    "Questa Maestria richiede la competenza corrispondente.",
+                ));
+            }
+            if (option.exclude_owned && !proficiencies::direct(&row.kind)
+                || row.kind == "feat" && row.data["repeatable"] != true)
                 && self.acquired.contains(&row.reference)
             {
                 problems.push(issue(
@@ -872,8 +1156,31 @@ impl<'a> Evaluation<'a> {
             path,
         ));
         for grant in &option.grants {
-            if serde_json::from_value::<Grant>(grant.clone()).is_err() {
-                problems.push(invalid_rule(path));
+            match serde_json::from_value::<Grant>(grant.clone()) {
+                Err(_) => problems.push(invalid_rule(path)),
+                Ok(grant @ (Grant::Expertise { .. } | Grant::WeaponMastery { .. })) => {
+                    let selection = if matches!(grant, Grant::Expertise { .. }) {
+                        proficiencies::Selection::SkillExpertise
+                    } else {
+                        proficiencies::Selection::WeaponMastery
+                    };
+                    if let Some(row) = grant
+                        .target()
+                        .and_then(|id| self.catalog.target(&source.reference, id))
+                        && selection.benefit(self.catalog, row).is_some()
+                    {
+                        if !self.proficiency_rules.eligible(selection, row) {
+                            problems.push(issue(
+                                path,
+                                "prerequisite",
+                                "Questa Maestria richiede la competenza corrispondente.",
+                            ));
+                        }
+                    } else {
+                        problems.push(unavailable(path));
+                    }
+                }
+                _ => {}
             }
         }
         problems
@@ -885,8 +1192,15 @@ impl<'a> Evaluation<'a> {
         option: &OptionRule,
         scope: &str,
         track: Option<&str>,
+        projected_as_spell_choice: bool,
     ) -> Option<&'a CatalogEntry> {
         let target = self.option_target(source, option);
+        if let Some(selection) = option.specialization {
+            if let Some(benefit) = target.and_then(|row| selection.benefit(self.catalog, row)) {
+                self.apply_specialization(source, benefit, scope);
+            }
+            return target;
+        }
         if let Some(row) = target
             && let Some(track) = track
         {
@@ -916,6 +1230,7 @@ impl<'a> Evaluation<'a> {
                     scope,
                     quantity.unwrap_or(1),
                     row.kind == "feat" && row.data["repeatable"] == true,
+                    projected_as_spell_choice,
                 );
             } else {
                 ordinary.push(grant);
@@ -930,6 +1245,7 @@ impl<'a> Evaluation<'a> {
                 scope,
                 1,
                 row.kind == "feat" && row.data["repeatable"] == true,
+                projected_as_spell_choice,
             );
         }
         for grant in ordinary {
@@ -954,6 +1270,19 @@ impl<'a> Evaluation<'a> {
                     self.pending.push(pending);
                 }
             }
+            for pending in std::mem::take(&mut self.pending_specializations) {
+                if self
+                    .proficiency_rules
+                    .eligible(pending.selection, pending.entry)
+                {
+                    if let Some(benefit) = pending.selection.benefit(self.catalog, pending.entry) {
+                        self.apply_specialization(pending.source, benefit, &pending.scope);
+                        changed = true;
+                    }
+                } else {
+                    self.pending_specializations.push(pending);
+                }
+            }
             for index in first_choice..self.choices.len() {
                 let choice = &self.choices[index];
                 let Some(ids) = self.input.choices.get(&choice.id) else {
@@ -963,8 +1292,13 @@ impl<'a> Evaluation<'a> {
                 let id = choice.id.clone();
                 let track = choice.rule.selection_track.clone();
                 let presentation = choice.presentation;
+                let proficiency_owners = choice.proficiency_owners.clone();
+                let mut selections: Vec<_> = ids.iter().collect();
+                if choice.proficiency_choice && ids.len() > choice.rule.max {
+                    selections.sort_unstable();
+                }
                 let mut options = Vec::new();
-                for selection in ids.iter().take(choice.rule.max) {
+                for selection in selections.into_iter().take(choice.rule.max) {
                     if !self
                         .retained
                         .get(&id)
@@ -991,6 +1325,9 @@ impl<'a> Evaluation<'a> {
                             .push(option.id.clone());
                         if !suppressed {
                             let scope = format!("{id}/{}", option.id);
+                            let mut owners = proficiency_owners.clone();
+                            owners.push((id.clone(), option.id.clone()));
+                            self.proficiency_owners.insert(scope.clone(), owners);
                             self.choice_parents.insert(
                                 scope.clone(),
                                 presentation::ChoiceParent {
@@ -999,9 +1336,13 @@ impl<'a> Evaluation<'a> {
                                     presentation,
                                 },
                             );
-                            if let Some(entry) =
-                                self.apply_option(source, &option, &scope, track.as_deref())
-                            {
+                            if let Some(entry) = self.apply_option(
+                                source,
+                                &option,
+                                &scope,
+                                track.as_deref(),
+                                presentation.step == ChoiceStep::Spells,
+                            ) {
                                 self.selected.push(SelectedOption {
                                     origin: SelectionOrigin::Choice(index),
                                     option_id: option.id,
@@ -1029,7 +1370,7 @@ impl<'a> Evaluation<'a> {
                     }
                 }
             }
-            if !changed {
+            if !changed && !self.resolve_starting_sets() {
                 break;
             }
         }
@@ -1067,10 +1408,15 @@ impl<'a> Evaluation<'a> {
         ChoiceOptionView {
             id: option.id.clone(),
             entry: entry.map(|row| row.reference.clone()),
+            spell_level: entry.and_then(dynamic_choices::spell_level),
+            source_name: None,
+            edition: None,
+            historical: entry.is_some_and(|row| !row.selectable),
             name,
             available: issues.is_empty(),
             issues,
-            benefits: self.choice_benefits(source, option, entry),
+            benefits: self.choice_benefits(source, option, entry, path),
+            label: option.label.clone(),
             pending_choices: self.pending_components(source, &option.choices, entry),
         }
     }
@@ -1102,13 +1448,26 @@ impl<'a> Evaluation<'a> {
                 )
             })
             .collect();
+        let fallback =
+            choice.presentation.equipment && choice.rule.id == "gaming-set" && options.is_empty();
         ChoiceView {
             id: choice.id.clone(),
             level: choice.level,
             source: choice.source.reference.clone(),
+            source_name: (choice.presentation.step == ChoiceStep::Spells)
+                .then(|| choice.source.name.clone()),
+            spell_purpose: if choice.presentation.step == ChoiceStep::Spells {
+                choice.rule.spell_purpose.or_else(|| {
+                    dynamic_choices::legacy_spell_purpose(choice.source, &choice.rule.id)
+                })
+            } else {
+                None
+            },
             selection_track: choice.rule.selection_track.clone(),
             step: choice.presentation.step,
+            subclass: choice.subclass,
             equipment: choice.presentation.equipment,
+            equipment_note: fallback.then(|| gaming::MANUAL_SET.to_owned()),
             parent_choice_id: choice
                 .parent
                 .as_ref()
@@ -1122,19 +1481,51 @@ impl<'a> Evaluation<'a> {
                 .label
                 .clone()
                 .unwrap_or_else(|| label(&choice.rule.id)),
-            min: choice.rule.min,
+            min: if fallback { 0 } else { choice.rule.min },
             max: choice.rule.max,
             options,
         }
     }
 
     fn finalize_step(&mut self, first_choice: usize) {
+        for pending in std::mem::take(&mut self.pending_sets) {
+            self.starting_gear_note(pending.source, &pending.scope, pending.definition.note);
+        }
+        for pending in std::mem::take(&mut self.pending_specializations) {
+            self.issues.push(issue(
+                &pending.scope,
+                "prerequisite",
+                "Questa Maestria richiede la competenza corrispondente.",
+            ));
+        }
         for pending in std::mem::take(&mut self.pending) {
             self.issues
                 .extend(self.entry_issues(pending.entry, &pending.scope));
         }
         for choice in &self.choices[first_choice..] {
             let view = self.choice_view(choice);
+            for option in choice
+                .rule
+                .options
+                .iter()
+                .filter(|option| self.option_is_visible(choice.source, option))
+                .cloned()
+                .collect::<Vec<_>>()
+            {
+                let target = self
+                    .option_target(choice.source, &option)
+                    .filter(|row| !option.grants_target(&row.reference.entry_id));
+                let offered = self.proficiency_rules.preview(
+                    self.catalog,
+                    choice.source,
+                    target,
+                    &option.grants,
+                    option.specialization,
+                    None,
+                );
+                self.proficiency_rules
+                    .offer((choice.id.clone(), option.id), offered);
+            }
             let accepted = self.retained.get(&choice.id).map_or(0, Vec::len);
             let ids = self
                 .input
@@ -1156,8 +1547,14 @@ impl<'a> Evaluation<'a> {
                     format!("Seleziona al massimo {} opzioni.", choice.rule.max),
                 ));
             }
-            if choice.level > self.baseline && accepted < choice.rule.min {
-                let problem = if self.uses_origin_rules()
+            if choice.level > self.baseline && accepted < view.min {
+                let problem = if choice.subclass && !view.options.iter().any(|option| option.available) {
+                    issue(
+                        &choice.id,
+                        "subclass_unavailable",
+                        "Nessuna sottoclasse disponibile. Verifica i manuali con il Dungeon Master o torna alla tappa Classe.",
+                    )
+                } else if self.uses_origin_rules()
                     && choice.source.kind == "background"
                     && choice.source.edition == "2014"
                     && choice.rule.id == origin::ORIGIN_FEAT_CHOICE
@@ -1177,7 +1574,7 @@ impl<'a> Evaluation<'a> {
                 };
                 self.issues.push(problem);
             }
-            for id in ids.iter().take(choice.rule.max) {
+            for id in ids {
                 if !self
                     .retained
                     .get(&choice.id)
@@ -1246,6 +1643,8 @@ impl<'a> Evaluation<'a> {
                     id: view.id.clone(),
                     level: view.level,
                     source: view.source.clone(),
+                    source_name: view.source_name.clone(),
+                    spell_purpose: None,
                     label: "Sostituzione".to_owned(),
                     selection_track: view.selection_track.clone(),
                     step: if view.kind == "spell" {
@@ -1254,6 +1653,8 @@ impl<'a> Evaluation<'a> {
                         ChoiceStep::Features
                     },
                     equipment: false,
+                    equipment_note: None,
+                    subclass: false,
                     parent_choice_id: None,
                     parent_option_id: None,
                     min: 1,
@@ -1313,6 +1714,13 @@ impl<'a> Evaluation<'a> {
                 .iter()
                 .filter_map(|row| serde_json::from_value::<OptionRule>(row.clone()).ok())
                 .filter(|option| self.option_is_visible(declaration.source, option))
+                .filter(|option| {
+                    self.option_target(declaration.source, option)
+                        .is_none_or(|entry| {
+                            entry.selectable
+                                || self.input.historical_references.contains(&entry.reference)
+                        })
+                })
                 .map(|option| self.option_view(declaration.source, &option, &declaration.id, false))
                 .collect::<Vec<_>>();
             let replacement_index = self.replacement_views.len();
@@ -1320,6 +1728,8 @@ impl<'a> Evaluation<'a> {
                 id: declaration.id.clone(),
                 level: declaration.level,
                 source: declaration.source.reference.clone(),
+                source_name: (declaration.rule["kind"] == "spell")
+                    .then(|| declaration.source.name.clone()),
                 kind: declaration.rule["kind"].as_str().unwrap_or("").to_owned(),
                 selection_track: declaration.rule["selectionTrack"]
                     .as_str()
@@ -1368,6 +1778,7 @@ impl<'a> Evaluation<'a> {
                     &option,
                     &declaration.id,
                     declaration.rule["selectionTrack"].as_str(),
+                    declaration.rule["kind"] == "spell",
                 )
             };
             if let Some(acquired) = acquired {
@@ -1517,7 +1928,7 @@ impl<'a> Evaluation<'a> {
             && let Some(definition) =
                 progression::subclass_choice(self.catalog, class, step.class_level)
         {
-            self.add_choice(class, &scope, &definition);
+            self.add_choice_with_kind(class, &scope, &definition, true);
             self.round(first);
         }
 
@@ -1561,7 +1972,10 @@ impl<'a> Evaluation<'a> {
         true
     }
 
-    fn finish(mut self) -> BuilderResult {
+    fn finish(mut self) -> (BuilderResult, proficiencies::Rules) {
+        if let Some(rule) = self.base_languages {
+            self.start_root(rule, "character-languages");
+        }
         let species = self.selected_root(self.input.species.as_ref(), "species");
         let background = self.selected_root(self.input.background.as_ref(), "background");
         if let Some(species) = species {
@@ -1595,7 +2009,17 @@ impl<'a> Evaluation<'a> {
         for id in self.input.choices.keys() {
             if !self.choice_keys.contains(id) && !self.superseded_origin_choices.contains(id) {
                 self.issues.push(issue(
-                    "/choices",
+                    if presentation::is_legacy_kit_path(id)
+                        || self.choices.iter().any(|choice| {
+                            choice.presentation.equipment
+                                && (id.starts_with(&format!("{}/", choice.id))
+                                    || id.contains(&format!("/{}/", choice.id)))
+                        })
+                    {
+                        "/equipment"
+                    } else {
+                        "/choices"
+                    },
                     "obsolete_choice",
                     "Una scelta precedente non si applica più alla progressione.",
                 ));
@@ -1631,6 +2055,7 @@ impl<'a> Evaluation<'a> {
             let shop = Shop::evaluate(
                 self.catalog,
                 &self.starting_grants,
+                &self.starting_notes,
                 &self.input.purchases,
                 &mut self.issues,
             );
@@ -1686,6 +2111,27 @@ impl<'a> Evaluation<'a> {
                 modifier.condition = None;
             }
         }
+        let lineage_sizes: BTreeSet<_> = grants
+            .iter()
+            .filter_map(|grant| {
+                let Benefit::Entry { entry, .. } = &grant.benefit else {
+                    return None;
+                };
+                self.catalog
+                    .get(entry)
+                    .filter(|row| row.kind == "lineage" || row.kind == "species")
+            })
+            .flat_map(|row| values(&row.data, "size").iter().filter_map(Value::as_str))
+            .collect();
+        let species_sizes = if lineage_sizes.is_empty() {
+            species
+                .into_iter()
+                .flat_map(|row| values(&row.data, "size").iter().filter_map(Value::as_str))
+                .map(str::to_owned)
+                .collect()
+        } else {
+            lineage_sizes.into_iter().map(str::to_owned).collect()
+        };
         let stats = stats::derive_statistics(
             self.catalog,
             self.input,
@@ -1694,15 +2140,29 @@ impl<'a> Evaluation<'a> {
             species,
             &grants,
             self.baseline,
+            self.proficiency_rules.equivalents(),
         );
         self.references.extend(stats.references.iter().cloned());
         self.issues.extend(stats.diagnostics.clone());
+        self.issues.extend(self.unavailable_grants.into_iter().map(|(scope, grants)| {
+            let count = grants.len();
+            let message = if count == 1 {
+                "Un beneficio non è disponibile. Il Dungeon Master può verificare i manuali attivi.".to_owned()
+            } else {
+                format!("{count} benefici non disponibili. Il Dungeon Master può verificare i manuali attivi.")
+            };
+            Diagnostic {
+                count: Some(count),
+                ..issue(&scope, "grant_unavailable", message)
+            }
+        }));
         let mut dedup = BTreeSet::new();
         self.issues.retain(|issue| {
             dedup.insert((
                 issue.path.clone(),
                 issue.code.clone(),
                 issue.message.clone(),
+                issue.count,
             ))
         });
         let subclass_unlocks = self
@@ -1722,13 +2182,16 @@ impl<'a> Evaluation<'a> {
             .into_iter()
             .map(|(class, level)| ClassLevel { class, level })
             .collect();
-        BuilderResult {
+        let result = BuilderResult {
             origin_rules: self.input.origin_rules,
+            origin_ability_plan: None,
+            draft_origin_ability_allocation: None,
             origin_choices_need_review: self
                 .superseded_origin_choices
                 .iter()
                 .any(|id| !self.choice_keys.contains(id)),
             subclass_unlocks,
+            species_sizes,
             complete: self.issues.is_empty(),
             issues: self.issues,
             references: self.references.into_iter().collect(),
@@ -1742,14 +2205,57 @@ impl<'a> Evaluation<'a> {
                 .always_prepared
                 .into_values()
                 .flat_map(BTreeMap::into_values)
+                .flatten()
                 .collect(),
+            granted_spells: self.granted_spells.into_values().collect(),
             retained_replacements: self.retained_replacements,
             abilities,
             stats,
             grants,
             shop,
             standard_coins: standard_coins(self.catalog),
+        };
+        (result, self.proficiency_rules)
+    }
+}
+
+fn evaluate_proficiencies(
+    catalog: &Catalog<'_>,
+    input: &BuilderInput,
+    baseline: u8,
+    replay: bool,
+    suppressed: &BTreeSet<(String, String)>,
+) -> BuilderResult {
+    let mut blocked = proficiencies::Blocked::new();
+    let mut retried = BTreeSet::new();
+    loop {
+        let (mut result, rules) =
+            Evaluation::new(catalog, input, baseline, replay, suppressed, &blocked).finish();
+        let proficiency_baseline = if replay && baseline == 0 {
+            result.levels.len() as u8
+        } else {
+            baseline
+        };
+        let conflicts = rules.conflicts(proficiency_baseline);
+        if !conflicts.is_empty() {
+            blocked.extend(conflicts);
+            continue;
         }
+        // A winning choice may depend on a different choice that was rejected. Allow
+        // a contender to return once the claim that displaced it has disappeared.
+        let restored: Vec<_> = rules
+            .restorable(&blocked)
+            .filter(|key| retried.insert((*key).clone()))
+            .cloned()
+            .collect();
+        if !restored.is_empty() {
+            for key in restored {
+                blocked.remove(&key);
+            }
+            continue;
+        }
+        rules.annotate(&mut result, proficiency_baseline);
+        return result;
     }
 }
 
@@ -1760,7 +2266,7 @@ pub(super) fn evaluate(
     replay: bool,
 ) -> BuilderResult {
     let mut suppressed = BTreeSet::new();
-    let mut result = Evaluation::new(catalog, input, baseline, replay, &suppressed).finish();
+    let mut result = evaluate_proficiencies(catalog, input, baseline, replay, &suppressed);
     if result.retained_replacements.is_empty() {
         return result;
     }
@@ -1787,7 +2293,7 @@ pub(super) fn evaluate(
                 .values()
                 .map(|row| (row.choice_id.clone(), row.old_option.clone())),
         );
-        result = Evaluation::new(catalog, &allowed, baseline, replay, &suppressed).finish();
+        result = evaluate_proficiencies(catalog, &allowed, baseline, replay, &suppressed);
         if allowed.replacements == result.retained_replacements {
             break;
         }

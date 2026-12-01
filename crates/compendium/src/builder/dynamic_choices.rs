@@ -3,9 +3,34 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::{Catalog, CatalogEntry, EntryRef, progression};
+use super::{Catalog, CatalogEntry, EntryRef, SpellPurpose, progression};
 
 pub(super) const PREPARED_SELECTION: &str = "spells-prepared";
+
+pub(super) fn spell_level(entry: &CatalogEntry) -> Option<u8> {
+    if entry.kind == "spell" {
+        entry.data["level"]
+            .as_u64()
+            .filter(|level| *level <= 9)
+            .map(|level| level as u8)
+    } else {
+        None
+    }
+}
+
+pub(super) fn legacy_spell_purpose(source: &CatalogEntry, group_id: &str) -> Option<SpellPurpose> {
+    if source.homebrew
+        || !source.reference.pack_id.starts_with("official.")
+        // The 2024 Wizard subclass converter used "known" for the Savant spellbook groups.
+        || source.reference.entry_id.starts_with("subclass.phb-2024.wizard-xphb-")
+    {
+        return None;
+    }
+    // Older manual releases encode the declared mode in the converter's stable group ID.
+    let (index, group) = group_id.strip_prefix("spell-")?.split_once('-')?;
+    let gate = group.strip_prefix("known-")?;
+    (index.parse::<u16>().is_ok() && !gate.is_empty()).then_some(SpellPurpose::Known)
+}
 
 fn rows<'a>(object: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     object[key].as_array().into_iter().flatten()
@@ -134,7 +159,7 @@ fn spell_options(
     spells
         .iter()
         .filter_map(|entry| {
-            let level = entry.data["level"].as_u64()?;
+            let level = u64::from(spell_level(entry)?);
             if !ranks.contains(&level) {
                 return None;
             }
@@ -156,18 +181,33 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
         return Vec::new();
     };
     let fields = [
-        ("cantrips", "spell-cantrips", "Trucchetti"),
-        ("spellbook", "spellbook", "Libro degli incantesimi"),
-        ("prepared", PREPARED_SELECTION, "Incantesimi preparati"),
+        (
+            "cantrips",
+            "spell-cantrips",
+            "Trucchetti",
+            SpellPurpose::Cantrips,
+        ),
+        (
+            "spellbook",
+            "spellbook",
+            "Libro degli incantesimi",
+            SpellPurpose::Book,
+        ),
+        (
+            "prepared",
+            PREPARED_SELECTION,
+            "Incantesimi preparati",
+            SpellPurpose::Prepared,
+        ),
     ];
     let gains: Vec<_> = fields
         .into_iter()
-        .filter_map(|(field, id, label)| {
+        .filter_map(|(field, id, label, purpose)| {
             let reference = &declaration[field];
             let current = track_maximum(catalog, owner, reference, class_level);
             let prior = track_maximum(catalog, owner, reference, class_level.saturating_sub(1));
             let count = current.saturating_sub(prior);
-            (count > 0).then_some((field, id, label, count))
+            (count > 0).then_some((id, label, purpose, count))
         })
         .collect();
     if gains.is_empty() {
@@ -177,18 +217,25 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
     let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
     let scope = owner.reference.key();
     let mut choices = Vec::new();
-    for (field, id, label, count) in gains {
+    for (id, label, purpose, count) in gains {
         let track = format!("{scope}/{id}");
-        let book = (field == "prepared" && declaration.get("spellbook").is_some())
+        let book = (purpose == SpellPurpose::Prepared && declaration.get("spellbook").is_some())
             .then(|| format!("{scope}/spellbook"));
-        let ranks = if field == "cantrips" {
+        let ranks = if purpose == SpellPurpose::Cantrips {
             0..=0
         } else {
             1..=ceiling
         };
-        let options = spell_options(&spells, ranks, &track, book.as_deref(), field == "prepared");
+        let options = spell_options(
+            &spells,
+            ranks,
+            &track,
+            book.as_deref(),
+            purpose == SpellPurpose::Prepared,
+        );
         let mut choice = group(id, label, count, options);
         choice["step"] = json!("spells");
+        choice["spellPurpose"] = json!(purpose);
         choice["selectionTrack"] = json!(track);
         choices.push(choice);
     }

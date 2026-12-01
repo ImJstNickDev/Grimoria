@@ -321,6 +321,7 @@ fn preserve_build(previous: &BuilderInput, build: &mut BuilderInput, to_level: u
     if previous.species != build.species
         || previous.background != build.background
         || previous.abilities != build.abilities
+        || build.origin_ability_allocation.is_some()
         || previous.equipped != build.equipped
         || previous.purchases != build.purchases
         || build

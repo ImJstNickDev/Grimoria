@@ -253,6 +253,44 @@
         {
           "type": "object",
           "properties": {
+            "kind": { "const": "gamingSet" },
+            "fromChoice": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+            "quantity": { "type": "integer", "minimum": 1 },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "entry": {
+                    "type": "object",
+                    "properties": {
+                      "target": { "type": "string", "pattern": "^equipment\\.", "x-target-kinds": ["equipment"] }
+                    },
+                    "required": ["target"],
+                    "additionalProperties": false
+                  },
+                  "proficiency": {
+                    "type": "object",
+                    "properties": {
+                      "target": { "type": "string", "pattern": "^(equipment|proficiency)\\.", "x-target-kinds": ["equipment", "proficiency"] }
+                    },
+                    "required": ["target"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["entry", "proficiency"],
+                "additionalProperties": false
+              }
+            },
+            "note": { "type": "string", "minLength": 1, "maxLength": 500 }
+          },
+          "required": ["kind", "fromChoice", "quantity", "options", "note"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "kind": {
               "type": "string",
               "const": "entry"
@@ -270,21 +308,31 @@
                 "target": {
                   "type": "string",
                   "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                  "x-target-kinds": ["class"]
+                  "x-target-kinds": [
+                    "class"
+                  ]
                 }
               },
-              "required": ["target"],
+              "required": [
+                "target"
+              ],
               "additionalProperties": false
             }
           },
-          "if": { "required": ["preparedFor"] },
+          "if": {
+            "required": [
+              "preparedFor"
+            ]
+          },
           "then": {
             "properties": {
               "entry": {
                 "properties": {
                   "target": {
                     "pattern": "^spell\\.",
-                    "x-target-kinds": ["spell"]
+                    "x-target-kinds": [
+                      "spell"
+                    ]
                   }
                 }
               }
@@ -317,6 +365,66 @@
                     "armor",
                     "shield",
                     "equipment"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "weaponMastery"
+            },
+            "entry": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^weapon\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "weapon"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "expertise"
+            },
+            "entry": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^skill\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "skill"
                   ]
                 }
               },
@@ -490,6 +598,14 @@
             "profile"
           ]
         },
+        "spellPurpose": {
+          "enum": [
+            "cantrips",
+            "book",
+            "prepared",
+            "known"
+          ]
+        },
         "equipment": {
           "type": "boolean"
         },
@@ -507,14 +623,40 @@
             "$ref": "#/$defs/choiceOption"
           },
           "minItems": 1
+        },
+        "selection": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "skillExpertise",
+                "weaponMastery"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,
       "required": [
         "id",
         "min",
-        "max",
-        "options"
+        "max"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "options"
+          ]
+        },
+        {
+          "required": [
+            "selection"
+          ]
+        }
       ]
     },
     "replacement": {
@@ -646,20 +788,34 @@
         "target": {
           "type": "string",
           "pattern": "^progression\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-          "x-target-kinds": ["progression"]
+          "x-target-kinds": [
+            "progression"
+          ]
         }
       },
-      "required": ["target"],
+      "required": [
+        "target"
+      ],
       "additionalProperties": false
     },
     "spellcasting": {
       "type": "object",
       "properties": {
-        "ability": { "$ref": "#/$defs/ability" },
-        "cantrips": { "$ref": "#/$defs/spellcastingProgression" },
-        "prepared": { "$ref": "#/$defs/spellcastingProgression" },
-        "preparedReplacement": { "const": true },
-        "spellbook": { "$ref": "#/$defs/spellcastingProgression" },
+        "ability": {
+          "$ref": "#/$defs/ability"
+        },
+        "cantrips": {
+          "$ref": "#/$defs/spellcastingProgression"
+        },
+        "prepared": {
+          "$ref": "#/$defs/spellcastingProgression"
+        },
+        "preparedReplacement": {
+          "const": true
+        },
+        "spellbook": {
+          "$ref": "#/$defs/spellcastingProgression"
+        },
         "slots": {
           "type": "array",
           "minItems": 1,
@@ -667,29 +823,57 @@
           "items": {
             "type": "object",
             "properties": {
-              "level": { "type": "integer", "minimum": 1, "maximum": 9 },
-              "progression": { "$ref": "#/$defs/spellcastingProgression" }
+              "level": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "progression": {
+                "$ref": "#/$defs/spellcastingProgression"
+              }
             },
-            "required": ["level", "progression"],
+            "required": [
+              "level",
+              "progression"
+            ],
             "additionalProperties": false
           }
         },
         "pact": {
           "type": "object",
           "properties": {
-            "count": { "$ref": "#/$defs/spellcastingProgression" },
-            "level": { "$ref": "#/$defs/spellcastingProgression" }
+            "count": {
+              "$ref": "#/$defs/spellcastingProgression"
+            },
+            "level": {
+              "$ref": "#/$defs/spellcastingProgression"
+            }
           },
-          "required": ["count", "level"],
+          "required": [
+            "count",
+            "level"
+          ],
           "additionalProperties": false
         },
         "contribution": {
           "type": "object",
           "properties": {
-            "divisor": { "type": "integer", "minimum": 1, "maximum": 20 },
-            "rounding": { "enum": ["up", "down"] }
+            "divisor": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "rounding": {
+              "enum": [
+                "up",
+                "down"
+              ]
+            }
           },
-          "required": ["divisor", "rounding"],
+          "required": [
+            "divisor",
+            "rounding"
+          ],
           "additionalProperties": false
         },
         "list": {
@@ -701,10 +885,14 @@
                 "target": {
                   "type": "string",
                   "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                  "x-target-kinds": ["class"]
+                  "x-target-kinds": [
+                    "class"
+                  ]
                 }
               },
-              "required": ["target"],
+              "required": [
+                "target"
+              ],
               "additionalProperties": false
             },
             "entries": {
@@ -717,10 +905,14 @@
                   "target": {
                     "type": "string",
                     "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                    "x-target-kinds": ["spell"]
+                    "x-target-kinds": [
+                      "spell"
+                    ]
                   }
                 },
-                "required": ["target"],
+                "required": [
+                  "target"
+                ],
                 "additionalProperties": false
               }
             }
@@ -731,20 +923,41 @@
       },
       "minProperties": 1,
       "additionalProperties": false,
-      "dependentRequired": { "preparedReplacement": ["prepared"] },
-      "not": { "required": ["slots", "pact"] }
+      "dependentRequired": {
+        "preparedReplacement": [
+          "prepared"
+        ]
+      },
+      "not": {
+        "required": [
+          "slots",
+          "pact"
+        ]
+      }
     },
     "featChoice": {
       "type": "object",
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
-        "count": { "type": "integer", "minimum": 1, "maximum": 20 },
-        "anyEligible": { "const": true },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "anyEligible": {
+          "const": true
+        },
         "categories": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "entries": {
           "type": "array",
@@ -756,19 +969,37 @@
               "target": {
                 "type": "string",
                 "pattern": "^feat\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                "x-target-kinds": ["feat"]
+                "x-target-kinds": [
+                  "feat"
+                ]
               }
             },
-            "required": ["target"],
+            "required": [
+              "target"
+            ],
             "additionalProperties": false
           }
         }
       },
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "anyOf": [
-        { "required": ["anyEligible"] },
-        { "required": ["categories"] },
-        { "required": ["entries"] }
+        {
+          "required": [
+            "anyEligible"
+          ]
+        },
+        {
+          "required": [
+            "categories"
+          ]
+        },
+        {
+          "required": [
+            "entries"
+          ]
+        }
       ],
       "additionalProperties": false
     },
@@ -782,7 +1013,9 @@
         },
         "featChoices": {
           "type": "array",
-          "items": { "$ref": "#/$defs/featChoice" }
+          "items": {
+            "$ref": "#/$defs/featChoice"
+          }
         },
         "features": {
           "type": "array",
@@ -874,7 +1107,9 @@
     "class": {
       "type": "object",
       "properties": {
-        "spellcasting": { "$ref": "#/$defs/spellcasting" },
+        "spellcasting": {
+          "$ref": "#/$defs/spellcasting"
+        },
         "levels": {
           "type": "array",
           "items": {
@@ -954,7 +1189,9 @@
     "subclass": {
       "type": "object",
       "properties": {
-        "spellcasting": { "$ref": "#/$defs/spellcasting" },
+        "spellcasting": {
+          "$ref": "#/$defs/spellcasting"
+        },
         "parent": {
           "type": "object",
           "properties": {
@@ -1323,6 +1560,44 @@
           "items": {
             "$ref": "#/$defs/movementRate"
           }
+        },
+        "legacyDefaultLanguages": {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^language\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": [
+                      "language"
+                    ]
+                  }
+                },
+                "required": [
+                  "target"
+                ],
+                "additionalProperties": false
+              },
+              "uniqueItems": true
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "entries",
+            "choices"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -1418,6 +1693,44 @@
           "items": {
             "$ref": "#/$defs/movementRate"
           }
+        },
+        "legacyDefaultLanguages": {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^language\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": [
+                      "language"
+                    ]
+                  }
+                },
+                "required": [
+                  "target"
+                ],
+                "additionalProperties": false
+              },
+              "uniqueItems": true
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "entries",
+            "choices"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,
@@ -1428,6 +1741,17 @@
     "background": {
       "type": "object",
       "properties": {
+        "originAbilityIncreases": {
+          "title": "Il background non concede aumenti di caratteristica",
+          "const": "none"
+        },
+        "guidedCompatibility": {
+          "title": "Regole compatibili con il background homebrew",
+          "enum": [
+            "2024",
+            "historical"
+          ]
+        },
         "prerequisites": {
           "type": "array",
           "items": {
@@ -2506,6 +2830,7 @@
     "equipment": {
       "type": "object",
       "properties": {
+        "category": { "enum": ["gaming-set"] },
         "cost": {
           "$ref": "#/$defs/cost"
         },
@@ -3568,6 +3893,15 @@
             ]
           },
           "uniqueItems": true
+        },
+        "characterLanguages": {
+          "const": "2024"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
         }
       },
       "additionalProperties": false
@@ -3826,6 +4160,15 @@
         "category": {
           "type": "string",
           "minLength": 1
+        },
+        "weaponCategories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
         }
       },
       "additionalProperties": false

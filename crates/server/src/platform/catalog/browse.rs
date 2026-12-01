@@ -26,6 +26,7 @@ pub(super) fn routes() -> Router<PgPool> {
             .route("/language", get(get_language).put(put_language))
             .route("/search", get(search::get))
             .route("/entries/{entry}", get(detail::get))
+            .route("/entries/{entry}/thumbnail", get(detail::thumbnail))
             .route(
                 "/entries/{entry}/illustrations/{index}",
                 get(detail::illustration),

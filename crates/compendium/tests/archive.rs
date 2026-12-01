@@ -50,6 +50,66 @@ fn package_with_illustration(path: &str, content: &[u8]) -> Vec<u8> {
     zip_pack(&pack, vec![(path, content)])
 }
 
+#[test]
+fn species_thumbnails_are_manifest_bound_static_webp() {
+    let path = "assets/portrait.webp";
+    let mut image = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(320, 320)
+        .write_to(&mut image, ImageFormat::WebP)
+        .unwrap();
+    let bytes = image.into_inner();
+    let mut pack = synthetic_pack();
+    let entry = &mut pack["entries"][0];
+    entry["id"] = json!(format!(
+        "species.{}.portrait",
+        entry["source"].as_str().unwrap()
+    ));
+    entry["kind"] = json!("species");
+    entry["data"] = json!({});
+    entry["relations"] = json!([]);
+    entry["thumbnail"] = json!(path);
+    pack["entries"].as_array_mut().unwrap().truncate(1);
+    pack["manifest"]["assets"] = assets_for(path, &bytes);
+    decode_archive(&zip_pack(&pack, vec![(path, &bytes)])).unwrap();
+
+    pack["entries"][0]["thumbnailSource"] = json!("rule.test.source");
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, &bytes)]),
+        "/entries/0/thumbnailSource",
+        "invalid_thumbnail_source",
+    );
+    pack["entries"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("thumbnailSource");
+
+    pack["entries"][0]["thumbnail"] = json!("assets/missing.webp");
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, &bytes)]),
+        "/entries/0/thumbnail",
+        "unknown_asset",
+    );
+    pack["entries"][0]["thumbnail"] = json!(path);
+    pack["manifest"]["assets"] = assets_for(path, b"not an image");
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, b"not an image")]),
+        path,
+        "invalid_thumbnail",
+    );
+
+    let mut small = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(80, 80)
+        .write_to(&mut small, ImageFormat::WebP)
+        .unwrap();
+    let small = small.into_inner();
+    pack["manifest"]["assets"] = assets_for(path, &small);
+    assert_diagnostic(
+        &zip_pack(&pack, vec![(path, &small)]),
+        path,
+        "invalid_thumbnail",
+    );
+}
+
 fn zip_pack(pack: &Value, files: Vec<(&str, &[u8])>) -> Vec<u8> {
     let manifest = serde_json::to_vec(&pack["manifest"]).unwrap();
     let entries = serde_json::to_vec(&pack["entries"]).unwrap();

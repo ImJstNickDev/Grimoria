@@ -339,8 +339,8 @@
             </ul>
           </div>
         {/if}
-        {#if Object.keys(detail.data).length}
-          <EntryFacts data={detail.data} language={detail.language} />
+        {#if detail.price || Object.keys(detail.data).some(key => key !== 'cost')}
+          <EntryFacts data={detail.data} language={detail.language} price={detail.price} />
         {/if}
         {#if onDuplicate && !target.releaseId && detail.visibility === 'dm'}
           {#key `${detail.releaseId}:${detail.id}`}

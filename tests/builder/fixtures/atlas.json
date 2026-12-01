@@ -94,7 +94,9 @@
         "hitDie": "d6",
         "savingThrows": ["int", "wis"],
         "levels": [
-          {"level": 1}
+          {"level": 1},
+          {"level": 2},
+          {"level": 3}
         ],
         "choices": [
           {
@@ -142,6 +144,10 @@
             {
               "level": 1,
               "progression": {"target": "progression.atlante.slots"}
+            },
+            {
+              "level": 2,
+              "progression": {"target": "progression.atlante.higher-slots"}
             }
           ]
         }
@@ -192,7 +198,8 @@
       "data": {
         "resource": {"target": "resource.atlante.margin"},
         "levels": [
-          {"level": 1, "maximum": 1}
+          {"level": 1, "maximum": 1},
+          {"level": 3, "maximum": 2}
         ]
       },
       "relations": []
@@ -230,6 +237,22 @@
         "levels": [
           {"level": 1, "maximum": 2}
         ]
+      },
+      "relations": []
+    },
+    {
+      "id": "progression.atlante.higher-slots",
+      "kind": "progression",
+      "source": "atlante",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Upper margins", "description": "Second-level slots."},
+        "it": {"name": "Margini alti", "description": "Slot di secondo livello."}
+      },
+      "data": {
+        "resource": {"target": "resource.atlante.margin"},
+        "levels": [{"level": 3, "maximum": 1}]
       },
       "relations": []
     },

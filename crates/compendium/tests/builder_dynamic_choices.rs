@@ -23,6 +23,7 @@ fn entry(id: &str, pack: &str, data: Value) -> CatalogEntry {
         data,
         relations: Vec::new(),
         dependencies: BTreeMap::new(),
+        homebrew: false,
         selectable: true,
     }
 }
@@ -49,6 +50,17 @@ fn track(id: &str, maximums: &[u8]) -> CatalogEntry {
     )
 }
 
+fn casting_track(name: &str, maximums: &[u8]) -> [CatalogEntry; 2] {
+    let resource = entry(
+        &format!("resource.demo.{name}"),
+        "demo.core",
+        json!({"unit": "slots"}),
+    );
+    let mut progression = track(&format!("progression.demo.{name}"), maximums);
+    progression.data["resource"] = json!({"target": resource.reference.entry_id});
+    [progression, resource]
+}
+
 #[test]
 fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
     let class = entry(
@@ -56,7 +68,7 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
         "demo.core",
         json!({
             "hitDie": "d8",
-            "levels": [{"level": 1}, {"level": 2}],
+            "levels": [{"level": 1}, {"level": 2}, {"level": 3}],
             "spellcasting": {
                 "cantrips": {"target": "progression.demo.cantrips"},
                 "spellbook": {"target": "progression.demo.book"},
@@ -75,7 +87,7 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
     let mut hidden = spell("spell.demo.hidden", 1, &class);
     hidden.selectable = false;
     let unrelated = entry("spell.demo.unrelated", "demo.core", json!({"level": 1}));
-    let catalog = [
+    let mut catalog = vec![
         class.clone(),
         light,
         motion.clone(),
@@ -83,14 +95,16 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
         gravity.clone(),
         hidden,
         unrelated,
-        track("progression.demo.cantrips", &[1, 1]),
-        track("progression.demo.book", &[1, 2]),
-        track("progression.demo.prepared", &[1, 2]),
-        track("progression.demo.slots", &[2, 3]),
-        track("progression.demo.higher", &[0, 1]),
+        track("progression.demo.cantrips", &[3, 3, 3]),
+        track("progression.demo.book", &[6, 8, 10]),
+        track("progression.demo.prepared", &[4, 5, 6]),
+        track("progression.demo.slots", &[2, 3, 4]),
+        track("progression.demo.higher", &[0, 0, 2]),
     ];
+    catalog.extend((0..8).map(|id| spell(&format!("spell.demo.formula-{id}"), 1, &class)));
+    catalog.extend((0..2).map(|id| spell(&format!("spell.demo.spark-{id}"), 0, &class)));
     let mut build = BuilderInput {
-        classes: vec![class.reference.clone(), class.reference.clone()],
+        classes: vec![class.reference.clone(); 3],
         ..BuilderInput::default()
     };
     let before = evaluate(&catalog, &build);
@@ -99,7 +113,7 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
         .iter()
         .find(|row| row.level == 1 && row.label == "Libro degli incantesimi")
         .unwrap();
-    assert_eq!(book_one.min, 1);
+    assert_eq!(book_one.min, 6);
     assert_eq!(book_one.step, ChoiceStep::Spells);
     assert_eq!(
         book_one.selection_track.as_deref(),
@@ -107,7 +121,7 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
     );
     assert_eq!(
         book_one.options.iter().filter(|row| row.available).count(),
-        2
+        10
     );
     assert!(
         book_one
@@ -115,36 +129,72 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
             .iter()
             .all(|row| row.entry.as_ref() != Some(&gravity.reference))
     );
-    let book_two = before
+    let other_book_groups = before
         .choices
         .iter()
-        .find(|row| row.level == 2 && row.label == "Libro degli incantesimi")
-        .unwrap();
-    assert_eq!(book_two.min, 1);
+        .filter(|row| row.level > 1 && row.label == "Libro degli incantesimi")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        other_book_groups
+            .iter()
+            .map(|group| group.min)
+            .collect::<Vec<_>>(),
+        [2, 2]
+    );
+    let book_three = other_book_groups[1];
     assert!(
-        book_two
+        book_three
             .options
             .iter()
             .any(|row| row.entry.as_ref() == Some(&gravity.reference) && row.available)
     );
-    assert_eq!(
-        before
-            .choices
+    assert!(
+        book_three
+            .options
             .iter()
-            .filter(|row| row.label == "Trucchetti")
-            .count(),
-        1
+            .any(|row| row.entry.as_ref() == Some(&motion.reference) && row.available)
     );
+    let projected = serde_json::to_value(book_three).unwrap();
+    assert_eq!(projected["spellPurpose"], "book");
+    assert_eq!(projected["sourceName"], "scholar");
+    assert_eq!(
+        projected["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["id"] == gravity.reference.key())
+            .unwrap()["spellLevel"],
+        2
+    );
+    let cantrips = before
+        .choices
+        .iter()
+        .filter(|row| row.label == "Trucchetti")
+        .collect::<Vec<_>>();
+    assert_eq!(cantrips.len(), 1);
+    assert_eq!(cantrips[0].min, 3);
     let prepared_one = before
         .choices
         .iter()
         .find(|row| row.level == 1 && row.label == "Incantesimi preparati")
         .unwrap();
+    assert_eq!(prepared_one.min, 4);
     assert!(prepared_one.options.iter().all(|row| !row.available));
-    build
-        .choices
-        .insert(book_one.id.clone(), vec![motion.reference.key()]);
+    let mut book = vec![motion.reference.key()];
+    book.extend((0..5).map(|id| format!("spell.demo.formula-{id}@demo.expansion@1.0.0@1")));
+    build.choices.insert(book_one.id.clone(), book);
+    build.choices.insert(
+        prepared_one.id.clone(),
+        vec!["spell.demo.sound@demo.expansion@1.0.0@1".into()],
+    );
     let after = evaluate(&catalog, &build);
+    assert!(!after.retained_choices.contains_key(&prepared_one.id));
+    assert!(
+        after
+            .issues
+            .iter()
+            .any(|issue| issue.path == prepared_one.id && issue.code == "prerequisite")
+    );
     let prepared_one = after
         .choices
         .iter()
@@ -156,7 +206,7 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
             .iter()
             .filter(|row| row.available)
             .count(),
-        1
+        6
     );
     assert!(
         prepared_one
@@ -164,16 +214,250 @@ fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
             .iter()
             .any(|row| row.entry.as_ref() == Some(&motion.reference) && row.available)
     );
-    let book_two = after
+    let book_three = after
         .choices
         .iter()
-        .find(|row| row.id == book_two.id)
+        .find(|row| row.id == book_three.id)
         .unwrap();
     assert!(
-        book_two
+        book_three
             .options
             .iter()
             .all(|row| row.entry.as_ref() != Some(&motion.reference) || !row.available)
+    );
+}
+
+#[test]
+fn fixed_origin_spells_are_projected_even_without_choices() {
+    let species = entry(
+        "species.demo.lantern",
+        "demo.core",
+        json!({"grants": [{"kind": "entry", "entry": {"target": "spell.demo.spark"}}]}),
+    );
+    let spark = entry("spell.demo.spark", "demo.core", json!({"level": 0}));
+    let build = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..BuilderInput::default()
+    };
+    let result = evaluate(&[species, spark], &build);
+    assert!(result.choices.is_empty());
+    let view = serde_json::to_value(result).unwrap();
+    assert_eq!(view["grantedSpells"][0]["spellLevel"], 0);
+    assert_eq!(view["grantedSpells"][0]["name"], "spark");
+    assert_eq!(view["grantedSpells"][0]["sourceName"], "lantern");
+}
+
+#[test]
+fn older_manual_choices_retain_explicitly_known_spells() {
+    let species = entry(
+        "species.demo.lantern",
+        "official.demo",
+        json!({
+            "choices": [{
+                "id": "spell-1-known-1", "min": 1, "max": 1,
+                "options": [{"id": "spark", "entry": {"target": "spell.demo.spark"}}]
+            }]
+        }),
+    );
+    let spark = entry("spell.demo.spark", "official.demo", json!({"level": 1}));
+    let mut build = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..BuilderInput::default()
+    };
+    let catalog = [species, spark];
+    let first = evaluate(&catalog, &build);
+    let group = &first.choices[0];
+    build.choices.insert(group.id.clone(), vec!["spark".into()]);
+    let reopened = evaluate(&catalog, &build);
+    assert_eq!(reopened.retained_choices[&group.id], ["spark"]);
+    assert_eq!(
+        reopened.choices[0].spell_purpose,
+        Some(grimoria_compendium::builder::SpellPurpose::Known)
+    );
+}
+
+#[test]
+fn multiclass_casting_slots_do_not_raise_either_preparation_ceiling() {
+    let ranger = entry(
+        "class.demo.scout",
+        "demo.core",
+        json!({
+            "hitDie": "d10",
+            "levels": [{"level": 1, "grants": [{
+                "kind": "entry", "entry": {"target": "spell.demo.guidance"},
+                "preparedFor": {"target": "class.demo.scout"}
+            }]}],
+            "spellcasting": {
+                "prepared": {"target": "progression.demo.scout-prepared"},
+                "contribution": {"divisor": 2, "rounding": "up"},
+                "slots": [
+                    {"level": 1, "progression": {"target": "progression.demo.scout-slots"}},
+                    {"level": 2, "progression": {"target": "progression.demo.scout-higher"}}
+                ]
+            }
+        }),
+    );
+    let sorcerer = entry(
+        "class.demo.shaper",
+        "demo.core",
+        json!({
+            "hitDie": "d6",
+            "spellcasting": {
+                "cantrips": {"target": "progression.demo.shaper-cantrips"},
+                "prepared": {"target": "progression.demo.shaper-prepared"},
+                "contribution": {"divisor": 1, "rounding": "up"},
+                "slots": [
+                    {"level": 1, "progression": {"target": "progression.demo.shaper-slots"}},
+                    {"level": 2, "progression": {"target": "progression.demo.shaper-higher"}}
+                ]
+            }
+        }),
+    );
+    let pact = entry(
+        "class.demo.binder",
+        "demo.core",
+        json!({
+            "hitDie": "d8",
+            "spellcasting": {
+                "prepared": {"target": "progression.demo.binder-prepared"},
+                "pact": {
+                    "count": {"target": "progression.demo.binder-count"},
+                    "level": {"target": "progression.demo.binder-level"}
+                }
+            }
+        }),
+    );
+    let mut automatic = entry("spell.demo.guidance", "demo.core", json!({"level": 1}));
+    automatic.relations = [&ranger, &sorcerer]
+        .into_iter()
+        .map(|class| Relation {
+            kind: "addToSpellList".into(),
+            target: class.reference.entry_id.clone(),
+        })
+        .collect();
+    let mut catalog = vec![
+        ranger.clone(),
+        sorcerer.clone(),
+        pact.clone(),
+        automatic.clone(),
+        track("progression.demo.scout-prepared", &[2, 3, 4, 5, 6]),
+        track("progression.demo.shaper-prepared", &[2, 4, 6]),
+        track("progression.demo.shaper-cantrips", &[4, 4, 4]),
+        track("progression.demo.binder-prepared", &[1]),
+    ];
+    for (name, counts) in [
+        ("scout-slots", &[2, 2, 3, 3, 4][..]),
+        ("scout-higher", &[0, 0, 0, 0, 2]),
+        ("shaper-slots", &[2, 3, 4]),
+        ("shaper-higher", &[0, 0, 2]),
+        ("binder-count", &[2]),
+        ("binder-level", &[1]),
+    ] {
+        catalog.extend(casting_track(name, counts));
+    }
+    for (class, tag) in [(&ranger, "field"), (&sorcerer, "shaped"), (&pact, "bound")] {
+        catalog.extend((0..=3).map(|rank| spell(&format!("spell.demo.{tag}-{rank}"), rank, class)));
+    }
+    let mut build = BuilderInput {
+        classes: vec![ranger.reference.clone(); 5],
+        ..BuilderInput::default()
+    };
+    let r5 = evaluate(&catalog, &build);
+    let ranger_quota = |level| r5.choices.iter().find(|row| row.level == level).unwrap();
+    assert_eq!(ranger_quota(1).min, 2);
+    assert_eq!(r5.always_prepared_spells[0].entry, automatic.reference);
+    assert!(
+        ranger_quota(1)
+            .options
+            .iter()
+            .any(|option| option.entry == Some(automatic.reference.clone()) && !option.available)
+    );
+    let late = ranger_quota(5);
+    assert_eq!(late.max, 1);
+    assert!(
+        late.options
+            .iter()
+            .any(|option| option.spell_level == Some(1) && option.available)
+    );
+    assert!(
+        late.options
+            .iter()
+            .any(|option| option.spell_level == Some(2) && option.available)
+    );
+    build.choices.insert(
+        late.id.clone(),
+        vec![
+            late.options
+                .iter()
+                .find(|option| option.available && option.spell_level == Some(1))
+                .unwrap()
+                .id
+                .clone(),
+        ],
+    );
+    assert_eq!(
+        evaluate(&catalog, &build).retained_choices[&late.id].len(),
+        1
+    );
+
+    build.classes = [
+        vec![ranger.reference.clone(); 4],
+        vec![sorcerer.reference.clone(); 3],
+        vec![pact.reference.clone()],
+    ]
+    .concat();
+    build.choices.clear();
+    let mixed = evaluate(&catalog, &build);
+    let choices = |class: &CatalogEntry, purpose| {
+        mixed
+            .choices
+            .iter()
+            .filter(|row| row.source == class.reference && row.spell_purpose == Some(purpose))
+            .collect::<Vec<_>>()
+    };
+    use grimoria_compendium::builder::SpellPurpose::{Cantrips, Prepared};
+    let ranger_choices = choices(&ranger, Prepared);
+    let shaper_choices = choices(&sorcerer, Prepared);
+    let pact_choices = choices(&pact, Prepared);
+    assert_eq!(ranger_choices.iter().map(|row| row.max).sum::<usize>(), 5);
+    assert_eq!(shaper_choices.iter().map(|row| row.max).sum::<usize>(), 6);
+    assert_eq!(choices(&sorcerer, Cantrips)[0].max, 4);
+    assert!(
+        ranger_choices
+            .iter()
+            .chain(&pact_choices)
+            .flat_map(|row| &row.options)
+            .all(|option| option.spell_level == Some(1))
+    );
+    assert!(
+        shaper_choices
+            .iter()
+            .flat_map(|row| &row.options)
+            .all(|option| matches!(option.spell_level, Some(1 | 2)))
+    );
+    assert!(
+        shaper_choices[0]
+            .options
+            .iter()
+            .any(|option| option.entry == Some(automatic.reference.clone()) && option.available)
+    );
+    let slots = mixed
+        .stats
+        .resources
+        .iter()
+        .filter_map(|row| {
+            row.spell_level
+                .map(|level| (row.key.as_str(), level, row.maximum))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        slots,
+        [
+            ("pact-magic.slots", 1, 2),
+            ("spell-slots.1", 1, 4),
+            ("spell-slots.2", 2, 3),
+            ("spell-slots.3", 3, 2)
+        ]
     );
 }
 

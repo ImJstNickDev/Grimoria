@@ -39,6 +39,7 @@ struct Detail {
     release_id: Uuid,
     summary: Value,
     description: String,
+    price: Option<Value>,
     entry: sqlx::types::Json<Entry>,
     allowed_targets: Vec<String>,
     relations: Value,
@@ -57,9 +58,12 @@ fn contains_hidden_reference(value: &Value, allowed: &HashSet<String>) -> bool {
         Value::Array(values) => values.iter().any(|v| contains_hidden_reference(v, allowed)),
         Value::Object(object) => {
             hidden_reference(value, allowed)
-                || object
-                    .values()
-                    .any(|v| contains_hidden_reference(v, allowed))
+                || object.iter().any(|(key, value)| {
+                    // A linked set stays readable if only some candidates are visible.
+                    !(key == "options"
+                        && object.get("kind").is_some_and(|kind| kind == "gamingSet"))
+                        && contains_hidden_reference(value, allowed)
+                })
         }
         _ => false,
     }
@@ -123,7 +127,8 @@ pub(super) async fn get(
     let lang = language(&mut tx, viewer.account, query.lang.as_deref()).await?;
     let mut detail: Detail = sqlx::query_as(concat!(
         include_str!("authorized_revision.sql"),
-        include_str!("detail.sql")
+        include_str!("detail.sql"),
+        include_str!("../price.sql"),
     ))
     .bind(campaign)
     .bind(viewer.account)
@@ -161,6 +166,9 @@ pub(super) async fn get(
         }
         detail.summary["illustrations"] = json!(illustrations);
         detail.summary["description"] = json!(detail.description);
+        if let Some(price) = detail.price {
+            detail.summary["price"] = price;
+        }
         detail.summary["visibility"] = json!(entry.visibility);
         detail.summary["data"] = std::mem::take(&mut entry.data);
         detail.summary["relations"] = detail.relations;
@@ -187,7 +195,7 @@ fn localized_alt<'a>(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct IllustrationQuery {
+pub(super) struct ImageQuery {
     release_id: Uuid,
     revision: i32,
 }
@@ -196,22 +204,57 @@ pub(super) async fn illustration(
     State(db): State<PgPool>,
     Path((campaign, entry, index)): Path<(Uuid, String, u32)>,
     headers: HeaderMap,
-    Query(query): Query<IllustrationQuery>,
+    Query(query): Query<ImageQuery>,
 ) -> Result<Response> {
-    let (mut tx, viewer) = context(&db, &headers, campaign, false).await?;
     let index = i32::try_from(index).map_err(|_| Problem::missing())?;
-    // Resolve the manifest-bound path from the authorized entry's ordered list.
-    // The client supplies only the index and exact identity of the revision.
+    read_image(&db, &headers, campaign, &entry, query, Some(index)).await
+}
+
+pub(super) async fn thumbnail(
+    State(db): State<PgPool>,
+    Path((campaign, entry)): Path<(Uuid, String)>,
+    headers: HeaderMap,
+    Query(query): Query<ImageQuery>,
+) -> Result<Response> {
+    read_image(&db, &headers, campaign, &entry, query, None).await
+}
+
+async fn read_image(
+    db: &PgPool,
+    headers: &HeaderMap,
+    campaign: Uuid,
+    entry: &str,
+    query: ImageQuery,
+    illustration_index: Option<i32>,
+) -> Result<Response> {
+    let (mut tx, viewer) = context(db, headers, campaign, false).await?;
+    // Both paths come from the manifest-bound entry at the authorized revision.
     let bytes: Vec<u8> = sqlx::query_scalar(concat!(
         include_str!("authorized_revision.sql"),
         "SELECT a.content FROM chosen c JOIN grimoria.catalog_entries e USING(release_id,entry_id)
-         JOIN grimoria.catalog_assets a ON a.release_id=e.release_id AND a.path=(e.entry->'illustrations'->$7::int->>'path')"
-    )).bind(campaign).bind(viewer.account).bind(viewer.dm).bind(entry)
-        .bind(query.release_id).bind(query.revision).bind(index)
-        .bind(None::<String>).bind(None::<String>).fetch_one(&mut *tx).await?;
+         JOIN grimoria.catalog_assets a ON a.release_id=e.release_id AND a.path=CASE
+             WHEN $7::int IS NOT NULL THEN e.entry->'illustrations'->$7::int->>'path'
+             WHEN e.kind IN ('species','lineage') THEN e.entry->>'thumbnail'
+         END
+         WHERE $7::int IS NOT NULL OR NOT (e.entry ? 'thumbnailSource') OR EXISTS (
+             SELECT FROM authorized origin
+             WHERE origin.release_id=e.release_id AND origin.entry_id=e.entry->>'thumbnailSource'
+         )"
+    ))
+    .bind(campaign)
+    .bind(viewer.account)
+    .bind(viewer.dm)
+    .bind(entry)
+    .bind(query.release_id)
+    .bind(query.revision)
+    .bind(illustration_index)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .fetch_one(&mut *tx)
+    .await?;
     let mime = match image::guess_format(&bytes) {
-        Ok(image::ImageFormat::Png) => "image/png",
-        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+        Ok(image::ImageFormat::Png) if illustration_index.is_some() => "image/png",
+        Ok(image::ImageFormat::Jpeg) if illustration_index.is_some() => "image/jpeg",
         Ok(image::ImageFormat::WebP) => "image/webp",
         _ => return Err(Problem::missing()),
     };

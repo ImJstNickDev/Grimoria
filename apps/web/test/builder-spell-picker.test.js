@@ -29,3 +29,10 @@ test('selection refuses unavailable, unknown, and over-limit additions while all
   assert.equal(changeSpellSelection(choice, ['fire'], lightning.id), undefined);
   assert.deepEqual(changeSpellSelection(choice, ['outside-this-group'], 'outside-this-group'), []);
 });
+
+test('eligible spells sort trucchetti before progressively higher spell levels', () => {
+  const second = {...eligible, spellLevel: 2};
+  const first = {...lightning, spellLevel: 1};
+  const cantrip = {...option('light', 'Luce', true), spellLevel: 0};
+  assert.deepEqual(eligibleSpellOptions([second, first, cantrip]), [cantrip, first, second]);
+});

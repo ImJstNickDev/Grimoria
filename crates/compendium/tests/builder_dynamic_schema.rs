@@ -2,6 +2,18 @@ use grimoria_compendium::domain_schema::{references, validate_data};
 use serde_json::json;
 
 #[test]
+fn a_manual_can_label_an_explicit_spell_group_as_known() {
+    let mut definition = json!({"levels": [{"level": 1, "choices": [{
+        "id": "lore", "min": 1, "max": 1, "step": "spells", "spellPurpose": "known",
+        "options": [{"id":"spark", "entry":{"target":"spell.demo.spark"}}]
+    }]}]});
+    let issues = validate_data("class", &definition, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+    definition["levels"][0]["choices"][0]["spellPurpose"] = json!("automatic");
+    assert!(!validate_data("class", &definition, "/data").is_empty());
+}
+
+#[test]
 fn class_declares_spell_and_feat_selection_rules_with_typed_targets() {
     let mut class = json!({
         "levels": [{"level": 1}, {"level": 4, "featChoices": [{

@@ -3,16 +3,34 @@
   import { catalogName } from '../api';
   import type { ChoiceView } from '../api';
   import { abilityChoiceLabel, diagnosticLabel } from '../labels';
+  import { allocationGroups, allocationState, canAllocate, withAllocation } from '../origin-abilities';
+  import type { AllocationValue } from '../origin-abilities';
+  import { sameEntry } from '../origin-progression';
   import type { StepProps } from '../step-types';
   import ChoiceField from './ChoiceField.svelte';
 
   let {input, evaluation, options, disabled, pending = false, onChange}: StepProps = $props();
   const formId = $props.id();
-  const choices = $derived((evaluation?.choices ?? []).filter(choice => choice.step === 'abilities').map(choice => ({
+  const plan = $derived(sameEntry(input.background, evaluation?.originAbilityPlan?.source) ? evaluation?.originAbilityPlan : undefined);
+  const allocation = $derived(plan ? allocationState(input, plan) : undefined);
+  const managedGroups = $derived(allocationGroups(plan));
+  const choices = $derived((evaluation?.choices ?? []).filter(choice => choice.step === 'abilities' && !managedGroups.has(choice.id)).map(choice => ({
     ...choice,
     label: /^ability(?:[- ]|$)/i.test(choice.label) ? 'Aumenti di caratteristica' : choice.label,
     options: choice.options.map(option => ({...option, name: abilityChoiceLabel(option)})),
   })));
+
+  const displayedEvaluation = $derived.by(() => {
+    const source = evaluation?.originAbilityPlan?.source;
+    if (!evaluation || !source || !pending) return evaluation;
+    // The old preview may still contain the last complete allocation. Current
+    // pips stay responsive while the authoritative score is recalculated.
+    return {
+      ...evaluation, stats: undefined,
+      grants: evaluation.grants.filter(grant => !sameEntry(grant.source, source)
+        || !grant.benefit.modifier?.stat.startsWith('ability.')),
+    };
+  });
 
   function selectOption(choice: ChoiceView, select: HTMLSelectElement) {
     const optionId = select.value;
@@ -24,7 +42,12 @@
   }
 </script>
 
-<AbilityScores value={input.abilities} {evaluation} {options} {disabled} {pending}
+<AbilityScores value={input.abilities} evaluation={displayedEvaluation} {options} {disabled} {pending}
+  origin={plan && allocation ? {
+    source: plan.source, eligible: plan.eligible, ...allocation,
+    canSelect: (key, amount) => canAllocate(input, plan, key, amount),
+    select: (key, amount: AllocationValue) => onChange(withAllocation(input, plan, key, amount)),
+  } : undefined}
   onChange={(abilities) => onChange({...input, abilities})}>
   {#snippet children(tableId)}
     {#if choices.length}

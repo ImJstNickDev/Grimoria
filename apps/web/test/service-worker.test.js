@@ -86,6 +86,7 @@ test('loads the active document, keeps assets pinned to the old document and byp
   assert.equal(await (await intercept('/assets/old-asset.js', 'cors')).text(), 'old asset');
   assert.equal(intercept(`/api/v1/campaigns?grimoria-shell=${previous}`, 'cors'), undefined);
   assert.equal(intercept('/api/v1/assets/projected', 'cors'), undefined);
+  assert.equal(intercept('/api/v1/campaigns/test/catalog/entries/species.demo.example/thumbnail?releaseId=r&revision=1', 'cors'), undefined);
   assert.equal(intercept('/', 'cors', 'POST'), undefined);
 });
 

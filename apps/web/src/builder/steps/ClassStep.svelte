@@ -1,14 +1,15 @@
 <script lang="ts">
   import { catalogName, referenceKey } from '../api';
-  import type { BuildInput } from '../api';
-  import { diagnosticLabel } from '../labels';
+  import type { BuildInput, EntryRef } from '../api';
   import { classAllocations, sameEntry } from '../origin-progression';
   import type { StepProps } from '../step-types';
+  import ChoiceCards from './ChoiceCards.svelte';
   import ChoiceField from './ChoiceField.svelte';
+  import { catalogCard } from './choice-cards';
   import EntryDetails from './EntryDetails.svelte';
   import OptionDescription from './OptionDescription.svelte';
 
-  let {campaignId, catalogRevision, input, evaluation, options, disabled, pending, targetLevel, multiclass,
+  let {campaignId, catalogRevision, catalogLoading, catalogUnavailable, input, evaluation, options, disabled, pending, targetLevel, multiclass,
     onChange, onTargetLevel, onMulticlass}: StepProps & {
     targetLevel: number;
     multiclass: boolean;
@@ -19,11 +20,27 @@
   const id = $props.id();
   const levels = Array.from({length: 20}, (_, index) => index + 1);
   let reducedFrom = $state<number | null>(null);
-  let openClass = $state('');
-  const availableClasses = $derived(options.filter(entry => entry.kind === 'class' && entry.selectable !== false));
-  const distinctClasses = $derived([...new Map(input.classes.map(reference => [referenceKey(reference), reference])).values()]);
-  const classIssues = $derived(evaluation?.issues.filter(issue => /^\/classes\/\d+$/.test(issue.path)) ?? []);
+  let editingLevel = $state(1);
   const initialClass = $derived(input.classes[0]);
+  const editLevel = $derived(multiclass ? Math.min(editingLevel, targetLevel, input.classes.length + 1) : 1);
+  const selected = $derived(input.classes[editLevel - 1]);
+  const selectedKey = $derived(selected ? referenceKey(selected) : undefined);
+  const awaitingLabel = $derived(evaluation?.references?.some(reference => sameEntry(reference, selected)) ?? false);
+  const availableClasses = $derived(options.filter(entry => entry.kind === 'class' && entry.selectable !== false));
+  const cards = $derived(options.filter(entry => entry.kind === 'class' && (entry.selectable !== false || sameEntry(entry.reference, selected)))
+    .map(entry => catalogCard(entry, entry.selectable !== false)));
+  const groups = $derived([{
+    id: 'class', label: editLevel === 1 ? 'Classe iniziale' : `Classe al livello ${editLevel}`,
+    cards, selected: selectedKey,
+  }]);
+  const classChoices = $derived(!pending ? evaluation?.choices.filter(choice => choice.step === 'class' && !choice.subclass) ?? [] : []);
+  const futureUnlocks = $derived(!pending ? evaluation?.subclassUnlocks?.flatMap(unlock => {
+    const level = evaluation?.classLevels.find(item => sameEntry(item.class, unlock.class))?.level ?? 0;
+    const next = unlock.classLevels.find(value => value > level);
+    if (!next || sameEntry(unlock.class, selected)
+      || evaluation?.choices.some(choice => choice.subclass && sameEntry(choice.source, unlock.class))) return [];
+    return [{name: catalogName(unlock.class, options), level: next, class: unlock.class}];
+  }) ?? [] : []);
 
   function chooseTarget(level: number) {
     reducedFrom = level < targetLevel ? targetLevel : null;
@@ -31,41 +48,27 @@
   }
 
   function toggleMulticlass(active: boolean) {
+    editingLevel = 1;
     const build = !active ? {...input, classes: classAllocations(input.classes, targetLevel, false)} : undefined;
     onMulticlass(active, build);
   }
 
-  function chooseClass(level: number, key: string) {
-    const reference = availableClasses.find(entry => referenceKey(entry.reference) === key)?.reference;
-    let classes = input.classes.slice();
-    if (!reference) classes.splice(level - 1);
-    else if (!multiclass) classes = classAllocations(classes, targetLevel, false, reference);
-    else classes[level - 1] = reference;
-    onChange({...input, classes});
+  function chooseClass(reference: EntryRef | undefined) {
+    if (!reference || !availableClasses.some(entry => sameEntry(entry.reference, reference))) return;
+    const classes = input.classes.slice();
+    classes[editLevel - 1] = reference;
+    onChange({...input, classes: classAllocations(classes, targetLevel, multiclass, reference)});
   }
-</script>
 
-{#snippet classSelect(level: number, label: string)}
-  {@const selected = input.classes[level - 1]}
-  {@const key = selected ? referenceKey(selected) : ''}
-  <div class="campaign-form">
-    <label for={id + '-class-' + level}>{label}</label>
-    <select id={id + '-class-' + level} value={key} {disabled}
-      onchange={(event) => chooseClass(level, event.currentTarget.value)}>
-      <option value="">{availableClasses.length ? 'Scegli una classe' : 'Nessuna classe nei manuali attivi'}</option>
-      {#if key && !availableClasses.some(entry => sameEntry(entry.reference, selected))}
-        <option value={key} disabled>{selected ? catalogName(selected, options) : 'Scelta precedente non disponibile'}</option>
-      {/if}
-      {#each availableClasses as entry (referenceKey(entry.reference))}
-        <option value={referenceKey(entry.reference)}>{entry.name} · {entry.sourceName} ({entry.edition})</option>
-      {/each}
-    </select>
-  </div>
-{/snippet}
+  function declaredUnlock(data: Record<string, unknown>) {
+    return Array.isArray(data.levels) ? data.levels.find(row => row && typeof row.level === 'number'
+      && Array.isArray(row.subclasses) && row.subclasses.length)?.level : undefined;
+  }
+
+</script>
 
 <div class="builder-sections">
   <div class="class-fields">
-    {@render classSelect(1, 'Classe iniziale')}
     <div class="campaign-form">
       <label for={id + '-level'}>Livello del personaggio</label>
       <select id={id + '-level'} value={targetLevel} {disabled}
@@ -73,76 +76,84 @@
         {#each levels as level (level)}<option value={level}>{level}</option>{/each}
       </select>
     </div>
+    {#if initialClass}
+      <label class="class-toggle">
+        <input type="checkbox" checked={multiclass} {disabled}
+          onchange={(event) => toggleMulticlass(event.currentTarget.checked)} />
+        Distribuisci i livelli tra più classi
+      </label>
+    {/if}
   </div>
 
-  {#if initialClass}
-    <label class="class-toggle">
-      <input type="checkbox" checked={multiclass} {disabled}
-        onchange={(event) => toggleMulticlass(event.currentTarget.checked)} />
-      Distribuisci i livelli tra più classi
-    </label>
-    {#if multiclass && targetLevel > 1}
-      <div class="class-fields">
-        {#each levels.slice(1, Math.min(targetLevel, input.classes.length + 1)) as level (level)}
-          {@render classSelect(level, `Classe al livello ${level}`)}
+  {#if initialClass && multiclass && targetLevel > 1}
+    <div class="campaign-form">
+      <label for={id + '-edit-level'}>Modifica la classe per livello</label>
+      <select id={id + '-edit-level'} value={editLevel} {disabled}
+        onchange={(event) => { editingLevel = Number(event.currentTarget.value); }}>
+        {#each levels.slice(0, Math.min(targetLevel, input.classes.length + 1)) as level (level)}
+          <option value={level}>Livello {level}{input.classes[level - 1] ? ` · ${catalogName(input.classes[level - 1], options)}` : ''}</option>
         {/each}
-      </div>
+      </select>
       <p class="campaign-muted">{input.classes.length} / {targetLevel} livelli assegnati</p>
-    {:else if input.classes.length < targetLevel}
-      <button type="button" {disabled} onclick={() => onChange({...input, classes: classAllocations(input.classes, targetLevel, false)})}>
-        Assegna i livelli rimanenti a {catalogName(initialClass, options)}
-      </button>
-    {/if}
+    </div>
+  {:else if initialClass && input.classes.length < targetLevel}
+    <button type="button" {disabled} onclick={() => onChange({...input, classes: classAllocations(input.classes, targetLevel, false)})}>
+      Assegna i livelli rimanenti a {catalogName(initialClass, options)}
+    </button>
   {/if}
+
+  {#if selected && !cards.some(card => card.id === selectedKey) && !pending && !catalogLoading && !catalogUnavailable}
+    <p class={awaitingLabel ? 'campaign-muted' : 'campaign-problem'} role="status">
+      {awaitingLabel ? 'Caricamento della classe salvata…' : 'La classe precedentemente scelta richiede una nuova selezione.'}
+    </p>
+  {/if}
+  <ChoiceCards {campaignId} {catalogRevision} {groups} {disabled} {catalogLoading} {catalogUnavailable} side="right" grid initialInspector onChoose={(card) => chooseClass(card.reference)}>
+    {#snippet inspector(card, _group, expanded)}
+      {@const reference = card.reference!}
+      {@const row = !pending ? evaluation?.classLevels.find(item => sameEntry(item.class, reference)) : undefined}
+      {@const hitDie = !pending ? evaluation?.levels.find(item => sameEntry(item.class, reference))?.hitDie : undefined}
+      {@const unlocks = !pending ? evaluation?.subclassUnlocks?.find(item => sameEntry(item.class, reference))?.classLevels ?? [] : []}
+      {@const futureUnlock = unlocks.find(level => level > (row?.level ?? 0))}
+      <section class="builder-card" aria-label={'Dati della classe ' + card.name}>
+        <h3 class="builder-section-title">{card.name}</h3>
+        {#if pending && card.id === selectedKey}<p class="campaign-muted" role="status">Aggiornamento dei livelli di classe…</p>{/if}
+        {#if row}<p class="campaign-muted">Livello di classe {row.level} · Personaggio di livello {targetLevel}</p>{/if}
+        {#if hitDie}<p>Dado Vita d{hitDie}</p>{/if}
+        {#if futureUnlock}<p>Sottoclasse disponibile al livello di classe {futureUnlock}.</p>
+        {:else if unlocks.length}<p>Sottoclasse al livello di classe {unlocks.join(' o ')}.</p>{/if}
+        {#if expanded}
+          <EntryDetails {campaignId} {catalogRevision} {reference} showMetadata={false} showFacts={false} factsFirst>
+            {#snippet children(detail)}
+              {@const unlock = declaredUnlock(detail.data)}
+              {#if !hitDie && typeof detail.data.hitDie === 'string'}<p>Dado Vita {detail.data.hitDie}</p>{/if}
+              {#if unlock && !unlocks.length}<p>Sottoclasse al livello di classe {unlock}.</p>{/if}
+            {/snippet}
+          </EntryDetails>
+        {/if}
+      </section>
+    {/snippet}
+  </ChoiceCards>
 
   {#if reducedFrom !== null}
     <p class="campaign-feedback" role="status">Livello ridotto da {reducedFrom} a {targetLevel}. Controlla le scelte segnalate nelle tappe successive.</p>
   {/if}
-  {#if !pending && classIssues.length}
-    <ul class="builder-issues" aria-label="Requisiti delle classi">
-      {#each classIssues as issue}
-        <li>Livello {Number(issue.path.split('/').at(-1)) + 1} · {diagnosticLabel(issue)}</li>
-      {/each}
-    </ul>
-  {/if}
-
-  {#each distinctClasses as reference (referenceKey(reference))}
-    {@const row = evaluation?.classLevels.find(item => sameEntry(item.class, reference))}
-    {@const unlocks = evaluation?.subclassUnlocks?.find(item => sameEntry(item.class, reference))?.classLevels ?? []}
-    {@const choices = evaluation?.choices.filter(choice => choice.step === 'class' && sameEntry(choice.source, reference)
-      && sameEntry(input.classes[choice.level - 1], reference)) ?? []}
-    {@const futureUnlocks = unlocks.filter(level => level > (row?.level ?? 0))}
-    {@const key = referenceKey(reference)}
-    <section class="builder-card" aria-label={catalogName(reference, options)}>
-      <h4>{catalogName(reference, options)}{#if row && !pending} · livello di classe {row.level}{/if}</h4>
-      <details class="builder-details" name={id + '-class-detail'} ontoggle={(event) => {
-        if (event.currentTarget.open) openClass = key;
-        else if (openClass === key) openClass = '';
-      }}>
-        <summary>Dettagli della classe</summary>
-        {#if openClass === key}<EntryDetails {campaignId} {catalogRevision} {reference} />{/if}
-      </details>
-      {#if !pending && futureUnlocks.length && !choices.some(choice => evaluation?.retainedChoices[choice.id]?.length)}
-        <p class="campaign-muted">Sottoclasse disponibile al livello di classe {futureUnlocks.join(' o ')}.</p>
-      {/if}
-      {#each choices as choice (choice.id)}
-        {@const classLevel = evaluation?.levels.find(level => level.level === choice.level)?.classLevel ?? 0}
-        <ChoiceField {choice} {input} {onChange} {disabled} {pending}>
-          {#snippet optionDetail(option)}
-            <OptionDescription {campaignId} {catalogRevision} {option} progress={option.entry?.entryId.startsWith('subclass.')
-              ? {classLevel: row?.level ?? classLevel, unlock: classLevel} : undefined} />
-          {/snippet}
-        </ChoiceField>
-      {/each}
-    </section>
+  {#each futureUnlocks as unlock (referenceKey(unlock.class))}
+    <p class="campaign-muted">{unlock.name} · Sottoclasse disponibile al livello di classe {unlock.level}.</p>
+  {/each}
+  {#each classChoices as choice (choice.id)}
+    <ChoiceField {choice} {input} {onChange} {disabled} {pending}>
+      {#snippet optionDetail(option)}<OptionDescription {campaignId} {catalogRevision} {option} />{/snippet}
+    </ChoiceField>
   {/each}
 </div>
 
 <style>
   .class-fields {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-    gap: .8rem 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .75rem 1rem;
   }
-  .class-toggle { display: flex; align-items: center; gap: .55rem; justify-self: start; }
+  .class-toggle { display: flex; align-items: center; gap: .55rem; justify-self: start; min-height: 44px; }
+  .campaign-form select { min-height: 44px; }
+  .campaign-form p { margin: 0; }
 </style>

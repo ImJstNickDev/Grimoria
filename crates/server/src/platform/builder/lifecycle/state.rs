@@ -83,11 +83,7 @@ fn hit_points(result: &BuilderResult) -> Option<i64> {
 }
 
 fn diagnostic(path: &str, code: &str, message: &str) -> Diagnostic {
-    Diagnostic {
-        path: path.into(),
-        code: code.into(),
-        message: message.into(),
-    }
+    Diagnostic::new(path, code, message)
 }
 
 pub(super) fn apply<'a>(

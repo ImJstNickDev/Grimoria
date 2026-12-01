@@ -14,7 +14,9 @@ export function withOrigin(build: BuildInput, field: 'species' | 'background', r
   for (const group of groups) {
     if (sameEntry(group.source, previous)) delete choices[group.id];
   }
-  return {...build, [field]: reference, choices};
+  const updated = {...build, [field]: reference, choices};
+  if (field === 'background') delete updated.originAbilityAllocation;
+  return updated;
 }
 
 export function isMulticlass(classes: EntryRef[]) {

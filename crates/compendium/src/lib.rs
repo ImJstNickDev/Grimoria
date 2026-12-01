@@ -218,6 +218,12 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
         }
     }
     let languages: BTreeSet<_> = manifest.languages.iter().map(String::as_str).collect();
+    let illustrated: BTreeSet<_> = pack
+        .entries
+        .iter()
+        .filter(|entry| !entry.illustrations.is_empty())
+        .map(|entry| entry.id.as_str())
+        .collect();
     let mut ids = BTreeSet::new();
     for (index, entry) in pack.entries.iter().enumerate() {
         let path = format!("/entries/{index}");
@@ -251,6 +257,34 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
             &format!("{path}/translations"),
             &mut errors,
         );
+        if let Some(thumbnail) = &entry.thumbnail {
+            let thumbnail_path = format!("{path}/thumbnail");
+            if !matches!(entry.kind.as_str(), "species" | "lineage") {
+                errors.push(ValidationError::new(
+                    thumbnail_path.clone(),
+                    "invalid_thumbnail",
+                    "Only species and lineages may have a thumbnail.",
+                ));
+            }
+            if !assets.contains(thumbnail.as_str()) {
+                errors.push(ValidationError::new(
+                    thumbnail_path,
+                    "unknown_asset",
+                    "Declare the thumbnail in this pack's manifest.",
+                ));
+            }
+        }
+        if let Some(source) = &entry.thumbnail_source
+            && (entry.thumbnail.is_none()
+                || source == &entry.id
+                || !illustrated.contains(source.as_str()))
+        {
+            errors.push(ValidationError::new(
+                format!("{path}/thumbnailSource"),
+                "invalid_thumbnail_source",
+                "A thumbnail source must be a different illustrated entry in the same release.",
+            ));
+        }
         let mut attached = BTreeSet::new();
         for (index, illustration) in entry.illustrations.iter().enumerate() {
             let illustration_path = format!("{path}/illustrations/{index}");

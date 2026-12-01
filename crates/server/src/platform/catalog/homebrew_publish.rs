@@ -5,6 +5,9 @@ use grimoria_compendium::{Pack, ValidationError, parse_pack, validate_relations}
 use super::*;
 use crate::platform::catalog::store;
 
+const IMPORTED_RELEASE: &str =
+    "Questa release è già stata importata. Indica una nuova versione da pubblicare come homebrew.";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Selection {
@@ -234,7 +237,21 @@ pub(super) async fn review(
     let scope = request.scope(campaign, &actor)?;
     let mut candidate = candidate(&mut tx, campaign, scope, &request).await?;
     if let Some(pack) = candidate.pack.filter(|_| candidate.errors.is_empty()) {
+        let imported: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM grimoria.catalog_releases
+             WHERE pack_id=$1 AND version=$2 AND campaign_id IS NOT DISTINCT FROM $3 AND NOT homebrew)",
+        )
+        .bind(&pack.manifest.id)
+        .bind(&pack.manifest.version)
+        .bind(scope)
+        .fetch_one(&mut *tx)
+        .await?;
         candidate.errors = store::preview(&mut tx, pack, candidate.assets, scope).await?;
+        if imported && candidate.errors.is_empty() {
+            candidate
+                .errors
+                .push(diagnostic("/manifest/version", IMPORTED_RELEASE));
+        }
     }
     let entries: Vec<_> = candidate.drafts.iter().map(|d| &d.entry).collect();
     tx.commit().await?;
@@ -256,7 +273,22 @@ pub(super) async fn publish(
         return Err(Problem::bad(&format!("{} · {}", first.path, first.message)));
     }
     let pack = candidate.pack.ok_or_else(Problem::internal)?;
-    let (release_id, _) = store::install(&mut tx, pack, candidate.assets, scope).await?;
+    let (release_id, created) = store::install(&mut tx, pack, candidate.assets, scope).await?;
+    if created {
+        sqlx::query("UPDATE grimoria.catalog_releases SET homebrew=true WHERE id=$1")
+            .bind(release_id)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        let homebrew: bool =
+            sqlx::query_scalar("SELECT homebrew FROM grimoria.catalog_releases WHERE id=$1")
+                .bind(release_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !homebrew {
+            return Err(Problem::conflict(IMPORTED_RELEASE));
+        }
+    }
     let mut pending = Vec::new();
     for draft in candidate.drafts {
         match draft.published_release_id {

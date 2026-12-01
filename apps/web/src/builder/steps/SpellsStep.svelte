@@ -1,49 +1,146 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { catalogName, referenceKey } from '../api';
-  import type { ChoiceReplacement, ReplacementView } from '../api';
+  import type { ChoiceReplacement, EntryRef, ReplacementView } from '../api';
+  import ChoiceTree from './ChoiceTree.svelte';
   import EntryDetails from './EntryDetails.svelte';
-  import { changeSpellSelection, eligibleSpellOptions } from './spell-picker';
+  import {
+    changeSpellSelection, choiceQuota, compareSpellRanks, eligibleSpellOptions, poolCandidates,
+    spellPools, spellRankLabel, type SpellOption, type SpellRank,
+  } from './spell-picker';
   import type { StepProps } from '../step-types';
 
-  let {campaignId, input, evaluation, options, disabled, pending, onChange}: StepProps = $props();
+  let {campaignId, catalogRevision, input, evaluation, options, disabled, pending, onChange}: StepProps = $props();
   const uid = $props.id();
   const spellChoices = $derived(evaluation?.choices.filter(choice => choice.step === 'spells') ?? []);
   const spellReplacements = $derived(evaluation?.replacements?.filter(rule => rule.kind === 'spell') ?? []);
+  const {pools, declared} = $derived(spellPools(spellChoices));
+  const grants = $derived([
+    ...(evaluation?.grantedSpells ?? []).map(spell => ({...spell, prepared: false, owner: undefined, ownerKey: ''})),
+    ...(evaluation?.alwaysPreparedSpells ?? []).map(spell => ({
+      ...spell, prepared: true, owner: spell.className ?? catalogName(spell.class, options), ownerKey: referenceKey(spell.class),
+    })),
+  ]);
+  const slots = $derived((evaluation?.stats?.resources ?? []).filter(resource =>
+    resource.maximum > 0 && resource.spellLevel != null &&
+    (resource.key.startsWith('spell-slots.') || resource.key === 'pact-magic.slots')
+  ).sort((a, b) => (a.spellLevel ?? 0) - (b.spellLevel ?? 0)));
+  const regularSlots = $derived(slots.filter(slot => slot.key.startsWith('spell-slots.')));
+  const pactSlots = $derived(slots.filter(slot => slot.key === 'pact-magic.slots'));
   const locked = $derived(disabled || pending || !evaluation);
   const replaceLabel = 'Sostituzione di un incantesimo';
+  const overall = $derived(choiceQuota(spellChoices, input.choices));
 
+  type SpellLink = {name: string; entry: EntryRef; spellLevel?: number | null};
   let originals = $state<Record<string, string>>({});
-  let active = $state<{kind: 'choice' | 'replacement'; id: string}>();
+  let active = $state<{kind: 'pool' | 'replacement'; id: string}>();
   let query = $state('');
-  let inspectedId = $state('');
+  let targetGroup = $state('');
+  let inspected = $state<SpellLink>();
   let picker: HTMLDialogElement;
   let details: HTMLDialogElement;
   let searchField: HTMLInputElement;
-  const activeChoice = $derived(active?.kind === 'choice' ? spellChoices.find(choice => choice.id === active?.id) : undefined);
-  const activeReplacement = $derived(active?.kind === 'replacement' ? spellReplacements.find(rule => rule.id === active?.id) : undefined);
+  let results: HTMLDivElement;
+  const activePool = $derived(active?.kind === 'pool' ? pools.find(pool => pool.id === active?.id) : undefined);
+  const activeReplacement = $derived(active?.kind === 'replacement'
+    ? spellReplacements.find(rule => rule.id === active?.id) : undefined);
   const currentOriginal = $derived(activeReplacement ? findOriginal(activeReplacement) : undefined);
-  const available = $derived(activeChoice ? eligibleSpellOptions(activeChoice.options) : activeReplacement && currentOriginal ?
-    replacementOptions(activeReplacement, currentOriginal.option.entry.entryId) : []);
-  const eligible = $derived(query ? eligibleSpellOptions(available, query) : available);
-  const currentIds = $derived(activeChoice ? input.choices[activeChoice.id] ?? [] :
-    activeReplacement && input.replacements?.[activeReplacement.id] ? [input.replacements[activeReplacement.id].newOption] : []);
-  const selectedCount = $derived(available.filter(option => currentIds.includes(option.id)).length);
-  const inspected = $derived(available.find(option => option.id === inspectedId));
-  const limit = $derived(activeChoice?.max ?? 1);
-  const label = $derived(activeChoice?.label ?? replaceLabel);
+  const activeCandidates = $derived(poolCandidates(activePool, input.choices));
+  const available = $derived(activePool
+    ? [...activeCandidates.values()]
+        .filter(row => !targetGroup || row.groups.some(group => group.id === targetGroup))
+        .map(row => row.option)
+    : activeReplacement && currentOriginal ? replacementOptions(activeReplacement, currentOriginal.option.entry.entryId) : []);
+  const eligible = $derived(eligibleSpellOptions(available, query));
+  const pickerRanks = $derived([...new Set(eligible.map(option => option.spellLevel ?? null))].sort(compareSpellRanks));
+  const chosenReplacement = $derived(activeReplacement ? input.replacements?.[activeReplacement.id]?.newOption : undefined);
+  const pickerQuota = $derived(activePool ? choiceQuota(activePool.choices, input.choices) : undefined);
+  const pickerLabel = $derived(activePool?.label ?? replaceLabel);
+  const replacementChanges = $derived(new Map(
+    (evaluation?.appliedReplacements ?? []).flatMap(change => {
+      const replacement = input.replacements?.[change.id];
+      return replacement
+        ? [[candidateKey(replacement.choiceId, replacement.oldOption), {id: change.id, optionId: replacement.newOption}] as const]
+        : [];
+    })
+  ));
 
-  const candidateKey = (choiceId: string, optionId: string) => JSON.stringify([choiceId, optionId]);
+  const poolViews = $derived(pools.map(pool => {
+    const chosen = pool.choices.flatMap(choice => {
+      const ids = input.choices[choice.id] ?? [];
+      return eligibleSpellOptions(choice.options.filter(option => ids.includes(option.id)))
+        .map(option => ({original: option, effective: effectiveSpell(choice.id, option), choice}));
+    });
+    const ranks = new Set<SpellRank>();
+    for (const choice of pool.choices) {
+      for (const option of choice.options) {
+        if (option.entry && (option.available || option.issues.every(issue => issue.code !== 'reference_unavailable'))) {
+          ranks.add(option.spellLevel ?? null);
+        }
+      }
+    }
+    for (const selection of chosen) ranks.add(selection.effective.spellLevel ?? null);
+    if (!ranks.size) ranks.add(pool.purpose === 'cantrips' ? 0 : null);
+    const stale = pool.choices.flatMap(choice => {
+      const ids = input.choices[choice.id] ?? [];
+      const availableIds = new Set(choice.options.filter(option => option.available).map(option => option.id));
+      const valid = ids.filter(id => availableIds.has(id));
+      return ids.length > valid.length ? [{choice, valid}] : [];
+    });
+    const quota = choiceQuota(pool.choices, input.choices);
+    return {pool, ranks, chosen, stale, quota};
+  }));
+  const mainRanks = $derived([...new Set([
+    ...poolViews.flatMap(view => [...view.ranks]), ...grants.map(grant => grant.spellLevel ?? null),
+  ])].sort(compareSpellRanks));
+  const sourceQuotas = $derived([...new Map(spellChoices.map(choice => [referenceKey(choice.source), choice])).values()]
+    .map(choice => ({
+      key: referenceKey(choice.source),
+      name: sourceName(choice),
+      quota: choiceQuota(spellChoices.filter(other => referenceKey(other.source) === referenceKey(choice.source)), input.choices),
+    })));
 
-  function candidates(rule: ReplacementView) {
-    return rule.candidates.flatMap(choice => choice.options.flatMap(option => option.entry ?
-      [{choice, option: {...option, entry: option.entry}, key: candidateKey(choice.id, option.id)}] : []));
+  function candidateKey(choiceId: string, optionId: string) {
+    return JSON.stringify([choiceId, optionId]);
+  }
+
+  function sourceName(source: {source: EntryRef; sourceName?: string}) {
+    return source.sourceName ?? catalogName(source.source, options);
+  }
+
+  function acquisition(choice: {source: EntryRef; level: number}) {
+    const step = evaluation?.levels.find(level => level.level === choice.level);
+    if (step && (choice.source.entryId.startsWith('class.') || choice.source.entryId.startsWith('subclass.'))) {
+      return step.classLevel === step.level ? `Livello di classe ${step.classLevel}`
+        : `Livello di classe ${step.classLevel} · personaggio ${step.level}`;
+    }
+    return `Livello del personaggio ${choice.level}`;
+  }
+
+  function effectiveSpell(choiceId: string, initial: SpellOption): SpellOption {
+    let next = replacementChanges.get(candidateKey(choiceId, initial.id));
+    let current = initial;
+    while (next) {
+      const {id, optionId} = next;
+      const option = spellReplacements.find(rule => rule.id === id)?.options
+        .find(option => option.id === optionId);
+      if (option?.entry) current = {...option, entry: option.entry};
+      next = replacementChanges.get(candidateKey(id, optionId));
+    }
+    return current;
+  }
+
+  function originalsFor(rule: ReplacementView) {
+    return rule.candidates.flatMap(choice => choice.options.flatMap(option => option.entry
+      ? [{choice, option: {...option, entry: option.entry}, key: candidateKey(choice.id, option.id)}] : []))
+      .sort((a, b) => compareSpellRanks(a.option.spellLevel ?? null, b.option.spellLevel ?? null) ||
+        a.option.name.localeCompare(b.option.name, 'it'));
   }
 
   function findOriginal(rule: ReplacementView) {
     const saved = input.replacements?.[rule.id];
     const key = saved ? candidateKey(saved.choiceId, saved.oldOption) : originals[rule.id];
-    return candidates(rule).find(option => option.key === key);
+    return originalsFor(rule).find(option => option.key === key);
   }
 
   function replacementOptions(rule: ReplacementView, oldEntryId: string) {
@@ -64,19 +161,22 @@
     if (input.replacements?.[rule.id]) changeReplacement(rule.id);
   }
 
-  function toggle(id: string) {
+  function toggle(option: SpellOption) {
     if (locked) return;
-    if (activeChoice) {
-      const selection = changeSpellSelection(activeChoice, currentIds, id);
-      if (selection) updateChoice(activeChoice.id, selection);
+    if (activePool) {
+      const item = activeCandidates.get(option.id);
+      const group = item?.selected ?? item?.targets.find(choice => !targetGroup || choice.id === targetGroup);
+      if (!group) return;
+      const selection = changeSpellSelection(group, input.choices[group.id] ?? [], option.id);
+      if (selection) updateChoice(group.id, selection);
     } else if (activeReplacement && currentOriginal) {
       const replacementId = activeReplacement.id;
       originals = {...originals, [replacementId]: currentOriginal.key};
-      if (currentIds.includes(id)) {
+      if (chosenReplacement === option.id) {
         changeReplacement(replacementId);
-      } else if (currentIds.length < limit && available.some(option => option.id === id)) {
+      } else if (!chosenReplacement && available.some(row => row.id === option.id)) {
         changeReplacement(replacementId, {
-          choiceId: currentOriginal.choice.id, oldOption: currentOriginal.option.id, newOption: id,
+          choiceId: currentOriginal.choice.id, oldOption: currentOriginal.option.id, newOption: option.id,
         });
       }
     }
@@ -87,167 +187,270 @@
     onChange({...input, choices: {...input.choices, [id]: selection}});
   }
 
-  async function openPicker(kind: NonNullable<typeof active>['kind'], id: string) {
+  async function openPicker(kind: NonNullable<typeof active>['kind'], id: string, rank?: SpellRank) {
     if (locked) return;
     active = {kind, id};
     query = '';
+    targetGroup = '';
     await tick();
-    if (locked || (!activeChoice && !(activeReplacement && currentOriginal))) return;
+    if (locked || (!activePool && !(activeReplacement && currentOriginal))) return;
     picker.showModal();
     searchField.focus({preventScroll: true});
+    results.scrollTop = results.querySelector<HTMLElement>(`[data-rank="${rank}"]`)?.offsetTop ?? 0;
   }
 
-  async function inspect(id: string) {
-    if (locked || !eligible.some(option => option.id === id)) return;
-    inspectedId = id;
+  async function inspect(spell: SpellLink) {
+    if (locked) return;
+    inspected = spell;
     await tick();
     if (inspected && !locked) details.showModal();
-    else inspectedId = '';
+    else inspected = undefined;
   }
 
   $effect(() => {
-    if (inspectedId && !inspected && details?.open) details.close();
-    if (active && !activeChoice && !(activeReplacement && currentOriginal) && picker?.open && !pending) picker.close();
+    if (!pending && inspected && details?.open) {
+      const key = referenceKey(inspected.entry);
+      const matches = (entry?: EntryRef | null) => entry && referenceKey(entry) === key;
+      if (!grants.some(grant => matches(grant.entry)) && !available.some(option => matches(option.entry)) &&
+          !poolViews.some(view => view.chosen.some(selection => matches(selection.effective.entry))) &&
+          !spellReplacements.some(rule => findOriginal(rule) && matches(findOriginal(rule)?.option.entry))) details.close();
+    }
+    if (active && !activePool && !(activeReplacement && currentOriginal) && picker?.open && !pending) picker.close();
   });
 </script>
 
-{#if spellChoices.length || spellReplacements.length || evaluation?.alwaysPreparedSpells?.length}
-  <div class="spell-groups">
-    {#if evaluation?.alwaysPreparedSpells?.length}
-      <fieldset class="spell-group">
-        <legend>Sempre preparati</legend>
-        <ul class="spell-automatic">
-          {#each evaluation.alwaysPreparedSpells as spell (referenceKey(spell.class) + ':' + referenceKey(spell.entry))}
-            <li><span>{spell.name}</span> <small class="campaign-muted">{catalogName(spell.class, options)}</small></li>
-          {/each}
-        </ul>
-      </fieldset>
+{#snippet quotaCount(quota: ReturnType<typeof choiceQuota>)}
+  <strong>{quota.selected} / {quota.maximum}</strong>
+  <span>{quota.required ? `· ${quota.required} da scegliere` : quota.selected < quota.maximum ? '· scelta facoltativa' : '· completo'}</span>
+{/snippet}
+
+{#snippet spellLink(spell: SpellLink)}
+  <button class="spell-name" type="button" aria-disabled={locked} onclick={() => inspect(spell)}>{spell.name}</button>
+{/snippet}
+
+{#if spellChoices.length}
+  <div class="spell-overview">
+    <strong>Quota complessiva</strong>
+    <p aria-live="polite">{@render quotaCount(overall)}</p>
+    {#if sourceQuotas.length > 1}
+      <ul class="source-quotas">
+        {#each sourceQuotas as source (source.key)}
+          <li>{source.name} <span class="campaign-muted">{@render quotaCount(source.quota)}</span></li>
+        {/each}
+      </ul>
     {/if}
-    {#each spellChoices as choice (choice.id)}
-      {@const selected = input.choices[choice.id] ?? []}
-      {@const available = eligibleSpellOptions(choice.options)}
-      {@const valid = available.filter(option => selected.includes(option.id))}
-      {@const validIds = new Set(valid.map(option => option.id))}
-      {@const missing = selected.filter(id => !validIds.has(id)).length}
-      <fieldset class="spell-group">
-        <legend>{choice.label}</legend>
-        <div class="spell-group-heading">
-          <span class="campaign-muted">{catalogName(choice.source, options)} · livello {choice.level}</span>
-          <span aria-live="polite">{valid.length} / {choice.max} selezionati</span>
-        </div>
-        {#if choice.min !== choice.max}
-          <p class="campaign-muted">Scegli da {choice.min} a {choice.max}.</p>
-        {/if}
-        {#if valid.length}
-          <ul class="spell-selected" aria-label="Selezioni">{#each valid as option (option.id)}<li>{option.name}</li>{/each}</ul>
-        {/if}
-        <div class="campaign-actions">
-          <button type="button" aria-disabled={locked} onclick={() => openPicker('choice', choice.id)}>Apri il Compendium</button>
-          {#if missing && !pending}
-            <button type="button" disabled={locked} onclick={() => updateChoice(choice.id, selected.filter(id => validIds.has(id)))}>
-              Rimuovi {missing === 1 ? 'la selezione non disponibile' : 'le selezioni non disponibili'}
-            </button>
-          {/if}
-        </div>
-      </fieldset>
-    {/each}
-    {#each spellReplacements as rule, index (rule.id)}
-      {@const original = findOriginal(rule)}
-      {@const value = input.replacements?.[rule.id]}
-      {@const replacement = original && replacementOptions(rule, original.option.entry.entryId).find(option => option.id === value?.newOption)}
-      <fieldset class="spell-group">
-        <legend>{replaceLabel}</legend>
-        <div class="spell-group-heading">
-          <span class="campaign-muted">{catalogName(rule.source, options)} · livello {rule.level}</span>
-          <span aria-live="polite">{replacement ? 1 : 0} / 1 · facoltativa</span>
-        </div>
-        <div class="campaign-form">
-          <label for={uid + '-original-' + index}>Incantesimo da sostituire</label>
-          <select id={uid + '-original-' + index} value={original?.key ?? ''} disabled={locked}
-            onchange={(event) => selectOriginal(rule, event.currentTarget.value)}>
-            <option value="">Mantieni gli incantesimi attuali</option>
-            {#each candidates(rule) as item (item.key)}
-              <option value={item.key}>{item.option.name} · livello {item.choice.level}</option>
-            {/each}
-          </select>
-        </div>
-        {#if replacement}<p>{replacement.name}</p>{/if}
-        <div class="campaign-actions">
-          {#if original}
-            <button type="button" aria-disabled={locked} onclick={() => openPicker('replacement', rule.id)}>Apri il Compendium</button>
-          {/if}
-          {#if value && !replacement && !pending}
-            <button type="button" disabled={locked} onclick={() => selectOriginal(rule, '')}>Rimuovi la sostituzione non disponibile</button>
-          {/if}
-        </div>
-      </fieldset>
-    {/each}
   </div>
-{:else if evaluation}
+{/if}
+
+{#each mainRanks as rank (rank)}
+  <section class="spell-rank" aria-labelledby={uid + '-rank-' + rank}>
+    <h3 id={uid + '-rank-' + rank}>{spellRankLabel(rank)}</h3>
+    {#each grants.filter(grant => (grant.spellLevel ?? null) === rank) as grant (referenceKey(grant.source) + ':' + referenceKey(grant.entry) + ':' + grant.ownerKey)}
+      <div class="spell-grant">
+        {@render spellLink(grant)}
+        <small class="campaign-muted">
+          {grant.prepared ? 'Sempre preparato' : 'Concesso'} · {sourceName(grant)}{grant.owner && grant.owner !== sourceName(grant) ? ` · ${grant.owner}` : ''}
+        </small>
+      </div>
+    {/each}
+    {#each poolViews.filter(view => view.ranks.has(rank)) as {pool, ranks, chosen, stale, quota} (pool.id)}
+      <fieldset class="spell-group">
+        <legend>{pool.label}</legend>
+        <div class="spell-group-heading">
+          <span>{sourceName(pool)}{pool.choices.length === 1 ? ` · ${acquisition(pool.choices[0])}` : ''}</span>
+          <span class="campaign-muted">{@render quotaCount(quota)}{ranks.size > 1 ? ' · quota condivisa fra i livelli' : ''}</span>
+        </div>
+        {#if chosen.some(selection => (selection.effective.spellLevel ?? null) === rank)}
+          <ul class="spell-selected" aria-label="Selezioni">
+            {#each chosen.filter(selection => (selection.effective.spellLevel ?? null) === rank) as {original, effective, choice} (candidateKey(choice.id, original.id))}
+              <li>
+                {@render spellLink(effective)}
+                {#if pool.choices.length > 1}<small class="campaign-muted">{acquisition(choice)}</small>{/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="campaign-actions">
+          <button type="button" aria-disabled={locked} onclick={() => openPicker('pool', pool.id, rank)}>Apri il Compendium</button>
+          {#each stale as {choice, valid} (choice.id)}
+            {#if !pending && rank === [...ranks].sort(compareSpellRanks)[0]}
+              <button type="button" disabled={locked} onclick={() => updateChoice(choice.id, valid)}>
+                Rimuovi scelte non disponibili{pool.choices.length > 1 ? ` · ${acquisition(choice)}` : ''}
+              </button>
+            {/if}
+          {/each}
+        </div>
+      </fieldset>
+    {/each}
+  </section>
+{/each}
+
+{#if declared.length}
+  <ChoiceTree {campaignId} {catalogRevision} {input} {options} {onChange} {disabled} {pending} choices={declared} groupBySource />
+{/if}
+
+{#each spellReplacements as rule, index (rule.id)}
+  {@const original = findOriginal(rule)}
+  {@const value = input.replacements?.[rule.id]}
+  {@const replacement = original && replacementOptions(rule, original.option.entry.entryId).find(option => option.id === value?.newOption)}
+  <fieldset class="spell-group">
+    <legend>{replaceLabel}</legend>
+    <div class="spell-group-heading">
+      <span>{sourceName(rule)} · {acquisition(rule)}</span>
+      <span class="campaign-muted">{replacement ? 'Sostituzione selezionata' : 'Facoltativa'}</span>
+    </div>
+    <div class="campaign-form">
+      <label for={uid + '-original-' + index}>Incantesimo da sostituire</label>
+      <select id={uid + '-original-' + index} value={original?.key ?? ''} disabled={locked}
+        onchange={(event) => selectOriginal(rule, event.currentTarget.value)}>
+        <option value="">Mantieni gli incantesimi attuali</option>
+        {#each originalsFor(rule) as item (item.key)}
+          <option value={item.key}>{item.option.name} · {spellRankLabel(item.option.spellLevel ?? null)} · {sourceName(item.choice)} · {acquisition(item.choice)}</option>
+        {/each}
+      </select>
+    </div>
+    {#if original}
+      <p>Da sostituire {@render spellLink(original.option)}</p>
+    {/if}
+    {#if replacement}<p>Al suo posto {@render spellLink(replacement)}</p>{/if}
+    <div class="campaign-actions">
+      {#if original}
+        <button type="button" aria-disabled={locked} onclick={() => openPicker('replacement', rule.id)}>Apri il Compendium</button>
+      {/if}
+      {#if value && !replacement && !pending}
+        <button type="button" disabled={locked} onclick={() => selectOriginal(rule, '')}>Rimuovi la sostituzione non disponibile</button>
+      {/if}
+    </div>
+  </fieldset>
+{/each}
+
+{#if slots.length}
+  <section class="spell-slots" aria-labelledby={uid + '-slots'}>
+    <h3 id={uid + '-slots'}>Slot per lanciare gli incantesimi</h3>
+    <p class="campaign-muted">Puoi usare uno slot di livello maggiore per lanciare un incantesimo di livello più basso.</p>
+    <dl>
+      {#each regularSlots as slot (slot.key)}
+        <div><dt>{slot.spellLevel}° livello</dt><dd>{slot.maximum} slot</dd></div>
+      {/each}
+      {#each pactSlots as slot (slot.key)}
+        <div><dt>Magia del Patto · {slot.spellLevel}° livello</dt><dd>{slot.maximum} slot</dd></div>
+      {/each}
+    </dl>
+  </section>
+{/if}
+
+{#if evaluation && !spellChoices.length && !spellReplacements.length && !grants.length && !slots.length}
   <p class="campaign-muted">Nessuna scelta di incantesimi per questa progressione.</p>
 {/if}
 
 <dialog class="spell-dialog" bind:this={picker} aria-labelledby={uid + '-picker-title'} onclose={() => active = undefined}>
   <div class="spell-picker-panel">
     <header class="spell-dialog-heading">
-      <h3 id={uid + '-picker-title'}>Compendium · {label}</h3>
+      <div>
+        <h3 id={uid + '-picker-title'}>Compendium · {pickerLabel}</h3>
+        {#if activePool}
+          <p class="campaign-muted">{sourceName(activePool)}{activePool.choices.length === 1 ? ` · ${acquisition(activePool.choices[0])}` : ''}</p>
+        {/if}
+        {#if activeReplacement && currentOriginal}
+          <p class="campaign-muted">{sourceName(activeReplacement)} · {acquisition(activeReplacement)} · Sostituisci {currentOriginal.option.name}</p>
+        {/if}
+      </div>
       <div class="campaign-actions"><button type="button" onclick={() => picker.close()}>Chiudi il Compendium</button></div>
     </header>
-    <div class="campaign-form">
-      <label for={uid + '-search'}>Cerca</label>
-      <input id={uid + '-search'} type="search" bind:this={searchField} bind:value={query} autocomplete="off" />
+    <div class="spell-filters">
+      <div class="campaign-form">
+        <label for={uid + '-search'}>Cerca</label>
+        <input id={uid + '-search'} type="search" bind:this={searchField} bind:value={query} autocomplete="off" />
+      </div>
+      {#if activePool && activePool.choices.length > 1}
+        <details class="spell-acquisition-options">
+          <summary>{targetGroup ? 'Gruppo di acquisizione selezionato' : 'Filtra per acquisizione'}</summary>
+          <div class="campaign-form">
+            <label for={uid + '-acquisition'}>Gruppo di acquisizione</label>
+            <select id={uid + '-acquisition'} bind:value={targetGroup}>
+              <option value="">Primo gruppo compatibile</option>
+              {#each activePool.choices as choice (choice.id)}
+                <option value={choice.id}>{acquisition(choice)} ({choiceQuota([choice], input.choices).selected} / {choice.max})</option>
+              {/each}
+            </select>
+          </div>
+        </details>
+      {/if}
     </div>
-    <p class="campaign-muted" aria-live="polite">{selectedCount} / {limit} selezionati</p>
-    <div class="spell-results" aria-busy={pending || undefined}>
-      {#if eligible.length}
-        <ul class="spell-options">
-          {#each eligible as option (option.id)}
-            {@const selected = currentIds.includes(option.id)}
-            <li>
-              <button class="spell-name" type="button" aria-disabled={locked} onclick={() => inspect(option.id)}>{option.name}</button>
-              {#if selected || currentIds.length < limit}
-                <div class="campaign-actions">
-                  <button type="button" aria-disabled={locked} aria-label={`${selected ? 'Rimuovi' : 'Aggiungi'} ${option.name}`}
-                    onclick={() => toggle(option.id)}>{selected ? 'Rimuovi' : 'Aggiungi'}</button>
+    <p class="campaign-muted" aria-live="polite">
+      {pickerQuota?.selected ?? (chosenReplacement && available.some(option => option.id === chosenReplacement) ? 1 : 0)} / {pickerQuota?.maximum ?? 1} selezionati
+    </p>
+    <div class="spell-results" bind:this={results} aria-busy={pending || undefined}>
+      {#each pickerRanks as rank (rank)}
+        <section class="spell-picker-rank" data-rank={String(rank)}>
+          <h4>{spellRankLabel(rank)}</h4>
+          <ul class="spell-options">
+            {#each eligible.filter(option => (option.spellLevel ?? null) === rank) as option (option.id)}
+              {@const entry = activeCandidates.get(option.id)}
+              {@const selected = activePool ? Boolean(entry?.selected) : chosenReplacement === option.id}
+              {@const target = entry?.selected ?? entry?.targets.find(choice => !targetGroup || choice.id === targetGroup)}
+              <li>
+                <div>
+                  {@render spellLink(option)}
+                  {#if activePool && activePool.choices.length > 1 && target}
+                    <small class="campaign-muted spell-acquisition">{acquisition(target)}</small>
+                  {/if}
                 </div>
-              {/if}
-            </li>
-          {/each}
-        </ul>
+                {#if selected || (activePool ? target : !chosenReplacement)}
+                  <div class="campaign-actions">
+                    <button type="button" aria-disabled={locked} aria-label={`${selected ? 'Rimuovi' : 'Aggiungi'} ${option.name}`}
+                      onclick={() => toggle(option)}>{selected ? 'Rimuovi' : 'Aggiungi'}</button>
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
       {:else}
         <p class="campaign-muted">{query.trim() ? 'Nessun incantesimo idoneo corrisponde alla ricerca.' : 'Nessun incantesimo idoneo in questo gruppo.'}</p>
-      {/if}
+      {/each}
     </div>
   </div>
 </dialog>
 
-<dialog class="spell-dialog" bind:this={details} aria-labelledby={uid + '-detail-title'} onclose={() => inspectedId = ''}>
+<dialog class="spell-dialog" bind:this={details} aria-labelledby={uid + '-detail-title'} onclose={() => inspected = undefined}>
   <div class="spell-detail-panel">
     <header class="spell-dialog-heading">
       <h3 id={uid + '-detail-title'}>{inspected?.name ?? 'Dettagli del Compendium'}</h3>
-      <div class="campaign-actions"><button type="button" onclick={() => details.close()}>Torna alla ricerca</button></div>
+      <div class="campaign-actions"><button type="button" onclick={() => details.close()}>{active ? 'Torna alla ricerca' : 'Chiudi il dettaglio'}</button></div>
     </header>
     {#if inspected}
       {#key referenceKey(inspected.entry)}
-        <EntryDetails {campaignId} reference={inspected.entry} />
+        <EntryDetails {campaignId} {catalogRevision} reference={inspected.entry} />
       {/key}
     {/if}
   </div>
 </dialog>
 
 <style>
-  .spell-groups, .spell-group, .spell-detail-panel { display: grid; gap: .75rem; min-width: 0; }
-  .spell-group { margin: 0; padding: .8rem; border: 1px solid var(--border); border-radius: .4rem; }
+  .spell-overview, .spell-rank, .spell-group, .spell-slots, .spell-detail-panel { display: grid; gap: .65rem; min-width: 0; }
+  .spell-overview { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+  .spell-overview > p { text-align: end; }
+  .source-quotas { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .4rem 1rem; list-style: none; margin: 0; padding: 0; font-size: .88rem; }
+  .source-quotas li { display: flex; flex-wrap: wrap; gap: .3rem; }
+  .spell-rank, .spell-slots { border-block-start: 1px solid var(--border); padding-block-start: .8rem; }
+  .spell-rank h3, .spell-slots h3 { margin: 0; font: 1.5rem/1.1 var(--heading); }
+  .spell-group { margin: 0; padding: .5rem .75rem .75rem; border: 1px solid var(--border); border-radius: .4rem; }
   .spell-group legend { padding-inline: .35rem; font-weight: 650; }
-  .spell-group-heading, .spell-dialog-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; }
-  .spell-group-heading { font-size: .88rem; }
+  .spell-group-heading, .spell-dialog-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .45rem .7rem; }
+  .spell-group-heading, .spell-dialog-heading p { font-size: .88rem; }
   p, .spell-dialog-heading h3 { margin: 0; }
-  .spell-dialog-heading h3 { font: 1.65rem/1.1 var(--heading); }
-  .spell-automatic { display: grid; gap: .35rem; margin: 0; padding-inline-start: 1.2rem; }
-  .spell-selected { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: 0; padding-inline-start: 1.2rem; }
+  .spell-dialog-heading h3 { font: 1.58rem/1.1 var(--heading); }
+  .spell-dialog-heading p { margin-block-start: .3rem; }
+  .spell-grant { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .65rem; }
+  .spell-selected { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: 0; padding: 0; list-style: none; }
+  .spell-selected li { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: .35rem; }
+  .spell-slots dl { display: flex; flex-wrap: wrap; gap: .35rem .65rem; margin: 0; }
+  .spell-slots dl > div { display: flex; align-items: baseline; gap: .5rem; border: 1px solid var(--border); border-radius: .35rem; padding: .35rem .6rem; }
+  .spell-slots dd { margin: 0; font-weight: 650; }
   .spell-dialog {
     box-sizing: border-box;
-    width: min(39rem, calc(100% - 1.5rem));
+    width: min(41rem, calc(100% - 1.5rem));
     max-height: calc(100% - 1.5rem);
     padding: clamp(.85rem, 3vw, 1.25rem);
     border: 1px solid var(--border);
@@ -256,10 +459,17 @@
     color: var(--ink);
   }
   .spell-dialog::backdrop { background: rgb(0 0 0 / .6); }
-  .spell-picker-panel { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: .75rem; height: min(34rem, calc(100dvh - 5rem)); }
-  .spell-results { overflow: auto; overscroll-behavior: contain; }
+  .spell-picker-panel { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: .7rem; height: min(35rem, calc(100dvh - 4.5rem)); }
+  .spell-filters { display: grid; gap: .4rem; }
+  .spell-acquisition-options summary { width: fit-content; color: var(--gold); padding-block: .45rem; cursor: pointer; }
+  .spell-acquisition-options .campaign-form { margin-block-start: .25rem; }
+  .spell-results { position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .spell-picker-rank { margin-block-end: .65rem; }
+  .spell-picker-rank h4 { border-block: 1px solid var(--border); margin: 0; padding: .45rem .2rem; }
   .spell-options { margin: 0; padding: 0; list-style: none; }
-  .spell-options li { display: flex; flex-wrap: wrap; gap: .35rem .7rem; align-items: center; justify-content: space-between; padding: .35rem .2rem; border-block-end: 1px solid var(--border); }
-  .spell-name { min-height: 2.75rem; padding: .3rem .1rem; border: 0; background: transparent; color: var(--gold); font: inherit; text-align: start; text-decoration: underline; cursor: pointer; }
+  .spell-options li { display: flex; flex-wrap: wrap; gap: .35rem .7rem; align-items: center; justify-content: space-between; padding: .28rem .2rem; border-block-end: 1px solid var(--border); }
+  .spell-acquisition { display: block; padding-block-end: .35rem; }
+  .spell-name { min-height: 2.75rem; padding: .3rem .1rem; border: 0; background: transparent; color: var(--gold); font: inherit; text-align: start; text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; }
+  .campaign-actions button { min-height: 2.75rem; }
   [aria-disabled='true'] { opacity: .7; cursor: default; }
 </style>

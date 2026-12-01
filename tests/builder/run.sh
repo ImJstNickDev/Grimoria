@@ -11,8 +11,10 @@ export GRIMORIA_PUBLIC_ORIGIN="http://$GRIMORIA_BIND"
 export GRIMORIA_WEB_DIR="${GRIMORIA_BUILDER_WEB_DIR:-apps/web/dist}"
 
 test -s "$GRIMORIA_WEB_DIR/index.html"
-log=$(mktemp)
+log=${GRIMORIA_BUILDER_SERVER_LOG:-$(mktemp)}
+: > "$log"
 server_pid=
+state_dir=$(mktemp -d)
 legacy_state=
 
 stop_server() {
@@ -38,24 +40,34 @@ cleanup() {
   if (( result != 0 )); then
     cat "$log" >&2
   fi
-  rm -f "$log"
-  if [[ -n "$legacy_state" ]]; then rm -f "$legacy_state"; fi
+  if [[ -z "${GRIMORIA_BUILDER_SERVER_LOG:-}" ]]; then rm -f "$log"; fi
+  rm -r -- "$state_dir"
 }
 trap cleanup EXIT
 
-legacy_server=${GRIMORIA_BUILDER_LEGACY_SERVER:-}
-token=
-if [[ -n "$legacy_server" ]]; then
-  legacy_state=$(mktemp)
-  "$legacy_server" migrate
-  legacy_token=$("$legacy_server" setup-token)
-  start_server "$legacy_server"
-  GRIMORIA_BUILDER_TEST_TOKEN="$legacy_token" node tests/builder/seed-legacy.mjs "$legacy_state"
+seed_release() {
+  local release_server=$1 release_web=$2 version=$3 release_token= state="$state_dir/$3.json"
+  "$release_server" migrate
+  if [[ -z "$legacy_state" ]]; then
+    release_token=$("$release_server" setup-token)
+  fi
+  GRIMORIA_WEB_DIR="$release_web" start_server "$release_server"
+  GRIMORIA_BUILDER_TEST_TOKEN="$release_token" GRIMORIA_BUILDER_LEGACY_STATE="$legacy_state" \
+    node tests/builder/seed-legacy.mjs "$state" "$version"
   stop_server
+  legacy_state=$state
+}
+
+if [[ -n "${GRIMORIA_BUILDER_LEGACY_SERVER:-}" ]]; then
+  seed_release "$GRIMORIA_BUILDER_LEGACY_SERVER" "${GRIMORIA_BUILDER_LEGACY_WEB_DIR:-$GRIMORIA_WEB_DIR}" 0.4.0
+fi
+if [[ -n "${GRIMORIA_BUILDER_V041_SERVER:-}" ]]; then
+  seed_release "$GRIMORIA_BUILDER_V041_SERVER" "${GRIMORIA_BUILDER_V041_WEB_DIR:-$GRIMORIA_WEB_DIR}" 0.4.1
 fi
 
 "$server" migrate
-if [[ -z "$legacy_server" ]]; then
+token=
+if [[ -z "$legacy_state" ]]; then
   token=$("$server" setup-token)
 fi
 start_server "$server"

@@ -123,6 +123,7 @@
                     "prerequisite",
                     "revisionOf",
                     "variantOf",
+                    "equivalentTo",
                     "references"
                   ]
                 },
@@ -138,6 +139,16 @@
               ]
             },
             "uniqueItems": true
+          },
+          "thumbnail": {
+            "type": "string",
+            "maxLength": 1024,
+            "pattern": "^assets/.+\\.webp$"
+          },
+          "thumbnailSource": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
           },
           "illustrations": {
             "type": "array",

@@ -10,18 +10,23 @@ mod choices;
 mod dynamic_choices;
 mod mechanics;
 mod origin;
+mod origin_abilities;
 mod profile;
 mod progression;
 mod shop;
 mod stats;
 
 pub use mechanics::{Ability, Modifier, ModifierOperation, Prerequisite, Target};
-pub use profile::CharacterProfile;
+pub use origin::guided_background_issue;
+pub use origin_abilities::{
+    INVALID_ALLOCATION, OriginAbilityAllocation, OriginAbilityCombination, OriginAbilityPlan,
+};
+pub use profile::{CharacterProfile, ProfileAlignment, ProfileMeasure, ProfileValue};
 pub use progression::{LevelStep, ReplacementInput};
 pub use shop::{Coin, PurchaseInput, Shop};
 pub use stats::{
     AbilityAssignment, AbilityEvaluation, AbilityMethod, Contribution, DerivedResource,
-    DerivedStatistics, DerivedValue, PointBuy, Proficiency,
+    DerivedStatistics, DerivedValue, PointBuy, Proficiency, WeaponMastery,
 };
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -50,6 +55,7 @@ pub struct CatalogEntry {
     pub kind: String,
     pub name: String,
     pub edition: String,
+    pub homebrew: bool,
     pub data: Value,
     pub relations: Vec<Relation>,
     pub dependencies: BTreeMap<String, String>,
@@ -133,6 +139,8 @@ pub struct BuilderInput {
     pub background: Option<EntryRef>,
     pub classes: Vec<EntryRef>,
     pub abilities: Option<AbilityAssignment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_ability_allocation: Option<OriginAbilityAllocation>,
     pub choices: BTreeMap<String, Vec<String>>,
     pub equipped: Vec<EntryRef>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -169,10 +177,12 @@ pub struct Diagnostic {
     pub path: String,
     pub code: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
 }
 
 impl Diagnostic {
-    pub(crate) fn new(
+    pub fn new(
         path: impl Into<String>,
         code: impl Into<String>,
         message: impl Into<String>,
@@ -181,6 +191,7 @@ impl Diagnostic {
             path: path.into(),
             code: code.into(),
             message: message.into(),
+            count: None,
         }
     }
 }
@@ -190,6 +201,8 @@ impl Diagnostic {
 pub enum Benefit {
     Entry { entry: EntryRef, quantity: u64 },
     Proficiency { entry: EntryRef },
+    Expertise { entry: EntryRef },
+    WeaponMastery { entry: EntryRef, mastery: EntryRef },
     Modifier { modifier: Modifier },
     Resource { entry: EntryRef, amount: u64 },
     Rule { description: String },
@@ -228,21 +241,38 @@ pub enum ChoiceStep {
     Profile,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpellPurpose {
+    Cantrips,
+    Book,
+    Prepared,
+    Known,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceView {
     pub id: String,
     pub level: u8,
     pub source: EntryRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub label: String,
     pub step: ChoiceStep,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub subclass: bool,
     pub equipment: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub equipment_note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_choice_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_option_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_track: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spell_purpose: Option<SpellPurpose>,
     pub min: usize,
     pub max: usize,
     pub options: Vec<ChoiceOptionView>,
@@ -254,7 +284,17 @@ pub struct ChoiceOptionView {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<EntryRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spell_level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edition: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub historical: bool,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub available: bool,
     pub issues: Vec<Diagnostic>,
     pub benefits: Vec<ChoiceBenefit>,
@@ -267,6 +307,8 @@ pub struct ChoiceBenefit {
     pub benefit: Benefit,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coin: Option<Coin>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -296,6 +338,8 @@ pub struct ReplacementView {
     pub id: String,
     pub level: u8,
     pub source: EntryRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_track: Option<String>,
@@ -317,9 +361,22 @@ pub struct AppliedReplacement {
 #[serde(rename_all = "camelCase")]
 pub struct AlwaysPreparedSpell {
     pub class: EntryRef,
+    pub class_name: String,
     pub entry: EntryRef,
     pub source: EntryRef,
+    pub source_name: String,
     pub name: String,
+    pub spell_level: Option<u8>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantedSpell {
+    pub entry: EntryRef,
+    pub name: String,
+    pub source: EntryRef,
+    pub source_name: String,
+    pub spell_level: Option<u8>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -327,6 +384,10 @@ pub struct AlwaysPreparedSpell {
 pub struct BuilderResult {
     pub origin_rules: OriginRules,
     pub origin_choices_need_review: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_ability_plan: Option<OriginAbilityPlan>,
+    #[serde(skip)]
+    pub draft_origin_ability_allocation: Option<OriginAbilityAllocation>,
     pub complete: bool,
     pub issues: Vec<Diagnostic>,
     pub references: Vec<EntryRef>,
@@ -334,12 +395,16 @@ pub struct BuilderResult {
     pub class_levels: Vec<ClassLevel>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subclass_unlocks: Vec<SubclassUnlocks>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub species_sizes: Vec<String>,
     pub choices: Vec<ChoiceView>,
     pub retained_choices: BTreeMap<String, Vec<String>>,
     pub replacements: Vec<ReplacementView>,
     pub applied_replacements: Vec<AppliedReplacement>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub always_prepared_spells: Vec<AlwaysPreparedSpell>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub granted_spells: Vec<GrantedSpell>,
     pub retained_replacements: BTreeMap<String, ReplacementInput>,
     pub abilities: Option<AbilityEvaluation>,
     pub stats: DerivedStatistics,
@@ -356,6 +421,18 @@ pub fn evaluate(catalog: &[CatalogEntry], input: &BuilderInput) -> BuilderResult
         input,
         0,
         false,
+    )
+}
+
+pub fn evaluate_draft(
+    catalog: &[CatalogEntry],
+    input: &BuilderInput,
+    saved_allocation: Option<&OriginAbilityAllocation>,
+) -> BuilderResult {
+    origin_abilities::evaluate(
+        &Catalog::new(catalog).with_history(&input.historical_references),
+        input,
+        saved_allocation,
     )
 }
 

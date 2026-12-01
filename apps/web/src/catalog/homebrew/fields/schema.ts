@@ -48,7 +48,7 @@ const fields: Record<string, string> = {
   cantrips: 'Trucchetti', castingAlternatives: 'Tempi di lancio alternativi', categories: 'Categorie di talento',
   category: 'Categoria', charges: 'Cariche', cells: 'Celle', choose: 'Numero da scegliere',
   condition: 'Condizione', conditions: 'Condizioni', consumed: 'Si consuma',
-  contribution: 'Contributo agli slot multiclasse', cost: 'Costo', currency: 'Valuta', defenses: 'Difese',
+  contribution: 'Contributo agli slot multiclasse', cost: 'Costo', currency: 'Valuta', fromChoice: 'Scelta di competenza', note: 'Nota', defenses: 'Difese',
   dexterityCap: 'Limite di Destrezza', dice: 'Dadi', divisor: 'Divisore del livello di classe', durationAlternatives: 'Durate alternative',
   economy: 'Tipo di azione', endsOn: 'Termina quando', entry: 'Riferimento', equals: 'Uguale alla velocità di',
   exchange: 'Tasso di cambio', featChoices: 'Scelte di talenti', feats: 'Talenti', feet: 'Piedi', fixed: 'Valore fisso', footprint: 'Ingombro',
@@ -94,6 +94,7 @@ const fields: Record<string, string> = {
 };
 
 const options: Record<string, string> = {
+  historical: 'Regole precedenti', gamingSet: 'Set da gioco della competenza', 'gaming-set': 'Set da gioco',
   up: 'Per eccesso', down: 'Per difetto', feat: 'Talento', spell: 'Incantesimo',
   action: 'Azione', 'bonus-action': 'Azione bonus', reaction: 'Reazione',
   'until-ended': 'Fino al termine', 'concentration-lost': 'Perdita di concentrazione',
