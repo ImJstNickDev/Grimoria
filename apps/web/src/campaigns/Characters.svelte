@@ -41,7 +41,11 @@
     loadingError = '';
     try {
       const available = await api<{characters: Character[]}>(path, {signal: request.signal});
-      if (request.current()) characters = available.characters;
+      if (request.current()) {
+        characters = available.characters;
+        if (!characters.some(character => character.id === archiveId && character.status !== 'archived')) archiveId = null;
+        if (!characters.some(character => character.id === editingReveal && character.status === 'active')) editingReveal = null;
+      }
     } catch (error) {
       if (request.current()) loadingError = campaignError(error, 'Impossibile caricare i personaggi.');
     }
@@ -193,7 +197,7 @@
               <form class="campaign-form campaign-inline" onsubmit={(event) => reveal(event, character)}>
                 <label for="reveal-audience">A chi vuoi rivelare «{character.name}»?</label>
                 <select id="reveal-audience" bind:this={revealSelect} bind:value={audience} disabled={draft.writing}>
-                  {#if targets.length > 0}<option value="character">Un personaggio</option>{/if}
+                  <option value="character" disabled={targets.length === 0}>Un personaggio</option>
                   <option value="campaign">Tutta la campagna</option>
                 </select>
                 {#if audience === 'character'}
@@ -206,7 +210,7 @@
                   </select>
                 {/if}
                 <div class="campaign-actions">
-                  <button type="submit" class="campaign-primary" disabled={draft.writing || (audience === 'character' && !target)}>Conferma rivelazione</button>
+                  <button type="submit" class="campaign-primary" disabled={draft.writing || (audience === 'character' && !targets.some(recipient => recipient.id === target))}>Conferma rivelazione</button>
                   <button type="button" disabled={draft.writing} onclick={() => cancelAction(character.id, 'reveal')}>Annulla</button>
                 </div>
               </form>
@@ -224,17 +228,17 @@
     {:else}
       <form class="campaign-form" onsubmit={create}>
         <label for="character-name">Nome del personaggio</label>
-        <input id="character-name" bind:value={draft.name} maxlength="100" required />
+        <input id="character-name" bind:value={draft.name} maxlength="100" required disabled={draft.writing} />
         {#if isDm}
           <label for="character-owner">Giocatore</label>
-          <select id="character-owner" bind:value={draft.owner} required>
+          <select id="character-owner" bind:value={draft.owner} required disabled={draft.writing}>
             <option value="">Scegli un giocatore</option>
             {#each players as player (player.accountId)}
               <option value={player.accountId}>{player.accountName ?? player.displayName}</option>
             {/each}
           </select>
         {/if}
-        <button type="submit" class="campaign-primary" disabled={draft.writing || !draft.name.trim() || (isDm && !draft.owner)}>Crea personaggio</button>
+        <button type="submit" class="campaign-primary" disabled={draft.writing || !draft.name.trim() || (isDm && !players.some(player => player.accountId === draft.owner))}>Crea personaggio</button>
       </form>
     {/if}
   </section>

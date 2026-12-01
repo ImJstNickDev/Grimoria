@@ -461,11 +461,7 @@ fn validate_upload(
             .decode()
             .map_err(|_| Problem::bad("Immagine non valida o oltre 4096 × 4096 pixel."))?;
     } else if mime == "application/pdf" {
-        let trailing_non_whitespace = bytes
-            .iter()
-            .rposition(|byte| !byte.is_ascii_whitespace())
-            .unwrap_or_default();
-        if !bytes.starts_with(b"%PDF-") || !bytes[..=trailing_non_whitespace].ends_with(b"%%EOF") {
+        if !has_pdf_structure(&bytes) {
             return Err(Problem::bad("Il file non è un PDF riconoscibile."));
         }
     } else if !std::str::from_utf8(&bytes).is_ok_and(|text| {
@@ -475,6 +471,48 @@ fn validate_upload(
         return Err(Problem::bad("Il file di testo deve usare UTF-8."));
     }
     Ok((name.to_owned(), media_type, bytes))
+}
+
+fn has_pdf_structure(bytes: &[u8]) -> bool {
+    let header = bytes.split(|byte| matches!(byte, b'\r' | b'\n')).next();
+    if !matches!(
+        header,
+        Some([b'%', b'P', b'D', b'F', b'-', b'1', b'.', b'0'..=b'7']) | Some(b"%PDF-2.0")
+    ) {
+        return false;
+    }
+
+    // PDF attachments must have recognizable framing. We do not render or
+    // interpret their document objects.
+    let Some(body) = bytes.trim_ascii_end().strip_suffix(b"%%EOF") else {
+        return false;
+    };
+    let marker = b"startxref";
+    let Some(trailer) = body
+        .windows(marker.len())
+        .rposition(|window| window == marker)
+    else {
+        return false;
+    };
+    let Some(offset) = std::str::from_utf8(body[trailer + marker.len()..].trim_ascii())
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|offset| *offset < trailer)
+    else {
+        return false;
+    };
+
+    let mut tokens = bytes[offset..trailer]
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|token| !token.is_empty());
+    let is_number = |token: &[u8]| token.iter().all(u8::is_ascii_digit);
+    match tokens.next() {
+        Some(b"xref") => true,
+        Some(number) if is_number(number) => {
+            tokens.next().is_some_and(is_number) && tokens.next() == Some(b"obj")
+        }
+        _ => false,
+    }
 }
 
 fn disposition(name: &str, inline: bool) -> HeaderValue {

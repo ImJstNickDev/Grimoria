@@ -38,6 +38,7 @@
   let request: AbortController | undefined;
   let draftCampaign: string | undefined;
 
+  const context = $derived({ campaign: campaignId, manage: canManage, revision: invalidation, paused });
   const path = $derived(`/campaigns/${encodeURIComponent(campaignId)}/assets`);
   const current = $derived(
     !paused && projection?.campaign === campaignId && projection.manage === canManage && projection.revision === invalidation
@@ -69,7 +70,8 @@
     projection = undefined;
     loadError = '';
     previewError = false;
-    if (paused) {
+    const { paused: waiting, ...scope } = context;
+    if (waiting) {
       loading = true;
       return;
     }
@@ -79,7 +81,6 @@
       return;
     }
     const controller = new AbortController();
-    const scope = { campaign: campaignId, manage: canManage, revision: invalidation };
     request = controller;
     loading = true;
     try {
@@ -109,10 +110,7 @@
   }
 
   $effect(() => {
-    const campaign = campaignId;
-    const manage = canManage;
-    const revision = invalidation;
-    const waiting = paused;
+    const { campaign, manage } = context;
     untrack(() => {
       if (draftCampaign !== campaign || !manage) clearDraft();
       draftCampaign = campaign;

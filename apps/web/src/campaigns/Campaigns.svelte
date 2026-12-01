@@ -135,7 +135,7 @@
   });
 </script>
 
-<div class="campaign-area" data-pwa-update-blocked={action !== null || campaignName || inviteCode ? '' : undefined}>
+<div class="campaign-area" data-pwa-update-blocked={action !== null || campaignName || inviteCode || pendingInvite ? '' : undefined}>
   {#if pendingInvite}
     <section class="campaign-panel invite-prompt" aria-labelledby="campaign-invitation">
       <h2 id="campaign-invitation">Invito a una campagna</h2>
@@ -191,7 +191,7 @@
           <h2 id="new-campaign-title">Nuova campagna</h2>
           <form class="campaign-form" onsubmit={create}>
             <label for="campaign-name">Nome della campagna</label>
-            <input id="campaign-name" bind:value={campaignName} maxlength="100" required />
+            <input id="campaign-name" bind:value={campaignName} maxlength="100" required disabled={action !== null} />
             <button type="submit" class="campaign-primary" disabled={action !== null || !campaignName.trim()}>
               {action === 'create' ? 'Creazione in corso…' : 'Crea campagna'}
             </button>
@@ -201,7 +201,7 @@
           <h2 id="join-campaign-title">Unisciti a una campagna</h2>
           <form class="campaign-form" onsubmit={(event) => { event.preventDefault(); void join(inviteCode); }}>
             <label for="campaign-invite-code">Link o codice di invito</label>
-            <input id="campaign-invite-code" bind:value={inviteCode} required autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <input id="campaign-invite-code" bind:value={inviteCode} required disabled={action !== null} autocomplete="off" autocapitalize="none" spellcheck="false" />
             <button type="submit" disabled={action !== null || !inviteCode.trim()}>
               {action === 'join' ? 'Accesso in corso…' : 'Unisciti'}
             </button>

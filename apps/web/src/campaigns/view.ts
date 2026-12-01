@@ -26,8 +26,9 @@ export function revealTargets(people: readonly Person[], sourceAccountId: string
 export function latestRequest() {
   let pending: AbortController | undefined;
   function cancel() {
-    pending?.abort();
+    const previous = pending;
     pending = undefined;
+    previous?.abort();
   }
   return {
     begin() {

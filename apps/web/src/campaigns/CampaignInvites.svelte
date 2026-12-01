@@ -32,7 +32,10 @@
     loadingError = '';
     try {
       const available = await api<{invites: Invite[]}>(path, {signal: request.signal});
-      if (request.current()) invites = available.invites;
+      if (request.current()) {
+        invites = available.invites;
+        if (!invites.some(invite => invite.id === selected && inviteStatus(invite) === 'Valido')) selected = null;
+      }
     } catch (error) {
       if (request.current()) loadingError = campaignError(error, 'Impossibile caricare gli inviti.');
     }
@@ -42,6 +45,13 @@
     void revision;
     untrack(() => void load());
   });
+
+  function inviteStatus(invite: Invite) {
+    if (invite.revoked) return 'Revocato';
+    if (invite.uses >= invite.maxUses) return 'Esaurito';
+    if (Date.parse(invite.expiresAt) <= Date.now()) return 'Scaduto';
+    return 'Valido';
+  }
 
   async function create(event: SubmitEvent) {
     event.preventDefault();
@@ -172,7 +182,7 @@
       <ul class="campaign-records">
         {#each invites as invite (invite.id)}
           {@const expiration = new Date(invite.expiresAt)}
-          {@const status = invite.revoked ? 'Revocato' : invite.uses >= invite.maxUses ? 'Esaurito' : expiration.valueOf() <= Date.now() ? 'Scaduto' : 'Valido'}
+          {@const status = inviteStatus(invite)}
           <li class="campaign-record">
             <div class="campaign-record-line">
               <div>

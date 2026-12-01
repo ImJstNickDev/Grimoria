@@ -251,7 +251,6 @@
           </section>
           {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
         {/if}
-
       {/if}
       {#if matchedLiveState}
         <LiveWorkspace {live} state={matchedLiveState} {campaignId}

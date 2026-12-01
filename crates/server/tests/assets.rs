@@ -21,6 +21,15 @@ use uuid::Uuid;
 const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
+// A blank 100 × 100 PDF with one page and a cross-reference table.
+const PDF: &str = concat!(
+    "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoK",
+    "PDwgL1R5cGUgL1BhZ2VzIC9Db3VudCAxIC9LaWRzIFszIDAgUl0gPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUg",
+    "L1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAxMDAgMTAwXSA+PgplbmRvYmoKeHJlZgowIDQKMDAw",
+    "MDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDEx",
+    "NSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDQgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjE4NgolJUVPRgo=",
+);
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn validates_files_and_recovers_assets_after_a_server_restart(db: PgPool) {
@@ -297,8 +306,7 @@ async fn blocks_revoked_dungeon_master_and_disabled_module(db: PgPool) {
     .await
     .unwrap();
 
-    let upload =
-        json!({"name":"Note.txt","mediaType":"text/plain","content":"Tm90ZSBzaW50ZXRpY2hl"});
+    let upload = json!({"name":"Note.pdf","mediaType":"application/pdf","content":PDF});
     let response = call(&app, Method::POST, &base, &fixture.dm, Some(upload.clone())).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let asset = json_body(response).await;
@@ -309,15 +317,17 @@ async fn blocks_revoked_dungeon_master_and_disabled_module(db: PgPool) {
 
     let response = call(&app, Method::GET, &file, &second_dm, None).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers()[header::CONTENT_TYPE],
-        "text/plain; charset=utf-8"
-    );
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/pdf");
     assert!(
         response.headers()[header::CONTENT_DISPOSITION]
             .to_str()
             .unwrap()
             .starts_with("attachment;")
+    );
+
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap(),
+        general_purpose::STANDARD.decode(PDF).unwrap(),
     );
 
     let member = format!(
