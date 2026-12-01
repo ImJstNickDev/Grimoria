@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
+  import { validateTextInput } from '../ui/text-input';
   import { api } from '../ui/api';
   import { campaignError, campaignPath, errorStatus } from './api';
   import type { Campaign, Character, People } from './api';
@@ -56,14 +57,16 @@
     untrack(() => void load());
   });
 
+  const nameInput = $derived(validateTextInput(draft.name, 100, false));
+
   async function create(event: SubmitEvent) {
     event.preventDefault();
-    if (draft.writing || !draft.name.trim() || (isDm && !players.some(player => player.accountId === draft.owner))) return;
+    if (draft.writing || !nameInput.value || nameInput.error || (isDm && !players.some(player => player.accountId === draft.owner))) return;
     draft.writing = true;
     problem = '';
     notice = '';
     try {
-      await api<Character>(path, {method: 'POST', body: {name: draft.name.trim(), ...(isDm ? {accountId: draft.owner} : {})}});
+      await api<Character>(path, {method: 'POST', body: {name: nameInput.value, ...(isDm ? {accountId: draft.owner} : {})}});
       draft.name = '';
       draft.owner = '';
       if (disposed) return;
@@ -229,7 +232,9 @@
     {:else}
       <form class="campaign-form" onsubmit={create}>
         <label for="character-name">Nome del personaggio</label>
-        <input id="character-name" bind:value={draft.name} maxlength="100" required disabled={draft.writing} />
+        <input id="character-name" bind:value={draft.name} required disabled={draft.writing}
+          aria-invalid={Boolean(nameInput.error)} aria-describedby={nameInput.error ? 'character-name-error' : undefined} />
+        {#if nameInput.error}<p id="character-name-error" class="campaign-problem" role="alert">{nameInput.error}</p>{/if}
         {#if isDm}
           <label for="character-owner">Giocatore</label>
           <select id="character-owner" bind:value={draft.owner} required disabled={draft.writing}>
@@ -239,7 +244,7 @@
             {/each}
           </select>
         {/if}
-        <button type="submit" class="campaign-primary" disabled={draft.writing || !draft.name.trim() || (isDm && !players.some(player => player.accountId === draft.owner))}>Crea personaggio</button>
+        <button type="submit" class="campaign-primary" disabled={draft.writing || !nameInput.value || Boolean(nameInput.error) || (isDm && !players.some(player => player.accountId === draft.owner))}>Crea personaggio</button>
       </form>
     {/if}
   </section>
