@@ -72,6 +72,25 @@ fn converts_synthetic_source_and_qualifies_matching_inventory() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    let repeated_path = work.path("repeated-report.json");
+    let result = run(
+        "audit",
+        &[
+            &fixture("synthetic-inventory.json"),
+            &pack_path,
+            &repeated_path,
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read(&report_path).unwrap(),
+        fs::read(&repeated_path).unwrap()
+    );
+
     let report = work.read("report.json");
     assert_eq!(report["status"], "complete");
     assert_eq!(

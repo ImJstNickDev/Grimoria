@@ -1,3 +1,6 @@
+#[path = "catalog_browse/manuals.rs"]
+mod manuals;
+
 use axum::{
     Router,
     body::{Body, to_bytes},
