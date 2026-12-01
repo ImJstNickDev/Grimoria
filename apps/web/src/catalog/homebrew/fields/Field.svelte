@@ -1,13 +1,13 @@
 <script lang="ts">
   import Field from './Field.svelte';
   import {
-    discriminant, fieldLabel, initialValue, kindLabel, optionLabel,
+    discriminant, fieldLabel, initialValue, kindLabel, objectFields, optionLabel,
     record, resolveSchema, updateProperty, variantIndex, variants,
   } from './schema';
   import type { CatalogReference, FieldSchema } from './schema';
 
   let {
-    field, schema: unresolved, value, onChange, required = false, references = [], hideLabel = false,
+    field, schema: unresolved, value, onChange, required = false, references = [], hideLabel = false, parent,
   }: {
     field: string;
     schema: FieldSchema;
@@ -16,17 +16,17 @@
     required?: boolean;
     references?: CatalogReference[];
     hideLabel?: boolean;
+    parent?: string;
   } = $props();
 
   const uid = $props.id();
   let schema = $derived(resolveSchema(unresolved));
-  let label = $derived(schema.title ?? fieldLabel(field));
+  let label = $derived(schema.title ?? fieldLabel(field, parent));
   let branches = $derived(variants(schema));
   let selected = $derived(variantIndex(value, branches));
   let branch = $derived(branches[selected]);
-  let properties = $derived(Object.entries(schema.properties ?? {})
-    .filter(([, property]) => resolveSchema(property).const === undefined));
   let object = $derived(record(value));
+  let properties = $derived(objectFields(schema, object));
   let rows = $derived(Array.isArray(value) ? value : []);
   let item = $derived(schema.items);
   let targets = $derived(schema['x-target-kinds']);
@@ -37,8 +37,12 @@
     || (schema.maxLength ?? 0) >= 500);
   let textValue = $derived(typeof value === 'string' ? value : '');
   let addItem = $derived(({
-    actions: 'azione', choices: 'gruppo di scelta', components: 'componente', effects: 'effetto',
-    features: 'privilegio', grants: 'concessione', levels: 'livello', modifiers: 'modificatore',
+    actions: 'azione', categories: 'categoria di talento', choices: 'gruppo di scelta',
+    components: 'componente', effects: 'effetto',
+    entries: parent === 'featChoices' ? 'talento' : parent === 'list' ? 'incantesimo' : 'voce',
+    featChoices: 'scelta di talenti', features: 'privilegio', grants: 'concessione', levels: 'livello', modifiers: 'modificatore',
+    multiclassChoices: 'scelta multiclasse', multiclassGrants: 'concessione multiclasse',
+    multiclassPrerequisites: 'prerequisito multiclasse', replacements: 'sostituzione', slots: 'slot incantesimo',
     options: 'opzione', prerequisites: 'prerequisito', references: 'riferimento', resources: 'risorsa',
     saves: 'tiro salvezza', sections: 'sezione', subclasses: 'sottoclasse', tags: 'etichetta',
     traits: 'tratto',
@@ -98,7 +102,7 @@
       {/each}
     </select>
     {#if branch && (branch.type !== 'object' || Object.values(branch.properties ?? {}).some((property) => resolveSchema(property).const === undefined))}
-      <Field {field} schema={branch} {value} {onChange} required hideLabel {references} />
+      <Field {field} schema={branch} {value} {onChange} required hideLabel {references} {parent} />
     {/if}
   </div>
 {:else if schema.type === 'object'}
@@ -107,9 +111,10 @@
   {:else}
     <fieldset class="field group">
       {#if !hideLabel}<legend>{label}</legend>{/if}
+      {#if field === 'featChoices'}<small>Seleziona tutti i talenti ammissibili, specifica categorie o aggiungi singoli talenti.</small>{/if}
       <div class="object-fields">
         {#each properties as [key, property] (key)}
-          <Field field={key} schema={property} value={object[key]} required={schema.required?.includes(key)}
+          <Field field={key} schema={property} value={object[key]} required={schema.required?.includes(key)} parent={field}
             onChange={(next) => onChange(updateProperty(object, key, next))} {references} />
         {/each}
       </div>
@@ -132,7 +137,7 @@
               <button class="field-action" type="button" onclick={() => removeRow(index)} aria-label={`Rimuovi la voce ${index + 1} da ${label}`}>Rimuovi</button>
             </div>
           </div>
-          <Field {field} schema={item} value={row} required hideLabel {references} onChange={(next) => replaceRow(index, next)} />
+          <Field {field} schema={item} value={row} required hideLabel {references} {parent} onChange={(next) => replaceRow(index, next)} />
         </div>
       {/each}
       {#if schema.maxItems === undefined || rows.length < schema.maxItems}
@@ -140,6 +145,12 @@
       {/if}
     </fieldset>
   {/if}
+{:else if schema.const !== undefined && !required}
+  <div class="field">
+    <label class="checkbox">
+      <input type="checkbox" checked={value === schema.const} onchange={(event) => onChange(event.currentTarget.checked ? schema.const : undefined)} />{label}
+    </label>
+  </div>
 {:else if schema.enum}
   <div class="field">
     <label for={uid}>{label}</label>

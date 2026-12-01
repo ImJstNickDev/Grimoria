@@ -13,6 +13,10 @@ export type FieldSchema = {
   properties?: Record<string, FieldSchema>;
   required?: string[];
   oneOf?: FieldSchema[];
+  if?: FieldSchema;
+  then?: FieldSchema;
+  else?: FieldSchema;
+  not?: FieldSchema;
   items?: FieldSchema;
   minimum?: number;
   maximum?: number;
@@ -38,22 +42,29 @@ const kinds: Record<string, string> = {
 
 const fields: Record<string, string> = {
   abilityOptions: 'Aumenti di caratteristica', alternateDamage: 'Danno alternativo',
+  anyEligible: 'Tutti i talenti per cui si soddisfano i prerequisiti',
   armorBonus: 'Bonus alla classe armatura', attunement: 'Richiede sintonia', attunementRequirement: 'Requisito di sintonia',
   base: 'Oggetto base', body: 'Testo', bonus: 'Bonus', bonusActions: 'Azioni bonus',
-  castingAlternatives: 'Tempi di lancio alternativi', category: 'Categoria', charges: 'Cariche',
-  cells: 'Celle', choose: 'Numero da scegliere', condition: 'Condizione', conditions: 'Condizioni',
-  consumed: 'Si consuma', cost: 'Costo', currency: 'Valuta', defenses: 'Difese',
-  dexterityCap: 'Limite di Destrezza', dice: 'Dadi', durationAlternatives: 'Durate alternative',
+  cantrips: 'Trucchetti', castingAlternatives: 'Tempi di lancio alternativi', categories: 'Categorie di talento',
+  category: 'Categoria', charges: 'Cariche', cells: 'Celle', choose: 'Numero da scegliere',
+  condition: 'Condizione', conditions: 'Condizioni', consumed: 'Si consuma',
+  contribution: 'Contributo agli slot multiclasse', cost: 'Costo', currency: 'Valuta', defenses: 'Difese',
+  dexterityCap: 'Limite di Destrezza', dice: 'Dadi', divisor: 'Divisore del livello di classe', durationAlternatives: 'Durate alternative',
   economy: 'Tipo di azione', endsOn: 'Termina quando', entry: 'Riferimento', equals: 'Uguale alla velocità di',
-  exchange: 'Tasso di cambio', feats: 'Talenti', feet: 'Piedi', fixed: 'Valore fisso', footprint: 'Ingombro',
+  exchange: 'Tasso di cambio', featChoices: 'Scelte di talenti', feats: 'Talenti', feet: 'Piedi', fixed: 'Valore fisso', footprint: 'Ingombro',
   heading: 'Titolo', height: 'Altezza', heightFeet: 'Altezza in piedi', hitDice: 'Dadi vita',
   immunities: 'Immunità', increase: 'Aumento', lairActions: 'Azioni di tana', legendaryActions: 'Azioni leggendarie',
-  lengthFeet: 'Lunghezza in piedi', longRangeFeet: 'Gittata lunga in piedi', mastery: 'Maestria',
-  mode: 'Modalità', modifier: 'Modificatore', mythicActions: 'Azioni mitiche', orientation: 'Orientamento',
+  lengthFeet: 'Lunghezza in piedi', list: 'Lista degli incantesimi', longRangeFeet: 'Gittata lunga in piedi', mastery: 'Maestria',
+  mode: 'Modalità', modifier: 'Modificatore', multiclassChoices: 'Scelte multiclasse',
+  multiclassGrants: 'Concessioni multiclasse', multiclassPrerequisites: 'Prerequisiti multiclasse',
+  mythicActions: 'Azioni mitiche', orientation: 'Orientamento', pact: 'Slot della Magia del Patto',
+  prepared: 'Incantesimi preparati', progression: 'Progressione',
   properties: 'Proprietà', quantity: 'Quantità', radiusFeet: 'Raggio in piedi', rangeFeet: 'Gittata in piedi',
   reactions: 'Reazioni', recharge: 'Ricarica', regionalEffects: 'Effetti regionali', repeatable: 'Ripetibile',
+  replacements: 'Sostituzioni', rounding: 'Arrotondamento',
   resistances: 'Resistenze', resource: 'Risorsa', save: 'Tiro salvezza', saves: 'Tiri salvezza',
-  script: 'Scrittura', sections: 'Sezioni', sideFeet: 'Lato in piedi', sides: 'Facce', spellcasting: 'Incantesimi',
+  script: 'Scrittura', sections: 'Sezioni', sideFeet: 'Lato in piedi', sides: 'Facce',
+  slots: 'Slot incantesimo', spellbook: 'Libro degli incantesimi', spellcasting: 'Incantesimi',
   stacking: 'Cumulabilità', stat: 'Valore da modificare', stealthDisadvantage: 'Svantaggio a Furtività',
   strengthRequired: 'Forza richiesta', success: 'Con un successo', symbol: 'Simbolo', tags: 'Etichette',
   tokenAsset: 'Risorsa grafica del token', trigger: 'Innesco', variant: 'Variante', visual: 'Presenza sulla mappa',
@@ -83,6 +94,7 @@ const fields: Record<string, string> = {
 };
 
 const options: Record<string, string> = {
+  up: 'Per eccesso', down: 'Per difetto', feat: 'Talento', spell: 'Incantesimo',
   action: 'Azione', 'bonus-action': 'Azione bonus', reaction: 'Reazione',
   'until-ended': 'Fino al termine', 'concentration-lost': 'Perdita di concentrazione',
   elapsed: 'Scadenza', dismissed: 'Congedo', dispelled: 'Dissoluzione',
@@ -120,7 +132,15 @@ function humanize(value: string) {
 
 export const editableKinds = schemaDocument['x-entry-kinds'];
 export const kindLabel = (kind: string) => kinds[kind] ?? humanize(kind);
-export const fieldLabel = (name: string) => fields[name] ?? humanize(name);
+const contextualLabels: Record<string, Record<string, string>> = {
+  featChoices: { entries: 'Talenti specifici' },
+  list: { class: 'Lista di classe', entries: 'Incantesimi specifici' },
+  pact: { count: 'Numero di slot del patto', level: 'Livello degli slot del patto' },
+  replacements: { kind: 'Tipo di sostituzione' },
+  slots: { level: 'Livello dello slot' },
+};
+export const fieldLabel = (name: string, parent?: string) =>
+  (parent ? contextualLabels[parent]?.[name] : undefined) ?? fields[name] ?? humanize(name);
 export const optionLabel = (option: Scalar) => options[String(option)] ?? humanize(String(option));
 
 export function dataSchema(kind: string) {
@@ -140,6 +160,41 @@ export function record(value: unknown): DraftData {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as DraftData : {};
 }
 
+// Conditions may refine suggestion metadata without replacing the base field constraints.
+function constrainTargets(field: FieldSchema, constraint: FieldSchema): FieldSchema {
+  const resolved = resolveSchema(field);
+  const targets = constraint['x-target-kinds'];
+  const children = constraint.properties;
+  const properties = resolved.properties;
+  const items = resolved.items && constraint.items ? constrainTargets(resolved.items, constraint.items) : resolved.items;
+  return {
+    ...resolved,
+    ...(targets ? { 'x-target-kinds': targets } : {}),
+    ...(items ? { items } : {}),
+    ...(properties && children ? {
+      properties: Object.fromEntries(Object.entries(properties).map(([name, property]) =>
+        [name, children[name] ? constrainTargets(property, children[name]) : property])),
+    } : {}),
+  };
+}
+
+export function objectFields(schema: FieldSchema, object: DraftData) {
+  const when = Object.entries(schema.if?.properties ?? {});
+  const conditional = when.length > 0 && when.every(([name, field]) => field.const !== undefined && Object.hasOwn(object, name));
+  const constrained = conditional
+    ? (when.every(([name, field]) => object[name] === field.const) ? schema.then : schema.else)?.properties
+    : undefined;
+  const incompatible = schema.not?.required ?? [];
+  return Object.entries(schema.properties ?? {})
+    .filter(([name, field]) => {
+      const required = schema.required?.includes(name);
+      if (required) return resolveSchema(field).const === undefined;
+      return Object.hasOwn(object, name) || !incompatible.includes(name)
+        || !incompatible.every((key) => key === name || Object.hasOwn(object, key));
+    })
+    .map(([name, field]): [string, FieldSchema] => [name, constrained?.[name] ? constrainTargets(field, constrained[name]) : field]);
+}
+
 export function variants(schema: FieldSchema) {
   const branches = schema.oneOf?.map(resolveSchema) ?? [];
   if (!schema.properties || branches.some((branch) => branch.type || branch.properties)) return branches;
@@ -152,7 +207,7 @@ export function variants(schema: FieldSchema) {
       .filter(([name]) => !excluded.has(name) || required.has(name)));
     return {
       ...schema, oneOf: undefined, properties, required: [...required],
-      title: branch.title ?? branch.required?.map(fieldLabel).join(' / '),
+      title: branch.title ?? branch.required?.map((name) => fieldLabel(name)).join(' / '),
     };
   });
 }
@@ -194,7 +249,7 @@ export function initialValue(unresolved: FieldSchema): unknown {
     case 'object': {
       const fields = Object.entries(schema.properties ?? {});
       return Object.fromEntries(fields
-        .filter(([name, field]) => schema.required?.includes(name) || resolveSchema(field).const !== undefined)
+        .filter(([name]) => schema.required?.includes(name))
         .map(([name, field]) => [name, initialValue(field)]));
     }
     case 'array': {

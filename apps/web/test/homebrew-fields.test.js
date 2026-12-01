@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultData, editableKinds, moveRow, progressPreview, tableWithColumns, dataSchema, resolveSchema, variants, variantIndex, initialValue } from '../src/catalog/homebrew/fields/schema.ts';
+import {
+  dataSchema, defaultData, editableKinds, fieldLabel, initialValue, moveRow, objectFields,
+  optionLabel, progressPreview, resolveSchema, tableWithColumns, updateProperty, variantIndex, variants,
+} from '../src/catalog/homebrew/fields/schema.ts';
 
 test('new spell draft has typed casting and duration fields', () => {
   const spell = defaultData('spell');
@@ -68,4 +71,53 @@ test('creature damage forms find and initialize the fixed damage variant', () =>
   const choice = choices[variantIndex(fixed, choices)];
   assert.deepEqual(Object.keys(choice.properties).sort(), ['fixed', 'type']);
   assert.ok(Object.hasOwn(initialValue(choice), 'fixed'));
+});
+
+test('adding a feat choice does not preselect all eligible feats', () => {
+  const level = resolveSchema(dataSchema('class').properties.levels.items);
+  const featChoice = resolveSchema(level.properties.featChoices.items);
+  assert.deepEqual(initialValue(featChoice), { id: '' });
+  assert.equal(variants(featChoice).length, 0);
+  const restricted = { id: 'iniziale', categories: ['origin'], entries: [{ target: 'feat.synthetic.extra' }] };
+  assert.deepEqual(updateProperty(restricted, 'anyEligible', undefined), restricted);
+  assert.deepEqual(updateProperty({...restricted, anyEligible: true}, 'anyEligible', undefined), restricted);
+  assert.deepEqual(updateProperty(restricted, 'anyEligible', true), {...restricted, anyEligible: true});
+});
+
+test('replacement reference proposals follow the replacement kind and keep the base schema', () => {
+  const level = resolveSchema(dataSchema('class').properties.levels.items);
+  const replacement = resolveSchema(level.properties.replacements.items);
+  assert.equal(initialValue(replacement).kind, 'feat');
+  const baseTarget = replacement.properties.options.items.properties.entry.properties.target;
+  for (const kind of ['feat', 'spell']) {
+    const scoped = Object.fromEntries(objectFields(replacement, { kind }));
+    const target = scoped.options.items.properties.entry.properties.target;
+    assert.deepEqual(target['x-target-kinds'], [kind]);
+    assert.equal(target.pattern, baseTarget.pattern);
+    assert.deepEqual(scoped.options.items.required, ['id', 'entry']);
+    assert.ok(scoped.options.items.properties.prerequisites);
+  }
+  assert.deepEqual(baseTarget['x-target-kinds'], ['feat', 'spell']);
+});
+
+test('spellcasting offers either regular slots or pact slots and can repair legacy conflicts', () => {
+  for (const kind of ['class', 'subclass']) {
+    const spellcasting = resolveSchema(dataSchema(kind).properties.spellcasting);
+    assert.deepEqual(initialValue(spellcasting.properties.contribution), { divisor: 1, rounding: 'up' });
+    const names = value => objectFields(spellcasting, value).map(([field]) => field);
+    assert.ok(names({}).includes('slots') && names({}).includes('pact'));
+    assert.ok(names({ pact: {} }).includes('pact') && !names({ pact: {} }).includes('slots'));
+    assert.ok(names({ slots: [] }).includes('slots') && !names({ slots: [] }).includes('pact'));
+    assert.ok(names({ slots: [], pact: {} }).includes('slots') && names({ slots: [], pact: {} }).includes('pact'));
+  }
+});
+
+test('mechanical fields and their enum values have Italian labels', () => {
+  assert.equal(fieldLabel('multiclassChoices'), 'Scelte multiclasse');
+  assert.equal(fieldLabel('featChoices'), 'Scelte di talenti');
+  assert.equal(fieldLabel('count', 'pact'), 'Numero di slot del patto');
+  assert.equal(optionLabel('up'), 'Per eccesso');
+  assert.equal(optionLabel('down'), 'Per difetto');
+  assert.equal(optionLabel('feat'), 'Talento');
+  assert.equal(optionLabel('spell'), 'Incantesimo');
 });
