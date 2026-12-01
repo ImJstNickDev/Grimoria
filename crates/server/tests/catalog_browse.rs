@@ -649,3 +649,79 @@ async fn illustrations_follow_exact_entry_and_revision_permissions(db: PgPool) {
         StatusCode::NOT_FOUND
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn historic_item_keeps_independent_fields_when_its_base_is_unavailable(db: PgPool) {
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let app = grimoria_server::platform::router(db.clone());
+    let (dm, owner) = account(&db, "owner").await;
+    let (recipient, player) = account(&db, "member").await;
+    let (peer, _) = account(&db, "member").await;
+    let campaign = campaign_with_members(&db, dm, recipient, peer).await;
+
+    let mut base = rule("glass", "case", "Glass case");
+    base["kind"] = json!("item");
+    base["id"] = json!("item.glass.case");
+    let mut item = rule("glass", "casket", "Clockwork casket");
+    item["kind"] = json!("magic-item");
+    item["id"] = json!("magic-item.glass.casket");
+    let charges = json!({"maximum":7,"recharge":"daily"});
+    let link = json!({"target":base["id"]});
+    item["data"] = json!({"base":link,"charges":charges,"rarity":"rare",
+        "grants":[{"kind":"entry","entry":link,"quantity":3}]});
+    let release = install(
+        &app,
+        &owner,
+        pack(
+            "fixture.glass",
+            "1.0.0",
+            vec![source("glass", "system", "glass")],
+            vec![base, item],
+        ),
+    )
+    .await;
+    let catalog = format!("/api/v1/campaigns/{campaign}/catalog");
+    let lock_url = format!("{catalog}/lock");
+    let detail_url =
+        format!("{catalog}/entries/magic-item.glass.casket?releaseId={release}&revision=1");
+    assert_eq!(
+        request(
+            &app,
+            &owner,
+            Method::PUT,
+            &lock_url,
+            json!({"ruleset":"2024","releaseIds":[release]})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let active = get(&app, &player, &detail_url).await;
+    assert_eq!(active["data"]["base"], link);
+    assert_eq!(active["data"]["grants"][0]["quantity"], 3);
+
+    sqlx::query("INSERT INTO grimoria.catalog_references(id,campaign_id,account_id,consumer,release_id,entry_id,revision)
+        VALUES($1,$2,$3,'Scheda sintetica',$4,'magic-item.glass.casket',1)")
+        .bind(Uuid::new_v4()).bind(campaign).bind(recipient).bind(release).execute(&db).await.unwrap();
+    assert_eq!(
+        request(
+            &app,
+            &owner,
+            Method::PUT,
+            &lock_url,
+            json!({"ruleset":"2024","releaseIds":[]})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let historical = get(&app, &player, &detail_url).await;
+    assert_eq!(
+        historical["data"],
+        json!({"charges":charges,"rarity":"rare","grants":[]})
+    );
+    assert!(!historical.to_string().contains("item.glass.case"));
+}

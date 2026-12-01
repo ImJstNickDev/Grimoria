@@ -8,7 +8,7 @@ use axum::{
 };
 use grimoria_compendium::{Entry, domain_schema::creature_token};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
@@ -61,6 +61,19 @@ fn contains_hidden_reference(value: &Value, allowed: &HashSet<String>) -> bool {
     }
 }
 
+fn project_fields(fields: &mut Map<String, Value>, allowed: &HashSet<String>) {
+    fields.retain(|field, value| {
+        if matches!(
+            field.as_str(),
+            "rows" | "options" | "prerequisites" | "modifiers" | "grants"
+        ) && let Some(items) = value.as_array_mut()
+        {
+            items.retain(|item| !contains_hidden_reference(item, allowed));
+        }
+        project_links(value, allowed)
+    });
+}
+
 // Rows and choices carry labels, cell text, grants and prerequisites alongside
 // their target. Hide an inaccessible option as a unit and keep its siblings.
 fn project_links(value: &mut Value, allowed: &HashSet<String>) -> bool {
@@ -76,16 +89,7 @@ fn project_links(value: &mut Value, allowed: &HashSet<String>) -> bool {
             {
                 return false;
             }
-            object.retain(|field, value| {
-                if matches!(
-                    field.as_str(),
-                    "rows" | "options" | "prerequisites" | "modifiers" | "grants"
-                ) && let Some(items) = value.as_array_mut()
-                {
-                    items.retain(|item| !contains_hidden_reference(item, allowed));
-                }
-                project_links(value, allowed)
-            });
+            project_fields(object, allowed);
             if let (Some(min), Some(max), Some(options)) = (
                 object.get("min").and_then(Value::as_u64),
                 object.get("max").and_then(Value::as_u64),
@@ -134,9 +138,10 @@ pub(super) async fn get(
             "vtt":{"size":token.size,"tokenAsset":token.token_asset,"footprint":token.footprint}})
     } else {
         let allowed = detail.allowed_targets.into_iter().collect();
-        if !project_links(&mut entry.data, &allowed) {
-            entry.data = json!({});
-        }
+        // The root describes the authorized entry. Its independent fields,
+        // such as charges and a link to a base item, are projected separately.
+        let fields = entry.data.as_object_mut().ok_or_else(Problem::internal)?;
+        project_fields(fields, &allowed);
         let release_id = &detail.release_id;
         let mut illustrations = Vec::with_capacity(entry.illustrations.len());
         for (index, image) in entry.illustrations.iter().enumerate() {
