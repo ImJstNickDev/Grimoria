@@ -624,7 +624,11 @@ async fn guided_migration_keeps_nested_selections_and_requires_applied_dependenc
     );
     assert_eq!(independent["build"]["choices"], sheet["build"]["choices"]);
     command["expectedSheetRevision"] = independent["revision"].clone();
-    command["selectedRefs"] = json!([reference(CLASS, "1.0.0", 1), reference(ITEM, "1.0.0", 1)]);
+    command["selectedRefs"] = json!([
+        reference(CLASS, "1.0.0", 1),
+        reference(ITEM, "1.0.0", 1),
+        reference(GOLD, "1.0.0", 1)
+    ]);
     let (status, migrated) = request(&app, &dm, Method::POST, &apply, command).await;
     assert_eq!(status, StatusCode::OK, "{migrated}");
     assert_eq!(
