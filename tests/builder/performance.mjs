@@ -4,7 +4,7 @@ import { cpus, platform, release, totalmem } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
-import { installBuilderProbe, measure } from './performance-browser.mjs';
+import { calibrateNetwork, installBuilderProbe, measure } from './performance-browser.mjs';
 import { summarize } from './performance-report.mjs';
 
 function integer(name, fallback) {
@@ -63,6 +63,7 @@ try {
     const discard = action.warmup ?? warmup;
     for (let index = 0; index < count + discard; index++) {
       const { target, ...options } = await action.measurement(index);
+      result.networkCalibration ??= await calibrateNetwork(action.page);
       const sample = await measure(action.page, target, options);
       if (index < discard) warmupSamples.push(sample);
       else samples.push(sample);
