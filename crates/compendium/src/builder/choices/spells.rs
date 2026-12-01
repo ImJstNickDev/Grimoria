@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::builder::SpellPurpose;
+use crate::builder::{EntryRef, SpellPurpose};
 
 use super::{CatalogEntry, Evaluation, Grant, Group, dynamic_choices};
 
@@ -68,50 +68,110 @@ impl<'a> Evaluation<'a> {
         group.selection_track = Some(track);
     }
 
-    pub(super) fn add_preparation_refills(&mut self) {
+    pub(super) fn add_preparation_refills(
+        &mut self,
+        current_class: &EntryRef,
+        new_preparations: usize,
+    ) {
         let mut refills = Vec::new();
-        for (reference, automatic) in &mut self.always_prepared {
+        for (reference, automatic) in &self.always_prepared {
             let Some(&class_level) = self.class_levels.get(reference) else {
                 continue;
             };
             let class_key = reference.key();
             let track = format!("{}/{}", class_key, dynamic_choices::PREPARED_SELECTION);
-            let Some(choices) = self.tracks.get_mut(&track) else {
+            let Some(choices) = self.tracks.get(&track) else {
                 continue;
             };
             let scope = format!(
                 "levels/{class_key}/{class_level}/preparation/{}",
                 self.level
             );
-            if self.replay && self.level <= self.baseline {
+            let id = format!(
+                "{class_key}/{scope}/{}",
+                dynamic_choices::PREPARATION_REFILL
+            );
+            let recorded = if self.replay && self.level <= self.baseline {
                 // Replay a recovery already recorded by newer builds. An older
                 // frozen sheet can reclaim the slot at its first new level.
-                let id = format!(
-                    "{class_key}/{scope}/{}",
-                    dynamic_choices::PREPARATION_REFILL
-                );
-                if self.input.choices.get(&id).is_none_or(Vec::is_empty) {
+                let Some(options) = self
+                    .input
+                    .choices
+                    .get(&id)
+                    .filter(|options| !options.is_empty())
+                else {
                     continue;
-                }
-            }
-            let mut released = BTreeSet::new();
-            for (entry, grants) in automatic {
-                if choices.remove(entry) {
-                    if let Some(grant) = grants.first_mut() {
-                        grant.releases_preparation = true;
-                    }
-                    released.insert(entry.clone());
-                }
-            }
+                };
+                Some(options.len())
+            } else {
+                None
+            };
+            let released: BTreeSet<_> = automatic
+                .keys()
+                .filter(|entry| choices.contains(*entry))
+                .cloned()
+                .collect();
             if !released.is_empty() {
-                refills.push((reference.clone(), track, scope, class_level, released));
+                refills.push((
+                    reference.clone(),
+                    track,
+                    scope,
+                    class_level,
+                    id,
+                    recorded,
+                    released,
+                ));
             }
         }
 
-        for (class, track, scope, class_level, released) in refills {
+        for (class, track, scope, class_level, id, recorded, released) in refills {
             let Some(owner) = self.catalog.get(&class) else {
                 continue;
             };
+            let mut definition = dynamic_choices::restore_preparation(
+                self.catalog,
+                owner,
+                class_level,
+                released.len(),
+                &track,
+            );
+            let capacity = recorded.unwrap_or_else(|| {
+                // Keep enough candidates for the ordinary preparations gained
+                // at this level. An unavailable recovery can be offered later.
+                let reserved = if &class == current_class {
+                    new_preparations
+                } else {
+                    0
+                };
+                let eligible =
+                    serde_json::from_value::<Group>(definition.clone()).map_or(0, |group| {
+                        group
+                            .options
+                            .iter()
+                            .filter(|option| {
+                                self.option_issues(owner, option, &id, false).is_empty()
+                            })
+                            .count()
+                    });
+                eligible.saturating_sub(reserved)
+            });
+            let released: BTreeSet<_> = released.into_iter().take(capacity).collect();
+            if released.is_empty() {
+                continue;
+            }
+            for entry in &released {
+                if let Some(known) = self.tracks.get_mut(&track) {
+                    known.remove(entry);
+                }
+                if let Some(grant) = self
+                    .always_prepared
+                    .get_mut(&class)
+                    .and_then(|automatic| automatic.get_mut(entry))
+                    .and_then(|grants| grants.first_mut())
+                {
+                    grant.releases_preparation = true;
+                }
+            }
             // Keep the earlier choices in history. The automatic spell can no
             // longer serve as an ordinary preparation or as the target of a swap.
             self.selected = std::mem::take(&mut self.selected)
@@ -121,13 +181,8 @@ impl<'a> Evaluation<'a> {
                         || self.selection_track(selection.origin) != Some(track.as_str())
                 })
                 .collect();
-            let definition = dynamic_choices::restore_preparation(
-                self.catalog,
-                owner,
-                class_level,
-                released.len(),
-                &track,
-            );
+            definition["min"] = released.len().into();
+            definition["max"] = released.len().into();
             self.add_choice(owner, &scope, &definition);
         }
     }

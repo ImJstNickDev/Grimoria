@@ -512,6 +512,14 @@ fn a_later_automatic_spell_frees_its_historical_preparation_slot() {
     assert!(!legacy.choices.iter().any(|row| row.id == refill_id));
     assert!(!legacy.always_prepared_spells[0].releases_preparation);
     build.classes.push(caster.reference.clone());
+    let restricted_catalog = catalog
+        .iter()
+        .filter(|entry| entry.reference != filler.reference)
+        .cloned()
+        .collect::<Vec<_>>();
+    let restricted =
+        grimoria_compendium::builder::evaluate_advancement(&restricted_catalog, &build, 2);
+    assert!(!restricted.choices.iter().any(|row| row.level == 3));
     let new_level = grimoria_compendium::builder::evaluate_advancement(&catalog, &build, 2);
     let recovered = new_level
         .choices
