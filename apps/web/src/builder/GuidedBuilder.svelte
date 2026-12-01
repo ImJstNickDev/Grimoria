@@ -43,6 +43,9 @@
 
   const uid = $props.id();
   let heading = $state<HTMLHeadingElement>();
+  let footer = $state<HTMLElement>();
+  let footerHeight = $state(0);
+  let footerInFlow = $state(false);
   let focusedStep: WizardStep | undefined;
   const visited = $derived(visitedWizardSteps(evaluation));
   const index = $derived(visited.findIndex(item => item.id === step));
@@ -67,9 +70,34 @@
     if (focusedStep && focusedStep !== step) heading?.focus();
     focusedStep = step;
   });
+
+  $effect(() => {
+    const toolbar = footer;
+    if (!toolbar) return;
+    const viewport = window.visualViewport;
+    const measure = () => {
+      const height = toolbar.getBoundingClientRect().height;
+      const visibleHeight = viewport?.height ?? window.innerHeight;
+      // Pinching the page scales the visible height. The keyboard reduces the available screen space.
+      const keyboardInset = window.innerHeight - visibleHeight * (viewport?.scale ?? 1);
+      footerHeight = height;
+      footerInFlow = keyboardInset >= 80 || visibleHeight < height * 3;
+    };
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(toolbar);
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+    };
+  });
 </script>
 
-<div class="guided-builder">
+<div class="guided-builder" style:--wizard-footer-space={footerInFlow ? '0px' : `${footerHeight}px`}>
   <header class="wizard-heading">
     <p id={uid + '-position'} class="campaign-muted">Passo {phase} di {wizardPhaseCount}</p>
     <h2 id={uid + '-step'} tabindex="-1" aria-describedby={uid + '-position'} bind:this={heading}>{current.label}</h2>
@@ -159,7 +187,7 @@
     {@render feedback?.()}
   </section>
 
-  <footer class="builder-footer wizard-footer">
+  <footer class="builder-footer wizard-footer" class:footer-in-flow={footerInFlow} bind:this={footer}>
     <nav aria-label="Navigazione della creazione guidata" class="campaign-actions wizard-actions">
       <button type="button" disabled={!previous || backDisabled} onclick={() => { if (previous) onStep(previous.id); }}>
         <span aria-hidden="true">←</span> Indietro

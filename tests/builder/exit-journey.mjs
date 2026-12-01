@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { campaignName, createDraft, saveDraft } from './support.mjs';
 
 const button = (parent, name) => parent.getByRole('button', { name, exact: typeof name === 'string' });
@@ -31,6 +33,75 @@ async function openExit(page) {
   await dialog.waitFor();
   await assertFocus(button(dialog, 'Annulla'));
   return dialog;
+}
+
+async function inspectWizardFooter(page) {
+  const nav = page.getByRole('navigation', { name: 'Navigazione della creazione guidata' });
+  const footer = nav.locator('..');
+  for (const step of ['Classe', 'Background', 'Punteggi di caratteristica']) {
+    await button(nav, 'Avanti').tap();
+    await assertFocus(heading(page, step));
+  }
+  await page.getByLabel('Metodo per i punteggi', { exact: true }).selectOption('physical-rolls');
+  const lastScore = page.getByLabel('Base Carisma', { exact: true });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.evaluate(() => window.scrollTo(0, 100));
+  await page.waitForFunction(() => window.scrollY > 0);
+  for (const name of ['Indietro', 'Salva bozza', 'Avanti']) {
+    const bounds = await button(nav, name).boundingBox();
+    assert.ok(bounds && bounds.height >= 44 && bounds.y >= 0 && bounds.y + bounds.height <= 801, name);
+  }
+  const artifacts = process.env.GRIMORIA_BUILDER_ARTIFACTS;
+  if (artifacts) {
+    await mkdir(artifacts, { recursive: true });
+    await page.screenshot({ path: join(artifacts, 'footer-punteggi-360.png'), animations: 'disabled' });
+  }
+  const behindToolbar = await lastScore.evaluate(input => {
+    const toolbar = document.querySelector('.wizard-footer');
+    window.scrollBy(0, input.getBoundingClientRect().top - toolbar.getBoundingClientRect().top - 2);
+    return input.getBoundingClientRect().top > toolbar.getBoundingClientRect().top;
+  });
+  assert.equal(behindToolbar, true);
+  await page.getByLabel('Base Saggezza', { exact: true }).evaluate(input => input.focus({ preventScroll: true }));
+  await page.keyboard.press('Tab');
+  await assertFocus(lastScore);
+  const focusedScore = await lastScore.boundingBox();
+  const toolbarAtFocus = await footer.boundingBox();
+  assert.ok(focusedScore && toolbarAtFocus && focusedScore.y + focusedScore.height <= toolbarAtFocus.y + 1,
+    'Tab mostra il campo raggiunto sopra la barra');
+
+  await lastScore.evaluate(input => input.scrollIntoView({ block: 'end' }));
+  const scoreBounds = await lastScore.boundingBox();
+  const stickyFooter = await footer.boundingBox();
+  assert.ok(scoreBounds && stickyFooter && scoreBounds.y + scoreBounds.height <= stickyFooter.y + 1);
+
+  await lastScore.focus();
+  await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    Object.defineProperty(viewport, 'height', { value: 260, configurable: true });
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  try {
+    assert.equal(await footer.evaluate(element => getComputedStyle(element).position), 'static');
+    await assertFocus(lastScore);
+    await lastScore.fill('12');
+    assert.equal(await lastScore.inputValue(), '12');
+  } finally {
+    await page.evaluate(() => {
+      const viewport = window.visualViewport;
+      delete viewport.height;
+      viewport.dispatchEvent(new Event('resize'));
+    });
+  }
+  assert.equal(await footer.evaluate(element => getComputedStyle(element).position), 'sticky');
+  for (const viewport of [{ width: 820, height: 1180 }, { width: 1180, height: 820 }]) {
+    await page.setViewportSize(viewport);
+    await lastScore.evaluate(input => input.scrollIntoView({ block: 'end' }));
+    const score = await lastScore.boundingBox();
+    const toolbar = await footer.boundingBox();
+    assert.ok(toolbar && toolbar.y + toolbar.height <= viewport.height + 1);
+    assert.ok(score && score.y + score.height <= toolbar.y + 1);
+  }
 }
 
 export async function guidedExitJourney({ exitBuilder: actor, path }) {
@@ -202,6 +273,13 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     await roster.waitFor();
     const { value: winner } = await actor.request(drafts + '/' + conflictingSave.id);
     assert.deepEqual([winner.revision, winner.name, winner.wizardStep], [competingSave.revision, 'Modifica concorrente', 'species']);
+
+    const footerDraft = await begin(page, drafts);
+    await inspectWizardFooter(page);
+    dialog = await openExit(page);
+    await button(dialog, 'Scarta nuova bozza').click();
+    await roster.waitFor();
+    await actor.request(drafts + '/' + footerDraft.id, { status: 404 });
   } finally {
     await page.close();
   }
