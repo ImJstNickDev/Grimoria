@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, errorMessage } from '../ui/api';
   import AccountRow from './AccountRow.svelte';
   import type { Account, ManagedAccount } from './account';
@@ -17,9 +17,10 @@
   interface Props {
     viewer: Account;
     onOwnAccountChange: () => void;
+    creating: boolean;
   }
 
-  let { viewer, onOwnAccountChange }: Props = $props();
+  let { viewer, onOwnAccountChange, creating = $bindable() }: Props = $props();
   let accounts = $state<ManagedAccount[]>();
   let invites = $state<InstanceInvite[]>();
   let accountsError = $state('');
@@ -27,9 +28,9 @@
   let maxUses = $state<number | undefined>(1);
   let expiresInHours = $state<number | undefined>(72);
   let loadingInvites = $state(false);
-  let creating = $state(false);
   let newLink = $state('');
   let newInviteId = $state('');
+  let disposed = false;
   let copyMessage = $state('');
   let copied = $state(false);
   let revoking = $state('');
@@ -39,6 +40,7 @@
   let refreshButton = $state<HTMLButtonElement>();
   const dates = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short' });
   const owner = $derived(viewer.role === 'owner');
+  const uncopiedInvite = $derived(owner && Boolean(newLink) && !copied);
 
   async function loadAccounts(signal?: AbortSignal) {
     accountsError = '';
@@ -54,7 +56,10 @@
     loadingInvites = true;
     invitesError = '';
     try {
-      invites = (await api<{ invites: InstanceInvite[] }>('/admin/invites', { signal })).invites;
+      const next = (await api<{ invites: InstanceInvite[] }>('/admin/invites', { signal })).invites;
+      if (disposed || !owner || signal?.aborted) return;
+      invites = next;
+      if (newInviteId && !next.some(invite => invite.id === newInviteId && !invite.revoked)) clearInvite();
       statusTime = Date.now();
     } catch (error) {
       if (!signal?.aborted) invitesError = errorMessage(error, 'Impossibile caricare gli inviti.');
@@ -66,7 +71,7 @@
   $effect(() => {
     if (!owner) {
       invites = undefined;
-      newLink = '';
+      clearInvite();
       return;
     }
     const controller = new AbortController();
@@ -84,6 +89,12 @@
     };
   });
 
+  onDestroy(() => {
+    disposed = true;
+    creating = false;
+    clearInvite();
+  });
+
   function updateAccount(updated: ManagedAccount) {
     accounts = accounts?.map((row) => row.id === updated.id ? updated : row);
     if (updated.id === viewer.id) onOwnAccountChange();
@@ -91,7 +102,8 @@
 
   async function createInvite(event: SubmitEvent) {
     event.preventDefault();
-    if (creating || revoking || loadingInvites) return;
+    if (!owner || creating || revoking || loadingInvites) return;
+    if (uncopiedInvite && !window.confirm('Vuoi creare un altro invito? Il link di registrazione precedente andrà perso.')) return;
     creating = true;
     invitesError = '';
     copyMessage = '';
@@ -101,6 +113,7 @@
         method: 'POST',
         body: { maxUses, expiresInHours },
       });
+      if (disposed || !owner) return;
       copied = false;
       newInviteId = invite.id;
       newLink = new URL(inviteFragment('register', token), window.location.origin).href;
@@ -113,25 +126,39 @@
     } catch (error) {
       invitesError = errorMessage(error, 'Impossibile creare l’invito. Verifica durata e utilizzi.');
     } finally {
-      creating = false;
+      if (!disposed) creating = false;
     }
   }
 
   async function copyInvite() {
+    const link = newLink;
     try {
-      await navigator.clipboard.writeText(newLink);
+      await navigator.clipboard.writeText(link);
+      if (newLink !== link) return;
       copied = true;
       copyMessage = 'Link copiato.';
     } catch {
+      if (newLink !== link) return;
       linkField?.focus();
       linkField?.select();
       copyMessage = 'Copia il link dal campo selezionato.';
     }
   }
 
-  async function hideInvite() {
+  function clearInvite() {
     newLink = '';
+    newInviteId = '';
     copyMessage = '';
+    copied = false;
+  }
+
+  function copySelection(event: ClipboardEvent) {
+    const field = event.currentTarget as HTMLInputElement;
+    if (field.selectionStart === 0 && field.selectionEnd === field.value.length) copied = true;
+  }
+
+  async function hideInvite() {
+    clearInvite();
     await tick();
     createButton?.focus();
   }
@@ -144,7 +171,7 @@
 
     try {
       await api(`/admin/invites/${invite.id}`, { method: 'DELETE', body: {} });
-      if (newInviteId === invite.id) newLink = '';
+      if (newInviteId === invite.id) clearInvite();
       await loadInvites();
     } catch (error) {
       invitesError = errorMessage(error, 'Impossibile revocare l’invito.');
@@ -163,7 +190,8 @@
   }
 </script>
 
-<div class="account-admin" data-pwa-update-blocked={creating || revoking || (newLink && !copied) || (owner && (maxUses !== 1 || expiresInHours !== 72)) ? "" : undefined}>
+<div class="account-admin" data-uncopied-invite={uncopiedInvite ? '' : undefined}
+  data-pwa-update-blocked={creating || revoking || uncopiedInvite || (owner && (maxUses !== 1 || expiresInHours !== 72)) ? "" : undefined}>
   <header class="admin-heading">
     <h1 class="shell-view-title" tabindex="-1">Amministrazione</h1>
     {#if owner}
@@ -207,7 +235,7 @@
         <section class="invite-result" aria-label="Nuovo invito">
           <label class="shell-field">
             Link di registrazione
-            <input value={newLink} readonly spellcheck="false" bind:this={linkField} />
+            <input value={newLink} readonly spellcheck="false" oncopy={copySelection} bind:this={linkField} />
           </label>
           <p>Il link è disponibile qui una sola volta.</p>
           <div class="shell-actions">

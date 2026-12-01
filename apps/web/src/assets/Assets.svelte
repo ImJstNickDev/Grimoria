@@ -29,6 +29,8 @@
   let writing = $state(false);
   let uploads = $state<FileList>();
   let uploadInput = $state<HTMLInputElement>();
+  let section = $state<HTMLDivElement>();
+  let pendingFocus: string | undefined;
   let uploadAudience = $state<Audience>('private');
   let uploadCharacter = $state('');
   let previewId = $state('');
@@ -67,7 +69,33 @@
     message = '';
   }
 
+  function rememberFocus() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && section?.contains(active)) {
+      pendingFocus = active.dataset.assetFocus;
+    }
+  }
+
+  async function restoreFocus(controller: AbortController) {
+    await tick();
+    if (request !== controller || disposed || paused) return;
+    const key = pendingFocus;
+    pendingFocus = undefined;
+    if (!key || !section?.getClientRects().length || document.activeElement !== document.body) return;
+    const control = Array.from(section.querySelectorAll<HTMLElement>('[data-asset-focus]')).find(
+      element => element.dataset.assetFocus === key && !element.matches(':disabled') && element.getClientRects().length,
+    );
+    (control ?? section).focus({ preventScroll: true });
+  }
+
+  // Capture before the invalidated projection is removed for access verification.
+  $effect.pre(() => {
+    void context;
+    untrack(rememberFocus);
+  });
+
   async function refresh() {
+    rememberFocus();
     request?.abort();
     request = undefined;
     projection = undefined;
@@ -108,13 +136,17 @@
       if (error instanceof ApiError && [401, 403, 404].includes(error.status)) clearDraft();
       loadError = errorMessage(error, 'Impossibile caricare gli allegati.');
     } finally {
-      if (request === controller) loading = false;
+      if (request === controller) {
+        loading = false;
+        void restoreFocus(controller);
+      }
     }
   }
 
   $effect(() => {
     const { campaign, manage } = context;
     untrack(() => {
+      if (draftCampaign !== campaign) pendingFocus = undefined;
       if (draftCampaign !== campaign || !manage) clearDraft();
       draftCampaign = campaign;
       void refresh();
@@ -123,9 +155,14 @@
 
   onMount(() => {
     const refreshVisible = () => void refresh();
+    const focusMoved = (event: FocusEvent) => {
+      if (event.target !== document.body) pendingFocus = undefined;
+    };
+    document.addEventListener('focusin', focusMoved);
     const cleanup = () => {
       disposed = true;
       request?.abort();
+      document.removeEventListener('focusin', focusMoved);
       document.removeEventListener('visibilitychange', refreshVisible);
       window.removeEventListener('online', refreshVisible);
       window.removeEventListener('offline', refreshVisible);
@@ -249,6 +286,10 @@
 
 <div
   class="asset-workspace"
+  role="region"
+  aria-label="Allegati"
+  tabindex="-1"
+  bind:this={section}
   aria-busy={loading}
   data-pwa-update-blocked={writing || (canManage && (uploads?.length || editingId || deletingId || uploadAudience !== 'private')) ? '' : undefined}
 >
@@ -256,7 +297,7 @@
     <p role="status">Caricamento degli allegati…</p>
   {:else if loadError}
     <p role="alert">{loadError}</p>
-    <button type="button" onclick={() => void refresh()}>Riprova</button>
+    <button type="button" data-asset-focus="retry" onclick={() => void refresh()}>Riprova</button>
   {:else if current}
     {#if canManage}
       <form class="upload" onsubmit={upload} aria-busy={writing && mutationTarget === 'upload'}>
@@ -266,14 +307,14 @@
         </div>
         <label class="file">
           File
-          <input type="file" accept={acceptedFiles} bind:this={uploadInput} bind:files={uploads} disabled={writing} required={!uploads?.length} />
+          <input type="file" data-asset-focus="upload-file" accept={acceptedFiles} bind:this={uploadInput} bind:files={uploads} disabled={writing} required={!uploads?.length} />
         </label>
-        <AudienceFields bind:audience={uploadAudience} bind:characterId={uploadCharacter} {characters} disabled={writing} />
+        <AudienceFields bind:audience={uploadAudience} bind:characterId={uploadCharacter} focusPrefix="upload" {characters} disabled={writing} />
         {#if mutationError && mutationTarget === 'upload'}
           <p class="error" role="alert">{mutationError}</p>
         {/if}
         <div class="actions">
-          <button type="submit" class="primary" disabled={writing}>Carica</button>
+          <button type="submit" class="primary" data-asset-focus="upload-submit" disabled={writing}>Carica</button>
         </div>
       </form>
     {/if}
@@ -295,14 +336,14 @@
               </div>
               <div class="actions">
                 {#if asset.mediaType.startsWith('image/')}
-                  <button type="button" aria-expanded={previewAsset?.id === asset.id} aria-label={`${previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'} di ${asset.name}`} onclick={() => togglePreview(asset.id)}>
+                  <button type="button" data-asset-focus={asset.id + '-preview'} aria-expanded={previewAsset?.id === asset.id} aria-label={`${previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'} di ${asset.name}`} onclick={() => togglePreview(asset.id)}>
                     {previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'}
                   </button>
                 {/if}
-                <a class="button" href={contentUrl(asset.id)} download={asset.name} aria-label={`Scarica ${asset.name}`}>Scarica</a>
+                <a class="button" data-asset-focus={asset.id + '-download'} href={contentUrl(asset.id)} download={asset.name} aria-label={`Scarica ${asset.name}`}>Scarica</a>
                 {#if canManage}
-                  <button type="button" disabled={writing} aria-label={`Modifica visibilità di ${asset.name}`} onclick={() => edit(asset)}>Visibilità</button>
-                  <button type="button" disabled={writing} aria-label={`Elimina ${asset.name}`} onclick={() => { deletingId = asset.id; editingId = ''; message = ''; mutationError = ''; }}>
+                  <button type="button" data-asset-focus={asset.id + '-edit'} disabled={writing} aria-label={`Modifica visibilità di ${asset.name}`} onclick={() => edit(asset)}>Visibilità</button>
+                  <button type="button" data-asset-focus={asset.id + '-delete'} disabled={writing} aria-label={`Elimina ${asset.name}`} onclick={() => { deletingId = asset.id; editingId = ''; message = ''; mutationError = ''; }}>
                     Elimina
                   </button>
                 {/if}
@@ -321,11 +362,11 @@
 
             {#if canManage && editingId === asset.id}
               <form class="edit" onsubmit={(event) => updateAudience(event, asset.id)} aria-busy={writing && mutationTarget === 'audience'}>
-                <AudienceFields bind:audience bind:characterId {characters} disabled={writing} />
+                <AudienceFields bind:audience bind:characterId focusPrefix={asset.id} {characters} disabled={writing} />
                 {#if mutationError && mutationTarget === 'audience'}<p class="error" role="alert">{mutationError}</p>{/if}
                 <div class="actions">
-                  <button type="submit" class="primary" disabled={writing}>Salva visibilità</button>
-                  <button type="button" disabled={writing} onclick={() => { editingId = ''; mutationError = ''; }}>Annulla</button>
+                  <button type="submit" class="primary" data-asset-focus={asset.id + '-save'} disabled={writing}>Salva visibilità</button>
+                  <button type="button" data-asset-focus={asset.id + '-cancel-edit'} disabled={writing} onclick={() => { editingId = ''; mutationError = ''; }}>Annulla</button>
                 </div>
               </form>
             {:else if canManage && deletingId === asset.id}
@@ -333,8 +374,8 @@
                 <p>Eliminare «{asset.name}» per tutti?</p>
                 {#if mutationError && mutationTarget === 'delete'}<p class="error" role="alert">{mutationError}</p>{/if}
                 <div class="actions">
-                  <button class="danger" type="button" disabled={writing} onclick={() => void remove(asset.id)}>Elimina allegato</button>
-                  <button type="button" disabled={writing} onclick={() => { deletingId = ''; mutationError = ''; }}>Annulla</button>
+                  <button class="danger" type="button" data-asset-focus={asset.id + '-confirm-delete'} disabled={writing} onclick={() => void remove(asset.id)}>Elimina allegato</button>
+                  <button type="button" data-asset-focus={asset.id + '-cancel-delete'} disabled={writing} onclick={() => { deletingId = ''; mutationError = ''; }}>Annulla</button>
                 </div>
               </div>
             {/if}
@@ -531,7 +572,7 @@
     color: #efb4ad;
   }
 
-  :is(button, input, .button):focus-visible {
+  :is(button, input, .button, .asset-workspace):focus-visible {
     outline: 2px solid var(--focus, var(--gold));
     outline-offset: 3px;
   }

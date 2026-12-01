@@ -23,6 +23,7 @@
   let offlineReady = $state(false);
   let platform = $state(false);
   let showStatus = $state(false);
+  let shellTitle = $state('');
 
   const timeFormatter = new Intl.DateTimeFormat('it-IT', { timeStyle: 'medium' });
   const installContext = getInstallContext(navigator);
@@ -147,6 +148,12 @@
   });
 </script>
 
+<svelte:head>
+  <title>{showStatus || (!platform && serverCheck && serverCheck.kind !== 'ready')
+    ? 'Grimoria · Stato del server'
+    : shellTitle ? 'Grimoria · ' + shellTitle : 'Grimoria'}</title>
+</svelte:head>
+
 <header class="masthead">
   <div class="masthead-inner">
     <div class="brand">
@@ -217,7 +224,7 @@
 {/if}
 
 <Shell checkedAt={serverCheck?.kind === 'ready' ? checkedAt : undefined}
-  hidden={showStatus} onAvailability={(available) => platform = available} />
+  hidden={showStatus} onAvailability={(available) => platform = available} bind:contextTitle={shellTitle} />
 
 <main id="server-status" hidden={platform && !showStatus}>
   {#if showManualInstall && (!platform || showStatus)}
