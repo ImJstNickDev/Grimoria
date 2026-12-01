@@ -114,6 +114,83 @@ async fn get(app: &Router, cookie: &str, path: &str) -> Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn builder_catalog_searches_only_active_visible_options(db: PgPool) {
+    let url = db.connect_options().to_url_lossy();
+    grimoria_storage::migrate(url.as_str()).await.unwrap();
+    let app = grimoria_server::platform::router(db.clone());
+    let (dm, owner) = account(&db, "owner").await;
+    let (recipient, player) = account(&db, "member").await;
+    let (other, _) = account(&db, "member").await;
+    let campaign = campaign_with_members(&db, dm, recipient, other).await;
+    let base = format!("/api/v1/campaigns/{campaign}");
+    let catalog = format!("{base}/builder/catalog");
+    sqlx::query("INSERT INTO grimoria.campaign_modules(campaign_id,module_id,enabled) VALUES($1,'character-builder',true)")
+        .bind(campaign)
+        .execute(&db)
+        .await
+        .unwrap();
+    let response = get(&app, &player, &catalog).await;
+    assert_eq!(
+        response,
+        json!({"configured":false,"entries":[],"nextOffset":null})
+    );
+
+    let mut shield = rule("modern", "light", "Amber Shield");
+    shield["kind"] = json!("item");
+    shield["id"] = json!("item.modern.light");
+    shield["translations"]["en"]["aliases"] = json!(["Wheel beacon"]);
+    shield["translations"]["it"] =
+        json!({"name":"Faro","description":"Esempio sintetico","aliases":[]});
+    let mut hidden = shield.clone();
+    hidden["id"] = json!("item.modern.vault");
+    hidden["visibility"] = json!("dm");
+    let mut old = shield.clone();
+    old["id"] = json!("item.past.light");
+    old["source"] = json!("past");
+    let release = install(
+        &app,
+        &owner,
+        pack(
+            "synthetic.search",
+            "1.0.0",
+            vec![
+                source("past", "2014", "phb"),
+                source("modern", "2024", "phb"),
+            ],
+            vec![shield, hidden, old],
+        ),
+    )
+    .await;
+    let (status, lock) = request(
+        &app,
+        &owner,
+        Method::PUT,
+        &format!("{base}/catalog/lock"),
+        json!({"ruleset":"2024","releaseIds":[release]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lock}");
+
+    let query = format!("{catalog}?kind=item&q=wheel%20bea&limit=1");
+    assert_eq!(
+        get(&app, &player, &query).await,
+        json!({"configured":true,"nextOffset":null,"entries":[{
+            "reference":{"packId":"synthetic.search","packVersion":"1.0.0",
+                         "entryId":"item.modern.light","revision":1},
+            "kind":"item","name":"Faro","source":"modern","sourceName":"modern","edition":"2024"
+        }]})
+    );
+    assert_eq!(get(&app, &owner, &query).await["nextOffset"], 1);
+    let next = get(&app, &owner, &format!("{query}&offset=1")).await;
+    assert_eq!(
+        next["entries"][0]["reference"]["entryId"],
+        "item.modern.vault"
+    );
+    assert_eq!(next["nextOffset"], Value::Null);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn campaign_catalog_is_scoped_localized_and_stable_across_lock_changes(db: PgPool) {
     let url = db.connect_options().to_url_lossy();
     grimoria_storage::migrate(url.as_str()).await.unwrap();
@@ -589,10 +666,28 @@ async fn illustrations_follow_exact_entry_and_revision_permissions(db: PgPool) {
         read_image(&app, &player, &private, "image/png").await,
         files[3].1
     );
+    let sync_url = format!("/api/v1/campaigns/{campaign}/sync");
+    let before_player = get(&app, &player, &sync_url).await["sync"]["cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before_peer = get(&app, &peer, &sync_url).await["sync"]["cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         update_grant(Method::DELETE).await.unwrap().status(),
         StatusCode::NO_CONTENT
     );
+    let recipient_events = get(&app, &player, &format!("{sync_url}?cursor={before_player}")).await;
+    assert_eq!(recipient_events["sync"]["mode"], "replay");
+    assert_eq!(
+        recipient_events["sync"]["events"][0]["kind"],
+        "catalog.concealed"
+    );
+    let peer_events = get(&app, &peer, &format!("{sync_url}?cursor={before_peer}")).await;
+    assert_eq!(peer_events["sync"]["events"], json!([]));
+    assert_eq!(peer_events["sync"]["cursor"], before_peer);
     assert_eq!(
         request(&app, &player, Method::GET, &private, Value::Null)
             .await

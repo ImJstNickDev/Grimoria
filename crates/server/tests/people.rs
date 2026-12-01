@@ -483,3 +483,243 @@ async fn name_grants_follow_the_exact_active_character_and_respect_revocation(db
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(!denied.to_string().contains(name));
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn builder_adopts_an_active_legacy_identity_without_bypassing_campaign_rules(db: PgPool) {
+    use serde_json::json;
+
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let (app, _web) = app(db.clone());
+    let dm = actor(&db, "builder-dm", "Il Dungeon Master").await;
+    let player = actor(&db, "builder-owner", "Giocatore").await;
+    let other = actor(&db, "builder-other", "Altra persona").await;
+    let campaign = campaign(&db, &dm, &[&player, &other]).await;
+    let legacy = create(&app, &player, &campaign, "Personaggio esistente").await;
+    assert_eq!(
+        transition(&app, &player, &campaign, &legacy, "activate")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let legacy_other = create(&app, &other, &campaign, "Personaggio inattivo").await;
+
+    let campaign_id = Uuid::parse_str(campaign.rsplit('/').next().unwrap()).unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.campaign_catalog_locks(campaign_id,ruleset) VALUES($1,'2024')",
+    )
+    .bind(campaign_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let drafts = format!("{campaign}/builder/drafts");
+    let start = json!({"mode":"transcription","legacyCharacterId":legacy});
+    assert_eq!(
+        request(&app, &other, "POST", &drafts, start.clone())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, draft) = request(&app, &player, "POST", &drafts, start).await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    assert_eq!(draft["name"], "Personaggio esistente");
+    assert_eq!(draft["legacyCharacterId"], legacy);
+
+    let url = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    assert_eq!(
+        request(&app, &other, "GET", &url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, &dm, "GET", &url, Value::Null).await.0,
+        StatusCode::OK
+    );
+    let update = json!({"name":"Personaggio esistente", "build":{}, "revision":draft["revision"],
+        "transcription":{"level":7,"hitPoints":{"current":14,"maximum":22,"temporary":0},
+           "resources":[],"coins":{"cp":0,"sp":0,"ep":0,"gp":42,"pp":0},"items":[],"effects":[],"corrections":[],"references":[]}});
+    let (status, updated) = request(&app, &player, "PUT", &url, update.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(
+        request(&app, &player, "PUT", &url, update).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        request(&app, &player, "GET", &url, Value::Null).await.1["revision"],
+        updated["revision"]
+    );
+
+    assert_eq!(
+        request(
+            &app,
+            &other,
+            "POST",
+            &format!("{campaign}/characters"),
+            json!({"name":"Scorciatoia"})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        transition(&app, &other, &campaign, &legacy_other, "activate")
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (status, sheet) = request(
+        &app,
+        &player,
+        "POST",
+        &format!("{url}/activate"),
+        json!({"revision":updated["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sheet}");
+    assert_eq!(sheet["id"], legacy);
+    assert_eq!(sheet["state"]["hitPoints"]["current"], 14);
+    assert_eq!(sheet["history"][0]["action"], "activated");
+    assert_eq!(
+        roster(&app, &player, &campaign).await["activeCharacterId"],
+        legacy
+    );
+    assert_eq!(
+        transition(&app, &player, &campaign, &legacy, "archive")
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        request(
+            &app,
+            &other,
+            "GET",
+            &format!("{campaign}/characters/{legacy}/sheet"),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn retracting_a_catalog_entry_filters_saved_projections_but_keeps_sheet_pins(db: PgPool) {
+    use serde_json::json;
+
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let (app, _web) = app(db.clone());
+    let dm = actor(&db, "projection-dm", "Il Dungeon Master").await;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let player = actor(&db, "projection-player", "Giocatore").await;
+    let campaign = campaign(&db, &dm, &[&player]).await;
+    let entry = "item.synth.segreto";
+    let hidden_name = "Sigillo Segreto Sintetico";
+    let pack = json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.projection","name":"Synthetic Projection","version":"1.0.0",
+            "languages":["en"],"dependencies":[],"sources":[{"id":"synth","name":"Synth","edition":"system","family":"synth"}]},
+        "entries":[{"id":entry,"source":"synth","kind":"item","revision":1,"visibility":"dm",
+            "translations":{"en":{"name":hidden_name,"description":"Synthetic","aliases":[]}},"data":{},"relations":[]}]
+    });
+    let (status, installed) =
+        request(&app, &dm, "POST", "/api/v1/admin/catalog/install", pack).await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    let release = installed["releaseId"].as_str().unwrap();
+    assert_eq!(
+        request(
+            &app,
+            &dm,
+            "PUT",
+            &format!("{campaign}/catalog/lock"),
+            json!({"ruleset":"2024","releaseIds":[release]})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let grant = format!(
+        "{campaign}/catalog/entries/{entry}/revelations/{}?releaseId={release}",
+        player.id
+    );
+    assert!(
+        request(&app, &dm, "PUT", &grant, json!({}))
+            .await
+            .0
+            .is_success()
+    );
+
+    let drafts = format!("{campaign}/builder/drafts");
+    let (status, draft) = request(
+        &app,
+        &player,
+        "POST",
+        &drafts,
+        json!({"mode":"transcription","name":"Giocabile"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_url = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    let reference =
+        json!({"packId":"synthetic.projection","packVersion":"1.0.0","entryId":entry,"revision":1});
+    let (status, saved) = request(&app, &player, "PUT", &draft_url, json!({"revision":draft["revision"],
+        "name":"Giocabile","build":{},"transcription":{"level":1,"hitPoints":{"current":5,"maximum":9},
+            "items":[{"id":Uuid::new_v4(),"name":hidden_name,"quantity":1,"reference":reference}]}})).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, sheet) = request(
+        &app,
+        &player,
+        "POST",
+        &format!("{draft_url}/activate"),
+        json!({"revision":saved["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sheet}");
+    assert_eq!(sheet["state"]["items"][0]["name"], hidden_name);
+    assert_eq!(sheet["references"][0]["name"], hidden_name);
+    let character: Uuid = serde_json::from_value(sheet["id"].clone()).unwrap();
+    let sheet_url = format!("{campaign}/characters/{character}/sheet");
+    sqlx::query("UPDATE grimoria.character_sheet_history SET details=$2 WHERE character_id=$1")
+        .bind(character)
+        .bind(json!({"replacement":{"reference":reference,"name":hidden_name}}))
+        .execute(&db)
+        .await
+        .unwrap();
+
+    assert!(
+        request(&app, &dm, "DELETE", &grant, Value::Null)
+            .await
+            .0
+            .is_success()
+    );
+    for url in [&draft_url, &drafts, &sheet_url] {
+        let (status, response) = request(&app, &player, "GET", url, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert!(!response.to_string().contains(entry), "{url} {response}");
+        assert!(
+            !response.to_string().contains(hidden_name),
+            "{url} {response}"
+        );
+    }
+    let (_, after) = request(&app, &player, "GET", &sheet_url, Value::Null).await;
+    assert_eq!(after["state"]["hitPoints"]["current"], 5);
+    assert_eq!(
+        request(&app, &dm, "GET", &sheet_url, Value::Null).await.1["state"]["items"][0]["name"],
+        hidden_name
+    );
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grimoria.catalog_references WHERE character_id=$1",
+    )
+    .bind(character)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 1);
+}

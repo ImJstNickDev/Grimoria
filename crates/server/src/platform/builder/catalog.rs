@@ -1,0 +1,265 @@
+use std::collections::BTreeMap;
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::HeaderMap,
+};
+use grimoria_compendium::{
+    Relation,
+    builder::{CatalogEntry, EntryRef},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{FromRow, PgPool, Postgres, Transaction, types::Json as SqlJson};
+use uuid::Uuid;
+
+use super::storage;
+use crate::platform::{Problem, Result};
+
+#[cfg(test)]
+#[path = "catalog/tests.rs"]
+mod tests;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Metadata {
+    pub reference: EntryRef,
+    pub kind: String,
+    pub name: String,
+    pub source: String,
+    pub source_name: String,
+    pub edition: String,
+}
+
+pub(super) struct ResolvedEntry {
+    pub metadata: Metadata,
+    pub release_id: Uuid,
+    pub engine: CatalogEntry,
+}
+
+#[derive(Default)]
+pub(super) struct ResolvedCatalog {
+    active: BTreeMap<EntryRef, ResolvedEntry>,
+    pinned: BTreeMap<EntryRef, ResolvedEntry>,
+}
+
+impl ResolvedCatalog {
+    pub(super) fn find_active(&self, reference: &EntryRef) -> Option<&ResolvedEntry> {
+        self.active.get(reference)
+    }
+
+    pub(super) fn find(&self, reference: &EntryRef) -> Option<&ResolvedEntry> {
+        self.pinned
+            .get(reference)
+            .or_else(|| self.active.get(reference))
+    }
+
+    pub(super) fn entries(&self) -> Vec<CatalogEntry> {
+        self.active
+            .values()
+            .chain(self.pinned.values())
+            .map(|entry| entry.engine.clone())
+            .collect()
+    }
+}
+
+#[derive(FromRow)]
+struct Row {
+    release_id: Uuid,
+    pack_id: String,
+    version: String,
+    entry_id: String,
+    revision: i32,
+    kind: String,
+    name: String,
+    source_id: String,
+    source_name: String,
+    edition: String,
+    data: Value,
+    relations: SqlJson<Vec<Relation>>,
+    dependencies: SqlJson<BTreeMap<String, String>>,
+    selectable: bool,
+}
+
+impl From<Row> for ResolvedEntry {
+    fn from(row: Row) -> Self {
+        let reference = EntryRef {
+            pack_id: row.pack_id,
+            pack_version: row.version,
+            entry_id: row.entry_id,
+            revision: row.revision,
+        };
+        let engine = CatalogEntry {
+            reference: reference.clone(),
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            data: row.data,
+            relations: row.relations.0,
+            dependencies: row.dependencies.0,
+            selectable: row.selectable,
+        };
+        Self {
+            metadata: Metadata {
+                reference,
+                kind: row.kind,
+                name: row.name,
+                source: row.source_id,
+                source_name: row.source_name,
+                edition: row.edition,
+            },
+            release_id: row.release_id,
+            engine,
+        }
+    }
+}
+
+const MECHANICAL_KINDS: &[&str] = &[
+    "class",
+    "subclass",
+    "progression",
+    "resource",
+    "feature",
+    "option",
+    "species",
+    "lineage",
+    "trait",
+    "background",
+    "feat",
+    "spell",
+    "currency",
+    "item",
+    "weapon",
+    "armor",
+    "shield",
+    "equipment",
+    "magic-item",
+    "action",
+    "condition",
+    "effect",
+    "rule",
+    "damage-type",
+    "language",
+    "skill",
+    "proficiency",
+];
+
+pub(super) async fn active(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+) -> Result<ResolvedCatalog> {
+    resolve(tx, campaign, account, is_dm, None, MECHANICAL_KINDS, &[]).await
+}
+
+pub(super) async fn active_for(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    references: &[EntryRef],
+) -> Result<ResolvedCatalog> {
+    if references.is_empty() {
+        return Ok(ResolvedCatalog::default());
+    }
+    resolve(tx, campaign, account, is_dm, None, &[], references).await
+}
+
+pub(super) async fn with_pins(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    character: Uuid,
+) -> Result<ResolvedCatalog> {
+    resolve(
+        tx,
+        campaign,
+        account,
+        is_dm,
+        Some(character),
+        MECHANICAL_KINDS,
+        &[],
+    )
+    .await
+}
+
+async fn resolve(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    character: Option<Uuid>,
+    kinds: &[&str],
+    references: &[EntryRef],
+) -> Result<ResolvedCatalog> {
+    let rows = sqlx::query_as::<_, Row>(include_str!("catalog/resolve.sql"))
+        .bind(campaign)
+        .bind(account)
+        .bind(is_dm)
+        .bind(character)
+        .bind(kinds)
+        .bind(SqlJson(references))
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut resolved = ResolvedCatalog::default();
+    for row in rows {
+        let entry = ResolvedEntry::from(row);
+        let entries = if entry.engine.selectable {
+            &mut resolved.active
+        } else {
+            &mut resolved.pinned
+        };
+        if entries
+            .insert(entry.metadata.reference.clone(), entry)
+            .is_some()
+        {
+            return Err(Problem::internal());
+        }
+    }
+    Ok(resolved)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CatalogQuery {
+    kind: Option<String>,
+    q: Option<String>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+
+pub(super) async fn list(
+    State(db): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+    Query(query): Query<CatalogQuery>,
+) -> Result<Json<Value>> {
+    let (mut tx, viewer) = storage::context(&db, &headers, campaign).await?;
+    let q = query.q.as_deref().unwrap_or("").trim();
+    if q.chars().count() > 256 || q.contains('\0') {
+        return Err(Problem::bad("Testo di ricerca non valido."));
+    }
+    let kind = query.kind.as_deref().filter(|kind| !kind.is_empty());
+    if kind.is_some_and(|kind| kind.len() > 64 || kind.contains('\0')) {
+        return Err(Problem::bad("Categoria non valida."));
+    }
+    let limit = query.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err(Problem::bad("La pagina può contenere da 1 a 200 voci."));
+    }
+
+    let result = sqlx::query_scalar(include_str!("catalog/list.sql"))
+        .bind(campaign)
+        .bind(viewer.account)
+        .bind(viewer.is_dm)
+        .bind(kind)
+        .bind(q)
+        .bind(i64::from(query.offset.unwrap_or_default()))
+        .bind(i64::from(limit))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}

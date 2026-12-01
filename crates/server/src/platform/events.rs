@@ -18,7 +18,7 @@ mod tests;
 
 pub use audit::audit;
 pub use commands::{CommandEnvelope, CommandResult, command_authenticated};
-pub use outbox::{LiveEvent, Sync, changed, invalidate, invalidate_for, sync};
+pub use outbox::{LiveEvent, Sync, changed, changed_for, invalidate, invalidate_for, sync};
 
 #[cfg(test)]
 use commands::command_in;

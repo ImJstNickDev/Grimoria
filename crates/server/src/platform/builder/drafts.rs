@@ -1,0 +1,565 @@
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+};
+use grimoria_compendium::{
+    builder::{BuilderInput, Diagnostic},
+    check_text_encoding,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Postgres, Transaction};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::{
+    catalog,
+    policy::{self, ArmorClassInput, GuidedEvaluation},
+    projection, storage,
+    transcription::{self, Transcription, TranscriptionEvaluation},
+};
+use crate::platform::{
+    Problem, Result,
+    events::{audit, invalidate},
+};
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new()
+        .route(
+            "/api/v1/campaigns/{campaign}/builder/drafts",
+            get(list).post(create),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/builder/drafts/{draft}",
+            get(read).put(save),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/evaluate",
+            post(preview),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/builder/drafts/{draft}/activate",
+            post(activate),
+        )
+}
+
+type Tx<'a> = Transaction<'a, Postgres>;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Guided,
+    Transcription,
+}
+
+impl Mode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Guided => "guided",
+            Self::Transcription => "transcription",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Start {
+    mode: Mode,
+    name: Option<String>,
+    legacy_character_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Update {
+    revision: i32,
+    name: String,
+    target_level: Option<i16>,
+    build: BuilderInput,
+    #[serde(default)]
+    policy: ArmorClassInput,
+    transcription: Option<Transcription>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Activate {
+    revision: i32,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct Draft {
+    id: Uuid,
+    account_id: Uuid,
+    mode: String,
+    name: String,
+    target_level: i16,
+    revision: i32,
+    build: Value,
+    policy: Value,
+    transcription: Option<Value>,
+    legacy_character_id: Option<Uuid>,
+    character_id: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339")]
+    updated_at: OffsetDateTime,
+    #[sqlx(skip)]
+    evaluation: Option<GuidedEvaluation>,
+}
+
+#[derive(Serialize)]
+struct DraftList {
+    drafts: Vec<Draft>,
+}
+
+#[derive(Serialize)]
+struct Preview {
+    evaluation: Option<GuidedEvaluation>,
+}
+
+fn normalize_name(value: &str) -> Result<String> {
+    let value = value.trim();
+    if value.chars().count() > 100 || value.chars().any(char::is_control) {
+        return Err(Problem::bad(
+            "Il nome deve contenere al massimo 100 caratteri.",
+        ));
+    }
+    Ok(value.into())
+}
+
+fn revision_conflict() -> Problem {
+    Problem::conflict("La bozza è cambiata. Riaprila prima di continuare.")
+}
+
+async fn get_draft(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    draft: Uuid,
+    write: bool,
+) -> Result<Draft> {
+    let query = if write {
+        "SELECT * FROM grimoria.builder_drafts WHERE campaign_id=$1 AND id=$2 AND ($4 OR account_id=$3) FOR UPDATE"
+    } else {
+        "SELECT * FROM grimoria.builder_drafts WHERE campaign_id=$1 AND id=$2 AND ($4 OR account_id=$3) FOR SHARE"
+    };
+    Ok(sqlx::query_as(query)
+        .bind(campaign)
+        .bind(draft)
+        .bind(account)
+        .bind(is_dm)
+        .fetch_one(&mut **tx)
+        .await?)
+}
+
+async fn list(
+    State(pool): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<DraftList>> {
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    let drafts = sqlx::query_as(
+        "SELECT id,account_id,mode,name,target_level,revision,'{}'::jsonb AS build,'{}'::jsonb AS policy,
+           NULL::jsonb AS transcription,legacy_character_id,character_id,updated_at
+        FROM grimoria.builder_drafts WHERE campaign_id=$1 AND ($3 OR account_id=$2) ORDER BY updated_at DESC,id",
+    )
+    .bind(campaign)
+    .bind(viewer.account)
+    .bind(viewer.is_dm)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(DraftList { drafts }))
+}
+
+async fn legacy_target(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+) -> Result<String> {
+    let name = sqlx::query_scalar(
+        "SELECT name FROM grimoria.characters
+        WHERE campaign_id=$1 AND account_id=$2 AND id=$3 AND status<>'archived' FOR UPDATE",
+    )
+    .bind(campaign)
+    .bind(account)
+    .bind(character)
+    .fetch_one(&mut **tx)
+    .await?;
+    let has_sheet: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM grimoria.character_sheets WHERE character_id=$1)",
+    )
+    .bind(character)
+    .fetch_one(&mut **tx)
+    .await?;
+    if has_sheet {
+        return Err(Problem::conflict("Il personaggio ha già una scheda."));
+    }
+    Ok(name)
+}
+
+async fn create(
+    State(pool): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+    Json(input): Json<Start>,
+) -> Result<(StatusCode, Json<Draft>)> {
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    if viewer.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let legacy_name = if let Some(character) = input.legacy_character_id {
+        legacy_target(&mut tx, campaign, viewer.account, character).await?
+    } else {
+        String::new()
+    };
+    let name = normalize_name(input.name.as_deref().unwrap_or(&legacy_name))?;
+    let draft = sqlx::query_as("INSERT INTO grimoria.builder_drafts (id,campaign_id,account_id,mode,name,legacy_character_id)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *")
+        .bind(Uuid::new_v4())
+        .bind(campaign)
+        .bind(viewer.account)
+        .bind(input.mode.as_str())
+        .bind(name)
+        .bind(input.legacy_character_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(draft)))
+}
+
+async fn read(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Draft>> {
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    let mut draft = get_draft(&mut tx, campaign, viewer.account, viewer.is_dm, id, false).await?;
+    if draft.mode == "guided" && draft.character_id.is_none() {
+        let build = deserialize(&draft.build)?;
+        let policy = deserialize(&draft.policy)?;
+        let evaluation = evaluate_guided(&mut tx, campaign, &draft, &build, &policy).await?;
+        draft.build["choices"] = storage::serialize(&evaluation.result.retained_choices)?;
+        draft.build["replacements"] = storage::serialize(&evaluation.result.retained_replacements)?;
+        draft.evaluation = Some(evaluation);
+    }
+    redact_draft(&mut tx, campaign, &viewer, &mut draft).await?;
+    tx.commit().await?;
+    Ok(Json(draft))
+}
+
+async fn redact_draft(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    viewer: &storage::Viewer,
+    draft: &mut Draft,
+) -> Result<()> {
+    let projection = projection::visible(
+        tx,
+        campaign,
+        viewer.account,
+        viewer.is_dm,
+        None,
+        std::iter::once(&draft.build).chain(draft.transcription.iter()),
+        &[],
+    )
+    .await?;
+    projection.redact(&mut draft.build);
+    if let Some(state) = &mut draft.transcription {
+        projection.redact(state);
+    }
+    // Finalized drafts have no live evaluation with which to validate bare option IDs.
+    if projection.restricts_entries() && draft.evaluation.is_none() {
+        draft.build["choices"] = Value::Object(Default::default());
+        draft.build["replacements"] = Value::Object(Default::default());
+    }
+    Ok(())
+}
+
+fn deserialize<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
+    serde_json::from_value(value.clone()).map_err(|_| Problem::internal())
+}
+
+fn validate_body(value: impl Serialize) -> Result<Value> {
+    let value = storage::serialize(value)?;
+    check_text_encoding(&value)
+        .map_err(|_| Problem::bad("Il testo contiene un carattere non valido."))?;
+    Ok(value)
+}
+
+fn prepare_update(draft: &mut Draft, input: &Update) -> Result<()> {
+    if draft.character_id.is_some() || draft.revision != input.revision {
+        return Err(revision_conflict());
+    }
+    if draft.mode == "guided" && input.transcription.is_some() {
+        return Err(Problem::bad("Questa bozza usa la creazione guidata."));
+    }
+    if input.build.classes.len() > 20 {
+        return Err(Problem::bad(
+            "Il personaggio può avere al massimo 20 livelli di classe.",
+        ));
+    }
+    draft.name = normalize_name(&input.name)?;
+    draft.target_level = input
+        .transcription
+        .as_ref()
+        .map(|state| i16::from(state.level))
+        .or(input.target_level)
+        .unwrap_or_else(|| input.build.classes.len().max(1) as i16);
+    if !(1..=20).contains(&draft.target_level) {
+        return Err(Problem::bad(
+            "Il livello iniziale deve essere compreso tra 1 e 20.",
+        ));
+    }
+    Ok(())
+}
+
+async fn evaluate_guided(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    draft: &Draft,
+    build: &BuilderInput,
+    input: &ArmorClassInput,
+) -> Result<GuidedEvaluation> {
+    let catalog = catalog::active(tx, campaign, draft.account_id, false).await?;
+    guided_evaluation(tx, campaign, draft, build, input, &catalog).await
+}
+
+async fn guided_evaluation(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    draft: &Draft,
+    build: &BuilderInput,
+    input: &ArmorClassInput,
+    catalog: &catalog::ResolvedCatalog,
+) -> Result<GuidedEvaluation> {
+    let mut evaluation = policy::evaluate(tx, campaign, draft.id, catalog, build, input).await?;
+    if draft.name.is_empty() {
+        evaluation.result.complete = false;
+        evaluation.result.issues.push(Diagnostic {
+            code: "missing_name".into(),
+            path: "/name".into(),
+            message: "Indica il nome del personaggio.".into(),
+        });
+    }
+    if build.classes.len() != draft.target_level as usize {
+        evaluation.result.complete = false;
+        evaluation.result.issues.push(Diagnostic {
+            code: "incomplete_levels".into(),
+            path: "/classes".into(),
+            message: "Indica una classe per ciascun livello iniziale.".into(),
+        });
+    }
+    Ok(evaluation)
+}
+
+async fn preview(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<Update>,
+) -> Result<Json<Preview>> {
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    let mut draft = get_draft(&mut tx, campaign, viewer.account, false, id, false).await?;
+    prepare_update(&mut draft, &input)?;
+    let evaluation = if draft.mode == "guided" {
+        Some(evaluate_guided(&mut tx, campaign, &draft, &input.build, &input.policy).await?)
+    } else {
+        None
+    };
+    tx.commit().await?;
+    Ok(Json(Preview { evaluation }))
+}
+
+async fn save(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(mut input): Json<Update>,
+) -> Result<Json<Draft>> {
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    let mut draft = get_draft(&mut tx, campaign, viewer.account, false, id, true).await?;
+    prepare_update(&mut draft, &input)?;
+    let evaluation = if draft.mode == "guided" {
+        let catalog = catalog::active(&mut tx, campaign, viewer.account, false).await?;
+        let evaluation = guided_evaluation(
+            &mut tx,
+            campaign,
+            &draft,
+            &input.build,
+            &input.policy,
+            &catalog,
+        )
+        .await?;
+        if input.build.choices == evaluation.result.retained_choices
+            && input.build.replacements == evaluation.result.retained_replacements
+        {
+            Some(evaluation)
+        } else {
+            input.build.choices = evaluation.result.retained_choices;
+            input.build.replacements = evaluation.result.retained_replacements;
+            Some(
+                guided_evaluation(
+                    &mut tx,
+                    campaign,
+                    &draft,
+                    &input.build,
+                    &input.policy,
+                    &catalog,
+                )
+                .await?,
+            )
+        }
+    } else {
+        None
+    };
+    let build = validate_body(input.build)?;
+    let policy = validate_body(input.policy)?;
+    let transcription = input.transcription.map(validate_body).transpose()?;
+    let mut saved: Draft = sqlx::query_as(
+        "UPDATE grimoria.builder_drafts SET name=$4,target_level=$5,build=$6,policy=$7,
+        transcription=$8,revision=revision+1,updated_at=clock_timestamp()
+        WHERE campaign_id=$1 AND id=$2 AND revision=$3 AND character_id IS NULL RETURNING *",
+    )
+    .bind(campaign)
+    .bind(id)
+    .bind(input.revision)
+    .bind(draft.name)
+    .bind(draft.target_level)
+    .bind(build)
+    .bind(policy)
+    .bind(transcription)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(revision_conflict)?;
+    saved.evaluation = evaluation;
+    redact_draft(&mut tx, campaign, &viewer, &mut saved).await?;
+    tx.commit().await?;
+    Ok(Json(saved))
+}
+
+async fn activate(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<Activate>,
+) -> Result<(StatusCode, Json<storage::Sheet>)> {
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    if viewer.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let draft = get_draft(&mut tx, campaign, viewer.account, false, id, true).await?;
+    if draft.character_id.is_some() || draft.revision != input.revision {
+        return Err(revision_conflict());
+    }
+    if draft.name.is_empty() {
+        return Err(Problem::bad("Indica il nome del personaggio."));
+    }
+    let build: BuilderInput = deserialize(&draft.build)?;
+    let (catalog, finalization) = if draft.mode == "transcription" {
+        let transcription: Transcription = deserialize(
+            draft
+                .transcription
+                .as_ref()
+                .ok_or_else(|| Problem::bad("Inserisci lo stato della scheda trascritta."))?,
+        )?;
+        let requested: Vec<_> = transcription
+            .explicit_references()
+            .chain(build.explicit_references())
+            .cloned()
+            .collect();
+        let catalog =
+            catalog::active_for(&mut tx, campaign, viewer.account, false, &requested).await?;
+        let finalization = transcription::evaluate(&transcription, &build, &catalog)?;
+        (catalog, finalization)
+    } else {
+        let catalog = catalog::active(&mut tx, campaign, viewer.account, false).await?;
+        let policy = deserialize(&draft.policy)?;
+        let evaluation =
+            guided_evaluation(&mut tx, campaign, &draft, &build, &policy, &catalog).await?;
+        if !evaluation.result.complete {
+            return Err(Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "incomplete_character",
+                "Completa le scelte e risolvi i requisiti della scheda prima di attivarla.",
+            ));
+        }
+        let finalization = TranscriptionEvaluation {
+            state: super::initial_state::guided(draft.target_level, &evaluation.result, &catalog)?,
+            references: evaluation.result.references.clone(),
+            evaluation: Some(storage::serialize(evaluation)?),
+        };
+        (catalog, finalization)
+    };
+    let character = if let Some(character) = draft.legacy_character_id {
+        legacy_target(&mut tx, campaign, viewer.account, character).await?;
+        sqlx::query("UPDATE grimoria.characters SET name=$2,status='active' WHERE id=$1")
+            .bind(character)
+            .bind(&draft.name)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| {
+                if error
+                    .as_database_error()
+                    .and_then(|database| database.constraint())
+                    == Some("characters_one_active")
+                {
+                    active_slot_conflict()
+                } else {
+                    error.into()
+                }
+            })?;
+        character
+    } else {
+        insert_active(&mut tx, campaign, viewer.account, &draft.name).await?
+    };
+    sqlx::query("INSERT INTO grimoria.character_sheets
+        (character_id,campaign_id,account_id,mode,build,state,evaluation) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        .bind(character).bind(campaign).bind(viewer.account).bind(&draft.mode).bind(draft.build)
+        .bind(finalization.state).bind(finalization.evaluation).execute(&mut *tx).await?;
+    for reference in finalization.references {
+        let entry = catalog
+            .find_active(&reference)
+            .ok_or_else(Problem::internal)?;
+        storage::pin(&mut tx, campaign, viewer.account, character, entry).await?;
+    }
+    sqlx::query("UPDATE grimoria.builder_drafts SET character_id=$2,revision=revision+1,updated_at=clock_timestamp()
+        WHERE id=$1").bind(id).bind(character).execute(&mut *tx).await?;
+    storage::append_history(
+        &mut tx,
+        campaign,
+        character,
+        1,
+        viewer.account,
+        "activated",
+        json!({"draftId":id,"legacy":draft.legacy_character_id.is_some()}),
+    )
+    .await?;
+    audit(
+        &mut tx,
+        viewer.account,
+        Some(campaign),
+        "character.sheet.activated",
+        character,
+    )
+    .await?;
+    invalidate(&mut tx, campaign).await?;
+    let sheet = storage::sheet(&mut tx, campaign, viewer.account, false, character).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(sheet)))
+}
+
+async fn insert_active(tx: &mut Tx<'_>, campaign: Uuid, owner: Uuid, name: &str) -> Result<Uuid> {
+    sqlx::query_scalar("INSERT INTO grimoria.characters (id,campaign_id,account_id,name,status)
+        VALUES ($1,$2,$3,$4,'active') ON CONFLICT (campaign_id,account_id) WHERE status='active' DO NOTHING RETURNING id")
+        .bind(Uuid::new_v4()).bind(campaign).bind(owner).bind(name).fetch_optional(&mut **tx).await?
+        .ok_or_else(active_slot_conflict)
+}
+
+fn active_slot_conflict() -> Problem {
+    Problem::conflict("Hai già un personaggio attivo in questa campagna.")
+}

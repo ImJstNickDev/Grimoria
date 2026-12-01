@@ -13,6 +13,7 @@ use super::{
     auth::{authenticate, authenticate_in},
     campaigns::role_in,
     events::{audit, invalidate, invalidate_for},
+    options::require_module_tx,
 };
 
 pub fn routes() -> Router<PgPool> {
@@ -275,6 +276,7 @@ struct Character {
     account_id: Uuid,
     name: String,
     status: String,
+    sheet_backed: bool,
 }
 
 #[derive(Serialize)]
@@ -298,9 +300,11 @@ async fn list_characters(
     let actor = authenticate_in(&mut tx, &headers).await?;
     let role = role_in(&mut tx, campaign, actor.id).await?;
     let characters = sqlx::query_as(
-        "SELECT id, account_id, name, status FROM grimoria.characters
-        WHERE campaign_id = $1 AND ($2 = 'dm' OR account_id = $3)
-        ORDER BY created_at, id",
+        "SELECT c.id, c.account_id, c.name, c.status, s.character_id IS NOT NULL AS sheet_backed
+        FROM grimoria.characters c
+        LEFT JOIN grimoria.character_sheets s ON s.character_id = c.id
+        WHERE c.campaign_id = $1 AND ($2 = 'dm' OR c.account_id = $3)
+        ORDER BY c.created_at, c.id",
     )
     .bind(campaign)
     .bind(&role)
@@ -325,13 +329,18 @@ async fn create_character(
     if role != "dm" && owner != actor.id {
         return Err(Problem::forbidden());
     }
+    if builder_handles_creation(&mut tx, campaign).await? {
+        return Err(Problem::conflict(
+            "Usa il Builder per creare un personaggio nella campagna.",
+        ));
+    }
     let character: Character = sqlx::query_as(
         "INSERT INTO grimoria.characters (id, campaign_id, account_id, name)
         SELECT $1, m.campaign_id, m.account_id, $4
         FROM grimoria.memberships m
         JOIN grimoria.accounts a ON a.id = m.account_id AND NOT a.suspended
         WHERE m.campaign_id = $2 AND m.account_id = $3 AND m.role = 'player' AND m.revoked_at IS NULL
-        RETURNING id, account_id, name, status",
+        RETURNING id, account_id, name, status, false AS sheet_backed",
     )
     .bind(Uuid::new_v4())
     .bind(campaign)
@@ -381,8 +390,10 @@ async fn transition(
     let mut tx = pool.begin().await?;
     let actor = authenticate_in(&mut tx, headers).await?;
     let role = role_in(&mut tx, campaign, actor.id).await?;
+    let builder_handles_activation =
+        next_status == "active" && builder_handles_creation(&mut tx, campaign).await?;
     let mut character: Character = sqlx::query_as(
-        "SELECT c.id, c.account_id, c.name, c.status
+        "SELECT c.id, c.account_id, c.name, c.status, false AS sheet_backed
         FROM grimoria.characters c
         JOIN grimoria.memberships m ON m.campaign_id = c.campaign_id
             AND m.account_id = c.account_id AND m.role = 'player' AND m.revoked_at IS NULL
@@ -398,9 +409,26 @@ async fn transition(
     .await?
     .ok_or_else(Problem::missing)?;
 
+    // Check after taking the character lock so concurrent adoption is visible.
+    character.sheet_backed = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM grimoria.character_sheets WHERE character_id=$1)",
+    )
+    .bind(character.id)
+    .fetch_one(&mut *tx)
+    .await?;
     if character.status == next_status {
         tx.commit().await?;
         return Ok(character);
+    }
+    if character.sheet_backed {
+        return Err(Problem::conflict(
+            "Gestisci lo stato del personaggio dalla sua scheda.",
+        ));
+    }
+    if builder_handles_activation {
+        return Err(Problem::conflict(
+            "Usa il Builder per attivare un personaggio nella campagna.",
+        ));
     }
     if character.status == "archived" {
         return Err(Problem::conflict(
@@ -434,6 +462,23 @@ async fn transition(
     tx.commit().await?;
     character.status = next_status.into();
     Ok(character)
+}
+
+async fn builder_handles_creation(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+) -> Result<bool> {
+    match require_module_tx(tx, campaign, "character-builder").await {
+        Ok(()) => {}
+        Err(problem) if problem.status == StatusCode::NOT_FOUND => return Ok(false),
+        Err(problem) => return Err(problem),
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM grimoria.campaign_catalog_locks WHERE campaign_id=$1)",
+    )
+    .bind(campaign)
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 async fn invalidate_character_lists(
