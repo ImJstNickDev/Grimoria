@@ -1,6 +1,7 @@
 //! Shared Content Pack v1 model, offline validation and archive reader.
 
 pub mod archive;
+pub mod builder;
 pub mod domain_schema;
 mod model;
 mod relations;

@@ -1,0 +1,228 @@
+//! Choices whose candidates come from a typed catalog selection rather than a fixed list.
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+
+use super::{Catalog, CatalogEntry, EntryRef, progression};
+
+fn rows<'a>(object: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    object[key].as_array().into_iter().flatten()
+}
+
+fn target<'a>(
+    catalog: &Catalog<'a>,
+    owner: &CatalogEntry,
+    reference: &Value,
+) -> Option<&'a CatalogEntry> {
+    catalog.target(&owner.reference, reference["target"].as_str()?)
+}
+
+fn progression_maximum(track: &CatalogEntry, class_level: u8) -> u64 {
+    rows(&track.data, "levels")
+        .take_while(|row| {
+            row["level"]
+                .as_u64()
+                .is_some_and(|level| level <= class_level.into())
+        })
+        .last()
+        .and_then(|row| row["maximum"].as_u64())
+        .unwrap_or_default()
+}
+
+fn track_maximum(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    reference: &Value,
+    class_level: u8,
+) -> u64 {
+    target(catalog, owner, reference)
+        .filter(|entry| entry.kind == "progression")
+        .map_or(0, |track| progression_maximum(track, class_level))
+}
+
+fn spell_ceiling(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    declaration: &Value,
+    class_level: u8,
+) -> u64 {
+    rows(declaration, "slots")
+        .filter(|row| track_maximum(catalog, owner, &row["progression"], class_level) > 0)
+        .filter_map(|row| row["level"].as_u64())
+        .max()
+        .unwrap_or_else(|| {
+            let pact = &declaration["pact"];
+            if track_maximum(catalog, owner, &pact["count"], class_level) > 0 {
+                track_maximum(catalog, owner, &pact["level"], class_level)
+            } else {
+                0
+            }
+        })
+}
+
+pub(crate) fn class_progressions<'a>(
+    catalog: &Catalog<'a>,
+    owner: &CatalogEntry,
+) -> BTreeSet<&'a EntryRef> {
+    let declaration = &owner.data["spellcasting"];
+    ["cantrips", "prepared", "spellbook"]
+        .into_iter()
+        .map(|field| &declaration[field])
+        .chain(rows(declaration, "slots").map(|slot| &slot["progression"]))
+        .chain([&declaration["pact"]["count"], &declaration["pact"]["level"]])
+        .filter_map(|reference| target(catalog, owner, reference))
+        .flat_map(|track| {
+            let resource = target(catalog, track, &track.data["resource"]);
+            std::iter::once(&track.reference).chain(resource.map(|entry| &entry.reference))
+        })
+        .collect()
+}
+
+fn spell_list<'a>(
+    catalog: &Catalog<'a>,
+    owner: &CatalogEntry,
+    list: &Value,
+) -> Vec<&'a CatalogEntry> {
+    let related_class = match list.get("class") {
+        None if list.is_null() && owner.kind == "class" => Some(&owner.reference),
+        Some(reference) => target(catalog, owner, reference).map(|row| &row.reference),
+        None => None,
+    };
+    let explicit: BTreeSet<_> = rows(list, "entries")
+        .filter_map(|reference| target(catalog, owner, reference))
+        .map(|row| &row.reference)
+        .collect();
+    catalog
+        .entries()
+        .filter(|spell| {
+            spell.kind == "spell"
+                && (explicit.contains(&spell.reference)
+                    || related_class.is_some_and(|class| {
+                        spell.relations.iter().any(|edge| {
+                            edge.kind == "addToSpellList"
+                                && edge.target == class.entry_id
+                                && catalog
+                                    .target(&spell.reference, &edge.target)
+                                    .is_some_and(|row| row.reference == *class)
+                        })
+                    }))
+        })
+        .collect()
+}
+
+fn option(entry: &CatalogEntry) -> Value {
+    json!({
+        "id": entry.reference.key(),
+        "entry": {"target": entry.reference.entry_id},
+        "resolvedEntry": entry.reference,
+    })
+}
+
+fn group(id: &str, label: &str, count: u64, options: Vec<Value>) -> Value {
+    json!({"id": id, "label": label, "min": count, "max": count, "options": options, "dynamic": true})
+}
+
+fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -> Vec<Value> {
+    let Some(declaration) = owner.data.get("spellcasting") else {
+        return Vec::new();
+    };
+    let fields = [
+        ("cantrips", "spell-cantrips", "Trucchetti"),
+        ("spellbook", "spellbook", "Libro degli incantesimi"),
+        ("prepared", "spells-prepared", "Incantesimi preparati"),
+    ];
+    let gains: Vec<_> = fields
+        .into_iter()
+        .filter_map(|(field, id, label)| {
+            let reference = &declaration[field];
+            let current = track_maximum(catalog, owner, reference, class_level);
+            let prior = track_maximum(catalog, owner, reference, class_level.saturating_sub(1));
+            let count = current.saturating_sub(prior);
+            (count > 0).then_some((field, id, label, count))
+        })
+        .collect();
+    if gains.is_empty() {
+        return Vec::new();
+    }
+    let spells = spell_list(catalog, owner, &declaration["list"]);
+    let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
+    let scope = owner.reference.key();
+    let mut choices = Vec::new();
+    for (field, id, label, count) in gains {
+        let track = format!("{scope}/{id}");
+        let options = spells
+            .iter()
+            .filter_map(|entry| {
+                let level = entry.data["level"].as_u64()?;
+                let allowed = if field == "cantrips" {
+                    level == 0
+                } else {
+                    (1..=ceiling).contains(&level)
+                };
+                if !allowed {
+                    return None;
+                }
+                let mut choice = option(entry);
+                choice["excludeTrack"] = json!(track);
+                if field == "prepared" && declaration.get("spellbook").is_some() {
+                    choice["requiresTrack"] = json!(format!("{scope}/spellbook"));
+                }
+                Some(choice)
+            })
+            .collect();
+        let mut choice = group(id, label, count, options);
+        choice["selectionTrack"] = json!(track);
+        choices.push(choice);
+    }
+    choices
+}
+
+fn feat_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, level: &Value) -> Vec<Value> {
+    rows(level, "featChoices")
+        .filter_map(|declaration| {
+            let id = format!("feat-{}", declaration["id"].as_str()?);
+            let any_eligible = declaration["anyEligible"] == true;
+            let categories: BTreeSet<_> = rows(declaration, "categories")
+                .filter_map(Value::as_str)
+                .collect();
+            let explicit: BTreeSet<_> = rows(declaration, "entries")
+                .filter_map(|reference| target(catalog, owner, reference))
+                .map(|entry| &entry.reference)
+                .collect();
+            let options = catalog
+                .entries()
+                .filter(|entry| {
+                    entry.kind == "feat"
+                        && (explicit.contains(&entry.reference)
+                            || any_eligible
+                            || entry.data["category"]
+                                .as_str()
+                                .is_some_and(|category| categories.contains(category)))
+                })
+                .map(|entry| {
+                    let mut choice = option(entry);
+                    choice["excludeOwned"] = json!(entry.data["repeatable"] != true);
+                    choice
+                })
+                .collect();
+            Some(group(
+                &id,
+                "Talento",
+                declaration["count"].as_u64().unwrap_or(1),
+                options,
+            ))
+        })
+        .collect()
+}
+
+pub(crate) fn class_choices(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    class_level: u8,
+) -> Vec<Value> {
+    let mut choices = spell_choices(catalog, owner, class_level);
+    if let Some(level) = progression::level_records(owner, class_level) {
+        choices.extend(feat_choices(catalog, owner, level));
+    }
+    choices
+}

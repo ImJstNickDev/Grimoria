@@ -1,0 +1,284 @@
+//! Deterministic Character Builder over an already authorized, versioned catalog.
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::Relation;
+
+mod choices;
+mod dynamic_choices;
+mod mechanics;
+mod progression;
+mod stats;
+
+pub use mechanics::{Ability, Modifier, ModifierOperation, Prerequisite, Target};
+pub use progression::{LevelStep, ReplacementInput};
+pub use stats::{
+    AbilityAssignment, AbilityEvaluation, AbilityMethod, Contribution, DerivedResource,
+    DerivedStatistics, DerivedValue, PointBuy, Proficiency,
+};
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntryRef {
+    pub pack_id: String,
+    pub pack_version: String,
+    pub entry_id: String,
+    pub revision: i32,
+}
+
+impl EntryRef {
+    pub fn key(&self) -> String {
+        format!(
+            "{}@{}@{}@{}",
+            self.entry_id, self.pack_id, self.pack_version, self.revision
+        )
+    }
+}
+
+/// The server supplies only content visible to the requesting member. A historical
+/// reference can participate in replay but may not be offered as a fresh selection.
+#[derive(Clone, Debug)]
+pub struct CatalogEntry {
+    pub reference: EntryRef,
+    pub kind: String,
+    pub name: String,
+    pub data: Value,
+    pub relations: Vec<Relation>,
+    pub dependencies: BTreeMap<String, String>,
+    pub selectable: bool,
+}
+
+pub(crate) struct Catalog<'a> {
+    entries: BTreeMap<&'a EntryRef, &'a CatalogEntry>,
+    by_id: BTreeMap<&'a str, Vec<&'a CatalogEntry>>,
+    historical: BTreeSet<EntryRef>,
+}
+
+impl<'a> Catalog<'a> {
+    fn new(rows: &'a [CatalogEntry]) -> Self {
+        let entries: BTreeMap<_, _> = rows.iter().map(|row| (&row.reference, row)).collect();
+        let mut by_id = BTreeMap::<_, Vec<_>>::new();
+        for row in entries.values() {
+            by_id
+                .entry(row.reference.entry_id.as_str())
+                .or_default()
+                .push(*row);
+        }
+        Self {
+            entries,
+            by_id,
+            historical: BTreeSet::new(),
+        }
+    }
+
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &'a CatalogEntry> + '_ {
+        self.entries.values().copied()
+    }
+
+    pub(crate) fn get(&self, reference: &EntryRef) -> Option<&'a CatalogEntry> {
+        self.entries.get(reference).copied()
+    }
+
+    pub(crate) fn is_selectable(&self, reference: &EntryRef) -> bool {
+        self.get(reference).is_some_and(|entry| entry.selectable)
+    }
+
+    fn with_history(mut self, references: &BTreeSet<EntryRef>) -> Self {
+        self.historical.clone_from(references);
+        self
+    }
+
+    pub(crate) fn target(&self, source: &EntryRef, id: &str) -> Option<&'a CatalogEntry> {
+        let source = self.get(source)?;
+        let rows = self.by_id.get(id)?;
+        let allowed = |row: &&CatalogEntry| {
+            row.selectable || !source.selectable || self.historical.contains(&row.reference)
+        };
+        if let Some(local) = rows.iter().copied().filter(allowed).find(|row| {
+            row.reference.pack_id == source.reference.pack_id
+                && row.reference.pack_version == source.reference.pack_version
+        }) {
+            return Some(local);
+        }
+
+        let mut dependencies = rows.iter().copied().filter(allowed).filter(|row| {
+            source.dependencies.get(&row.reference.pack_id) == Some(&row.reference.pack_version)
+        });
+        let choice = dependencies.next()?;
+        dependencies.next().is_none().then_some(choice)
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct BuilderInput {
+    pub species: Option<EntryRef>,
+    pub background: Option<EntryRef>,
+    pub classes: Vec<EntryRef>,
+    pub abilities: Option<AbilityAssignment>,
+    pub choices: BTreeMap<String, Vec<String>>,
+    pub equipped: Vec<EntryRef>,
+    pub hp_rolls: BTreeMap<u8, u8>,
+    pub replacements: BTreeMap<String, ReplacementInput>,
+    #[serde(skip)]
+    pub historical_references: BTreeSet<EntryRef>,
+    #[serde(skip)]
+    pub transcribed_scores: BTreeMap<String, i32>,
+    #[serde(skip)]
+    pub overrides: BTreeMap<String, f64>,
+    #[serde(skip)]
+    pub prerequisite_waivers: BTreeSet<EntryRef>,
+}
+
+impl BuilderInput {
+    pub fn explicit_references(&self) -> impl Iterator<Item = &EntryRef> {
+        self.species
+            .iter()
+            .chain(&self.background)
+            .chain(&self.classes)
+            .chain(&self.equipped)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Diagnostic {
+    pub path: String,
+    pub code: String,
+    pub message: String,
+}
+
+impl Diagnostic {
+    pub(crate) fn new(
+        path: impl Into<String>,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Benefit {
+    Entry { entry: EntryRef, quantity: u64 },
+    Proficiency { entry: EntryRef },
+    Modifier { modifier: Modifier },
+    Resource { entry: EntryRef, amount: u64 },
+    Rule { description: String },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedGrant {
+    pub source: EntryRef,
+    pub level: u8,
+    pub benefit: Benefit,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_granted_by: Vec<GrantOrigin>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantOrigin {
+    pub source: EntryRef,
+    pub level: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChoiceView {
+    pub id: String,
+    pub level: u8,
+    pub source: EntryRef,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_track: Option<String>,
+    pub min: usize,
+    pub max: usize,
+    pub options: Vec<ChoiceOptionView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChoiceOptionView {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<EntryRef>,
+    pub name: String,
+    pub available: bool,
+    pub issues: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClassLevel {
+    pub class: EntryRef,
+    pub level: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacementView {
+    pub id: String,
+    pub level: u8,
+    pub source: EntryRef,
+    pub kind: String,
+    pub options: Vec<ChoiceOptionView>,
+    pub candidates: Vec<ChoiceView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedReplacement {
+    pub id: String,
+    pub level: u8,
+    pub source: EntryRef,
+    pub removed: EntryRef,
+    pub acquired: EntryRef,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuilderResult {
+    pub complete: bool,
+    pub issues: Vec<Diagnostic>,
+    pub references: Vec<EntryRef>,
+    pub levels: Vec<LevelStep>,
+    pub class_levels: Vec<ClassLevel>,
+    pub choices: Vec<ChoiceView>,
+    pub retained_choices: BTreeMap<String, Vec<String>>,
+    pub replacements: Vec<ReplacementView>,
+    pub applied_replacements: Vec<AppliedReplacement>,
+    pub retained_replacements: BTreeMap<String, ReplacementInput>,
+    pub abilities: Option<AbilityEvaluation>,
+    pub stats: DerivedStatistics,
+    pub grants: Vec<AppliedGrant>,
+}
+
+pub fn evaluate(catalog: &[CatalogEntry], input: &BuilderInput) -> BuilderResult {
+    choices::evaluate(
+        &Catalog::new(catalog).with_history(&input.historical_references),
+        input,
+        0,
+    )
+}
+
+/// In a transcription the past need not be reconstructed. This leaves historical
+/// choices optional while applying any known previous choices at their own levels.
+pub fn evaluate_advancement(
+    catalog: &[CatalogEntry],
+    input: &BuilderInput,
+    baseline: u8,
+) -> BuilderResult {
+    choices::evaluate(
+        &Catalog::new(catalog).with_history(&input.historical_references),
+        input,
+        baseline,
+    )
+}

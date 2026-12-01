@@ -1,0 +1,452 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{Catalog, CatalogEntry, EntryRef};
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelStep {
+    pub level: u8,
+    pub class: EntryRef,
+    pub class_level: u8,
+}
+
+pub(crate) fn plan(catalog: &Catalog<'_>, classes: &[EntryRef]) -> Vec<LevelStep> {
+    let mut class_levels = BTreeMap::new();
+    classes
+        .iter()
+        .take(20)
+        .enumerate()
+        .map(|(index, reference)| {
+            let class_level = if catalog
+                .get(reference)
+                .is_some_and(|entry| entry.kind == "class")
+            {
+                let count = class_levels.entry(reference).or_insert(0);
+                *count += 1;
+                *count
+            } else {
+                0
+            };
+            LevelStep {
+                level: index as u8 + 1,
+                class: reference.clone(),
+                class_level,
+            }
+        })
+        .collect()
+}
+
+fn rows(entry: &CatalogEntry) -> impl Iterator<Item = &Value> {
+    entry.data["levels"].as_array().into_iter().flatten()
+}
+
+pub(crate) fn level_records(entry: &CatalogEntry, class_level: u8) -> Option<&Value> {
+    rows(entry).find(|row| row["level"].as_u64() == Some(class_level.into()))
+}
+
+pub(crate) fn first_level(
+    class: &CatalogEntry,
+    record: Option<&Value>,
+    first_character_level: bool,
+) -> Value {
+    if first_character_level {
+        return record.cloned().unwrap_or_else(|| json!({"level": 1}));
+    }
+
+    let mut record = record
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    record.insert("level".into(), json!(1));
+    for (field, multiclass_field) in [
+        ("grants", "multiclassGrants"),
+        ("choices", "multiclassChoices"),
+    ] {
+        record.remove(field);
+        if let Some(value) = class.data.get(multiclass_field) {
+            record.insert(field.into(), value.clone());
+        }
+    }
+    Value::Object(record)
+}
+
+pub(crate) fn multiclass_prerequisites(class: &CatalogEntry) -> &[Value] {
+    class
+        .data
+        .get("multiclassPrerequisites")
+        .or_else(|| class.data.get("prerequisites"))
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn declared_subclass_level(class: &CatalogEntry) -> Option<u8> {
+    rows(class)
+        .find(|row| {
+            row["subclasses"]
+                .as_array()
+                .is_some_and(|subclasses| !subclasses.is_empty())
+        })?
+        .get("level")?
+        .as_u64()
+        .and_then(|level| level.try_into().ok())
+}
+
+fn subclass_activation_level(class: &CatalogEntry, subclass: &CatalogEntry) -> Option<u8> {
+    declared_subclass_level(class).or_else(|| {
+        let level = rows(subclass).next()?["level"].as_u64()?;
+        level.try_into().ok()
+    })
+}
+
+pub(crate) fn subclass_level_records(
+    subclass: &CatalogEntry,
+    class_level: u8,
+    newly_selected: bool,
+) -> impl Iterator<Item = &Value> {
+    let class_level = u64::from(class_level);
+    rows(subclass).filter(move |row| {
+        row["level"]
+            .as_u64()
+            .is_some_and(|level| level == class_level || (newly_selected && level < class_level))
+    })
+}
+
+pub(crate) fn subclass_choice(
+    catalog: &Catalog<'_>,
+    class: &CatalogEntry,
+    class_level: u8,
+) -> Option<Value> {
+    let options = catalog
+        .entries()
+        .filter(|entry| {
+            entry.kind == "subclass"
+                && entry.data["parent"]["target"]
+                    .as_str()
+                    .and_then(|parent| catalog.target(&entry.reference, parent))
+                    .is_some_and(|parent| parent.reference == class.reference)
+                && subclass_activation_level(class, entry) == Some(class_level)
+        })
+        .map(|entry| {
+            json!({
+                "id": entry.reference.key(),
+                "entry": {"target": entry.reference.entry_id},
+                "resolvedEntry": entry.reference,
+            })
+        })
+        .collect::<Vec<_>>();
+    if options.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "id": "subclass",
+        "min": 1,
+        "max": 1,
+        "options": options,
+    }))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplacementInput {
+    pub choice_id: String,
+    pub old_option: String,
+    pub new_option: String,
+}
+
+pub(crate) fn replacement_option<'a>(
+    declaration: &'a Value,
+    old: &CatalogEntry,
+    new_option: &str,
+) -> Option<&'a Value> {
+    let kind = declaration["kind"].as_str()?;
+    if !matches!(kind, "feat" | "spell") || old.kind != kind {
+        return None;
+    }
+    declaration["options"].as_array()?.iter().find(|option| {
+        option["id"].as_str() == Some(new_option)
+            && option["entry"]["target"].as_str().is_some_and(|target| {
+                target != old.reference.entry_id
+                    && target
+                        .split_once('.')
+                        .is_some_and(|(prefix, _)| prefix == kind)
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builder::{AbilityAssignment, AbilityMethod, Benefit, BuilderInput, evaluate};
+    use crate::domain_schema;
+
+    #[test]
+    fn multiclass_level_keeps_features_without_repeating_initial_gear_or_choices() {
+        let entry = CatalogEntry {
+            reference: EntryRef {
+                pack_id: "lantern".into(),
+                pack_version: "1.0.0".into(),
+                entry_id: "class.lantern.keeper".into(),
+                revision: 1,
+            },
+            kind: "class".into(),
+            name: "Keeper".into(),
+            data: json!({
+                "multiclassGrants": [
+                    {"kind": "proficiency", "entry": {"target": "skill.lantern.navigate"}}
+                ],
+                "levels": [{
+                    "level": 1,
+                    "features": [{"target": "feature.lantern.fold"}],
+                    "grants": [{"kind": "entry", "entry": {"target": "item.lantern.map"}}],
+                    "choices": [{"id": "starting-equipment"}]
+                }]
+            }),
+            relations: Vec::new(),
+            dependencies: BTreeMap::new(),
+            selectable: true,
+        };
+        let row = level_records(&entry, 1);
+        let original = first_level(&entry, row, true);
+        assert_eq!(original["choices"][0]["id"], "starting-equipment");
+        let multiclass = first_level(&entry, row, false);
+        assert!(multiclass["choices"].is_null());
+        assert_eq!(
+            multiclass["grants"][0]["entry"]["target"],
+            "skill.lantern.navigate"
+        );
+        assert_eq!(multiclass["features"][0]["target"], "feature.lantern.fold");
+    }
+
+    fn entry(pack: &str, id: &str, data: Value) -> CatalogEntry {
+        CatalogEntry {
+            reference: EntryRef {
+                pack_id: pack.into(),
+                pack_version: "1.0.0".into(),
+                entry_id: id.into(),
+                revision: 1,
+            },
+            kind: id.split_once('.').unwrap().0.into(),
+            name: id.into(),
+            data,
+            relations: Vec::new(),
+            dependencies: BTreeMap::new(),
+            selectable: true,
+        }
+    }
+
+    #[test]
+    fn interleaved_levels_keep_separate_class_counts_and_sparse_records() {
+        let keeper = entry(
+            "lantern",
+            "class.lantern.keeper",
+            json!({"levels": [{"level": 1}, {"level": 5}]}),
+        );
+        let mapper = entry(
+            "lantern",
+            "class.lantern.mapper",
+            json!({"levels": [{"level": 1}]}),
+        );
+        let history = [
+            &keeper, &keeper, &mapper, &keeper, &mapper, &keeper, &keeper,
+        ]
+        .map(|entry| entry.reference.clone());
+        let entries = [keeper.clone(), mapper];
+        let catalog = Catalog::new(&entries);
+        let steps = plan(&catalog, &history);
+        let level_pairs: Vec<_> = steps
+            .iter()
+            .map(|step| (step.level, step.class_level))
+            .collect();
+        assert_eq!(
+            level_pairs,
+            [(1, 1), (2, 2), (3, 1), (4, 3), (5, 2), (6, 4), (7, 5)]
+        );
+        assert!(level_records(&keeper, steps[1].class_level).is_none());
+        assert_eq!(
+            level_records(&keeper, steps[6].class_level).unwrap()["level"],
+            5
+        );
+    }
+
+    #[test]
+    fn supplemental_subclass_unlocks_at_parent_slot_and_applies_earlier_rows_once() {
+        let keeper = entry(
+            "lantern",
+            "class.lantern.keeper",
+            json!({"levels": [{"level": 3, "subclasses": [{"target": "subclass.lantern.indexer"}]}]}),
+        );
+        let indexer = entry(
+            "lantern",
+            "subclass.lantern.indexer",
+            json!({"parent": {"target": "class.lantern.keeper"}, "levels": [{"level": 3}]}),
+        );
+        let mut reader = entry(
+            "ledger",
+            "subclass.ledger.reader",
+            json!({"parent": {"target": "class.lantern.keeper"}, "levels": [{"level": 1}, {"level": 2}, {"level": 4}]}),
+        );
+        reader.dependencies.insert("lantern".into(), "1.0.0".into());
+        let entries = [keeper.clone(), indexer, reader.clone()];
+        let catalog = Catalog::new(&entries);
+        assert!(subclass_choice(&catalog, &keeper, 1).is_none());
+        let choice = subclass_choice(&catalog, &keeper, 3).unwrap();
+        let target_ids: Vec<_> = choice["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["resolvedEntry"]["entryId"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            target_ids,
+            ["subclass.lantern.indexer", "subclass.ledger.reader"]
+        );
+        let received: Vec<_> = subclass_level_records(&reader, 3, true)
+            .map(|row| row["level"].as_u64().unwrap())
+            .collect();
+        assert_eq!(received, [1, 2]);
+        let received: Vec<_> = subclass_level_records(&reader, 4, false)
+            .map(|row| row["level"].as_u64().unwrap())
+            .collect();
+        assert_eq!(received, [4]);
+    }
+
+    #[test]
+    fn replacement_requires_a_different_entry_of_the_declared_kind() {
+        let old = entry("lantern", "feat.lantern.fold", json!({}));
+        let declaration = json!({
+            "kind": "feat",
+            "options": [
+                {"id": "keep-fold", "entry": {"target": "feat.lantern.fold"}},
+                {"id": "spell", "entry": {"target": "spell.lantern.fold"}},
+                {"id": "choose-map", "entry": {"target": "feat.lantern.map"}}
+            ]
+        });
+        assert!(replacement_option(&declaration, &old, "keep-fold").is_none());
+        assert!(replacement_option(&declaration, &old, "spell").is_none());
+        assert_eq!(
+            replacement_option(&declaration, &old, "choose-map").unwrap()["entry"]["target"],
+            "feat.lantern.map"
+        );
+    }
+
+    #[test]
+    fn permitted_replacement_recalculates_grants_and_keeps_unrelated_choices() {
+        let rows = [
+            entry(
+                "lantern",
+                "class.lantern.keeper",
+                json!({"hitDie": "d8", "levels": [
+                    {"level": 1, "choices": [{
+                        "id": "training", "min": 2, "max": 2, "options": [
+                            {"id": "fold", "entry": {"target": "feat.lantern.fold"}},
+                            {"id": "read", "entry": {"target": "feat.lantern.read"}}
+                        ]
+                    }]},
+                    {"level": 2, "replacements": [{
+                        "id": "renew", "kind": "feat", "options": [
+                            {"id": "index", "entry": {"target": "feat.lantern.index"}}
+                        ]
+                    }]}
+                ]}),
+            ),
+            entry("lantern", "species.lantern.traveler", json!({})),
+            entry("lantern", "background.lantern.clerk", json!({})),
+            entry(
+                "lantern",
+                "feat.lantern.fold",
+                json!({"grants": [{"kind": "entry", "entry": {"target": "trait.lantern.corner"}}]}),
+            ),
+            entry("lantern", "feat.lantern.read", json!({})),
+            entry("lantern", "feat.lantern.index", json!({})),
+            entry("lantern", "trait.lantern.corner", json!({})),
+        ];
+        let mut input = BuilderInput {
+            species: Some(rows[1].reference.clone()),
+            background: Some(rows[2].reference.clone()),
+            classes: vec![rows[0].reference.clone(); 2],
+            abilities: Some(AbilityAssignment {
+                method: AbilityMethod::StandardArray,
+                scores: [
+                    ("str", 15),
+                    ("dex", 14),
+                    ("con", 13),
+                    ("int", 12),
+                    ("wis", 10),
+                    ("cha", 8),
+                ]
+                .into_iter()
+                .map(|(key, score)| (key.to_owned(), score))
+                .collect(),
+            }),
+            ..Default::default()
+        };
+        let start = evaluate(&rows, &input);
+        let group = start
+            .choices
+            .iter()
+            .find(|group| group.label == "training")
+            .unwrap();
+        input
+            .choices
+            .insert(group.id.clone(), vec!["fold".into(), "read".into()]);
+        let original = evaluate(&rows, &input);
+        assert!(original.complete, "{:?}", original.issues);
+        let replacement = original.replacements.first().unwrap();
+        input.replacements.insert(
+            replacement.id.clone(),
+            ReplacementInput {
+                choice_id: group.id.clone(),
+                old_option: "fold".into(),
+                new_option: "index".into(),
+            },
+        );
+        let revised = evaluate(&rows, &input);
+        assert!(revised.complete, "{:?}", revised.issues);
+        assert_eq!(revised.applied_replacements.len(), 1);
+        assert_eq!(revised.applied_replacements[0].removed, rows[3].reference);
+        assert_eq!(revised.applied_replacements[0].acquired, rows[5].reference);
+        assert!(
+            revised.retained_choices[&group.id]
+                .iter()
+                .any(|id| id == "read")
+        );
+        let entry_grants: Vec<_> = revised
+            .grants
+            .iter()
+            .filter_map(|grant| match &grant.benefit {
+                Benefit::Entry { entry, .. } => Some(entry.entry_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(entry_grants.contains(&"feat.lantern.read"));
+        assert!(entry_grants.contains(&"feat.lantern.index"));
+        assert!(!entry_grants.contains(&"trait.lantern.corner"));
+        assert!(!entry_grants.contains(&"feat.lantern.fold"));
+    }
+
+    #[test]
+    fn replacement_schema_checks_kind_and_unique_declaration_id() {
+        let choice = json!({
+            "id": "renew",
+            "kind": "feat",
+            "options": [{"id": "fold", "entry": {"target": "feat.lantern.fold"}}]
+        });
+        let valid = json!({"levels": [{"level": 7, "replacements": [choice]}]});
+        assert!(domain_schema::validate_data("class", &valid, "").is_empty());
+
+        let mut wrong_kind = valid.clone();
+        wrong_kind["levels"][0]["replacements"][0]["kind"] = json!("spell");
+        assert!(!domain_schema::validate_data("class", &wrong_kind, "").is_empty());
+
+        let duplicate = json!({"levels": [{"level": 7, "replacements": [choice, choice]}]});
+        let errors = domain_schema::validate_data("class", &duplicate, "");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.path == "/levels/0/replacements/1/id")
+        );
+    }
+}
