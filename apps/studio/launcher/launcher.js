@@ -10,6 +10,7 @@ let submission = 0;
 function showFeedback(state, message) {
   feedback.dataset.state = state;
   feedback.textContent = message;
+  feedback.tabIndex = message && state !== 'pending' ? 0 : -1;
 }
 
 form.addEventListener('submit', async event => {

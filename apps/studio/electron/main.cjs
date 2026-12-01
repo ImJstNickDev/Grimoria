@@ -113,6 +113,26 @@ async function waitForClientMount(contents) {
   throw new Error('La finestra del client è stata chiusa.');
 }
 
+function enableLauncherZoom(contents) {
+  const levels = [.8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+  const reset = levels.indexOf(1);
+  let current = reset;
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.control || input.alt || input.meta || input.isComposing) return;
+    if (input.key === '+' || input.key === '=' || input.code === 'NumpadAdd') {
+      current = Math.min(current + 1, levels.length - 1);
+    } else if (input.key === '-' || input.code === 'NumpadSubtract') {
+      current = Math.max(current - 1, 0);
+    } else if (input.key === '0' || input.code === 'Numpad0') {
+      current = reset;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    contents.setZoomFactor(levels[current]);
+  });
+}
+
 function installLauncherHandlers(launcher, connect, cancel) {
   function handle(channel, action) {
     ipcMain.handle(channel, async (event, ...args) => {
@@ -175,6 +195,7 @@ async function start() {
     width: 600, height: 420, minWidth: 440, minHeight: 380,
     webPreferences: { ...SANDBOX, session: local, preload: path.join(__dirname, 'preload.cjs') },
   });
+  enableLauncherZoom(launcher.webContents);
   launcher.webContents.on('will-frame-navigate', event => event.preventDefault());
   launcher.webContents.on('will-redirect', event => event.preventDefault());
   let activeWindow = launcher;
@@ -306,9 +327,21 @@ async function start() {
     const [launcherSource, clientSource] = await Promise.all(['launcher.js', 'client.js'].map(file =>
       fs.readFile(path.join(ROOT, 'smoke', file), 'utf8'),
     ));
-    const step = phase => launcher.webContents.executeJavaScript(
-      `(${launcherSource})(${JSON.stringify(smoke.options)}, ${JSON.stringify(phase)})`,
+    const step = (phase, details = {}) => launcher.webContents.executeJavaScript(
+      `(${launcherSource})(${JSON.stringify({ ...smoke.options, ...details })}, ${JSON.stringify(phase)})`,
     );
+    const press = (keyCode, modifiers = []) => {
+      for (const type of ['keyDown', 'keyUp']) {
+        launcher.webContents.sendInputEvent({ type, keyCode, modifiers });
+      }
+    };
+    const checkZoom = (key, modifiers, expected) => {
+      press(key, modifiers);
+      const zoom = launcher.webContents.zoomFactor;
+      if (Math.abs(zoom - expected) > .001) {
+        throw new Error(`Zoom launcher con ${key}: atteso ${expected}, ottenuto ${zoom}.`);
+      }
+    };
     const reportClient = contents => {
       if (contents.getURL() !== smoke.options.server) {
         throw new Error('Il client non è sulla pagina del collaudo.');
@@ -319,9 +352,41 @@ async function start() {
       const visible = BrowserWindow.getAllWindows().filter(candidate => candidate.isVisible());
       return visible.length === 1 && visible[0] === window;
     };
+    const { server: savedAddress } = await studioInfo();
+    let coldLayout;
+    if (!savedAddress) {
+      const [width, height] = launcher.getSize();
+      launcher.setSize(...launcher.getMinimumSize());
+      coldLayout = await step('zoom-setup');
+      for (const [key, modifiers, expected] of [
+        ['=', ['control'], 1.1],
+        ['=', ['control', 'shift'], 1.25],
+        ['numadd', ['control', 'iskeypad'], 1.5],
+        ['=', ['control'], 1.75],
+        ['=', ['control'], 2],
+        ['numsub', ['control', 'iskeypad'], 1.75],
+        ['-', ['control'], 1.5],
+        ['0', ['control'], 1],
+      ]) {
+        checkZoom(key, modifiers, expected);
+        await step('zoom-check', { layout: coldLayout, expected });
+        if (expected !== 1.5 && expected !== 2) continue;
+        for (const [control, modifiers] of [
+          ['connect', []], ['feedback', []], ['connect', ['shift']], ['address', ['shift']],
+        ]) {
+          press('Tab', modifiers);
+          await step('zoom-focus', { control });
+        }
+      }
+      console.log('Launcher zoom: 150% and 200% at minimum size, focus and address preserved');
+      launcher.setSize(width, height);
+      // Verify the remote window stays at its original scale while the launcher is zoomed in.
+      checkZoom('=', ['control'], 1.1);
+    }
     const result = await step('initial');
     if (client && !client.isDestroyed()) {
       result.onlyClientVisible = onlyVisible(client);
+      if (client.webContents.zoomFactor !== 1) throw new Error('Il client ha ereditato lo zoom del launcher.');
       await reportClient(client.webContents);
       if (!result.restored) {
         const previous = client;
@@ -330,11 +395,23 @@ async function start() {
         result.onlyLauncherVisible = onlyVisible(launcher);
         Object.assign(result, await step('failed-switch'));
         result.retainedClient = client === previous && !previous.isDestroyed();
+        const [width, height] = launcher.getSize();
+        launcher.setSize(...launcher.getMinimumSize());
+        for (const expected of [1.25, 1.5, 1.75, 2]) checkZoom('=', ['control'], expected);
+        await step('zoom-applied', { layout: coldLayout, expected: 2 });
+        press('Tab');
+        await step('zoom-focus', { control: 'connect' });
+        press('Tab');
+        await step('zoom-focus', { control: 'feedback' });
+        press('Tab');
+        await step('zoom-focus', { control: 'cancel' });
         const hidden = once(launcher, 'hide', { signal: AbortSignal.timeout(2000) });
         await step('cancel');
         await hidden;
+        launcher.setSize(width, height);
         result.cancelled = client === previous && onlyVisible(previous);
         menuItem.click({}, client, client.webContents);
+        checkZoom('0', ['control'], 1);
         Object.assign(result, await step('replace'));
         result.replacedClient = client !== previous && previous.isDestroyed() && onlyVisible(client);
         await reportClient(client.webContents);
