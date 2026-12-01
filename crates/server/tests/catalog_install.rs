@@ -82,6 +82,220 @@ async fn install(app: &Router, owner: &str, pack: &Value) -> Uuid {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn async_batch_starts_quickly_and_resumes_after_worker_cancellation(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let batch = format!("batches/{}", Uuid::new_v4());
+    let path = "assets/worker.txt";
+    let content = b"synthetic handoff";
+    let mut extra = supplement();
+    extra["manifest"]["assets"] =
+        json!([{"path":path,"sha256":format!("{:x}", Sha256::digest(content))}]);
+    for (index, pack) in [archive(&extra, path, content), base()].iter().enumerate() {
+        assert_eq!(
+            call(&app, &owner, &format!("{batch}/files/{index}"), pack)
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE grimoria.catalog_assets IN SHARE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let start = format!("{batch}/start");
+    let selection = json!({"fileCount":2});
+    let admin = actor(&pool, "admin").await;
+    assert_eq!(
+        call(&app, &admin, &start, &selection).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (first_start, second_start) = tokio::join!(
+        call(&app, &owner, &start, &selection),
+        call(&app, &owner, &start, &selection),
+    );
+    assert_eq!(first_start.0, StatusCode::ACCEPTED, "{}", first_start.1);
+    assert_eq!(second_start, first_start);
+    let progress = format!("{batch}/progress");
+    assert_eq!(
+        call(&app, &owner, &progress, &Value::Null).await.1["status"],
+        "queued"
+    );
+    let worker = tokio::spawn(platform::catalog::work_import_batches(pool.clone()));
+    wait_for_batch_status(&app, &owner, &progress, "installing", 1).await;
+    assert_eq!(
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            call(&app, &owner, &start, &selection)
+        )
+        .await
+        .unwrap()
+        .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        call(&app, &owner, &start, &json!({"fileCount": 1})).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&app, &owner, "releases", &Value::Null).await.1["releases"],
+        json!([])
+    );
+
+    worker.abort();
+    worker.await.unwrap_err();
+    // Let PostgreSQL finish the cancelled session's blocked statement and rollback.
+    gate.commit().await.unwrap();
+    let second = tokio::spawn(platform::catalog::work_import_batches(pool.clone()));
+    let result = wait_for_batch_status(&app, &owner, &progress, "installed", 2).await;
+    assert_eq!(result["httpStatus"], 200);
+    assert_eq!(result["report"]["files"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        call(&app, &owner, &start, &selection).await.0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(call(&app, &owner, &progress, &Value::Null).await.1, result);
+    assert_eq!(
+        call(&app, &owner, "releases", &Value::Null).await.1["releases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    second.abort();
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn async_batch_retains_invalid_and_conflict_reports(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let worker = tokio::spawn(platform::catalog::work_import_batches(pool.clone()));
+    let selection = json!({"fileCount":1});
+    for (pack, expected, code) in [
+        (
+            {
+                let mut missing = supplement();
+                missing["manifest"]["dependencies"][0]["version"] = json!("2.0.0");
+                missing
+            },
+            422,
+            "missing_dependency",
+        ),
+        (
+            {
+                let mut changed = base();
+                install(&app, &owner, &changed).await;
+                changed["manifest"]["name"] = json!("A competing release");
+                changed
+            },
+            409,
+            "release_conflict",
+        ),
+    ] {
+        let batch = format!("batches/{}", Uuid::new_v4());
+        assert_eq!(
+            call(&app, &owner, &format!("{batch}/files/0"), &pack)
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let start = format!("{batch}/start");
+        assert_eq!(
+            call(&app, &owner, &start, &selection).await.0,
+            StatusCode::ACCEPTED
+        );
+        let progress = format!("{batch}/progress");
+        let result = wait_for_batch_status(&app, &owner, &progress, "invalid", 1).await;
+        assert_eq!(result["httpStatus"], expected);
+        assert_eq!(result["report"]["files"][0]["errors"][0]["code"], code);
+        assert_eq!(
+            call(&app, &owner, &start, &selection).await.0,
+            StatusCode::ACCEPTED
+        );
+        assert_eq!(call(&app, &owner, &progress, &Value::Null).await.1, result);
+    }
+    worker.abort();
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn async_batch_can_restart_after_bounded_infrastructure_failures(pool: PgPool) {
+    let (app, owner) = setup(&pool).await;
+    let batch = format!("batches/{}", Uuid::new_v4());
+    let path = "assets/retry.txt";
+    let content = b"synthetic recoverable failure";
+    let mut pack = base();
+    pack["manifest"]["assets"] =
+        json!([{"path":path,"sha256":format!("{:x}", Sha256::digest(content))}]);
+    assert_eq!(
+        call(
+            &app,
+            &owner,
+            &format!("{batch}/files/0"),
+            &archive(&pack, path, content)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    sqlx::query("ALTER TABLE grimoria.catalog_assets ADD CONSTRAINT async_failure CHECK(false)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let worker = tokio::spawn(platform::catalog::work_import_batches(pool.clone()));
+    let start = format!("{batch}/start");
+    let progress = format!("{batch}/progress");
+    let selection = json!({"fileCount":1});
+    assert_eq!(
+        call(&app, &owner, &start, &selection).await.0,
+        StatusCode::ACCEPTED
+    );
+    let failure = wait_for_batch_status(&app, &owner, &progress, "failed", 0).await;
+    assert_eq!(failure["httpStatus"], 503);
+    assert_eq!(failure["error"]["code"], "import_retryable");
+    assert_eq!(
+        call(&app, &owner, "releases", &Value::Null).await.1["releases"],
+        json!([])
+    );
+
+    sqlx::query("ALTER TABLE grimoria.catalog_assets DROP CONSTRAINT async_failure")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(&app, &owner, &start, &selection).await.0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        wait_for_batch_status(&app, &owner, &progress, "installed", 1).await["httpStatus"],
+        200
+    );
+    worker.abort();
+}
+
+async fn wait_for_batch_status(
+    app: &Router,
+    owner: &str,
+    path: &str,
+    status: &str,
+    completed: i32,
+) -> Value {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let (response, current) = call(app, owner, path, &Value::Null).await;
+            assert_eq!(response, StatusCode::OK, "{current}");
+            if current["status"] == status && current["completed"] == completed {
+                break current;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn batch_pins_cross_pack_references_and_replays_the_atomic_install(pool: PgPool) {
     let (app, owner) = setup(&pool).await;
     let batch = format!("batches/{}", Uuid::new_v4());

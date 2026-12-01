@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { latestRequest } from '../campaigns/view';
   import { ApiError } from '../ui/api';
   import { catalogError, submitPack } from './api';
   import type { Diagnostic, Validation } from './api';
-  import { createPackBatch, isPackFile, maxBatchFiles, packFileAccept, readPack, runPackBatch } from './pack-import';
-  import type { BatchFileReport, BatchProgress, BatchReport, PackBatch } from './pack-import';
+  import { createPackBatch, isPackFile, maxBatchFiles, packFileAccept, readPack, readStoredPackBatch, runPackBatch, storePackBatch } from './pack-import';
+  import type { BatchFileReport, BatchPointer, BatchProgress, BatchReport, PackBatch } from './pack-import';
 
   let { onInstalled }: { onInstalled: () => void } = $props();
   const requests = latestRequest();
@@ -30,8 +30,16 @@
   let uploadProgress = $state<UploadProgress>();
   let activationProgress = $state<ActivationProgress>();
   let batch: PackBatch | undefined;
+  let batchStaged = $state(false);
   const batchInstalled = $derived(batchReport?.status === 'installed' && batchReport.valid);
   const reports = $derived(new Map(batchReport?.files.map(report => [report.index, report])));
+  const fileRows = $derived(selection.length
+    ? selection.map((item, index) => ({
+      key: item.key, index, name: item.file.name, size: item.file.size, report: reports.get(index),
+    }))
+    : batchReport?.files.map(report => ({
+      key: report.index, index: report.index, name: `File ${report.index + 1}`, size: undefined, report,
+    })) ?? []);
   const canRetry = $derived(problem?.operation === 'batch');
 
   const validationLabels = {
@@ -52,8 +60,14 @@
     return `${number.format(bytes)} B`;
   }
 
+  function rememberStagedBatch(pointer?: BatchPointer) {
+    batchStaged = Boolean(pointer);
+    storePackBatch(pointer);
+  }
+
   function resetResults() {
     batch = undefined;
+    rememberStagedBatch();
     batchReport = undefined;
     singleReport = undefined;
     checkedBody = undefined;
@@ -124,7 +138,7 @@
   }
 
   async function importBatch() {
-    if (pending || !selection.length || batchInstalled) return;
+    if (pending || (!selection.length && !batch) || batchInstalled) return;
     const request = requests.begin();
     pending = 'batch';
     dragTarget = false;
@@ -135,23 +149,30 @@
     activationProgress = undefined;
     try {
       batch ??= createPackBatch(selection.map(item => item.file));
-      const report = await runPackBatch(batch, request.signal, recordProgress);
+      const report = await runPackBatch(batch, request.signal, recordProgress, { onStaged: rememberStagedBatch });
       if (!request.current()) return;
       batchReport = report;
+      batch = undefined;
+      rememberStagedBatch();
       if (report.status === 'installed') onInstalled();
       else activationProgress = undefined;
       await focusResponse(request.current);
     } catch (error) {
       if (!request.current()) return;
       let message: string;
-      if (error instanceof ApiError && error.status === 404) {
+      if (error instanceof ApiError && [404, 410].includes(error.status)) {
         batch = undefined;
-        message = 'La selezione salvata sul server non è più disponibile. Riprova per caricare di nuovo i file.';
+        rememberStagedBatch();
+        message = selection.length
+          ? 'L’importazione sul server non è più disponibile. Riprova per caricare di nuovo i file.'
+          : 'L’importazione sul server non è più disponibile. Aggiungi di nuovo i file per riprovare.';
       } else if (error instanceof ApiError && error.status === 413 && !activationProgress && uploadProgress) {
         const name = selection[uploadProgress.received]?.file.name;
         message = `${name ? `${name} supera` : 'Un file supera'} la dimensione massima accettata. Rimuovi il file o scegli un archivio più piccolo.`;
       } else {
-        message = catalogError(error, 'Importazione interrotta. Controlla la connessione e riprova con la stessa selezione.');
+        message = catalogError(error, batchStaged
+          ? 'Impossibile recuperare l’esito. Controlla la connessione e riprova per seguire la stessa importazione.'
+          : 'Caricamento interrotto. Controlla la connessione e riprova con la stessa selezione.');
       }
       problem = { operation: 'batch', message };
       await focusResponse(request.current);
@@ -202,7 +223,11 @@
     return batchInstalled ? 'Attivata' : 'Verificata';
   }
 
-  onDestroy(requests.cancel);
+  onMount(() => {
+    batch = readStoredPackBatch();
+    if (batch) void importBatch();
+    return requests.cancel;
+  });
 </script>
 
 {#snippet diagnostics(errors: Diagnostic[])}
@@ -217,7 +242,7 @@
   </ul>
 {/snippet}
 
-<section class="catalog-panel" aria-labelledby="admin-catalog-upload" data-pwa-update-blocked={pending || (selection.length && !batchInstalled) ? '' : undefined}>
+<section class="catalog-panel" aria-labelledby="admin-catalog-upload" data-pwa-update-blocked={pending || batchStaged || (selection.length && !batchInstalled) ? '' : undefined}>
   <h2 id="admin-catalog-upload">Importa pacchetti</h2>
   <p class="catalog-muted">Aggiungi uno o più file. Le dipendenze devono essere incluse nella selezione o già installate.</p>
 
@@ -260,17 +285,17 @@
       </section>
     {/if}
 
-    {#if selection.length}
-      <ul class="catalog-list pack-files" aria-label="File selezionati">
-        {#each selection as item, index (item.key)}
-          {@const report = reports.get(index)}
+    {#if fileRows.length}
+      <ul class="catalog-list pack-files" aria-label={selection.length ? 'File selezionati' : 'Esiti dei file'}>
+        {#each fileRows as item (item.key)}
+          {@const report = item.report}
           <li class="catalog-stack">
             <div class="catalog-row">
-              <strong>{item.file.name}</strong>
+              <strong>{item.name}</strong>
               {#if report}
                 <span class:catalog-positive={batchInstalled}>{fileStatus(report)}</span>
-              {:else}
-                <span class="catalog-muted">{readableBytes(item.file.size)}</span>
+              {:else if item.size !== undefined}
+                <span class="catalog-muted">{readableBytes(item.size)}</span>
               {/if}
             </div>
             {#if report?.name || report?.packId}
@@ -279,8 +304,8 @@
               </p>
             {/if}
             {#if report?.errors.length}{@render diagnostics(report.errors)}{/if}
-            {#if !batchInstalled}
-              <button type="button" class="shell-button shell-plain remove-file" aria-label={`Rimuovi ${item.file.name}, file ${index + 1}`}
+            {#if !batchInstalled && selection.length}
+              <button type="button" class="shell-button shell-plain remove-file" aria-label={`Rimuovi ${item.name}, file ${item.index + 1}`}
                 disabled={pending !== undefined} onclick={(event) => removeFile(item.key, event)}>Rimuovi</button>
             {/if}
           </li>
@@ -290,14 +315,14 @@
 
     {#if !batchInstalled}
       <div class="catalog-actions">
-        <button type="submit" class="shell-button shell-primary" disabled={!selection.length || pending !== undefined}>
+        <button type="submit" class="shell-button shell-primary" disabled={(!selection.length && !batchStaged) || pending !== undefined}>
           {#if pending === 'batch'}Importazione in corso…
           {:else if pending === 'install'}Installazione in corso…
           {:else if checkedBody !== undefined}Installa release
           {:else if canRetry || batchReport?.status === 'invalid'}Riprova l’importazione
           {:else}Importa e attiva{/if}
         </button>
-        {#if selection.length === 1}
+        {#if selection.length === 1 && !batchStaged}
           <button type="button" class="shell-button shell-plain" disabled={pending !== undefined} onclick={() => processSingle('validate')}>
             {pending === 'validate' ? 'Verifica in corso…' : 'Verifica pacchetto'}
           </button>
@@ -334,7 +359,7 @@
           {:else if pending === 'batch'}
             In attesa dell’upload.
           {:else if problem}
-            Esito da verificare. Puoi riprovare con gli stessi file.
+            Esito da verificare. Puoi riprendere la stessa importazione.
           {:else}
             Attivazione in attesa di una selezione valida.
           {/if}

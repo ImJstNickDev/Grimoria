@@ -2,7 +2,9 @@ use std::{env, error::Error, path::PathBuf};
 
 use grimoria_protocol::ReleaseInfo;
 use grimoria_server::{
-    application::StatusService, http::router, platform::catalog::maintain_import_batches,
+    application::StatusService,
+    http::router,
+    platform::catalog::{maintain_import_batches, work_import_batches},
 };
 use grimoria_storage::{migrate, pool};
 use tokio::net::TcpListener;
@@ -68,11 +70,13 @@ async fn serve(database_url: &str) -> Result<(), Box<dyn Error>> {
     let app = router(StatusService::new(release), db.clone(), &web_dir);
     let listener = TcpListener::bind(bind).await?;
     println!("Grimoria listening on {}", listener.local_addr()?);
-    let maintenance = tokio::spawn(maintain_import_batches(db));
+    let maintenance = tokio::spawn(maintain_import_batches(db.clone()));
+    let catalog_worker = tokio::spawn(work_import_batches(db));
     let server = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await;
     maintenance.abort();
+    catalog_worker.abort();
     server?;
     Ok(())
 }

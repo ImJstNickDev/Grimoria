@@ -43,9 +43,12 @@ export type BatchReport = {
 };
 
 type ProgressReport = {
-  status: 'staged' | 'validating' | 'candidate' | 'installing' | 'installed' | 'invalid';
+  status: 'staged' | 'validating' | 'candidate' | 'queued' | 'installing' | 'installed' | 'invalid' | 'failed';
   completed: number;
   total: number;
+  report?: unknown;
+  httpStatus?: number;
+  error?: { code: string; message: string };
 };
 
 export type BatchProgress =
@@ -67,25 +70,55 @@ function newBatchId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-export function createPackBatch(files: readonly File[]) {
+export type BatchPointer = { id: string; fileCount: number; uploadTotal: number };
+export type PackBatch = BatchPointer & { files: Array<{ file: File; bytes: number }>; received: number };
+
+export function createPackBatch(input: readonly File[]): PackBatch {
+  const files = input.map(file => ({
+    file,
+    bytes: isZip(file) ? zipPrefix.length + Math.ceil(file.size / 3) * 4 + zipSuffix.length : file.size,
+  }));
   return {
-    id: newBatchId(),
-    files: files.map(file => ({
-      file,
-      bytes: isZip(file) ? zipPrefix.length + Math.ceil(file.size / 3) * 4 + zipSuffix.length : file.size,
-    })),
-    received: 0,
+    id: newBatchId(), files, received: 0, fileCount: files.length,
+    uploadTotal: files.reduce((total, file) => total + file.bytes, 0),
   };
 }
 
-export type PackBatch = ReturnType<typeof createPackBatch>;
+export function restorePackBatch(value: unknown): PackBatch | undefined {
+  const pointer = value as BatchPointer | undefined;
+  if (!pointer || typeof pointer.id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(pointer.id) ||
+    !Number.isInteger(pointer.fileCount) || pointer.fileCount < 1 || pointer.fileCount > maxBatchFiles ||
+    !Number.isSafeInteger(pointer.uploadTotal) || pointer.uploadTotal < 0) return undefined;
+  return { id: pointer.id, fileCount: pointer.fileCount, uploadTotal: pointer.uploadTotal, files: [], received: pointer.fileCount };
+}
 
-function parseReply(status: number, value: unknown, acceptDiagnostic: boolean) {
-  const payload = value as { status?: string; files?: unknown; error?: { code?: string; message?: string } } | undefined;
-  if (payload && status >= 200 && status < 300) return payload;
-  if (acceptDiagnostic && (status === 422 || status === 409) && payload?.status === 'invalid' && Array.isArray(payload.files)) {
-    return payload;
+const pendingBatchKey = 'grimoria:catalog-import-job';
+
+// A reload needs only the operation ID and upload counters. Files stay in memory.
+export function storePackBatch(pointer?: BatchPointer) {
+  try {
+    if (pointer) {
+      const { id, fileCount, uploadTotal } = pointer;
+      sessionStorage.setItem(pendingBatchKey, JSON.stringify({ id, fileCount, uploadTotal }));
+    } else {
+      sessionStorage.removeItem(pendingBatchKey);
+    }
+  } catch {
+    // Import remains usable in this view when the browser restricts storage.
   }
+}
+
+export function readStoredPackBatch() {
+  try {
+    return restorePackBatch(JSON.parse(sessionStorage.getItem(pendingBatchKey) ?? 'null'));
+  } catch {
+    return undefined;
+  }
+}
+
+function parseReply(status: number, value: unknown) {
+  const payload = value as { error?: { code?: string; message?: string } } | undefined;
+  if (payload && status >= 200 && status < 300) return payload;
   if (status === 401) window.dispatchEvent(new Event(sessionInvalidEvent));
   throw new ApiError(status, payload?.error?.code ?? 'http_error', payload?.error?.message);
 }
@@ -100,7 +133,7 @@ function upload(path: string, body: Blob | string, signal: AbortSignal, onUpload
     xhr.addEventListener('error', () => reject(new TypeError('Pack upload failed')));
     xhr.addEventListener('load', () => {
       try {
-        resolve(parseReply(xhr.status, xhr.response, false));
+        resolve(parseReply(xhr.status, xhr.response));
       } catch (error) {
         reject(error);
       }
@@ -129,7 +162,8 @@ const requestBatch: Transport = async (path, body, signal, onUpload) => {
     cache: 'no-store', credentials: 'same-origin', redirect: 'error',
   });
   const payload = await response.json().catch(() => undefined);
-  return parseReply(response.status, payload, body !== undefined);
+  signal.throwIfAborted();
+  return parseReply(response.status, payload);
 };
 
 function batchReport(payload: unknown, fileCount: number): BatchReport {
@@ -141,38 +175,119 @@ function batchReport(payload: unknown, fileCount: number): BatchReport {
   return report as BatchReport;
 }
 
-function watchActivation(path: string, total: number, signal: AbortSignal, notify: (progress: BatchProgress) => void,
-  request: Transport) {
-  const controller = new AbortController();
-  const pollSignal = AbortSignal.any([signal, controller.signal]);
-  let timer: ReturnType<typeof setTimeout>;
-  let completed = 0;
-  async function poll() {
-    try {
-      const progress = await request(`${path}/progress`, undefined, pollSignal) as ProgressReport;
-      if (!pollSignal.aborted && progress?.status === 'installing' && progress.total === total &&
-        Number.isInteger(progress.completed) && progress.completed > completed && progress.completed <= total) {
-        completed = progress.completed;
-        notify({ phase: 'activation', completed, total, committed: false });
-      }
-    } catch {
-      // The install request remains the source of the final result if polling is interrupted.
+function waitForPoll(delay: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, delay);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal.reason);
     }
-    if (!pollSignal.aborted) timer = setTimeout(poll, 350);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+type BatchOptions = {
+  request?: Transport;
+  wait?: typeof waitForPoll;
+  onStaged?: (pointer: BatchPointer) => void;
+};
+
+function transient(error: unknown) {
+  if (error instanceof ApiError) return [408, 425, 429].includes(error.status) || error.status >= 500;
+  return error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError');
+}
+
+const backoff = (attempt: number) => Math.min(500 * 2 ** (attempt - 1), 4000);
+const statusPollDelay = 900;
+const maxStartAttempts = 4;
+const maxPollFailures = 6;
+
+async function followActivation(path: string, fileCount: number, startFirst: boolean, signal: AbortSignal,
+  notify: (progress: BatchProgress) => void, request: Transport, wait: typeof waitForPoll) {
+  const body = JSON.stringify({ fileCount });
+  const timedSignal = () => AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  let needsStart = startFirst;
+  let starts = 0;
+  let pollFailures = 0;
+  let completed = 0;
+  notify({ phase: 'activation', completed, total: fileCount, committed: false });
+
+  while (!signal.aborted) {
+    if (needsStart) {
+      starts += 1;
+      try {
+        await request(`${path}/start`, body, timedSignal());
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!transient(error)) throw error;
+        // The server might have accepted the start before the response was lost.
+      }
+      needsStart = false;
+    }
+
+    let progress: ProgressReport;
+    try {
+      progress = await request(`${path}/progress`, undefined, timedSignal()) as ProgressReport;
+      pollFailures = 0;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!transient(error) || ++pollFailures >= maxPollFailures) throw error;
+      await wait(backoff(pollFailures), signal);
+      continue;
+    }
+    signal.throwIfAborted();
+
+    switch (progress?.status) {
+      case 'installed':
+      case 'invalid': {
+        const result = batchReport(progress.report, fileCount);
+        if (result.status !== progress.status) throw new ApiError(200, 'invalid_response');
+        if (result.status === 'installed') {
+          notify({ phase: 'activation', completed: fileCount, total: fileCount, committed: true });
+        }
+        return result;
+      }
+      case 'queued':
+      case 'installing':
+        if (progress.status === 'installing' && progress.total === fileCount && Number.isInteger(progress.completed) &&
+          progress.completed > completed && progress.completed <= fileCount) {
+          completed = progress.completed;
+          notify({ phase: 'activation', completed, total: fileCount, committed: false });
+        }
+        await wait(statusPollDelay, signal);
+        break;
+      case 'staged':
+      case 'validating':
+      case 'candidate':
+      case 'failed':
+        if (progress.status === 'failed' && completed) {
+          completed = 0;
+          notify({ phase: 'activation', completed, total: fileCount, committed: false });
+        }
+        if (starts >= maxStartAttempts) {
+          throw new ApiError(progress.httpStatus ?? 503, progress.error?.code ?? 'import_unavailable');
+        }
+        needsStart = true;
+        await wait(backoff(Math.max(starts, 1)), signal);
+        break;
+      default:
+        throw new ApiError(200, 'invalid_response');
+    }
   }
-  void poll();
-  return () => {
-    controller.abort();
-    clearTimeout(timer);
-  };
+  throw signal.reason;
 }
 
 export async function runPackBatch(batch: PackBatch, signal: AbortSignal,
-  notify: (progress: BatchProgress) => void, request: Transport = requestBatch): Promise<BatchReport> {
-  const path = `${catalogPath}/${batch.id}`;
-  const fileCount = batch.files.length;
-  const uploadTotal = batch.files.reduce((total, file) => total + file.bytes, 0);
-  let uploaded = batch.files.slice(0, batch.received).reduce((total, file) => total + file.bytes, 0);
+  notify: (progress: BatchProgress) => void,
+  { request = requestBatch, wait = waitForPoll, onStaged }: BatchOptions = {}): Promise<BatchReport> {
+  const { id, fileCount, uploadTotal } = batch;
+  const path = `${catalogPath}/${id}`;
+  const startFirst = batch.received < fileCount;
+  let uploaded = startFirst ? batch.files.slice(0, batch.received).reduce((total, file) => total + file.bytes, 0) : uploadTotal;
   const notifyUpload = (loaded: number) => notify({
     phase: 'upload', loaded, total: uploadTotal, received: batch.received, fileCount,
   });
@@ -194,18 +309,7 @@ export async function runPackBatch(batch: PackBatch, signal: AbortSignal,
     notifyUpload(uploaded);
   }
 
-  const body = JSON.stringify({ fileCount });
-  notify({ phase: 'activation', completed: 0, total: fileCount, committed: false });
-  const pending = request(`${path}/install`, body, signal);
-  const stop = watchActivation(path, fileCount, signal, notify, request);
-  try {
-    const result = batchReport(await pending, fileCount);
-    signal.throwIfAborted();
-    if (result.status === 'installed') {
-      notify({ phase: 'activation', completed: fileCount, total: fileCount, committed: true });
-    }
-    return result;
-  } finally {
-    stop();
-  }
+  onStaged?.({ id, fileCount, uploadTotal });
+  signal.throwIfAborted();
+  return followActivation(path, fileCount, startFirst, signal, notify, request, wait);
 }

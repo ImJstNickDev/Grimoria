@@ -1,6 +1,8 @@
 //! Owner uploads are staged independently. Catalog changes are applied in dependency
 //! order under one transaction, using the same assessment as a single installation.
 
+mod jobs;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -26,6 +28,8 @@ use super::{
 };
 use crate::platform::{Problem, Result};
 
+pub use jobs::work_import_batches;
+
 const MAX_FILES: i32 = 128;
 const PROGRESS_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -38,6 +42,10 @@ pub(super) fn routes() -> Router<PgPool> {
             post(stage),
         )
         .route("/api/v1/admin/catalog/batches/{id}/progress", get(progress))
+        .route(
+            "/api/v1/admin/catalog/batches/{id}/start",
+            post(jobs::start),
+        )
         .route(
             "/api/v1/admin/catalog/batches/{id}/validate",
             post(validate),
@@ -52,10 +60,17 @@ struct Batch {
 }
 
 #[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
 struct Progress {
     status: String,
     completed: i32,
     total: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    http_status: Option<i16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -71,17 +86,31 @@ struct Staged {
     dependencies: sqlx::types::Json<Vec<Dependency>>,
 }
 
+#[derive(sqlx::FromRow)]
+struct BatchState {
+    install_report: Option<Value>,
+    job_file_count: Option<i32>,
+    job_http_status: Option<i16>,
+}
+
 impl Batch {
-    async fn lock(self, tx: &mut Tx<'_>) -> Result<Option<Value>> {
-        let report: Option<Value> = sqlx::query_scalar(
-            "SELECT install_report FROM grimoria.catalog_import_batches
-             WHERE owner_id=$1 AND id=$2 AND expires_at > statement_timestamp() FOR NO KEY UPDATE",
-        )
-        .bind(self.owner)
-        .bind(self.id)
-        .fetch_one(&mut **tx)
-        .await?;
-        Ok(report)
+    async fn state(
+        self,
+        tx: &mut Tx<'_>,
+        lock: bool,
+    ) -> std::result::Result<BatchState, sqlx::Error> {
+        let query = if lock {
+            "SELECT install_report,job_file_count,job_http_status FROM grimoria.catalog_import_batches
+             WHERE owner_id=$1 AND id=$2 AND expires_at > statement_timestamp() FOR NO KEY UPDATE"
+        } else {
+            "SELECT install_report,job_file_count,job_http_status FROM grimoria.catalog_import_batches
+             WHERE owner_id=$1 AND id=$2 AND expires_at > statement_timestamp()"
+        };
+        sqlx::query_as(query)
+            .bind(self.owner)
+            .bind(self.id)
+            .fetch_one(&mut **tx)
+            .await
     }
 
     async fn update_progress(
@@ -203,7 +232,7 @@ async fn stage(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    let installed = batch.lock(&mut tx).await?;
+    let state = batch.state(&mut tx, true).await?;
     let previous: Option<(Vec<u8>, Value)> = sqlx::query_as(
         "SELECT digest,report FROM grimoria.catalog_import_files
          WHERE owner_id=$1 AND batch_id=$2 AND file_index=$3",
@@ -222,8 +251,10 @@ async fn stage(
         tx.commit().await?;
         return Ok(Json(previous_report));
     }
-    if installed.is_some() {
-        return Err(Problem::conflict("Questa importazione è già conclusa."));
+    if state.install_report.is_some() || state.job_file_count.is_some() {
+        return Err(Problem::conflict(
+            "La selezione di questa importazione è già stata confermata.",
+        ));
     }
     sqlx::query(
         "INSERT INTO grimoria.catalog_import_files(owner_id,batch_id,file_index,digest,body,report,dependencies)
@@ -268,7 +299,8 @@ async fn progress(
     let (mut tx, owner) = owner_tx(&pool, &headers).await?;
     let current = sqlx::query_as(
         "WITH active AS (
-             SELECT p.status,p.completed,p.total FROM grimoria.catalog_import_progress p
+             SELECT p.status,p.completed,p.total,b.job_file_count,b.job_http_status,b.install_report
+             FROM grimoria.catalog_import_progress p
              JOIN grimoria.catalog_import_batches b ON (b.owner_id,b.id)=(p.owner_id,p.batch_id)
              WHERE b.owner_id=$1 AND b.id=$2 AND b.expires_at > statement_timestamp()
          ), unlocked AS (
@@ -278,10 +310,20 @@ async fn progress(
          ), staged AS (
              SELECT count(*)::int AS files FROM unlocked JOIN grimoria.catalog_import_files f
              ON f.owner_id=$1 AND f.batch_id=unlocked.id HAVING count(*) > 0
+         ), snapshot AS (
+             SELECT *, job_file_count IS NOT NULL AND job_http_status IS NULL
+                 AND (status <> 'installing' OR staged.files IS NOT NULL) AS queued
+             FROM active LEFT JOIN staged ON true
          )
-         SELECT CASE WHEN staged.files IS NOT NULL THEN 'staged' ELSE status END AS status,
-                COALESCE(staged.files,completed) AS completed,COALESCE(staged.files,total) AS total
-         FROM active LEFT JOIN staged ON true",
+         SELECT CASE WHEN job_http_status=503 THEN 'failed' WHEN queued THEN 'queued'
+                     WHEN files IS NOT NULL THEN 'staged' ELSE status END AS status,
+                CASE WHEN queued OR job_http_status=503 THEN 0 ELSE COALESCE(files,completed) END AS completed,
+                COALESCE(job_file_count,files,total) AS total,
+                CASE WHEN job_http_status IS NOT NULL THEN install_report END AS report,
+                job_http_status AS http_status,
+                CASE WHEN job_http_status=503 THEN jsonb_build_object('code','import_retryable',
+                    'message','L’importazione è stata interrotta. Riprova per riavviarla.') END AS error
+         FROM snapshot",
     )
     .bind(owner)
     .bind(id)
@@ -317,30 +359,78 @@ async fn finish(
     installing: bool,
 ) -> Result<Response> {
     let (mut tx, owner) = owner_tx(&pool, &headers).await?;
-    if !(1..=MAX_FILES).contains(&count) {
-        return Err(Problem::bad("Seleziona da 1 a 128 file per importazione."));
-    }
+    check_count(count)?;
     let batch = Batch { owner, id };
     expire(&mut tx, owner).await?;
-    if let Some(installed) = batch.lock(&mut tx).await? {
-        if installed["files"].as_array().map(Vec::len) != Some(count as usize) {
-            return Err(Problem::conflict(
-                "Questa importazione è già conclusa con un’altra selezione.",
-            ));
-        }
+    let state = batch.state(&mut tx, true).await?;
+    if let Some(report) = state.install_report {
+        check_selection(
+            state
+                .job_file_count
+                .unwrap_or_else(|| report_count(&report)),
+            count,
+        )?;
+        let status = if installing {
+            StatusCode::from_u16(state.job_http_status.unwrap_or(200) as u16)
+                .map_err(|_| Problem::internal())?
+        } else {
+            StatusCode::OK
+        };
         tx.commit().await?;
-        return Ok(Json(installed).into_response());
+        return Ok((status, Json(report)).into_response());
     }
+    if state.job_file_count.is_some() {
+        return Err(Problem::conflict(
+            "Usa lo stato dell’importazione avviata per seguirne l’esito.",
+        ));
+    }
+    let (status, report) = evaluate(&pool, &mut tx, batch, count, installing).await?;
+    tx.commit().await?;
+    Ok((status, Json(report)).into_response())
+}
+
+fn check_count(count: i32) -> Result<()> {
+    if (1..=MAX_FILES).contains(&count) {
+        Ok(())
+    } else {
+        Err(Problem::bad("Seleziona da 1 a 128 file per importazione."))
+    }
+}
+
+fn check_selection(expected: i32, requested: i32) -> Result<()> {
+    if expected == requested {
+        Ok(())
+    } else {
+        Err(Problem::conflict(
+            "Questa importazione è associata a un’altra selezione.",
+        ))
+    }
+}
+
+fn report_count(report: &Value) -> i32 {
+    report["files"]
+        .as_array()
+        .map_or(0, |files| files.len() as i32)
+}
+
+async fn evaluate(
+    pool: &PgPool,
+    tx: &mut Tx<'_>,
+    batch: Batch,
+    count: i32,
+    installing: bool,
+) -> Result<(StatusCode, Value)> {
+    let Batch { owner, id } = batch;
     let staged: Vec<Staged> = sqlx::query_as(
         "SELECT file_index,report,dependencies FROM grimoria.catalog_import_files
          WHERE owner_id=$1 AND batch_id=$2 ORDER BY file_index",
     )
     .bind(owner)
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let (mut files, order) = prepare(staged, count);
-    store::lock_writes(&mut tx).await?;
+    store::lock_writes(tx).await?;
     let phase = if installing {
         "installing"
     } else {
@@ -413,7 +503,7 @@ async fn finish(
         )
         .bind(owner)
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         sqlx::query(
             "UPDATE grimoria.catalog_import_batches
@@ -422,11 +512,10 @@ async fn finish(
         .bind(owner)
         .bind(id)
         .bind(&report)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
-    batch.update_progress(&mut tx, status, count, count).await?;
-    tx.commit().await?;
+    batch.update_progress(tx, status, count, count).await?;
     let code = if valid || !installing {
         StatusCode::OK
     } else if conflict {
@@ -434,7 +523,7 @@ async fn finish(
     } else {
         StatusCode::UNPROCESSABLE_ENTITY
     };
-    Ok((code, Json(report)).into_response())
+    Ok((code, report))
 }
 
 fn prepare(staged: Vec<Staged>, count: i32) -> (BTreeMap<i32, Value>, Vec<i32>) {
