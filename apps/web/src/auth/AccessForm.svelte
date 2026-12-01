@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { ApiError, api, errorMessage } from '../ui/api';
   import type { Account } from './account';
+  import SetupToken from './SetupToken.svelte';
   import './access.css';
 
   interface Props {
@@ -23,16 +24,9 @@
   let failure = $state('');
   let failureMessage = $state<HTMLParagraphElement>();
   let credentialForm = $state<HTMLFormElement>();
-  let tokenField = $state<HTMLInputElement>();
+  let tokenField = $state<{ reportValidity(): boolean }>();
   const registering = $derived(mode !== 'login');
   const usernamePattern = String.raw`[A-Za-z0-9._\-]{3,64}`;
-
-  // Keep the masked token outside the form that password managers capture.
-  function submitFromToken(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || event.key !== 'Enter') return;
-    event.preventDefault();
-    if (tokenField?.reportValidity()) credentialForm?.requestSubmit();
-  }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -102,13 +96,9 @@
     </header>
 
     {#if mode === 'setup'}
-      <label class="shell-field" for="setup-token">
-        Token di inizializzazione
-        <input id="setup-token" bind:this={tokenField} bind:value={setupToken} type="password"
-          autocomplete="one-time-code" data-op-ignore spellcheck="false" required
-          aria-describedby="setup-command" onkeydown={submitFromToken} />
-      </label>
-      <details class="setup-help" id="setup-command">
+      <SetupToken bind:this={tokenField} bind:value={setupToken}
+        submitCredentials={() => credentialForm?.requestSubmit()} />
+      <details class="setup-help">
         <summary>Come ottenere il token</summary>
         <p>Esegui il comando dalla cartella del file Compose, sul server dell’istanza.</p>
         <code>docker compose exec grimoria grimoria-server setup-token</code>

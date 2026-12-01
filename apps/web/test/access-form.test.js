@@ -35,7 +35,11 @@ function input(html, id) {
 
 test('the setup token stays masked and outside the credential form', () => {
   const html = markup('setup');
-  const token = input(html, 'setup-token');
+  const frame = html.match(/<iframe\b[^>]*><\/iframe>/)?.[0] ?? '';
+  assert.match(frame, /\bsandbox="allow-same-origin"/);
+  assert.match(frame, /\btitle="Inizializzazione dell’istanza"/);
+  const template = html.match(/<template>[\s\S]*?<\/template>/)?.[0] ?? '';
+  const token = input(template, 'setup-token');
   assert.match(token, /\btype="password"/);
   assert.match(token, /\bautocomplete="one-time-code"/);
   assert.match(token, /\bdata-op-ignore(?:\s|=|>)/);
