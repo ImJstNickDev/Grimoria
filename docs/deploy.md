@@ -67,6 +67,8 @@ Dal pannello di amministrazione l’Owner può generare inviti di istanza con sc
 
 Dopo l’accesso, l’Owner apre **Manuali** e seleziona o trascina uno o più file JSON o ZIP. Con **Importa e attiva**, Grimoria verifica l’intero gruppo e risolve le dipendenze tra i manuali selezionati. Se tutti i file sono validi, attiva insieme tutte le release del gruppo. Per un singolo file l’Owner può anche usare **Verifica pacchetto** per consultare l’anteprima e poi **Installa release**.
 
+La prima barra indica quanti byte sono stati caricati. Al termine dell’upload il server prende in carico l’attivazione e la seconda barra mostra i manuali elaborati. Se ricarichi la pagina durante l’attivazione, riapri **Manuali** nella stessa scheda del browser per ritrovare lo stato del gruppo. Se manca una dipendenza, il rapporto indica il manuale e la versione da includere.
+
 Il Dungeon Master apre il **Compendium** della campagna e sceglie quali release rendere disponibili in quella campagna. I personaggi che conservano un riferimento a una revisione precedente continuano a usarla. Pack installati, lock, bozze homebrew e concessioni di visibilità risiedono nel volume PostgreSQL.
 
 Per validare un file locale con la stessa versione del server si può usare la CLI contenuta nell’immagine. Il volume di questo comando rende disponibile un solo file e il processo funziona offline.
