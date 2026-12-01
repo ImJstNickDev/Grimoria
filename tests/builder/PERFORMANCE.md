@@ -1,6 +1,6 @@
 # Misurare il Character Builder
 
-Usare un database PostgreSQL 18 vuoto e dedicato al collaudo. Compilare il server in modalità release e gli asset web di produzione. Il runner avvia il server su loopback, installa le fixture via API e misura il Builder a `820 × 1180` con tocco. Usa 30 campioni per azione dopo due riscaldamenti. L’attivazione ha un campione separato per esecuzione per rispettare il limite di un personaggio attivo per giocatore.
+Usare un database PostgreSQL 18 vuoto e dedicato al collaudo. Compilare il server in modalità release e gli asset web di produzione. Il runner avvia il server su loopback, installa le fixture via API e misura il Builder a `820 × 1180` con tocco. Usa 30 campioni per azione dopo due riscaldamenti. L’attivazione ha un campione separato per impostazione predefinita. Imposta `GRIMORIA_BUILDER_PERFORMANCE_ACTIVATIONS=30` per misurare 30 bozze successive. Il Dungeon Master archivia ogni scheda sintetica fuori dalla finestra di misura per liberare il posto del giocatore.
 
 ```bash
 cargo build --release --locked -p grimoria-server --bin grimoria-server

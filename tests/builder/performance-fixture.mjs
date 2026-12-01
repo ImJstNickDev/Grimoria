@@ -34,14 +34,14 @@ export async function step(page, name) {
   }
 }
 
-async function setupDraft(environment, actor, name, classId, speciesId) {
+async function setupDraft(environment, actor, name, classId, speciesId, wizardStep = 'species') {
   const { path, ref } = environment;
   const draft = await createDraft(actor, path, { mode: 'guided' });
   const build = {
     species: ref(speciesId), background: ref(content.chartmaker), classes: [ref(classId)],
     abilities: { method: 'standard-array', scores: standardScores }, choices: {},
   };
-  return saveDraft(actor, path, draft, { name, build, wizardStep: 'species' });
+  return saveDraft(actor, path, draft, { name, build, wizardStep });
 }
 
 async function openDraft(context, path, draft, rttMs) {
@@ -66,9 +66,10 @@ function spellMeasurement(state, dialog, name, selected) {
   };
 }
 
-async function readyToActivate(environment) {
+async function readyToActivate(environment, index) {
   const { challenger, path } = environment;
-  let draft = await setupDraft(environment, challenger, 'Collaudo attivazione', content.sounder, content.saltfolk);
+  let draft = await setupDraft(environment, challenger, `Collaudo attivazione ${index + 1}`,
+    content.sounder, content.saltfolk, 'profile');
   for (let pass = 0; !draft.evaluation.complete && pass < 10; pass++) {
     const choices = { ...draft.build.choices };
     let changed = false;
@@ -84,10 +85,10 @@ async function readyToActivate(environment) {
     draft = await saveDraft(challenger, path, draft, { build: { ...draft.build, choices }, wizardStep: 'profile' });
   }
   assert.ok(draft.evaluation.complete);
-  return saveDraft(challenger, path, draft, { wizardStep: 'profile' });
+  return draft;
 }
 
-export async function prepare({ browser, rttMs, extraEntries }) {
+export async function prepare({ browser, rttMs, extraEntries, activations }) {
   const environment = await provision(browser, { extraEntries });
   const { path, ref, prepared, simple } = environment;
   const preparedDraft = await setupDraft(environment, prepared, 'Collaudo incantatore', content.inkstitcher, content.veilfolk);
@@ -110,6 +111,7 @@ export async function prepare({ browser, rttMs, extraEntries }) {
     await field(caster.page, 'Cerca nel catalogo').fill('Vetrino da mappa');
   }
   let activation;
+  let activeSheet;
   const actions = [
     {
       name: 'apertura-bozza',
@@ -241,20 +243,49 @@ export async function prepare({ browser, rttMs, extraEntries }) {
     },
     {
       name: 'attivazione',
-      trials: 1,
+      trials: activations,
       warmup: 0,
       get page() { return activation.page; },
       before: async () => {
-        const draft = await readyToActivate(environment);
-        activation = await openDraft(environment.challenger.context, path, draft, rttMs);
-        await openButton(activation).tap();
+        const page = await environment.challenger.context.newPage();
+        await networkRtt(environment.challenger.context, page, rttMs);
+        activation = { page };
       },
-      measurement: () => ({
-        target: button(activation.page, 'Attiva personaggio'),
-        path: `${activation.draftPath}/activate`, status: 201,
-        feedback: ['[data-builder-writing]', 'present', true],
-        confirmation: ['[data-builder-editor]', 'present', false], fallback: true,
-      }),
+      measurement: async index => {
+        const { page } = activation;
+        const draft = await readyToActivate(environment, index);
+        const activatePath = `/api/v1${path}/builder/drafts/${draft.id}/activate`;
+        await roster(page, campaignName);
+        await button(page, `Riprendi bozza ${draft.name}`).tap();
+        const target = button(page, 'Attiva personaggio');
+        return {
+          target, path: activatePath, status: 201,
+          feedback: ['[data-builder-writing]', 'present', true],
+          confirmation: ['[data-builder-editor]', 'present', false], fallback: true,
+          run: async () => {
+            const [response] = await Promise.all([
+              page.waitForResponse(response => response.request().method() === 'POST'
+                && new URL(response.url()).pathname === activatePath),
+              target.tap(),
+            ]);
+            assert.equal(response.status(), 201);
+            activeSheet = await response.json();
+          },
+        };
+      },
+      after: async () => {
+        if (activations === 1) return;
+        // Free the test player's slot through the same lifecycle API as the game.
+        const { dm } = environment;
+        const endpoint = `${path}/characters/${activeSheet.id}/death`;
+        const { value: pending } = await dm.request(endpoint, {
+          method: 'POST', body: { action: 'declare', revision: activeSheet.revision },
+        });
+        const { value: archived } = await dm.request(endpoint, {
+          method: 'POST', body: { action: 'finalize', revision: pending.revision },
+        });
+        assert.equal(archived.status, 'archived');
+      },
     },
   ];
   return { profile: 'synthetic', actions };
