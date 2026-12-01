@@ -1,0 +1,243 @@
+.brew-flow,
+.brew-section,
+.brew-result {
+  display: grid;
+  min-width: 0;
+  gap: .85rem;
+  overflow-wrap: anywhere;
+}
+
+.brew-flow[hidden] {
+  display: none;
+}
+
+.brew-flow > *,
+.brew-section > *,
+.brew-result > * {
+  min-width: 0;
+  margin-block: 0;
+}
+
+.brew-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+}
+
+.brew-header h3 {
+  margin: 0;
+}
+
+.brew-header h3:focus,
+.brew-result :is(h3, h4):focus {
+  outline: 0;
+}
+
+.brew-section,
+.brew-result {
+  padding: clamp(.85rem, 3vw, 1.35rem);
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+  background: var(--surface);
+}
+
+.homebrew .brew-section > h3,
+.homebrew .brew-result > h3 {
+  font: 500 1.4rem/1.18 var(--heading);
+}
+
+.brew-result {
+  border-inline-start: 2px solid var(--gold);
+}
+
+.brew-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .7rem;
+}
+
+.brew-reset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
+.brew-subsection {
+  min-width: 0;
+  padding: .7rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  margin: 0;
+}
+
+.brew-subsection legend {
+  max-width: 100%;
+  padding: 0 .4rem;
+  color: var(--muted);
+  font-size: .83rem;
+  overflow-wrap: anywhere;
+}
+
+.brew-draft-list,
+.brew-checks,
+.brew-review-entries,
+.brew-diagnostics,
+.brew-reference-list {
+  padding: 0;
+  list-style: none;
+}
+
+.brew-draft-list > li {
+  border-top: 1px solid var(--border);
+}
+
+.brew-draft-list > li:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.homebrew .brew-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  justify-content: stretch;
+  gap: .7rem;
+  width: 100%;
+  padding: .68rem .55rem;
+  text-align: start;
+}
+
+.brew-draft small,
+.brew-checks small,
+.brew-review-entries small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: .83rem;
+  line-height: 1.4;
+}
+
+.brew-draft strong {
+  font: 500 clamp(1.3rem, 3vw, 1.7rem)/1.15 var(--heading);
+}
+
+.brew-arrow {
+  color: var(--gold);
+}
+
+.brew-checks,
+.brew-diagnostics,
+.brew-review-entries,
+.brew-reference-list {
+  display: grid;
+  gap: .4rem;
+}
+
+.brew-checks label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 2.75rem;
+  align-items: center;
+  gap: .62rem;
+  padding: .4rem .55rem;
+  border: 1px solid var(--border);
+  border-radius: .2rem;
+  background: var(--bg);
+}
+
+.brew-checks input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--gold);
+}
+
+.brew-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .6rem;
+}
+
+.brew-relation {
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+}
+
+.brew-look-up {
+  padding: .2rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  background: var(--surface);
+}
+
+.brew-look-up summary {
+  min-height: 2.75rem;
+  padding: .6rem 0;
+  color: var(--gold);
+  cursor: pointer;
+}
+
+.brew-look-up .brew-flow {
+  padding: .25rem 0 .65rem;
+}
+
+.brew-reference-list li {
+  padding-top: .35rem;
+  border-top: 1px solid var(--border);
+}
+
+.homebrew .brew-reference-list code {
+  display: block;
+  color: var(--muted);
+}
+
+.brew-diagnostics li {
+  padding: .55rem .65rem;
+  border-inline-start: 2px solid currentColor;
+  color: #efb4ac;
+  background: color-mix(in srgb, #903f4a 18%, var(--bg));
+}
+
+.brew-diagnostics code {
+  font-size: .78rem;
+}
+
+.brew-notice {
+  padding: .58rem .75rem;
+  border-inline-start: 2px solid currentColor;
+  color: #a4d5ba;
+  background: var(--surface);
+}
+
+.brew-save {
+  align-items: center;
+  padding-top: .2rem;
+}
+
+.homebrew .shell-field textarea {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  padding: .55rem .65rem;
+  border: 1px solid color-mix(in srgb, var(--border), var(--muted) 30%);
+  border-radius: .2rem;
+  color: var(--ink);
+  background: var(--bg);
+  font: 1rem var(--sans);
+  resize: vertical;
+}
+
+@media (max-width: 34rem) {
+  .brew-search,
+  .brew-relation {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .brew-search > label,
+  .brew-relation > label {
+    width: 100%;
+  }
+}

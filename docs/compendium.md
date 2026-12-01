@@ -12,7 +12,7 @@ Documento di progettazione del catalogo, delle regole e dei percorsi di creazion
 
 ## Contratti tra catalogo, motore e scheda
 
-L’architettura proposta usa un Compendium installabile e versionato e un Rules Engine distinto. Il Content Schema v1 è il futuro contratto condiviso da pacchetti, importatori, backend e moduli.
+L’architettura proposta usa un Compendium installabile e versionato e un Rules Engine distinto. Il Content Schema v1 è il contratto condiviso da pacchetti, importatori, backend ed editor.
 
 | Componente | Responsabilità proposta |
 | --- | --- |
@@ -21,7 +21,7 @@ L’architettura proposta usa un Compendium installabile e versionato e un Rules
 | Character | Builder, scheda e inventario. Tiene riferimenti statici alle versioni del catalogo, stato dinamico come PF, monete, slot consumati e oggetti posseduti, e valori calcolati come CA, velocità effettiva e bonus. |
 | Platform Core | Campagne, autorizzazioni e rivelazioni per destinatario. Il server valida le operazioni, determina i dati visibili e applica i controlli d'integrità. |
 
-Un **Feature Module** implementa pagine e comportamenti. Un **Content Pack** aggiunge dati dichiarativi installabili. Una meccanica nuova può richiedere un handler nel Rules Engine se va automatizzata. I pacchetti di dati non eseguono codice arbitrario. La struttura proposta colloca `compendium` e `rules-engine` in crate distinti e propone `packages/content-schema` per il contratto condiviso. La collocazione effettiva è da decidere. Nella proposta di DM Studio ibrido, Compendium, Homebrew e Builder sono disponibili sia sul web sia nel client desktop.
+Un **Feature Module** implementa pagine e comportamenti. Un **Content Pack** aggiunge dati dichiarativi installabili. Una meccanica nuova può richiedere un handler nel Rules Engine se va automatizzata. I pacchetti di dati non eseguono codice arbitrario. Il crate `grimoria-compendium` implementa validazione e CLI offline. Server e Studio condividono con il client web lo schema delle categorie. Il Rules Engine e il Builder seguono nella v0.4.
 
 ## Entità, fonti e pacchetti
 
@@ -36,22 +36,15 @@ Il catalogo può conservare identità distinte per le edizioni di un contenuto, 
 
 Caso di verifica: installare i due PHB e un supplemento 5e. Attivare il PHB 2024 e il supplemento nella campagna. Il builder offre le opzioni delle due fonti attive e la ricerca di campagna esclude quelle provenienti soltanto dal PHB 2014.
 
-Il formato proposto è **JSON con JSON Schema**. L'esempio di `manifest.json` contiene `id`, `name`, `version`, `schemaVersion`, `ruleset`, `publisher`, `source`, `type`, `languages`, `dependencies` e `content`. Alcuni valori di esempio sono `official.phb-2024`, `1.0.0`, `1`, `dnd.2024`, `PHB2024` e `official`. I pacchetti contengono solo le directory pertinenti, con possibili `translations/en-US`, `translations/it-IT` e `assets`. Il contratto dovrà decidere come dichiarare più fonti.
+Il formato v1 usa un manifest multifonte e una lista di voci. Ogni fonte dichiara famiglia ed edizione. Il manifest fissa le versioni esatte delle dipendenze. La forma ZIP contiene `manifest.json`, `entries.json` e gli eventuali asset dichiarati con SHA-256. La forma JSON riunisce `manifest` ed `entries` in un solo documento. Identità, revisioni, traduzioni e relazioni sono specificate nel [contratto v1](../contracts/compendium/README.md).
 
-Il modello deve poter estendere le categorie gradualmente. Le categorie proposte comprendono classi e progressioni, sottoclassi, razze/specie e lignaggi, background, talenti, privilegi, tratti, incantesimi e trucchetti, oggetti, armi, armature, scudi e oggetti magici, creature, NPC, condizioni, effetti, tipi di danno, linguaggi, abilità, competenze, azioni, azioni bonus, reazioni, opzioni come invocazioni e stili di combattimento, regole e varianti, tabelle, avventure e lore. Il primo insieme da implementare resta da definire con un caso completo di creazione personaggio.
+Il modello deve poter estendere le categorie gradualmente. Le categorie proposte comprendono classi e progressioni, sottoclassi, razze/specie e lignaggi, background, talenti, privilegi, tratti, incantesimi e trucchetti, oggetti, armi, armature, scudi e oggetti magici, creature, NPC, condizioni, effetti, tipi di danno, linguaggi, abilità, competenze, azioni, azioni bonus, reazioni, opzioni come invocazioni e stili di combattimento, regole e varianti, tabelle, avventure e lore. L’elenco dei tipi accettati e i campi meccanici di ogni categoria sono definiti nello [schema dei dati](../contracts/compendium/domains/data.schema.json).
 
-## Modello PostgreSQL proposto
+## Catalogo in PostgreSQL
 
-La proposta usa PostgreSQL e SQLx, con struttura relazionale per identità, vincoli e collegamenti e JSONB validato per i campi specifici di categoria. Ogni categoria ha tipi Rust e uno schema proprio. La possibilità di indicizzare campi JSONB e nomi o descrizioni è una motivazione per la scelta di PostgreSQL. Il DDL, le chiavi e gli indici sono ancora da definire.
+Le migrazioni [catalogo](../crates/storage/migrations/0009_compendium.sql), [campagne](../crates/storage/migrations/0010_catalog_campaigns.sql) e [homebrew](../crates/storage/migrations/0011_homebrew.sql) definiscono chiavi e vincoli. Le colonne relazionali rappresentano fonti, release, revisioni, traduzioni, dipendenze e riferimenti. `jsonb` conserva i campi meccanici convalidati per categoria. La transazione di importazione registra anche il fingerprint della revisione e le release esatte a cui puntano le relazioni.
 
-| Tabella concettuale | Dati o ruolo |
-| --- | --- |
-| `content_packs` | `id`, `name`, `type` e identità del pacchetto. |
-| `pack_releases` | `id`, `pack_id`, `version` e release immutabile. |
-| `content_entries` | `id`, `type`, `canonical_key` e identità stabile dell'entità. |
-| `content_entry_versions` | `id`, `entry_id`, `pack_release_id`, `ruleset` e `data` JSONB. |
-| `content_relations` | Collegamenti tipizzati fra contenuti. Per esempio, appartenenza a una lista di classe, fonte, tipo di danno o revisione da un'altra edizione. |
-| `content_translations` | Nomi e descrizioni localizzati, con il collegamento esatto alla revisione da specificare. |
+La chiave leggibile di una voce segue `kind.source.slug`. L’identificatore della release e il numero di revisione individuano i dati selezionati da un consumer. Il lock della campagna è esplicito. Le preferenze di lingua appartengono all’account del lettore, così due membri della stessa campagna possono vedere la stessa revisione in lingue diverse.
 
 Una relazione esplicita permette a un pacchetto di aggiungere un incantesimo alla lista di una classe dichiarata in un altro pacchetto. Lo schema per gli incantesimi propone campi per livello, scuola, tempo di lancio, portata, componenti, durata, concentrazione, rituale, danno e tiro salvezza. Restano da rappresentare l'area, le condizioni, le eccezioni, l'esito di un tiro salvezza riuscito, lo scaling e il testo localizzato. I dati dell'esempio servono a discutere la forma del contratto. I test pubblici usano entità sintetiche.
 
@@ -61,7 +54,7 @@ Per il lancio sulla mappa, il VTT deve poter ricavare dalla versione dell’inca
 
 ## Importatori e provenienza
 
-Il flusso proposto è **fonte → adattatore → formato canonico → validazione → Compendium PostgreSQL**. La validazione verifica lo schema, le dipendenze, le relazioni e le versioni. Il backend usa il contenuto installato durante la sessione, senza dipendenze a runtime da API D&D esterne.
+Il flusso è **fonte → adattatore → formato canonico → validazione → Compendium PostgreSQL**. Per conversione, diagnostica e confronto con l’inventario atteso seguire il [contratto della CLI](../contracts/compendium/import.md). La validazione verifica lo schema, le dipendenze, le relazioni e le versioni. Il backend usa il contenuto installato durante la sessione, senza dipendenze a runtime da API D&D esterne.
 
 - I sorgenti acquisiti per il tavolo e gli adattatori specifici vivono nel repository locale dei manuali. L’inserimento manuale e l’homebrew convergono sul formato canonico. Copertura dei dati e allineamento delle traduzioni italiane si verificano durante la preparazione dei pacchetti.
 - I primi pacchetti richiesti coprono Player’s Handbook 2024, Dungeon Master’s Guide, Monster Manual, Xanathar’s Guide to Everything, Tasha’s Cauldron of Everything, Mordenkainen Presents: Monsters of the Multiverse, The Book of Many Things, Eberron: Forge of the Artificer, Fizban’s Treasury of Dragons e Bigby Presents: Glory of the Giants. Il repository pubblico traccia il supporto ai singoli manuali con metadati e criteri di verifica.
@@ -138,14 +131,9 @@ Il modello deve esprimere opzioni condizionali, scelte multiple o annidate, prer
 | Area | Domanda da risolvere |
 | --- | --- |
 | Perimetro iniziale | Quale sequenza di livelli, classi, sottoclassi, background, talenti e incantesimi costituisce il primo percorso 2024 da importare, cercare e usare nel Builder? Quale opzione dei supplementi concordati usare per il primo test integrato? |
-| Identità e relazioni | Quali chiavi restano stabili fra release, quali dipendono da edizione e fonte e quali relazioni puntano a una revisione esatta? Come si etichettano le ristampe, le errata e gli adattamenti, anche fra pacchetti? |
-| Manifest e risoluzione | Come identificare le diverse edizioni dello stesso manuale nel catalogo? Come dichiarare più fonti, lingue e dipendenze fra release e rilevare i cicli tra pacchetti? |
-| Importazione | Quali dati, identificatori di fonte e traduzioni abbiamo realmente? Qual è la forma del rapporto di errore? Quali garanzie di atomicità e reimportazione servono per pacchetti con riferimenti mancanti o installazioni interrotte? |
 | Aggiornamenti | Come si rivedono le bozze aperte quando cambia il lock? Come si verificano diff, impatto, migrazione volontaria della scheda e ripristino? |
 | Progressione e Choices | Come descrivere livelli 1–20, multiclassing, prerequisiti, scelte annidate, invocazioni, talenti e incantesimi concessi da privilegi o sottoclassi? Quale ordine di risoluzione evita cicli e gestisce scelte precedenti invalidate? |
 | Grants, Modifiers e Resources | Quali tipi di concessione e operazioni sono necessari subito? Come comporre bonus, eccezioni, recuperi ed effetti, e dove registrare origine e override? |
 | Builder | Quando vincolare la bozza a un lock, come rivederla dopo un cambio del catalogo? Quali anomalie sono avvisi superabili dal DM e quali violano autorizzazioni o integrità? |
-| Traduzioni e ricerca | Come indicizzare nomi e alias in tutte le lingue disponibili? Come filtrare risultati, suggerimenti, conteggi e riferimenti per campagna e destinatario? |
-| Homebrew e test | Quali visibilità e flussi di pubblicazione servono subito? Quali pacchetti sintetici esercitano importazione, versioni, relazioni fra pacchetti, isolamento, override e creazione o level-up senza accedere alla repo privata? |
 
 Nella sequenza di sviluppo proposta, le fondamenta e il Platform Core precedono lo sviluppo del Compendium. Le decisioni sul Content Schema vengono prima della scheda e del Builder. I test d'integrazione proposti coprono importazioni, permessi, isolamento e protezione degli spoiler. Il ripristino dell'istanza deve considerare PostgreSQL, pacchetti installati e asset.

@@ -7,6 +7,7 @@
   import { personalSettings } from '../settings/api';
   import type { Invite } from './invite-links';
   import { canManageInstance, instanceRoles, type Account } from './account';
+  import AdminCatalog from '../catalog/AdminCatalog.svelte';
   import Admin from './Admin.svelte';
 
   interface Props {
@@ -18,7 +19,7 @@
     onAccountChange: () => void;
     dismissInvite: () => void;
   }
-  type Page = 'campaigns' | 'profile' | 'admin' | 'instance';
+  type Page = 'campaigns' | 'profile' | 'admin' | 'instance' | 'manuals';
 
   let { account, invite, signingOut, logoutFailure, onSignOut, onAccountChange, dismissInvite }: Props = $props();
   const pages: Record<Page, string> = {
@@ -26,6 +27,7 @@
     profile: 'Profilo',
     admin: 'Amministrazione',
     instance: 'Impostazioni istanza',
+    manuals: 'Manuali',
   };
   let page = $state<Page>('campaigns');
   let mobileNavigation = $state<HTMLDetailsElement>();
@@ -40,7 +42,11 @@
   });
 
   const admin = $derived(canManageInstance(account));
-  const activePage = $derived(!admin && (page === 'admin' || page === 'instance') ? 'campaigns' : page);
+  function canVisit(key: string) {
+    if (key === 'manuals') return account.role === 'owner';
+    return admin || key === 'campaigns' || key === 'profile';
+  }
+  const activePage = $derived(canVisit(page) ? page : 'campaigns');
 
   onDestroy(() => live.stop());
 
@@ -93,7 +99,7 @@
 {#snippet navigation(mobile: boolean)}
   <nav aria-label="Area di lavoro" class="workspace-nav" class:workspace-nav-wide={!mobile}>
     {#each Object.entries(pages) as [key, label] (key)}
-      {#if admin || key === 'campaigns' || key === 'profile'}
+      {#if canVisit(key)}
         <button type="button" aria-current={activePage === key ? 'page' : undefined}
           onclick={() => navigate(key as Page)} onkeydown={mobile ? closeNavigation : undefined}>{label}</button>
       {/if}
@@ -132,6 +138,9 @@
       <div class:instance-settings-page={activePage === 'instance'}>
         {#if activePage === 'admin'}
           <Admin viewer={account} onOwnAccountChange={onAccountChange} />
+        {:else if activePage === 'manuals'}
+          <h1 class="shell-view-title" tabindex="-1">Manuali</h1>
+          <AdminCatalog />
         {:else if activePage === 'instance'}
           <h1 class="shell-view-title" tabindex="-1">Impostazioni istanza</h1>
           <Settings scope="instance" onUpdate={settingsUpdated} />

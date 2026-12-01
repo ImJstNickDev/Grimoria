@@ -21,6 +21,14 @@ test('assets navigation follows module availability and invites follow campaign 
   assert.equal(pageIds(dm, [{...assets, page: null}]).includes('assets'), false);
 });
 
+test('compendium navigation follows the enabled campaign module for either role', () => {
+  const catalog = {page: 'compendium', available: true};
+  for (const role of [dm, player]) {
+    assert.ok(pageIds(role, [catalog]).includes('compendium'));
+    assert.equal(pageIds(role, [assets, {...catalog, available: false}]).includes('compendium'), false);
+  }
+});
+
 test('name disclosure offers only current targets, without needing private character identities', () => {
   assert.deepEqual(revealTargets([
     {accountId: 'owner', displayName: 'Viandante', revealTargetId: 'self-opaque'},

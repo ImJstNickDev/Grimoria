@@ -63,6 +63,10 @@ docker image inspect "$image" | jq -e --arg version "$version" --arg revision "$
     .["org.opencontainers.image.revision"] == $revision)
 ' >/dev/null
 
+docker run --rm --network none \
+  --mount "type=bind,src=$root/contracts/compendium/fixtures/multisource.json,dst=/pack.json,readonly" \
+  --entrypoint grimoria-compendium "$image" validate /pack.json >/dev/null
+
 docker network create "$frontend" >/dev/null
 cat > "$override" <<OVERRIDE
 networks:

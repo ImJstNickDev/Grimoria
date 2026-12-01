@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
   import Assets from '../assets/Assets.svelte';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
   import type { LiveClient, LiveState } from '../live/client';
@@ -16,8 +17,9 @@
   import { campaignPages, latestRequest } from './view';
   import type { CampaignPage } from './view';
 
-  let { campaignId, live, liveState, settingsRevision = 0, onBack }: {
+  let { campaignId, canPublishInstance, live, liveState, settingsRevision = 0, onBack }: {
     campaignId: string;
+    canPublishInstance: boolean;
     live: LiveClient;
     liveState: LiveState;
     settingsRevision?: number;
@@ -40,6 +42,7 @@
   let confirmingEnd = $state(false);
   let title = $state<HTMLHeadingElement>();
   let pageTitle = $state<HTMLHeadingElement>();
+  let catalogPanel = $state<HTMLDivElement>();
   let confirmButton = $state<HTMLButtonElement>();
   let endButton = $state<HTMLButtonElement>();
   let focusPageAfterRefresh = $state(false);
@@ -107,7 +110,13 @@
     void refresh(clear);
   }
 
+  function canLeaveCatalog() {
+    return !catalogPanel?.querySelector('[data-pwa-update-blocked]') ||
+      window.confirm('Vuoi uscire dal Compendium e scartare le modifiche non salvate?');
+  }
+
   async function navigate(page: CampaignPage) {
+    if (page !== currentPage && !canLeaveCatalog()) return;
     currentPage = page;
     problem = '';
     confirmingEnd = false;
@@ -204,7 +213,7 @@
 </script>
 
 <section class="campaign-workspace" data-density={density} data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}>
-  <button type="button" class="campaign-back" onclick={() => onBack()}><span aria-hidden="true">←</span> Tutte le campagne</button>
+  <button type="button" class="campaign-back" onclick={() => { if (canLeaveCatalog()) onBack(); }}><span aria-hidden="true">←</span> Tutte le campagne</button>
   {#if campaign}
     <header class="campaign-heading workspace-heading">
       <h1 tabindex="-1" bind:this={title}>{campaign.name}</h1>
@@ -263,6 +272,10 @@
           <Participants bind:draft={identityDraft} {campaign} {people} {revision} onUpdate={updated} />
         {:else if currentPage === 'invites' && (campaign.capabilities.invitePlayers || campaign.capabilities.inviteDungeonMasters)}
           <CampaignInvites bind:draft={inviteDraft} {campaign} {revision} onUpdate={updated} />
+        {:else if currentPage === 'compendium'}
+          <div bind:this={catalogPanel}>
+            <CampaignCatalog {campaignId} canManage={campaign.role === 'dm'} {canPublishInstance} {revision} />
+          </div>
         {:else if currentPage === 'settings' && campaign.role === 'dm'}
           <Settings scope="campaign" {campaignId} onUpdate={updated} />
         {:else if currentPage === 'audit' && campaign.role === 'dm'}

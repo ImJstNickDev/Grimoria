@@ -8,7 +8,7 @@ L'immagine pubblicata su GHCR è per Linux amd64 (x86-64). Per compilare l'immag
 
 Configurare sul proxy un’origine HTTPS attendibile dai browser, da Studio e dai tablet del gruppo. Il proxy termina TLS e inoltra a `http://grimoria:8080` sulla rete esterna, preservando l’header `Host`, il percorso delle richieste e l’upgrade WebSocket su `/socket.io/`. Le richieste di polling Socket.IO usano lo stesso percorso. In LAN il nome del server deve risolversi sui tablet e il suo certificato deve essere attendibile dai dispositivi.
 
-Se il proxy limita il corpo delle richieste, un limite di 8 MiB consente il caricamento degli allegati fino a 5 MiB anche dopo la codifica Base64 nel corpo JSON.
+Se il proxy limita il corpo delle richieste, riservare almeno 8 MiB per gli allegati di campagna fino a 5 MiB. Per le route di importazione dei manuali consentire almeno 44 MiB per un archivio ZIP da 32 MiB codificato in Base64.
 
 ```sh
 docker network inspect prod-frontend
@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.2.1
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.3.0
 ```
 
 ```sh
@@ -62,6 +62,20 @@ docker compose exec grimoria grimoria-server setup-token
 Aprire l’origine HTTPS dell’istanza e andare a **Configura Grimoria**. Inserire il token, scegliere le credenziali e creare l’account Owner. Trattare il token come una credenziale. Prima del setup, il comando può generarne uno nuovo e invalida quello precedente. Il completamento del setup consuma il token.
 
 Dal pannello di amministrazione l’Owner può generare inviti di istanza con scadenza e numero di utilizzi. Dopo aver creato il proprio account, chi riceve un invito di campagna può accettarlo per entrare nel ruolo assegnato. Il Dungeon Master gestisce i membri della campagna e apre la sessione live dai controlli della campagna.
+
+## Installare i manuali
+
+Dopo l’accesso, l’Owner apre **Manuali**, seleziona un pack JSON o ZIP, verifica la diagnostica e conferma l’installazione. Il Dungeon Master apre il **Compendium** della campagna e sceglie le release da attivare. I personaggi che conservano un riferimento a una revisione precedente continuano a usare quella revisione. Pack installati, lock, bozze homebrew e concessioni di visibilità risiedono nel volume PostgreSQL.
+
+Per validare un file locale con la stessa versione del server si può usare la CLI contenuta nell’immagine. Il volume di questo comando rende disponibile un solo file e il processo funziona offline.
+
+```sh
+docker run --rm --network none \
+  --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
+  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.3.0 validate /manuale.zip
+```
+
+Per verificare pacchetti che richiedono altre release, fornire alla CLI anche il file delle dipendenze esatte. Formato e comandi di conversione sono nel [contratto di importazione](../contracts/compendium/import.md).
 
 ## Cache e aggiornamenti
 

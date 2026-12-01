@@ -65,6 +65,11 @@ $$;
 CREATE INDEX catalog_translation_words ON grimoria.catalog_translations
 USING gin (grimoria.catalog_search_words(name,aliases));
 
+CREATE INDEX catalog_source_words ON grimoria.catalog_sources
+USING gin (to_tsvector('pg_catalog.simple',source_id || ' ' || name));
+CREATE INDEX catalog_category_words ON grimoria.catalog_entries
+USING gin (to_tsvector('pg_catalog.simple',kind));
+
 CREATE FUNCTION grimoria.catalog_localized_entry(release uuid, identity text, preferred text)
 RETURNS TABLE (summary jsonb, description text) LANGUAGE sql STABLE AS $$
     SELECT jsonb_build_object(
