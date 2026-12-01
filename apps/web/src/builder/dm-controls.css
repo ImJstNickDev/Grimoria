@@ -1,0 +1,97 @@
+.dm-controls {
+  display: grid;
+  gap: .75rem;
+  padding: var(--campaign-inset, 1rem);
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.dm-controls .dm-controls-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+}
+
+.campaign-area .dm-controls :where(h3, h4, p) {
+  margin-block: 0;
+}
+
+.dm-controls h4 {
+  font-size: 1.05rem;
+}
+
+.dm-controls :where(.campaign-inline, .dm-editor) {
+  display: grid;
+  gap: .65rem;
+}
+
+.dm-editor {
+  max-width: 36rem;
+}
+
+.dm-editor textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 4.5rem;
+  padding: .5rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  color: var(--ink);
+  background: var(--bg);
+  font: inherit;
+  resize: vertical;
+}
+
+.dm-review-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.dm-review-list li {
+  padding: .55rem 0;
+  border-block-end: 1px solid var(--border);
+}
+
+.dm-review-list small {
+  display: block;
+  color: var(--muted);
+}
+
+.dm-check {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 2.75rem;
+}
+
+.dm-check input[type='checkbox'] {
+  flex: 0 0 1.15rem;
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--gold);
+}
+
+.dm-choices {
+  min-width: 0;
+  margin: .25rem 0;
+  padding: .6rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+}
+
+.dm-choices legend {
+  padding: 0 .25rem;
+  font-weight: 650;
+}
+
+.dm-choices .dm-check small {
+  display: block;
+  color: var(--muted);
+}

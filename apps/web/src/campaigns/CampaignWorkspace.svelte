@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
+  import RulePolicy from '../builder/RulePolicy.svelte';
+  import { newBuilderSession } from '../builder/draft-session';
   import Assets from '../assets/Assets.svelte';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
   import type { LiveClient, LiveState } from '../live/client';
@@ -38,12 +40,14 @@
   let problem = $state('');
   let writing = $state(false);
   let characterDraft = $state(newCharacterDraft());
+  let builderSession = $state(newBuilderSession());
   let identityDraft = $state(newIdentityDraft());
   let inviteDraft = $state(newInviteDraft());
   let confirmingEnd = $state(false);
   let title = $state<HTMLHeadingElement>();
   let pageTitle = $state<HTMLHeadingElement>();
   let catalogPanel = $state<HTMLDivElement>();
+  let characterPanel = $state<HTMLDivElement>();
   let confirmButton = $state<HTMLButtonElement>();
   let endButton = $state<HTMLButtonElement>();
   let focusPageAfterRefresh = $state(false);
@@ -54,7 +58,8 @@
   let focusedTitle = false;
   const requests = latestRequest();
 
-  const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft));
+  const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft) || builderSession.buffer?.dirty);
+  const builderAvailable = $derived(modules.some(module => module.id === 'character-builder' && module.available));
   const pages = $derived(campaign ? campaignPages(campaign, modules) : []);
   const sectionName = $derived(pages.find(page => page.id === currentPage)?.label);
   const players = $derived((people?.people ?? [])
@@ -63,6 +68,10 @@
 
   $effect(() => {
     contextTitle = campaign && sectionName ? campaign.name + ' · ' + sectionName : 'Campagna';
+  });
+
+  $effect(() => {
+    if (campaign && !builderAvailable) builderSession = newBuilderSession();
   });
 
   function clearProjection() {
@@ -75,6 +84,7 @@
   }
 
   function revoke() {
+    builderSession = newBuilderSession();
     clearProjection();
     onBack(true);
   }
@@ -121,13 +131,29 @@
       window.confirm('Vuoi uscire dal Compendium e scartare le modifiche non salvate?');
   }
 
+  function canLeavePage() {
+    if (!canLeaveCatalog()) return false;
+    if (currentPage !== 'characters') return true;
+    if (builderSession.buffer?.dirty || characterPanel?.querySelector('[data-pwa-update-blocked]')) {
+      if (!window.confirm('Vuoi uscire da Personaggi e scartare le modifiche non salvate?')) return false;
+      builderSession.buffer = null;
+    }
+    return true;
+  }
+
   async function navigate(page: CampaignPage) {
-    if (page !== currentPage && !canLeaveCatalog()) return;
+    if (page !== currentPage && !canLeavePage()) return;
     currentPage = page;
     problem = '';
     confirmingEnd = false;
     await tick();
     pageTitle?.focus();
+  }
+
+  function openCharacterFromCatalog(id: string) {
+    if (!builderAvailable || !canLeavePage()) return;
+    builderSession = {...newBuilderSession(), view: {type: 'sheet', id}};
+    currentPage = 'characters';
   }
 
   async function showEndConfirmation(open: boolean) {
@@ -168,7 +194,10 @@
     }
     if (state.status === 'reconnecting' && !wasReconnecting) {
       wasReconnecting = true;
-      untrack(clearProjection);
+      untrack(() => {
+        builderSession.needsReferenceCheck = true;
+        clearProjection();
+      });
     } else if (state.status !== 'reconnecting') {
       wasReconnecting = false;
     }
@@ -176,7 +205,11 @@
     if (invalidation && invalidation.revision !== seenRevision) {
       seenRevision = invalidation.revision;
       if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed')) {
-        untrack(() => updated(invalidation.reset || invalidation.kinds.includes('membership.revoked')));
+        untrack(() => {
+          const concealed = invalidation.kinds.includes('catalog.concealed');
+          if (concealed || invalidation.reset) builderSession.needsReferenceCheck = true;
+          updated(invalidation.reset || invalidation.kinds.includes('membership.revoked') || concealed);
+        });
       }
     }
   });
@@ -219,7 +252,7 @@
 </script>
 
 <section class="campaign-workspace" data-density={density} data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}>
-  <button type="button" class="campaign-back" onclick={() => { if (canLeaveCatalog()) onBack(); }}><span aria-hidden="true">←</span> Tutte le campagne</button>
+  <button type="button" class="campaign-back" onclick={() => { if (canLeavePage()) onBack(); }}><span aria-hidden="true">←</span> Tutte le campagne</button>
   {#if campaign}
     <header class="campaign-heading workspace-heading">
       <h1 tabindex="-1" bind:this={title}>{campaign.name}</h1>
@@ -273,17 +306,21 @@
       {/if}
       {#if campaign}
         {#if currentPage === 'characters' && people}
-          <Characters bind:draft={characterDraft} {campaign} {people} {revision} onUpdate={updated} />
+          <div bind:this={characterPanel}>
+            <Characters bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision} {builderAvailable} onUpdate={updated} />
+          </div>
         {:else if currentPage === 'people' && people}
           <Participants bind:draft={identityDraft} {campaign} {people} {revision} onUpdate={updated} />
         {:else if currentPage === 'invites' && (campaign.capabilities.invitePlayers || campaign.capabilities.inviteDungeonMasters)}
           <CampaignInvites bind:draft={inviteDraft} {campaign} {revision} onUpdate={updated} />
         {:else if currentPage === 'compendium'}
           <div bind:this={catalogPanel}>
-            <CampaignCatalog {campaignId} canManage={campaign.role === 'dm'} {canPublishInstance} {revision} />
+            <CampaignCatalog {campaignId} canManage={campaign.role === 'dm'} {canPublishInstance} {revision}
+              onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
           </div>
         {:else if currentPage === 'settings' && campaign.role === 'dm'}
           <Settings scope="campaign" {campaignId} onUpdate={updated} />
+          {#if builderAvailable}<RulePolicy {campaignId} isDm {revision} onUpdate={updated} />{/if}
         {:else if currentPage === 'audit' && campaign.role === 'dm'}
           <CampaignAudit {campaignId} {revision} people={people?.people ?? []} />
         {/if}
