@@ -121,7 +121,7 @@ class GitHub:
             url += f"?{urlencode(query)}"
         return self.request(url, allow_missing=allow_missing, raw=raw)
 
-    def rest_items(self, path, key, *, allow_missing=False, **query):
+    def rest_items(self, path, key=None, *, allow_missing=False, **query):
         page = 1
         while True:
             data = self.rest(
@@ -129,7 +129,7 @@ class GitHub:
             )
             if data is None:
                 return
-            items = data[key]
+            items = data if key is None else data[key]
             yield from items
             if len(items) < 100:
                 return
@@ -171,6 +171,9 @@ class GitHub:
 
     def published_release(self, tag):
         return self.rest(f"releases/tags/{tag}", allow_missing=True)
+
+    def list_releases(self):
+        return self.rest_items("releases")
 
     def provenance(self, release):
         matches = [
@@ -334,6 +337,33 @@ def published_commit(github, tag, history):
     return sha
 
 
+def require_latest_ancestry(github, tag, sha, history):
+    stable = []
+    for release in github.list_releases():
+        other_tag = release["tag_name"]
+        match = VERSION.fullmatch(other_tag)
+        if (
+            other_tag != tag and match and match.group(3) is not None
+            and not release["draft"] and not release["prerelease"]
+        ):
+            stable.append((tuple(map(int, match.groups())), other_tag))
+    if not stable:
+        return
+
+    latest_version, latest_tag = max(stable)
+    if latest_version > tuple(map(int, tag[1:].split("."))):
+        return  # This candidate cannot become latest.
+
+    base = published_commit(github, latest_tag, history)
+    if base is None:
+        raise GateError(f"La release stabile {latest_tag} non è più verificabile")
+    if history[sha] > history[base]:
+        raise GateError(
+            f"Il candidato {tag} su {sha} precede la release stabile {latest_tag} su {base}. "
+            "Integrare su main una PR della milestone che includa il commit già pubblicato."
+        )
+
+
 def milestone_pulls(github, issues, history):
     pulls = {}
     for issue in issues:
@@ -356,6 +386,7 @@ def select_candidate(
             raise GateError(
                 f"Il tag {resume_tag} è già pubblicato su {sha}, atteso {expected_sha}"
             )
+        require_latest_ancestry(github, resume_tag, sha, history)
         return Candidate(resume_tag, sha, published=True)
 
     for tag, milestone in milestone_versions(github.milestones()):
@@ -385,7 +416,7 @@ def select_candidate(
             (pr["mergeCommit"]["oid"] for pr in pulls.values()), key=history.__getitem__
         )
         if expected_sha and sha != expected_sha:
-            print(f"{tag}: lo SHA candidato è cambiato durante le build.")
+            print(f"{tag}: lo SHA candidato è cambiato durante le build (da {expected_sha} a {sha}).")
             continue
         existing_tag = github.tag_commit(tag)
         if existing_tag and existing_tag != sha:
@@ -404,6 +435,7 @@ def select_candidate(
                 break
             checks.append((pr_number, run))
         else:
+            require_latest_ancestry(github, tag, sha, history)
             return Candidate(tag, sha, False, number, ci_run, tuple(checks))
     return None
 

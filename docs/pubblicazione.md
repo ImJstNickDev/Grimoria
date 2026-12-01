@@ -10,7 +10,7 @@ Il workflow di release seleziona un commit di `main` dopo la chiusura della mile
 
 ## Sequenza verificata
 
-1. Il job di pubblicazione tiene una coda condivisa fra tutte le versioni e verifica di nuovo il gate per il tag e lo SHA attesi.
+1. Il job di pubblicazione tiene una coda condivisa fra tutte le versioni e verifica di nuovo il gate per il tag e lo SHA attesi. Un candidato che diventerebbe `latest` deve includere nella propria storia il commit della versione stabile precedente. Se il candidato è più vecchio, integrare su `main` una PR della milestone che includa quel commit e attendere la CI sul nuovo SHA.
 2. Verifica le etichette OCI, i checksum e i metadati dei due eseguibili prodotti dai job a monte. Crea o riprende la bozza GitHub, carica gli allegati mancanti e confronta dimensioni e SHA-256 con quelli attestati da GitHub. Allega i due eseguibili e `grimoria-provenance.json`, che registra versione, commit, digest OCI, digest e dimensione di ciascun eseguibile.
 3. Copia l'immagine preservando il digest originale. Se un tag versionato esiste, prosegue soltanto quando il manifest è identico. Scarica senza credenziali manifest, configurazione e layer del tag versione e verifica il digest del risultato.
 4. Pubblica la GitHub Release e verifica immutabilità, commit del tag e tutti gli allegati. Promuove `latest` dallo stesso digest su GHCR e lo verifica in lettura anonima. La precedenza SemVer sulle release pubblicate e sull'immagine già etichettata `latest` impedisce a una ripresa tardiva di arretrare l'alias.
@@ -29,4 +29,17 @@ Se la release è già immutabile e resta soltanto da aggiornare `latest`, usare 
 
 ```sh
 gh workflow run release.yml --ref main -f resume_tag=v0.1.0
+```
+
+## Quando la milestone richiede un nuovo commit
+
+Se le issue della milestone richiedono un nuovo commit dopo la creazione della bozza o del tag OCI, riservare un numero di patch nuovo alla stessa milestone. Per esempio, un tentativo interrotto per `v0.2.0` può essere seguito da `v0.2.1`.
+
+1. Applicare questa procedura ai tentativi interrotti prima della pubblicazione stabile, dopo che è terminato il job di pubblicazione precedente. Scegliere il prossimo numero di patch libero fra milestone, tag Git, release anche in bozza e tag OCI. Conservare la bozza, i suoi allegati e l’eventuale tag OCI con il digest originale. La release immutabile su GitHub attesta la pubblicazione, anche se il tag OCI del tentativo è già scaricabile.
+2. Rinominare la milestone esistente, mantenendo lo stesso numero e tutte le issue. La rinomina rende superato il tentativo precedente e lascia intatte le verifiche di chiusura via PR, `Contratto PR` e `Fondamenta`. Registrare nella descrizione della milestone il tag superato e il run di pubblicazione, così il numero resta riservato al tentativo originale. [Aggiornare una milestone su GitHub](https://docs.github.com/en/rest/issues/milestones#update-a-milestone)
+3. Lasciare ripartire il gate automatico oppure avviare un nuovo run per il tag di sostituzione. Per accelerare il nuovo run della milestone `#2`, usare questi comandi dopo aver controllato il numero e il tag scelti.
+
+```sh
+gh api --method PATCH repos/ImJstNickDev/Grimoria/milestones/2 -f title=v0.2.1
+gh workflow run release.yml --ref main -f resume_tag=v0.2.1
 ```

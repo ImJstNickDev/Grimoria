@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -173,21 +174,67 @@ def check_client(results):
         raise RuntimeError("The shared client was allowed to open a popup")
 
 
-def launch(server, unavailable, redirected, broken, args, app, directory, restore=False):
+def launch_environment(args, directory):
+    environment = os.environ.copy()
+    if args.platform != "linux":
+        environment["ELECTRON_NO_ATTACH_CONSOLE"] = "1"
+        return environment
+
+    for name in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+                 "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"):
+        isolated = directory / name.lower()
+        isolated.mkdir(mode=0o700)
+        environment[name] = str(isolated)
+    environment.pop("WAYLAND_DISPLAY", None)
+    if args.directory:
+        # Exercise the shipped AppRun with a PATH that has no unshare.
+        commands = directory / "bin"
+        commands.mkdir()
+        for name in ("bash", "true", "fusermount3"):
+            if program := shutil.which(name):
+                (commands / name).symlink_to(Path(program).resolve())
+        environment["PATH"] = str(commands)
+        # Hosted smoke runners have no user FUSE mount.
+        for name in ("APPDIR", "APPIMAGE", "APPIMAGE_EXIT_AFTER_INSTALL", "ELECTRON_DISABLE_SANDBOX"):
+            environment.pop(name, None)
+        environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    return environment
+
+
+def check_appimage_rejects_unsandboxed_launch(app, directory, environment):
+    probes = [
+        (["--no-sandbox"], environment, "--no-sandbox"),
+        ([], {**environment, "ELECTRON_DISABLE_SANDBOX": "0"}, "ELECTRON_DISABLE_SANDBOX=0"),
+    ]
+    for flags, env, bypass in probes:
+        with tempfile.TemporaryFile() as output:
+            process = subprocess.Popen(
+                [app, "--ozone-platform=x11", *flags],
+                cwd=directory,
+                env=env,
+                start_new_session=True,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                status = process.wait(timeout=30)
+            finally:
+                stop(process, "linux")
+            output.seek(0)
+            diagnostic = output.read().decode("utf-8", errors="replace")
+        if status != 1 or "Grimoria Studio richiede la sandbox di Chromium." not in diagnostic.splitlines():
+            raise RuntimeError(f"AppRun did not reject {bypass}: exit {status}, output {diagnostic!r}")
+        print(f"AppRun rejected {bypass} before starting Electron", flush=True)
+
+
+def launch(server, unavailable, redirected, broken, args, app, directory, environment, restore=False):
     profile = "restart" if restore else "first-run"
     result_path = directory / f"{profile}.json"
-    environment = os.environ.copy()
     flags = []
     if args.platform == "linux":
-        # Hosted smoke runners have no user FUSE mount.
-        environment["APPIMAGE_EXTRACT_AND_RUN"] = "1"
         flags = ["--ozone-platform=x11"]
-        environment.pop("WAYLAND_DISPLAY", None)
-        for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            environment[name] = str(directory / profile / name.lower())
     chromium_log = directory / f"{profile}-chromium.log"
     if args.platform == "windows":
-        environment["ELECTRON_NO_ATTACH_CONSOLE"] = "1"
         flags = ["--enable-logging=file", f"--log-file={chromium_log}"]
     output = directory / f"{profile}.log"
     with output.open("wb") as log:
@@ -236,12 +283,15 @@ def main():
         else:
             asset = (args.directory / ARTIFACTS[args.platform]).resolve(strict=True)
             app = executable(args.platform, asset, directory)
+        environment = launch_environment(args, directory)
         with (fixture(handler) as server, fixture(handler, 404) as unavailable,
               fixture(handler, 302) as redirected, fixture(handler, "blank") as broken):
-            launch(server, unavailable, redirected, broken, args, app, directory)
+            launch(server, unavailable, redirected, broken, args, app, directory, environment)
             if (directory / "server-url").read_text(encoding="utf-8") != server.origin:
                 raise RuntimeError("Studio did not keep the previously verified address")
-            launch(server, unavailable, redirected, broken, args, app, directory, restore=True)
+            launch(server, unavailable, redirected, broken, args, app, directory, environment, restore=True)
+        if args.platform == "linux" and args.directory:
+            check_appimage_rejects_unsandboxed_launch(app, directory, environment)
 
 
 if __name__ == "__main__":

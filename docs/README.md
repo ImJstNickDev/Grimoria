@@ -4,7 +4,7 @@ Nico (ImJstNickDev) e il Dungeon Master stanno progettando la piattaforma per il
 
 ## Dove riprendere
 
-Le fondamenta della [v0.1](https://github.com/ImJstNickDev/Grimoria/milestone/1) sono integrate in `main`. Comprendono il server, il client condiviso, Studio con Electron e il collaudo del runtime. Con la chiusura delle ultime issue, la [pipeline di pubblicazione](pubblicazione.md) prepara `v0.1.0` a partire dal commit verificato. Il prossimo ambito è la [v0.2](https://github.com/ImJstNickDev/Grimoria/milestone/2), dedicata a Platform Core, autorizzazioni, PWA e realtime. Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
+La [v0.1.0](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.1.0) è pubblicata. Comprende le fondamenta del server, il client condiviso, Studio con Electron e il collaudo del runtime. La [release](pubblicazione.md) distribuisce i pacchetti Studio per Windows e Linux e l'immagine OCI per Linux amd64. Il prossimo ambito è la [v0.2](https://github.com/ImJstNickDev/Grimoria/milestone/2), dedicata a Platform Core, autorizzazioni, PWA e realtime. Le prove al tavolo inizieranno quando il gruppo giudicherà il sistema pronto.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
