@@ -320,17 +320,17 @@
     width: 100%; min-height: 2.75rem; padding: 0;
     border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
   }
-  .kit-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .kit-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .kit-chevron {
     flex-shrink: 0; width: .55rem; height: .55rem; margin-inline: .35rem;
     border-block-end: 2px solid; border-inline-end: 2px solid;
-    transform: rotate(45deg); transition: transform 180ms ease;
+    transform: rotate(45deg); transition: transform var(--duration-normal) var(--ease-standard);
   }
   .kit-toggle[aria-expanded='true'] .kit-chevron { transform: rotate(225deg); }
   .kit-summary { display: flex; flex-wrap: wrap; column-gap: .8rem; }
   .kit-panel {
     display: grid; grid-template-rows: 1fr; margin-inline: -.25rem;
-    transition: grid-template-rows 180ms ease, visibility 180ms;
+    transition: grid-template-rows var(--duration-normal) var(--ease-standard), visibility var(--duration-normal);
   }
   .kit-panel[inert] { grid-template-rows: 0fr; visibility: hidden; }
   .kit-panel-clip { min-block-size: 0; overflow: clip; }
@@ -344,8 +344,8 @@
   .kit-variants { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem; }
   .kit-option { position: relative; display: grid; grid-auto-rows: max-content; min-width: 0; gap: .35rem; padding: .6rem .7rem;
     border: 1px solid var(--border); border-radius: .65rem; overflow-wrap: anywhere; }
-  .kit-option.current { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 7%, transparent); }
-  .kit-option:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .kit-option.current { border-color: var(--selection); background: color-mix(in srgb, var(--selection) 10%, var(--surface)); }
+  .kit-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   .kit-option label { display: flex; min-block-size: 2.75rem; align-items: center; }
   .kit-option label::after { position: absolute; inset: 0; content: ''; cursor: pointer; }
   .kit-option label:has(input:disabled)::after { cursor: default; }

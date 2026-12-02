@@ -297,7 +297,7 @@
     <p role="status">Caricamento degli allegati…</p>
   {:else if loadError}
     <p role="alert">{loadError}</p>
-    <button type="button" data-asset-focus="retry" onclick={() => void refresh()}>Riprova</button>
+    <button class="shell-button" type="button" data-asset-focus="retry" onclick={() => void refresh()}>Riprova</button>
   {:else if current}
     {#if canManage}
       <form class="upload" onsubmit={upload} aria-busy={writing && mutationTarget === 'upload'}>
@@ -305,7 +305,7 @@
           <h3>Carica un allegato</h3>
           <p>PNG, JPEG, WebP, PDF o TXT · fino a 5 MiB. Immagini fino a 4096 × 4096 px.</p>
         </div>
-        <label class="file">
+        <label class="shell-field">
           File
           <input type="file" data-asset-focus="upload-file" accept={acceptedFiles} bind:this={uploadInput} bind:files={uploads} disabled={writing} required={!uploads?.length} />
         </label>
@@ -314,7 +314,7 @@
           <p class="error" role="alert">{mutationError}</p>
         {/if}
         <div class="actions">
-          <button type="submit" class="primary" data-asset-focus="upload-submit" disabled={writing}>Carica</button>
+          <button type="submit" class="shell-button shell-primary" data-asset-focus="upload-submit" disabled={writing}>Carica</button>
         </div>
       </form>
     {/if}
@@ -336,14 +336,14 @@
               </div>
               <div class="actions">
                 {#if asset.mediaType.startsWith('image/')}
-                  <button type="button" data-asset-focus={asset.id + '-preview'} aria-expanded={previewAsset?.id === asset.id} aria-label={`${previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'} di ${asset.name}`} onclick={() => togglePreview(asset.id)}>
+                  <button class="shell-button" type="button" data-asset-focus={asset.id + '-preview'} aria-expanded={previewAsset?.id === asset.id} aria-label={`${previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'} di ${asset.name}`} onclick={() => togglePreview(asset.id)}>
                     {previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'}
                   </button>
                 {/if}
-                <a class="button" data-asset-focus={asset.id + '-download'} href={contentUrl(asset.id)} download={asset.name} aria-label={`Scarica ${asset.name}`}>Scarica</a>
+                <a class="shell-button shell-plain" data-asset-focus={asset.id + '-download'} href={contentUrl(asset.id)} download={asset.name} aria-label={`Scarica ${asset.name}`}>Scarica</a>
                 {#if canManage}
-                  <button type="button" data-asset-focus={asset.id + '-edit'} disabled={writing} aria-label={`Modifica visibilità di ${asset.name}`} onclick={() => edit(asset)}>Visibilità</button>
-                  <button type="button" data-asset-focus={asset.id + '-delete'} disabled={writing} aria-label={`Elimina ${asset.name}`} onclick={() => { deletingId = asset.id; editingId = ''; message = ''; mutationError = ''; }}>
+                  <button class="shell-button" type="button" data-asset-focus={asset.id + '-edit'} disabled={writing} aria-label={`Modifica visibilità di ${asset.name}`} onclick={() => edit(asset)}>Visibilità</button>
+                  <button class="shell-button" type="button" data-asset-focus={asset.id + '-delete'} disabled={writing} aria-label={`Elimina ${asset.name}`} onclick={() => { deletingId = asset.id; editingId = ''; message = ''; mutationError = ''; }}>
                     Elimina
                   </button>
                 {/if}
@@ -365,8 +365,8 @@
                 <AudienceFields bind:audience bind:characterId focusPrefix={asset.id} {characters} disabled={writing} />
                 {#if mutationError && mutationTarget === 'audience'}<p class="error" role="alert">{mutationError}</p>{/if}
                 <div class="actions">
-                  <button type="submit" class="primary" data-asset-focus={asset.id + '-save'} disabled={writing}>Salva visibilità</button>
-                  <button type="button" data-asset-focus={asset.id + '-cancel-edit'} disabled={writing} onclick={() => { editingId = ''; mutationError = ''; }}>Annulla</button>
+                  <button type="submit" class="shell-button shell-primary" data-asset-focus={asset.id + '-save'} disabled={writing}>Salva visibilità</button>
+                  <button class="shell-button" type="button" data-asset-focus={asset.id + '-cancel-edit'} disabled={writing} onclick={() => { editingId = ''; mutationError = ''; }}>Annulla</button>
                 </div>
               </form>
             {:else if canManage && deletingId === asset.id}
@@ -374,8 +374,8 @@
                 <p>Eliminare «{asset.name}» per tutti?</p>
                 {#if mutationError && mutationTarget === 'delete'}<p class="error" role="alert">{mutationError}</p>{/if}
                 <div class="actions">
-                  <button class="danger" type="button" data-asset-focus={asset.id + '-confirm-delete'} disabled={writing} onclick={() => void remove(asset.id)}>Elimina allegato</button>
-                  <button type="button" data-asset-focus={asset.id + '-cancel-delete'} disabled={writing} onclick={() => { deletingId = ''; mutationError = ''; }}>Annulla</button>
+                  <button class="shell-button shell-danger" type="button" data-asset-focus={asset.id + '-confirm-delete'} disabled={writing} onclick={() => void remove(asset.id)}>Elimina allegato</button>
+                  <button class="shell-button" type="button" data-asset-focus={asset.id + '-cancel-delete'} disabled={writing} onclick={() => { deletingId = ''; mutationError = ''; }}>Annulla</button>
                 </div>
               </div>
             {/if}
@@ -395,7 +395,7 @@
 
   .asset-workspace {
     container-type: inline-size;
-    gap: var(--campaign-space, 1rem);
+    gap: var(--campaign-gap, 1.5rem);
   }
 
   .asset-workspace p {
@@ -407,58 +407,35 @@
 
   .asset-workspace .error,
   .asset-workspace p[role='alert'] {
-    color: #efb4ad;
+    color: var(--error);
   }
 
   .asset-workspace .feedback {
-    color: #b4cfb9;
+    color: var(--success);
   }
 
   .asset-workspace > button {
     justify-self: start;
   }
 
-  .upload, .asset-list {
-    border: 1px solid var(--border);
-    border-radius: .55rem;
-    background: var(--surface);
-  }
-
-  .upload {
-    padding: var(--campaign-card-space, 1.15rem);
+  .upload, .edit {
+    width: min(100%, 42rem);
   }
 
   h3 {
     margin: 0 0 .25rem;
     color: var(--ink);
-    font: 1.65rem/1.1 var(--heading);
-  }
-
-  .file {
-    display: grid;
-    min-width: 0;
-    gap: .35rem;
-    color: var(--muted);
-    font-size: .86rem;
-    font-weight: 600;
+    font: var(--section-size)/var(--section-line-height) var(--heading);
   }
 
   input[type='file'] {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    min-height: 2.75rem;
     padding: .2rem .35rem;
-    border: 1px solid var(--border);
-    border-radius: .35rem;
-    background: var(--bg);
-    color: var(--ink);
-    font: 1rem/1.4 var(--sans);
+    text-overflow: ellipsis;
   }
 
   input[type='file']::file-selector-button {
     margin-inline-end: .5rem;
-    min-height: 2.75rem;
+    min-height: var(--control-min);
     max-width: 100%;
     padding: .25rem .55rem;
     border: 1px solid transparent;
@@ -477,15 +454,13 @@
   .asset-list {
     margin: 0;
     padding: 0;
+    border-block-end: 1px solid var(--border);
     list-style: none;
   }
 
   .asset-list li {
-    padding: .65rem var(--campaign-card-space, 1.15rem);
-  }
-
-  .asset-list li + li {
-    border-top: 1px solid var(--border);
+    padding-block: var(--campaign-row-space, .85rem);
+    border-block-start: 1px solid var(--border);
   }
 
   .asset-row {
@@ -520,60 +495,15 @@
   }
 
   .asset-row .actions {
-    margin-inline-start: -.45rem;
+    margin-inline-start: -.55rem;
   }
 
-  button, .button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 2.75rem;
-    min-width: 0;
-    max-width: 100%;
-    border: 1px solid transparent;
-    border-radius: .35rem;
-    background: transparent;
-    padding: .4rem .55rem;
-    color: var(--muted);
-    font: 600 .86rem/1.25 var(--sans);
-    text-align: center;
+  .asset-row .shell-plain {
     text-decoration: none;
-    overflow-wrap: anywhere;
   }
 
-  .button {
-    color: var(--gold);
-  }
-
-  button:hover:not(:disabled), .button:hover {
-    background: var(--raised);
-    color: var(--ink);
-  }
-
-  button:disabled {
-    opacity: .6;
-    cursor: not-allowed;
-  }
-
-  .primary {
-    border-color: var(--gold);
-    background: var(--gold);
-    color: var(--bg);
-    padding-inline: .75rem;
-  }
-
-  .primary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--gold) 78%, var(--ink));
-    color: var(--bg);
-  }
-
-  .danger {
-    border-color: #936061;
-    color: #efb4ad;
-  }
-
-  :is(button, input, .button, .asset-workspace):focus-visible {
-    outline: 2px solid var(--focus, var(--gold));
+  .asset-workspace:focus-visible {
+    outline: 2px solid var(--focus);
     outline-offset: 3px;
   }
 

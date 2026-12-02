@@ -11,8 +11,9 @@
   import DraftArmorPolicy from './DraftArmorPolicy.svelte';
   import BuilderCompendium from './BuilderCompendium.svelte';
   import {
-    draftModeLabel, draftOnRefresh, hasUnsavedWizardStep, pruneTranscription, transcriptionReferences,
-    trimBuildLevels, unretainedChoices, wizardNavigation, wizardOnRefresh, type BuilderSession, type DraftBuffer,
+    draftModeLabel, draftOnRefresh, forgetWizardStep, hasUnsavedWizardStep, pruneTranscription, transcriptionReferences,
+    trimBuildLevels, unretainedChoices, visitWizardStep, wizardNavigation, wizardOnBuildChange, wizardOnRefresh, wizardProgress,
+    type BuilderSession, type DraftBuffer,
   } from './draft-session';
   import GuidedBuilder from './GuidedBuilder.svelte';
   import GuidedBuilderHeader from './GuidedBuilderHeader.svelte';
@@ -112,9 +113,11 @@
   });
   const previewing = $derived(previewKind !== null);
   const busy = $derived(!ownsDraft || writing !== null || conflict);
-  const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict);
-  const navigation = $derived(wizardNavigation(wizardStep, work?.build, confirmed, confirmation?.build ?? null,
-    pending && previewKind !== 'purchase-quantity'));
+  const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict
+    || (writing !== null && work?.mechanicsDirty === true));
+  const navigation = $derived(wizardNavigation(wizardStep, work?.build, confirmed, confirmation?.build ?? null, pending));
+  const progress = $derived(work && wizard ? wizardProgress(navigation, wizard.reached, work.build, work.targetLevel,
+    evaluation, pending, Boolean(nameInput.error || profileError || !profileValid)) : null);
   const originReview = $derived(loadedOriginReview || evaluation?.originChoicesNeedReview === true);
   const noActiveSlot = $derived(Boolean(activeCharacterId && activeCharacterId !== draft?.legacyCharacterId));
   const canActivate = $derived(
@@ -316,6 +319,9 @@
       (patch.build !== undefined && kind !== 'profile') || patch.targetLevel !== undefined
       || patch.multiclass !== undefined || patch.policy !== undefined
     );
+    if (mechanicsChanged && wizard && patch.build) {
+      session.wizard = wizardOnBuildChange(wizard, work.build, patch.build);
+    }
     session.buffer = {...work, ...patch, dirty: true, mechanicsDirty: work.mechanicsDirty || mechanicsChanged};
     problem = '';
     notice = '';
@@ -403,16 +409,25 @@
 
   function changeWizardStep(step: WizardStep) {
     if (!wizard || writing !== null || reading || !profileValid) return;
-    session.wizard = {...wizard, step};
+    session.wizard = visitWizardStep(wizard, step);
     skippedStep = undefined;
     notice = '';
   }
 
+  function jumpWizardStep(step: WizardStep) {
+    if (progress?.steps.some(item => item.id === step && item.canJump)) changeWizardStep(step);
+  }
+
   $effect(() => {
-    if (!reading && !conflict && writing === null && wizard && navigation.fallback) {
+    if (reading || conflict || writing !== null || !wizard) return;
+    let position = wizard;
+    if (navigation.conditional.lineage === false) position = forgetWizardStep(position, 'lineage');
+    if (navigation.conditional.subclass === false) position = forgetWizardStep(position, 'subclass');
+    if (navigation.fallback) {
       skippedStep = wizard.step === 'lineage' ? 'lineage' : 'subclass';
-      session.wizard = {...wizard, step: navigation.fallback};
+      position = visitWizardStep(position, navigation.fallback);
     }
+    if (position !== wizard) session.wizard = position;
   });
 
   function changeMulticlass(multiclass: boolean, build = work?.build) {
@@ -438,9 +453,10 @@
     const context = scope;
     try {
       let version = buffer.revision;
-      const stepToSave = draft?.mode === 'guided' ? wizardStep : undefined;
       if (workToKeep || (activate && draft?.mode === 'transcription' && !buffer.transcription)) {
-        const saved = await saveDraft(campaignId, draftId, {...changes(buffer), wizardStep: stepToSave});
+        const saved = await saveDraft(campaignId, draftId, {
+          ...changes(buffer), wizardStep: wizard?.step, wizardReached: wizard?.reached,
+        });
         version = saved.revision;
         if (!sameDraft(context)) return;
         session.provisional = null;
@@ -662,13 +678,13 @@
         <div class="campaign-actions"><button type="button" onclick={reload} disabled={reading}>Scarta modifiche e ricarica</button></div>
       </div>
     {/if}
-    {#if draft.mode === 'guided'}
+    {#if draft.mode === 'guided' && progress}
       <GuidedBuilder {campaignId} catalogRevision={revision} {catalogLoading} catalogUnavailable={Boolean(catalogError)}
         name={work.name} input={work.build}
-        targetLevel={work.targetLevel} {multiclass} {evaluation} {options} {originReview} {skippedStep} {navigation}
+        targetLevel={work.targetLevel} {multiclass} {evaluation} {options} {originReview} {skippedStep} {navigation} {progress}
         disabled={busy} {pending} quantityPending={previewKind === 'purchase-quantity'} step={wizardStep}
         navigationDisabled={reading || writing !== null || !profileValid}
-        onStep={changeWizardStep} onProfileValidity={(valid) => { profileValid = valid; }}
+        onStep={changeWizardStep} onJump={jumpWizardStep} onProfileValidity={(valid) => { profileValid = valid; }}
         onName={(name) => update({name})} onChange={(build, kind) => update({build}, kind)}
         onTargetLevel={changeTargetLevel} onMulticlass={changeMulticlass}>
         {#snippet armor()}
@@ -696,7 +712,7 @@
           {#if ownsDraft}{@render activateButton()}{/if}
         {/snippet}
       </GuidedBuilder>
-    {:else}
+    {:else if draft.mode === 'transcription'}
       <div class="campaign-form builder-card">
         <label for={uid + '-transcribed-name'}>Nome del personaggio</label>
         <input id={uid + '-transcribed-name'} value={work.name} oninput={(event) => update({name: event.currentTarget.value})}

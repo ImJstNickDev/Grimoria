@@ -1,34 +1,20 @@
 .access-layout {
   display: grid;
   grid-template-areas: 'atlas form';
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   width: min(100%, 69rem);
   min-height: min(36rem, 76vh);
   margin: 0 auto;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
+  border-block: 1px solid var(--border);
   color: var(--ink);
-  background: var(--surface);
-  box-shadow: 0 1.25rem 3.5rem color-mix(in srgb, var(--bg) 72%, transparent);
 }
 
 .access-art {
-  position: relative;
   grid-area: atlas;
-  border-radius: .94rem 0 0 .94rem;
   background:
-    linear-gradient(90deg, transparent 80%, #140e1960),
+    linear-gradient(90deg, transparent 65%, color-mix(in srgb, var(--bg) 32%, transparent)),
     url('../assets/grimoria-atlas.webp') 47% center / cover no-repeat,
     var(--raised);
-}
-
-.access-art::after {
-  position: absolute;
-  inset: clamp(.55rem, 2vw, 1.5rem);
-  border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent);
-  border-radius: .35rem;
-  pointer-events: none;
-  content: '';
 }
 
 .access-form {
@@ -56,9 +42,9 @@
 }
 
 .access-heading h1 {
-  font: clamp(2.6rem, 4.65vw, 4.5rem)/.98 var(--heading);
+  font: clamp(2.45rem, 4.65vw, 4.5rem)/1.02 var(--heading);
   letter-spacing: -.025em;
-  text-wrap: initial;
+  text-wrap: balance;
 }
 
 .access-heading p {
@@ -73,8 +59,7 @@
 }
 
 .access-form--registration .access-heading h1 {
-  font-size: clamp(2.6rem, 4.4vw, 3.75rem);
-  text-wrap: balance;
+  font-size: clamp(2.45rem, 4.4vw, 3.75rem);
 }
 
 .access-layout .access-form input {
@@ -123,7 +108,7 @@
   background: var(--bg);
 }
 
-.access-password-toggle[aria-pressed='true'] {
+.access-password-toggle.is-password-visible {
   color: var(--gold);
   background: var(--raised);
 }
@@ -193,13 +178,16 @@
   .access-art {
     min-height: 10rem;
     border-top: 1px solid var(--border);
-    border-radius: 0 0 .94rem .94rem;
   }
 }
 
 @media (max-width: 31rem) {
+  .access-layout {
+    border-block: 0;
+  }
+
   .access-form {
-    padding: 1.15rem;
+    padding: 1.2rem 0;
   }
 
   .access-art {

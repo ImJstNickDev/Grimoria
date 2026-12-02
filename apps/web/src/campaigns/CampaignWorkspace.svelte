@@ -2,13 +2,17 @@
   import { onMount, tick, untrack } from 'svelte';
   import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
   import RulePolicy from '../builder/RulePolicy.svelte';
-  import { hasUnsavedWizardStep, isGuidedBuilder, newBuilderSession } from '../builder/draft-session';
+  import { hasUnsavedWizardStep, newBuilderSession } from '../builder/draft-session';
   import Assets from '../assets/Assets.svelte';
+  import { getInstallContext } from '../install-context';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
+  import NotificationInbox from '../live/NotificationInbox.svelte';
   import type { LiveCheckpoint, LiveClient, LiveState } from '../live/client';
   import Settings from '../settings/Settings.svelte';
   import { campaignModules, personalSettings } from '../settings/api';
   import { api } from '../ui/api';
+  import HorizontalNavigation from '../ui/HorizontalNavigation.svelte';
+  import Icon from '../ui/Icon.svelte';
   import CampaignAudit from './CampaignAudit.svelte';
   import CampaignInvites from './CampaignInvites.svelte';
   import Characters from './Characters.svelte';
@@ -16,10 +20,10 @@
   import { campaignDate, campaignError, campaignPath, errorStatus, roleLabel } from './api';
   import type { Campaign, People } from './api';
   import { characterDraftPending, inviteDraftPending, newCharacterDraft, newIdentityDraft, newInviteDraft } from './drafts';
-  import { campaignPages, latestRequest } from './view';
+  import { campaignNavigation, campaignPages, latestRequest } from './view';
   import type { CampaignPage } from './view';
 
-  let { campaignId, canPublishInstance, live, liveState, settingsRevision = 0, onBack,
+  let { campaignId, canPublishInstance, live, liveState, settingsRevision = 0, onBack, onShowStatus,
     contextTitle = $bindable(), builderFocused = $bindable(false) }: {
     campaignId: string;
     canPublishInstance: boolean;
@@ -27,6 +31,7 @@
     liveState: LiveState;
     settingsRevision?: number;
     onBack: (lostAccess?: boolean) => void;
+    onShowStatus: (trigger: HTMLButtonElement) => void;
     contextTitle: string;
     builderFocused?: boolean;
   } = $props();
@@ -36,7 +41,7 @@
   let modules = $state<Awaited<ReturnType<typeof campaignModules>>['modules']>([]);
   let assetsManagement = $state<boolean | null>(null);
   let density = $state<'comfortable' | 'compact'>('comfortable');
-  let currentPage = $state<CampaignPage>('live');
+  let currentPage = $state<CampaignPage>();
   let revision = $state(0);
   let loadError = $state('');
   let problem = $state('');
@@ -48,8 +53,14 @@
   let confirmingEnd = $state(false);
   let title = $state<HTMLHeadingElement>();
   let pageTitle = $state<HTMLHeadingElement>();
-  let catalogPanel = $state<HTMLDivElement>();
+  let workspace = $state<HTMLElement>();
+  let pageOutlet = $state<HTMLElement>();
   let characterPanel = $state<HTMLDivElement>();
+  let secondaryNavigation = $state<HTMLDetailsElement>();
+  let secondaryTrigger = $state<HTMLElement>();
+  let playerFooter = $state<HTMLElement>();
+  let playerFooterHeight = $state(0);
+  let playerFooterInFlow = $state(false);
   let confirmButton = $state<HTMLButtonElement>();
   let endButton = $state<HTMLButtonElement>();
   let focusPageAfterRefresh = $state(false);
@@ -60,21 +71,23 @@
   let focusedTitle = false;
   let openingCheckpoint: LiveCheckpoint | undefined;
   const requests = latestRequest();
+  const studio = getInstallContext(navigator) === 'studio';
 
   const builderDirty = $derived(builderSession.buffer?.dirty || hasUnsavedWizardStep(builderSession.wizard) || builderSession.provisional !== null);
   const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft) || builderDirty);
   const builderAvailable = $derived(modules.some(module => module.id === 'character-builder' && module.available));
-  const pages = $derived(campaign ? campaignPages(campaign, modules) : []);
-  const sectionName = $derived(pages.find(page => page.id === currentPage)?.label);
-  const compendiumAvailable = $derived(pages.some(page => page.id === 'compendium'));
-  const guided = $derived(Boolean(campaign && builderAvailable && currentPage === 'characters' && isGuidedBuilder(builderSession.view)));
+  const navigation = $derived(campaign ? campaignNavigation(campaign, modules) : undefined);
+  const sectionName = $derived(navigation?.pages.find(page => page.id === currentPage)?.label);
+  const compendiumAvailable = $derived(Boolean(navigation?.pages.some(page => page.id === 'compendium')));
+  const dedicatedBuilder = $derived(currentPage === 'characters' && (!campaign || builderAvailable)
+    && (builderSession.view?.type === 'opening-guided' || builderSession.view?.type === 'draft'));
   const players = $derived((people?.people ?? [])
     .filter(person => person.role === 'player').map(person => ({id: person.accountId, name: person.displayName})));
   const matchedLiveState = $derived(liveState.campaignId === campaignId ? liveState : undefined);
 
   $effect(() => {
-    builderFocused = guided;
-    contextTitle = guided ? 'Character Builder' : campaign && sectionName ? campaign.name + ' · ' + sectionName : 'Campagna';
+    builderFocused = dedicatedBuilder;
+    contextTitle = dedicatedBuilder ? 'Character Builder' : campaign && sectionName ? campaign.name + ' · ' + sectionName : 'Campagna';
   });
 
   $effect(() => {
@@ -119,11 +132,13 @@
         api<Campaign>(path, {signal: request.signal}),
         api<People>(`${path}/people`, {signal: request.signal}),
         campaignModules(campaignId, request.signal),
-        personalSettings(campaignId, request.signal),
+        personalSettings(campaignId, request.signal, studio),
       ]);
       if (!request.current() || disposed) return;
       const availablePages = campaignPages(nextCampaign, nextModules.modules);
-      if (!availablePages.some(page => page.id === currentPage)) currentPage = 'live';
+      if (!availablePages.some(page => page.id === currentPage)) {
+        currentPage = nextCampaign.role === 'player' ? 'characters' : 'live';
+      }
       assetsManagement = availablePages.some(page => page.id === 'assets') ? nextCampaign.role === 'dm' : null;
       campaign = nextCampaign;
       people = nextPeople;
@@ -146,31 +161,57 @@
     void refresh(clear);
   }
 
-  function canLeaveCatalog() {
-    return !catalogPanel?.querySelector('[data-pwa-update-blocked]') ||
-      window.confirm('Vuoi uscire dal Compendium e scartare le modifiche non salvate?');
-  }
-
   function canLeavePage(next?: CampaignPage) {
-    if (!canLeaveCatalog()) return false;
-    if (characterPanel?.querySelector('[data-builder-writing]')) return false;
-    if (next === 'characters') return true;
+    if (writing || identityDraft.writing || characterDraft.writing || inviteDraft.writing
+      || characterPanel?.querySelector('[data-builder-writing]')
+      || pageOutlet?.querySelector('[data-pwa-update-blocked] [aria-busy="true"]')) return false;
+
     const pendingCharacters = currentPage === 'characters' && characterPanel?.querySelector('[data-pwa-update-blocked]');
     if (builderDirty || pendingCharacters) {
       if (!window.confirm('Vuoi uscire da Personaggi e scartare le modifiche non salvate?')) return false;
       builderSession.buffer = null;
       builderSession.wizard = null;
+      builderSession.provisional = null;
+      return true;
+    }
+    const pendingPage = currentPage !== 'live' && pageOutlet?.querySelector('[data-pwa-update-blocked]:not([hidden])');
+    if (currentPage === 'compendium' && pendingPage) {
+      return window.confirm('Vuoi uscire dal Compendium e scartare le modifiche non salvate?');
+    }
+    if (next ? pendingPage : dirty || workspace?.querySelector('[data-pwa-update-blocked]')) {
+      return window.confirm('Vuoi scartare le modifiche non salvate in questa sezione?');
     }
     return true;
   }
 
   async function navigate(page: CampaignPage) {
     if (page !== currentPage && !canLeavePage(page)) return;
+    if (secondaryNavigation) secondaryNavigation.open = false;
     currentPage = page;
     problem = '';
     confirmingEnd = false;
     await tick();
     pageTitle?.focus();
+  }
+
+  function closeSecondaryNavigation(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !secondaryNavigation?.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    secondaryNavigation.open = false;
+    secondaryTrigger?.focus();
+  }
+
+  function closeOutsideSecondaryNavigation(event: PointerEvent) {
+    if (secondaryNavigation?.open && event.target instanceof Node && !secondaryNavigation.contains(event.target)) {
+      secondaryNavigation.open = false;
+    }
+  }
+
+  function leaveSecondaryNavigation(event: FocusEvent) {
+    if (secondaryNavigation?.open && event.relatedTarget instanceof Node && !secondaryNavigation.contains(event.relatedTarget)) {
+      secondaryNavigation.open = false;
+    }
   }
 
   function beforeUnload(event: BeforeUnloadEvent) {
@@ -271,6 +312,30 @@
     }
   });
 
+  $effect(() => {
+    const footer = playerFooter;
+    if (!footer) return;
+    const viewport = window.visualViewport;
+    function measure() {
+      if (!footer) return;
+      const height = footer.getBoundingClientRect().height;
+      const visibleHeight = viewport?.height ?? window.innerHeight;
+      const keyboardInset = window.innerHeight - visibleHeight * (viewport?.scale ?? 1);
+      playerFooterHeight = height;
+      playerFooterInFlow = keyboardInset >= 80 || visibleHeight < height * 3;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer);
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+    };
+  });
+
   onMount(() => {
     function foreground() {
       if (!document.hidden) updated();
@@ -289,102 +354,126 @@
 </script>
 
 <svelte:window onbeforeunload={beforeUnload} />
+<svelte:document onpointerdown={closeOutsideSecondaryNavigation} />
 
-<section class="campaign-workspace" data-density={density} data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}
+<section class="campaign-workspace" bind:this={workspace} data-density={density}
+  style:--campaign-footer-space={playerFooterInFlow ? '0px' : `${playerFooterHeight}px`}
+  data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}
   data-builder-dirty={builderDirty ? '' : undefined}>
-  {#if !guided}
-    <button type="button" class="campaign-back" onclick={() => { if (canLeavePage()) onBack(); }}><span aria-hidden="true">←</span> Tutte le campagne</button>
-    {#if campaign}
-      <header class="campaign-heading workspace-heading">
-        <h1 tabindex="-1" bind:this={title}>{campaign.name}</h1>
-        <p class="campaign-muted">{roleLabel(campaign.role)}</p>
-      </header>
-    {/if}
-  {/if}
-  <div class="campaign-workspace-grid" class:campaign-single={!campaign || guided}>
-    {#if campaign && !guided}
-      <nav class="campaign-navigation" aria-label="Navigazione campagna">
-        {#each pages as page (page.id)}
-          <button type="button" aria-current={currentPage === page.id ? 'page' : undefined} aria-controls="campaign-page" onclick={() => navigate(page.id)}>{page.label}</button>
-        {/each}
-      </nav>
-    {/if}
-    <section class="campaign-page campaign-stack" id="campaign-page" aria-labelledby={campaign && !guided ? 'campaign-page-title' : undefined}>
-      {#if campaign && !guided}
-        <h2 tabindex="-1" id="campaign-page-title" bind:this={pageTitle}>{sectionName}</h2>
-        {#if currentPage === 'live'}
-          <section class="campaign-panel live-session-card" aria-label="Stato sessione">
-            {#if campaign.liveSession}
-              <div>
-                <p class="session-status session-live">Sessione in corso</p>
-                <p class="campaign-muted">Aperta il <time datetime={campaign.liveSession.startedAt}>{campaignDate.format(new Date(campaign.liveSession.startedAt))}</time></p>
-              </div>
-              {#if campaign.capabilities.manageLiveSession}
-                <button type="button" aria-expanded={confirmingEnd} disabled={writing || confirmingEnd} bind:this={endButton} onclick={() => showEndConfirmation(true)}>Chiudi sessione</button>
-                {#if confirmingEnd}
-                  <div class="campaign-inline session-confirmation">
-                    <p class="campaign-muted">La sessione si chiuderà per tutti i partecipanti.</p>
-                    <div class="campaign-actions">
-                      <button type="button" class="campaign-danger" disabled={writing} bind:this={confirmButton} onclick={() => manageSession(true)}>Conferma chiusura</button>
-                      <button type="button" disabled={writing} onclick={() => showEndConfirmation(false)}>Annulla</button>
-                    </div>
-                  </div>
-                {/if}
-              {/if}
-            {:else}
-              <p class="session-status">Nessuna sessione in corso</p>
-              {#if campaign.capabilities.manageLiveSession}
-                <button type="button" class="campaign-primary" disabled={writing} onclick={() => manageSession(false)}>{writing ? 'Avvio in corso…' : 'Avvia sessione'}</button>
-              {/if}
-            {/if}
-          </section>
-          {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
-        {/if}
-      {/if}
-      {#if matchedLiveState}
-        <LiveWorkspace {live} state={matchedLiveState} {campaignId}
-          isDungeonMaster={campaign ? campaign.role === 'dm' : undefined} {players}
-          visible={currentPage === 'live' && campaign !== null} />
-      {/if}
+  {#if !dedicatedBuilder}
+    <header class="campaign-header">
+      <button type="button" class="campaign-back campaign-directory-back" onclick={() => { if (canLeavePage()) onBack(); }}>
+        <Icon name="arrow-left" /><span>Tutte le campagne</span>
+      </button>
       {#if campaign}
-        {#if currentPage === 'characters' && people}
-          <div bind:this={characterPanel}>
-            <Characters bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision}
-              {builderAvailable} {compendiumAvailable} onUpdate={updated} />
-          </div>
-        {:else if currentPage === 'people' && people}
-          <Participants bind:draft={identityDraft} {campaign} {people} {revision} onUpdate={updated} />
-        {:else if currentPage === 'invites' && (campaign.capabilities.invitePlayers || campaign.capabilities.inviteDungeonMasters)}
-          <CampaignInvites bind:draft={inviteDraft} {campaign} {revision} onUpdate={updated} />
-        {:else if currentPage === 'compendium'}
-          <div bind:this={catalogPanel}>
-            <CampaignCatalog {campaignId} canManage={campaign.role === 'dm'} {canPublishInstance} {revision}
-              onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
-          </div>
-        {:else if currentPage === 'settings' && campaign.role === 'dm'}
-          <Settings scope="campaign" {campaignId} onUpdate={updated} />
-          {#if builderAvailable}<RulePolicy {campaignId} isDm {revision} onUpdate={updated} />{/if}
-        {:else if currentPage === 'audit' && campaign.role === 'dm'}
-          <CampaignAudit {campaignId} {revision} people={people?.people ?? []} />
-        {/if}
-      {:else if loadError}
-        <p class="campaign-problem" role="alert">{loadError}</p>
-        <button type="button" onclick={() => refresh()}>Riprova</button>
-      {:else}
-        <div class="campaign-workspace-pending">
-          {#if matchedLiveState?.status === 'reconnecting'}
-            <p class="campaign-muted" role="status">Riconnessione alla diretta…</p>
-            <button type="button" class="campaign-retry" onclick={() => refresh()}>Verifica ora</button>
-          {:else}
-            <p class="campaign-muted" role="status">Verifica dell’accesso alla campagna…</p>
-          {/if}
+        <div class="campaign-header-title">
+          <h1 tabindex="-1" bind:this={title}>{campaign.name}</h1>
+          <p class="campaign-muted">{roleLabel(campaign.role)}</p>
         </div>
       {/if}
-      {#if currentPage === 'assets' && assetsManagement !== null}
-        {#key assetsManagement}
-          <Assets {campaignId} canManage={assetsManagement} invalidation={revision} paused={!campaign} />
-        {/key}
+      <div class="campaign-header-actions">
+        <button type="button" class="campaign-header-control" aria-label="Stato del server" title="Stato del server" aria-controls="server-status"
+          onclick={(event) => onShowStatus(event.currentTarget)}><Icon name="activity" /></button>
+        {#if navigation?.secondary.length}
+          <details class="campaign-secondary-navigation" bind:this={secondaryNavigation} onfocusout={leaveSecondaryNavigation}>
+            <summary class="campaign-header-control" title="Altre sezioni" bind:this={secondaryTrigger} onkeydown={closeSecondaryNavigation}>
+              <Icon name="menu" /><span>Altre sezioni</span>
+            </summary>
+            <nav aria-label="Altre sezioni della campagna">
+              {#each navigation.secondary as page (page.id)}
+                <button type="button" aria-current={currentPage === page.id ? 'page' : undefined} aria-controls="campaign-page"
+                  onclick={() => navigate(page.id)} onkeydown={closeSecondaryNavigation}>{page.label}</button>
+              {/each}
+            </nav>
+          </details>
+        {/if}
+      </div>
+    </header>
+    {#if campaign?.role === 'dm' && navigation}
+      <HorizontalNavigation class="campaign-navigation campaign-dm-navigation" label="Navigazione campagna"
+        placement="top" destinations={navigation.primary} current={currentPage} controls="campaign-page" onNavigate={navigate} />
+    {/if}
+    <NotificationInbox state={matchedLiveState} {live} />
+  {/if}
+  <section class="campaign-page campaign-stack" id="campaign-page" bind:this={pageOutlet}
+    aria-labelledby={campaign && !dedicatedBuilder ? 'campaign-page-title' : undefined}>
+    {#if campaign && !dedicatedBuilder}
+      <h2 tabindex="-1" id="campaign-page-title" bind:this={pageTitle}>{sectionName}</h2>
+      {#if currentPage === 'live'}
+        <section class="campaign-panel live-session-card" aria-label="Stato sessione">
+          {#if campaign.liveSession}
+            <div>
+              <p class="session-status session-live">Sessione in corso</p>
+              <p class="campaign-muted">Aperta il <time datetime={campaign.liveSession.startedAt}>{campaignDate.format(new Date(campaign.liveSession.startedAt))}</time></p>
+            </div>
+            {#if campaign.capabilities.manageLiveSession}
+              <button type="button" aria-expanded={confirmingEnd} disabled={writing || confirmingEnd} bind:this={endButton} onclick={() => showEndConfirmation(true)}>Chiudi sessione</button>
+              {#if confirmingEnd}
+                <div class="campaign-inline session-confirmation">
+                  <p class="campaign-muted">La sessione si chiuderà per tutti i partecipanti.</p>
+                  <div class="campaign-actions">
+                    <button type="button" class="campaign-danger" disabled={writing} bind:this={confirmButton} onclick={() => manageSession(true)}>Conferma chiusura</button>
+                    <button type="button" disabled={writing} onclick={() => showEndConfirmation(false)}>Annulla</button>
+                  </div>
+                </div>
+              {/if}
+            {/if}
+          {:else}
+            <p class="session-status">Nessuna sessione in corso</p>
+            {#if campaign.capabilities.manageLiveSession}
+              <button type="button" class="campaign-primary" disabled={writing} onclick={() => manageSession(false)}>{writing ? 'Avvio in corso…' : 'Avvia sessione'}</button>
+            {/if}
+          {/if}
+        </section>
+        {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
       {/if}
-    </section>
-  </div>
+    {/if}
+    {#if matchedLiveState}
+      <LiveWorkspace {live} state={matchedLiveState} {campaignId}
+        isDungeonMaster={campaign ? campaign.role === 'dm' : undefined} {players}
+        visible={currentPage === 'live' && campaign !== null} />
+    {/if}
+    {#if campaign}
+      {#if currentPage === 'characters' && people}
+        <div bind:this={characterPanel}>
+          <Characters bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision}
+            {builderAvailable} {compendiumAvailable} onUpdate={updated} />
+        </div>
+      {:else if currentPage === 'people' && people}
+        <Participants bind:draft={identityDraft} {campaign} {people} {revision} onUpdate={updated} />
+      {:else if currentPage === 'invites' && (campaign.capabilities.invitePlayers || campaign.capabilities.inviteDungeonMasters)}
+        <CampaignInvites bind:draft={inviteDraft} {campaign} {revision} onUpdate={updated} />
+      {:else if currentPage === 'compendium'}
+        <CampaignCatalog {campaignId} canManage={campaign.role === 'dm'} {canPublishInstance} {revision}
+          onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
+      {:else if currentPage === 'settings' && campaign.role === 'dm'}
+        <Settings scope="campaign" {campaignId} onUpdate={updated} />
+        {#if builderAvailable}<RulePolicy {campaignId} isDm {revision} onUpdate={updated} />{/if}
+      {:else if currentPage === 'audit' && campaign.role === 'dm'}
+        <CampaignAudit {campaignId} {revision} people={people?.people ?? []} />
+      {/if}
+    {:else if loadError}
+      <p class="campaign-problem" role="alert">{loadError}</p>
+      <button type="button" onclick={() => refresh()}>Riprova</button>
+    {:else}
+      <div class="campaign-workspace-pending">
+        {#if matchedLiveState?.status === 'reconnecting'}
+          <p class="campaign-muted" role="status">Riconnessione alla diretta…</p>
+          <button type="button" class="campaign-retry" onclick={() => refresh()}>Verifica ora</button>
+        {:else}
+          <p class="campaign-muted" role="status">Verifica dell’accesso alla campagna…</p>
+        {/if}
+      </div>
+    {/if}
+    {#if currentPage === 'assets' && assetsManagement !== null}
+      {#key assetsManagement}
+        <Assets {campaignId} canManage={assetsManagement} invalidation={revision} paused={!campaign} />
+      {/key}
+    {/if}
+  </section>
+  {#if campaign?.role === 'player' && navigation && !dedicatedBuilder}
+    <HorizontalNavigation class="campaign-navigation campaign-player-navigation" label="Navigazione campagna"
+      placement="bottom" destinations={navigation.primary} current={currentPage} controls="campaign-page" onNavigate={navigate}
+      inFlow={playerFooterInFlow} bind:element={playerFooter} />
+  {/if}
 </section>

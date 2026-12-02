@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
+  import Icon from '../../ui/Icon.svelte';
   import BuilderTooltip from './BuilderTooltip.svelte';
   import { tooltipCoordinator } from './tooltip-coordinator';
   import { followViewport, overlayInset, visibleViewport } from './tooltip-position';
@@ -109,7 +110,7 @@
         <h2 id={`${id}-title`}>{title}</h2>
         {#if subtitle}<p id={`${id}-subtitle`}>{subtitle}</p>{/if}
       </div>
-      <button class="builder-details-button" type="button" onclick={() => dialog?.close()}>Chiudi</button>
+      <button class="builder-details-button" type="button" onclick={() => dialog?.close()}>Chiudi <Icon name="x" size={16} /></button>
     </header>
     <div class="builder-detail-body">{@render children()}</div>
   </dialog>

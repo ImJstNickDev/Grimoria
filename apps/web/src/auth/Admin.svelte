@@ -276,7 +276,7 @@
                 <span>Scadenza <time datetime={invite.expiresAt}>{dates.format(new Date(invite.expiresAt))}</time></span>
               </div>
               {#if state === 'Attivo'}
-                <button class="shell-button invite-revoke" type="button" aria-describedby={`invite-dates-${invite.id}`}
+                <button class="shell-button shell-danger invite-revoke" type="button" aria-describedby={`invite-dates-${invite.id}`}
                   disabled={loadingInvites || creating || !!revoking} onclick={() => revokeInvite(invite)}>
                   {revoking === invite.id ? 'Revoca…' : 'Revoca'}
                 </button>

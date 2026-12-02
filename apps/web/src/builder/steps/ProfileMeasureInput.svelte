@@ -147,7 +147,7 @@
 
   .measure-input input[aria-invalid="true"] {
     padding-inline-end: 1.9rem;
-    border-color: #ef9daa;
+    border-color: var(--error);
   }
 
   .measure-indicator {
@@ -161,7 +161,7 @@
     block-size: 1rem;
     border: 1px solid currentColor;
     border-radius: 50%;
-    color: #ffccd1;
+    color: var(--error);
     font: 700 .8rem/1 var(--sans);
     pointer-events: none;
   }

@@ -13,6 +13,8 @@ Quando più agenti modificano il codice, assegna a ciascuno un ambito distinto e
 
 Parti da [docs/README.md](docs/README.md) per lo stato corrente e segui i rimandi al dominio interessato. Quando Nico prende o modifica una decisione, aggiorna sul posto la specifica pertinente e il punto di ripresa. Mantieni riconoscibili le proposte ancora da validare.
 
+Per componenti, token e navigazione, consulta il [design system Arcane Editorial](docs/design-system.md).
+
 Nelle specifiche e negli esempi indica chi conduce il gioco con il ruolo «Il Dungeon Master».
 
 Durante la progettazione, raccogli le decisioni aperte che richiedono il punto di vista del tavolo e chiedile insieme in un unico messaggio numerato. Accorpa quelle correlate e indica una proposta concreta quando facilita la risposta.

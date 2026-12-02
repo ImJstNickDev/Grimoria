@@ -6,14 +6,15 @@ Per ruoli, permessi, protocollo realtime e collegamento locale a OBS, vedi [Arch
 
 ## Esperienza durante la sessione
 
+Dalla v0.4.6 la barra orizzontale in basso mostra **Scheda**, **Mappa**, **RTDungeon** e **Live** sul tablet del giocatore. **Scheda** apre la vista dei propri personaggi, dalla quale si accede alla scheda attiva o alle bozze disponibili. Le altre tre destinazioni mostrano **Non disponibile** finché il relativo modulo di gioco non entra in funzione. Il Dungeon Master usa le sezioni in alto per **Sessione**, **Personaggi**, **Partecipanti**, **Allegati** e **Compendium**, secondo la disponibilità dei moduli. [Design system Arcane Editorial](design-system.md) · [Shell v0.4.6](https://github.com/ImJstNickDev/Grimoria/issues/371)
+
 **Richieste di Nico**
 
-- Il DM dirige il gioco e conserva l'autorità sulle regole. I giocatori partecipano da tablet e sono previste interazioni realtime in entrambe le direzioni. Il caso principale è il tavolo in presenza, con supporto anche da remoto.
-- La v0.5 prevede quattro destinazioni sul tablet del giocatore. **Scheda** apre la scheda del personaggio attivo, **Mappa** la scena pubblicata, **RTDungeon** le comunicazioni narrative e **Live** ciò che il Dungeon Master manda in diretta, come immagini e cinematiche. Il Dungeon Master sceglie i destinatari e il server applica questa scelta.
-- Le funzioni di presentazione in Live arrivano con la v0.6 e il VTT in Mappa con la v0.8. La navigazione della v0.5 indica quando queste funzioni sono indisponibili. Il Dungeon Master controlla la mappa, vede le schede, gestisce RTDungeon e dirige audio e presentazioni.
+- Il Dungeon Master dirige il gioco e conserva l’autorità sulle regole. I giocatori partecipano da tablet e sono previste interazioni realtime in entrambe le direzioni. Il caso principale è il tavolo in presenza, con supporto anche da remoto.
+- La v0.5 sviluppa **Scheda** e le comunicazioni narrative in **RTDungeon**. Il Dungeon Master pubblicherà dalla v0.6 immagini, cinematiche e altri media in **Live** per i destinatari autorizzati dal server. **Mappa** mostrerà dalla v0.8 la scena pubblicata sul VTT. Il Dungeon Master controlla la mappa, vede le schede, gestisce RTDungeon e dirige audio e presentazioni. [Navigazione e flussi in partita](https://github.com/ImJstNickDev/Grimoria/issues/276)
 - Il Dungeon Master può invitare un Co-DM con cui condividere la gestione della campagna.
 - Tutti i dadi si tirano fisicamente. La piattaforma può chiedere e raccogliere i risultati dei tiri.
-- Il lavoro di preparazione del DM resta in anteprima fino a un esplicito passaggio in diretta, secondo il modello OBS Studio. Le azioni già realtime restano disponibili durante il gioco.
+- Il lavoro di preparazione del Dungeon Master resta in anteprima fino a un esplicito passaggio in diretta, secondo il modello OBS Studio. Le azioni già realtime restano disponibili durante il gioco.
 
 **Proposta da validare**
 

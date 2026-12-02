@@ -145,5 +145,5 @@
   .optional-choice { margin: 0; font-size: .9rem; }
   .branch-benefits { padding: .2rem 0 0 1.15rem; margin: 0; font-size: .9rem; display: grid; gap: .25rem; }
   .mastery-note { font-size: .88rem; font-weight: 400; }
-  .branch-component { padding-inline-start: .8rem; border-inline-start: 2px solid var(--border, #ffffff24); }
+  .branch-component { padding-inline-start: .8rem; border-inline-start: 2px solid var(--border); }
 </style>

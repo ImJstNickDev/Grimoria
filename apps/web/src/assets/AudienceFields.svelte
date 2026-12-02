@@ -17,7 +17,7 @@
 </script>
 
 <div class="audience-fields">
-  <label>
+  <label class="shell-field">
     Visibilità
     <select data-asset-focus={focusPrefix + '-audience'} bind:value={audience} {disabled}>
       <option value="private">Solo Dungeon Master</option>
@@ -26,7 +26,7 @@
     </select>
   </label>
   {#if audience === 'character'}
-    <label>
+    <label class="shell-field">
       Personaggio
       <select data-asset-focus={focusPrefix + '-character'} bind:value={characterId} {disabled} required>
         <option value="">Scegli un personaggio attivo</option>
@@ -44,36 +44,5 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
     gap: .7rem;
     min-width: 0;
-  }
-
-  label {
-    display: grid;
-    gap: .35rem;
-    min-width: 0;
-    color: var(--muted);
-    font-size: .86rem;
-    font-weight: 600;
-  }
-
-  select {
-    min-height: 2.75rem;
-    min-width: 0;
-    width: 100%;
-    padding: .5rem .65rem;
-    border: 1px solid var(--border);
-    border-radius: .35rem;
-    background: var(--bg);
-    color: var(--ink);
-    font: 1rem/1.4 var(--sans);
-  }
-
-  select:disabled {
-    color: var(--muted);
-    cursor: not-allowed;
-  }
-
-  select:focus-visible {
-    outline: 2px solid var(--focus, var(--gold));
-    outline-offset: 3px;
   }
 </style>

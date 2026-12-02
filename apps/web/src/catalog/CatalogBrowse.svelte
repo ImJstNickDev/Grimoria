@@ -278,7 +278,7 @@
   </div>
 
   {#if target}
-    <article class="catalog-panel" aria-label="Dettaglio della voce">
+    <article class="catalog-panel catalog-entry" aria-label="Dettaglio della voce">
       <div class="catalog-actions">
         <button type="button" class="shell-button shell-plain" bind:this={backButton} onclick={closeDetails}>
           <span aria-hidden="true">←</span> {onBack ? 'Torna al confronto' : 'Torna ai risultati'}

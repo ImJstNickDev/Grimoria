@@ -98,6 +98,24 @@ test('a pending prerequisite change cannot skip a subclass that was previously u
   assert.equal(wizardNavigation('class', updated, noUnlock, draft.build, true).waiting, true);
 });
 
+test('a pending earlier class choice can invalidate an unlocked subclass', () => {
+  const choiceId = 'class.scribe@example@1.0.0@1/levels/class.scribe@example@1.0.0@1/1/specialty';
+  const updated = {...draft.build, choices: {[choiceId]: ['fieldwork']}};
+  const pending = wizardNavigation('subclass', updated, evaluation, draft.build, true);
+  assert.equal(pending.waiting, true);
+  assert.equal(pending.fallback, undefined);
+  assert.equal(pending.conditional.subclass, null);
+});
+
+test('a purchase preview preserves a confirmed absence of subclass', () => {
+  const noUnlock = {...evaluation, choices: []};
+  const supply = {...species, entryId: 'item.ink'};
+  const updated = {...draft.build, purchases: [{entry: supply, quantity: 2}]};
+  const pending = wizardNavigation('class', updated, noUnlock, draft.build, true);
+  assert.equal(pending.waiting, false);
+  assert.equal(pending.next.id, 'background');
+});
+
 test('an optional saved step remains visible while loading and returns to its parent once unavailable', () => {
   const loading = wizardNavigation('lineage', draft.build, null, null);
   assert.equal(loading.fallback, undefined);

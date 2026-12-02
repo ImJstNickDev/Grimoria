@@ -45,7 +45,7 @@ async function openDraft(page, name) {
   await page.goto('/');
   await button(page, new RegExp(campaignName, 'u')).click();
   const nav = page.getByRole('navigation', { name: 'Navigazione campagna' });
-  await button(nav, 'Personaggi').click();
+  await button(nav, 'Scheda').click();
   await button(page, `Riprendi bozza ${name}`).click();
 }
 

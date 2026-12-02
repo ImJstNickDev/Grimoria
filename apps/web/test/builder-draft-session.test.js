@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   draftOnRefresh, hasUnsavedWizardStep, pruneTranscription, resolveWizardStep,
-  trimBuildLevels, unretainedChoices, wizardIssues, wizardOnRefresh,
+  trimBuildLevels, unretainedChoices, wizardIssues, wizardNavigation, wizardOnRefresh, wizardProgress,
+  visitWizardStep, wizardOnBuildChange,
 } from '../src/builder/draft-session.ts';
 import { wizardIssueLabels } from '../src/builder/labels.ts';
 
@@ -55,13 +56,131 @@ test('only navigation away from the persisted or inferred starting step is unsav
 });
 
 test('refresh preserves an unsaved step until it is saved or the draft changes', () => {
-  const position = {draftId: 'draft-1', step: 'equipment', savedStep: 'class'};
+  const previous = {...remote(3), mode: 'guided', wizardStep: 'class'};
+  const position = visitWizardStep(wizardOnRefresh(null, previous), 'equipment');
   const draft = {...remote(4), mode: 'guided', wizardStep: 'abilities'};
-  assert.deepEqual(wizardOnRefresh(position, draft), {...position, savedStep: 'abilities'});
-  const saved = wizardOnRefresh(position, {...draft, wizardStep: 'equipment'});
+  assert.equal(wizardOnRefresh(position, draft).step, 'equipment');
+  assert.equal(wizardOnRefresh(position, draft).savedStep, 'abilities');
+  const saved = wizardOnRefresh(position, {...draft, wizardStep: 'equipment', wizardReached: position.reached});
   assert.equal(hasUnsavedWizardStep(saved), false);
   assert.equal(wizardOnRefresh(position, {...draft, id: 'draft-2'}).step, 'abilities');
   assert.equal(wizardOnRefresh(position, {...draft, mode: 'transcription'}), null);
+});
+
+const evaluated = {choices: [], issues: [], retainedChoices: {}};
+
+function progress(position, working = build, evaluation = evaluated, pending = false) {
+  const navigation = wizardNavigation(position.step, working, evaluation, working);
+  return wizardProgress(navigation, position.reached, working, 1, evaluation, pending);
+}
+
+test('a fresh draft offers no jump to future steps', () => {
+  const draft = {...remote(1), mode: 'guided', build: {classes: [], choices: {}}};
+  const position = wizardOnRefresh(null, draft);
+  const {steps, completed} = progress(position, draft.build);
+  assert.equal(completed, 0);
+  assert.equal(steps.find(step => step.id === 'species').status, 'current');
+  assert.equal(steps.find(step => step.id === 'level').status, 'future');
+  assert.equal(steps.some(step => step.canJump), false);
+});
+
+test('returning to the saved screen after visiting a subsequent step still requires a save', () => {
+  const original = wizardOnRefresh(null, {...remote(1), mode: 'guided', wizardStep: 'species'});
+  const position = visitWizardStep(visitWizardStep(original, 'level'), 'species');
+  assert.equal(hasUnsavedWizardStep(position), true);
+  const restored = wizardOnRefresh(null, {...remote(2), mode: 'guided', wizardStep: 'species', wizardReached: position.reached});
+  assert.equal(restored.step, 'species');
+  assert.equal(hasUnsavedWizardStep(restored), false);
+  assert.equal(progress(restored).steps.find(step => step.id === 'level').canJump, true);
+});
+
+test('a reached future destination cannot skip over an invalid earlier step', () => {
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'class', build, evaluation: evaluated,
+    wizardReached: ['species', 'level', 'class', 'background', 'abilities']};
+  const position = wizardOnRefresh(null, draft);
+  const issue = {code: 'reference_unavailable', path: '/background'};
+  const {steps} = progress(position, {...build, background: undefined}, {...evaluated, issues: [issue]});
+  assert.equal(steps.find(step => step.id === 'background').status, 'review');
+  assert.equal(steps.find(step => step.id === 'background').canJump, true);
+  assert.equal(steps.find(step => step.id === 'abilities').canJump, false);
+  assert.equal(steps.find(step => step.id === 'species').canJump, true);
+});
+
+test('a new conditional step stays unreached and prevents a jump past it', () => {
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'species', build,
+    wizardReached: ['species', 'level', 'class'], evaluation: evaluated};
+  const evaluation = {...evaluated, choices: [{id: 'inheritance', step: 'species', lineage: true, min: 0}]};
+  const {steps} = progress(wizardOnRefresh(null, draft), build, evaluation);
+  assert.equal(steps.find(step => step.id === 'lineage').status, 'future');
+  assert.equal(steps.find(step => step.id === 'class').canJump, false);
+});
+
+test('pending evaluation stops forward shortcuts while preserving a way back', () => {
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'level', build, evaluation: evaluated,
+    wizardReached: ['species', 'level', 'class']};
+  const {steps, completed} = progress(wizardOnRefresh(null, draft), build, evaluated, true);
+  assert.equal(completed, 0);
+  assert.equal(steps.find(step => step.id === 'species').status, 'unverified');
+  assert.equal(steps.find(step => step.id === 'class').canJump, false);
+  assert.equal(steps.find(step => step.id === 'species').canJump, true);
+});
+
+test('a species change removes an obsolete lineage from progress until the new branch is confirmed', () => {
+  const oldEvaluation = {...evaluated, choices: [{id: 'species/heritage', step: 'species', lineage: true, min: 1}]};
+  const next = {...build, species: {...species, entryId: 'species.nano'}};
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'species', build, evaluation: oldEvaluation,
+    wizardReached: ['species', 'lineage', 'level', 'class']};
+  const position = wizardOnBuildChange(wizardOnRefresh(null, draft), build, next);
+  const navigation = wizardNavigation(position.step, next, oldEvaluation, build);
+  assert.equal(navigation.steps.some(step => step.id === 'lineage'), false);
+  assert.equal(navigation.waiting, true);
+  const {steps} = progress(position, next, oldEvaluation);
+  assert.equal(steps.find(step => step.id === 'lineage').status, 'future');
+  assert.equal(steps.find(step => step.id === 'class').canJump, false);
+});
+
+test('a backward shortcut cannot cross an unresolved conditional step absent from the previous path', () => {
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'class', build, evaluation: evaluated,
+    wizardReached: ['species', 'level', 'class']};
+  const position = wizardOnRefresh(null, draft);
+  const next = {...build, species: {...species, entryId: 'species.nano'}};
+  const navigation = wizardNavigation(position.step, next, evaluated, build);
+  const {steps} = wizardProgress(navigation, position.reached, next, 1, evaluated, true);
+  assert.equal(steps.find(step => step.id === 'species').canJump, true);
+  assert.equal(steps.find(step => step.id === 'level').canJump, false);
+});
+
+test('a stale diagnostic cannot block backward shortcuts while the current build is evaluated', () => {
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'options', build, evaluation: evaluated,
+    wizardReached: ['species', 'level', 'class', 'background', 'abilities', 'features', 'proficiencies', 'options']};
+  const stale = {...evaluated, issues: [{code: 'reference_unavailable', path: '/background'}]};
+  const {steps} = progress(wizardOnRefresh(null, draft), build, stale, true);
+  assert.equal(steps.find(step => step.id === 'abilities').canJump, true);
+  assert.equal(steps.find(step => step.id === 'background').status, 'unverified');
+});
+
+test('a known incomplete ancestor still prevents backward shortcuts beyond it during evaluation', () => {
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'abilities', build, evaluation: evaluated,
+    wizardReached: ['species', 'level', 'class', 'background', 'abilities']};
+  const {steps} = progress(wizardOnRefresh(null, draft), {...build, classes: []}, evaluated, true);
+  assert.equal(steps.find(step => step.id === 'class').canJump, true);
+  assert.equal(steps.find(step => step.id === 'class').status, 'review');
+  assert.equal(steps.find(step => step.id === 'background').canJump, false);
+});
+
+test('changing classes forgets only the reached subclass branch', () => {
+  const evaluation = {...evaluated, choices: [
+    {id: 'species/lineage', step: 'species', lineage: true, min: 0},
+    {id: 'class/subclass', step: 'class', subclass: true, min: 0},
+  ]};
+  const draft = {...remote(1), mode: 'guided', wizardStep: 'class', build, evaluation,
+    wizardReached: ['species', 'lineage', 'level', 'class', 'subclass', 'background']};
+  const after = {...build, classes: [{...initialClass, entryId: 'class.mago'}]};
+  const position = wizardOnBuildChange(wizardOnRefresh(null, draft), build, after);
+  assert.deepEqual(position.reached, ['species', 'lineage', 'level', 'class', 'background']);
+  const {steps} = progress(position, after, evaluation);
+  assert.equal(steps.find(step => step.id === 'subclass').status, 'future');
+  assert.equal(steps.find(step => step.id === 'background').canJump, false);
 });
 
 test('a fresh or partial legacy wizard resumes at the first core selection still missing', () => {

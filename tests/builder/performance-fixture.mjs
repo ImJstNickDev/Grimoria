@@ -4,11 +4,11 @@ import { campaignName, content, createDraft, provision, saveDraft, standardScore
 
 export const button = (parent, name) => parent.getByRole('button', { name, exact: true });
 const field = (parent, name) => parent.getByLabel(name, { exact: true }).and(parent.locator('input, select, textarea'));
-const heading = (page, name) => page.getByRole('heading', { name, exact: true });
+const rosterLabel = /^(?:Scheda|Personaggi)$/u;
 const navLabel = 'Navigazione della creazione guidata';
 const notice = '.builder-workspace [role="status"]';
 const steps = [
-  'Specie', 'Classe', 'Sottoclasse', 'Background', 'Punteggi di caratteristica', 'Privilegi di classe',
+  'Specie', 'Lignaggio', 'Livello', 'Classe', 'Sottoclasse', 'Background', 'Punteggi di caratteristica', 'Privilegi di classe',
   'Competenze e lingue', 'Opzioni', 'Punti ferita', 'Incantesimi e trucchetti', 'Equipaggiamento e acquisti', 'Identità e profilo',
 ];
 const entryKey = ({ packId, packVersion, entryId, revision }) => `${packId}/${packVersion}/${entryId}/${revision}`;
@@ -16,12 +16,21 @@ const preview = state => `${state.draftPath}/evaluate`;
 const waiting = page => page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
 const stepLabel = name => name === 'Classe e livello' ? 'Classe' : name;
 const radio = (page, name) => page.getByRole('radio', { name, exact: true });
+const tapLabel = control => control.locator('xpath=ancestor::label[1]').tap();
+
+function controlMeasurement(target, path, checked = true) {
+  return {
+    target, path, feedback: [null, 'checked', checked],
+    run: () => tapLabel(target),
+  };
+}
 
 export async function roster(page, name) {
   await page.goto('/');
   await page.getByRole('button', { name }).tap();
-  await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Personaggi').tap();
-  await heading(page, 'Personaggi').waitFor();
+  const nav = page.getByRole('navigation', { name: 'Navigazione campagna' });
+  await nav.getByRole('button', { name: rosterLabel }).tap();
+  await page.getByRole('heading', { name: rosterLabel }).waitFor();
 }
 
 export async function step(page, name) {
@@ -121,7 +130,7 @@ export async function prepare({ browser, rttMs, extraEntries, activations = 1 })
     const funds = caster.page.getByRole('radio', { name: 'Fondo per il viaggio', exact: true });
     const summary = caster.page.locator('.kit-heading').getByText('Fondo per il viaggio', { exact: true });
     if (!await summary.isVisible() && !await funds.isChecked()) {
-      await funds.tap();
+      await tapLabel(funds);
       await waiting(caster.page);
     }
     await field(caster.page, 'Cerca nel catalogo').fill('Vetrino da mappa');
@@ -144,14 +153,17 @@ export async function prepare({ browser, rttMs, extraEntries, activations = 1 })
       page: caster.page,
       before: async () => {
         await ensureOpen(caster);
-        await radio(caster.page, 'Gente delle vele')
-          .or(field(caster.page, 'Specie').locator('option', { hasText: 'Gente delle vele' }))
-          .waitFor({ state: 'attached' });
+        const species = 'Gente delle vele';
+        await radio(caster.page, species)
+          .or(field(caster.page, 'Specie').locator('option', { hasText: species }))
+          .first().waitFor({ state: 'attached' });
+        await waiting(caster.page);
+        // v0.4.1 keeps lineage choices on the species screen.
+        if (!await radio(caster.page, 'Sangue di foschia').count()) await step(caster.page, 'Lignaggio');
       },
-      measurement: async index => ({
-        target: caster.page.getByRole('radio', { name: index % 2 ? 'Mani di canna' : 'Sangue di foschia', exact: true }),
-        path: preview(caster), feedback: [null, 'checked', true],
-      }),
+      measurement: index => controlMeasurement(
+        radio(caster.page, index % 2 ? 'Mani di canna' : 'Sangue di foschia'), preview(caster),
+      ),
     },
     {
       name: 'libro',
@@ -240,10 +252,7 @@ export async function prepare({ browser, rttMs, extraEntries, activations = 1 })
       },
       measurement: async index => {
         if (await radio(martial.page, lamplighter).count()) {
-          return {
-            target: radio(martial.page, index % 2 ? lamplighter : sounder),
-            path: preview(martial), feedback: [null, 'checked', true],
-          };
+          return controlMeasurement(radio(martial.page, index % 2 ? lamplighter : sounder), preview(martial));
         }
         const target = initialClass;
         const value = entryKey(ref(index % 2 ? content.lamplighter : content.sounder));
@@ -253,7 +262,7 @@ export async function prepare({ browser, rttMs, extraEntries, activations = 1 })
       done: async () => {
         const current = radio(martial.page, lamplighter);
         if (await current.count()) {
-          if (!await current.isChecked()) await current.tap();
+          if (!await current.isChecked()) await tapLabel(current);
         } else {
           await initialClass.selectOption(entryKey(ref(content.lamplighter)));
         }
@@ -267,10 +276,9 @@ export async function prepare({ browser, rttMs, extraEntries, activations = 1 })
         await ensureOpen(martial);
         await step(martial.page, 'Competenze e lingue');
       },
-      measurement: index => ({
-        target: martial.page.getByRole('checkbox', { name: 'Sondaggi', exact: true }),
-        path: preview(martial), feedback: [null, 'checked', !Boolean(index % 2)],
-      }),
+      measurement: index => controlMeasurement(
+        martial.page.getByRole('checkbox', { name: 'Sondaggi', exact: true }), preview(martial), !Boolean(index % 2),
+      ),
     },
     {
       name: 'attivazione',

@@ -55,5 +55,5 @@
 {/if}
 
 <style>
-  .option-description { margin: 0; white-space: pre-line; line-height: 1.55; }
+  .option-description { margin: 0; white-space: pre-line; }
 </style>

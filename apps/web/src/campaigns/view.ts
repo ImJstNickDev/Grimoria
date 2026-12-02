@@ -1,13 +1,16 @@
 import type { Campaign, Person } from './api';
+import type { NavigationDestination } from '../ui/HorizontalNavigation.svelte';
 
 export type CampaignPage = 'live' | 'characters' | 'people' | 'invites' | 'assets' | 'compendium' | 'settings' | 'audit';
 
 type Page = { id: CampaignPage; label: string };
+type CampaignContext = Pick<Campaign, 'role' | 'capabilities'>;
+type Module = {page: string | null; available: boolean};
 
-export function campaignPages(campaign: Pick<Campaign, 'role' | 'capabilities'>, modules: {page: string | null; available: boolean}[]) {
+export function campaignPages(campaign: CampaignContext, modules: readonly Module[]) {
   const pages: Page[] = [
     {id: 'live', label: 'Sessione'},
-    {id: 'characters', label: 'Personaggi'},
+    {id: 'characters', label: campaign.role === 'player' ? 'Scheda' : 'Personaggi'},
     {id: 'people', label: 'Partecipanti'},
   ];
   const {invitePlayers, inviteDungeonMasters} = campaign.capabilities;
@@ -16,6 +19,28 @@ export function campaignPages(campaign: Pick<Campaign, 'role' | 'capabilities'>,
   if (modules.some(module => module.available && module.page === 'compendium')) pages.push({id: 'compendium', label: 'Compendium'});
   if (campaign.role === 'dm') pages.push({id: 'settings', label: 'Impostazioni'}, {id: 'audit', label: 'Registro'});
   return pages;
+}
+
+export function campaignNavigation(campaign: CampaignContext, modules: readonly Module[]): {
+  pages: Page[];
+  primary: NavigationDestination<CampaignPage>[];
+  secondary: Page[];
+} {
+  const pages = campaignPages(campaign, modules);
+  if (campaign.role === 'player') {
+    return {
+      pages,
+      primary: [
+        {id: 'characters', label: 'Scheda', icon: 'book-open'},
+        {id: null, label: 'Mappa', icon: 'map', unavailable: 'Non disponibile'},
+        {id: null, label: 'RTDungeon', icon: 'radio', unavailable: 'Non disponibile'},
+        {id: null, label: 'Live', icon: 'clapperboard', unavailable: 'Non disponibile'},
+      ],
+      secondary: pages.filter(({id}) => id !== 'characters'),
+    };
+  }
+  const secondary = pages.filter(({id}) => id === 'invites' || id === 'settings' || id === 'audit');
+  return {pages, primary: pages.filter(page => !secondary.includes(page)), secondary};
 }
 
 export function revealTargets(people: readonly Person[], sourceAccountId: string) {

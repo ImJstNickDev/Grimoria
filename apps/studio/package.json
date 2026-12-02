@@ -1,6 +1,6 @@
 {
   "name": "grimoria-studio",
-  "version": "0.4.5-dev",
+  "version": "0.4.6-dev",
   "private": true,
   "description": "Client desktop di Grimoria",
   "author": "Grimoria",
@@ -9,14 +9,16 @@
     "start": "electron .",
     "test": "node --test",
     "package": "electron-builder --x64 --publish never",
-    "prestart": "node electron/prepare-protocol.cjs",
-    "pretest": "node electron/prepare-protocol.cjs",
-    "prepackage": "node electron/prepare-protocol.cjs"
+    "prestart": "node electron/prepare.cjs",
+    "pretest": "node electron/prepare.cjs",
+    "prepackage": "node electron/prepare.cjs"
   },
   "dependencies": {
     "parse5": "8.1.1"
   },
   "devDependencies": {
+    "@fontsource-variable/dm-sans": "5.3.0",
+    "@fontsource/marcellus": "5.3.0",
     "electron": "45.5.0",
     "electron-builder": "26.18.0"
   },
@@ -26,7 +28,7 @@
     "executableName": "grimoria-studio",
     "files": [
       "electron/**",
-      "!electron/prepare-protocol.cjs",
+      "!electron/prepare.cjs",
       "launcher/**",
       "icons/icon.png",
       "smoke/launcher.js",

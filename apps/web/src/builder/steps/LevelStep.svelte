@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../ui/Icon.svelte';
   import type { StepProps } from '../step-types';
   import LevelDie from './LevelDie.svelte';
 
@@ -105,7 +106,7 @@
       <p class="level-value" aria-hidden="true">{level} <span>/ {maximum}</span></p>
       <div class="level-adjustment">
         <button type="button" class="level-nudge" aria-label="Diminuisci il livello" aria-disabled={level === minimum}
-          onclick={() => chooseLevel(level - 1)}>−</button>
+          onclick={() => chooseLevel(level - 1)}><Icon name="minus" /></button>
         <div class="level-range">
           <input type="range" min={minimum} max={maximum} step="1" value={level} bind:this={slider}
             aria-labelledby={id + '-legend'} aria-describedby={id + '-help'} aria-valuetext={`Livello ${level} di ${maximum}`}
@@ -114,7 +115,7 @@
           <div class="level-endpoints" aria-hidden="true"><span>{minimum}</span><span>{maximum}</span></div>
         </div>
         <button type="button" class="level-nudge" aria-label="Aumenta il livello" aria-disabled={level === maximum}
-          onclick={() => chooseLevel(level + 1)}>+</button>
+          onclick={() => chooseLevel(level + 1)}><Icon name="plus" /></button>
       </div>
       <p id={id + '-help'} class="campaign-muted">Nella prossima tappa assegnerai i livelli a una o più classi.</p>
     </div>
@@ -133,7 +134,7 @@
     padding: clamp(.85rem, 3vw, 1.65rem);
     border: 1px solid var(--border);
     border-radius: .7rem;
-    background: linear-gradient(125deg, #33283364, transparent 70%), var(--surface);
+    background: var(--surface);
   }
   legend {
     padding-inline: .35rem;
@@ -170,7 +171,7 @@
   .level-range { min-width: 0; }
   .level-range input {
     --thumb: 1.6rem;
-    --track: linear-gradient(to right, var(--gold) var(--progress), #655668 var(--progress));
+    --track: linear-gradient(to right, var(--accent) var(--progress), var(--border-strong) var(--progress));
     appearance: none;
     display: block;
     width: 100%;
@@ -178,7 +179,7 @@
     margin: 0;
     background: transparent;
     border-radius: .3rem;
-    accent-color: var(--gold);
+    accent-color: var(--accent);
     cursor: pointer;
     touch-action: pan-y;
     -webkit-tap-highlight-color: transparent;
@@ -198,19 +199,19 @@
     width: var(--thumb);
     height: var(--thumb);
     margin-block-start: calc((.45rem - var(--thumb)) / 2);
-    border: 2px solid var(--gold);
+    border: 2px solid var(--accent);
     border-radius: 50%;
     background: var(--raised);
-    box-shadow: inset 0 0 0 4px var(--raised), inset 0 0 0 12px var(--gold), 0 1px 5px #000b;
+    box-shadow: inset 0 0 0 4px var(--raised), inset 0 0 0 12px var(--accent);
   }
   .level-range input::-moz-range-thumb {
     box-sizing: border-box;
     width: var(--thumb);
     height: var(--thumb);
-    border: 2px solid var(--gold);
+    border: 2px solid var(--accent);
     border-radius: 50%;
     background: var(--raised);
-    box-shadow: inset 0 0 0 4px var(--raised), inset 0 0 0 12px var(--gold), 0 1px 5px #000b;
+    box-shadow: inset 0 0 0 4px var(--raised), inset 0 0 0 12px var(--accent);
   }
   .level-endpoints {
     display: flex;
@@ -219,7 +220,7 @@
     padding-inline: .46rem;
     color: var(--muted);
     font-size: .75rem;
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: var(--numeric);
   }
   .level-nudge {
     display: grid;
@@ -227,7 +228,7 @@
     min-inline-size: 2.75rem;
     min-block-size: 2.75rem;
     padding: 0;
-    border: 1px solid color-mix(in srgb, var(--border) 76%, var(--gold));
+    border: 1px solid var(--border-strong);
     border-radius: .55rem;
     background: var(--bg);
     color: var(--gold);

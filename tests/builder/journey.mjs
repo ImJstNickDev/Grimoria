@@ -105,8 +105,8 @@ async function click(locator, touch = false) {
 async function characterPage(page, touch = false) {
   await page.goto('/');
   await click(button(page, new RegExp(campaignName, 'u')), touch);
-  await click(button(campaignNav(page), 'Personaggi'), touch);
-  await heading(page, 'Personaggi').waitFor();
+  await click(button(campaignNav(page), /^(?:Scheda|Personaggi)$/u), touch);
+  await heading(page, /^(?:Scheda|Personaggi)$/u).waitFor();
 }
 
 async function openSheet(page, name, touch = false) {
@@ -149,7 +149,9 @@ async function inspectLayout(page, label, capture) {
     controls: [...document.querySelectorAll('main button, main select, main input, main textarea, main dialog[open]')]
       .filter(el => el.getClientRects().length && !el.closest('nav.campaign-navigation'))
       .flatMap(el => {
-        const { left, right } = el.getBoundingClientRect();
+        // Only the stepper rail scrolls sideways. Its visible bounds must fit the page.
+        const bounds = el.closest('[data-wizard-steps]') ?? el;
+        const { left, right } = bounds.getBoundingClientRect();
         return left < -1 || right > document.documentElement.clientWidth + 1
           ? [{ label: el.textContent.trim() || el.id || el.tagName, left, right }] : [];
       }),
@@ -203,7 +205,7 @@ async function beginWizard(page, path, mode = 'mouse') {
   await stepTitle(page, 'Specie').waitFor();
   await page.getByText('Passo 1 di 12', { exact: true }).waitFor();
   assert.equal(await campaignNav(page).isVisible(), false);
-  assert.equal(await heading(page, 'Personaggi').isVisible(), false);
+  assert.equal(await heading(page, /^(?:Scheda|Personaggi)$/u).isVisible(), false);
   assert.equal(await button(wizardNav(page), 'Indietro').isDisabled(), true);
   assert.equal(await button(page, 'Attiva personaggio').isVisible(), false);
   return draft;
@@ -520,6 +522,7 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
     assert.equal(await field(page, 'Modifica la classe per livello').isVisible(), false);
     await moveToStep(page, 'Background', 'touch');
     await page.getByText('Passo 4 di 12', { exact: true }).waitFor();
+    assert.equal(await page.locator('[data-wizard-steps] [data-step="subclass"]').count(), 0);
     await selectCard(page, 'Cartografo dell’estuario', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
     await chooseScores(page);
@@ -1224,6 +1227,56 @@ async function backgroundDetailsBeforeSelection(page, actor, draftPath, draft) {
   }
 }
 
+export async function wizardProgressJourney({ path, challenger }) {
+  const page = await challenger.context.newPage();
+  const progress = page.getByRole('navigation', { name: 'Tappe della creazione guidata', exact: true });
+  const item = id => progress.locator(`[data-step="${id}"]`);
+  const current = async (id, name) => {
+    await stepTitle(page, name).waitFor();
+    const active = progress.locator('[aria-current="step"]');
+    assert.equal(await active.count(), 1);
+    assert.match(await active.textContent(), new RegExp(name, 'u'));
+    assert.equal(await item(id).getAttribute('data-status'), 'current');
+  };
+  try {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await characterPage(page);
+    const draft = await beginWizard(page, path);
+    const draftPath = `${path}/builder/drafts/${draft.id}`;
+    await progress.getByRole('list').waitFor();
+    await current('species', 'Specie');
+    const rail = progress.getByRole('group', { name: 'Elenco delle tappe' });
+    assert.ok(await rail.evaluate(node => node.scrollWidth > node.clientWidth));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= page.viewportSize().width + 1,
+      'The off-screen step labels must stay inside the scrollable rail');
+    assert.equal(await item('class').getAttribute('data-status'), 'future');
+    assert.equal(await item('class').getByRole('button').count(), 0);
+    assert.equal(await item('lineage').count(), 0);
+    assert.equal(await item('subclass').count(), 0);
+    await selectCard(page, 'Gente di sale', 'keyboard');
+    await moveToStep(page, 'Classe', 'keyboard');
+    await current('class', 'Classe');
+    assert.equal(await item('species').getAttribute('data-status'), 'complete');
+    await screenshot(page, 'wizard-progress-classe-360', { viewportOnly: true });
+    await item('species').getByRole('button', { name: /^Specie/u }).press('Enter');
+    await assertFocus(stepTitle(page, 'Specie'));
+    await current('species', 'Specie');
+    const saved = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').click());
+    assert.equal(saved.wizardStep, 'species');
+    assert.ok(saved.wizardReached.includes('class'));
+    assert.ok(saved.wizardReached.includes('level'));
+    await page.reload();
+    await click(button(page, new RegExp(campaignName, 'u')));
+    await button(page, 'Riprendi bozza Creazione guidata').click();
+    await current('species', 'Specie');
+    await item('class').getByRole('button', { name: /^Classe/u }).press('Enter');
+    await assertFocus(stepTitle(page, 'Classe'));
+    await current('class', 'Classe');
+  } finally {
+    await page.close();
+  }
+}
+
 export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, ref }) {
   const page = await actor.context.newPage();
   page.setDefaultTimeout(10_000);
@@ -1254,6 +1307,9 @@ export async function conditionalOriginsJourney({ path, estuaryBuilder: actor, r
     });
     await moveToStep(page, 'Sottoclasse', 'touch');
     await page.getByText('Passo 4 di 13', { exact: true }).waitFor();
+    const subclassStep = page.getByRole('navigation', { name: 'Tappe della creazione guidata', exact: true })
+      .locator('[data-step="subclass"]');
+    assert.equal(await subclassStep.getAttribute('data-status'), 'current');
     await compareCardDetail(page, 'Custode del crepuscolo', 'Il custode osserva le luci riflesse sull’acqua', '19-sottoclasse');
     await selectCard(page, 'Custode del crepuscolo', 'touch');
     const subclass = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
@@ -2045,7 +2101,8 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     await lineage.waitFor();
     await moveToStep(page, 'Specie');
     await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
-    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+    // Visiting the conditional lineage step adds unsaved navigation progress.
+    assert.equal(await button(page, 'Salva bozza').isEnabled(), true);
 
     await moveToStep(page, 'Livello');
     const levelPreview = holdPreview();

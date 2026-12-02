@@ -11,11 +11,15 @@
     checkedAt?: Date;
     hidden: boolean;
     onAvailability: (available: boolean) => void;
+    onShowStatus: (trigger: HTMLButtonElement) => void;
     contextTitle: string;
     builderFocused?: boolean;
+    campaignActive?: boolean;
+    authenticated?: boolean;
   }
 
-  let { checkedAt, hidden, onAvailability, contextTitle = $bindable(), builderFocused = $bindable(false) }: Props = $props();
+  let { checkedAt, hidden, onAvailability, onShowStatus, contextTitle = $bindable(), builderFocused = $bindable(false),
+    campaignActive = $bindable(false), authenticated = $bindable(false) }: Props = $props();
   let active = $state(false);
   let required = $state<boolean>();
   let account = $state<Account>();
@@ -179,15 +183,16 @@
   const accessTitles = { setup: 'Configurazione iniziale', register: 'Registrazione', login: 'Accesso' };
 
   $effect(() => {
+    authenticated = Boolean(account);
     contextTitle = !active ? '' : account ? workspaceTitle : accessTitles[mode];
   });
 </script>
 
 {#if active}
-  <main class="game-shell" {hidden}>
+  <main class="game-shell" class:game-shell-campaign={campaignActive} {hidden}>
     {#if account}
       {#key account.id}
-        <Workspace {account} {invite} {signingOut} {logoutFailure} bind:contextTitle={workspaceTitle} bind:builderFocused
+        <Workspace {account} {invite} {signingOut} {logoutFailure} bind:contextTitle={workspaceTitle} bind:builderFocused bind:campaignActive {onShowStatus}
           onSignOut={signOut} onAccountChange={() => checkAccount()} dismissInvite={() => invite = undefined} />
       {/key}
     {:else if pending || checkingProfile}

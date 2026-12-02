@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../ui/Icon.svelte';
   import { tick } from 'svelte';
   import { catalogName, referenceKey } from '../api';
   import type { ChoiceReplacement, ChoiceView, EntryRef, ReplacementView, SpellPurpose } from '../api';
@@ -286,7 +287,7 @@
 
 {#if slots.length}
   <section class="spell-slots" aria-labelledby={uid + '-slots'}>
-    <h3 id={uid + '-slots'}>Slot per cerchia</h3>
+    <h3 id={uid + '-slots'}><span class="spell-slot-icon"><Icon name="spell-slot" /></span>Slot per cerchia</h3>
     {#if regularSlots.length}
       {@render slotsByRank(regularSlots, pactSlots.length ? 'Slot condivisi' : undefined)}
     {/if}
@@ -495,6 +496,7 @@
   .spell-grant { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .65rem; }
   .spell-selected { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: 0; padding: 0; list-style: none; }
   .spell-selected li { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: .35rem; }
+  .spell-slot-icon { margin-inline-end: .4em; color: var(--gold); }
   .spell-slot-group { display: grid; gap: .3rem; }
   .spell-slot-group h4 { margin: 0; font-size: .85rem; font-weight: 600; }
   .spell-slot-group dl { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; }
@@ -505,7 +507,7 @@
     padding: .15rem .4rem;
     border: 1px solid var(--border);
     border-radius: .35rem;
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: var(--numeric);
   }
   .spell-slot-group dt { color: var(--muted); }
   .spell-slot-group dd { margin: 0; border-inline-start: 1px solid var(--border); padding-inline-start: .3rem; font-weight: 600; }
@@ -519,8 +521,9 @@
     border-radius: .45rem;
     background: var(--raised);
     color: var(--ink);
+    box-shadow: var(--shadow);
   }
-  .spell-dialog::backdrop { background: rgb(0 0 0 / .6); }
+  .spell-dialog::backdrop { background: var(--backdrop); }
   .spell-picker-panel { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: .7rem; height: min(35rem, calc(100dvh - 4.5rem)); }
   .spell-filters { display: grid; gap: .4rem; }
   .spell-acquisition-options summary { width: fit-content; color: var(--gold); padding-block: .45rem; cursor: pointer; }

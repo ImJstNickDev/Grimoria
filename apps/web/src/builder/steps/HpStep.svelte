@@ -168,7 +168,7 @@
     border: 1px solid var(--border);
     border-radius: .4rem;
   }
-  .roll-error { flex-basis: 100%; color: #ffccd1; font-size: .85rem; }
+  .roll-error { flex-basis: 100%; color: var(--error); font-size: .85rem; }
   .level-values summary { color: var(--gold); cursor: pointer; white-space: nowrap; }
   .level-values dl { gap: .15rem; margin: .25rem 0 0; }
   .level-values dl div { display: flex; gap: .45rem; }

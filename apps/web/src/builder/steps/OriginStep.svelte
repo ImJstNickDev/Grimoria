@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../ui/Icon.svelte';
   import { catalogName, referenceKey } from '../api';
   import type { CatalogDetail } from '../../catalog/api';
   import type { Ability, Benefit, ChoiceView, EntryRef, Grant } from '../api';
@@ -50,11 +51,11 @@
     ? evaluation.originAbilityPlan.eligible.map(ability => abilityLabels[ability]) : []);
   const shop = $derived(!pending ? evaluation?.shop?.sources.find(item => sameEntry(item.source, reference)) : undefined);
   const categories = [
-    {id: 'ability', name: 'Aumenti di caratteristica', icon: '↑'},
-    {id: 'feat', name: 'Talento', icon: '✦'},
-    {id: 'proficiency', name: 'Competenze e lingue', icon: '◇'},
-    {id: 'equipment', name: 'Dotazione', icon: '▣'},
-    {id: 'associated', name: 'Scelte associate', icon: '≡'},
+    {id: 'ability', name: 'Aumenti di caratteristica', icon: 'ability'},
+    {id: 'feat', name: 'Talento', icon: 'feat'},
+    {id: 'proficiency', name: 'Competenze e lingue', icon: 'proficiency'},
+    {id: 'equipment', name: 'Dotazione', icon: 'equipment'},
+    {id: 'associated', name: 'Scelte associate', icon: 'list'},
   ] as const;
   const backgroundCategories = $derived.by(() => {
     const evaluated = categories.map(category => ({
@@ -200,7 +201,7 @@
     <ul class="origin-categories" aria-label="Benefici del background">
       {#each backgroundCategories as category (category.id)}
         <li>
-          <h3><span aria-hidden="true">{category.icon}</span>{category.name}</h3>
+          <h3><span><Icon name={category.icon} size={16} /></span>{category.name}</h3>
           {#if category.id === 'ability' && sourceAbilities.length}
             <p>{sourceAbilities.join(', ')}</p>
             <p class="campaign-muted">Distribuisci gli aumenti nella tappa Punteggi di caratteristica.</p>
@@ -238,7 +239,7 @@
         <ul class="origin-categories" aria-label="Concessioni dichiarate">
           {#each shown as category (category.id)}
             <li>
-              <h3><span aria-hidden="true">{category.icon}</span>{category.name}</h3>
+              <h3><span><Icon name={category.icon} size={16} /></span>{category.name}</h3>
               {#if category.id === 'ability'}
                 <p>{declared.abilities.map(ability => abilityLabels[ability]).join(', ')}</p>
               {:else if category.id === 'equipment'}
@@ -324,8 +325,8 @@
   .origin-categories, .origin-grants, .origin-deferred { list-style: none; margin: 0; padding: 0; }
   .origin-categories > li { padding-block: .75rem; border-block-start: 1px solid var(--border); }
   .origin-categories > li:last-child { padding-block-end: 0; }
-  .origin-categories h3 { display: flex; align-items: baseline; gap: .5rem; margin: 0 0 .25rem; font: 650 .93rem/1.35 var(--text); }
-  .origin-categories h3 span { color: var(--gold); flex-shrink: 0; }
+  .origin-categories h3 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .25rem; font: 650 .93rem/1.35 var(--sans); }
+  .origin-categories h3 span { display: grid; color: var(--gold); flex-shrink: 0; }
   .origin-grants li + li, .origin-deferred li + li { margin-block-start: .25rem; }
   .origin-deferred strong, .origin-deferred span { display: block; }
   .origin-deferred span { font-size: .85rem; }

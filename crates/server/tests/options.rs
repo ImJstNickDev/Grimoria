@@ -90,6 +90,19 @@ async fn settings_honor_scope_authorization_precedence_and_persistence(database:
         json_body(defaults).await,
         json!({"density": null, "effectiveDensity": "comfortable"})
     );
+    let studio = |id| format!("{}&studio=true", personal(id));
+    for (url, cookie, effective) in [
+        (personal(first), &owner, "comfortable"),
+        (studio(first), &owner, "compact"),
+        (studio(first), &player, "comfortable"),
+    ] {
+        let response = call(&app, Method::GET, &url, Some(cookie), None).await;
+        assert_eq!(response.status(), StatusCode::OK, "{url}");
+        assert_eq!(
+            json_body(response).await,
+            json!({"density": null, "effectiveDensity": effective})
+        );
+    }
     for url in [instance, &first_scope] {
         for method in [Method::GET, Method::PUT] {
             let response = call(
@@ -147,6 +160,7 @@ async fn settings_honor_scope_authorization_precedence_and_persistence(database:
     for (url, cookie, stored, effective) in [
         (&first_scope, &owner, json!("comfortable"), "comfortable"),
         (&second_scope, &owner, Value::Null, "compact"),
+        (&studio(first), &owner, Value::Null, "comfortable"),
         (&personal(second), &owner, Value::Null, "compact"),
         (
             &personal(first),
@@ -180,6 +194,23 @@ async fn settings_honor_scope_authorization_precedence_and_persistence(database:
     assert_eq!(
         json_body(response).await,
         json!({"density":null,"effectiveDensity":"compact"})
+    );
+    let response = call(
+        &new_app,
+        Method::PUT,
+        &studio(first),
+        Some(&owner),
+        Some(json!({"density": "comfortable"})),
+    )
+    .await;
+    assert_eq!(
+        json_body(response).await,
+        json!({"density":"comfortable","effectiveDensity":"comfortable"})
+    );
+    let response = call(&new_app, Method::GET, &studio(second), Some(&owner), None).await;
+    assert_eq!(
+        json_body(response).await,
+        json!({"density":"comfortable","effectiveDensity":"comfortable"})
     );
     sqlx::query("UPDATE grimoria.memberships SET revoked_at = clock_timestamp() WHERE campaign_id = $1 AND account_id = $2")
         .bind(second)

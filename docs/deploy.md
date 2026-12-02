@@ -126,6 +126,14 @@ Riaprire una bozza del Character Builder ed esaminare la tappa, le scelte salvat
 
 Per passare dalla v0.4.4, il Compose con `latest` può usare direttamente `docker compose pull` e `docker compose up -d --wait`. Chi fissa la versione in `.env` può usare `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.5`. La patch usa lo stesso schema del database e legge i manuali già installati. Riaprire una bozza per provare il selettore di livello.
 
+### Aggiornare alla v0.4.6
+
+Eseguire e verificare il dump riportato sopra con lo stack ancora alla v0.4.5. Se `GRIMORIA_IMAGE` è fissata in `.env`, aggiornare il riferimento a `ghcr.io/imjstnickdev/grimoria:0.4.6` dopo il backup. Eseguire `docker compose pull`, `docker compose up -d --wait` e `docker compose ps -a`. Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano `healthy`.
+
+La migrazione 0025 aggiunge alle bozze il campo facoltativo per le tappe raggiunte. Quando riapre una bozza precedente, il Builder ricostruisce le tappe raggiunte dalla tappa salvata o dalle scelte. Le release dei manuali già installate restano utilizzabili. Per ripristinare la v0.4.5, avviare l’immagine corrispondente con il dump precedente ripristinato su un volume separato.
+
+Riaprire l’istanza nel browser o nella PWA e provare il tema e la densità nelle impostazioni personali. Il tema è locale all’origine del sito. La densità segue l’account e gli eventuali valori di campagna e istanza. Riaprire una bozza guidata per verificare la tappa salvata e la navigazione dello stepper. Per il nuovo launcher offline, aggiornare anche il pacchetto di Studio della propria piattaforma. [Design system Arcane Editorial](design-system.md) · [Aggiornare Grimoria Studio](studio.md#pacchetti-e-verifica)
+
 ## Riavvio
 
 Per riavviare solo il server con lo schema già aggiornato, usare `docker compose restart grimoria`. Per riavviare tutto lo stack, usare `docker compose restart` con un'immagine che include i tentativi di connessione del migratore. Con l'immagine `0.1.0`, o se PostgreSQL impiega più tempo a tornare disponibile, usare `docker compose stop` seguito da `docker compose up -d --wait` per rispettare health check e dipendenze.

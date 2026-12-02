@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use axum::{
     Extension, Json, Router,
@@ -93,6 +96,7 @@ struct Start {
 struct Update {
     revision: i32,
     wizard_step: Option<WizardStep>,
+    wizard_reached: Option<BTreeSet<WizardStep>>,
     multiclass: Option<bool>,
     name: String,
     target_level: Option<i16>,
@@ -102,7 +106,7 @@ struct Update {
     transcription: Option<Transcription>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
 enum WizardStep {
     Species,
@@ -148,6 +152,7 @@ struct CreatedDraft {
 struct Draft {
     id: Uuid,
     wizard_step: Option<String>,
+    wizard_reached: Option<Value>,
     multiclass: Option<bool>,
     account_id: Uuid,
     mode: String,
@@ -219,7 +224,8 @@ async fn list(
 ) -> Result<Json<DraftList>> {
     let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
     let drafts = sqlx::query_as(
-        "SELECT id,account_id,mode,name,target_level,wizard_step,multiclass,revision,'{}'::jsonb AS build,'{}'::jsonb AS policy,
+        "SELECT id,account_id,mode,name,target_level,wizard_step,wizard_reached,multiclass,revision,
+           '{}'::jsonb AS build,'{}'::jsonb AS policy,
            NULL::jsonb AS transcription,legacy_character_id,character_id,updated_at
         FROM grimoria.builder_drafts WHERE campaign_id=$1 AND ($3 OR account_id=$2) ORDER BY updated_at DESC,id",
     )
@@ -425,7 +431,11 @@ fn prepare_update(draft: &mut Draft, input: &mut Update) -> Result<()> {
     if draft.mode == "guided" && input.transcription.is_some() {
         return Err(Problem::bad("Questa bozza usa la creazione guidata."));
     }
-    if draft.mode != "guided" && (input.wizard_step.is_some() || input.multiclass.is_some()) {
+    if draft.mode != "guided"
+        && (input.wizard_step.is_some()
+            || input.wizard_reached.is_some()
+            || input.multiclass.is_some())
+    {
         return Err(Problem::bad("La tappa appartiene alla creazione guidata."));
     }
     if draft.mode == "transcription"
@@ -559,6 +569,48 @@ async fn preview(
     Ok(Json(Preview { evaluation }).into_response())
 }
 
+fn saved_wizard_reached(
+    draft: &Draft,
+    requested: Option<BTreeSet<WizardStep>>,
+    build: &BuilderInput,
+    evaluation: Option<&GuidedEvaluation>,
+) -> Result<Option<Value>> {
+    let mut reached: BTreeSet<WizardStep> = match (requested, &draft.wizard_reached) {
+        (Some(reached), _) => reached,
+        (None, Some(previous)) => {
+            let mut reached: BTreeSet<WizardStep> = deserialize(previous)?;
+            let previous: BuilderInput = deserialize(&draft.build)?;
+            if previous.species != build.species {
+                reached.remove(&WizardStep::Lineage);
+            }
+            if previous.classes != build.classes {
+                reached.remove(&WizardStep::Subclass);
+            }
+            reached
+        }
+        (None, None) => return Ok(None),
+    };
+    if let Some(evaluation) = evaluation {
+        if !evaluation
+            .result
+            .choices
+            .iter()
+            .any(|choice| choice.lineage)
+        {
+            reached.remove(&WizardStep::Lineage);
+        }
+        if !evaluation
+            .result
+            .choices
+            .iter()
+            .any(|choice| choice.subclass)
+        {
+            reached.remove(&WizardStep::Subclass);
+        }
+    }
+    storage::serialize(reached).map(Some)
+}
+
 async fn save(
     State(pool): State<PgPool>,
     Path((campaign, id)): Path<(Uuid, Uuid)>,
@@ -635,13 +687,20 @@ async fn save(
     {
         input.build.origin_ability_tokens.clear();
     }
+    let reached = saved_wizard_reached(
+        &draft,
+        input.wizard_reached,
+        &input.build,
+        evaluation.as_ref(),
+    )?;
     let build = validate_body(input.build)?;
     let policy = validate_body(input.policy)?;
     let transcription = input.transcription.map(validate_body).transpose()?;
     let step = input.wizard_step.map(storage::serialize).transpose()?;
     let mut saved: Draft = sqlx::query_as(
         "UPDATE grimoria.builder_drafts SET name=$4,target_level=$5,build=$6,policy=$7,
-        transcription=$8,wizard_step=COALESCE($9,wizard_step),multiclass=COALESCE($10,multiclass),revision=revision+1,updated_at=clock_timestamp()
+        transcription=$8,wizard_step=COALESCE($9,wizard_step),multiclass=COALESCE($10,multiclass),
+        wizard_reached=$11,revision=revision+1,updated_at=clock_timestamp()
         WHERE campaign_id=$1 AND id=$2 AND revision=$3 AND character_id IS NULL RETURNING *",
     )
     .bind(campaign)
@@ -654,6 +713,7 @@ async fn save(
     .bind(transcription)
     .bind(step.as_ref().and_then(Value::as_str))
     .bind(input.multiclass)
+    .bind(reached)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(revision_conflict)?;
@@ -795,4 +855,27 @@ async fn insert_active(tx: &mut Tx<'_>, campaign: Uuid, owner: Uuid, name: &str)
 
 fn active_slot_conflict() -> Problem {
     Problem::conflict("Hai già un personaggio attivo in questa campagna.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wizard_reached_accepts_legacy_updates_and_validates_step_ids() {
+        let legacy = json!({"revision": 1, "name": "", "build": {}, "wizardStep": "species"});
+        let update: Update = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(update.wizard_reached.is_none());
+
+        let mut current = legacy;
+        current["wizardReached"] = json!(["class", "species", "class"]);
+        let update: Update = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(update.wizard_reached).unwrap(),
+            json!(["species", "class"])
+        );
+
+        current["wizardReached"] = json!(["unrecognized"]);
+        assert!(serde_json::from_value::<Update>(current).is_err());
+    }
 }

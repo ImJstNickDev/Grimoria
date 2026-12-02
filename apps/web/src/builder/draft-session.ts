@@ -12,7 +12,13 @@ export type BuilderView =
 export function isGuidedBuilder(view: BuilderView | null): boolean {
   return view?.type === 'opening-guided' || (view?.type === 'draft' && view.mode === 'guided');
 }
-type WizardPosition = {draftId: string; step: WizardStep; savedStep: WizardStep};
+type WizardPosition = {
+  draftId: string;
+  step: WizardStep;
+  savedStep: WizardStep;
+  reached: WizardStep[];
+  savedReached: WizardStep[];
+};
 export type BuilderSession = {
   view: BuilderView | null;
   buffer: DraftBuffer | null;
@@ -60,35 +66,48 @@ export function visitedWizardSteps(evaluation: Evaluation | null | undefined) {
   return wizardPath(hasLineageStep(evaluation), hasSubclassStep(evaluation));
 }
 
-function speciesChoices(choices: BuildInput['choices'] = {}) {
+function scopedChoices(choices: BuildInput['choices'] = {}, scopes: readonly string[]) {
   // The evaluator prefixes nested choice IDs with references before their root scope.
-  return Object.entries(choices).filter(([id]) => id.split('/').find(segment => !segment.includes('@')) === 'species');
+  return Object.entries(choices).filter(([id, options]) => {
+    const root = id.split('/').find(segment => !segment.includes('@'));
+    return options.length > 0 && root !== undefined && scopes.includes(root);
+  });
 }
 
-function sameSpeciesChoices(current: BuildInput['choices'] | undefined, evaluated: BuildInput['choices'] | undefined) {
-  const confirmed = new Map(speciesChoices(evaluated));
-  const selected = speciesChoices(current);
+function sameScopedChoices(current: BuildInput, evaluated: BuildInput, scopes: readonly string[]) {
+  const confirmed = new Map(scopedChoices(evaluated.choices, scopes));
+  const selected = scopedChoices(current.choices, scopes);
   return selected.length === confirmed.size && selected.every(([id, options]) => {
     const previous = confirmed.get(id);
     return previous?.length === options.length && options.every((option, index) => option === previous[index]);
   });
 }
 
+function sameClasses(current: readonly EntryRef[] = [], evaluated: readonly EntryRef[] = []) {
+  return current.length === evaluated.length && current.every((reference, index) => sameEntry(reference, evaluated[index]));
+}
+
+function sameSubclassPrerequisites(current: BuildInput, evaluated: BuildInput) {
+  const sameOrigin = (field: 'species' | 'background') =>
+    (current[field] == null && evaluated[field] == null) || sameEntry(current[field], evaluated[field]);
+  // Multiclass prerequisites can depend on effective abilities and entries acquired before the next class level.
+  return sameOrigin('species') && sameOrigin('background')
+    && JSON.stringify(current.abilities?.scores) === JSON.stringify(evaluated.abilities?.scores)
+    && JSON.stringify(current.originAbilityAllocation) === JSON.stringify(evaluated.originAbilityAllocation)
+    && JSON.stringify(current.replacements ?? {}) === JSON.stringify(evaluated.replacements ?? {})
+    && sameScopedChoices(current, evaluated, ['species', 'background', 'levels']);
+}
+
 export function wizardNavigation(step: WizardStep, build: BuildInput | undefined,
-  evaluation: Evaluation | null, evaluatedBuild: BuildInput | null, choicesPending = false) {
+  evaluation: Evaluation | null, evaluatedBuild: BuildInput | null, pending = false) {
   // An older preview can still confirm a branch if its inputs match the working draft.
-  const lineageConfirmed = evaluation && evaluatedBuild && sameEntry(build?.species, evaluatedBuild.species)
-    && sameSpeciesChoices(build?.choices, evaluatedBuild.choices);
-  const classes = build?.classes ?? [];
-  const evaluatedClasses = evaluatedBuild?.classes ?? [];
-  const subclassConfirmed = evaluation && classes.length === evaluatedClasses.length
-    && classes.every((reference, index) => sameEntry(reference, evaluatedClasses[index]));
-  const knownLineage = hasLineageStep(evaluation);
-  const knownSubclass = hasSubclassStep(evaluation);
-  // During a preview, changed prerequisites can open a previously absent step.
-  const lineage = !build?.species ? false : lineageConfirmed && (!choicesPending || knownLineage) ? knownLineage : null;
-  const subclass = !classes.length ? false : subclassConfirmed && (!choicesPending || knownSubclass) ? knownSubclass : null;
-  const steps = wizardPath(lineage ?? knownLineage, subclass ?? knownSubclass, step);
+  const lineageConfirmed = evaluation && build && evaluatedBuild && sameEntry(build.species, evaluatedBuild.species)
+    && sameScopedChoices(build, evaluatedBuild, ['species']);
+  const subclassConfirmed = evaluation && build && evaluatedBuild && sameClasses(build.classes, evaluatedBuild.classes)
+    && (!pending || sameSubclassPrerequisites(build, evaluatedBuild));
+  const lineage = !build?.species ? false : lineageConfirmed ? hasLineageStep(evaluation) : null;
+  const subclass = !build?.classes?.length ? false : subclassConfirmed ? hasSubclassStep(evaluation) : null;
+  const steps = wizardPath(lineage === true, subclass === true, step);
   const index = steps.findIndex(item => item.id === step);
   const fallback: WizardStep | undefined = step === 'lineage' && lineage === false ? 'species'
     : step === 'subclass' && subclass === false ? 'class' : undefined;
@@ -96,7 +115,7 @@ export function wizardNavigation(step: WizardStep, build: BuildInput | undefined
     || (step === 'class' || step === 'subclass') && subclass === null;
   return {
     steps, phase: index + 1, current: steps[index], previous: index > 0 ? steps[index - 1] : undefined,
-    next: steps.at(index + 1), fallback, waiting,
+    next: steps.at(index + 1), fallback, waiting, conditional: {lineage, subclass},
   };
 }
 
@@ -144,33 +163,94 @@ export function wizardIssues(evaluation: Evaluation | null | undefined) {
   return grouped;
 }
 
-export function resolveWizardStep(draft: Draft): WizardStep {
-  if (draft.wizardStep && wizardSteps.some(step => step.id === draft.wizardStep)) return draft.wizardStep;
-  const build = draft.build;
-  const missing = new Set<WizardStep>();
+function wizardNeedsReview(build: BuildInput, targetLevel: number, evaluation: Evaluation | null | undefined) {
+  const missing = new Set(wizardIssues(evaluation).keys());
   if (!build.species) missing.add('species');
-  if ((build.classes?.length ?? 0) < draft.targetLevel) missing.add('class');
+  if ((build.classes?.length ?? 0) !== targetLevel) missing.add('class');
   if (!build.background) missing.add('background');
-  if (!build.abilities) missing.add('abilities');
-  const evaluation = draft.evaluation;
-  if (evaluation?.originChoicesNeedReview) missing.add('abilities');
-  const issues = wizardIssues(evaluation);
+  if (!build.abilities || evaluation?.originChoicesNeedReview) missing.add('abilities');
   const choices = evaluation?.choices ?? [];
   for (const choice of choices) {
     if ((evaluation?.retainedChoices?.[choice.id]?.length ?? 0) < choice.min) missing.add(stepForChoice(choice, choices));
   }
-  return visitedWizardSteps(evaluation).find(({id}) => missing.has(id) || issues.has(id))?.id ?? 'profile';
+  return missing;
+}
+
+export function resolveWizardStep(draft: Draft): WizardStep {
+  if (draft.wizardStep && wizardSteps.some(step => step.id === draft.wizardStep)) return draft.wizardStep;
+  const missing = wizardNeedsReview(draft.build, draft.targetLevel, draft.evaluation);
+  return visitedWizardSteps(draft.evaluation).find(({id}) => missing.has(id))?.id ?? 'profile';
+}
+
+type WizardStepStatus = 'current' | 'complete' | 'review' | 'unverified' | 'future';
+
+export function wizardProgress(navigation: ReturnType<typeof wizardNavigation>, reached: readonly WizardStep[],
+  build: BuildInput, targetLevel: number, evaluation: Evaluation | null, pending: boolean, localProfileError = false) {
+  const checked = evaluation !== null && !pending;
+  const review = wizardNeedsReview(build, targetLevel, checked ? evaluation : null);
+  if (localProfileError) review.add('profile');
+  let blocked = false;
+  let completed = 0;
+  const steps = navigation.steps.map((item, index) => {
+    const {id} = item;
+    const current = id === navigation.current.id;
+    const visited = current || reached.includes(id);
+    const available = id !== 'lineage' && id !== 'subclass' || navigation.conditional[id] === true;
+    const needsReview = review.has(id);
+    const verified = checked && available && !needsReview;
+    const canJump = !current && visited && available && !blocked && (checked || index < navigation.phase - 1);
+    // A shortcut may end at the first step to repair, but cannot skip that step.
+    const unknownBranch = (id === 'species' && navigation.conditional.lineage === null)
+      || (id === 'class' && navigation.conditional.subclass === null);
+    blocked ||= !visited || !available || needsReview || unknownBranch;
+    if (visited && verified) completed += 1;
+    const status: WizardStepStatus = current ? 'current' : !visited ? 'future' : needsReview ? 'review'
+      : verified ? 'complete' : 'unverified';
+    return {...item, status, canJump};
+  });
+  return {steps, completed, checked};
+}
+
+function orderedWizardSteps(steps: readonly WizardStep[]) {
+  return wizardSteps.filter(({id}) => steps.includes(id)).map(({id}) => id);
+}
+
+export function visitWizardStep(wizard: WizardPosition, step: WizardStep): WizardPosition {
+  const reached = wizard.reached.includes(step) ? wizard.reached : orderedWizardSteps([...wizard.reached, step]);
+  return {...wizard, step, reached};
+}
+
+export function forgetWizardStep(wizard: WizardPosition, step: 'lineage' | 'subclass'): WizardPosition {
+  if (!wizard.reached.includes(step)) return wizard;
+  return {...wizard, reached: wizard.reached.filter(id => id !== step)};
+}
+
+export function wizardOnBuildChange(wizard: WizardPosition, before: BuildInput, after: BuildInput): WizardPosition {
+  if (wizard.step !== 'lineage' && (before.species || after.species) && !sameEntry(before.species, after.species)) {
+    wizard = forgetWizardStep(wizard, 'lineage');
+  }
+  if (wizard.step !== 'subclass' && !sameClasses(before.classes, after.classes)) {
+    wizard = forgetWizardStep(wizard, 'subclass');
+  }
+  return wizard;
 }
 
 export function hasUnsavedWizardStep(wizard: WizardPosition | null): boolean {
-  return wizard !== null && wizard.step !== wizard.savedStep;
+  return wizard !== null && (wizard.step !== wizard.savedStep || wizard.reached.length !== wizard.savedReached.length
+    || wizard.reached.some((step, index) => step !== wizard.savedReached[index]));
 }
 
 export function wizardOnRefresh(wizard: WizardPosition | null, draft: Draft): WizardPosition | null {
   if (draft.mode !== 'guided') return null;
   const savedStep = resolveWizardStep(draft);
-  const step = wizard?.draftId === draft.id && hasUnsavedWizardStep(wizard) ? wizard.step : savedStep;
-  return {draftId: draft.id, step, savedStep};
+  const path = wizardPath(hasLineageStep(draft.evaluation), hasSubclassStep(draft.evaluation), savedStep);
+  const legacyReached = path.slice(0, path.findIndex(({id}) => id === savedStep) + 1).map(({id}) => id);
+  const savedReached = draft.wizardReached
+    ? orderedWizardSteps([...draft.wizardReached, savedStep])
+    : legacyReached;
+  const draftId = draft.id;
+  if (wizard?.draftId === draftId && hasUnsavedWizardStep(wizard)) return {...wizard, savedStep, savedReached};
+  return {draftId, step: savedStep, reached: savedReached, savedStep, savedReached};
 }
 
 export function unretainedChoices(build: BuildInput, evaluation: Evaluation) {

@@ -23,7 +23,7 @@
 }
 
 .builder-guided > .builder-header h3 {
-  font: 600 .95rem/1.3 var(--text);
+  font: 600 .95rem/1.3 var(--sans);
 }
 
 .builder-card {
@@ -33,6 +33,14 @@
   border-radius: .45rem;
   background: var(--surface);
   overflow-wrap: anywhere;
+}
+
+.builder-guided .wizard-body .builder-card:where(.choice-branch, .proficiency-domain, .shop-card:not(.shop-balance)) {
+  padding: .85rem 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }
 
 .builder-card :is(h4, h5) {
@@ -50,7 +58,7 @@
 
 .builder-section-title {
   margin: 0 0 .65rem;
-  font: 1.55rem/1.12 var(--heading);
+  font: var(--section-size)/var(--section-line-height) var(--heading);
 }
 
 .builder-card > p,
@@ -60,7 +68,7 @@
 
 .builder-footer {
   position: sticky;
-  z-index: 1;
+  z-index: var(--layer-sticky);
   bottom: 0;
   padding: .8rem 0 max(.65rem, env(safe-area-inset-bottom));
   border-block-start: 1px solid var(--border);
@@ -105,12 +113,12 @@
 .builder-stats dd {
   margin: 0;
   font: 1.55rem/1.13 var(--heading);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: var(--numeric);
 }
 
 .builder-abilities dd.campaign-muted,
 .builder-stats dd:has(details) {
-  font: .85rem/1.4 var(--text);
+  font: .85rem/1.4 var(--sans);
 }
 
 .builder-stats details summary,

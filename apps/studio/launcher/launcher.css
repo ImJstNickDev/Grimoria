@@ -1,16 +1,18 @@
-/* Local Latin subsets from Fontsource 5.3.0. Licenses are bundled in fonts/. */
+/* Local Fontsource 5.3.0 subsets. Licenses are bundled in fonts/. */
 @font-face {
-  font-family: 'DM Sans';
-  font-weight: 400;
+  font-family: 'DM Sans Variable';
+  font-weight: 100 1000;
   font-display: swap;
-  src: url('fonts/dm-sans-latin-400-normal.woff2') format('woff2');
+  src: url('fonts/dm-sans-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
 }
 
 @font-face {
-  font-family: 'DM Sans';
-  font-weight: 600;
+  font-family: 'DM Sans Variable';
+  font-weight: 100 1000;
   font-display: swap;
-  src: url('fonts/dm-sans-latin-600-normal.woff2') format('woff2');
+  src: url('fonts/dm-sans-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
 @font-face {
@@ -21,42 +23,36 @@
 }
 
 :root {
-  color-scheme: dark;
-  --bg: #17151b;
-  --surface: #201d24;
-  --raised: #2b2630;
-  --ink: #f4ede2;
-  --muted: #bcb2be;
-  --gold: #dfb883;
-  --border: #443d49;
-  --control-border: #817281;
-  --error: #ffb6b0;
-  --success: #c1d5b6;
-  --sans: 'DM Sans', system-ui, sans-serif;
-  --heading: 'Marcellus', Georgia, serif;
   color: var(--ink);
   background: var(--bg);
-  font: 16px/1.5 var(--sans);
+  font: var(--body-size)/var(--body-line-height) var(--sans);
   font-synthesis: none;
+  scroll-padding-block: .3rem;
 }
 
 *, *::before, *::after {
   box-sizing: border-box;
 }
 
+::selection {
+  background: var(--selection);
+  color: var(--on-selection);
+}
+
 body {
   margin: 0;
-  background: radial-gradient(ellipse at 50% 0%, var(--raised), transparent 28rem);
+  background: radial-gradient(ellipse at 50% 0%, var(--raised), transparent 30rem);
 }
 
 main {
   display: flex;
   flex-direction: column;
-  gap: clamp(1rem, 3.6vw, 1.75rem);
+  justify-content: center;
+  gap: clamp(.85rem, 3.2vw, 1.35rem);
   margin-inline: auto;
-  max-inline-size: 37.5rem;
+  max-inline-size: 37rem;
   min-block-size: 100dvh;
-  padding: clamp(1rem, 5vw, 2rem);
+  padding: clamp(.85rem, 5vw, 2rem);
 }
 
 .masthead {
@@ -64,16 +60,15 @@ main {
   align-items: center;
   flex-wrap: wrap;
   gap: .75rem clamp(.55rem, 3vw, 1rem);
-  padding-block: .5rem .55rem;
 }
 
 .emblem {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  inline-size: clamp(2rem, 11vw, 3.25rem);
+  inline-size: clamp(2rem, 10vw, 3rem);
   aspect-ratio: 1;
-  border: 1px solid var(--control-border);
+  border: 1px solid var(--border-strong);
   border-radius: 50%;
   color: var(--gold);
 }
@@ -102,7 +97,7 @@ h1 {
   flex-direction: column;
   gap: .2rem;
   margin: 0;
-  font: 400 clamp(2rem, 9vw, 3.45rem)/.95 var(--heading);
+  font: 400 clamp(1.8rem, 8vw, 3.1rem)/1 var(--heading);
   letter-spacing: -.025em;
 }
 
@@ -115,33 +110,34 @@ h1 span {
 }
 
 form {
-  padding: clamp(1rem, 4vw, 1.5rem);
+  padding: clamp(.85rem, 3.6vw, 1.25rem);
   border: 1px solid var(--border);
-  border-block-start-color: var(--control-border);
-  border-radius: .55rem;
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
-label {
+form label {
   display: block;
-  margin-block-end: .65rem;
-  font-size: .925rem;
+  margin-block-end: .5rem;
+  font-size: var(--label-size);
+  line-height: var(--label-line-height);
   font-weight: 600;
 }
 
 .controls {
   display: flex;
   flex-wrap: wrap;
-  gap: .65rem;
+  gap: var(--density-gap);
 }
 
 input,
-button {
-  min-block-size: 2.75rem;
-  border: 1px solid var(--control-border);
-  border-radius: .35rem;
+button,
+select {
+  min-block-size: var(--control-min);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
   font: inherit;
-  padding: .55rem .8rem;
+  padding: var(--density-padding) .7rem;
 }
 
 input {
@@ -161,9 +157,9 @@ button {
 }
 
 #connect {
-  background: var(--gold);
-  border-color: var(--gold);
-  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 @media (max-width: 25rem) {
@@ -173,7 +169,8 @@ button {
 }
 
 #connect:hover:not(:disabled) {
-  background: #edca9a;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 #connect:disabled {
@@ -187,7 +184,7 @@ button {
   margin-block-start: .85rem;
   background: transparent;
   color: var(--muted);
-  font-size: .875rem;
+  font-size: var(--label-size);
   font-weight: 600;
 }
 
@@ -198,16 +195,17 @@ button {
 
 input:focus-visible,
 button:focus-visible,
+select:focus-visible,
 #feedback:focus-visible {
-  outline: 2px solid var(--gold);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
 }
 
 #feedback {
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--muted);
-  font-size: .875rem;
+  font-size: var(--label-size);
 }
 
 #feedback:not(:empty) {
@@ -226,13 +224,36 @@ button:focus-visible,
 }
 
 footer {
-  margin-block-start: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem 1rem;
   border-block-start: 1px solid var(--border);
+  padding-block-start: .7rem;
   color: var(--muted);
-  font-size: .75rem;
+  font-size: var(--caption-size);
+  line-height: var(--caption-line-height);
   overflow-wrap: anywhere;
 }
 
 footer p {
-  margin: .7rem 0 0;
+  flex: 1 1 14rem;
+  order: -1;
+  margin: 0;
+}
+
+.appearance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .3rem .6rem;
+}
+
+.appearance select {
+  min-inline-size: 7rem;
+  background: var(--surface);
+  color: var(--ink);
+  padding-block: .25rem;
+  cursor: pointer;
 }

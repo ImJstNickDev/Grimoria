@@ -1,22 +1,9 @@
 :root {
-  --bg: #17151b;
-  --surface: #201d24;
-  --raised: #2b2630;
-  --ink: #f4ede2;
-  --muted: #bcb2be;
-  --gold: #dfb883;
-  --border: #443d49;
-  --focus: #f8d399;
-  --sans: 'DM Sans', system-ui, sans-serif;
-  --heading: 'Marcellus', Georgia, serif;
-  --reading: 'Newsreader Variable', Georgia, serif;
-  --gutter: 1rem;
-  --workspace-left: max(var(--gutter), env(safe-area-inset-left, 0px));
-  --workspace-right: max(var(--gutter), env(safe-area-inset-right, 0px));
   font-family: var(--sans);
-  color: var(--ink);
-  color-scheme: dark;
-  background: var(--bg);
+  font-size: var(--body-size);
+  font-weight: var(--weight-regular);
+  line-height: var(--body-line-height);
+  accent-color: var(--accent);
   font-synthesis: none;
 }
 
@@ -26,13 +13,27 @@ body { margin: 0; min-height: 100vh; }
 button, input, select, textarea { font: inherit; }
 button, summary { cursor: pointer; }
 button:disabled, button[aria-disabled='true'] { cursor: not-allowed; }
+:where(a) { color: var(--accent); }
 :is(button, summary, a, input, textarea, select):focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
 }
-::selection { color: #201912; background: var(--gold); }
-h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
-.reading-prose { font-family: var(--reading); }
+::selection { color: var(--on-selection); background: var(--selection); }
+h1 { margin: 0; font: var(--heading-size)/var(--heading-line-height) var(--heading); }
+:where(h2, h3, h4, h5, h6) {
+  font-family: var(--heading);
+  font-weight: var(--weight-regular);
+  line-height: var(--subsection-line-height);
+}
+:where(h2) { font-size: var(--section-size); line-height: var(--section-line-height); }
+:where(h3) { font-size: var(--subsection-size); }
+.reading-prose {
+  font-family: var(--reading);
+  font-size: var(--read-size);
+  font-optical-sizing: auto;
+  line-height: var(--read-line-height);
+}
+:where(input[type='number'], output) { font-variant-numeric: var(--numeric); }
 
 .masthead {
   background: var(--bg);
@@ -72,13 +73,13 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
   justify-content: center;
   align-items: center;
   gap: .5rem;
-  min-height: 2.75rem;
+  min-height: var(--control-min);
   padding: .45rem .7rem;
   border: 0;
-  border-radius: .375rem;
+  border-radius: var(--radius-control);
   color: var(--muted);
   background: transparent;
-  font: 600 .87rem/1.35 var(--sans);
+  font: var(--weight-semibold) var(--label-size)/var(--label-line-height) var(--sans);
 }
 .masthead-actions svg, .retry svg {
   flex: none;
@@ -118,8 +119,8 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
   border-inline-start: 2px solid var(--border);
   background: var(--surface);
 }
-.result:has(.ready) { border-color: #9ac5b2; }
-.result:has(.issue) { border-color: var(--gold); }
+.result:has(.ready) { border-color: var(--connection); }
+.result:has(.issue) { border-color: var(--warning); }
 .result .message { flex: 1 1 15rem; min-width: 0; }
 .result-label {
   display: flex;
@@ -135,8 +136,8 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
   border-radius: 50%;
   background: var(--muted);
 }
-.ready .status-dot { background: #9ac5b2; }
-.issue .status-dot { background: var(--gold); }
+.ready .status-dot { background: var(--connection); }
+.issue .status-dot { background: var(--warning); }
 .result-detail, .install-help p, .technical-empty, .offline-info {
   color: var(--muted);
   line-height: 1.55;
@@ -150,13 +151,13 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
 .facts, .technical dl { display: grid; margin: 0; gap: .85rem 1.4rem; }
 .facts { grid-template-columns: minmax(0,1.55fr) repeat(2,minmax(0,1fr)); margin-top: 1.6rem; }
 #server-status dt { margin-bottom: .35rem; color: var(--muted); font-size: .86rem; }
-#server-status dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#server-status dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: var(--numeric); }
 .technical { border-block: 1px solid var(--border); }
 .technical summary {
   display: list-item;
   width: fit-content;
   max-width: 100%;
-  min-height: 2.75rem;
+  min-height: var(--control-min);
   padding: .75rem .3rem .75rem 0;
   color: var(--ink);
   font-weight: 600;
@@ -171,23 +172,17 @@ h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
   border-inline-start: 2px solid var(--gold);
   background: var(--surface);
 }
-.install-help h2 { margin: 0; font: 1.65rem/1.15 var(--heading); }
+.install-help h2 { margin: 0; }
 .install-help p { margin: .55rem 0 0; max-width: 70ch; }
 .offline-info { margin: .95rem 0 0; font-size: .85rem; }
 
-@media (min-width: 48rem) {
-  :root { --gutter: 1.5rem; }
-}
-@media (min-width: 80rem) {
-  :root { --gutter: 2rem; }
-}
 @media (max-width: 36rem) {
   .masthead-inner { min-height: 3.75rem; }
   .brand { font-size: 1.9rem; }
   .brand img { width: 36px; height: 36px; }
   .masthead-actions { gap: .12rem; }
   .masthead-actions button { padding-inline: .5rem; }
-  .masthead-actions:has(.install) .status-tool { min-width: 2.75rem; }
+  .masthead-actions:has(.install) .status-tool { min-width: var(--control-min); }
   .masthead-actions:has(.install) .status-tool span {
     position: absolute;
     width: 1px;

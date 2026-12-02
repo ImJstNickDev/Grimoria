@@ -14,10 +14,13 @@ La [v0.4.2](https://github.com/ImJstNickDev/Grimoria/releases/tag/v0.4.2) ha rid
 
 La v0.4.4 separa la scelta del lignaggio e del livello dalla classe. La sequenza e il comportamento delle tappe condizionali sono descritti nella [creazione guidata](compendium.md#creazione-guidata).
 
-La v0.5 introduce la [navigazione sul tablet del giocatore](sessione.md#esperienza-durante-la-sessione) con Scheda, Mappa, RTDungeon e Live. Le presentazioni in Live arrivano con la v0.6 e la Mappa VTT con la v0.8. [Navigazione del giocatore su GitHub](https://github.com/ImJstNickDev/Grimoria/issues/276).
+La v0.4.6 applica [Arcane Editorial](design-system.md) al Web, alla PWA e al launcher di Studio. Introduce Shadowfell e Celestia, la navigazione di campagna per ruolo e lo stepper del Character Builder. [Aggiornare alla v0.4.6](deploy.md#aggiornare-alla-v046)
+
+La v0.5 prosegue il lavoro sulla [navigazione sul tablet del giocatore](sessione.md#esperienza-durante-la-sessione) con scheda in gioco e RTDungeon. Le presentazioni in Live arrivano con la v0.6 e la Mappa VTT con la v0.8. [Navigazione del giocatore su GitHub](https://github.com/ImJstNickDev/Grimoria/issues/276)
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
+| Temi, tipografia, componenti e navigazione per ruolo | [Design system Arcane Editorial](design-system.md) | Web, PWA e launcher usano gli stessi ruoli visivi. |
 | Studio, launcher e pacchetti desktop | [Grimoria Studio](studio.md) | Launcher locale, client web condiviso e separazione delle API native. |
 | Account, campagne, realtime e PWA | [Platform Core](platform-core.md) | Il server valida i comandi e costruisce la vista autorizzata per ciascun destinatario. |
 | Piattaforme client, integrazione OBS e sviluppi successivi | [Architettura](architettura.md) | Client web, app desktop e runtime locale cooperano attraverso interfacce definite. |
@@ -41,7 +44,8 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.4.3](https://github.com/ImJstNickDev/Grimoria/milestone/14) | Interazioni e regole del Builder, layout adattivo e importazione multipla con dipendenze. |
 | [v0.4.4](https://github.com/ImJstNickDev/Grimoria/milestone/15) | Lignaggi, livello, selezioni per manuale e interazioni delle card del Builder. |
 | [v0.4.5](https://github.com/ImJstNickDev/Grimoria/milestone/16) | Selettore di livello con d20 animato, alternative di abilità e lingue a quota piena, nomi dei lignaggi, campo Età e tipografia della piattaforma. |
-| [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Navigazione sul tablet, scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
+| [v0.4.6](https://github.com/ImJstNickDev/Grimoria/milestone/17) | Arcane Editorial, temi locali, shell per ruolo, stepper del Builder e revisione del launcher Studio. |
+| [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Percorsi di gioco sul tablet, scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, Co-DM e presentazioni sincronizzate. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |
 | [v0.8](https://github.com/ImJstNickDev/Grimoria/milestone/8) | Mappe, movimento, visibilità, token e incantesimi sul VTT. |

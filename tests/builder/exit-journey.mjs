@@ -56,6 +56,33 @@ async function inspectWizardFooter(page) {
     await mkdir(artifacts, { recursive: true });
     await page.screenshot({ path: join(artifacts, 'footer-punteggi-360.png'), animations: 'disabled' });
   }
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 8, right: 12, bottom: 32 } });
+    const safeArea = await footer.evaluate(element => {
+      const styles = getComputedStyle(element);
+      return [styles.paddingLeft, styles.paddingRight, styles.paddingBottom].map(parseFloat);
+    });
+    assert.ok(safeArea[0] >= 8 && safeArea[1] >= 12 && safeArea[2] >= 32, JSON.stringify(safeArea));
+    if (artifacts) await page.screenshot({ path: join(artifacts, 'footer-area-sicura-360.png'), animations: 'disabled' });
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+    await page.waitForFunction(() => window.visualViewport.scale === 2);
+    await lastScore.evaluate(input => input.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await lastScore.focus();
+    await assertFocus(lastScore);
+    const visible = await lastScore.evaluate(input => {
+      const box = input.getBoundingClientRect();
+      const { offsetTop, offsetLeft, height, width } = window.visualViewport;
+      return box.bottom > offsetTop && box.top < offsetTop + height && box.right > offsetLeft && box.left < offsetLeft + width;
+    });
+    assert.ok(visible, 'Il campo resta raggiungibile con zoom visivo al 200%');
+    if (artifacts) await page.screenshot({ path: join(artifacts, 'footer-zoom-200-360.png'), animations: 'disabled' });
+  } finally {
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+    await cdp.detach();
+    await page.evaluate(() => window.scrollTo(0, 100));
+  }
   const behindToolbar = await lastScore.evaluate(input => {
     const toolbar = document.querySelector('.wizard-footer');
     window.scrollBy(0, input.getBoundingClientRect().top - toolbar.getBoundingClientRect().top - 2);
@@ -82,7 +109,8 @@ async function inspectWizardFooter(page) {
     viewport.dispatchEvent(new Event('resize'));
   });
   try {
-    assert.equal(await footer.evaluate(element => getComputedStyle(element).position), 'static');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.wizard-footer')).position === 'static');
+    if (artifacts) await page.screenshot({ path: join(artifacts, 'footer-tastiera-simulata-360.png'), animations: 'disabled' });
     await assertFocus(lastScore);
     await lastScore.fill('12');
     assert.equal(await lastScore.inputValue(), '12');
@@ -93,7 +121,7 @@ async function inspectWizardFooter(page) {
       viewport.dispatchEvent(new Event('resize'));
     });
   }
-  assert.equal(await footer.evaluate(element => getComputedStyle(element).position), 'sticky');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.wizard-footer')).position === 'sticky');
   for (const viewport of [{ width: 820, height: 1180 }, { width: 1180, height: 820 }]) {
     await page.setViewportSize(viewport);
     await lastScore.evaluate(input => input.scrollIntoView({ block: 'end' }));
@@ -116,7 +144,7 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
   try {
     await page.goto('/');
     await button(page, new RegExp(campaignName, 'u')).click();
-    await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Personaggi').click();
+    await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Scheda').click();
     const roster = heading(page, 'I tuoi personaggi');
     await roster.waitFor();
     await page.getByText('Diretta sincronizzata', { exact: true }).waitFor({ state: 'attached' });
@@ -229,7 +257,7 @@ export async function guidedExitJourney({ exitBuilder: actor, path }) {
     const alreadyOpened = await createDraft(actor, path, { mode: 'guided', name: 'Bozza ripresa', provisional: true });
     await page.reload();
     await button(page, new RegExp(campaignName, 'u')).click();
-    await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Personaggi').click();
+    await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Scheda').click();
     const reopenedDraftApi = '/api/v1' + drafts + '/' + alreadyOpened.id;
     const reopenedDraftUrl = url => url.pathname === reopenedDraftApi;
     const unavailableRead = async route => route.fulfill({ status: 503, json: { error: { code: 'unavailable' } } });

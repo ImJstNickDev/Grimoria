@@ -222,9 +222,9 @@
   .method { max-width: 19rem; }
   .rule { color: var(--muted); font-size: .9rem; line-height: 1.4; }
   .rule p { margin: 0; }
-  .budget { color: var(--gold); font-variant-numeric: tabular-nums; }
+  .budget { color: var(--gold); font-variant-numeric: var(--numeric); }
   .budget strong { font-size: 1.2em; }
-  .budget.over-budget, .ability-error { color: #ffccd1; }
+  .budget.over-budget, .ability-error { color: var(--error); }
   .ability-error { font-size: .8rem; }
 
   .ability-table {
@@ -274,7 +274,7 @@
   .increases li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .4rem; overflow-wrap: anywhere; font-size: .88rem; }
   .increases strong { color: var(--gold); }
   .empty { color: var(--muted); }
-  .total, .modifier { font-variant-numeric: tabular-nums; font-size: 1.2rem; }
+  .total, .modifier { font-variant-numeric: var(--numeric); font-size: 1.2rem; }
   .total { font-weight: 600; }
   .has-increase .total { color: var(--gold); }
 
@@ -291,7 +291,7 @@
   .origin-source { display: flex; flex-wrap: wrap; column-gap: .35rem; }
   .origin-source span::before { content: '·'; margin-inline-end: .35rem; }
   .origin-budget, .origin-budget strong { color: var(--gold); }
-  .origin-budget { font-variant-numeric: tabular-nums; }
+  .origin-budget { font-variant-numeric: var(--numeric); }
   .with-origin thead th:nth-child(3) { width: 30%; }
   .origin-tokens {
     display: inline-grid;
@@ -313,13 +313,12 @@
     font: 1.15rem/1 system-ui, sans-serif;
   }
   .origin-token[aria-pressed='true'] {
-    border-color: var(--gold);
-    color: var(--gold);
-    background: color-mix(in srgb, var(--gold) 13%, var(--bg));
-    box-shadow: inset 0 -2px var(--gold);
+    border-color: var(--selection);
+    color: var(--on-selection);
+    background: var(--selection);
   }
   .origin-token:hover:not(:disabled) { border-color: var(--gold); }
-  .origin-token:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .origin-token:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .origin-token:disabled { cursor: default; }
   .origin-token:disabled[aria-pressed='false'] { opacity: .46; }
 
