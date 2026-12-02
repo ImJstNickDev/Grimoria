@@ -109,10 +109,16 @@ async function characterPage(page, touch = false) {
   await heading(page, /^(?:Scheda|Personaggi)$/u).waitFor();
 }
 
+const sheetTabs = page => page.getByRole('tablist', { name: 'Sezioni della scheda' });
+const sheetTab = (page, name) => sheetTabs(page).getByRole('tab', { name, exact: true });
+
 async function openSheet(page, name, touch = false) {
   const row = page.getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) });
-  await click(button(row, /Apri scheda/u), touch);
-  await heading(page, name).waitFor();
+  const control = button(row, /Apri scheda/u);
+  const title = heading(page, name);
+  await control.or(title).waitFor();
+  if (await control.isVisible()) await click(control, touch);
+  await title.waitFor();
 }
 
 async function action(page, method, pathname, status, run, { readBody = true } = {}) {
@@ -213,7 +219,11 @@ async function beginWizard(page, path, mode = 'mouse') {
 
 async function resumeWizard(page, draft, touch = false) {
   await characterPage(page, touch);
-  await click(button(page, `Riprendi bozza ${draft.name || 'Creazione guidata'}`), touch);
+  const resume = button(page, `Riprendi bozza ${draft.name || 'Creazione guidata'}`);
+  const roster = button(page, 'Tutti i personaggi');
+  await resume.or(roster).waitFor();
+  if (await roster.isVisible()) await click(roster, touch);
+  await click(resume, touch);
   await heading(page, 'Character Builder').waitFor();
 }
 
@@ -447,9 +457,23 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     await page.getByText(/Attivo.*Livello 2/u).waitFor();
     await page.getByText('Storia della scheda', { exact: true }).press('Enter');
     await page.getByText('Avanzamento completato', { exact: true }).waitFor();
-    await button(page, 'Consulta Segnale nella bruma, revisione 1').press('Enter');
-    await page.getByText('Mostra un anello di luce ambrata sopra il palmo.', { exact: true }).waitFor();
+    await sheetTab(page, 'Magia').click();
+    const spellPin = advanced.references.find(pin => pin.entryId === content.fogSignal);
+    const spellControl = button(page, 'Consulta Segnale nella bruma, revisione 1');
+    const exactRevision = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === `/api/v1${path}/catalog/entries/${spellPin.entryId}`
+        && url.searchParams.get('releaseId') === spellPin.releaseId
+        && url.searchParams.get('revision') === String(spellPin.revision);
+    });
+    await spellControl.press('Enter');
+    await exactRevision;
+    const spellDetails = page.getByRole('dialog', { name: 'Segnale nella bruma', exact: true });
+    await spellDetails.getByText('Mostra un anello di luce ambrata sopra il palmo.', { exact: true }).waitFor();
     await inspectLayout(page, '04-scheda-avanzata-desktop');
+    await page.keyboard.press('Escape');
+    await spellDetails.waitFor({ state: 'hidden' });
+    await assertFocus(spellControl);
     assert.deepEqual(errors, []);
   } catch (error) {
     await Promise.allSettled([screenshot(page, 'errore-giocatore'), screenshot(dmPage, 'errore-dungeon-master')]);
@@ -841,6 +865,7 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await dm.request(hiddenDetail);
     await prepared.request(hiddenDetail, { status: 404 });
     await challenger.request(`${path}/characters/${sheet.id}/sheet`, { status: [403, 404] });
+    await sheetTab(page, 'Profilo').tap();
     const profile = page.getByRole('region', { name: 'Profilo del personaggio' });
     for (const value of ['Mappa del porto', '0 anni', '170,5 cm', '63,25 kg', 'Neutrale puro']) {
       await profile.getByText(value, { exact: true }).waitFor();
@@ -1098,6 +1123,7 @@ export async function publishedDraftJourney({ path, dm, challenger, publishedBui
   try {
     await characterPage(page);
     await openSheet(page, previousSheet.name);
+    await sheetTab(page, 'Profilo').click();
     const profile = page.getByRole('region', { name: 'Profilo del personaggio' });
     for (const legacyValue of Object.values(legacyProfile)) await profile.getByText(legacyValue, { exact: true }).waitFor();
   } finally {
@@ -1940,9 +1966,11 @@ export async function confirmLegacySheet({ transcriber, path, legacy }, draft) {
       () => button(page, 'Conferma scheda').click());
     await heading(page, legacy.name).waitFor();
     await characterPage(page);
-    await openSheet(page, legacy.name);
+    await heading(page, legacy.name).waitFor();
+    assert.equal(await heading(page, 'I tuoi personaggi').count(), 0, 'Scheda apre la trascrizione attiva');
+    await sheetTab(page, 'Inventario').click();
     await page.getByText('Fibbia delle secche', { exact: true }).waitFor();
-    await page.getByRole('region', { name: 'Stato della scheda' }).getByText('Corredo di marea', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Beni e monete' }).getByText('Corredo di marea', { exact: true }).waitFor();
     await inspectLayout(page, '06-scheda-trascritta-desktop');
     return sheet;
   } catch (error) {
@@ -1959,6 +1987,7 @@ export async function publishDefinition(dm, characterName, itemName, definitionP
     page.setDefaultTimeout(10_000);
     await characterPage(page);
     await openSheet(page, characterName);
+    await sheetTab(page, 'Inventario').click();
     const definition = await action(page, 'POST', definitionPath, 200,
       () => button(page, `Salva nel Compendium: ${itemName}`).click());
     await page.getByText(/^Definizione salvata\./u).waitFor();
@@ -1990,8 +2019,11 @@ async function finishAdvancement(page, character, unlocked) {
 export async function responsiveSheets(browser, { player, transcriber, legacy }) {
   const sizes = [
     { width: 820, height: 1180, label: 'tablet' },
+    { width: 1180, height: 820, label: 'tablet-orizzontale' },
     { width: 360, height: 800, label: 'mobile' },
+    { width: 320, height: 568, label: 'mobile-stretto' },
   ];
+  const expectedTabs = ['Generale', 'Azioni', 'Magia', 'Inventario', 'Privilegi', 'Profilo'];
   for (const { width, height, label } of sizes) {
     for (const [actor, name, kind] of [[player, 'Edda del Porto', 'guidata'], [transcriber, legacy.name, 'trascritta']]) {
       const context = await browser.newContext({ baseURL: origin, viewport: { width, height }, hasTouch: true, isMobile: true });
@@ -2000,8 +2032,26 @@ export async function responsiveSheets(browser, { player, transcriber, legacy })
         const page = await context.newPage();
         page.setDefaultTimeout(10_000);
         await characterPage(page, true);
-        await openSheet(page, name, true);
-        if (kind === 'trascritta') await page.getByText('Fibbia delle secche', { exact: true }).waitFor();
+        await heading(page, name).waitFor();
+        assert.equal(await heading(page, 'I tuoi personaggi').count(), 0);
+        const tabs = sheetTabs(page).getByRole('tab');
+        assert.deepEqual((await tabs.allTextContents()).map(text => text.trim()), expectedTabs);
+        for (const control of await tabs.all()) {
+          const bounds = await control.boundingBox();
+          assert.ok(bounds && bounds.width >= 44 && bounds.height >= 44, 'I sottotab sono raggiungibili al tocco');
+        }
+        await sheetTab(page, 'Generale').press('ArrowRight');
+        await assertFocus(sheetTab(page, 'Azioni'));
+        assert.equal(await sheetTab(page, 'Azioni').getAttribute('aria-selected'), 'true');
+        await sheetTab(page, 'Azioni').press('End');
+        await assertFocus(sheetTab(page, 'Profilo'));
+        await sheetTab(page, 'Profilo').press('Home');
+        await assertFocus(sheetTab(page, 'Generale'));
+        if (kind === 'trascritta') {
+          await sheetTab(page, 'Inventario').tap();
+          await page.getByText('Fibbia delle secche', { exact: true }).waitFor();
+          await sheetTab(page, 'Generale').tap();
+        }
         await inspectLayout(page, `06-scheda-${kind}-${label}`);
       } finally {
         await context.close();

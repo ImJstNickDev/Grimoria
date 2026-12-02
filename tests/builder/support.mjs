@@ -64,7 +64,7 @@ export function api(context) {
   };
 }
 
-async function invite(owner, actor, path, username, name, role = 'player') {
+export async function invite(owner, actor, path, username, name, role = 'player') {
   const { value: registration } = await owner('/admin/invites', {
     method: 'POST', status: 201, body: { maxUses: 1, expiresInHours: 1 },
   });

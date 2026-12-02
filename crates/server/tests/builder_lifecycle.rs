@@ -650,6 +650,15 @@ async fn character_profile_survives_draft_reopening_and_respects_sheet_visibilit
     assert!(public.get("characterName").is_none());
     assert!(!people.to_string().contains("Memoria di Cenerino"));
 
+    sqlx::query(
+        "INSERT INTO grimoria.characters (id,campaign_id,account_id,name,status)
+         VALUES (gen_random_uuid(),$1,$2,'Personaggio destinatario','active')",
+    )
+    .bind(fixture.campaign)
+    .bind(fixture.other.id)
+    .execute(&db)
+    .await
+    .unwrap();
     let (status, revelation) = request(
         &fixture.app,
         &fixture.player,

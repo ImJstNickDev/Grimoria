@@ -3,6 +3,7 @@
 pub mod archive;
 pub mod builder;
 pub mod domain_schema;
+pub mod hit_points;
 mod model;
 mod price_numbers;
 mod relations;

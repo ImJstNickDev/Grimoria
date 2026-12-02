@@ -1,11 +1,18 @@
 use axum::http::StatusCode;
 use grimoria_compendium::builder::{BuilderInput, CharacterProfile, ProfileMeasure, ProfileValue};
-use serde_json::{Number, Value};
+use serde_json::{Number, Value, json};
+use sqlx::{AssertSqlSafe, Postgres, Transaction, types::Json};
+use uuid::Uuid;
 
+use super::{lifecycle, storage};
 use crate::platform::{Problem, Result};
 
 pub(super) fn normalize(build: &mut BuilderInput) -> Result<()> {
-    let Some(profile) = &mut build.profile else {
+    normalize_profile(&mut build.profile)
+}
+
+pub(in crate::platform) fn normalize_profile(value: &mut Option<CharacterProfile>) -> Result<()> {
+    let Some(profile) = value.as_mut() else {
         return Ok(());
     };
     for field in [
@@ -64,7 +71,7 @@ pub(super) fn normalize(build: &mut BuilderInput) -> Result<()> {
     }
     normalize_field(&mut profile.backstory, 12000, true)?;
     if *profile == CharacterProfile::default() {
-        build.profile = None;
+        *value = None;
     }
     Ok(())
 }
@@ -179,6 +186,83 @@ fn validate_text(text: &str, limit: usize, multiline: bool) -> Result<()> {
 // Narrative text follows the permissions of its draft or sheet.
 pub(super) fn take_from_build(build: &mut Value) -> Option<Value> {
     build.as_object_mut()?.remove("profile")
+}
+
+pub(in crate::platform) struct SheetProfile {
+    pub account_id: Uuid,
+    pub active: bool,
+    pub alive: bool,
+    pub revision: i32,
+    pub profile: Option<CharacterProfile>,
+}
+
+pub(in crate::platform) async fn sheet_profile(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    character: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    write: bool,
+) -> Result<SheetProfile> {
+    const SELECT: &str = "SELECT c.account_id, c.status = 'active', s.revision,
+                                 NULLIF(s.build->'profile', 'null'::jsonb)
+        FROM grimoria.characters c JOIN grimoria.character_sheets s
+            ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
+        WHERE c.campaign_id = $1 AND c.id = $2 AND ($4 OR c.account_id = $3)";
+    let lock = if write {
+        "FOR UPDATE OF c, s"
+    } else {
+        "FOR SHARE OF c, s"
+    };
+    let (account_id, active, revision, profile): (Uuid, bool, i32, Option<Json<CharacterProfile>>) =
+        sqlx::query_as(AssertSqlSafe(format!("{SELECT} {lock}")))
+            .bind(campaign)
+            .bind(character)
+            .bind(account)
+            .bind(is_dm)
+            .fetch_one(&mut **tx)
+            .await?;
+    // The lifecycle can have changed while waiting for the character/sheet lock.
+    let alive = lifecycle::view(tx, character).await?.death_state == lifecycle::DeathState::Alive;
+    Ok(SheetProfile {
+        account_id,
+        active,
+        alive,
+        revision,
+        profile: profile.map(|Json(profile)| profile),
+    })
+}
+
+pub(in crate::platform) async fn save_sheet_profile(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    character: Uuid,
+    actor: Uuid,
+    profile: Option<&CharacterProfile>,
+) -> Result<i32> {
+    let revision: i32 = sqlx::query_scalar(
+        "UPDATE grimoria.character_sheets
+         SET build = CASE WHEN $3::jsonb IS NULL THEN build - 'profile'
+                          ELSE jsonb_set(build, '{profile}', $3) END,
+             revision = revision + 1, updated_at = clock_timestamp()
+         WHERE campaign_id = $1 AND character_id = $2 RETURNING revision",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(profile.map(Json))
+    .fetch_one(&mut **tx)
+    .await?;
+    storage::append_history(
+        tx,
+        campaign,
+        character,
+        revision,
+        actor,
+        "character.profile_changed",
+        json!({}),
+    )
+    .await?;
+    Ok(revision)
 }
 
 #[cfg(test)]

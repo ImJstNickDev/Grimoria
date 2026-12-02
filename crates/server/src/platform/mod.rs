@@ -5,6 +5,7 @@ mod builder;
 pub mod campaigns;
 pub mod catalog;
 pub mod events;
+mod game;
 pub mod live;
 pub mod options;
 pub mod people;
@@ -248,6 +249,7 @@ pub fn router(db: PgPool) -> Router {
         .merge(builder::routes())
         .merge(people::routes())
         .merge(events::routes())
+        .merge(game::routes())
         .merge(assets::routes())
         .merge(options::routes())
         .layer(middleware::from_fn(boundary));

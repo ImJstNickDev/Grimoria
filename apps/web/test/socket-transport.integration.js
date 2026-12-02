@@ -259,4 +259,73 @@ test('authorized Socket.IO clients converge with filtered delivery and revocatio
     });
     assert.deepEqual((await closedPush).sync.notifications, []);
     assert.equal((await ack(dm, 'command', outgoing)).ok, false);
+
+    await t.test('identity disclosure projects only for the current authorized recipient', async (scope) => {
+        const { value: identityCampaign } = await request('/campaigns', {
+            method: 'POST', cookie: owner.cookie, body: { name: 'Identity privacy' }, status: 201,
+        });
+        const identityCampaignId = identityCampaign.id;
+        const path = `/campaigns/${identityCampaignId}`;
+        await joinCampaign(owner.cookie, identityCampaignId, player.cookie);
+        await joinCampaign(owner.cookie, identityCampaignId, observer.cookie);
+        const excluded = await makeAccount(owner.cookie, identityCampaignId, 'excluded', 'Excluded account');
+        const secret = 'Unpublished character name';
+        const characters = await Promise.all([
+            [player.cookie, secret],
+            [observer.cookie, 'Recipient character'],
+            [excluded.cookie, 'Excluded character'],
+        ].map(async ([cookie, name]) => {
+            const { value } = await request(`${path}/characters`, {
+                method: 'POST', cookie, status: 201, body: { name },
+            });
+            await request(`${path}/characters/${value.id}/activate`, { method: 'POST', cookie, body: {} });
+            return value;
+        }));
+        const subject = characters[0];
+        await request(`${path}/identity`, {
+            method: 'PUT', cookie: player.cookie, body: { mode: 'character', alias: 'Strider' },
+        });
+        const people = async (cookie) => (await request(`${path}/people`, { cookie })).value.people;
+        const recipient = (await people(player.cookie)).find(({ accountId }) => accountId === observer.value.id);
+        const target = await connect(scope, observer.cookie, { transports: ['websocket'] });
+        const bystander = await connect(scope, excluded.cookie, { transports: ['websocket'] });
+        const start = successful(await ack(target, 'subscribe', { campaignId: identityCampaignId }));
+        const excludedStart = successful(await ack(bystander, 'subscribe', { campaignId: identityCampaignId }));
+        const changes = watch(bystander, 'sync', 'presence', 'revoked');
+
+        const disclosurePath = `${path}/characters/${subject.id}/disclosures`;
+        const { value: configuration } = await request(disclosurePath, { cookie: player.cookie });
+        const grant = {
+            protocolVersion, commandId: randomUUID(), expectedMembershipEpoch: configuration.membershipEpoch,
+            field: 'name', audience: 'character', targetId: recipient.revealTargetId,
+        };
+        const targetInvalidation = waitFor(target, 'sync', ({ sync }) => sync.cursor !== start.sync.cursor);
+        await request(disclosurePath, { method: 'PUT', cookie: player.cookie, body: grant });
+        const granted = await targetInvalidation;
+        assert.equal(granted.sync.mode, 'snapshot');
+        assert.doesNotMatch(JSON.stringify(granted), new RegExp(secret));
+        const visible = (await people(observer.cookie)).find(({ accountId }) => accountId === player.value.id);
+        assert.equal(visible.characterName, secret);
+        assert.equal(visible.displayName, secret);
+        assert.doesNotMatch(JSON.stringify(await people(excluded.cookie)), new RegExp(secret));
+        const excludedUpdate = successful(await ack(bystander, 'subscribe', {
+            campaignId: identityCampaignId, cursor: excludedStart.sync.cursor,
+        }));
+        assert.equal(excludedUpdate.sync.cursor, excludedStart.sync.cursor);
+        assert.deepEqual(excludedUpdate.sync.events, []);
+
+        target.disconnect();
+        await request(disclosurePath, { method: 'DELETE', cookie: player.cookie, body: { ...grant, commandId: randomUUID() } });
+        const returning = await connect(scope, observer.cookie);
+        const reset = successful(await ack(returning, 'subscribe', {
+            campaignId: identityCampaignId, cursor: granted.sync.cursor,
+        }));
+        assert.equal(reset.sync.mode, 'snapshot');
+        assert.doesNotMatch(JSON.stringify(reset), new RegExp(secret));
+        const hidden = (await people(observer.cookie)).find(({ accountId }) => accountId === player.value.id);
+        assert.equal(hidden.characterName, undefined);
+        assert.equal(hidden.displayName, 'Strider');
+        assert.deepEqual((await request(`${path}/history`, { cookie: observer.cookie })).value.events, []);
+        assert.deepEqual(changes, []);
+    });
 });

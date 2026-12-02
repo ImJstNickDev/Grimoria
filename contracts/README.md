@@ -16,3 +16,5 @@ Il corpo di una risposta di successo contiene `release`. Una risposta di errore 
 Il client riconosce una versione sconosciuta prima di interpretare i campi specifici di v1. Un identificatore di versione assente o invalido, oppure un corpo v1 che viola il contratto, produce lo stato di risposta malformata.
 
 Il [contratto Content Pack v1](compendium/README.md) definisce i dati accettati dall’importazione dei manuali e dall’editor homebrew.
+
+Il [registro delle regole in gioco](rules/README.md) documenta la copertura, le fonti e le prove delle meccaniche del ciclo di sessione.

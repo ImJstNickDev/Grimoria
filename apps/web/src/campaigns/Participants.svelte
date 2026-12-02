@@ -135,11 +135,23 @@
     <ul class="campaign-records">
       {#each people.people as person (person.accountId)}
         <li class="campaign-record campaign-record-line">
-          <div>
-            <strong>{person.displayName}</strong>
-            {#if person.characterName && person.characterName !== person.displayName}
-              <p class="campaign-muted">Personaggio · {person.characterName}</p>
+          <div class="participant-identity">
+            {#if person.characterIllustrationUrl}
+              {#key person.characterIllustrationUrl}
+                <img src={person.characterIllustrationUrl} alt="Illustrazione del personaggio" width="56" height="56" loading="lazy" decoding="async" />
+              {/key}
             {/if}
+            <div>
+              <strong>{person.displayName}</strong>
+              {#if person.characterName && person.characterName !== person.displayName}
+                <p class="campaign-muted">Personaggio · {person.characterName}</p>
+              {/if}
+              {#if person.characterClasses?.length || person.characterLevel !== undefined}
+                <p class="campaign-muted">
+                  {[person.characterClasses?.join(' / '), person.characterLevel === undefined ? undefined : `Livello ${person.characterLevel}`].filter(Boolean).join(' · ')}
+                </p>
+              {/if}
+            </div>
           </div>
           <span class="campaign-record-role campaign-muted">{roleLabel(person.role)}{person.accountId === people.viewerAccountId ? ' · Tu' : ''}</span>
         </li>
@@ -207,7 +219,7 @@
               aria-describedby={aliasInput.error ? 'campaign-identity-alias-error' : undefined} />
             {#if aliasInput.error}<p id="campaign-identity-alias-error" class="campaign-problem" role="alert">{aliasInput.error}</p>{/if}
           {:else if draft.mode === 'character'}
-            <p class="campaign-muted">Chi conosce il nome del tuo personaggio lo vede nell’elenco. Puoi rivelarlo da Personaggi.</p>
+            <p class="campaign-muted">Chi conosce il nome del tuo personaggio lo vede nell’elenco. Puoi rivelarlo dalla scheda o dall’elenco dei personaggi.</p>
           {/if}
           <button type="submit" class="campaign-primary" disabled={draft.writing || !dirty || invalidAlias}>Salva identità</button>
         </form>
@@ -217,3 +229,27 @@
     </section>
   {/if}
 </div>
+
+<style>
+  .participant-identity {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .65rem;
+    align-items: center;
+  }
+
+  .participant-identity > div {
+    flex: 1 1 8rem;
+    min-inline-size: 0;
+  }
+
+  .participant-identity img {
+    display: block;
+    inline-size: 3.5rem;
+    block-size: 3.5rem;
+    object-fit: cover;
+    border: 1px solid var(--border);
+    border-radius: .35rem;
+    background: var(--surface);
+  }
+</style>

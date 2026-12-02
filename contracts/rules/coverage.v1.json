@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "release": "0.5.0",
+  "sources": {
+    "core-2024": {
+      "revision": "SRD 5.2.1",
+      "reference": "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf"
+    },
+    "table-packs": {
+      "revision": "1.3.0",
+      "reference": "../compendium/manual-verification.md",
+      "privateEvidence": "verifiche/hit-points-v0.5.0.json"
+    }
+  },
+  "mechanics": [
+    {
+      "id": "hp.direct-correction",
+      "state": "interactive",
+      "sources": [],
+      "tests": ["corrections_stay_distinct_from_damage_and_preserve_state_invariants", "legacy_hit_points_without_temporary_value_can_enter_the_runtime"]
+    },
+    {
+      "id": "hp.original-damage-defenses",
+      "state": "automatic",
+      "sources": ["core-2024"],
+      "tests": ["original_compound_damage_applies_defenses_and_absorption_in_order", "matching_defenses_do_not_stack_and_all_damage_matches_generic", "damage_rejects_empty_events_and_duplicate_type_subtotals"]
+    },
+    {
+      "id": "hp.original-damage-confirmation",
+      "state": "assisted",
+      "sources": ["core-2024"],
+      "tests": ["assisted_and_automatic_modes_compute_the_same_qualified_damage"],
+      "integrationTests": ["game_hp_preview_assistance_and_history_are_private"]
+    },
+    {
+      "id": "hp.damage-declared-final",
+      "state": "interactive",
+      "sources": ["core-2024"],
+      "tests": ["final_damage_bypasses_defenses_in_all_modes_but_spends_temporary_points"]
+    },
+    {
+      "id": "hp.damage-dm-override",
+      "state": "interactive",
+      "sources": [],
+      "tests": ["final_damage_bypasses_defenses_in_all_modes_but_spends_temporary_points"],
+      "integrationTests": ["game_hp_preview_assistance_and_history_are_private"]
+    },
+    {
+      "id": "hp.damage-without-disclosed-type",
+      "state": "automatic",
+      "sources": ["core-2024"],
+      "tests": ["original_compound_damage_applies_defenses_and_absorption_in_order", "matching_defenses_do_not_stack_and_all_damage_matches_generic"]
+    },
+    {
+      "id": "hp.healing",
+      "state": "automatic",
+      "sources": ["core-2024"],
+      "tests": ["healing_caps_current_points_and_does_not_change_temporary_points"]
+    },
+    {
+      "id": "hp.temporary-absorption",
+      "state": "automatic",
+      "sources": ["core-2024"],
+      "tests": ["original_compound_damage_applies_defenses_and_absorption_in_order", "large_damage_preserves_totals_and_excess_at_zero"]
+    },
+    {
+      "id": "hp.temporary-grant-selection",
+      "state": "interactive",
+      "sources": ["core-2024"],
+      "tests": ["temporary_grant_keeps_or_replaces_and_never_heals"]
+    },
+    {
+      "id": "hp.non-evaluable-defense",
+      "state": "manual-uncovered",
+      "sources": ["core-2024", "table-packs"],
+      "tests": ["unknown_defenses_require_a_table_value_only_if_they_can_change_the_result"]
+    },
+    {
+      "id": "hp.pack-character-defense-activation",
+      "state": "manual-uncovered",
+      "sources": ["core-2024", "table-packs"],
+      "tests": []
+    },
+    {
+      "id": "hp.damage-rules-beyond-typed-defenses",
+      "state": "manual-uncovered",
+      "sources": ["core-2024", "table-packs"],
+      "tests": []
+    },
+    {
+      "id": "hp.death-saves-and-automatic-death",
+      "state": "manual-uncovered",
+      "sources": ["core-2024"],
+      "tests": []
+    },
+    {
+      "id": "hp.creature-stat-block-defenses",
+      "state": "not-applicable",
+      "sources": ["table-packs"],
+      "tests": []
+    }
+  ]
+}

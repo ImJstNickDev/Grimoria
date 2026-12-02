@@ -2,7 +2,7 @@
 
 Grimoria è una piattaforma self-hosted per preparare e dirigere campagne di Dungeons & Dragons. I giocatori entrano dal browser o dalla PWA sui tablet. Il Dungeon Master gestisce campagne, sessioni, rivelazioni e allegati riservati. L’Owner installa i manuali nel Compendium e il Dungeon Master sceglie le release disponibili per ogni campagna.
 
-Nella campagna, il giocatore apre **Scheda** dalla barra inferiore per creare un personaggio con il Character Builder o trascrivere la scheda del tavolo, conservando punti ferita, risorse e inventario. Il Dungeon Master sblocca i livelli successivi e decide se aggiornare una scheda quando cambia manuale. [Compendium e Character Builder](docs/compendium.md) · [Roadmap](docs/README.md)
+La tab **Scheda** apre il personaggio attivo del giocatore. Da **Tutti i personaggi** si accede anche alle bozze, al Character Builder e alla trascrizione. Il giocatore e i Dungeon Master consultano la scheda privata, registrano le variazioni di PF e ne leggono lo storico. Il proprietario sceglie quali informazioni di identità condividere con gli altri personaggi. [Character First](docs/session-cycle-v05.md) · [Compendium e Character Builder](docs/compendium.md)
 
 ## Avviare il progetto in locale
 

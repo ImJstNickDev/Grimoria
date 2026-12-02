@@ -582,6 +582,8 @@ async fn apply(
         return Err(selection_conflict());
     }
 
+    let before_disclosure =
+        crate::platform::people::visible_stats(&mut tx, campaign, character).await?;
     let added: Vec<_> = resulting
         .difference(&prior)
         .filter(|reference| targets.find_active(reference).is_none())
@@ -623,6 +625,13 @@ async fn apply(
         Some(campaign),
         "builder.sheet.pack_migrated",
         character,
+    )
+    .await?;
+    crate::platform::people::invalidate_changed_stats(
+        &mut tx,
+        campaign,
+        character,
+        before_disclosure,
     )
     .await?;
     events::invalidate_for(&mut tx, campaign, sheet.account_id).await?;

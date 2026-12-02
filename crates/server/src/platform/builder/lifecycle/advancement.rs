@@ -247,6 +247,8 @@ pub(super) async fn complete(
             "Il passaggio di livello ha ancora scelte o valori non validi. Controlla l’anteprima.",
         )
     })?;
+    let before_disclosure =
+        crate::platform::people::visible_stats(&mut command.tx, campaign, character).await?;
     for reference in &work.preview.evaluation.result.references {
         let entry = work.catalog.find(reference).ok_or_else(Problem::internal)?;
         storage::pin(
@@ -284,6 +286,13 @@ pub(super) async fn complete(
             false,
         )
         .await?;
+    crate::platform::people::invalidate_changed_stats(
+        &mut command.tx,
+        campaign,
+        character,
+        before_disclosure,
+    )
+    .await?;
     command.response().await
 }
 
