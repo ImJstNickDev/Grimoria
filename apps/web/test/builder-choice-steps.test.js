@@ -139,6 +139,57 @@ test('proficiencies enter each domain once with combined origins and separate ex
   assert.doesNotMatch(html, />Concesse<|>Selezionate<|Elfico bloccato|già acquisita|technical duplicate/);
 });
 
+test('a full proficiency group keeps eligible alternatives visible and disables only new selections', () => {
+  const languages = group('explorer-languages', reference('feature.atlas.expert-explorer'), 'proficiencies',
+    'Lingue da esploratore', [
+      {...option('abyssal', 'Abissale'), entry: reference('language.atlas.abyssal')},
+      {...option('celestial', 'Celestiale'), entry: reference('language.atlas.celestial')},
+      {...option('draconic', 'Draconico'), entry: reference('language.atlas.draconic')},
+      {...option('elven', 'Elfico'), entry: reference('language.atlas.elven'), available: false},
+    ], {min: 2, max: 2});
+
+  const full = markup(2, [languages], {[languages.id]: ['abyssal', 'celestial']});
+  assert.match(full, /2 di 2 scelte confermate\. Deseleziona un’opzione per sceglierne un’altra\./);
+  assert.match(full, /<input (?=[^>]*type="checkbox")(?=[^>]*disabled)[^>]*>\s*<span[^>]*>Draconico<\/span>/);
+  assert.match(full, /<input (?=[^>]*type="checkbox")(?=[^>]*checked)(?![^>]*disabled)[^>]*>\s*<span[^>]*>Abissale<\/span>/);
+  assert.doesNotMatch(full, /Elfico/);
+
+  const reopened = markup(2, [languages], {[languages.id]: ['celestial']});
+  assert.doesNotMatch(reopened, /Deseleziona un’opzione/);
+  assert.match(reopened, /<input (?=[^>]*type="checkbox")(?![^>]*disabled)[^>]*>\s*<span[^>]*>Draconico<\/span>/);
+  assert.doesNotMatch(reopened, /Elfico/);
+});
+
+test('full class skill groups preserve alternatives from legacy and current proficiency grants', () => {
+  const skills = group('skills', classRef, 'proficiencies', 'Abilità di classe', [
+    option('navigation', 'Navigazione', [{kind: 'proficiency', entry: navigation}]),
+    option('history', 'Storia', [{kind: 'proficiency', entry: history}]),
+    option('insight', 'Intuizione', [{kind: 'proficiency', entry: reference('skill.atlas.insight')}]),
+    option('legacy-skill', 'Nodi', [{kind: 'proficiency', entry: reference('proficiency.atlas.knots'), proficiencyCategory: 'skill'}]),
+  ], {min: 2, max: 2});
+
+  const html = markup(2, [skills], {skills: ['navigation', 'history']});
+  assert.match(html, /disabled[^>]*>\s*<span[^>]*>Intuizione<\/span>/);
+  assert.match(html, /disabled[^>]*>\s*<span[^>]*>Nodi<\/span>/);
+});
+
+test('full expertise and tool groups retain their compact selection lists', () => {
+  const expertise = group('expertise', classRef, 'proficiencies', 'Maestria nelle abilità', [
+    option('navigation', 'Navigazione', [{kind: 'expertise', entry: navigation}]),
+    option('history', 'Storia', [{kind: 'expertise', entry: history}]),
+    option('insight', 'Intuizione', [{kind: 'expertise', entry: reference('skill.atlas.insight')}]),
+  ], {min: 2, max: 2});
+  const tools = group('tools', background, 'proficiencies', 'Strumenti', [
+    option('smithing', 'Forgiatura', [{kind: 'proficiency', entry: reference('proficiency.atlas.smithing'), proficiencyCategory: 'tool'}]),
+    option('cartography', 'Cartografia', [{kind: 'proficiency', entry: cartography, proficiencyCategory: 'tool'}]),
+    option('brewing', 'Birrificazione', [{kind: 'proficiency', entry: reference('proficiency.atlas.brewing'), proficiencyCategory: 'tool'}]),
+  ], {min: 2, max: 2});
+  const html = markup(2, [expertise, tools], {expertise: ['navigation', 'history'], tools: ['smithing', 'cartography']});
+  assert.match(html, /Navigazione/);
+  assert.match(html, /Forgiatura/);
+  assert.doesNotMatch(html, /Intuizione|Birrificazione|Deseleziona un’opzione/);
+});
+
 
 test('Equipment shows the original mixed purse and an equivalent spendable balance', () => {
   const html = markup(1, [], {}, {
