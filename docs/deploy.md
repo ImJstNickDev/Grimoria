@@ -40,7 +40,7 @@ Il valore deve corrispondere all’origine aperta nel browser. In assenza di con
 Per usare un tag stabile o un registro diverso, aggiungere a `.env` il riferimento completo all'immagine desiderata:
 
 ```dotenv
-GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.4
+GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.5
 ```
 
 ```sh
@@ -76,7 +76,7 @@ Per validare un file locale con la stessa versione del server si può usare la C
 ```sh
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD/manuale.zip,dst=/manuale.zip,readonly" \
-  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.4 validate /manuale.zip
+  --entrypoint grimoria-compendium ghcr.io/imjstnickdev/grimoria:0.4.5 validate /manuale.zip
 ```
 
 Per verificare pacchetti che richiedono altre release, fornire alla CLI anche il file delle dipendenze esatte. Formato e comandi di conversione sono nel [contratto di importazione](../contracts/compendium/import.md).

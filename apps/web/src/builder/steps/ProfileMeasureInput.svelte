@@ -97,7 +97,7 @@
         {#if invalid}<span class="measure-indicator" aria-hidden="true">!</span>{/if}
       </div>
       {#if units.length === 1}
-        <span class="measure-unit" id={id + '-unit'}>{unitName(unit, locale)}</span>
+        <span hidden id={id + '-unit'}>{unitName(unit, locale)}</span>
       {:else}
         <select value={unit} aria-label={unitLabel} disabled={disabled || invalid} onchange={selectUnit}>
           {#each units as option (option)}
@@ -135,7 +135,7 @@
 
   .measure-input {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     gap: .35rem;
     align-items: center;
   }
@@ -175,12 +175,8 @@
     white-space: nowrap;
   }
 
-  .measure-unit {
-    align-self: stretch;
-    display: grid;
-    place-items: center;
-    padding-inline: .5rem;
-    color: var(--muted);
+  .measure-input:has(select) {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .measure-input input,
