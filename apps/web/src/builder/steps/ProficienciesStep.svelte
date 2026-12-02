@@ -83,7 +83,7 @@
         {#each choices as choice (choice.id)}
           <div class="proficiency-choice">
             <p class="campaign-muted">{choice.sourceName ?? catalogName(choice.source, options)}</p>
-            <ChoiceField {choice} {input} {onChange} {disabled} {pending} tiles="compact"
+            <ChoiceField {choice} {input} {onChange} {disabled} {pending} compact
               confirmed={evaluation?.retainedChoices[choice.id] ?? []} />
           </div>
         {/each}
@@ -98,7 +98,7 @@
   .proficiencies, .proficiency-domain { display: grid; gap: 12px; min-width: 0; }
   h3, .proficiency-choice p { margin: 0; }
   .proficiency-list { list-style: none; padding: 0; margin: 0; display: flex; gap: 8px; flex-wrap: wrap; }
-  li { border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; display: grid; gap: 4px; overflow-wrap: anywhere; min-width: 0; }
+  li { border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; overflow-wrap: break-word; max-width: 100%; min-width: 0; }
   .expertise { color: var(--gold); }
   .proficiency-choice { border-block-start: 1px solid var(--border); padding-block-start: 8px; }
 </style>

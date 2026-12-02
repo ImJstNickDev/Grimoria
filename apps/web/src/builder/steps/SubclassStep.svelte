@@ -4,22 +4,24 @@
   import { sameEntry } from '../origin-progression';
   import type { StepProps } from '../step-types';
   import ChoiceCards from './ChoiceCards.svelte';
-  import type { CardGroup, ChoiceCard } from './choice-cards';
+  import { choiceBook, sourceLabel, type CardGroup, type ChoiceCard } from './choice-cards';
   import ProgressionPreview from './ProgressionPreview.svelte';
 
   let {campaignId, catalogRevision, input, evaluation, options, disabled, pending, targetLevel, onChange}: StepProps & {
     targetLevel: number;
   } = $props();
   const choices = $derived(evaluation?.choices.filter(choice => choice.subclass) ?? []);
-  const groups = $derived(choices.map(choice => ({
+  const groups: CardGroup[] = $derived(choices.map(choice => ({
       id: choice.id, label: catalogName(choice.source, options),
       selected: input.choices[choice.id]?.[0],
       empty: 'Nessuna opzione accessibile.',
+      bySource: true,
       cards: choice.options.map(option => ({
         id: option.id,
         name: option.name,
         reference: option.entry ?? undefined,
-        source: [option.sourceName, option.edition === 'system' ? undefined : option.edition].filter(Boolean).join(' · '),
+        source: sourceLabel(option),
+        book: choiceBook(option),
         preview: [...new Set(option.benefits.flatMap(benefit => benefit.name ? [benefit.name] : []))].slice(0, 3).join(' · '),
         available: option.available && !option.historical,
         historical: option.historical,

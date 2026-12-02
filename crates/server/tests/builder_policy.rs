@@ -790,4 +790,30 @@ async fn wizard_step_survives_unnamed_draft_and_older_clients(db: PgPool) {
     let legacy = expect(&app, &cookie, Method::PUT, &url, body, StatusCode::OK).await;
     assert_eq!(legacy["wizardStep"], "features");
     assert_eq!(legacy["multiclass"], true);
+
+    let mut revision = legacy["revision"].clone();
+    for step in ["lineage", "level"] {
+        let saved = expect(
+            &app,
+            &cookie,
+            Method::PUT,
+            &url,
+            json!({"revision":revision,"name":"","build":{},"wizardStep":step}),
+            StatusCode::OK,
+        )
+        .await;
+        let resumed = expect(
+            &app,
+            &cookie,
+            Method::GET,
+            &url,
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(resumed["wizardStep"], step);
+        assert_eq!(resumed["revision"], saved["revision"]);
+        assert_eq!(resumed["multiclass"], true);
+        revision = saved["revision"].clone();
+    }
 }

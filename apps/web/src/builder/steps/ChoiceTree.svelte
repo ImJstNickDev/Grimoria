@@ -48,10 +48,8 @@
 {#snippet branch(choice: ChoiceView)}
   {@const feyStep = dialogDetails && isFeyStep(choice)}
   {@const weaponChoices = dialogDetails && choice.options.some(masteryBenefit)}
-  {#snippet optionDetail(option: ChoiceOption, previewId: string)}
+  {#snippet optionBody(option: ChoiceOption)}
     {@const mastery = weaponChoices ? masteryBenefit(option) : undefined}
-    {@const ruleText = feyStep ? (option.benefits ?? []).flatMap(benefit =>
-      benefit.kind === 'rule' && benefit.description ? [benefit.description] : []).join('\n\n') : undefined}
     {@const benefits = (option.benefits ?? []).filter(benefit =>
       benefit !== mastery && (!feyStep || benefit.kind !== 'rule')).filter(benefit => !groupBySource || benefit.kind !== 'entry'
       || !benefit.entry || !option.entry || referenceKey(benefit.entry) !== referenceKey(option.entry)
@@ -77,6 +75,11 @@
         {/each}
       </ul>
     {/if}
+  {/snippet}
+  {#snippet optionDetail(option: ChoiceOption, previewId: string)}
+    {@const mastery = weaponChoices ? masteryBenefit(option) : undefined}
+    {@const ruleText = feyStep ? (option.benefits ?? []).flatMap(benefit =>
+      benefit.kind === 'rule' && benefit.description ? [benefit.description] : []).join('\n\n') : undefined}
     {#if mastery && reader}
       {#key reader}
         <WeaponMasteryDetails {campaignId} {reader} {previewId} weapon={mastery.entry} mastery={mastery.mastery}
@@ -84,16 +87,15 @@
       {/key}
     {:else if !choice.equipment && choice.step !== 'equipment'}
       {#key reader}
-        <OptionDescription {campaignId} {catalogRevision} {option} compact={groupBySource} dialog={dialogDetails}
+        <OptionDescription {campaignId} {catalogRevision} {option} showMetadata={!dialogDetails}
           description={ruleText} {previewId} previewReader={reader} />
       {/key}
     {/if}
   {/snippet}
   {#if choice.min === 0}<p class="optional-choice campaign-muted">Scelta facoltativa</p>{/if}
-  <ChoiceField {choice} {input} {onChange} {disabled} {pending} {optionDetail} cards={groupBySource}
+  <ChoiceField {choice} {input} {onChange} {disabled} {pending} {optionBody} {optionDetail}
     hideUnavailable={weaponChoices}
-    optionHasPreview={dialogDetails ? option => Boolean(option.entry || masteryBenefit(option)) : undefined}
-    tiles={feyStep || weaponChoices ? 'selection' : undefined}>
+    optionHasPreview={dialogDetails ? option => Boolean(option.entry || masteryBenefit(option)) : undefined}>
     {#snippet optionNote(option)}
       {@const mastery = weaponChoices ? masteryBenefit(option) : undefined}
       {#if mastery}<span class="mastery-note campaign-muted">{mastery.name ?? catalogName(mastery.mastery, options)}</span>{/if}
@@ -111,14 +113,12 @@
 <div class="choice-tree">
   {#each groups as {key, source, choices: groupChoices} (key)}
     {@const sourceName = groupChoices[0]?.sourceName ?? catalogName(source, options)}
-    <section class="builder-card choice-branch" class:kit-choice={!groupBySource && groupChoices.some(choice => choice.equipment || choice.step === 'equipment')}>
+    <section class="builder-card choice-branch">
       <header>
         <h3>{sourceName}</h3>
         <div class="campaign-actions">
           {#if dialogDetails}
-            {@const feyStep = groupChoices.some(isFeyStep)}
-            <BuilderDetails title={sourceName} label={feyStep ? 'Descrizione' : 'Dettagli della fonte'}
-              accessibleLabel={`${feyStep ? 'Descrizione' : 'Dettagli'} di ${sourceName}`}>
+            <BuilderDetails title={sourceName}>
               <EntryDetails {campaignId} {catalogRevision} reference={source} showMetadata={false} />
             </BuilderDetails>
           {:else}
@@ -139,26 +139,11 @@
 </div>
 
 <style>
-  .choice-tree, .choice-branch { display: grid; gap: .9rem; }
+  .choice-tree, .choice-branch { display: grid; min-width: 0; gap: .9rem; }
   header { display: flex; align-items: center; justify-content: space-between; gap: .7rem; flex-wrap: wrap; }
-  h3 { margin: 0; overflow-wrap: anywhere; }
+  h3 { margin: 0; min-width: 0; overflow-wrap: break-word; }
   .optional-choice { margin: 0; font-size: .9rem; }
   .branch-benefits { padding: .2rem 0 0 1.15rem; margin: 0; font-size: .9rem; display: grid; gap: .25rem; }
-  .mastery-note { grid-column: 2; font-size: .88rem; font-weight: 400; }
-  .kit-choice > :global(.step-choices) {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-    align-items: start;
-    gap: .5rem;
-  }
-  .kit-choice > :global(.step-choices) > :global(:not(.step-option)) { grid-column: 1 / -1; }
-  .kit-choice > :global(.step-choices) > :global(.step-option) {
-    border: 1px solid var(--border);
-    border-radius: .45rem;
-    padding: .35rem .65rem .65rem;
-  }
-  .kit-choice > :global(.step-choices) > :global(.step-option:has(input:checked)) {
-    border-color: color-mix(in srgb, var(--gold) 66%, var(--border));
-  }
+  .mastery-note { font-size: .88rem; font-weight: 400; }
   .branch-component { padding-inline-start: .8rem; border-inline-start: 2px solid var(--border, #ffffff24); }
 </style>

@@ -6,21 +6,19 @@
   import type { StepProps } from '../step-types';
   import ChoiceCards from './ChoiceCards.svelte';
   import ChoiceField from './ChoiceField.svelte';
-  import { catalogCard } from './choice-cards';
+  import { catalogCard, type CardGroup } from './choice-cards';
   import EntryDetails from './EntryDetails.svelte';
   import OptionDescription from './OptionDescription.svelte';
 
   let {campaignId, catalogRevision, catalogLoading, catalogUnavailable, input, evaluation, options, disabled, pending, targetLevel, multiclass,
-    onChange, onTargetLevel, onMulticlass}: StepProps & {
+    onChange, onMulticlass}: StepProps & {
     targetLevel: number;
     multiclass: boolean;
     onMulticlass: (active: boolean, build?: BuildInput) => void;
-    onTargetLevel: (level: number, build?: BuildInput) => void;
   } = $props();
 
   const id = $props.id();
   const levels = Array.from({length: 20}, (_, index) => index + 1);
-  let reducedFrom = $state<number | null>(null);
   let editingLevel = $state(1);
   const initialClass = $derived(input.classes[0]);
   const editLevel = $derived(multiclass ? Math.min(editingLevel, targetLevel, input.classes.length + 1) : 1);
@@ -36,16 +34,11 @@
       problem: sameEntry(entry.reference, selected) ? [...new Set(classProblems)].join(' · ') : undefined,
       preview: classPreview(entry.reference),
     })));
-  const groups = $derived([{
+  const groups = $derived<CardGroup[]>([{
     id: 'class', label: editLevel === 1 ? 'Classe iniziale' : `Classe al livello ${editLevel}`,
-    cards, selected: selectedKey,
+    cards, selected: selectedKey, bySource: true,
   }]);
   const classChoices = $derived(!pending ? evaluation?.choices.filter(choice => choice.step === 'class' && !choice.subclass) ?? [] : []);
-
-  function chooseTarget(level: number) {
-    reducedFrom = level < targetLevel ? targetLevel : null;
-    onTargetLevel(level, {...input, classes: classAllocations(input.classes, level, multiclass)});
-  }
 
   function toggleMulticlass(active: boolean) {
     editingLevel = 1;
@@ -77,14 +70,8 @@
 
 <div class="builder-sections">
   <div class="class-fields">
-    <div class="campaign-form">
-      <label for={id + '-level'}>Livello del personaggio</label>
-      <select id={id + '-level'} value={targetLevel} {disabled}
-        onchange={(event) => chooseTarget(Number(event.currentTarget.value))}>
-        {#each levels as level (level)}<option value={level}>{level}</option>{/each}
-      </select>
-    </div>
-    {#if initialClass}
+    <p class="campaign-muted">Livello del personaggio <strong>{targetLevel}</strong></p>
+    {#if initialClass && targetLevel > 1}
       <label class="class-toggle">
         <input type="checkbox" checked={multiclass} {disabled}
           onchange={(event) => toggleMulticlass(event.currentTarget.checked)} />
@@ -139,9 +126,6 @@
     {/snippet}
   </ChoiceCards>
 
-  {#if reducedFrom !== null}
-    <p class="campaign-feedback" role="status">Livello ridotto da {reducedFrom} a {targetLevel}. Controlla le scelte segnalate nelle tappe successive.</p>
-  {/if}
   {#each classChoices as choice (choice.id)}
     <ChoiceField {choice} {input} {onChange} {disabled} {pending}>
       {#snippet optionDetail(option)}<OptionDescription {campaignId} {catalogRevision} {option} />{/snippet}
@@ -151,11 +135,14 @@
 
 <style>
   .class-fields {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: .75rem 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1.25rem;
   }
-  .class-toggle { display: flex; align-items: center; gap: .55rem; justify-self: start; min-height: 44px; }
+  .class-fields p { margin: 0; }
+  .class-fields strong { color: var(--ink); margin-inline-start: .25rem; }
+  .class-toggle { display: flex; align-items: center; gap: .55rem; min-height: 44px; }
   .campaign-form select { min-height: 44px; }
   .campaign-form p { margin: 0; }
 </style>

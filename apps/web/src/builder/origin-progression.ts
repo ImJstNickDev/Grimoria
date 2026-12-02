@@ -6,20 +6,42 @@ export function sameEntry(left: EntryRef | null | undefined, right: EntryRef | n
     && left.packVersion === right.packVersion && left.revision === right.revision;
 }
 
+function removeChoiceBranches(choices: BuildInput['choices'], groups: readonly ChoiceView[], removed: Set<string>) {
+  if (!removed.size) return;
+  const children = new Map<string, string[]>();
+  for (const {id, parentChoiceId} of groups) {
+    if (!parentChoiceId) continue;
+    const siblings = children.get(parentChoiceId);
+    if (siblings) siblings.push(id);
+    else children.set(parentChoiceId, [id]);
+  }
+  for (const id of removed) {
+    delete choices[id];
+    for (const child of children.get(id) ?? []) removed.add(child);
+  }
+}
+
 export function withOrigin(build: BuildInput, field: 'species' | 'background', reference: EntryRef | undefined,
   groups: readonly ChoiceView[]) {
   const previous = build[field];
   if (sameEntry(previous, reference)) return build;
   const choices = {...build.choices};
-  for (const group of groups) {
-    if (sameEntry(group.source, previous)) delete choices[group.id];
-  }
+  const removed = new Set(groups.filter(group => sameEntry(group.source, previous)).map(group => group.id));
+  removeChoiceBranches(choices, groups, removed);
   const updated = {...build, [field]: reference, choices};
   if (field === 'background') {
     delete updated.originAbilityAllocation;
     delete updated.originAbilityTokens;
   }
   return updated;
+}
+
+export function withLineage(build: BuildInput, id: string, selected: string[], groups: readonly ChoiceView[]) {
+  const choices = {...build.choices, [id]: selected};
+  const removed = new Set(groups.flatMap(group =>
+    group.parentChoiceId === id && group.parentOptionId && !selected.includes(group.parentOptionId) ? [group.id] : []));
+  removeChoiceBranches(choices, groups, removed);
+  return {...build, choices};
 }
 
 export function isMulticlass(classes: EntryRef[]) {

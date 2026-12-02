@@ -106,6 +106,8 @@ struct Update {
 #[serde(rename_all = "camelCase")]
 enum WizardStep {
     Species,
+    Lineage,
+    Level,
     Class,
     Subclass,
     Background,

@@ -6,13 +6,13 @@
   import { validateTextInput } from '../ui/text-input';
   import {
     activateDraft, builderError, discardProvisionalDraft, evaluateDraft, readBuilderCatalog, readCatalogKinds, readDraft, referenceKey, saveDraft,
-    type CatalogOption, type Draft, type DraftChanges, type DraftMode, type EntryRef, type Evaluation,
+    type BuildInput, type CatalogOption, type Draft, type DraftChanges, type DraftMode, type EntryRef, type Evaluation,
   } from './api';
   import DraftArmorPolicy from './DraftArmorPolicy.svelte';
   import BuilderCompendium from './BuilderCompendium.svelte';
   import {
     draftModeLabel, draftOnRefresh, hasUnsavedWizardStep, pruneTranscription, transcriptionReferences,
-    hasSubclassStep, trimBuildLevels, unretainedChoices, wizardOnRefresh, type BuilderSession, type DraftBuffer,
+    trimBuildLevels, unretainedChoices, wizardNavigation, wizardOnRefresh, type BuilderSession, type DraftBuffer,
   } from './draft-session';
   import GuidedBuilder from './GuidedBuilder.svelte';
   import GuidedBuilderHeader from './GuidedBuilderHeader.svelte';
@@ -45,11 +45,12 @@
   const freshTranscription = newTranscription();
   const dataRequests = latestRequest();
   const catalogRequests = latestRequest();
-  const nameRequests = latestRequest();
   const previews = latestRequest();
+  const catalogKinds = ['class', 'species', 'background'];
   const quantityDebounceMs = 120;
   const reauthorizationStatuses = [401, 403, 404];
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let nameRequest: {controller: AbortController; requested: Set<string>} | undefined;
   let disposed = false;
   let refreshAfterWrite = false;
   let heading = $state<HTMLHeadingElement>();
@@ -64,7 +65,7 @@
   let draft = $state<Draft | null>(null);
   let catalog = $state<CatalogOption[]>([]);
   let referenceLabels = $state<CatalogOption[]>([]);
-  let confirmed = $state<Evaluation | null>(null);
+  let confirmation = $state<{evaluation: Evaluation; build: BuildInput} | null>(null);
   let failure = $state('');
   let catalogError = $state('');
   let catalogLoading = $state(false);
@@ -83,9 +84,10 @@
   const provisional = $derived(session.provisional?.draftId === draftId ? session.provisional : null);
   const wizard = $derived(session.wizard?.draftId === draftId ? session.wizard : null);
   const wizardStep = $derived(wizard?.step ?? 'species');
+  const confirmed = $derived(confirmation?.evaluation ?? null);
   const wizardDirty = $derived(hasUnsavedWizardStep(wizard));
   const workToKeep = $derived(Boolean(work?.dirty || wizardDirty || provisional || !profileValid));
-  let subclassSkipped = $state(false);
+  let skippedStep = $state<'lineage' | 'subclass'>();
   const multiclass = $derived(work?.multiclass ?? Boolean(work && (
     isMulticlass(work.build.classes) || (work.build.classes.length > 0 && work.build.classes.length < work.targetLevel)
   )));
@@ -111,6 +113,8 @@
   const previewing = $derived(previewKind !== null);
   const busy = $derived(!ownsDraft || writing !== null || conflict);
   const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict);
+  const navigation = $derived(wizardNavigation(wizardStep, work?.build, confirmed, confirmation?.build ?? null,
+    pending && previewKind !== 'purchase-quantity'));
   const originReview = $derived(loadedOriginReview || evaluation?.originChoicesNeedReview === true);
   const noActiveSlot = $derived(Boolean(activeCharacterId && activeCharacterId !== draft?.legacyCharacterId));
   const canActivate = $derived(
@@ -130,7 +134,7 @@
       && (work.dirty || wizardDirty || opening || !profileValid || exitDialog?.open)) {
       draft = next;
       conflict = true;
-      confirmed = null;
+      confirmation = null;
       cancelPreview();
       return;
     }
@@ -145,7 +149,7 @@
     const {buffer, conflicted} = draftOnRefresh(discardEdits ? null : work, next);
     session.buffer = buffer;
     conflict = conflicted;
-    confirmed = next.evaluation ?? null;
+    confirmation = next.evaluation ? {evaluation: next.evaluation, build: next.build} : null;
     previewProblem = '';
     loadedOriginReview = next.evaluation?.originChoicesNeedReview === true || (!discardEdits && loadedOriginReview);
     if (!conflicted) {
@@ -176,7 +180,7 @@
     const request = dataRequests.begin();
     const currentRequest = () => request.current() && context === scope;
     cancelPreview();
-    confirmed = null;
+    confirmation = null;
     previewProblem = '';
     reading = true;
     failure = '';
@@ -208,15 +212,12 @@
 
   async function loadCatalog() {
     const context = scope;
+    clearCatalog();
     const request = catalogRequests.begin();
+    nameRequest = {controller: new AbortController(), requested: new Set()};
     catalogLoading = true;
-    nameRequests.cancel();
-    catalog = [];
-    referenceLabels = [];
-    catalogError = '';
     try {
-      const kinds = draft?.mode === 'transcription' ? ['class', 'species', 'background'] : ['class', 'species', 'background', 'armor', 'shield'];
-      const entries = await readCatalogKinds(campaignId, kinds, request.signal);
+      const entries = await readCatalogKinds(campaignId, catalogKinds, request.signal);
       if (request.current() && scope === context) catalog = entries;
     } catch (error) {
       if (!request.current() || scope !== context) return;
@@ -228,28 +229,45 @@
   }
 
   $effect(() => {
-    const report = confirmed;
+    const evaluated = confirmation;
     const source = catalog;
+    const loading = catalogLoading;
     const transcription = draft?.mode === 'transcription' ? work?.transcription : null;
-    const refs = transcription ? transcriptionReferences(transcription) : report?.references
-      ?? report?.grants.flatMap(grant => grant.benefit.entry ? [grant.source, grant.benefit.entry] : [grant.source]);
-    if (refs?.length) untrack(() => void resolveReferenceLabels(refs, source));
-    return () => nameRequests.cancel();
+    const report = evaluated?.evaluation;
+    const reportRefs = report?.references ?? report?.grants.flatMap(grant => grant.benefit.entry ? [grant.source, grant.benefit.entry] : [grant.source]);
+    const refs = transcription ? transcriptionReferences(transcription) : evaluated ? [
+      ...(reportRefs ?? []),
+      // The report may omit equipped entries that need review or purchases from an invalid cart.
+      ...(evaluated.build.equipped ?? []),
+      ...(evaluated.build.purchases?.map(row => row.entry) ?? []),
+    ] : [];
+    const needed = loading ? refs.filter(ref => !catalogKinds.includes(ref.entryId.split('.', 1)[0])) : refs;
+    if (needed.length) untrack(() => void resolveReferenceLabels(needed, source));
   });
 
   async function resolveReferenceLabels(refs: EntryRef[], primary: CatalogOption[]) {
     const context = scope;
-    const request = nameRequests.begin();
-    const known = new Set([...primary, ...referenceLabels].map(option => referenceKey(option.reference)));
+    const request = nameRequest;
+    if (!request) return;
+    const known = new Set(primary.map(option => referenceKey(option.reference)));
     const distinct = new Map(refs.map(ref => [referenceKey(ref), ref]));
-    const results = await Promise.allSettled([...distinct].filter(([key]) => !known.has(key)).map(async ([, reference]) => {
-      const {id, packId, version, revision, kind, name, source, sourceName, edition, data} = await readEntry(campaignId, reference, undefined, request.signal);
-      if (id !== reference.entryId || packId !== reference.packId || version !== reference.packVersion || revision !== reference.revision) return null;
-      const proficiencyCategory = kind === 'proficiency' && typeof data.category === 'string' ? data.category : undefined;
-      return {reference, kind, name, source, sourceName, edition, selectable: false, proficiencyCategory};
+    const missing = [...distinct].filter(([key]) => !known.has(key) && !request.requested.has(key));
+    const results = await Promise.all(missing.map(async ([key, reference]) => {
+      request.requested.add(key);
+      try {
+        const {id, packId, version, revision, kind, name, source, sourceName, edition, family, data, price} =
+          await readEntry(context.campaignId, reference, undefined, request.controller.signal);
+        if (id !== reference.entryId || packId !== reference.packId || version !== reference.packVersion || revision !== reference.revision) return null;
+        const proficiencyCategory = kind === 'proficiency' && typeof data.category === 'string' ? data.category : undefined;
+        return {reference, kind, name, source, sourceName, edition, family, selectable: false, proficiencyCategory,
+          price: price && 'currency' in price ? price : undefined};
+      } catch (error) {
+        if (!reauthorizationStatuses.includes(errorStatus(error) ?? 0)) request.requested.delete(key);
+        return null;
+      }
     }));
-    if (!request.current() || scope !== context) return;
-    const entries = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+    if (request !== nameRequest || scope !== context) return;
+    const entries = results.filter(entry => entry !== null);
     if (entries.length) referenceLabels = [...referenceLabels, ...entries];
   }
 
@@ -266,7 +284,7 @@
         refreshAfterWrite = true;
         dataRequests.cancel();
         cancelPreview();
-        confirmed = null;
+        confirmation = null;
         clearCatalog();
         catalogLoading = true;
       } else void refreshDraft();
@@ -301,7 +319,10 @@
     session.buffer = {...work, ...patch, dirty: true, mechanicsDirty: work.mechanicsDirty || mechanicsChanged};
     problem = '';
     notice = '';
-    if (mechanicsChanged && !reading) queuePreview(kind === 'purchase-quantity' ? kind : 'selection');
+    if (mechanicsChanged) {
+      skippedStep = undefined;
+      if (!reading) queuePreview(kind === 'purchase-quantity' ? kind : 'selection');
+    }
   }
 
   function cancelPreview() {
@@ -313,7 +334,8 @@
 
   function clearCatalog() {
     catalogRequests.cancel();
-    nameRequests.cancel();
+    nameRequest?.controller.abort();
+    nameRequest = undefined;
     catalog = [];
     referenceLabels = [];
     catalogLoading = false;
@@ -324,7 +346,7 @@
     cancelPreview();
     clearCatalog();
     draft = null;
-    confirmed = null;
+    confirmation = null;
     loadedOriginReview = false;
     session.buffer = null;
     session.wizard = null;
@@ -340,7 +362,8 @@
     const request = previews.begin();
     const current = () => request.current() && context === scope;
     // Name and profile have local validation and are sent intact when saving.
-    const changeset = {...changes(buffer), name: '', build: {...buffer.build, profile: undefined}};
+    const build = {...buffer.build, profile: undefined};
+    const changeset = {...changes(buffer), name: '', build};
     previewKind = kind;
     previewProblem = '';
 
@@ -348,7 +371,9 @@
       if (!current()) return;
       try {
         const result = await evaluateDraft(context.campaignId, context.draftId, changeset, request.signal);
-        if (current()) confirmed = result.evaluation ?? null;
+        if (current()) {
+          confirmation = result.evaluation ? {evaluation: result.evaluation, build} : null;
+        }
       } catch (error) {
         if (!current()) return;
         const status = errorStatus(error) ?? 0;
@@ -370,22 +395,23 @@
     else void evaluate();
   }
 
-  function changeTargetLevel(targetLevel: number, build = work?.build) {
+  function changeTargetLevel(targetLevel: number) {
+    const build = work?.build;
     if (!build || !Number.isInteger(targetLevel) || targetLevel < 1 || targetLevel > 20) return;
-    update({targetLevel, build: trimBuildLevels(build, targetLevel)});
+    update({targetLevel, multiclass, build: trimBuildLevels(build, targetLevel)});
   }
 
   function changeWizardStep(step: WizardStep) {
     if (!wizard || writing !== null || reading || !profileValid) return;
     session.wizard = {...wizard, step};
-    subclassSkipped = false;
+    skippedStep = undefined;
     notice = '';
   }
 
   $effect(() => {
-    if (!pending && writing === null && wizard?.step === 'subclass' && evaluation && !hasSubclassStep(evaluation)) {
-      session.wizard = {...wizard, step: 'class'};
-      subclassSkipped = true;
+    if (!reading && !conflict && writing === null && wizard && navigation.fallback) {
+      skippedStep = wizard.step === 'lineage' ? 'lineage' : 'subclass';
+      session.wizard = {...wizard, step: navigation.fallback};
     }
   });
 
@@ -564,8 +590,7 @@
   onDestroy(() => {
     disposed = true;
     dataRequests.cancel();
-    catalogRequests.cancel();
-    nameRequests.cancel();
+    clearCatalog();
     cancelPreview();
   });
 </script>
@@ -640,7 +665,7 @@
     {#if draft.mode === 'guided'}
       <GuidedBuilder {campaignId} catalogRevision={revision} {catalogLoading} catalogUnavailable={Boolean(catalogError)}
         name={work.name} input={work.build}
-        targetLevel={work.targetLevel} {multiclass} {evaluation} {options} {originReview} {subclassSkipped}
+        targetLevel={work.targetLevel} {multiclass} {evaluation} {options} {originReview} {skippedStep} {navigation}
         disabled={busy} {pending} quantityPending={previewKind === 'purchase-quantity'} step={wizardStep}
         navigationDisabled={reading || writing !== null || !profileValid}
         onStep={changeWizardStep} onProfileValidity={(valid) => { profileValid = valid; }}

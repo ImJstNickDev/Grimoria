@@ -96,8 +96,8 @@ test('season descriptions and weapon mastery have independent detail controls in
   assert.equal(html.match(/<h3\b[^>]*>Fey Step<\/h3>/g)?.length, 1);
   assert.match(html, /Destinazione/);
   assert.match(html, /Maestria delle armi[\s\S]*Abbattere/);
-  for (const text of ['Descrizione di Fey Step', 'Descrizione di Primavera', 'Descrizione di Estate', 'Descrizione di Autunno',
-    'Descrizione di Inverno', 'Dettagli di Maglio', 'Restauro', 'Scelta facoltativa']) {
+  for (const text of ['Dettagli di Fey Step', 'Dettagli di Primavera', 'Dettagli di Estate', 'Dettagli di Autunno',
+    'Dettagli di Inverno', 'Dettagli di Maglio', 'Restauro', 'Scelta facoltativa']) {
     assert.ok(html.includes(text), text);
   }
   assert.doesNotMatch(html, /Spaventa una creatura\.|Arco non idoneo/);

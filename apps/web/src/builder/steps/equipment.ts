@@ -13,6 +13,16 @@ export function equipmentChoiceComplete(choice: Pick<ChoiceView, 'min' | 'max' |
       retained.includes(id) && choice.options.some(option => option.id === id && option.available));
 }
 
+export function equipmentChoiceSummaryStatus(choice: Pick<ChoiceView, 'min' | 'max' | 'options' | 'equipmentNote'>,
+  selected: readonly string[], retained: readonly string[], pending = false) {
+  if (choice.equipmentNote && !choice.options.length && !selected.length) return 'complete';
+  if (equipmentChoiceComplete(choice, selected, retained)) return 'complete';
+  if (selected.length > choice.max || selected.some(id => !choice.options.some(option => option.id === id && option.available))) return 'review';
+  if (!pending && selected.some(id => !retained.includes(id))) return 'review';
+  if (selected.length < choice.min) return 'incomplete';
+  return pending ? 'pending' : 'review';
+}
+
 export function nextPurchaseQuantity(quantity: number, step = 1) {
   return (Math.floor(quantity / step) + 1) * step;
 }

@@ -1,4 +1,5 @@
 import type { BuildInput, ChoiceView, Diagnostic, Draft, DraftChanges, DraftMode, EntryRef, Evaluation } from './api';
+import { sameEntry } from './origin-progression.ts';
 import type { WizardStep } from './step-types';
 import type { Transcription } from './transcription';
 
@@ -28,6 +29,8 @@ export function newBuilderSession(): BuilderSession {
 
 export const wizardSteps = [
   {id: 'species', label: 'Specie'},
+  {id: 'lineage', label: 'Lignaggio'},
+  {id: 'level', label: 'Livello'},
   {id: 'class', label: 'Classe'},
   {id: 'subclass', label: 'Sottoclasse'},
   {id: 'background', label: 'Background'},
@@ -41,19 +44,60 @@ export const wizardSteps = [
   {id: 'profile', label: 'Identità e profilo'},
 ] as const satisfies readonly {id: WizardStep; label: string}[];
 
-const logicalSteps = wizardSteps.filter(step => step.id !== 'subclass');
-export const wizardPhaseCount = logicalSteps.length;
-
-export function wizardPhase(step: WizardStep) {
-  return logicalSteps.findIndex(item => item.id === (step === 'subclass' ? 'class' : step)) + 1;
+function hasLineageStep(evaluation: Evaluation | null | undefined) {
+  return evaluation?.choices.some(choice => choice.lineage === true) ?? false;
 }
 
-export function hasSubclassStep(evaluation: Evaluation | null | undefined) {
+function hasSubclassStep(evaluation: Evaluation | null | undefined) {
   return evaluation?.choices.some(choice => choice.subclass === true) ?? false;
 }
 
+function wizardPath(lineage: boolean, subclass: boolean, current?: WizardStep) {
+  return wizardSteps.filter(({id}) => id === current || ((id !== 'lineage' || lineage) && (id !== 'subclass' || subclass)));
+}
+
 export function visitedWizardSteps(evaluation: Evaluation | null | undefined) {
-  return hasSubclassStep(evaluation) ? wizardSteps : logicalSteps;
+  return wizardPath(hasLineageStep(evaluation), hasSubclassStep(evaluation));
+}
+
+function speciesChoices(choices: BuildInput['choices'] = {}) {
+  // The evaluator prefixes nested choice IDs with references before their root scope.
+  return Object.entries(choices).filter(([id]) => id.split('/').find(segment => !segment.includes('@')) === 'species');
+}
+
+function sameSpeciesChoices(current: BuildInput['choices'] | undefined, evaluated: BuildInput['choices'] | undefined) {
+  const confirmed = new Map(speciesChoices(evaluated));
+  const selected = speciesChoices(current);
+  return selected.length === confirmed.size && selected.every(([id, options]) => {
+    const previous = confirmed.get(id);
+    return previous?.length === options.length && options.every((option, index) => option === previous[index]);
+  });
+}
+
+export function wizardNavigation(step: WizardStep, build: BuildInput | undefined,
+  evaluation: Evaluation | null, evaluatedBuild: BuildInput | null, choicesPending = false) {
+  // An older preview can still confirm a branch if its inputs match the working draft.
+  const lineageConfirmed = evaluation && evaluatedBuild && sameEntry(build?.species, evaluatedBuild.species)
+    && sameSpeciesChoices(build?.choices, evaluatedBuild.choices);
+  const classes = build?.classes ?? [];
+  const evaluatedClasses = evaluatedBuild?.classes ?? [];
+  const subclassConfirmed = evaluation && classes.length === evaluatedClasses.length
+    && classes.every((reference, index) => sameEntry(reference, evaluatedClasses[index]));
+  const knownLineage = hasLineageStep(evaluation);
+  const knownSubclass = hasSubclassStep(evaluation);
+  // During a preview, changed prerequisites can open a previously absent step.
+  const lineage = !build?.species ? false : lineageConfirmed && (!choicesPending || knownLineage) ? knownLineage : null;
+  const subclass = !classes.length ? false : subclassConfirmed && (!choicesPending || knownSubclass) ? knownSubclass : null;
+  const steps = wizardPath(lineage ?? knownLineage, subclass ?? knownSubclass, step);
+  const index = steps.findIndex(item => item.id === step);
+  const fallback: WizardStep | undefined = step === 'lineage' && lineage === false ? 'species'
+    : step === 'subclass' && subclass === false ? 'class' : undefined;
+  const waiting = (step === 'species' || step === 'lineage') && lineage === null
+    || (step === 'class' || step === 'subclass') && subclass === null;
+  return {
+    steps, phase: index + 1, current: steps[index], previous: index > 0 ? steps[index - 1] : undefined,
+    next: steps.at(index + 1), fallback, waiting,
+  };
 }
 
 export function isLegacyKitPath(path: string) {
@@ -67,11 +111,11 @@ export function equipmentChoice(choice: ChoiceView, choices: readonly ChoiceView
 }
 
 function stepForChoice(choice: ChoiceView, choices: readonly ChoiceView[]): WizardStep {
-  return equipmentChoice(choice, choices) ? 'equipment' : choice.subclass ? 'subclass' : choice.step;
+  return equipmentChoice(choice, choices) ? 'equipment' : choice.lineage ? 'lineage' : choice.subclass ? 'subclass' : choice.step;
 }
 
 const stepByField: Partial<Record<string, WizardStep>> = {
-  species: 'species', classes: 'class', background: 'background', abilities: 'abilities',
+  species: 'species', classes: 'class', targetLevel: 'level', background: 'background', abilities: 'abilities',
   choices: 'options', replacements: 'features', hpRolls: 'hp', equipped: 'equipment',
   purchases: 'equipment', equipment: 'equipment', armorClass: 'equipment', policy: 'equipment', name: 'profile', profile: 'profile',
 };

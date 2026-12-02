@@ -6,16 +6,17 @@
   import type { ChoiceBenefit, ChoiceOption, ChoiceView, Coin, EntryRef, ShopSource } from '../api';
   import { diagnosticLabel } from '../labels';
   import type { StepProps } from '../step-types';
-  import { equipmentChoiceComplete, equipmentSelectionStatus } from './equipment';
+  import { equipmentChoiceSummaryStatus, equipmentSelectionStatus } from './equipment';
 
   let {choices, sources, input, options, evaluation, disabled, pending, onChange}: Pick<StepProps,
     'input' | 'options' | 'evaluation' | 'disabled' | 'pending' | 'onChange'
   > & {choices: ChoiceView[]; sources: ShopSource[]} = $props();
 
   const uid = $props.id();
-  const editing = new SvelteSet<string>();
+  const collapsedSources = new SvelteSet<string>();
 
   type Source = {ref: EntryRef; name?: string; choices: ChoiceView[]; received?: ShopSource};
+  type ChoiceStatus = ReturnType<typeof equipmentChoiceSummaryStatus>;
 
   const groups = $derived.by(() => {
     const groups = new Map<string, Source>();
@@ -47,23 +48,7 @@
     return [...new Set(input.choices[choice.id] ?? [])].flatMap(id => components(choice, id));
   }
 
-  function missingComponents(choice: ChoiceView) {
-    return choice.options.filter(option => input.choices[choice.id]?.includes(option.id) &&
-      option.pendingChoices?.length && !components(choice, option.id).length);
-  }
-
-  function complete(choice: ChoiceView) {
-    const selected = input.choices[choice.id] ?? [];
-    if (choice.equipmentNote && !choice.options.length && !selected.length) return true;
-    return equipmentChoiceComplete(choice, selected, evaluation?.retainedChoices[choice.id] ?? []);
-  }
-
-  function componentsComplete(choice: ChoiceView): boolean {
-    return !missingComponents(choice).length &&
-      selectedComponents(choice).every(child => complete(child) && componentsComplete(child));
-  }
-
-  function update(choice: ChoiceView, ids: string[], sourceKey: string) {
+  function update(choice: ChoiceView, ids: string[]) {
     if (pending || disabled) return;
     const next = {...input.choices, [choice.id]: ids};
     function prune(parent: ChoiceView, kept: readonly string[]) {
@@ -74,16 +59,15 @@
       }
     }
     prune(choice, ids);
-    editing.delete(sourceKey);
     onChange({...input, choices: next});
   }
 
-  function toggle(choice: ChoiceView, option: ChoiceOption, checked: boolean, sourceKey: string) {
+  function toggle(choice: ChoiceView, option: ChoiceOption, checked: boolean) {
     const selected = input.choices[choice.id] ?? [];
-    if (!checked) return update(choice, selected.filter(value => value !== option.id), sourceKey);
+    if (!checked) return update(choice, selected.filter(value => value !== option.id));
     if (!option.available || selected.includes(option.id)) return;
-    if (choice.max === 1) update(choice, [option.id], sourceKey);
-    else if (selected.length < choice.max) update(choice, [...selected, option.id], sourceKey);
+    if (choice.max === 1) update(choice, [option.id]);
+    else if (selected.length < choice.max) update(choice, [...selected, option.id]);
   }
 
   function branch(option: ChoiceOption) {
@@ -120,12 +104,26 @@
     });
   }
 
+  function choiceStatuses(choice: ChoiceView): ChoiceStatus[] {
+    const selected = input.choices[choice.id] ?? [];
+    const statuses: ChoiceStatus[] = [equipmentChoiceSummaryStatus(choice, selected, evaluation?.retainedChoices[choice.id] ?? [], pending)];
+    if (choice.options.some(option => selected.includes(option.id) && option.pendingChoices?.length && !components(choice, option.id).length)) {
+      statuses.push('incomplete');
+    }
+    return [...statuses, ...selectedComponents(choice).flatMap(choiceStatuses)];
+  }
+
   function summaryFor(group: Source) {
-    if (!group.choices.every(complete)) return '';
-    return group.choices.flatMap(choice => {
+    const titles = group.choices.flatMap(choice => {
       const selected = input.choices[choice.id] ?? [];
       return cards(choice).filter(({option}) => selected.includes(option.id)).map(({title}) => title);
-    }).join(' · ');
+    });
+    const statuses = group.choices.flatMap(choiceStatuses);
+    const title = titles.join(' · ') || (group.received ? 'Dotazione ricevuta' : 'Nessuna scelta');
+    const status = statuses.includes('review') ? 'Da rivedere'
+      : statuses.includes('incomplete') && (titles.length || group.received) ? 'Da completare'
+      : statuses.includes('pending') ? 'In verifica' : undefined;
+    return {title, status};
   }
 
   function preserveFocus(panel: HTMLElement, collapsed: () => boolean) {
@@ -133,7 +131,7 @@
       if (!collapsed() || !panel.contains(document.activeElement)) return;
       const source = panel.closest('.kit-source');
       void tick().then(() => {
-        if (collapsed()) source?.querySelector<HTMLButtonElement>('.kit-edit')?.focus();
+        if (collapsed()) source?.querySelector<HTMLButtonElement>('.kit-toggle')?.focus();
       });
     });
   }
@@ -159,7 +157,7 @@
   </ul>
 {/snippet}
 
-{#snippet choiceGroup(choice: ChoiceView, hasReceived: boolean, sourceKey: string)}
+{#snippet choiceGroup(choice: ChoiceView, hasReceived: boolean)}
   {@const selected = input.choices[choice.id] ?? []}
   {@const retained = evaluation?.retainedChoices[choice.id] ?? []}
   {@const missing = selected.filter(id => !choice.options.some(option => option.id === id))}
@@ -190,7 +188,7 @@
                 onkeydown={(event) => {
                   if (pending && [' ', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) event.preventDefault();
                 }}
-                onchange={(event) => toggle(choice, option, event.currentTarget.checked, sourceKey)} />
+                onchange={(event) => toggle(choice, option, event.currentTarget.checked)} />
               <strong>{title}</strong>
             </label>
             {#if checked}
@@ -227,7 +225,7 @@
       </div>
       {#if missing.length}
         <p class="campaign-problem">Una scelta precedente richiede una nuova selezione.</p>
-        <button type="button" aria-disabled={pending || undefined} onclick={() => update(choice, selected.filter(id => !missing.includes(id)), sourceKey)}>
+        <button type="button" aria-disabled={pending || undefined} onclick={() => update(choice, selected.filter(id => !missing.includes(id)))}>
           Rimuovi scelte non disponibili
         </button>
       {/if}
@@ -235,16 +233,11 @@
   {/if}
 {/snippet}
 
-{#snippet choiceComponents(choice: ChoiceView, hasReceived: boolean, sourceKey: string, showMissing: boolean)}
-  {#if showMissing}
-    {#each missingComponents(choice) as option (option.id)}
-      {@render pendingComponents(option)}
-    {/each}
-  {/if}
+{#snippet choiceComponents(choice: ChoiceView, hasReceived: boolean)}
   {#each selectedComponents(choice) as child (child.id)}
     <div class="kit-component">
-      {@render choiceGroup(child, hasReceived, sourceKey)}
-      {@render choiceComponents(child, hasReceived, sourceKey, false)}
+      {@render choiceGroup(child, hasReceived)}
+      {@render choiceComponents(child, hasReceived)}
     </div>
   {/each}
 {/snippet}
@@ -270,20 +263,21 @@
 {#each groups as group, index (referenceKey(group.ref))}
   {@const key = referenceKey(group.ref)}
   {@const id = `${uid}-source-${index}`}
-  {@const summary = summaryFor(group)}
-  {@const isEditing = editing.has(key)}
-  {@const collapsed = !!summary && !isEditing}
-  {@const componentsCollapsed = collapsed && group.choices.every(componentsComplete)}
+  {@const collapsed = collapsedSources.has(key)}
   <section class="builder-card kit-source" aria-labelledby={id}>
     <div class="kit-heading">
-      <div class="kit-heading-text">
-        <h3 {id}>{group.name ?? catalogName(group.ref, options)}</h3>
-        {#if collapsed}<p class="campaign-muted">{summary}</p>{/if}
-      </div>
-      {#if summary}
-        <div class="campaign-actions">
-          <button type="button" class="kit-edit" aria-expanded={isEditing} aria-controls={`${id}-choices`}
-            onclick={() => isEditing ? editing.delete(key) : editing.add(key)}>{isEditing ? 'Annulla' : 'Modifica'}</button>
+      <h3 {id}>
+        <button type="button" class="kit-toggle" aria-expanded={!collapsed} aria-controls={`${id}-choices`}
+          onclick={() => collapsed ? collapsedSources.delete(key) : collapsedSources.add(key)}>
+          <span>{group.name ?? catalogName(group.ref, options)}</span>
+          <span class="kit-chevron" aria-hidden="true"></span>
+        </button>
+      </h3>
+      {#if collapsed}
+        {@const summary = summaryFor(group)}
+        <div class="kit-summary">
+          <p class="campaign-muted">{summary.title}</p>
+          {#if summary.status}<p class:campaign-problem={summary.status === 'Da rivedere'} class:campaign-muted={summary.status !== 'Da rivedere'}>{summary.status}</p>{/if}
         </div>
       {/if}
     </div>
@@ -291,7 +285,7 @@
       <div class="kit-panel-clip">
         <div class="kit-panel-content">
           {#each group.choices as choice (choice.id)}
-            {@render choiceGroup(choice, !!group.received, key)}
+            {@render choiceGroup(choice, !!group.received)}
           {/each}
           {#if group.received}
             {#if group.received.items.length || Object.keys(group.received.coins).length}
@@ -308,15 +302,8 @@
               <p class="kit-note">{note}</p>
             {/each}
           {/if}
-        </div>
-      </div>
-    </div>
-    <div class="kit-panel" inert={componentsCollapsed}
-      {@attach node => preserveFocus(node, () => componentsCollapsed)}>
-      <div class="kit-panel-clip">
-        <div class="kit-panel-content">
           {#each group.choices as choice (choice.id)}
-            {@render choiceComponents(choice, !!group.received, key, collapsed)}
+            {@render choiceComponents(choice, !!group.received)}
           {/each}
         </div>
       </div>
@@ -327,9 +314,20 @@
 <style>
   .kit-source { display: grid; min-width: 0; }
   .kit-source h3, .kit-source p { margin: 0; }
-  .kit-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
-  .kit-heading-text { display: grid; gap: .2rem; min-width: 0; overflow-wrap: anywhere; }
-  .kit-edit { white-space: nowrap; }
+  .kit-heading { display: grid; gap: .2rem; min-width: 0; overflow-wrap: anywhere; }
+  .kit-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: .6rem;
+    width: 100%; min-height: 2.75rem; padding: 0;
+    border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+  }
+  .kit-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .kit-chevron {
+    flex-shrink: 0; width: .55rem; height: .55rem; margin-inline: .35rem;
+    border-block-end: 2px solid; border-inline-end: 2px solid;
+    transform: rotate(45deg); transition: transform 180ms ease;
+  }
+  .kit-toggle[aria-expanded='true'] .kit-chevron { transform: rotate(225deg); }
+  .kit-summary { display: flex; flex-wrap: wrap; column-gap: .8rem; }
   .kit-panel {
     display: grid; grid-template-rows: 1fr; margin-inline: -.25rem;
     transition: grid-template-rows 180ms ease, visibility 180ms;
@@ -339,17 +337,20 @@
   .kit-panel-content { display: grid; gap: .75rem; padding: .75rem .25rem .25rem; }
   .kit-panel-content:not(:has(> *)) { padding: 0; }
   @media (prefers-reduced-motion: reduce) {
-    .kit-panel { transition: none; }
+    .kit-panel, .kit-chevron { transition: none; }
   }
   .kit-group { border: 0; min-width: 0; margin: 0; padding: 0; }
   legend { color: var(--muted); font-weight: 650; margin-block-end: .45rem; }
   .kit-variants { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem; }
-  .kit-option { display: grid; grid-auto-rows: max-content; min-width: 0; gap: .35rem; padding: .6rem .7rem;
+  .kit-option { position: relative; display: grid; grid-auto-rows: max-content; min-width: 0; gap: .35rem; padding: .6rem .7rem;
     border: 1px solid var(--border); border-radius: .65rem; overflow-wrap: anywhere; }
   .kit-option.current { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 7%, transparent); }
-  .kit-option:focus-within { outline: 2px solid color-mix(in srgb, var(--gold) 65%, transparent); outline-offset: 2px; }
-  .kit-option label { display: flex; gap: .5rem; min-block-size: 2.75rem; align-items: center; cursor: pointer; }
-  .kit-option label input { flex-shrink: 0; inline-size: 1.1rem; block-size: 1.1rem; }
+  .kit-option:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .kit-option label { display: flex; min-block-size: 2.75rem; align-items: center; }
+  .kit-option label::after { position: absolute; inset: 0; content: ''; cursor: pointer; }
+  .kit-option label:has(input:disabled)::after { cursor: default; }
+  .kit-option label input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .kit-option details { position: relative; z-index: 1; }
   .kit-funds { font-weight: 650; color: var(--gold); }
   .kit-items { display: grid; gap: .15rem; padding-inline-start: 1.1rem; margin: 0; font-size: .88rem; }
   .kit-note { padding-inline-start: .65rem; border-inline-start: 2px solid var(--border); font-size: .9rem; }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { unretainedChoices, visitedWizardSteps, wizardIssues, wizardPhase, wizardPhaseCount, wizardSteps } from './draft-session';
+  import { unretainedChoices, wizardIssues, type wizardNavigation } from './draft-session';
   import { wizardIssueLabels } from './labels';
   import RulesSummary from './RulesSummary.svelte';
   import type { StepProps, WizardStep } from './step-types';
@@ -9,6 +9,8 @@
   import EquipmentStep from './steps/EquipmentStep.svelte';
   import FeaturesStep from './steps/FeaturesStep.svelte';
   import HpStep from './steps/HpStep.svelte';
+  import LevelStep from './steps/LevelStep.svelte';
+  import LineageStep from './steps/LineageStep.svelte';
   import OptionsStep from './steps/OptionsStep.svelte';
   import OriginStep from './steps/OriginStep.svelte';
   import ProfileStep from './steps/ProfileStep.svelte';
@@ -18,17 +20,18 @@
 
   let {
     campaignId, input, evaluation, options, disabled, pending, quantityPending, catalogRevision, catalogLoading, catalogUnavailable, onChange,
-    step, targetLevel, multiclass, name, originReview, subclassSkipped, onStep, onTargetLevel, onMulticlass, onName,
+    step, navigation, targetLevel, multiclass, name, originReview, skippedStep, onStep, onTargetLevel, onMulticlass, onName,
     armor, overrides, feedback, save, activate, navigationDisabled, onProfileValidity,
   }: StepProps & {
     step: WizardStep;
+    navigation: ReturnType<typeof wizardNavigation>;
     targetLevel: number;
     multiclass: boolean;
     name: string;
     originReview: boolean;
-    subclassSkipped: boolean;
+    skippedStep?: 'lineage' | 'subclass';
     onStep: (step: WizardStep) => void;
-    onTargetLevel: (level: number, build?: StepProps['input']) => void;
+    onTargetLevel: (level: number) => void;
     onMulticlass: (active: boolean, build?: StepProps['input']) => void;
     onName: (name: string) => void;
     onProfileValidity?: (valid: boolean) => void;
@@ -47,15 +50,11 @@
   let footerHeight = $state(0);
   let footerInFlow = $state(false);
   let focusedStep: WizardStep | undefined;
-  const visited = $derived(visitedWizardSteps(evaluation));
-  const index = $derived(visited.findIndex(item => item.id === step));
-  const current = $derived(wizardSteps.find(item => item.id === step)!);
-  const phase = $derived(wizardPhase(step));
-  const previous = $derived(step === 'subclass' ? wizardSteps.find(item => item.id === 'class') : visited[index - 1]);
-  const next = $derived(step === 'subclass' && index < 0 ? visited[2] : visited[index + 1]);
+  const visited = $derived(navigation.steps);
+  const {current, phase, previous, next} = $derived(navigation);
   const stepPending = $derived(pending && (!quantityPending || step === 'equipment'));
   const backDisabled = $derived(navigationDisabled || (stepPending && step === 'background'));
-  const forwardDisabled = $derived(navigationDisabled || (stepPending && (step === 'class' || step === 'subclass')));
+  const forwardDisabled = $derived(navigationDisabled || navigation.waiting);
   const common = $derived({
     campaignId, input, evaluation, options, disabled, catalogRevision, catalogLoading, catalogUnavailable, onChange,
     pending: stepPending,
@@ -99,9 +98,9 @@
 
 <div class="guided-builder" style:--wizard-footer-space={footerInFlow ? '0px' : `${footerHeight}px`}>
   <header class="wizard-heading">
-    <p id={uid + '-position'} class="campaign-muted">Passo {phase} di {wizardPhaseCount}</p>
+    <p id={uid + '-position'} class="campaign-muted">Passo {phase} di {visited.length}</p>
     <h2 id={uid + '-step'} tabindex="-1" aria-describedby={uid + '-position'} bind:this={heading}>{current.label}</h2>
-    <progress max={wizardPhaseCount} value={phase} aria-hidden="true"></progress>
+    <progress max={visited.length} value={phase} aria-hidden="true"></progress>
   </header>
 
   <section class="wizard-body" aria-labelledby={uid + '-step'}>
@@ -119,12 +118,19 @@
     {/if}
 
     {#if step === 'species' || step === 'background'}
+      {#if step === 'species' && skippedStep === 'lineage'}
+        <p class="campaign-feedback" role="status">La specie attuale non richiede la scelta di un lignaggio.</p>
+      {/if}
       <OriginStep {...common} {step} />
+    {:else if step === 'lineage'}
+      <LineageStep {...common} />
+    {:else if step === 'level'}
+      <LevelStep {...common} {targetLevel} {onTargetLevel} />
     {:else if step === 'class'}
-      {#if subclassSkipped}
+      {#if skippedStep === 'subclass'}
         <p class="campaign-feedback" role="status">La selezione di una sottoclasse non è più richiesta per i livelli attuali.</p>
       {/if}
-      <ClassStep {...common} {targetLevel} {multiclass} {onTargetLevel} {onMulticlass} />
+      <ClassStep {...common} {targetLevel} {multiclass} {onMulticlass} />
     {:else if step === 'subclass'}
       <SubclassStep {...common} {targetLevel} />
     {:else if step === 'abilities'}

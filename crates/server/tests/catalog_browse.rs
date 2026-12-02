@@ -177,7 +177,7 @@ async fn builder_catalog_searches_only_active_visible_options(db: PgPool) {
         json!({"configured":true,"nextOffset":null,"entries":[{
             "reference":{"packId":"synthetic.search","packVersion":"1.0.0",
                          "entryId":"item.modern.light","revision":1},
-            "kind":"item","name":"Faro","source":"modern","sourceName":"modern","edition":"2024"
+            "kind":"item","name":"Faro","source":"modern","sourceName":"modern","edition":"2024","family":"phb"
         }]})
     );
     assert_eq!(get(&app, &owner, &query).await["nextOffset"], 1);
@@ -187,6 +187,110 @@ async fn builder_catalog_searches_only_active_visible_options(db: PgPool) {
         "item.modern.vault"
     );
     assert_eq!(next["nextOffset"], Value::Null);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn builder_catalog_groups_localized_species_before_pagination(db: PgPool) {
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let app = grimoria_server::platform::router(db.clone());
+    let (dm, owner) = account(&db, "owner").await;
+    let (recipient, player) = account(&db, "member").await;
+    let (other, _) = account(&db, "member").await;
+    let campaign = campaign_with_members(&db, dm, recipient, other).await;
+    sqlx::query("INSERT INTO grimoria.campaign_modules(campaign_id,module_id,enabled) VALUES($1,'character-builder',true)")
+        .bind(campaign).execute(&db).await.unwrap();
+
+    let book = |id, name, edition, family| {
+        let mut book = source(id, edition, family);
+        book["name"] = json!(name);
+        book
+    };
+    let species = |source, slug, english, italian, visibility| {
+        let mut entry = rule(source, slug, english);
+        entry["id"] = json!(format!("species.{source}.{slug}"));
+        entry["kind"] = json!("species");
+        entry["visibility"] = json!(visibility);
+        entry["translations"]["en"]["aliases"] = json!(["Silver beacon"]);
+        entry["translations"]["it"] =
+            json!({"name":italian,"description":"Esempio sintetico","aliases":[]});
+        entry
+    };
+    let release = install(
+        &app,
+        &owner,
+        pack(
+            "synthetic.books",
+            "1.0.0",
+            vec![
+                book("current", "Ultimo libro", "2024", "phb"),
+                book("retired", "Primo libro", "2014", "phb"),
+                book("zeta", "Àlbum", "2014", "appendix"),
+                book("alpha", "Zodiaco", "2024", "zodiac"),
+            ],
+            vec![
+                species("alpha", "early", "Oak", "Abete", "public"),
+                species("zeta", "late", "Ivory", "Gesso", "public"),
+                species("zeta", "early", "Grass", "Érba", "public"),
+                species("current", "a", "Alpha", "Zaffiro", "public"),
+                species("current", "b", "Beta", "Édera", "public"),
+                species("current", "c", "Gamma", "Édera", "public"),
+                species("current", "hidden", "Hidden", "Acero", "dm"),
+                species("retired", "legacy", "Legacy", "Acacia", "public"),
+            ],
+        ),
+    )
+    .await;
+    let base = format!("/api/v1/campaigns/{campaign}");
+    let (status, lock) = request(
+        &app,
+        &owner,
+        Method::PUT,
+        &format!("{base}/catalog/lock"),
+        json!({"ruleset":"2024","releaseIds":[release]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lock}");
+
+    let query = format!("{base}/builder/catalog?kind=species&q=silver%20bea&limit=2");
+    for (offset, next, expected) in [
+        (0, json!(2), ["species.current.b", "species.current.c"]),
+        (2, json!(4), ["species.current.a", "species.zeta.early"]),
+        (4, Value::Null, ["species.zeta.late", "species.alpha.early"]),
+    ] {
+        let page = get(&app, &player, &format!("{query}&offset={offset}")).await;
+        let ids = page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["reference"]["entryId"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, expected);
+        assert_eq!(page["nextOffset"], next);
+    }
+
+    let page = get(&app, &owner, &query).await;
+    assert_eq!(
+        page["entries"][0]["reference"]["entryId"],
+        "species.current.hidden"
+    );
+    assert_eq!(page["entries"][0]["family"], "phb");
+
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_language_preferences(account_id,language) VALUES($1,'en')",
+    )
+    .bind(recipient)
+    .execute(&db)
+    .await
+    .unwrap();
+    let page = get(&app, &player, &query).await;
+    assert_eq!(
+        page["entries"][0]["reference"]["entryId"],
+        "species.current.a"
+    );
+    assert_eq!(page["entries"][0]["name"], "Alpha");
 }
 
 #[sqlx::test(migrations = false)]

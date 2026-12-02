@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classAllocations, declaredProgression, isMulticlass, withOrigin } from '../src/builder/origin-progression.ts';
+import { classAllocations, declaredProgression, isMulticlass, withLineage, withOrigin } from '../src/builder/origin-progression.ts';
 
 const keeper = {entryId: 'class.lantern.keeper', packId: 'lantern', packVersion: '1.0.0', revision: 1};
 const mapper = {...keeper, entryId: 'class.lantern.mapper'};
@@ -42,8 +42,10 @@ test('supplement progression previews earlier subclass records at the parent unl
 test('changing species clears the old lineage without clearing independent draft choices', () => {
   const species = {...keeper, entryId: 'species.lantern.lanternfolk'};
   const next = {...keeper, entryId: 'species.lantern.reedfolk'};
-  const build = {species, classes: [keeper], choices: {lineage: ['stone'], learned: ['lore']}};
-  const choices = [{id: 'lineage', step: 'species', source: species}, {id: 'learned', step: 'features', source: keeper}];
+  const stone = {...keeper, entryId: 'lineage.lantern.stone'};
+  const build = {species, classes: [keeper], choices: {lineage: ['stone'], words: ['trade'], learned: ['lore']}};
+  const choices = [{id: 'lineage', step: 'species', source: species}, {id: 'learned', step: 'features', source: keeper},
+    {id: 'words', step: 'proficiencies', source: stone, parentChoiceId: 'lineage', parentOptionId: 'stone'}];
   assert.deepEqual(withOrigin(build, 'species', next, choices), {
     species: next, classes: [keeper], choices: {learned: ['lore']},
   });
@@ -61,4 +63,15 @@ test('changing a background revision removes its bonus and kit choices while pre
   assert.deepEqual(withOrigin(build, 'background', next, choices), {
     background: next, abilities, classes: [keeper], choices: {learned: ['lore']},
   });
+});
+
+test('changing lineage retains choices for the branches still selected', () => {
+  const build = {classes: [keeper], choices: {lineage: ['stone', 'sand'], words: ['trade'], pronunciation: ['first'], moves: ['fast'], learned: ['lore']}};
+  const groups = [{id: 'pronunciation', parentChoiceId: 'words', parentOptionId: 'trade'},
+    {id: 'moves', parentChoiceId: 'lineage', parentOptionId: 'sand'},
+    {id: 'words', parentChoiceId: 'lineage', parentOptionId: 'stone'}];
+  assert.deepEqual(withLineage(build, 'lineage', ['reed', 'sand'], groups).choices, {
+    lineage: ['reed', 'sand'], moves: ['fast'], learned: ['lore'],
+  });
+  assert.deepEqual(build.choices.words, ['trade']);
 });

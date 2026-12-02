@@ -38,25 +38,27 @@ test('the active preview follows intention and returns to a still focused card',
   const coordinator = createTooltipCoordinator();
   const focus = Symbol('focused card');
   const hover = Symbol('hovered card');
-  let active;
-  coordinator.active.subscribe(value => { active = value; });
-  coordinator.offer(focus, { order: 1, ready: true, dismiss() {} });
-  coordinator.offer(hover, { order: 2, ready: false, dismiss() {} });
-  assert.equal(active, focus);
-  coordinator.offer(hover, { order: 2, ready: true, dismiss() {} });
-  assert.equal(active, hover);
+  const changes = [];
+  const setFocus = active => changes.push([focus, active]);
+  const setHover = active => changes.push([hover, active]);
+  coordinator.offer(focus, { order: 1, ready: true, dismiss() {}, setActive: setFocus });
+  coordinator.offer(hover, { order: 2, ready: false, dismiss() {}, setActive: setHover });
+  assert.deepEqual(changes, [[focus, true]]);
+  coordinator.offer(hover, { order: 2, ready: true, dismiss() {}, setActive: setHover });
+  assert.deepEqual(changes, [[focus, true], [focus, false], [hover, true]]);
   coordinator.withdraw(hover);
-  assert.equal(active, focus);
+  assert.deepEqual(changes, [[focus, true], [focus, false], [hover, true], [hover, false], [focus, true]]);
 });
 
 test('Escape dismisses active and pending previews together', () => {
   const coordinator = createTooltipCoordinator();
   const dismissed = [];
-  let active;
-  coordinator.active.subscribe(value => { active = value; });
-  coordinator.offer(Symbol('focused card'), { order: 1, ready: true, dismiss: () => dismissed.push('focus') });
-  coordinator.offer(Symbol('hovered card'), { order: 2, ready: false, dismiss: () => dismissed.push('hover') });
+  const activeChanges = [];
+  coordinator.offer(Symbol('focused card'), { order: 1, ready: true, dismiss: () => dismissed.push('focus'),
+    setActive: active => activeChanges.push(['focus', active]) });
+  coordinator.offer(Symbol('hovered card'), { order: 2, ready: false, dismiss: () => dismissed.push('hover'),
+    setActive: active => activeChanges.push(['hover', active]) });
   coordinator.dismissAll();
-  assert.equal(active, undefined);
   assert.deepEqual(dismissed, ['focus', 'hover']);
+  assert.deepEqual(activeChanges, [['focus', true], ['focus', false]]);
 });

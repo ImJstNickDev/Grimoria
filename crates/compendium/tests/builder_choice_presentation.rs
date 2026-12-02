@@ -93,6 +93,7 @@ fn origin_choices_are_classified_with_no_class_selected() {
     let result = serde_json::to_value(evaluate(&catalog, &input)).unwrap();
     let heritage = choice(&result, "/heritage");
     assert_eq!(heritage["step"], "species");
+    assert_eq!(heritage["lineage"], true);
     assert_eq!(choice(&result, "/ability-increase-1")["step"], "abilities");
     let specialty = choice(&result, "/retelling");
     assert_eq!(specialty["step"], "options");
@@ -110,6 +111,7 @@ fn origin_choices_are_classified_with_no_class_selected() {
     assert_eq!(result["retainedChoices"][heritage_id], json!(["shore"]));
     let words = choice(&result, "/words");
     assert_eq!(words["step"], "proficiencies");
+    assert!(words.get("lineage").is_none());
     assert_eq!(words["parentChoiceId"], heritage_id);
     assert_eq!(words["parentOptionId"], "shore");
     let tides = choice(&result, "/tide");
@@ -125,6 +127,51 @@ fn origin_choices_are_classified_with_no_class_selected() {
     let result = serde_json::to_value(evaluate(&catalog, &input)).unwrap();
     assert_eq!(result["retainedChoices"][heritage_id], json!(["shore"]));
     assert_eq!(choice(&result, "/words")["step"], "proficiencies");
+}
+
+#[test]
+fn lineage_classification_survives_catalog_filtering_without_exposing_hidden_options() {
+    let species = entry(
+        "species.demo.drifter",
+        json!({"choices": [
+            {"id":"branch", "label":"Generic label", "min":1, "max":1,
+             "options":[{"id":"private-branch", "entry":{"target":"lineage.demo.hidden"}}]},
+            {"id":"grant", "min":0, "max":1,
+             "options":[{"id":"grant", "grants":[
+                 {"kind":"entry", "entry":{"target":"lineage.demo.shore"}},
+                 {"kind":"entry", "entry":{"target":"spell.demo.tide"}}
+             ]}]},
+            {"id":"explicit", "min":0, "max":1, "step":"options",
+             "options":[{"id":"trial", "entry":{"target":"lineage.demo.shore"}}]},
+            {"id":"lineage", "min":0, "max":1, "step":"species",
+             "options":[{"id":"other", "grants":[{"kind":"rule", "description":"Generic rule"}]}]}
+        ]}),
+    );
+    let input = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..Default::default()
+    };
+    let lineage = entry("lineage.demo.shore", json!({}));
+    let spell = entry("spell.demo.tide", json!({"level": 0}));
+    let result =
+        serde_json::to_value(evaluate(&[species, lineage.clone(), spell], &input)).unwrap();
+    let hidden = choice(&result, "/branch");
+    assert_eq!(hidden["lineage"], true);
+    assert_eq!(hidden["options"], json!([]));
+    assert!(
+        !serde_json::to_string(&result)
+            .unwrap()
+            .contains("private-branch")
+    );
+
+    let grant = choice(&result, "/grant");
+    assert_eq!(grant["lineage"], true);
+    assert_eq!(grant["step"], "species");
+    assert_eq!(grant["options"][0]["entry"], json!(lineage.reference));
+    let explicit = choice(&result, "/explicit");
+    assert!(explicit.get("lineage").is_none());
+    assert_eq!(explicit["step"], "options");
+    assert!(choice(&result, "/lineage").get("lineage").is_none());
 }
 
 #[test]

@@ -339,16 +339,29 @@ pub(super) async fn evaluate(
         &prepared,
         saved.origin_ability_allocation.as_ref(),
     );
-    for choice in result.choices.iter_mut().filter(|choice| choice.subclass) {
+    for choice in result
+        .choices
+        .iter_mut()
+        .filter(|choice| choice.subclass || choice.lineage)
+    {
         for option in &mut choice.options {
             if let Some(entry) = option
                 .entry
                 .as_ref()
                 .and_then(|reference| catalog.find(reference))
             {
-                option.source_name = Some(entry.metadata.source_name.clone());
-                option.edition = Some(entry.metadata.edition.clone());
+                let metadata = &entry.metadata;
+                option.source = Some(metadata.source.clone());
+                option.source_name = Some(metadata.source_name.clone());
+                option.edition = Some(metadata.edition.clone());
+                option.family = Some(metadata.family.clone());
                 option.historical = !entry.engine.selectable;
+                if choice.lineage && entry.thumbnail {
+                    option.thumbnail_url = Some(format!(
+                        "/api/v1/campaigns/{campaign}/catalog/entries/{}/thumbnail?releaseId={}&revision={}",
+                        metadata.reference.entry_id, entry.release_id, metadata.reference.revision
+                    ));
+                }
             }
         }
     }

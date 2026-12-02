@@ -1,26 +1,27 @@
-import { writable } from 'svelte/store';
-
-type Candidate = { order: number; ready: boolean; dismiss: () => void };
+type Candidate = { order: number; ready: boolean; dismiss: () => void; setActive: (active: boolean) => void };
 
 export function createTooltipCoordinator() {
-  const active = writable<symbol | undefined>();
   const candidates = new Map<symbol, Candidate>();
+  let active: { key: symbol; candidate: Candidate } | undefined;
   let sequence = 0;
 
   function updateActive() {
-    let winner: symbol | undefined;
+    let winner: typeof active;
     let latest = 0;
     for (const [key, candidate] of candidates) {
       if (candidate.ready && candidate.order > latest) {
-        winner = key;
+        winner = { key, candidate };
         latest = candidate.order;
       }
     }
-    active.set(winner);
+    if (winner?.key !== active?.key) {
+      active?.candidate.setActive(false);
+      winner?.candidate.setActive(true);
+    }
+    active = winner;
   }
 
   return {
-    active: { subscribe: active.subscribe },
     nextOrder: () => ++sequence,
     offer(key: symbol, candidate: Candidate) {
       candidates.set(key, candidate);
@@ -32,7 +33,7 @@ export function createTooltipCoordinator() {
     dismissAll() {
       for (const candidate of candidates.values()) candidate.dismiss();
       candidates.clear();
-      active.set(undefined);
+      updateActive();
     },
   };
 }

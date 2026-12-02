@@ -198,6 +198,10 @@ fn optional_entry(option: &OptionRule) -> bool {
     option.entry.is_some() || option.resolved_entry.is_some()
 }
 
+fn root_scope(scope: &str) -> Option<&str> {
+    scope.split('/').find(|segment| !segment.contains('@'))
+}
+
 fn multiclass_issues(
     class: &CatalogEntry,
     context: &PredicateContext<'_>,
@@ -721,7 +725,7 @@ impl<'a> Evaluation<'a> {
 
     fn starting_source(&self, source: &'a CatalogEntry, scope: &str) -> &'a EntryRef {
         // Nested options and granted features retain the starting root in their scope.
-        match scope.split('/').find(|segment| !segment.contains('@')) {
+        match root_scope(scope) {
             Some("background") => self.input.background.as_ref(),
             Some("species") => self.input.species.as_ref(),
             Some("levels") => self.input.classes.first(),
@@ -1001,7 +1005,8 @@ impl<'a> Evaluation<'a> {
                 let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
                 if self.choice_keys.insert(id.clone()) {
                     let parent = self.choice_parents.get(scope);
-                    let presentation = self.choice_presentation(source, &rule, parent);
+                    let presentation =
+                        self.choice_presentation(source, &rule, parent, root_scope(scope));
                     if presentation.step == ChoiceStep::Spells && !rule.dynamic {
                         self.prepare_declared_spell_choice(source, &mut rule);
                     }
@@ -1412,9 +1417,12 @@ impl<'a> Evaluation<'a> {
         ChoiceOptionView {
             id: option.id.clone(),
             entry: entry.map(|row| row.reference.clone()),
+            thumbnail_url: None,
             spell_level: entry.and_then(dynamic_choices::spell_level),
+            source: None,
             source_name: None,
             edition: None,
+            family: None,
             historical: false,
             name,
             available: issues.is_empty(),
@@ -1442,14 +1450,28 @@ impl<'a> Evaluation<'a> {
                     })
             })
             .map(|option| {
-                self.option_view(
+                let mut view = self.option_view(
                     choice.source,
                     option,
                     &choice.id,
                     self.retained
                         .get(&choice.id)
                         .is_some_and(|values| values.contains(&option.id)),
-                )
+                );
+                if choice.presentation.lineage && view.entry.is_none() {
+                    view.entry = view
+                        .benefits
+                        .iter()
+                        .find_map(|benefit| match &benefit.benefit {
+                            Benefit::Entry { entry, .. }
+                                if entry.entry_id.starts_with("lineage.") =>
+                            {
+                                Some(entry.clone())
+                            }
+                            _ => None,
+                        });
+                }
+                view
             })
             .collect();
         let fallback =
@@ -1470,6 +1492,7 @@ impl<'a> Evaluation<'a> {
             selection_track: choice.rule.selection_track.clone(),
             step: choice.presentation.step,
             subclass: choice.subclass,
+            lineage: choice.presentation.lineage,
             equipment: choice.presentation.equipment,
             equipment_note: fallback.then(|| gaming::MANUAL_SET.to_owned()),
             parent_choice_id: choice
@@ -1661,6 +1684,7 @@ impl<'a> Evaluation<'a> {
                     equipment: false,
                     equipment_note: None,
                     subclass: false,
+                    lineage: false,
                     parent_choice_id: None,
                     parent_option_id: None,
                     min: 1,

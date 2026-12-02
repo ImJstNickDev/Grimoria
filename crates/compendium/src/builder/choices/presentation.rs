@@ -8,6 +8,7 @@ use crate::builder::{ChoiceBenefit, ChoiceSummary};
 pub(super) struct Presentation {
     pub step: ChoiceStep,
     pub equipment: bool,
+    pub lineage: bool,
 }
 
 #[derive(Clone)]
@@ -33,6 +34,20 @@ fn entry_step(kind: &str) -> Option<ChoiceStep> {
 fn target_step(id: &str) -> Option<ChoiceStep> {
     let (kind, _) = id.split_once('.')?;
     entry_step(kind)
+}
+
+fn is_lineage_option(option: &OptionRule) -> bool {
+    let is_lineage = |id: &str| id.starts_with("lineage.");
+    // The catalog validates the kind prefix, even when a target is hidden here.
+    if let Some(target) = &option.entry {
+        return is_lineage(&target.target);
+    }
+    if let Some(reference) = &option.resolved_entry {
+        return is_lineage(&reference.entry_id);
+    }
+    option.grants.iter().any(|grant| {
+        grant["kind"] == "entry" && grant["entry"]["target"].as_str().is_some_and(is_lineage)
+    })
 }
 
 fn grant_step(source: &CatalogEntry, grant: &Value) -> Option<ChoiceStep> {
@@ -76,6 +91,7 @@ impl<'a> Evaluation<'a> {
         source: &CatalogEntry,
         group: &Group,
         parent: Option<&ChoiceParent>,
+        root: Option<&str>,
     ) -> Presentation {
         let inferred = self.infer_group_step(source, group);
         let equipment = group.equipment == Some(true)
@@ -85,8 +101,15 @@ impl<'a> Evaluation<'a> {
             || (group.step.is_none()
                 && group.equipment != Some(false)
                 && inferred == Some(ChoiceStep::Equipment));
+        let lineage = !equipment
+            && root == Some("species")
+            && group.step.is_none_or(|step| step == ChoiceStep::Species)
+            && !group.options.is_empty()
+            && group.options.iter().all(is_lineage_option);
         let step = if equipment {
             ChoiceStep::Equipment
+        } else if lineage {
+            ChoiceStep::Species
         } else {
             group.step.unwrap_or_else(|| {
                 if let Some(step) = inferred.filter(|step| *step != ChoiceStep::Equipment) {
@@ -103,7 +126,11 @@ impl<'a> Evaluation<'a> {
                 }
             })
         };
-        Presentation { step, equipment }
+        Presentation {
+            step,
+            equipment,
+            lineage,
+        }
     }
 
     fn infer_group_step(&self, source: &CatalogEntry, group: &Group) -> Option<ChoiceStep> {

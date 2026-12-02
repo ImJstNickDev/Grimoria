@@ -9,17 +9,17 @@
   import { diagnosticLabel } from '../labels';
   import type { BuildInput, ChoiceOption, ChoiceView } from '../api';
 
-  let {choice, input, onChange, disabled = false, pending = false, optionDetail, optionNote, optionHasPreview,
-    cards = false, tiles, hideUnavailable = false, confirmed}: {
+  let {choice, input, onChange, disabled = false, pending = false, optionBody, optionDetail, optionNote,
+    optionHasPreview, compact = false, hideUnavailable = false, confirmed}: {
     choice: ChoiceView;
     input: BuildInput;
     onChange: (value: BuildInput) => void;
     disabled?: boolean;
     pending?: boolean;
-    cards?: boolean;
-    tiles?: 'selection' | 'compact';
+    compact?: boolean;
     hideUnavailable?: boolean;
     confirmed?: readonly string[];
+    optionBody?: Snippet<[ChoiceOption]>;
     optionDetail?: Snippet<[ChoiceOption, string]>;
     optionNote?: Snippet<[ChoiceOption]>;
     optionHasPreview?: (option: ChoiceOption) => boolean;
@@ -30,7 +30,6 @@
   let count = $state<HTMLParagraphElement>();
   const selected = $derived(input.choices[choice.id] ?? []);
   const full = $derived(choice.max !== 1 && selected.length >= choice.max);
-  const compact = $derived(tiles === 'compact');
   const visible = $derived(compact || hideUnavailable ? choice.options.filter(option =>
     selected.includes(option.id) || (option.available && (!compact || !full))) : choice.options);
   const missing = $derived(selected.filter(id => !choice.options.some(option => option.id === id)));
@@ -59,41 +58,7 @@
   }
 </script>
 
-{#snippet options()}
-  {#each visible as option, index (option.id)}
-    {@const checked = selected.includes(option.id)}
-    {@const invalid = compact && checked && !pending && confirmed !== undefined && !confirmed.includes(option.id)}
-    {@const labelId = `${uid}-option-${index}`}
-    {@const previewId = labelId + '-preview'}
-    <div class="step-option" class:invalid>
-      <label>
-        <input type={!compact && choice.min === 1 && choice.max === 1 ? 'radio' : 'checkbox'}
-          name={uid} {checked} aria-disabled={pending || undefined} aria-invalid={invalid || undefined}
-          aria-labelledby={tiles ? labelId : undefined}
-          aria-describedby={optionHasPreview?.(option) ? previewId : undefined}
-          onclick={(event) => { if (pending) event.preventDefault(); }}
-          onkeydown={(event) => {
-            if (pending && [' ', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) event.preventDefault();
-          }}
-          disabled={!checked && (!option.available || full)}
-          onchange={(event) => toggle(option, event.currentTarget.checked)} />
-        {#if tiles}<span class="selection-indicator" aria-hidden="true">{checked ? '✓' : ''}</span>{/if}
-        <span id={tiles ? labelId : undefined}>{option.name}</span>
-        {@render optionNote?.(option)}
-      </label>
-      {#if !compact && !option.available && option.issues.length}
-        <small class="option-problem campaign-muted">{[...new Set(option.issues.map(diagnosticLabel))].join(' · ')}</small>
-      {/if}
-      {#if tiles && optionDetail}
-        <div class="option-actions">{@render optionDetail(option, previewId)}</div>
-      {:else}
-        {@render optionDetail?.(option, previewId)}
-      {/if}
-    </div>
-  {/each}
-{/snippet}
-
-<fieldset class="step-choices" class:cards={cards || Boolean(tiles)} class:tiles={Boolean(tiles)} class:compact {disabled}
+<fieldset class="step-choices" class:compact {disabled}
   aria-busy={pending} aria-describedby={uid + '-count'} bind:this={field}>
   <legend>{choice.label}</legend>
   <p id={uid + '-count'} class="campaign-muted" aria-live="polite" tabindex="-1" bind:this={count}>
@@ -101,11 +66,36 @@
     {:else}{acceptedCount} {confirmed === undefined ? 'selezionate' : 'confermate'} · da {choice.min} a {choice.max}{/if}
   </p>
   {#if !compact && needsReview && !pending}<p class="campaign-problem">Rivedi le opzioni che richiedono una nuova selezione.</p>{/if}
-  {#if cards || tiles}
-    <div class="card-options">{@render options()}</div>
-  {:else}
-    {@render options()}
-  {/if}
+  <div class="card-options" class:with-details={Boolean(optionDetail)}>
+    {#each visible as option, index (option.id)}
+      {@const checked = selected.includes(option.id)}
+      {@const invalid = compact && checked && !pending && confirmed !== undefined && !confirmed.includes(option.id)}
+      {@const labelId = `${uid}-option-${index}`}
+      {@const previewId = labelId + '-preview'}
+      <div class="step-option" class:invalid>
+        <label>
+          <input type={!compact && choice.min === 1 && choice.max === 1 ? 'radio' : 'checkbox'}
+            name={uid} {checked} aria-disabled={pending || undefined} aria-invalid={invalid || undefined}
+            aria-labelledby={labelId}
+            aria-describedby={optionHasPreview?.(option) ? previewId : undefined}
+            onclick={(event) => { if (pending) event.preventDefault(); }}
+            onkeydown={(event) => {
+              if (pending && [' ', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) event.preventDefault();
+            }}
+            disabled={!checked && (!option.available || full)}
+            onchange={(event) => toggle(option, event.currentTarget.checked)} />
+          <span id={labelId}>{option.name}</span>
+          {@render optionNote?.(option)}
+          {#if checked}<small class="option-selected" aria-hidden="true">{invalid ? 'Da rivedere' : 'Selezionata'}</small>{/if}
+        </label>
+        {#if optionDetail}<div class="option-actions">{@render optionDetail(option, previewId)}</div>{/if}
+        {#if !compact && !option.available && option.issues.length}
+          <small class="option-problem campaign-muted">{[...new Set(option.issues.map(diagnosticLabel))].join(' · ')}</small>
+        {/if}
+        {#if optionBody}<div class="option-body">{@render optionBody(option)}</div>{/if}
+      </div>
+    {/each}
+  </div>
   {#if missing.length}
     {#if !compact}<p class="campaign-problem">Una scelta precedente richiede una nuova selezione.</p>{/if}
     <button type="button" aria-disabled={pending || undefined} onclick={() => update(selected.filter(id => !missing.includes(id)))}>Rimuovi scelte non disponibili</button>
@@ -116,71 +106,59 @@
   .step-choices { border: 0; padding: 0; margin: .55rem 0 1rem; min-width: 0; }
   legend { font-weight: 650; }
   .step-choices > p { margin: .15rem 0 .45rem; }
-  .step-option { min-width: 0; padding: .18rem 0; }
-  .step-option label { display: flex; align-items: center; gap: .55rem; min-height: 2.7rem; width: fit-content; cursor: pointer; }
-  .step-option label:has(input:disabled) { cursor: default; }
-  .step-option label span { overflow-wrap: anywhere; }
-  .step-option input { width: 1.15rem; height: 1.15rem; flex-shrink: 0; }
-  .card-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .45rem; }
-  .cards .step-option { border: 1px solid var(--border); border-radius: .45rem; padding: 0 .45rem .25rem; }
-  .cards .step-option:has(input:checked) { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 8%, transparent); }
-  .cards .step-option:focus-within { outline: 1px solid var(--gold); outline-offset: 2px; }
-  .cards .step-option label { width: 100%; }
-  .option-problem { display: block; margin-inline-start: 1.7rem; }
-  .tiles .card-options {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  .card-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
     gap: 8px;
   }
-  .tiles.compact .card-options { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); }
-  .tiles .step-option {
-    display: grid;
-    align-content: space-between;
+  .card-options.with-details { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); }
+  .step-option {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    align-items: center;
     position: relative;
-    gap: 4px;
-    padding: 0;
+    min-width: 0;
+    padding-inline: 12px;
+    border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
+    overflow-wrap: break-word;
   }
-  .tiles .step-option:has(input:checked) { background: color-mix(in srgb, var(--gold) 9%, var(--surface)); }
-  .tiles .step-option.invalid { border-color: var(--danger, #eb9191); }
-  .tiles .step-option label {
+  .step-option:has(input:checked) {
+    border-color: var(--gold);
+    background: color-mix(in srgb, var(--gold) 9%, var(--surface));
+  }
+  .step-option.invalid { border-color: var(--danger, #eb9191); }
+  .step-option:has(input:focus-visible) {
+    outline: 2px solid var(--focus, var(--gold));
+    outline-offset: 2px;
+  }
+  .step-option label {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    gap: 4px 8px;
-    min-height: 44px;
-    width: auto;
-    padding: 8px 12px;
-    font-weight: 650;
+    grid-template-columns: minmax(0, 1fr);
     align-content: center;
+    flex: 1 1 7.5rem;
+    min-width: 0;
+    min-height: 44px;
+    padding-block: 4px;
+    font-weight: 650;
+    cursor: pointer;
   }
-  .tiles .step-option label::after { position: absolute; inset: 0; border-radius: inherit; content: ''; }
-  .tiles .step-option input {
-    appearance: none;
+  .step-option label::after { position: absolute; z-index: 1; inset: 0; border-radius: inherit; content: ''; }
+  .step-option label:has(input:disabled) { color: var(--muted); cursor: default; }
+  .step-option input {
     position: absolute;
-    z-index: 1;
-    inset: 0 0 auto;
-    width: 100%;
-    height: 44px;
-    opacity: 0;
+    inline-size: 1px;
+    block-size: 1px;
     margin: 0;
-    cursor: inherit;
+    clip-path: inset(50%);
   }
-  .tiles .step-option label:has(input:disabled) { color: var(--muted); }
-  .tiles .step-option:focus-within { outline: none; }
-  .tiles .step-option:has(input:focus-visible) { outline: 2px solid var(--focus, var(--gold)); }
-  .selection-indicator {
-    display: grid;
-    place-items: center;
-    width: 16px;
-    height: 16px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    color: var(--gold);
-    font: 700 12px/1 system-ui;
-  }
-  input:checked + .selection-indicator { border-color: var(--gold); }
-  .tiles .option-problem { margin: 0 12px 4px; }
-  .option-actions { position: relative; z-index: 2; justify-self: start; margin: 0 8px 4px; }
-  .option-actions:empty, .tiles .card-options:empty { display: none; }
-  .tiles > button { margin-block-start: 8px; }
+  .option-selected { color: var(--gold); font-size: .75rem; }
+  .invalid .option-selected { color: var(--danger, #eb9191); }
+  .option-actions { margin-inline-start: 4px; }
+  .option-actions :global([aria-haspopup='dialog']) { position: relative; z-index: 2; }
+  .option-problem, .option-body { flex: 1 1 100%; padding-block-end: 8px; }
+  .option-actions:empty, .option-body:empty, .card-options:empty { display: none; }
+  .compact > button { margin-block-start: 8px; }
 </style>
