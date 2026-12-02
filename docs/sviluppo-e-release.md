@@ -11,9 +11,9 @@ Tenere insieme DM Studio e server permette di aggiornare con una PR entrambi i l
 
 ## Flusso di sviluppo
 
-1. Tracciare ogni intervento (feature, bug, miglioramento, implementazione, manutenzione) in una issue. Assegnare ogni issue a una milestone di versione, ad esempio `v0.1`.
+1. Tracciare ogni intervento (feature, bug, miglioramento, implementazione, manutenzione) in una issue. Nel ciclo v0.5.x il backlog non selezionato resta nella milestone pool non versionata e porta la label `cycle:v0.5`; quando Nico seleziona la prossima release, spostare soltanto le issue approvate nella milestone numerica (`v0.5.0`, `v0.5.1` ecc.) prima dell’implementazione/chiusura. Non preassegnare le patch future. Vedi [Session Cycle](session-cycle-v05.md). Per le altre versioni valgono le convenzioni esistenti.
 2. Lavorare tramite Git e GitHub CLI. Ogni modifica che risolve una o più issue passa da una PR verso `main`. Collegare esplicitamente le issue risolte dalla PR; ad esempio `Closes #42` nel corpo della PR.
-3. Pubblicare una versione solo quando il lavoro di tutte le issue della milestone è completato e integrato.
+3. Pubblicare una versione solo quando il lavoro di tutte le issue della sua milestone numerica è completato e integrato. La milestone pool non è una versione pubblicabile e non deve avere un titolo interpretato come SemVer dal gate; `v0.5` e `v0.5.0` sarebbero equivalenti. Non chiudere issue del pool senza selezione della release.
 4. Al completamento della milestone e dei controlli, avviare automaticamente la release. Le release pubblicate sono immutabili.
 
 Su `main` il controllo obbligatorio `Fondamenta` verifica Rust, PostgreSQL, frontend e immagine OCI. Il controllo `Contratto PR` consulta le issue che GitHub chiuderà al merge. Richiede almeno una issue di Grimoria e una milestone per ciascuna. Se si assegna una milestone dopo un controllo fallito, rieseguire il job sulla PR.

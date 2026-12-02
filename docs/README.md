@@ -16,7 +16,7 @@ La v0.4.4 separa la scelta del lignaggio e del livello dalla classe. La sequenza
 
 La v0.4.6 applica [Arcane Editorial](design-system.md) al Web, alla PWA e al launcher di Studio. Introduce Shadowfell e Celestia, la navigazione di campagna per ruolo e lo stepper del Character Builder. [Aggiornare alla v0.4.6](deploy.md#aggiornare-alla-v046)
 
-La v0.5 prosegue il lavoro sulla [navigazione sul tablet del giocatore](sessione.md#esperienza-durante-la-sessione) con scheda in gioco e RTDungeon. Le presentazioni in Live arrivano con la v0.6 e la Mappa VTT con la v0.8. [Navigazione del giocatore su GitHub](https://github.com/ImJstNickDev/Grimoria/issues/276)
+Il [ciclo v0.5.x — Session Cycle](session-cycle-v05.md) procede per release incrementali selezionate dalla pool approvata. La v0.5.0 è Character First: scheda, privacy, permessi, PF interattivi e fondamenta di storico e realtime. RTDungeon, Live (anche video e animazioni sincronizzate), Rules Engine completo, combattimento, economia e Game Clock fanno parte del ciclo; nessuna assegnazione anticipata alle release successive. La v0.6 orchestra i moduli con Director; la Mappa VTT resta v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ La v0.5 prosegue il lavoro sulla [navigazione sul tablet del giocatore](sessione
 
 ## Dipendenze per lo sviluppo
 
-L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/ImJstNickDev/Grimoria/milestones). Ogni issue descrive il motivo, il comportamento da implementare e i criteri di accettazione.
+L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/ImJstNickDev/Grimoria/milestones). Ogni issue descrive il motivo, il comportamento da implementare e i criteri di accettazione. Nel ciclo v0.5.x le issue non ancora selezionate restano nella pool non versionata; solo le release concordate ricevono milestone numeriche.
 
 | Versione | Risultato previsto |
 | --- | --- |
@@ -45,8 +45,9 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.4.4](https://github.com/ImJstNickDev/Grimoria/milestone/15) | Lignaggi, livello, selezioni per manuale e interazioni delle card del Builder. |
 | [v0.4.5](https://github.com/ImJstNickDev/Grimoria/milestone/16) | Selettore di livello con d20 animato, alternative di abilità e lingue a quota piena, nomi dei lignaggi, campo Età e tipografia della piattaforma. |
 | [v0.4.6](https://github.com/ImJstNickDev/Grimoria/milestone/17) | Arcane Editorial, temi locali, shell per ruolo, stepper del Builder e revisione del launcher Studio. |
-| [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Percorsi di gioco sul tablet, scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
-| [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, Co-DM e presentazioni sincronizzate. |
+| [Ciclo v0.5.x](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Pool non versionata: [contratto e selezione delle release](session-cycle-v05.md). |
+| [v0.5.0](https://github.com/ImJstNickDev/Grimoria/milestone/18) | Character First: scheda, privacy, permessi, PF e fondamenta condivise. |
+| [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, scene, Preview/Program, Take e Cue multi-modulo; integra Live/RTDungeon già disponibili. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |
 | [v0.8](https://github.com/ImJstNickDev/Grimoria/milestone/8) | Mappe, movimento, visibilità, token e incantesimi sul VTT. |
 | [v0.9](https://github.com/ImJstNickDev/Grimoria/milestone/9) | Studio desktop, Local Bridge e OBS. |

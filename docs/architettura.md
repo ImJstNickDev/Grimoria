@@ -52,13 +52,13 @@ Gli inviti registrano scadenza, limite di utilizzi e revoca. Il server conserva 
 
 Il [Platform Core v0.2](platform-core.md#identità-accesso-e-proiezioni) verifica ruoli e risorse in base all’azione richiesta. Per i moduli futuri, la proposta prevede capability affinabili per campagna, personaggio e operazione. Esempi proposti sono `character.hp.modify`, `character.inventory.transfer`, `character.inventory.grant`, `character.currency.mint`, `rtdungeon.reveal.create`, `vtt.token.move` e `media.presentation.start`.
 
-Nella proposta per la scheda, il Dungeon Master può concedere a un giocatore modifiche di nome, illustrazione, classe, PF correnti, PF massimi o consumo degli slot. Scarto e trasferimento operano su risorse esistenti, con controllo su proprietà e permessi. L’assegnazione di nuovi oggetti e valuta richiede capability di concessione. Un trasferimento di valuta aggiorna saldo di origine e destinazione in una sola transazione. Lo stesso controllo server-side vale per REST, Socket.IO e comandi sugli output.
+I valori predefiniti e le eccezioni per personaggio, campo e azione sono definiti nel [contratto della scheda](session-cycle-v05.md#character-e-runtime-delle-regole). Scarto e trasferimento operano su risorse esistenti, con controllo su proprietà e permessi. L’assegnazione di nuovi oggetti e valuta richiede il permesso di concessione. Un trasferimento di valuta aggiorna saldo di origine e destinazione in una sola transazione. Lo stesso controllo server-side vale per REST, Socket.IO e comandi sugli output.
 
 ## Identità, pubblico e anti-spoiler
 
 Il [Platform Core v0.2](platform-core.md#identità-accesso-e-proiezioni) risolve l’identità visibile e la rivelazione dei nomi per chi guarda e per il suo personaggio attivo. RTDungeon, VTT, elenco dei giocatori, schede e output dovranno riusare questo modello.
 
-- Una rivelazione riguarda un soggetto e un campo. Oltre al personaggio e alla campagna, i destinatari proposti includono un utente o un gruppo di personaggi. Il Dungeon Master può rivelare le informazioni nei limiti del suo ruolo. Conservare l’autore della rivelazione. Lo stesso meccanismo può valere per specie, classe, immagine, background, identità di un NPC, proprietà di un oggetto e informazioni narrative.
+- Una rivelazione riguarda un soggetto e un campo. Conservare l’autore e il pubblico della rivelazione. Per le schede dei giocatori vale la [divulgazione volontaria del proprietario](session-cycle-v05.md#character-e-runtime-delle-regole). Per i contenuti narrativi e le informazioni su oggetti o PNG valgono i permessi dei moduli che li gestiscono.
 - Il server costruisce risposte, eventi, replay e snapshot per il pubblico effettivo. Nomi, immagini, metadati degli asset e riferimenti riservati restano fuori dai payload e dalle cache dei destinatari privi di accesso. Lo stesso vale per notifiche e output OBS. L’animazione di reveal può accompagnare solo una rivelazione già autorizzata.
 - Alla revoca o al cambio di personaggio attivo, aggiornare vista, sottoscrizioni e cache associata all’identità precedente. La revoca interrompe gli accessi futuri. Il cambio di personaggio dopo l’archiviazione seleziona il nuovo pubblico per i contenuti vincolati all’identità del personaggio.
 - Nella proposta per gli output, ciascuna uscita ha un’identità tecnica con un pubblico configurato. La selezione di ciò che trasmette segue le sue credenziali e il relativo pubblico. L’identità del Dungeon Master che l’ha configurata e quella dell’output hanno autorizzazioni indipendenti.
@@ -76,10 +76,12 @@ Heartbeat, room, riconnessione e acknowledgement di Socket.IO assistono il trasp
 
 ## Servizi e regia
 
+Per le decisioni approvate su runtime delle regole, Game Clock, storico, RTDungeon e Live, vedi [Session Cycle](session-cycle-v05.md). I due editor RTDungeon condividono un runtime dichiarativo. Live proietta la Diretta di RTDungeon. Il Director della v0.6 orchestra i servizi consegnati nel ciclo v0.5.x.
+
 | Componente | Responsabilità proposta |
 | --- | --- |
 | Platform Core | [Contratti v0.2](platform-core.md) per account, membership, autorizzazioni, identità e rivelazioni, sessioni, realtime, presenza, impostazioni, notifiche, audit, asset e registro moduli. In seguito si aggiungono instradamento degli output e integrazioni. |
-| Application Shell e Presentation Controller | La [shell di campagna](design-system.md) offre la navigazione per ruolo. La gestione centralizzata delle presentazioni prioritarie e del ritorno alla pagina precedente appartiene al futuro Presentation Controller. |
+| Application Shell e Presentation Controller | La [shell di campagna](design-system.md) offre la navigazione per ruolo. Il Presentation Controller di Live nel ciclo v0.5.x gestisce presentazioni prioritarie, sincronizzazione e ritorno alla pagina precedente. Il Director v0.6 lo riusa per orchestrare scene e output. |
 | Feature Modules | RTDungeon, Character, VTT e Media possiedono pagine, API, eventi, persistenza e permessi del loro dominio. Scambiano dati mediante servizi ed eventi, evitando scritture sulle tabelle degli altri moduli. Riusano il registro compilato con abilitazione configurabile per istanza e campagna, nel rispetto delle dipendenze. |
 | Compendium e Rules Engine | Il Compendium fornisce contenuti e regole come dati. Il Rules Engine gestisce scelte, modificatori e validazione del dominio, con automatismi configurabili e correggibili dal Dungeon Master. Il Platform Core rimane indipendente dalle meccaniche di D&D. |
 | Director Core | Coordina i moduli e gli output mediante revisioni di Draft, Preview e Program, scene, Cue, transizioni e azioni live. Riceve lo stato effettivo degli output dagli adapter. |
@@ -103,7 +105,7 @@ La pubblicazione del Program e l’esecuzione di una transizione OBS sono esiti 
 
 Il Dungeon Master vede lo stato effettivo per output, anche quando il risultato è pendente o fallito. Se OBS è chiuso, il Bridge cade o un comando fallisce, gioco e pubblicazione verso i giocatori proseguono. Tablet, OBS e dispositivi audio eseguono le transizioni in modo indipendente. Il Bridge riconnesso deve poter dichiarare il proprio stato reale. Un comando con effetto esterno già emesso richiede riconciliazione prima di un retry che potrebbe ripeterlo.
 
-Le Browser Sources ricevono mappa, party, presentazione, audio, iniziativa, PF pubblicabili o overlay direttamente dal server, con URL dedicati adatti al proprio output. Funzionano indipendentemente dal canale di controllo. Un output da streaming usa solo la proiezione autorizzata al suo pubblico.
+Le Browser Sources ricevono mappa, party, presentazione, audio, iniziativa, PF di entità e campi autorizzati per l’output o overlay direttamente dal server, con URL dedicati adatti al proprio output. Funzionano indipendentemente dal canale di controllo. Un output da streaming usa solo la proiezione autorizzata al suo pubblico.
 
 Possibili integrazioni future includono Stream Deck per scene e Cue, MIDI per il mixer, proiettori e monitor secondari per output dedicati, e Home Assistant e DMX per l’illuminazione fisica. Queste possibili estensioni orientano il confine degli adapter del Bridge.
 

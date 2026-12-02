@@ -15,6 +15,8 @@ Parti da [docs/README.md](docs/README.md) per lo stato corrente e segui i rimand
 
 Per componenti, token e navigazione, consulta il [design system Arcane Editorial](docs/design-system.md).
 
+Per il ciclo v0.5.x consulta il [contratto Session Cycle](docs/session-cycle-v05.md). Le decisioni approvate guidano l’implementazione. Selezionare soltanto la milestone numerica concordata; il resto rimane nella pool e non va anticipato o chiuso. Non implementare automaticamente l’intero ciclo in una sola release. Aggiornare le specifiche e il registro di copertura insieme alle implementazioni.
+
 Nelle specifiche e negli esempi indica chi conduce il gioco con il ruolo «Il Dungeon Master».
 
 Durante la progettazione, raccogli le decisioni aperte che richiedono il punto di vista del tavolo e chiedile insieme in un unico messaggio numerato. Accorpa quelle correlate e indica una proposta concreta quando facilita la risposta.
