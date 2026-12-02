@@ -49,7 +49,7 @@ Esempio. Nel Compendium una riga di ricerca contiene il titolo della voce e la f
 
 ## Navigazione, densità e movimento
 
-La shell dell’istanza presenta le campagne e gli strumenti generali autorizzati. Entrando in campagna compaiono l’identità della campagna, il ritorno alle campagne e la navigazione propria del ruolo. Il giocatore trova le destinazioni nella barra orizzontale inferiore anche su desktop. Il Dungeon Master cambia strumento con le tab superiori. I percorsi secondari restano contestuali. Il perimetro di ciascuna destinazione e le dipendenze di versione sono nella [specifica della sessione](sessione.md). Il [Builder dedicato](compendium.md#creazione-guidata) riserva lo spazio a stepper, contenuto e comandi di avanzamento.
+La shell dell’istanza presenta le campagne e gli strumenti generali autorizzati. Entrando in campagna compaiono l’identità della campagna, il ritorno alle campagne e la navigazione propria del ruolo. Il giocatore trova le destinazioni nella barra orizzontale inferiore anche su desktop. Il Dungeon Master cambia strumento con le tab superiori. I percorsi secondari restano contestuali. La sezione [Esperienza durante la sessione](sessione.md#esperienza-durante-la-sessione) descrive quali destinazioni sono disponibili e dove portano. Il [Builder dedicato](compendium.md#creazione-guidata) riserva lo spazio a stepper, contenuto e comandi di avanzamento.
 
 La densità agisce su righe, intervalli e padding. Comfortable favorisce lettura e touch, Compact la postazione di lavoro. La [precedenza delle preferenze](platform-core.md#impostazioni-moduli-e-asset) conserva la scelta esplicita dell’utente. I comandi primari mantengono un bersaglio di almeno 44 px su touch.
 
