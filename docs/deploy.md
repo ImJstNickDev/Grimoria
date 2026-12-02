@@ -122,6 +122,10 @@ Eseguire e verificare il dump riportato sopra con lo stack ancora alla v0.4.3. S
 
 Riaprire una bozza del Character Builder ed esaminare la tappa, le scelte salvate e i riferimenti ai manuali. Per ripristinare la v0.4.3, avviare l’immagine corrispondente con il dump precedente ripristinato su un volume separato.
 
+### Aggiornare alla v0.4.5
+
+Per passare dalla v0.4.4, il Compose con `latest` può usare direttamente `docker compose pull` e `docker compose up -d --wait`. Chi fissa la versione in `.env` può usare `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.4.5`. La patch usa lo stesso schema del database e legge i manuali già installati. Riaprire una bozza per provare il selettore di livello.
+
 ## Riavvio
 
 Per riavviare solo il server con lo schema già aggiornato, usare `docker compose restart grimoria`. Per riavviare tutto lo stack, usare `docker compose restart` con un'immagine che include i tentativi di connessione del migratore. Con l'immagine `0.1.0`, o se PostgreSQL impiega più tempo a tornare disponibile, usare `docker compose stop` seguito da `docker compose up -d --wait` per rispettare health check e dipendenze.

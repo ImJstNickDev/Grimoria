@@ -40,7 +40,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.4.2](https://github.com/ImJstNickDev/Grimoria/milestone/13) | Revisione del Builder su tablet, correttezza delle scelte e dei dati, ripresa della bozza e prestazioni. [Piano del Builder](piano-builder-v0.4.2.md). |
 | [v0.4.3](https://github.com/ImJstNickDev/Grimoria/milestone/14) | Interazioni e regole del Builder, layout adattivo e importazione multipla con dipendenze. |
 | [v0.4.4](https://github.com/ImJstNickDev/Grimoria/milestone/15) | Lignaggi, livello, selezioni per manuale e interazioni delle card del Builder. |
-| [v0.4.5](https://github.com/ImJstNickDev/Grimoria/milestone/16) | Correzioni alle scelte di abilità e lingue, ai nomi di lignaggio e al campo Età del Builder. |
+| [v0.4.5](https://github.com/ImJstNickDev/Grimoria/milestone/16) | Selettore di livello con d20 animato, alternative di abilità e lingue a quota piena, nomi dei lignaggi e campo Età. |
 | [v0.5](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Navigazione sul tablet, scheda in gioco, inventario, effetti, combattimento e RTDungeon. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, Co-DM e presentazioni sincronizzate. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |
