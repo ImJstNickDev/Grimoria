@@ -218,7 +218,7 @@
               <p class="campaign-problem" role="alert">{entryFailure}</p>
             {:else if entry}
               <p class="campaign-muted">{entry.sourceName} · {entry.version} · Revisione {entry.revision}</p>
-              <p class="builder-description" lang={entry.language}>{entry.description}</p>
+              <p class="builder-description reading-prose" lang={entry.language}>{entry.description}</p>
               <EntryFacts data={entry.data} language={entry.language} />
             {:else}
               <p class="campaign-muted" role="status">Caricamento della voce…</p>

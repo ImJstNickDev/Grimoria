@@ -3,6 +3,25 @@ import { readFileSync } from 'node:fs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig, type Plugin } from 'vite';
 
+function includeFontLicenses(): Plugin {
+  const fonts = {
+    'dm-sans': '@fontsource/dm-sans',
+    marcellus: '@fontsource/marcellus',
+    newsreader: '@fontsource-variable/newsreader',
+  };
+
+  return {
+    name: 'grimoria-font-licenses',
+    apply: 'build',
+    generateBundle() {
+      for (const [family, packageName] of Object.entries(fonts)) {
+        const source = readFileSync(new URL(import.meta.resolve(`${packageName}/LICENSE`)));
+        this.emitFile({ type: 'asset', fileName: `licenses/${family}-OFL.txt`, source });
+      }
+    },
+  };
+}
+
 function precacheShell(): Plugin {
   const publicAssets = [
     'manifest.webmanifest',
@@ -69,7 +88,7 @@ function precacheShell(): Plugin {
 const devServer = process.env.GRIMORIA_DEV_SERVER_URL ?? 'http://127.0.0.1:8080';
 
 export default defineConfig({
-  plugins: [svelte(), precacheShell()],
+  plugins: [svelte(), includeFontLicenses(), precacheShell()],
   server: {
     proxy: {
       '/api': devServer,

@@ -8,7 +8,8 @@
   --border: #443d49;
   --focus: #f8d399;
   --sans: 'DM Sans', system-ui, sans-serif;
-  --heading: 'Instrument Serif', Georgia, serif;
+  --heading: 'Marcellus', Georgia, serif;
+  --reading: 'Newsreader Variable', Georgia, serif;
   --gutter: 1rem;
   --workspace-left: max(var(--gutter), env(safe-area-inset-left, 0px));
   --workspace-right: max(var(--gutter), env(safe-area-inset-right, 0px));
@@ -31,6 +32,7 @@ button:disabled, button[aria-disabled='true'] { cursor: not-allowed; }
 }
 ::selection { color: #201912; background: var(--gold); }
 h1 { margin: 0; font: clamp(2.6rem, 5vw, 4rem)/1.04 var(--heading); }
+.reading-prose { font-family: var(--reading); }
 
 .masthead {
   background: var(--bg);

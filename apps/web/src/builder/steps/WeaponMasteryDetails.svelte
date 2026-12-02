@@ -109,7 +109,7 @@
         {/each}
       </dl>
     {/if}
-    {#if masteryDetail?.description}<p class="weapon-description" lang={masteryDetail.language}>{masteryDetail.description}</p>{/if}
+    {#if masteryDetail?.description}<p class="weapon-description reading-prose" lang={masteryDetail.language}>{masteryDetail.description}</p>{/if}
     {#if failed}
       <p class="campaign-problem" role="status">Alcuni dettagli dal Compendium non sono disponibili.</p>
       <button type="button" class="builder-details-button" onclick={() => retry++}>Riprova</button>

@@ -10,9 +10,12 @@
   margin-block: 0;
 }
 
-.catalog h3 {
+.catalog h3,
+.catalog-entry-title {
   font: clamp(1.7rem, 3.2vw, 2.25rem)/1.07 var(--heading);
 }
+
+.catalog-entry-title { margin: 0; }
 
 .catalog h4 {
   font-size: .99rem;
