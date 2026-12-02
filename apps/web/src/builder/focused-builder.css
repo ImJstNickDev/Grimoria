@@ -81,7 +81,7 @@
 }
 
 .builder-dialog::backdrop {
-  background: rgb(0 0 0 / 65%);
+  background: var(--backdrop);
 }
 
 .builder-dialog h2 {
@@ -124,18 +124,18 @@ html:has(.builder-detail-dialog[open]) {
   padding: 0;
   overflow: hidden;
   border-color: color-mix(in srgb, var(--border) 65%, var(--gold));
-  box-shadow: 0 1rem 3rem rgb(0 0 0 / 54%);
+  box-shadow: var(--shadow);
 }
 
 .builder-detail-dialog[open] {
   display: flex;
   flex-direction: column;
-  animation: builder-dialog-enter 200ms ease-out both;
+  animation: builder-dialog-enter var(--duration-dialog) var(--ease-enter) both;
   transform-origin: var(--dialog-origin, center);
 }
 
 .builder-detail-dialog::backdrop {
-  animation: builder-backdrop-enter 160ms ease-out both;
+  animation: builder-backdrop-enter var(--duration-state) var(--ease-enter) both;
 }
 
 .builder-detail-heading {
@@ -244,7 +244,7 @@ html:has(.builder-detail-dialog[open]) {
   border-radius: .5rem;
   background: var(--tooltip-fill);
   color: var(--ink);
-  box-shadow: 0 .5rem 1rem rgb(0 0 0 / 44%);
+  box-shadow: 0 .5rem 1rem var(--shadow-ink);
   font-size: .875rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -280,7 +280,7 @@ html:has(.builder-detail-dialog[open]) {
 }
 
 .builder-tooltip:popover-open {
-  animation: builder-tooltip-enter 180ms ease-out both;
+  animation: builder-tooltip-enter var(--duration-state) var(--ease-enter) both;
   transform-origin: var(--tooltip-origin, 50%) top;
 }
 

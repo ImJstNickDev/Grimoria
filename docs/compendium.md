@@ -81,7 +81,7 @@ Le risorse possono avere corrente, massimo, recupero, condizioni d'uso e permess
 
 ## Character Builder e Choice Engine
 
-In **Personaggi** il giocatore può iniziare una bozza guidata o trascrivere la propria scheda.
+Il giocatore apre **Scheda** nella barra inferiore della campagna per iniziare una bozza guidata o trascrivere il proprio personaggio. Il Dungeon Master accede allo stesso strumento dal workspace **Personaggi**.
 
 - **Creazione guidata.** Il giocatore costruisce il personaggio seguendo le scelte del Compendium. Può anche ricostruire un personaggio già di livello avanzato ripercorrendo le scelte di progressione fino al livello raggiunto.
 - **Trascrizione della scheda attuale.** Il giocatore inserisce direttamente il livello raggiunto e ciò che è scritto sulla scheda, compresi PF attuali e massimi, risorse già consumate, monete, oggetti ricevuti e modifiche del Dungeon Master. Può completare la trascrizione anche se non ricorda la sequenza delle scelte ai livelli precedenti.

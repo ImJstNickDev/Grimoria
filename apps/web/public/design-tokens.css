@@ -95,11 +95,12 @@
   --duration-feedback: 100ms;
   --duration-state: 160ms;
   --duration-dialog: 220ms;
-  --duration-navigation: 280ms;
+  --duration-navigation: 180ms;
   --duration-narrative: 420ms;
   --duration-fast: var(--duration-feedback);
   --duration-normal: var(--duration-dialog);
   --ease-standard: cubic-bezier(.2, 0, .2, 1);
+  --ease-enter: ease-out;
 }
 
 html[data-theme='light'] {
