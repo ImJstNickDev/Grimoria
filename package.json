@@ -14,5 +14,10 @@
     "check": "npm run check -w @grimoria/web",
     "test": "npm test --workspaces",
     "build": "npm run build -w @grimoria/web"
+  },
+  "overrides": {
+    "engine.io-client@6.6.8": {
+      "ws": "^8.23.0"
+    }
   }
 }
