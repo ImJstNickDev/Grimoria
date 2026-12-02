@@ -9,9 +9,11 @@
   <div class="die-viewport">
     <div class="die-mesh" style:--orientation={front.orientation}>
       {#each d20Faces as face (face.value)}
-        <div class="die-face" class:front={face === front} class:underlined={face.value === 6 || face.value === 9}
-          data-d20-face={face.value} style:--face-transform={face.transform} style:--light={faceLight(face, front)}>
-          <span>{face.value}</span>
+        <div class="die-face" data-d20-face={face.value} style:--face-transform={face.transform}>
+          <div class="die-surface" class:front={face === front} class:underlined={face.value === 6 || face.value === 9}
+            style:--light={faceLight(face, front)}>
+            <span>{face.value}</span>
+          </div>
         </div>
       {/each}
     </div>
@@ -60,12 +62,17 @@
     transform-origin: 50% 66.6667%;
     transform: var(--face-transform) translateZ(var(--apothem));
     backface-visibility: hidden;
+  }
+  /* Keep the flat clip inside its transformed plane, so it only clips the surface paint. */
+  .die-surface {
+    position: absolute;
+    inset: 0;
     clip-path: polygon(50% 0, 100% 100%, 0 100%);
     background-color: color-mix(in srgb, #d5ab87 var(--light), #634a62);
     color: #ead0c3;
     transition: background-color var(--die-motion), color var(--die-motion);
   }
-  .die-face::before {
+  .die-surface::before {
     position: absolute;
     inset: 0;
     clip-path: polygon(50% 2.5%, 98.15% 98.75%, 1.85% 98.75%);
@@ -74,7 +81,7 @@
     content: '';
     transition: background-color var(--die-motion);
   }
-  .die-face span {
+  .die-surface span {
     position: absolute;
     inset: 66.6667% auto auto 50%;
     transform: translate(-50%, -50%);
@@ -82,12 +89,12 @@
     font-variant-numeric: lining-nums tabular-nums;
     text-shadow: 0 1px 2px #160c17;
   }
-  .die-face.front {
+  .die-surface.front {
     background-color: #ecc689;
     color: #fff1d2;
   }
-  .die-face.front::before { background-color: #725065; }
-  .die-face.underlined span {
+  .die-surface.front::before { background-color: #725065; }
+  .die-surface.underlined span {
     text-decoration: underline;
     text-decoration-thickness: .045em;
     text-underline-offset: .065em;
@@ -98,10 +105,10 @@
   @media (forced-colors: active) {
     .level-d20 { forced-color-adjust: none; background: none; }
     .level-d20::before { display: none; }
-    .die-face { background-color: GrayText; color: CanvasText; }
-    .die-face::before { background: Canvas; }
-    .die-face span { text-shadow: none; }
-    .die-face.front { background-color: Highlight; color: HighlightText; }
-    .die-face.front::before { background-color: Highlight; }
+    .die-surface { background-color: GrayText; color: CanvasText; }
+    .die-surface::before { background: Canvas; }
+    .die-surface span { text-shadow: none; }
+    .die-surface.front { background-color: Highlight; color: HighlightText; }
+    .die-surface.front::before { background-color: Highlight; }
   }
 </style>

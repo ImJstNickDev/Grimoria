@@ -45,7 +45,7 @@ test('the level slider covers levels 1 to 20 and shows the saved target immediat
   }
   assert.match(slider[0], /aria-valuetext="Livello 12 di 20"/);
   assert.match(html, /class="level-d20[^>]*\bdata-level="12"/);
-  assert.deepEqual([...html.matchAll(/data-d20-face="(\d+)"[^>]*>\s*<span[^>]*>(\d+)<\/span>/g)].map(([, face, number]) => [Number(face), Number(number)]),
+  assert.deepEqual([...html.matchAll(/data-d20-face="(\d+)"[^>]*>\s*<div[^>]*>\s*<span[^>]*>(\d+)<\/span>/g)].map(([, face, number]) => [Number(face), Number(number)]),
     Array.from({length: 20}, (_, index) => [index + 1, index + 1]));
 });
 
