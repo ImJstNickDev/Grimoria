@@ -35,6 +35,16 @@ async function noHorizontalScroll(page) {
   assert.ok(documentWidth <= viewportWidth + 1, `document ${documentWidth}px wider than viewport ${viewportWidth}px`);
 }
 
+async function checkSelectedFocus(page) {
+  const sheet = button(primary(page), 'Scheda');
+  await page.keyboard.press('Tab');
+  await sheet.focus();
+  assert.ok(await sheet.evaluate(element => {
+    const style = getComputedStyle(element);
+    return element.matches(':focus-visible') && style.outlineStyle === 'solid' && style.outlineColor === style.color;
+  }), 'Il focus sulla scheda selezionata usa il colore di primo piano del tema');
+}
+
 async function enterCampaign(page) {
   await button(page, new RegExp(campaignName, 'u')).press('Enter');
   await primary(page).waitFor();
@@ -66,7 +76,21 @@ export async function campaignNavigationJourney({ dm, player }) {
     for (const name of ['Avvia sessione', 'Admin', 'Amministrazione', 'Impostazioni', 'Registro', 'Personaggi']) {
       assert.equal(await button(playerPage, name).count(), 0, name);
     }
-    await noHorizontalScroll(playerPage);
+    await checkSelectedFocus(playerPage);
+    const session = await player.context.newCDPSession(playerPage);
+    try {
+      await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 8, right: 12, bottom: 32 } });
+      const insets = await primary(playerPage).evaluate(element => {
+        const style = getComputedStyle(element);
+        return [style.paddingLeft, style.paddingRight, style.paddingBottom].map(parseFloat);
+      });
+      assert.ok(insets[0] >= 8 && insets[1] >= 12 && insets[2] >= 32, JSON.stringify(insets));
+      await noHorizontalScroll(playerPage);
+      await capture(playerPage, 'nav-player-safe-area-360');
+    } finally {
+      await session.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+      await session.detach();
+    }
     await capture(playerPage, 'nav-player-360');
 
     await disclosure(playerPage).press('Enter');
@@ -150,6 +174,7 @@ export async function playerPreferencesJourney(browser, { player, owner, path })
     await documentTheme(playerPage, 'light');
     await enterCampaign(playerPage);
     await expectDensity(playerPage, 'compact');
+    await checkSelectedFocus(playerPage);
     await capture(playerPage, 'scheda-celestia-compatta-player-1440');
 
     await ownerPage.goto('/');
@@ -182,19 +207,17 @@ export async function offlineThemeJourney(browser) {
     await theme(page).selectOption({ label: 'Celestia' });
     const light = await documentTheme(page, 'light');
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
-    const loadedFonts = () => page.evaluate(async () => {
-      await document.fonts.load('400 20px Marcellus', 'Grimoria Àè');
-      await document.fonts.load('400 16px "DM Sans"', 'Stato Àè');
-      return [...document.fonts].filter(font => font.status === 'loaded').map(font => font.family.replaceAll('"', ''));
-    });
-    const onlineFonts = await loadedFonts();
-    for (const family of ['Marcellus', 'DM Sans']) assert.ok(onlineFonts.includes(family), family);
+    const expectedFonts = ['Marcellus', 'DM Sans Variable', 'Newsreader Variable'];
+    const loadedFonts = () => page.evaluate(async families => {
+      const faces = await Promise.all(families.map(family => document.fonts.load(`400 20px "${family}"`, 'Grimoria Àè')));
+      return faces.map(matches => matches.some(face => face.status === 'loaded'));
+    }, expectedFonts);
+    assert.deepEqual(await loadedFonts(), expectedFonts.map(() => true), 'Famiglie locali disponibili online');
     await context.setOffline(true);
     const response = await page.reload();
     assert.equal(response.fromServiceWorker(), true);
     assert.equal(await documentTheme(page, 'light'), light);
-    const offlineFonts = await loadedFonts();
-    for (const family of ['Marcellus', 'DM Sans']) assert.ok(offlineFonts.includes(family), family);
+    assert.deepEqual(await loadedFonts(), expectedFonts.map(() => true), 'Famiglie locali disponibili offline');
     await theme(page).waitFor();
     assert.equal(await theme(page).inputValue(), 'light');
     await noHorizontalScroll(page);

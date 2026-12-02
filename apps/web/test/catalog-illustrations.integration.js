@@ -91,6 +91,7 @@ async function testDenial(browser, baseURL, status, stillAuthorized) {
         '/api/v1/campaigns': { campaigns: [campaign] },
         [campaignPath]: campaign,
         [`${campaignPath}/people`]: { viewerAccountId: 'player', activeCharacterId: null, people: [] },
+        [`${campaignPath}/characters`]: { characters: [] },
         [`${campaignPath}/modules`]: { modules: [{ page: 'compendium', available: true }] },
         [`${catalogPath}/language`]: { language: 'it' },
       }[pathname];
@@ -99,6 +100,7 @@ async function testDenial(browser, baseURL, status, stillAuthorized) {
 
     await page.goto('/');
     await page.getByRole('button', { name: /Campagna di prova/u }).click();
+    await page.getByText('Non ci sono ancora personaggi.', { exact: true }).waitFor();
     await page.locator('summary').filter({ hasText: /^Altre sezioni$/u }).press('Enter');
     await page.getByRole('navigation', { name: 'Altre sezioni della campagna' })
       .getByRole('button', { name: 'Compendium', exact: true }).press('Enter');

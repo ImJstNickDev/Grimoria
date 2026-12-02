@@ -569,6 +569,48 @@ async fn preview(
     Ok(Json(Preview { evaluation }).into_response())
 }
 
+fn saved_wizard_reached(
+    draft: &Draft,
+    requested: Option<BTreeSet<WizardStep>>,
+    build: &BuilderInput,
+    evaluation: Option<&GuidedEvaluation>,
+) -> Result<Option<Value>> {
+    let mut reached: BTreeSet<WizardStep> = match (requested, &draft.wizard_reached) {
+        (Some(reached), _) => reached,
+        (None, Some(previous)) => {
+            let mut reached: BTreeSet<WizardStep> = deserialize(previous)?;
+            let previous: BuilderInput = deserialize(&draft.build)?;
+            if previous.species != build.species {
+                reached.remove(&WizardStep::Lineage);
+            }
+            if previous.classes != build.classes {
+                reached.remove(&WizardStep::Subclass);
+            }
+            reached
+        }
+        (None, None) => return Ok(None),
+    };
+    if let Some(evaluation) = evaluation {
+        if !evaluation
+            .result
+            .choices
+            .iter()
+            .any(|choice| choice.lineage)
+        {
+            reached.remove(&WizardStep::Lineage);
+        }
+        if !evaluation
+            .result
+            .choices
+            .iter()
+            .any(|choice| choice.subclass)
+        {
+            reached.remove(&WizardStep::Subclass);
+        }
+    }
+    storage::serialize(reached).map(Some)
+}
+
 async fn save(
     State(pool): State<PgPool>,
     Path((campaign, id)): Path<(Uuid, Uuid)>,
@@ -645,15 +687,20 @@ async fn save(
     {
         input.build.origin_ability_tokens.clear();
     }
+    let reached = saved_wizard_reached(
+        &draft,
+        input.wizard_reached,
+        &input.build,
+        evaluation.as_ref(),
+    )?;
     let build = validate_body(input.build)?;
     let policy = validate_body(input.policy)?;
     let transcription = input.transcription.map(validate_body).transpose()?;
     let step = input.wizard_step.map(storage::serialize).transpose()?;
-    let reached = input.wizard_reached.map(storage::serialize).transpose()?;
     let mut saved: Draft = sqlx::query_as(
         "UPDATE grimoria.builder_drafts SET name=$4,target_level=$5,build=$6,policy=$7,
         transcription=$8,wizard_step=COALESCE($9,wizard_step),multiclass=COALESCE($10,multiclass),
-        wizard_reached=COALESCE($11,wizard_reached),revision=revision+1,updated_at=clock_timestamp()
+        wizard_reached=$11,revision=revision+1,updated_at=clock_timestamp()
         WHERE campaign_id=$1 AND id=$2 AND revision=$3 AND character_id IS NULL RETURNING *",
     )
     .bind(campaign)

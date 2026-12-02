@@ -15,6 +15,7 @@
     current: 'Corrente',
     complete: 'Completata',
     review: 'Da rivedere',
+    unverified: 'Da verificare',
     future: 'Da raggiungere',
   };
 
@@ -52,7 +53,10 @@
 </script>
 
 <nav class="wizard-stepper" aria-label="Tappe della creazione guidata" aria-describedby={uid + '-progress'}>
-  <p id={uid + '-progress'} class="campaign-muted">{progress.completed} di {progress.steps.length} tappe completate</p>
+  <p id={uid + '-progress'} class="campaign-muted">
+    {#if progress.checked}{progress.completed} di {progress.steps.length} tappe completate
+    {:else}Avanzamento da verificare{/if}
+  </p>
   <!-- The overflow region needs a tab stop so keyboard users can scroll past the last reached step. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="stepper-viewport" data-wizard-steps bind:this={viewport} role="group" aria-label="Elenco delle tappe"
@@ -64,6 +68,7 @@
             <span class="step-marker" aria-hidden="true">
               {#if item.status === 'complete'}<Icon name="check" size={14} />
               {:else if item.status === 'review'}<Icon name="info" size={14} />
+              {:else if item.status === 'unverified'}<Icon name="refresh-cw" size={12} />
               {:else}{index + 1}{/if}
             </span>
             <span class="step-label">{item.label}</span>
@@ -94,6 +99,7 @@
   }
 
   .stepper-viewport {
+    position: relative;
     max-inline-size: 100%;
     overflow-x: auto;
     overscroll-behavior-inline: contain;

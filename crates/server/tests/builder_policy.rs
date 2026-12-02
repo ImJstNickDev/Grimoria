@@ -817,3 +817,122 @@ async fn wizard_step_survives_unnamed_draft_and_older_clients(db: PgPool) {
         revision = saved["revision"].clone();
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn older_clients_preserve_reached_steps_except_replaced_conditional_branches(db: PgPool) {
+    migrate(&db).await;
+    let (dm, dm_cookie) = account(&db, "owner").await;
+    let (player, cookie) = account(&db, "member").await;
+    let campaign = campaign(&db, dm, player).await;
+    let app = grimoria_server::platform::router(db);
+    let mut releases = vec![];
+    for pack in [
+        handbook(false),
+        serde_json::from_str(include_str!("../../../tests/builder/fixtures/atlas.json")).unwrap(),
+        serde_json::from_str(include_str!("../../../tests/builder/fixtures/estuary.json")).unwrap(),
+    ] {
+        let release = expect(
+            &app,
+            &dm_cookie,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            pack,
+            StatusCode::OK,
+        )
+        .await;
+        releases.push(release["releaseId"].clone());
+    }
+    expect(
+        &app,
+        &dm_cookie,
+        Method::PUT,
+        &path(campaign, "catalog/lock"),
+        json!({"ruleset":"2024","releaseIds":releases}),
+        StatusCode::OK,
+    )
+    .await;
+    let (url, draft) = create_draft(&app, &cookie, campaign).await;
+    let inkstitcher = reference("qa.atlas", "class.atlante.inkstitcher");
+    let reached = json!([
+        "species",
+        "lineage",
+        "level",
+        "class",
+        "subclass",
+        "background"
+    ]);
+    let mut body = json!({
+        "revision":draft["revision"], "name":"Brina", "wizardStep":"class", "wizardReached":reached,
+        "build":{
+            "species":reference("qa.atlas", "species.atlante.veilfolk"),
+            "classes":[inkstitcher, inkstitcher]
+        }
+    });
+    let modern = expect(
+        &app,
+        &cookie,
+        Method::PUT,
+        &url,
+        body.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(modern["wizardReached"], reached);
+
+    body.as_object_mut().unwrap().remove("wizardReached");
+    body.as_object_mut().unwrap().remove("wizardStep");
+    body["revision"] = modern["revision"].clone();
+    let unchanged = expect(
+        &app,
+        &cookie,
+        Method::PUT,
+        &url,
+        body.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(unchanged["wizardReached"], reached);
+
+    body["revision"] = unchanged["revision"].clone();
+    body["build"]["species"] = reference("qa.handbooks", "species.leggio2024.saltfolk");
+    let species = expect(
+        &app,
+        &cookie,
+        Method::PUT,
+        &url,
+        body.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        species["wizardReached"],
+        json!(["species", "level", "class", "subclass", "background"])
+    );
+
+    let reader = reference("qa.estuary", "class.estuario.reader");
+    body["revision"] = species["revision"].clone();
+    body["build"]["classes"] = json!([reader, reader]);
+    let class = expect(&app, &cookie, Method::PUT, &url, body, StatusCode::OK).await;
+    assert!(
+        class["evaluation"]["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|choice| choice["subclass"] == true)
+    );
+    let resumed = expect(
+        &app,
+        &cookie,
+        Method::GET,
+        &url,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(resumed["wizardStep"], "class");
+    assert_eq!(
+        resumed["wizardReached"],
+        json!(["species", "level", "class", "background"])
+    );
+}

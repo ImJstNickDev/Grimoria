@@ -113,9 +113,9 @@
   });
   const previewing = $derived(previewKind !== null);
   const busy = $derived(!ownsDraft || writing !== null || conflict);
-  const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict);
-  const navigation = $derived(wizardNavigation(wizardStep, work?.build, confirmed, confirmation?.build ?? null,
-    pending && previewKind !== 'purchase-quantity'));
+  const pending = $derived(reading || previewing || Boolean(previewProblem) || conflict
+    || (writing !== null && work?.mechanicsDirty === true));
+  const navigation = $derived(wizardNavigation(wizardStep, work?.build, confirmed, confirmation?.build ?? null, pending));
   const progress = $derived(work && wizard ? wizardProgress(navigation, wizard.reached, work.build, work.targetLevel,
     evaluation, pending, Boolean(nameInput.error || profileError || !profileValid)) : null);
   const originReview = $derived(loadedOriginReview || evaluation?.originChoicesNeedReview === true);

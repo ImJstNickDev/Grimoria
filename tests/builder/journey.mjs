@@ -149,7 +149,9 @@ async function inspectLayout(page, label, capture) {
     controls: [...document.querySelectorAll('main button, main select, main input, main textarea, main dialog[open]')]
       .filter(el => el.getClientRects().length && !el.closest('nav.campaign-navigation'))
       .flatMap(el => {
-        const { left, right } = el.getBoundingClientRect();
+        // Only the stepper rail scrolls sideways. Its visible bounds must fit the page.
+        const bounds = el.closest('[data-wizard-steps]') ?? el;
+        const { left, right } = bounds.getBoundingClientRect();
         return left < -1 || right > document.documentElement.clientWidth + 1
           ? [{ label: el.textContent.trim() || el.id || el.tagName, left, right }] : [];
       }),
@@ -520,7 +522,7 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
     assert.equal(await field(page, 'Modifica la classe per livello').isVisible(), false);
     await moveToStep(page, 'Background', 'touch');
     await page.getByText('Passo 4 di 12', { exact: true }).waitFor();
-    assert.equal(await subclassStep.count(), 0);
+    assert.equal(await page.locator('[data-wizard-steps] [data-step="subclass"]').count(), 0);
     await selectCard(page, 'Cartografo dell’estuario', 'touch');
     await moveToStep(page, 'Punteggi di caratteristica', 'touch');
     await chooseScores(page);
@@ -1243,6 +1245,10 @@ export async function wizardProgressJourney({ path, challenger }) {
     const draftPath = `${path}/builder/drafts/${draft.id}`;
     await progress.getByRole('list').waitFor();
     await current('species', 'Specie');
+    const rail = progress.getByRole('group', { name: 'Elenco delle tappe' });
+    assert.ok(await rail.evaluate(node => node.scrollWidth > node.clientWidth));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= page.viewportSize().width + 1,
+      'The off-screen step labels must stay inside the scrollable rail');
     assert.equal(await item('class').getAttribute('data-status'), 'future');
     assert.equal(await item('class').getByRole('button').count(), 0);
     assert.equal(await item('lineage').count(), 0);
@@ -2095,7 +2101,8 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     await lineage.waitFor();
     await moveToStep(page, 'Specie');
     await page.getByText('Aggiornamento delle scelte…', { exact: true }).waitFor({ state: 'hidden' });
-    assert.equal(await button(page, 'Salva bozza').isDisabled(), true);
+    // Visiting the conditional lineage step adds unsaved navigation progress.
+    assert.equal(await button(page, 'Salva bozza').isEnabled(), true);
 
     await moveToStep(page, 'Livello');
     const levelPreview = holdPreview();

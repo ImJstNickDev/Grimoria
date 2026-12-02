@@ -67,8 +67,8 @@ test('renders a labelled theme selector without browser globals', async () => {
     ]);
     const { body } = render(ThemeChoice);
     assert.match(body, /<label for="([^"]+)"[^>]*>Tema<\/label>\s*<select id="\1"(?:\s|>)/);
-    assert.match(body, /<option value="dark" selected>Shadowfell<\/option>/);
-    assert.match(body, /<option value="light">Celestia<\/option>/);
+    assert.match(body, /<option\b(?=[^>]*\bvalue="dark")(?=[^>]*\sselected(?:\s|=|>))[^>]*>Shadowfell<\/option>/);
+    assert.match(body, /<option\b(?=[^>]*\bvalue="light")(?![^>]*\sselected(?:\s|=|>))[^>]*>Celestia<\/option>/);
   } finally {
     await vite.close();
   }

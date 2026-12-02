@@ -27,18 +27,18 @@
   aria-label={label} bind:this={element}>
   <div class="destinations">
     {#each destinations as destination, index (destination.id ?? destination.label)}
-      {@const id = destination.id}
       {@const availability = `${uid}-availability-${index}`}
-      {#if id !== null}
-        <button type="button" aria-current={current === id ? 'page' : undefined} aria-controls={controls} onclick={() => onNavigate(id)}>
-          {#if destination.icon}<Icon name={destination.icon} />{/if}
-          <span>{destination.label}</span>
-        </button>
-      {:else}
+      {#if 'unavailable' in destination}
         <button type="button" disabled aria-label={destination.label} aria-describedby={availability}>
           {#if destination.icon}<Icon name={destination.icon} />{/if}
           <span>{destination.label}</span>
           <small id={availability}>{destination.unavailable}</small>
+        </button>
+      {:else}
+        {@const id = destination.id}
+        <button type="button" aria-current={current === id ? 'page' : undefined} aria-controls={controls} onclick={() => onNavigate(id)}>
+          {#if destination.icon}<Icon name={destination.icon} />{/if}
+          <span>{destination.label}</span>
         </button>
       {/if}
     {/each}
@@ -62,7 +62,7 @@
     font: 600 .88rem/1.2 var(--sans);
   }
 
-  button:hover:not(:disabled) {
+  button:hover:not(:disabled, [aria-current='page']) {
     color: var(--ink);
     background: var(--raised);
   }
@@ -127,6 +127,10 @@
 
   .bottom button:focus-visible {
     outline-offset: -2px;
+  }
+
+  .bottom button[aria-current='page']:focus-visible {
+    outline-color: currentColor;
   }
 
   @media (forced-colors: active) {
