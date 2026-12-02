@@ -66,6 +66,11 @@ for (const mode of ['register', 'login']) {
     assert.ok(password.includes(`name="${passwordId}"`));
     assert.match(password, /\btype="password"/);
     assert.ok(password.includes(`autocomplete="${passwordId}"`));
+    const reveal = credentialForm.match(/<button\b[^>]*access-password-toggle[\s\S]*?<\/button>/)?.[0] ?? '';
+    assert.match(reveal, /\baria-label="Mostra password"/);
+    assert.ok(reveal.includes(`aria-controls="${passwordId}"`));
+    assert.match(reveal, /<svg\b[^>]*data-icon="eye"[^>]*>/);
+    assert.match(reveal, /<svg\b[^>]*aria-hidden="true"[^>]*>/);
     if (signup) {
       assert.match(password, /\bpasswordrules="minlength: 12; maxlength: 128;"/);
     } else {

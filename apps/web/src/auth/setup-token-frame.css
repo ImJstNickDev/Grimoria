@@ -1,5 +1,6 @@
+@import '@fontsource-variable/dm-sans/wght.css';
+
 :root {
-  color-scheme: dark;
   font-family: var(--sans);
   color: var(--ink);
 }
@@ -11,8 +12,8 @@ body {
 
 .shell-field {
   display: grid;
-  gap: .4rem;
-  font-size: .88rem;
+  gap: .5rem;
+  font-size: .875rem;
   font-weight: 600;
 }
 
@@ -21,15 +22,15 @@ input {
   width: 100%;
   min-width: 0;
   min-height: max(48px, 3rem);
-  padding: .55rem .65rem;
-  border: 1px solid color-mix(in srgb, var(--border), var(--muted) 30%);
-  border-radius: .2rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
   color: var(--ink);
   background: var(--bg);
   font: 1rem var(--sans);
 }
 
 input:focus-visible {
-  outline: 2px solid var(--gold);
+  outline: var(--focus-width) solid var(--focus);
   outline-offset: -3px;
 }

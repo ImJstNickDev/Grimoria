@@ -1,5 +1,5 @@
 .catalog {
-  --catalog-gap: clamp(.85rem, 2.4vw, 1.4rem);
+  --catalog-gap: clamp(1rem, 2.4vw, 1.65rem);
   display: grid;
   min-width: 0;
   gap: var(--catalog-gap);
@@ -10,15 +10,18 @@
   margin-block: 0;
 }
 
-.catalog h3,
-.catalog-entry-title {
-  font: clamp(1.7rem, 3.2vw, 2.25rem)/1.07 var(--heading);
+.catalog h2,
+.catalog h3 {
+  font: var(--section-size)/var(--section-line-height) var(--heading);
+  text-wrap: balance;
 }
 
-.catalog-entry-title { margin: 0; }
+.catalog .catalog-entry-title {
+  font: var(--heading-size)/var(--heading-line-height) var(--heading);
+}
 
 .catalog h4 {
-  font-size: .99rem;
+  font: 650 1rem/1.35 var(--sans);
 }
 
 .catalog .catalog-muted {
@@ -29,13 +32,20 @@
 
 .catalog-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   align-content: start;
-  gap: .75rem;
-  padding: clamp(.85rem, 3vw, 1.4rem);
-  border-inline-start: 1px solid color-mix(in srgb, var(--gold) 48%, var(--border));
-  border-radius: .35rem;
-  background: var(--surface);
+  gap: .9rem;
+}
+
+.catalog-panel:not([hidden]) + .catalog-stack,
+.catalog-panel + .catalog-panel {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: var(--catalog-gap);
+}
+
+.catalog .catalog-entry {
+  gap: var(--catalog-gap);
 }
 
 .catalog-stack {
@@ -59,8 +69,14 @@
 }
 
 .catalog-subnav button[aria-current='page'] {
-  color: var(--gold);
-  box-shadow: inset 0 -2px var(--gold);
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+@media (forced-colors: active) {
+  .catalog-subnav button[aria-current='page'] {
+    text-decoration: underline;
+  }
 }
 
 .catalog .shell-button {
@@ -70,7 +86,8 @@
 .catalog-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: .65rem;
+  gap: .8rem 1rem;
+  max-width: 58rem;
 }
 
 .catalog-filters :is(input, select) {
@@ -105,7 +122,7 @@
   gap: .18rem .75rem;
   width: 100%;
   padding: .65rem .5rem;
-  text-align: left;
+  text-align: start;
 }
 
 .catalog-result strong {
@@ -130,19 +147,20 @@
 }
 
 .catalog-positive {
-  color: #a4d5ba;
+  color: var(--success);
 }
 
 .catalog-description {
-  max-width: 68ch;
-  line-height: 1.6;
+  max-width: 62ch;
   white-space: pre-wrap;
 }
 
 .catalog-details {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: .65rem;
+  gap: .65rem 1.15rem;
+  padding-block: .9rem;
+  border-block: 1px solid var(--border);
 }
 
 .catalog-details dd {
@@ -173,6 +191,6 @@
 }
 
 .catalog [tabindex]:focus-visible {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--focus);
   outline-offset: 3px;
 }

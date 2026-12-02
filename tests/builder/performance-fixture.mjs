@@ -20,8 +20,8 @@ const radio = (page, name) => page.getByRole('radio', { name, exact: true });
 export async function roster(page, name) {
   await page.goto('/');
   await page.getByRole('button', { name }).tap();
-  await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Personaggi').tap();
-  await heading(page, 'Personaggi').waitFor();
+  await button(page.getByRole('navigation', { name: 'Navigazione campagna' }), 'Scheda').tap();
+  await heading(page, 'Scheda').waitFor();
 }
 
 export async function step(page, name) {

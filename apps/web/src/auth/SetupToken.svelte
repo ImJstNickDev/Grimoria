@@ -43,14 +43,17 @@
       // Keep native masking in a script-free document separate from the sign-in form.
       doc.title = frame.title;
       doc.documentElement.lang = 'it';
-      const style = getComputedStyle(frame);
-      for (const property of ['--bg', '--border', '--gold', '--ink', '--muted', '--sans']) {
-        doc.documentElement.style.setProperty(property, style.getPropertyValue(property));
+      const syncTheme = () => {
+        doc.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+      };
+      syncTheme();
+      window.addEventListener('grimoria:theme-change', syncTheme, { signal: listeners.signal });
+      for (const path of ['/design-tokens.css', stylesheetUrl]) {
+        const stylesheet = doc.createElement('link');
+        stylesheet.rel = 'stylesheet';
+        stylesheet.href = pwaAsset(path);
+        doc.head.append(stylesheet);
       }
-      const stylesheet = doc.createElement('link');
-      stylesheet.rel = 'stylesheet';
-      stylesheet.href = pwaAsset(stylesheetUrl);
-      doc.head.append(stylesheet);
       const label = input.parentElement!;
       resize = new ResizeObserver(() => {
         frame.style.height = `${Math.ceil(label.getBoundingClientRect().height)}px`;

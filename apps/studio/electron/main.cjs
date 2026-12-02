@@ -12,10 +12,12 @@ const LAUNCHER = SCHEME + '://launcher/index.html';
 const ROOT = path.join(__dirname, '..');
 const ASSETS = new Map([
   [LAUNCHER, ['index.html', 'text/html; charset=utf-8']],
+  [SCHEME + '://launcher/appearance.js', ['appearance.js', 'text/javascript; charset=utf-8']],
   [SCHEME + '://launcher/launcher.js', ['launcher.js', 'text/javascript; charset=utf-8']],
+  [SCHEME + '://launcher/design-tokens.css', ['design-tokens.css', 'text/css; charset=utf-8']],
   [SCHEME + '://launcher/launcher.css', ['launcher.css', 'text/css; charset=utf-8']],
-  [SCHEME + '://launcher/fonts/dm-sans-latin-400-normal.woff2', ['fonts/dm-sans-latin-400-normal.woff2', 'font/woff2']],
-  [SCHEME + '://launcher/fonts/dm-sans-latin-600-normal.woff2', ['fonts/dm-sans-latin-600-normal.woff2', 'font/woff2']],
+  [SCHEME + '://launcher/fonts/dm-sans-latin-wght-normal.woff2', ['fonts/dm-sans-latin-wght-normal.woff2', 'font/woff2']],
+  [SCHEME + '://launcher/fonts/dm-sans-latin-ext-wght-normal.woff2', ['fonts/dm-sans-latin-ext-wght-normal.woff2', 'font/woff2']],
   [SCHEME + '://launcher/fonts/marcellus-latin-400-normal.woff2', ['fonts/marcellus-latin-400-normal.woff2', 'font/woff2']],
 ]);
 const LAUNCHER_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -173,7 +175,7 @@ async function waitForSmokeClose(result, getWindow) {
 }
 
 async function start() {
-  const local = session.fromPartition('grimoria-launcher');
+  const local = session.fromPartition('persist:grimoria-launcher', { cache: false });
   const request = requestFrom(session.fromPartition('grimoria-validation', { cache: false }));
   // Each validated instance gets normal browser storage keyed by its web origin.
   const web = session.fromPartition('persist:grimoria-web');
@@ -196,6 +198,7 @@ async function start() {
   const launcher = openWindow({
     title: 'Grimoria Studio · Connessione',
     width: 600, height: 420, minWidth: 440, minHeight: 380,
+    show: false,
     webPreferences: { ...SANDBOX, session: local, preload: path.join(__dirname, 'preload.cjs') },
   });
   enableLauncherZoom(launcher.webContents);
@@ -205,6 +208,9 @@ async function start() {
   let client;
   let connectedServer;
   let connecting;
+  const launcherPainted = once(launcher, 'ready-to-show').then(() => {
+    if (activeWindow === launcher) launcher.show();
+  });
 
   function show(window) {
     if (activeWindow !== window && !activeWindow.isDestroyed()) activeWindow.hide();
@@ -327,6 +333,7 @@ async function start() {
 
   await launcher.loadURL(LAUNCHER);
   if (smoke) {
+    await launcherPainted;
     const [launcherSource, clientSource] = await Promise.all(['launcher.js', 'client.js'].map(file =>
       fs.readFile(path.join(ROOT, 'smoke', file), 'utf8'),
     ));
@@ -375,7 +382,8 @@ async function start() {
         await step('zoom-check', { layout: coldLayout, expected });
         if (expected !== 1.5 && expected !== 2) continue;
         for (const [control, modifiers] of [
-          ['connect', []], ['feedback', []], ['connect', ['shift']], ['address', ['shift']],
+          ['connect', []], ['feedback', []], ['theme', []], ['feedback', ['shift']],
+          ['connect', ['shift']], ['address', ['shift']],
         ]) {
           press('Tab', modifiers);
           await step('zoom-focus', { control });
@@ -385,6 +393,7 @@ async function start() {
       launcher.setSize(width, height);
       // Verify the remote window stays at its original scale while the launcher is zoomed in.
       checkZoom('=', ['control'], 1.1);
+      await step('appearance');
     }
     const result = await step('initial');
     if (client && !client.isDestroyed()) {

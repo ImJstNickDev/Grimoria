@@ -12,7 +12,13 @@ export type BuilderView =
 export function isGuidedBuilder(view: BuilderView | null): boolean {
   return view?.type === 'opening-guided' || (view?.type === 'draft' && view.mode === 'guided');
 }
-type WizardPosition = {draftId: string; step: WizardStep; savedStep: WizardStep};
+type WizardPosition = {
+  draftId: string;
+  step: WizardStep;
+  savedStep: WizardStep;
+  reached: WizardStep[];
+  savedReached: WizardStep[];
+};
 export type BuilderSession = {
   view: BuilderView | null;
   buffer: DraftBuffer | null;
@@ -96,7 +102,7 @@ export function wizardNavigation(step: WizardStep, build: BuildInput | undefined
     || (step === 'class' || step === 'subclass') && subclass === null;
   return {
     steps, phase: index + 1, current: steps[index], previous: index > 0 ? steps[index - 1] : undefined,
-    next: steps.at(index + 1), fallback, waiting,
+    next: steps.at(index + 1), fallback, waiting, conditional: {lineage, subclass},
   };
 }
 
@@ -144,33 +150,90 @@ export function wizardIssues(evaluation: Evaluation | null | undefined) {
   return grouped;
 }
 
-export function resolveWizardStep(draft: Draft): WizardStep {
-  if (draft.wizardStep && wizardSteps.some(step => step.id === draft.wizardStep)) return draft.wizardStep;
-  const build = draft.build;
-  const missing = new Set<WizardStep>();
+function wizardNeedsReview(build: BuildInput, targetLevel: number, evaluation: Evaluation | null | undefined) {
+  const missing = new Set(wizardIssues(evaluation).keys());
   if (!build.species) missing.add('species');
-  if ((build.classes?.length ?? 0) < draft.targetLevel) missing.add('class');
+  if ((build.classes?.length ?? 0) !== targetLevel) missing.add('class');
   if (!build.background) missing.add('background');
-  if (!build.abilities) missing.add('abilities');
-  const evaluation = draft.evaluation;
-  if (evaluation?.originChoicesNeedReview) missing.add('abilities');
-  const issues = wizardIssues(evaluation);
+  if (!build.abilities || evaluation?.originChoicesNeedReview) missing.add('abilities');
   const choices = evaluation?.choices ?? [];
   for (const choice of choices) {
     if ((evaluation?.retainedChoices?.[choice.id]?.length ?? 0) < choice.min) missing.add(stepForChoice(choice, choices));
   }
-  return visitedWizardSteps(evaluation).find(({id}) => missing.has(id) || issues.has(id))?.id ?? 'profile';
+  return missing;
+}
+
+export function resolveWizardStep(draft: Draft): WizardStep {
+  if (draft.wizardStep && wizardSteps.some(step => step.id === draft.wizardStep)) return draft.wizardStep;
+  const missing = wizardNeedsReview(draft.build, draft.targetLevel, draft.evaluation);
+  return visitedWizardSteps(draft.evaluation).find(({id}) => missing.has(id))?.id ?? 'profile';
+}
+
+type WizardStepStatus = 'current' | 'complete' | 'review' | 'future';
+
+export function wizardProgress(navigation: ReturnType<typeof wizardNavigation>, reached: readonly WizardStep[],
+  build: BuildInput, targetLevel: number, evaluation: Evaluation | null, pending: boolean, localProfileError = false) {
+  const review = wizardNeedsReview(build, targetLevel, evaluation);
+  if (localProfileError) review.add('profile');
+  let blocked = false;
+  let completed = 0;
+  const steps = navigation.steps.map((item, index) => {
+    const {id} = item;
+    const current = id === navigation.current.id;
+    const visited = current || reached.includes(id);
+    const available = id !== 'lineage' && id !== 'subclass' || navigation.conditional[id] === true;
+    const verified = !!evaluation && available && !review.has(id);
+    const canJump = !current && visited && available && !blocked && (!pending || index < navigation.phase - 1);
+    // A shortcut may end at the first step to repair, but cannot skip that step.
+    blocked ||= !visited || !available || review.has(id);
+    if (visited && verified) completed += 1;
+    const status: WizardStepStatus = current ? 'current' : !visited ? 'future' : verified ? 'complete' : 'review';
+    return {...item, status, canJump};
+  });
+  return {steps, completed};
+}
+
+function orderedWizardSteps(steps: readonly WizardStep[]) {
+  return wizardSteps.filter(({id}) => steps.includes(id)).map(({id}) => id);
+}
+
+export function visitWizardStep(wizard: WizardPosition, step: WizardStep): WizardPosition {
+  const reached = wizard.reached.includes(step) ? wizard.reached : orderedWizardSteps([...wizard.reached, step]);
+  return {...wizard, step, reached};
+}
+
+export function forgetWizardStep(wizard: WizardPosition, step: 'lineage' | 'subclass'): WizardPosition {
+  if (!wizard.reached.includes(step)) return wizard;
+  return {...wizard, reached: wizard.reached.filter(id => id !== step)};
+}
+
+export function wizardOnBuildChange(wizard: WizardPosition, before: BuildInput, after: BuildInput): WizardPosition {
+  if (wizard.step !== 'lineage' && (before.species || after.species) && !sameEntry(before.species, after.species)) {
+    wizard = forgetWizardStep(wizard, 'lineage');
+  }
+  if (wizard.step !== 'subclass' && (before.classes.length !== after.classes.length
+    || before.classes.some((entry, index) => !sameEntry(entry, after.classes[index])))) {
+    wizard = forgetWizardStep(wizard, 'subclass');
+  }
+  return wizard;
 }
 
 export function hasUnsavedWizardStep(wizard: WizardPosition | null): boolean {
-  return wizard !== null && wizard.step !== wizard.savedStep;
+  return wizard !== null && (wizard.step !== wizard.savedStep || wizard.reached.length !== wizard.savedReached.length
+    || wizard.reached.some((step, index) => step !== wizard.savedReached[index]));
 }
 
 export function wizardOnRefresh(wizard: WizardPosition | null, draft: Draft): WizardPosition | null {
   if (draft.mode !== 'guided') return null;
   const savedStep = resolveWizardStep(draft);
-  const step = wizard?.draftId === draft.id && hasUnsavedWizardStep(wizard) ? wizard.step : savedStep;
-  return {draftId: draft.id, step, savedStep};
+  const path = wizardPath(hasLineageStep(draft.evaluation), hasSubclassStep(draft.evaluation), savedStep);
+  const legacyReached = path.slice(0, path.findIndex(({id}) => id === savedStep) + 1).map(({id}) => id);
+  const savedReached = draft.wizardReached
+    ? orderedWizardSteps([...draft.wizardReached, savedStep])
+    : legacyReached;
+  const draftId = draft.id;
+  if (wizard?.draftId === draftId && hasUnsavedWizardStep(wizard)) return {...wizard, savedStep, savedReached};
+  return {draftId, step: savedStep, reached: savedReached, savedStep, savedReached};
 }
 
 export function unretainedChoices(build: BuildInput, evaluation: Evaluation) {

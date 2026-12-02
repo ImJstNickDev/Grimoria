@@ -1,6 +1,7 @@
 <script lang="ts">
   import { authorizedIllustrationUrl, type CatalogDetail } from '../../catalog/api';
   import { sessionInvalidEvent } from '../../ui/api';
+  import Icon from '../../ui/Icon.svelte';
   import type { EntryRef } from '../api';
   import BuilderDetails from '../overlays/BuilderDetails.svelte';
   import type { ChoiceEntryReader } from './choice-entry-reader';
@@ -86,7 +87,7 @@
     {#if image}
       <img src={image} alt="" decoding="async" onerror={() => { image = undefined; }} />
     {:else}
-      <span>⚔︎</span>
+      <span><Icon name="mastery" size={30} /></span>
     {/if}
   </div>
 {/snippet}
@@ -130,7 +131,7 @@
     border-radius: 8px;
     background: radial-gradient(ellipse at 50% 20%, color-mix(in srgb, var(--gold) 14%, var(--raised)), var(--raised));
   }
-  .weapon-art span { color: var(--gold); font: 28px/1 system-ui; }
+  .weapon-art span { display: grid; color: var(--gold); }
   .weapon-art img { display: block; width: 100%; height: 100%; object-fit: contain; }
   .weapon-caption { margin: 4px 0 0; color: var(--muted); font-size: .85rem; text-align: center; }
   .weapon-body { display: grid; gap: 12px; }
@@ -142,6 +143,6 @@
   }
   .weapon-body dt { color: var(--muted); font-size: .85rem; }
   .weapon-body dd, .weapon-body p { margin: 0; }
-  .weapon-description { white-space: pre-line; line-height: 1.55; }
+  .weapon-description { white-space: pre-line; }
   .weapon-body > button { justify-self: start; }
 </style>

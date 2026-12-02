@@ -30,8 +30,9 @@ export function settingsPath(scope: Scope, campaignId: string | undefined) {
   }
 }
 
-export function personalSettings(campaignId?: string, signal?: AbortSignal) {
-  return api<SettingsView>(settingsPath('personal', campaignId), { signal });
+export function personalSettings(campaignId?: string, signal?: AbortSignal, studio = false) {
+  const path = settingsPath('personal', campaignId);
+  return api<SettingsView>(campaignId && studio ? `${path}&studio=true` : path, { signal });
 }
 
 export function modulesPath(campaignId?: string) {

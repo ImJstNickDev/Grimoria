@@ -395,10 +395,6 @@
 </section>
 
 <style>
-  h2 {
-    font: clamp(1.7rem, 3.2vw, 2.25rem)/1.07 var(--heading);
-  }
-
   .pack-drop {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -421,7 +417,7 @@
   }
 
   .picker-button:has(input:focus-visible) {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--focus);
     outline-offset: 3px;
   }
 

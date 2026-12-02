@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="it">
+<html lang="it" data-theme="dark" data-density="compact">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Grimoria Studio · Connessione</title>
+  <script src="appearance.js"></script>
+  <link rel="stylesheet" href="design-tokens.css">
   <link rel="stylesheet" href="launcher.css">
   <script src="launcher.js" defer></script>
 </head>
@@ -26,6 +28,13 @@
     </form>
 
     <footer>
+      <div class="appearance">
+        <label for="theme">Tema</label>
+        <select id="theme">
+          <option value="dark">Shadowfell</option>
+          <option value="light">Celestia</option>
+        </select>
+      </div>
       <p id="studio-build"></p>
     </footer>
   </main>

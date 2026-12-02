@@ -1,5 +1,5 @@
-import '@fontsource/dm-sans/latin-400.css';
-import '@fontsource/dm-sans/latin-600.css';
+import '@fontsource-variable/dm-sans/wght.css';
+import '@fontsource-variable/dm-sans/wght-italic.css';
 import '@fontsource/marcellus/400.css';
 import './newsreader.css';
 import { flushSync, mount } from 'svelte';

@@ -113,10 +113,11 @@
             <li>
               <div class="byline">
                 <strong>{notice.senderName}</strong>
-                <span>Il Dungeon Master</span>
+                {#if notice.senderName !== 'Il Dungeon Master'}<span>Il Dungeon Master</span>{/if}
                 <time datetime={notice.createdAt}>{dates.format(new Date(notice.createdAt))}</time>
               </div>
-              <button type="button" data-notice-id={notice.id} aria-disabled={archiving.has(notice.id)} onclick={() => dismiss(notice.id)}>
+              <button class="shell-button" class:shell-plain={!archiving.has(notice.id)}
+                type="button" data-notice-id={notice.id} aria-disabled={archiving.has(notice.id)} onclick={() => dismiss(notice.id)}>
                 {archiving.has(notice.id) ? 'Archiviazione…' : 'Archivia notifica'}
               </button>
               <p class="notice-message">{notice.message}</p>
@@ -147,10 +148,9 @@
 
   aside {
     margin-bottom: .85rem;
-    border: 1px solid var(--border);
-    border-inline-start: 2px solid var(--gold);
-    border-radius: .5rem;
-    background: var(--surface);
+    border-block: 1px solid var(--border);
+    border-inline-start: 2px solid var(--info);
+    background: color-mix(in srgb, var(--info) 5%, var(--bg));
   }
 
   summary {
@@ -158,7 +158,7 @@
     grid-template-columns: minmax(0, 1fr) max-content;
     align-items: center;
     gap: .15rem .65rem;
-    min-height: 2.75rem;
+    min-height: var(--control-min);
     padding: .55rem .75rem;
     border-radius: .35rem;
     cursor: pointer;
@@ -177,8 +177,8 @@
   }
 
   .summary-label {
-    color: var(--gold);
-    font: 600 .9rem/1.25 var(--sans);
+    color: var(--ink);
+    font: 650 .93rem/1.25 var(--sans);
   }
 
   .summary-count {
@@ -212,7 +212,7 @@
     width: .42rem;
     height: .42rem;
     margin-inline: .15rem;
-    border: solid var(--gold);
+    border: solid var(--info);
     border-width: 0 1px 1px 0;
     transform: translateY(-.1rem) rotate(45deg);
   }
@@ -276,26 +276,13 @@
 
   p[role='alert'] {
     margin: .5rem .75rem .65rem;
-    color: #efb4ad;
+    color: var(--error);
   }
 
   button {
     grid-column: 2;
     grid-row: 1 / span 2;
     justify-self: start;
-    min-height: 2.75rem;
-    max-width: 100%;
-    padding: .4rem .65rem;
-    border: 1px solid transparent;
-    border-radius: .35rem;
-    background: transparent;
-    color: var(--gold);
-    font: 600 .86rem/1.25 var(--sans);
-    overflow-wrap: anywhere;
-  }
-
-  button:hover:not([aria-disabled='true']) {
-    background: var(--raised);
   }
 
   button[aria-disabled='true'] {

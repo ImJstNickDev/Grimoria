@@ -110,7 +110,7 @@
   .step-entry { min-width: 0; overflow-wrap: anywhere; }
   .step-entry h4 { margin: 0 0 .25rem; font-family: var(--heading); font-weight: 400; }
   .step-entry p { margin: .35rem 0; }
-  .entry-text { white-space: pre-line; line-height: 1.55; }
+  .entry-text { white-space: pre-line; }
   .excerpt:has(+ details[open]) { display: none; }
   details { margin-top: .5rem; }
 </style>

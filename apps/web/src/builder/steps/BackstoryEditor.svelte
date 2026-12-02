@@ -187,9 +187,14 @@
     justify-content: space-between;
   }
 
+  .story-heading :is(span, label) {
+    font: 1.35rem/1.2 var(--heading);
+  }
+
   .story-heading button[aria-pressed="true"] {
-    color: var(--gold);
-    border-color: var(--gold);
+    color: var(--on-selection);
+    border-color: var(--selection);
+    background: var(--selection);
   }
 
   .story-toolbar {
@@ -213,7 +218,7 @@
     block-size: 100%;
     overflow: auto;
     padding: .65rem;
-    border: 1px solid color-mix(in srgb, var(--border), var(--muted) 30%);
+    border: 1px solid var(--border-strong);
     border-radius: .2rem;
     color: var(--ink);
   }
@@ -233,7 +238,7 @@
   }
 
   .story-code:focus-within {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--focus);
     outline-offset: 3px;
   }
 

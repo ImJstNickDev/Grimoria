@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { unretainedChoices, wizardIssues, type wizardNavigation } from './draft-session';
+  import Icon from '../ui/Icon.svelte';
+  import { unretainedChoices, wizardIssues, type wizardNavigation, type wizardProgress } from './draft-session';
   import { wizardIssueLabels } from './labels';
   import RulesSummary from './RulesSummary.svelte';
+  import WizardStepper from './WizardStepper.svelte';
   import type { StepProps, WizardStep } from './step-types';
   import AbilitiesStep from './steps/AbilitiesStep.svelte';
   import ClassStep from './steps/ClassStep.svelte';
@@ -20,17 +22,19 @@
 
   let {
     campaignId, input, evaluation, options, disabled, pending, quantityPending, catalogRevision, catalogLoading, catalogUnavailable, onChange,
-    step, navigation, targetLevel, multiclass, name, originReview, skippedStep, onStep, onTargetLevel, onMulticlass, onName,
+    step, navigation, progress, targetLevel, multiclass, name, originReview, skippedStep, onStep, onJump, onTargetLevel, onMulticlass, onName,
     armor, overrides, feedback, save, activate, navigationDisabled, onProfileValidity,
   }: StepProps & {
     step: WizardStep;
     navigation: ReturnType<typeof wizardNavigation>;
+    progress: ReturnType<typeof wizardProgress>;
     targetLevel: number;
     multiclass: boolean;
     name: string;
     originReview: boolean;
     skippedStep?: 'lineage' | 'subclass';
     onStep: (step: WizardStep) => void;
+    onJump: (step: WizardStep) => void;
     onTargetLevel: (level: number) => void;
     onMulticlass: (active: boolean, build?: StepProps['input']) => void;
     onName: (name: string) => void;
@@ -100,8 +104,9 @@
   <header class="wizard-heading">
     <p id={uid + '-position'} class="campaign-muted">Passo {phase} di {visited.length}</p>
     <h2 id={uid + '-step'} tabindex="-1" aria-describedby={uid + '-position'} bind:this={heading}>{current.label}</h2>
-    <progress max={visited.length} value={phase} aria-hidden="true"></progress>
   </header>
+
+  <WizardStepper {progress} {step} {navigationDisabled} {onJump} />
 
   <section class="wizard-body" aria-labelledby={uid + '-step'}>
     {#if originReview}
@@ -196,13 +201,13 @@
   <footer class="builder-footer wizard-footer" class:footer-in-flow={footerInFlow} bind:this={footer}>
     <nav aria-label="Navigazione della creazione guidata" class="campaign-actions wizard-actions">
       <button type="button" disabled={!previous || backDisabled} onclick={() => { if (previous) onStep(previous.id); }}>
-        <span aria-hidden="true">←</span> Indietro
+        <Icon name="chevron-left" size={17} /> Indietro
       </button>
       <div class="campaign-actions wizard-forward">
         {@render save?.()}
         {#if next}
           <button type="button" class="campaign-primary" disabled={forwardDisabled} onclick={() => onStep(next.id)}>
-            Avanti <span aria-hidden="true">→</span>
+            Avanti <Icon name="chevron-right" size={17} />
           </button>
         {:else}
           {@render activate?.()}
@@ -236,22 +241,6 @@
     overflow-wrap: anywhere;
     scroll-margin-block-start: 1rem;
   }
-
-  .wizard-heading progress {
-    width: 100%;
-    height: .3rem;
-    margin-block-start: .45rem;
-    border: 0;
-    border-radius: 1rem;
-    overflow: hidden;
-    background: var(--raised);
-    color: var(--gold);
-    accent-color: var(--gold);
-  }
-
-  progress::-webkit-progress-bar { background: var(--raised); }
-  progress::-webkit-progress-value { background: var(--gold); }
-  progress::-moz-progress-bar { background: var(--gold); }
 
   .wizard-body {
     display: grid;
@@ -294,11 +283,10 @@
   }
 
   .wizard-actions :global(button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .35rem;
     min-height: 2.75rem;
-  }
-
-  .wizard-actions button span {
-    display: inline-block;
-    margin-inline: .12rem;
   }
 </style>

@@ -10,15 +10,18 @@
   import { latestRequest } from './view';
   import './campaign.css';
 
-  let { account, pendingInvite, dismissInvite, live, liveState, settingsRevision, contextTitle = $bindable(), builderFocused = $bindable(false) }: {
+  let { account, pendingInvite, dismissInvite, live, liveState, settingsRevision, onShowStatus,
+    contextTitle = $bindable(), builderFocused = $bindable(false), campaignActive = $bindable(false) }: {
     account: Account;
     pendingInvite?: string;
     dismissInvite: () => void;
     live: LiveClient;
     liveState: LiveState;
     settingsRevision?: number;
+    onShowStatus: (trigger: HTMLButtonElement) => void;
     contextTitle: string;
     builderFocused?: boolean;
+    campaignActive?: boolean;
   } = $props();
 
   let campaigns = $state<Campaign[] | null>(null);
@@ -104,7 +107,7 @@
       if (disposed) return;
       dismissInvite();
       inviteCode = '';
-      if (campaignId && area?.querySelector('[data-builder-dirty], [data-builder-writing]')) {
+      if (campaignId && area?.querySelector('.campaign-workspace:is([data-pwa-update-blocked], :has([data-pwa-update-blocked]))')) {
         notice = 'Invito accettato. Trovi la nuova campagna nell’elenco.';
       } else {
         select(joined.id);
@@ -126,6 +129,7 @@
   }
 
   $effect(() => {
+    campaignActive = campaignId !== null;
     live.select(campaignId);
   });
 
@@ -171,7 +175,7 @@
     {#if notice && !builderFocused}<p class="campaign-feedback" role="status">{notice}</p>{/if}
     {#key `${account.id}/${campaignId}`}
       <CampaignWorkspace {campaignId} canPublishInstance={account.role === 'owner'} {live} {liveState} {settingsRevision}
-        onBack={returnToCampaigns} bind:contextTitle={selectedTitle} bind:builderFocused />
+        onBack={returnToCampaigns} {onShowStatus} bind:contextTitle={selectedTitle} bind:builderFocused />
     {/key}
   {:else}
     <header class="campaign-heading campaign-masthead">

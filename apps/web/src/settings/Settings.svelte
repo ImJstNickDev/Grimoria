@@ -2,6 +2,7 @@
   import { ApiError, api, errorMessage } from '../ui/api';
   import { getModules, modulesPath, setModule, settingsPath } from './api';
   import type { Density, ModuleView, Scope, SettingsView } from './api';
+  import ThemeChoice from './ThemeChoice.svelte';
 
   let { scope, campaignId, onUpdate }: {
     scope: Scope;
@@ -24,7 +25,7 @@
     instance: 'Impostazioni dell’istanza',
   }[scope]);
   const defaultLabel = $derived({
-    personal: 'Usa il valore della campagna o dell’istanza',
+    personal: 'Automatica',
     campaign: 'Usa il valore dell’istanza',
     instance: 'Usa il valore di base',
   }[scope]);
@@ -117,6 +118,7 @@
 <section class="settings" aria-label={title} data-pwa-update-blocked={busy || dirty ? '' : undefined}>
   {#if scope === 'personal'}
     <h2 class="shell-view-title">{title}</h2>
+    <div class="shell-panel card"><ThemeChoice /></div>
   {/if}
 
   {#if error}
@@ -242,7 +244,7 @@
   }
 
   .settings select {
-    min-height: 2.75rem;
+    min-height: var(--control-min, 2.75rem);
     min-width: 0;
     width: 100%;
     padding: .5rem .65rem;
@@ -317,7 +319,7 @@
   }
 
   .module-status.available {
-    color: #b4cfb9;
+    color: var(--success);
   }
 
   @container (min-width: 26rem) {

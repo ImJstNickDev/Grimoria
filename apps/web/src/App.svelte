@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Shell from './Shell.svelte';
   import { getInstallContext } from './install-context';
   import { createNetworkMonitor } from './network-monitor';
   import PwaUpdateNotice from './PwaUpdateNotice.svelte';
   import { pwaAsset } from './pwa-update';
+  import ThemeChoice from './settings/ThemeChoice.svelte';
   import { checkServer, type ServerCheck } from './status-client';
+  import Icon from './ui/Icon.svelte';
 
   interface InstallPrompt extends Event {
     prompt(): Promise<unknown>;
@@ -25,6 +27,10 @@
   let showStatus = $state(false);
   let shellTitle = $state('');
   let builderFocused = $state(false);
+  let campaignActive = $state(false);
+  let authenticated = $state(false);
+  let statusHeading = $state<HTMLHeadingElement>();
+  let statusTrigger: HTMLButtonElement | undefined;
 
   const timeFormatter = new Intl.DateTimeFormat('it-IT', { timeStyle: 'medium' });
   const installContext = getInstallContext(navigator);
@@ -95,6 +101,20 @@
     else installationHelp = !installationHelp;
   }
 
+  async function openStatus(trigger: HTMLButtonElement) {
+    statusTrigger = trigger;
+    showStatus = true;
+    await tick();
+    statusHeading?.focus();
+  }
+
+  async function closeStatus() {
+    showStatus = false;
+    await tick();
+    statusTrigger?.focus();
+    statusTrigger = undefined;
+  }
+
   onMount(() => {
     const displayMode = window.matchMedia('(display-mode: standalone)');
 
@@ -155,7 +175,7 @@
     : shellTitle ? 'Grimoria · ' + shellTitle : 'Grimoria'}</title>
 </svelte:head>
 
-{#if !builderFocused}
+{#if showStatus || (!builderFocused && !campaignActive)}
 <header class="masthead">
   <div class="masthead-inner">
     <div class="brand">
@@ -163,16 +183,11 @@
       <span>Grimoria</span>
     </div>
     <div class="masthead-actions">
+      {#if !authenticated}<ThemeChoice inMasthead />{/if}
       {#if platform}
-        <button class="status-tool" type="button" onclick={() => showStatus = !showStatus}
+        <button class="status-tool" type="button" onclick={(event) => showStatus ? closeStatus() : openStatus(event.currentTarget)}
           aria-expanded={showStatus} aria-controls="server-status" title={showStatus ? 'Torna a Grimoria' : 'Stato del server'}>
-          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-            {#if showStatus}
-              <path d="m10 5-7 7 7 7M4 12h17"/>
-            {:else}
-              <path d="M2 12h4l3-7 5 14 3-7h5"/>
-            {/if}
-          </svg>
+          <Icon name={showStatus ? 'arrow-left' : 'activity'} />
           <span>{showStatus ? 'Torna a Grimoria' : 'Stato del server'}</span>
         </button>
       {/if}
@@ -180,7 +195,7 @@
         <button class="install" type="button" onclick={handleInstallAction}
           aria-disabled={promptingInstall} aria-expanded={installPrompt ? undefined : installationHelp}
           aria-controls={installPrompt ? undefined : 'install-help'}>
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          <Icon name="download" size={18} />
           {installPrompt ? 'Installa app' : 'Come installare'}
         </button>
       {/if}
@@ -209,7 +224,7 @@
   </section>
 {/snippet}
 
-{#if showManualInstall && platform && !showStatus && !builderFocused}
+{#if showManualInstall && platform && !showStatus && !builderFocused && !campaignActive}
   <div class="workspace-install-help">
     {@render installationInstructions()}
   </div>
@@ -227,7 +242,8 @@
 {/if}
 
 <Shell checkedAt={serverCheck?.kind === 'ready' ? checkedAt : undefined}
-  hidden={showStatus} onAvailability={(available) => platform = available} bind:contextTitle={shellTitle} bind:builderFocused />
+  hidden={showStatus} onAvailability={(available) => platform = available} onShowStatus={openStatus}
+  bind:contextTitle={shellTitle} bind:builderFocused bind:campaignActive bind:authenticated />
 
 <main id="server-status" hidden={platform && !showStatus}>
   {#if showManualInstall && (!platform || showStatus)}
@@ -235,7 +251,7 @@
   {/if}
   <section class="status-card" aria-labelledby="page-title">
     <div class="intro">
-      <h1 id="page-title">Stato del server</h1>
+      <h1 id="page-title" tabindex="-1" bind:this={statusHeading}>Stato del server</h1>
     </div>
 
     <div class="result">
@@ -249,7 +265,7 @@
         {/if}
       </div>
       <button class="retry" class:checking onclick={monitor.refresh} aria-disabled={checking || browserOffline}>
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M19.6 9a8 8 0 1 0 .1 6"/></svg>
+        <Icon name="refresh-cw" size={18} />
         {checking ? 'Verifica in corso' : 'Verifica ora'}
       </button>
     </div>

@@ -79,7 +79,7 @@ export async function runCampaignReconnect(browser, baseURL, setupToken, { resta
     });
     await page.goto('/');
     await page.getByRole('button', { name: new RegExp(table.name) }).click();
-    await nav.getByRole('button', { name: 'Personaggi' }).click();
+    await nav.getByRole('button', { name: 'Scheda', exact: true }).click();
     await waitForSync(event => event.mode === 'snapshot');
     const pageIdentity = await page.evaluate(() => (window.campaignTestPage = Math.random()));
 
@@ -107,7 +107,7 @@ export async function runCampaignReconnect(browser, baseURL, setupToken, { resta
       } : undefined);
       await waitForSync(event => event.mode === 'replay' &&
         (changed ? event.kinds.length === 1 && event.kinds[0] === 'notifications.changed' : event.kinds.length === 0));
-      await nav.getByRole('button', { name: 'Personaggi' }).waitFor();
+      await nav.getByRole('button', { name: 'Scheda', exact: true }).waitFor();
       await page.getByRole('heading', { name: 'I tuoi personaggi' }).waitFor();
       assert.equal(await page.evaluate(() => window.campaignTestPage), pageIdentity);
       console.log('PASS restored the open campaign with ' + (changed ? 'a notifications-only' : 'an empty') + ' replay');

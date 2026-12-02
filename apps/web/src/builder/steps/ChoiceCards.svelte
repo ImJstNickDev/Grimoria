@@ -161,11 +161,11 @@
     overflow-wrap: break-word;
   }
   .choice-card.selected {
-    border-color: var(--gold);
-    background: color-mix(in srgb, var(--gold) 9%, var(--surface));
+    border-color: var(--selection);
+    background: color-mix(in srgb, var(--selection) 10%, var(--surface));
   }
   .choice-card:has(input:focus-visible) {
-    outline: 2px solid var(--focus, var(--gold));
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
   .choice-label {
@@ -200,7 +200,7 @@
   }
   .choice-status { grid-column: 1; grid-row: 2; color: var(--muted); line-height: 1.3; align-self: center; padding: .25rem 0 .25rem .75rem; }
   .choice-unavailable { display: block; }
-  .selected .choice-status { color: var(--gold); font-weight: 650; }
+  .selected .choice-status { color: var(--selection); font-weight: 650; }
   .choice-detail {
     position: relative;
     z-index: 1;

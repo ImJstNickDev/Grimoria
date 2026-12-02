@@ -3,20 +3,20 @@ import { readFileSync } from 'node:fs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig, type Plugin } from 'vite';
 
-function includeFontLicenses(): Plugin {
-  const fonts = {
-    'dm-sans': '@fontsource/dm-sans',
-    marcellus: '@fontsource/marcellus',
-    newsreader: '@fontsource-variable/newsreader',
+function includeDependencyLicenses(): Plugin {
+  const licenses = {
+    'dm-sans-OFL.txt': new URL(import.meta.resolve('@fontsource-variable/dm-sans/LICENSE')),
+    'marcellus-OFL.txt': new URL(import.meta.resolve('@fontsource/marcellus/LICENSE')),
+    'newsreader-OFL.txt': new URL(import.meta.resolve('@fontsource-variable/newsreader/LICENSE')),
+    'lucide-LICENSE.txt': new URL('../LICENSE', import.meta.resolve('@lucide/svelte')),
   };
 
   return {
-    name: 'grimoria-font-licenses',
+    name: 'grimoria-dependency-licenses',
     apply: 'build',
     generateBundle() {
-      for (const [family, packageName] of Object.entries(fonts)) {
-        const source = readFileSync(new URL(import.meta.resolve(`${packageName}/LICENSE`)));
-        this.emitFile({ type: 'asset', fileName: `licenses/${family}-OFL.txt`, source });
+      for (const [name, path] of Object.entries(licenses)) {
+        this.emitFile({ type: 'asset', fileName: `licenses/${name}`, source: readFileSync(path) });
       }
     },
   };
@@ -24,6 +24,8 @@ function includeFontLicenses(): Plugin {
 
 function precacheShell(): Plugin {
   const publicAssets = [
+    'appearance.js',
+    'design-tokens.css',
     'manifest.webmanifest',
     'icons/grimoria-192.png',
     'icons/grimoria-512.png',
@@ -54,7 +56,9 @@ function precacheShell(): Plugin {
         index.source = index.source
           .replace('<head>', `<head>\n    <meta name="grimoria-shell" content="${cacheName}" />`);
         for (const path of files.keys()) {
-          index.source = index.source.replaceAll(`href="${path}"`, `href="${pin(path)}"`);
+          index.source = index.source
+            .replaceAll(`href="${path}"`, `href="${pin(path)}"`)
+            .replaceAll(`src="${path}"`, `src="${pin(path)}"`);
         }
         const manifestPath = '/manifest.webmanifest';
         const manifest = JSON.parse(files.get(manifestPath)!.toString()) as { icons: { src: string }[] };
@@ -88,7 +92,7 @@ function precacheShell(): Plugin {
 const devServer = process.env.GRIMORIA_DEV_SERVER_URL ?? 'http://127.0.0.1:8080';
 
 export default defineConfig({
-  plugins: [svelte(), includeFontLicenses(), precacheShell()],
+  plugins: [svelte(), includeDependencyLicenses(), precacheShell()],
   server: {
     proxy: {
       '/api': devServer,

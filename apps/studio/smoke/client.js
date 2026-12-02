@@ -17,6 +17,7 @@
   const ipc = typeof window.grimoriaStudio;
   const node = [typeof window.require, typeof window.process, typeof window.Buffer];
   const popupDenied = window.open('/popup') === null;
+  const colorScheme = getComputedStyle(document.documentElement).colorScheme;
 
   const install = Boolean(document.querySelector('button.install'));
   const installHelpVisible = Boolean(document.querySelector('#install-help:not([hidden])'));
@@ -27,7 +28,7 @@
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      version, revision, ipc, node, popupDenied, install, installHelpVisible, offlinePromise, serviceWorkerActive, userAgent,
+      version, revision, ipc, node, popupDenied, colorScheme, install, installHelpVisible, offlinePromise, serviceWorkerActive, userAgent,
     }),
   });
 })();

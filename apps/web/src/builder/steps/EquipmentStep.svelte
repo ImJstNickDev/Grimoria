@@ -1,5 +1,6 @@
 <script lang="ts">
   import { latestRequest } from '../../campaigns/view';
+  import Icon from '../../ui/Icon.svelte';
   import { builderError, catalogName, readBuilderCatalog, referenceKey } from '../api';
   import type { CatalogPage, EntryRef } from '../api';
   import { diagnosticLabel } from '../labels';
@@ -104,7 +105,7 @@
 
 <div class="equipment-step">
   <section class="builder-card shop-card shop-balance">
-    <h3>Dotazione e fondi</h3>
+    <h3><span class="balance-icon"><Icon name="currency" /></span>Dotazione e fondi</h3>
     {#if shop}
       <dl class="shop-totals" aria-busy={pending}>
         <div><dt>Fondi iniziali</dt><dd>{formatCopper(shop.budgetCopper)}</dd></div>
@@ -213,7 +214,7 @@
                   }} />
               </label>
               <button type="button" class="shop-remove" aria-label={`Rimuovi ${name}`} disabled={quantityLocked} onclick={() => changeQuantity(purchase.entry, 0)}>
-                <span aria-hidden="true">×</span>
+                <Icon name="x" />
               </button>
             </div>
           </li>
@@ -255,15 +256,17 @@
 <style>
   .equipment-step, .shop-card { display: grid; gap: .9rem; min-width: 0; }
   .shop-card h3, .shop-card p { margin: 0; overflow-wrap: anywhere; }
+  .balance-icon { margin-inline-end: .4em; color: var(--gold); }
   .shop-row-summary, .shop-search { display: grid; gap: .35rem; }
-  .shop-balance { position: sticky; inset-block-start: .45rem; z-index: 1; background: var(--surface); }
+  .shop-balance { position: sticky; inset-block-start: .45rem; z-index: var(--layer-sticky); background: var(--surface); }
   .shop-balance details summary { cursor: pointer; min-block-size: 2rem; }
   .shop-totals { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
-  .shop-totals div { padding: .6rem .7rem; border: 1px solid var(--border, #ffffff24); border-radius: .55rem; }
-  .shop-totals dd { margin: .25rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
+  .shop-totals div { padding-block: .35rem; }
+  .shop-totals div + div { border-inline-start: 1px solid var(--border); padding-inline-start: .5rem; }
+  .shop-totals dd { margin: .25rem 0 0; font-weight: 700; font-variant-numeric: var(--numeric); overflow-wrap: anywhere; }
   .shop-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
   .shop-rows > li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .65rem; padding-block: .45rem; }
-  .shop-rows > li + li { border-top: 1px solid var(--border, #ffffff24); }
+  .shop-rows > li + li { border-top: 1px solid var(--border); }
   .shop-row-actions { align-items: end; }
   .shop-entry { flex-basis: 100%; }
   .shop-cart-row .shop-row-summary { flex: 1 1 12rem; min-inline-size: 0; overflow-wrap: anywhere; }
@@ -275,7 +278,7 @@
     inline-size: 2.75rem; min-block-size: 2.75rem; padding: 0; font-size: 1.4rem; line-height: 1;
   }
   .shop-search input { inline-size: min(100%, 28rem); }
-  .shop-search input, .shop-quantity input { min-block-size: 2.75rem; padding: .45rem .65rem; border: 1px solid var(--border, #ffffff24); border-radius: .55rem; background: var(--surface, transparent); color: inherit; }
+  .shop-search input, .shop-quantity input { min-block-size: 2.75rem; padding: .45rem .65rem; border: 1px solid var(--border-strong); border-radius: .55rem; background: var(--bg); color: var(--ink); }
   .shop-equipped { margin: 0; }
   .shop-equipped legend { font-weight: 700; }
   .equip-item { display: inline-flex; gap: .45rem; min-block-size: 2.75rem; align-items: center; }

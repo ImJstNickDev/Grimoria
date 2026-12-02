@@ -37,19 +37,13 @@
 
 .brew-section,
 .brew-result {
-  padding: clamp(.85rem, 3vw, 1.35rem);
-  border: 1px solid var(--border);
-  border-radius: .35rem;
-  background: var(--surface);
+  padding-block-start: var(--catalog-gap);
+  border-block-start: 1px solid var(--border);
 }
 
 .homebrew .brew-section > h3,
 .homebrew .brew-result > h3 {
   font: 500 1.4rem/1.18 var(--heading);
-}
-
-.brew-result {
-  border-inline-start: 2px solid var(--gold);
 }
 
 .brew-result > .shell-button {
@@ -71,17 +65,17 @@
 
 .brew-subsection {
   min-width: 0;
-  padding: .7rem;
-  border: 1px solid var(--border);
-  border-radius: .25rem;
+  padding: .25rem 0 .55rem;
+  border: 0;
+  border-block-end: 1px solid var(--border);
   margin: 0;
 }
 
 .brew-subsection legend {
   max-width: 100%;
-  padding: 0 .4rem;
-  color: var(--muted);
-  font-size: .83rem;
+  padding: 0;
+  color: var(--ink);
+  font: 650 .93rem/1.35 var(--sans);
   overflow-wrap: anywhere;
 }
 
@@ -144,10 +138,8 @@
   min-height: 2.75rem;
   align-items: center;
   gap: .62rem;
-  padding: .4rem .55rem;
-  border: 1px solid var(--border);
-  border-radius: .2rem;
-  background: var(--bg);
+  padding: .4rem .2rem;
+  border-block-end: 1px solid var(--border);
 }
 
 .brew-checks input {
@@ -170,10 +162,7 @@
 }
 
 .brew-look-up {
-  padding: .2rem .75rem;
-  border: 1px solid var(--border);
-  border-radius: .25rem;
-  background: var(--surface);
+  border-block: 1px solid var(--border);
 }
 
 .brew-look-up summary {
@@ -200,8 +189,8 @@
 .brew-diagnostics li {
   padding: .55rem .65rem;
   border-inline-start: 2px solid currentColor;
-  color: #efb4ac;
-  background: color-mix(in srgb, #903f4a 18%, var(--bg));
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 8%, var(--bg));
 }
 
 .brew-diagnostics code {
@@ -210,32 +199,19 @@
 }
 
 .brew-save-status {
-  color: #a4d5ba;
+  color: var(--success);
 }
 
 .brew-notice {
   padding: .58rem .75rem;
   border-inline-start: 2px solid currentColor;
-  color: #a4d5ba;
+  color: var(--success);
   background: var(--surface);
 }
 
 .brew-save {
   align-items: center;
   padding-top: .2rem;
-}
-
-.homebrew .shell-field textarea {
-  min-width: 0;
-  max-width: 100%;
-  width: 100%;
-  padding: .55rem .65rem;
-  border: 1px solid color-mix(in srgb, var(--border), var(--muted) 30%);
-  border-radius: .2rem;
-  color: var(--ink);
-  background: var(--bg);
-  font: 1rem var(--sans);
-  resize: vertical;
 }
 
 @media (max-width: 34rem) {

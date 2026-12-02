@@ -5,6 +5,7 @@ async ({ server, unavailable, redirected, broken, layout, expected, control }, p
   const connect = document.querySelector('#connect');
   const cancel = document.querySelector('#cancel');
   const feedback = document.querySelector('#feedback');
+  const theme = document.querySelector('#theme');
 
   async function waitFor(test, error) {
     const deadline = Date.now() + 12000;
@@ -24,12 +25,35 @@ async ({ server, unavailable, redirected, broken, layout, expected, control }, p
     return feedback.textContent.trim();
   }
 
+  function appearance() {
+    const root = document.documentElement;
+    const style = getComputedStyle(root);
+    const background = style.getPropertyValue('--bg').trim();
+    if (root.dataset.density !== 'compact' || theme.value !== root.dataset.theme ||
+        style.colorScheme !== root.dataset.theme || !background) {
+      throw new Error('Il launcher non ha applicato l’aspetto locale.');
+    }
+    return { theme: theme.value, background };
+  }
+
+  if (phase === 'appearance') {
+    const initial = appearance();
+    if (initial.theme !== 'dark') throw new Error('Il lancio a freddo deve mostrare Shadowfell.');
+    theme.value = 'light';
+    theme.dispatchEvent(new Event('change', { bubbles: true }));
+    const chosen = appearance();
+    if (chosen.theme !== 'light' || chosen.background === initial.background) {
+      throw new Error('La selezione di Celestia non ha cambiato l’aspetto locale.');
+    }
+    return;
+  }
+
   if (phase === 'zoom-setup') {
     await waitFor(() => !connect.disabled, 'Connessione non inizializzata.');
     for (const [element, family, weight] of [
       [document.querySelector('h1'), 'Marcellus', 400],
-      [address, 'DM Sans', 400],
-      [connect, 'DM Sans', 600],
+      [address, 'DM Sans Variable', 400],
+      [connect, 'DM Sans Variable', 600],
     ]) {
       const style = getComputedStyle(element);
       const faces = await document.fonts.load(`${weight} 1rem "${family}"`, 'Grimoria · È già qui');
@@ -75,13 +99,13 @@ async ({ server, unavailable, redirected, broken, layout, expected, control }, p
       if (feedback.dataset.state !== 'success') {
         throw new Error(`Connessione automatica non riuscita: ${feedback.textContent}`);
       }
-      return { restored: feedback.textContent.trim(), build };
+      return { restored: feedback.textContent.trim(), build, theme: appearance().theme };
     }
     const invalidAddress = await submit('file:///not-a-server', 'error');
     const unreachableServer = await submit('http://127.0.0.1:0', 'error');
     const redirect = await submit(redirected, 'error');
     const connected = await submit(server, 'success');
-    return { invalidAddress, unreachableServer, redirect, connected, build };
+    return { invalidAddress, unreachableServer, redirect, connected, build, theme: appearance().theme };
   }
 
   if (phase === 'cancel') {

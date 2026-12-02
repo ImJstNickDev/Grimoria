@@ -7,7 +7,7 @@ use axum::{
     http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{json_input, require_admin, require_dm_tx};
@@ -48,6 +48,8 @@ pub(super) struct SettingsInput {
 #[serde(deny_unknown_fields)]
 pub(super) struct PersonalContext {
     campaign: Option<Uuid>,
+    #[serde(default)]
+    studio: bool,
 }
 
 #[derive(Serialize)]
@@ -64,14 +66,19 @@ enum Scope {
     Personal {
         account: Uuid,
         campaign: Option<Uuid>,
+        default_density: &'static str,
     },
 }
 
 async fn read(connection: &mut PgConnection, scope: Scope) -> Result<Json<SettingsView>> {
-    let (account, campaign) = match scope {
-        Scope::Instance => (None, None),
-        Scope::Campaign(id) => (None, Some(id)),
-        Scope::Personal { account, campaign } => (Some(account), campaign),
+    let (account, campaign, default_density) = match scope {
+        Scope::Instance => (None, None, DEFAULT_DENSITY),
+        Scope::Campaign(id) => (None, Some(id), DEFAULT_DENSITY),
+        Scope::Personal {
+            account,
+            campaign,
+            default_density,
+        } => (Some(account), campaign, default_density),
     };
     let (personal, campaign, instance): (Option<String>, Option<String>, Option<String>) =
         sqlx::query_as(
@@ -89,7 +96,7 @@ async fn read(connection: &mut PgConnection, scope: Scope) -> Result<Json<Settin
         .or(campaign.as_ref())
         .or(instance.as_ref())
         .cloned()
-        .unwrap_or_else(|| DEFAULT_DENSITY.to_owned());
+        .unwrap_or_else(|| default_density.to_owned());
     let density = match scope {
         Scope::Instance => instance,
         Scope::Campaign(_) => campaign,
@@ -101,12 +108,24 @@ async fn read(connection: &mut PgConnection, scope: Scope) -> Result<Json<Settin
     }))
 }
 
-fn personal_context(
+async fn personal_scope(
+    tx: &mut Transaction<'_, Postgres>,
     context: std::result::Result<Query<PersonalContext>, QueryRejection>,
-) -> Result<Option<Uuid>> {
-    context
-        .map(|Query(context)| context.campaign)
-        .map_err(|_| Problem::bad("Campagna non valida"))
+    account: Uuid,
+) -> Result<Scope> {
+    let Query(context) = context.map_err(|_| Problem::bad("Campagna non valida"))?;
+    let mut default_density = DEFAULT_DENSITY;
+    if let Some(campaign) = context.campaign {
+        let role = campaigns::role_in(tx, campaign, account).await?;
+        if context.studio && role == "dm" {
+            default_density = Density::Compact.as_str();
+        }
+    }
+    Ok(Scope::Personal {
+        account,
+        campaign: context.campaign,
+        default_density,
+    })
 }
 
 fn density_input(
@@ -125,19 +144,9 @@ pub(super) async fn get_personal(
     context: std::result::Result<Query<PersonalContext>, QueryRejection>,
 ) -> Result<Json<SettingsView>> {
     let actor = authenticate(&db, &headers).await?;
-    let campaign = personal_context(context)?;
     let mut tx = db.begin().await?;
-    if let Some(campaign) = campaign {
-        campaigns::role_in(&mut tx, campaign, actor.id).await?;
-    }
-    let response = read(
-        &mut tx,
-        Scope::Personal {
-            account: actor.id,
-            campaign,
-        },
-    )
-    .await?;
+    let scope = personal_scope(&mut tx, context, actor.id).await?;
+    let response = read(&mut tx, scope).await?;
     tx.commit().await?;
     Ok(response)
 }
@@ -150,10 +159,7 @@ pub(super) async fn put_personal(
 ) -> Result<Json<SettingsView>> {
     let mut tx = db.begin().await?;
     let actor = authenticate_in(&mut tx, &headers).await?;
-    let campaign = personal_context(context)?;
-    if let Some(campaign) = campaign {
-        campaigns::role_in(&mut tx, campaign, actor.id).await?;
-    }
+    let scope = personal_scope(&mut tx, context, actor.id).await?;
     let density = density_input(input)?;
     sqlx::query(
         "INSERT INTO grimoria.account_settings (account_id, density) VALUES ($1, $2)
@@ -163,14 +169,7 @@ pub(super) async fn put_personal(
     .bind(density)
     .execute(&mut *tx)
     .await?;
-    let response = read(
-        &mut tx,
-        Scope::Personal {
-            account: actor.id,
-            campaign,
-        },
-    )
-    .await?;
+    let response = read(&mut tx, scope).await?;
     tx.commit().await?;
     Ok(response)
 }

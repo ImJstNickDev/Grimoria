@@ -526,7 +526,7 @@
     min-width: 0;
     width: 100%;
     padding: .55rem .65rem;
-    border: 1px solid color-mix(in srgb, var(--border), var(--muted) 30%);
+    border: 1px solid var(--border-strong);
     border-radius: .2rem;
     color: var(--ink);
     background: var(--bg);

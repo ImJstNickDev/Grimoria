@@ -75,10 +75,6 @@
 </div>
 
 <style>
-  .admin-catalog h2 {
-    font: clamp(1.7rem, 3.2vw, 2.25rem)/1.07 var(--heading);
-  }
-
   .catalog-muted.referenced {
     color: var(--gold);
   }

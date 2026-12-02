@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { campaignPages, latestRequest, revealTargets } from '../src/campaigns/view.ts';
+import { campaignNavigation, campaignPages, latestRequest, revealTargets } from '../src/campaigns/view.ts';
 
 const player = {role: 'player', capabilities: {invitePlayers: false, inviteDungeonMasters: false, revokeMembers: false, manageLiveSession: false}};
 const dm = {role: 'dm', capabilities: {invitePlayers: true, inviteDungeonMasters: true, revokeMembers: true, manageLiveSession: true}};
@@ -27,6 +27,24 @@ test('compendium navigation follows the enabled campaign module for either role'
     assert.ok(pageIds(role, [catalog]).includes('compendium'));
     assert.equal(pageIds(role, [assets, {...catalog, available: false}]).includes('compendium'), false);
   }
+});
+
+test('player campaign bar offers the authorized sheet without routing upcoming features to other modules', () => {
+  const {primary, secondary} = campaignNavigation(player, [assets]);
+  assert.deepEqual(primary.map(({label, id}) => [label, id]), [
+    ['Scheda', 'characters'], ['Mappa', null], ['RTDungeon', null], ['Live', null],
+  ]);
+  assert.deepEqual(secondary.map(({id}) => id), ['live', 'people', 'assets']);
+  assert.equal(secondary.find(({id}) => id === 'live')?.label, 'Sessione');
+});
+
+test('Dungeon Master campaign bar lists operational modules and keeps administration in secondary navigation', () => {
+  const enabled = [assets, {page: 'compendium', available: true}];
+  const {primary, secondary} = campaignNavigation(dm, enabled);
+  assert.deepEqual(primary.map(({id}) => id), ['live', 'characters', 'people', 'assets', 'compendium']);
+  assert.deepEqual(secondary.map(({id}) => id), ['invites', 'settings', 'audit']);
+  const restricted = {...dm, capabilities: player.capabilities};
+  assert.deepEqual(campaignNavigation(restricted, []).secondary.map(({id}) => id), ['settings', 'audit']);
 });
 
 test('name disclosure offers only current targets, without needing private character identities', () => {

@@ -1,2 +1,4 @@
 /build-version.json
 /electron/protocol.mjs
+/launcher/design-tokens.css
+/launcher/fonts/

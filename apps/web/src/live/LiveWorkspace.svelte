@@ -35,7 +35,8 @@
 </script>
 
 <section class="live-workspace" hidden={!visible} aria-label="Diretta della campagna">
-  <p class="live-status" class:ready role="status">{statusLabel}</p>
+  <p class="live-status" class:ready class:reconnecting={scope?.status === 'reconnecting'}
+    class:revoked={scope?.status === 'revoked'} role="status">{statusLabel}</p>
 
   <div class="live-tools">
     {#if composerSession}
@@ -102,30 +103,36 @@
   }
 
   .live-status.ready {
-    color: #b4cfb9;
+    color: var(--realtime);
+  }
+
+  .live-status.reconnecting {
+    color: var(--warning);
+  }
+
+  .live-status.revoked {
+    color: var(--error);
   }
 
   .live-tools {
     display: grid;
-    gap: var(--campaign-space, 1rem);
+    gap: var(--campaign-gap, 1.5rem);
   }
 
   .live-tools:not(:empty) {
-    margin-top: .8rem;
+    margin-top: var(--campaign-row-space, .85rem);
   }
 
   .presence-panel {
     min-width: 0;
-    padding: var(--campaign-card-space, 1.15rem);
-    border: 1px solid var(--border);
-    border-radius: .55rem;
-    background: var(--surface);
+    padding-block-start: var(--campaign-row-space, .85rem);
+    border-block-start: 1px solid var(--border);
   }
 
   h3 {
     margin: 0 0 .65rem;
     color: var(--ink);
-    font: 1.65rem/1.1 var(--heading);
+    font: var(--section-size)/var(--section-line-height) var(--heading);
   }
 
   .muted {
@@ -163,7 +170,7 @@
   }
 
   .presence.online {
-    color: #b4cfb9;
+    color: var(--success);
   }
 
   @container (min-width: 42rem) {

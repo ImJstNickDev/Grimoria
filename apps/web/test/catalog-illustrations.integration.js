@@ -99,7 +99,8 @@ async function testDenial(browser, baseURL, status, stillAuthorized) {
 
     await page.goto('/');
     await page.getByRole('button', { name: /Campagna di prova/u }).click();
-    await page.getByRole('navigation', { name: 'Navigazione campagna' })
+    await page.locator('summary').filter({ hasText: /^Altre sezioni$/u }).press('Enter');
+    await page.getByRole('navigation', { name: 'Altre sezioni della campagna' })
       .getByRole('button', { name: 'Compendium', exact: true }).press('Enter');
     await page.getByRole('button', { name: /Tavolette di prova/u }).press('Enter');
     const detailHeading = page.getByRole('heading', { name: entry.name, exact: true });

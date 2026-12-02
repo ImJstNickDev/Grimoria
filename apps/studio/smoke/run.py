@@ -148,7 +148,7 @@ def stop(process, platform):
         process.wait(timeout=10)
 
 
-def check_launcher(process, result_path, version, revision, restore):
+def check_launcher(process, result_path, version, revision, restore, expected_theme):
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:
@@ -169,6 +169,8 @@ def check_launcher(process, result_path, version, revision, restore):
         raise RuntimeError("The client did not arm a beforeunload listener with user activation")
     if result.get("build") != f"Studio {version} · revisione {revision}":
         raise RuntimeError("The running Studio build did not identify the expected revision/version")
+    if result.get("theme") != expected_theme:
+        raise RuntimeError(f"Expected profile theme {expected_theme}, got {result.get('theme')}")
     if not result.get("onlyClientVisible"):
         raise RuntimeError("Studio kept another window visible after connecting")
     connected = f"Server {FIXTURE_VERSION} · revisione {FIXTURE_REVISION}"
@@ -205,6 +207,8 @@ def check_client(results, studio_version, phase):
         raise RuntimeError("The shared client did not render the requested server release")
     if result.get("ipc") != "undefined" or result.get("node") != ["undefined"] * 3:
         raise RuntimeError("The shared client exposed native launcher IPC or Node.js")
+    if result.get("colorScheme") != "dark":
+        raise RuntimeError("The launcher preference overrode the shared client's default theme")
     token = f"GrimoriaStudio/{studio_version}"
     if any(token not in result.get(key, "").split() for key in ("userAgent", "requestUserAgent")):
         raise RuntimeError("The remote browser session did not identify itself as the expected Studio version")
@@ -280,7 +284,8 @@ def check_appimage_rejects_unsandboxed_launch(app, directory, environment):
 
 
 @contextmanager
-def launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, label, restore=False):
+def launch(server, unavailable, redirected, broken, args, app, directory, environment, profile, label, restore=False,
+           expected_theme="light"):
     result_path = directory / f"{label}.json"
     flags = [f"--user-data-dir={profile}"]
     if args.platform == "linux":
@@ -307,7 +312,7 @@ def launch(server, unavailable, redirected, broken, args, app, directory, enviro
         failed = True
         try:
             print(f"Studio smoke: {label}, fixture {server.origin}", flush=True)
-            check_launcher(process, result_path, args.version, args.revision, restore)
+            check_launcher(process, result_path, args.version, args.revision, restore, expected_theme)
             phases = ("first opening", "reload") if restore else ("first opening", "replacement", "reload")
             for phase in phases:
                 check_client(server.webview_results, args.version, phase)
@@ -383,7 +388,7 @@ def main():
                                     cold_profile, f"first-run-{index}"):
                             if index == 1:
                                 with launch(other, unavailable, redirected, broken, args, app, directory, environment,
-                                            other_profile, "concurrent", restore=True):
+                                            other_profile, "concurrent", restore=True, expected_theme="dark"):
                                     pass
                         if (cold_profile / "server-url").read_text(encoding="utf-8") != server.origin:
                             raise RuntimeError("Studio did not keep the previously verified address")
@@ -392,7 +397,7 @@ def main():
                         pass
                     snapshot = profile_snapshot(profile)
                     with launch(other, unavailable, redirected, broken, args, app, directory, environment,
-                                other_profile, "isolated", restore=True):
+                                other_profile, "isolated", restore=True, expected_theme="dark"):
                         pass
                     if profile_snapshot(profile) != snapshot:
                         raise RuntimeError("Starting another Studio profile changed the first profile")

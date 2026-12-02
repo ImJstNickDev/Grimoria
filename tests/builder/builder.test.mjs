@@ -4,10 +4,11 @@ import { chromium } from 'playwright-core';
 import { catalogBatchJourney } from './catalog-batch.test.mjs';
 import { catalogLoadingJourney } from './catalog-loading.mjs';
 import { guidedExitJourney } from './exit-journey.mjs';
+import { campaignNavigationJourney, offlineThemeJourney, playerPreferencesJourney } from './workspace-journey.mjs';
 import {
   conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney,
   publishDefinition, publishedDraftJourney, responsiveSheets, resumeLegacyGuidedJourney,
-  selectionCardsJourney, simpleGuidedJourney, thumbnailJourney, v042DraftJourney,
+  selectionCardsJourney, simpleGuidedJourney, thumbnailJourney, v042DraftJourney, wizardProgressJourney,
 } from './journey.mjs';
 import {
   activateDraft, content, createDraft, draftChoice, physicalScores, provision, readSheet, saveDraft, woundedState,
@@ -18,6 +19,22 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
   t.after(() => browser.close());
   const environment = await provision(browser);
   const { path, dm, player, transcriber, reconstruction, challenger, legacy, ref, releases } = environment;
+
+  await t.test('Scheda e regia espongono i comandi consentiti e conservano il focus da tastiera', async () => {
+    await campaignNavigationJourney(environment);
+  });
+
+  await t.test('tema e densità persistono con la precedenza prevista fra account e campagna', async () => {
+    await playerPreferencesJourney(browser, environment);
+  });
+
+  await t.test('la PWA riapre offline in entrambi i temi e carica i caratteri locali', async () => {
+    await offlineThemeJourney(browser);
+  });
+
+  await t.test('le tappe raggiunte restano navigabili dopo salvataggio e riapertura', async () => {
+    await wizardProgressJourney(environment);
+  });
 
   await t.test('il Character Builder protegge la tappa e le bozze durante l’uscita', async () => {
     await guidedExitJourney(environment);

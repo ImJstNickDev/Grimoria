@@ -267,13 +267,15 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
       });
       await open(playerPage, '/');
       await playerPage.getByRole('button', { name: /Campagna di prova/u }).click();
-      await campaignPage(playerPage, 'Personaggi').click();
+      await campaignPage(playerPage, 'Scheda').click();
       await checkText(playerPage.getByLabel('Nome del personaggio'), button(playerPage, 'Crea personaggio'), 100, async value => {
         const reply = playerPage.waitForResponse(response => response.url().endsWith('/characters') && response.request().method() === 'POST');
         await button(playerPage, 'Crea personaggio').click();
         assert.equal((await (await reply).json()).name === value, true);
       });
-      await campaignPage(playerPage, 'Partecipanti').click();
+      await playerPage.getByText('Altre sezioni', { exact: true }).click();
+      await playerPage.getByRole('navigation', { name: 'Altre sezioni della campagna' })
+        .getByRole('button', { name: 'Partecipanti', exact: true }).click();
       await playerPage.getByLabel('Come vuoi apparire alla campagna?').selectOption('alias');
       await checkText(playerPage.getByLabel('Alias narrativo'), button(playerPage, 'Salva identità'), 100, async value => {
         const reply = playerPage.waitForResponse(response => response.url().endsWith('/identity') && response.request().method() === 'PUT');
@@ -321,13 +323,13 @@ export async function runWorkspaceRegression(browser, baseURL, setupToken, { upd
       await download.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.activeElement?.matches('[aria-label="Allegati"]'));
       await page.route('**/assets', async route => {
-        await workspacePage(page, 'Campagne').focus();
+        await button(page, 'Tutte le campagne').focus();
         return route.continue();
       }, { times: 1 });
       await field.focus();
       await upload('third.txt');
       await page.getByRole('link', { name: 'Scarica third.txt' }).waitFor();
-      assert.equal(await workspacePage(page, 'Campagne').evaluate(node => document.activeElement === node), true);
+      assert.equal(await button(page, 'Tutte le campagne').evaluate(node => document.activeElement === node), true);
       assert.equal(await field.evaluate(node => node.files[0]?.name), 'draft.txt');
       const assistantPage = await dm.newPage();
       await open(assistantPage, '/');

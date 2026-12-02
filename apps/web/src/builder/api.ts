@@ -119,13 +119,14 @@ export type Evaluation = {
 export type DraftMode = 'guided' | 'transcription';
 export type Draft = {
   wizardStep?: WizardStep | null;
+  wizardReached?: WizardStep[] | null;
   multiclass?: boolean | null;
   id: string; accountId: string; mode: DraftMode; revision: number; name: string; build: BuildInput;
   targetLevel: number; transcription?: Transcription | null; evaluation?: Evaluation | null; policy?: DraftPolicy;
   legacyCharacterId?: string | null; characterId: string | null; updatedAt: string;
   discardToken?: string;
 };
-export type DraftChanges = Pick<Draft, 'wizardStep' | 'multiclass' | 'revision' | 'name' | 'build' | 'targetLevel' | 'transcription' | 'policy'>;
+export type DraftChanges = Pick<Draft, 'wizardStep' | 'wizardReached' | 'multiclass' | 'revision' | 'name' | 'build' | 'targetLevel' | 'transcription' | 'policy'>;
 export type DraftSummary = Pick<Draft, 'id' | 'name' | 'mode' | 'characterId' | 'legacyCharacterId' | 'updatedAt' | 'accountId'>;
 export type SheetLifecycle = {
   deathState: 'alive' | 'pending' | 'finalized';

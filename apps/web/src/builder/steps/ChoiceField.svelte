@@ -129,12 +129,12 @@
     overflow-wrap: break-word;
   }
   .step-option:has(input:checked) {
-    border-color: var(--gold);
-    background: color-mix(in srgb, var(--gold) 9%, var(--surface));
+    border-color: var(--selection);
+    background: color-mix(in srgb, var(--selection) 10%, var(--surface));
   }
-  .step-option.invalid { border-color: var(--danger, #eb9191); }
+  .step-option.invalid { border-color: var(--error); }
   .step-option:has(input:focus-visible) {
-    outline: 2px solid var(--focus, var(--gold));
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
   .step-option label {
@@ -157,8 +157,8 @@
     margin: 0;
     clip-path: inset(50%);
   }
-  .option-selected { color: var(--gold); font-size: .75rem; }
-  .invalid .option-selected { color: var(--danger, #eb9191); }
+  .option-selected { color: var(--selection); font-size: .75rem; }
+  .invalid .option-selected { color: var(--error); }
   .option-actions { margin-inline-start: 4px; }
   .option-actions :global([aria-haspopup='dialog']) { position: relative; z-index: 2; }
   .option-problem, .option-body { flex: 1 1 100%; padding-block-end: 8px; }

@@ -27,7 +27,7 @@ Il backend è un monolite modulare e mantiene lo stato ufficiale. Un client invi
 
 La codebase Svelte condivide componenti, accesso alle API, protocollo realtime e moduli tra Web e desktop. Nella topologia proposta, i moduli frontend interrogano un’astrazione di piattaforma per le capability native. L’editor e la preparazione restano disponibili sul Web. Le azioni che richiedono un dispositivo fisico possono raggiungerlo attraverso il Bridge autorizzato.
 
-Il marchio Grimoria e i titoli usano Marcellus. Navigazione, etichette e controlli usano DM Sans. I brani narrativi e le descrizioni del Compendium usano Newsreader anche quando il giocatore apre la voce dal Builder. I font sono distribuiti con Grimoria e disponibili sulla LAN.
+Il [design system Arcane Editorial](design-system.md) definisce i ruoli tipografici, i temi e le regole della shell condivisa. I font sono distribuiti con Grimoria e disponibili sulla LAN.
 
 ## Istanza, campagna e accesso
 
@@ -79,7 +79,7 @@ Heartbeat, room, riconnessione e acknowledgement di Socket.IO assistono il trasp
 | Componente | Responsabilità proposta |
 | --- | --- |
 | Platform Core | [Contratti v0.2](platform-core.md) per account, membership, autorizzazioni, identità e rivelazioni, sessioni, realtime, presenza, impostazioni, notifiche, audit, asset e registro moduli. In seguito si aggiungono instradamento degli output e integrazioni. |
-| Application Shell e Presentation Controller | Navigazione e superfici per ruolo. Gestione centralizzata delle presentazioni prioritarie e del ritorno alla pagina precedente. |
+| Application Shell e Presentation Controller | La [shell di campagna](design-system.md) offre la navigazione per ruolo. La gestione centralizzata delle presentazioni prioritarie e del ritorno alla pagina precedente appartiene al futuro Presentation Controller. |
 | Feature Modules | RTDungeon, Character, VTT e Media possiedono pagine, API, eventi, persistenza e permessi del loro dominio. Scambiano dati mediante servizi ed eventi, evitando scritture sulle tabelle degli altri moduli. Riusano il registro compilato con abilitazione configurabile per istanza e campagna, nel rispetto delle dipendenze. |
 | Compendium e Rules Engine | Il Compendium fornisce contenuti e regole come dati. Il Rules Engine gestisce scelte, modificatori e validazione del dominio, con automatismi configurabili e correggibili dal Dungeon Master. Il Platform Core rimane indipendente dalle meccaniche di D&D. |
 | Director Core | Coordina i moduli e gli output mediante revisioni di Draft, Preview e Program, scene, Cue, transizioni e azioni live. Riceve lo stato effettivo degli output dagli adapter. |

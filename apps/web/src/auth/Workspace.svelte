@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import Campaigns from '../campaigns/Campaigns.svelte';
-  import NotificationInbox from '../live/NotificationInbox.svelte';
   import { createLiveClient, initialLiveState, type LiveState } from '../live/client';
   import Settings from '../settings/Settings.svelte';
   import { personalSettings } from '../settings/api';
@@ -16,15 +15,17 @@
     signingOut: boolean;
     logoutFailure: string;
     onSignOut: () => void;
+    onShowStatus: (trigger: HTMLButtonElement) => void;
     onAccountChange: () => void;
     dismissInvite: () => void;
     contextTitle: string;
     builderFocused?: boolean;
+    campaignActive?: boolean;
   }
   type Page = 'campaigns' | 'profile' | 'admin' | 'instance' | 'manuals';
 
-  let { account, invite, signingOut, logoutFailure, onSignOut, onAccountChange, dismissInvite,
-    contextTitle = $bindable(), builderFocused = $bindable(false) }: Props = $props();
+  let { account, invite, signingOut, logoutFailure, onSignOut, onShowStatus, onAccountChange, dismissInvite,
+    contextTitle = $bindable(), builderFocused = $bindable(false), campaignActive = $bindable(false) }: Props = $props();
   const pages: Record<Page, string> = {
     campaigns: 'Campagne',
     profile: 'Profilo',
@@ -56,6 +57,7 @@
 
   onDestroy(() => {
     builderFocused = false;
+    campaignActive = false;
     live.stop();
   });
 
@@ -139,7 +141,7 @@
 {/snippet}
 
 <div class="account-workspace" data-density={density}>
-  {#if !builderFocused}
+  {#if !campaignActive}
   <div class="workspace-bar">
     {@render navigation(false)}
     <details class="workspace-nav-mobile" bind:this={mobileNavigation}>
@@ -153,7 +155,6 @@
     </div>
   </div>
 
-  <NotificationInbox state={liveState} {live} />
   {#if logoutFailure}<p class="shell-alert" role="alert">{logoutFailure}</p>{/if}
   {#if invite?.kind === 'register'}
     <aside class="shell-panel shell-message">
@@ -166,7 +167,7 @@
   <div bind:this={content}>
     <div hidden={activePage !== 'campaigns'}>
       <Campaigns {account} pendingInvite={invite?.kind === 'campaign' ? invite.token : undefined} {dismissInvite} {live} {liveState}
-        {settingsRevision} bind:contextTitle={campaignTitle} bind:builderFocused />
+        {settingsRevision} bind:contextTitle={campaignTitle} bind:builderFocused bind:campaignActive {onShowStatus} />
     </div>
     {#if activePage !== 'campaigns'}
       <div class:instance-settings-page={activePage === 'instance'} bind:this={changingSection}>

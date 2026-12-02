@@ -55,7 +55,7 @@
 </script>
 
 {#if updateStatus.available || updateStatus.applying}
-  <section class="update-notice" aria-label="Aggiornamento di Grimoria">
+  <section class="update-notice" class:failed={updateStatus.failed} aria-label="Aggiornamento di Grimoria">
     <div role="status">
       <strong>Aggiornamento disponibile</strong>
       {#if updateStatus.applying}
@@ -66,7 +66,7 @@
         <p>L’aggiornamento non è riuscito. Riprova tra poco.</p>
       {/if}
     </div>
-    <button onclick={() => updates?.apply()} disabled={blocked || updateStatus.applying}>Aggiorna questa scheda</button>
+    <button class="shell-button shell-plain" type="button" onclick={() => updates?.apply()} disabled={blocked || updateStatus.applying}>Aggiorna questa scheda</button>
   </section>
 {/if}
 
@@ -78,20 +78,16 @@
     justify-content: space-between;
     gap: .5rem 1rem;
     padding: .85rem 1.15rem;
-    border-inline-start: 2px solid var(--gold);
-    background: var(--surface);
+    --notice-tone: var(--info);
+    border-inline-start: 2px solid var(--notice-tone);
+    background: color-mix(in srgb, var(--notice-tone) 7%, var(--bg));
     color: var(--ink);
   }
-  p { margin: .25rem 0 0; color: var(--muted); font-size: .92rem; }
-  button {
-    min-height: 2.75rem;
-    padding: .45rem .8rem;
-    border: 0;
-    border-radius: .38rem;
-    color: var(--gold);
-    background: var(--raised);
-    font-weight: 600;
+  .update-notice.failed { --notice-tone: var(--error); }
+  p {
+    margin: .25rem 0 0;
+    color: var(--muted);
+    font-size: .92rem;
+    overflow-wrap: anywhere;
   }
-  button:enabled:hover { color: var(--ink); }
-  button:disabled { color: var(--muted); }
 </style>
