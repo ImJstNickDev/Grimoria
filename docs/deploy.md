@@ -134,6 +134,22 @@ La migrazione 0025 aggiunge alle bozze il campo facoltativo per le tappe raggiun
 
 Riaprire l’istanza nel browser o nella PWA e provare il tema e la densità nelle impostazioni personali. Il tema è locale all’origine del sito. La densità segue l’account e gli eventuali valori di campagna e istanza. Riaprire una bozza guidata per verificare la tappa salvata e la navigazione dello stepper. Per il nuovo launcher offline, aggiornare anche il pacchetto di Studio della propria piattaforma. [Design system Arcane Editorial](design-system.md) · [Aggiornare Grimoria Studio](studio.md#pacchetti-e-verifica)
 
+### Aggiornare alla v0.5.0
+
+Con la v0.4.6 in esecuzione, eseguire il backup e verificarne il ripristino come descritto sopra. Chi usa un tag fisso può impostare `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.0` nel proprio `.env`. Con `latest` basta aggiornare lo stack.
+
+```sh
+docker compose pull
+docker compose up -d --wait
+docker compose ps -a
+```
+
+Verificare che `migrate` sia terminato con codice 0 e che `db` e `grimoria` siano sani. Aprire una scheda con il suo proprietario e controllare i PF e i riferimenti ai manuali. Lo storico di gioco inizia con le operazioni registrate dalla v0.5.0. Fuori sessione il Dungeon Master può correggere la scheda. Le modifiche di gioco dei giocatori fuori sessione richiedono l’abilitazione nelle impostazioni della campagna.
+
+I PF e le revisioni delle schede esistenti vengono conservati. La migrazione conserva le vecchie rivelazioni del nome con il relativo autore. Gli altri giocatori vedono le divulgazioni del proprietario quando è possibile verificare a quale personaggio e partecipazione erano rivolte. Se un destinatario precedente non vede più il nome, il proprietario può divulgarlo di nuovo dal profilo. Le divulgazioni fatte in passato dal Dungeon Master restano registrate.
+
+Per tornare alla v0.4.6, ripristinare il backup precedente in un volume separato e avviare lo stack con il tag `0.4.6`.
+
 ## Riavvio
 
 Per riavviare solo il server con lo schema già aggiornato, usare `docker compose restart grimoria`. Per riavviare tutto lo stack, usare `docker compose restart` con un'immagine che include i tentativi di connessione del migratore. Con l'immagine `0.1.0`, o se PostgreSQL impiega più tempo a tornare disponibile, usare `docker compose stop` seguito da `docker compose up -d --wait` per rispettare health check e dipendenze.

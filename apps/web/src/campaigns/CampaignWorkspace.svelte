@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, setContext, tick, untrack } from 'svelte';
   import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
   import RulePolicy from '../builder/RulePolicy.svelte';
   import { hasUnsavedWizardStep, newBuilderSession } from '../builder/draft-session';
@@ -13,6 +13,8 @@
   import { api } from '../ui/api';
   import HorizontalNavigation from '../ui/HorizontalNavigation.svelte';
   import Icon from '../ui/Icon.svelte';
+  import GameplayPolicyForm from '../game/GameplayPolicyForm.svelte';
+  import { createProfileDraftStore, profileDraftContext } from '../game/profile-draft';
   import CampaignAudit from './CampaignAudit.svelte';
   import CampaignInvites from './CampaignInvites.svelte';
   import Characters from './Characters.svelte';
@@ -42,6 +44,7 @@
   let assetsManagement = $state<boolean | null>(null);
   let density = $state<'comfortable' | 'compact'>('comfortable');
   let currentPage = $state<CampaignPage>();
+  let preferActiveSheet = $state(true);
   let revision = $state(0);
   let loadError = $state('');
   let problem = $state('');
@@ -68,9 +71,14 @@
   let seenRevision: number | undefined;
   let seenSettingsRevision = 0;
   let wasReconnecting = false;
+  let readySessionId: string | null | undefined;
   let focusedTitle = false;
   let openingCheckpoint: LiveCheckpoint | undefined;
   const requests = latestRequest();
+  const profileDrafts = createProfileDraftStore(() => campaign?.role === 'player' && people?.activeCharacterId
+    ? {campaignId, accountId: people.viewerAccountId, characterId: people.activeCharacterId}
+    : undefined);
+  setContext(profileDraftContext, profileDrafts);
   const studio = getInstallContext(navigator) === 'studio';
 
   const builderDirty = $derived(builderSession.buffer?.dirty || hasUnsavedWizardStep(builderSession.wizard) || builderSession.provisional !== null);
@@ -94,8 +102,9 @@
     if (campaign && !builderAvailable) builderSession = newBuilderSession();
   });
 
-  function clearProjection() {
+  function clearProjection(preserveProfileDraft = false) {
     requests.cancel();
+    if (!preserveProfileDraft) profileDrafts.clear();
     openingCheckpoint = undefined;
     campaign = null;
     people = null;
@@ -110,8 +119,8 @@
     onBack(true);
   }
 
-  async function refresh(clear = false, initial = false) {
-    if (clear) clearProjection();
+  async function refresh(clear = false, initial = false, preserveProfileDraft = false) {
+    if (clear) clearProjection(preserveProfileDraft);
     const request = requests.begin();
     const path = campaignPath(campaignId);
     loadError = '';
@@ -142,6 +151,7 @@
       assetsManagement = availablePages.some(page => page.id === 'assets') ? nextCampaign.role === 'dm' : null;
       campaign = nextCampaign;
       people = nextPeople;
+      profileDrafts.restrict();
       modules = nextModules.modules;
       density = nextDensity.effectiveDensity;
     } catch (error) {
@@ -156,9 +166,9 @@
     }
   }
 
-  function updated(clear = false) {
+  function updated(clear = false, preserveProfileDraft = false) {
     if (!clear) revision += 1;
-    void refresh(clear);
+    void refresh(clear, false, preserveProfileDraft);
   }
 
   function canLeavePage(next?: CampaignPage) {
@@ -185,13 +195,21 @@
   }
 
   async function navigate(page: CampaignPage) {
-    if (page !== currentPage && !canLeavePage(page)) return;
+    const openActiveSheet = campaign?.role === 'player' && page === 'characters';
+    const leavingCharacterView = openActiveSheet && (!preferActiveSheet || builderSession.view?.type === 'sheet');
+    if ((page !== currentPage || leavingCharacterView) && !canLeavePage(page)) return;
+    if (openActiveSheet) {
+      preferActiveSheet = true;
+      if (builderSession.view?.type === 'sheet') builderSession.view = null;
+    }
     if (secondaryNavigation) secondaryNavigation.open = false;
     currentPage = page;
     problem = '';
     confirmingEnd = false;
     await tick();
-    pageTitle?.focus();
+    const sheetTitle = page === 'characters' && characterPanel?.querySelector<HTMLElement>('.game-sheet-title');
+    if (sheetTitle) sheetTitle.focus();
+    else pageTitle?.focus();
   }
 
   function closeSecondaryNavigation(event: KeyboardEvent) {
@@ -265,6 +283,7 @@
     }
     if (state.status === 'reconnecting' && !wasReconnecting) {
       wasReconnecting = true;
+      readySessionId = undefined;
       untrack(() => {
         builderSession.needsReferenceCheck = true;
         clearProjection();
@@ -272,6 +291,8 @@
     } else if (state.status !== 'reconnecting') {
       wasReconnecting = false;
     }
+    const sessionChanged = state.status === 'ready' && readySessionId !== undefined && readySessionId !== state.sessionId;
+    if (state.status === 'ready') readySessionId = state.sessionId;
     const invalidation = state.invalidation;
     if (invalidation && invalidation.revision !== seenRevision) {
       seenRevision = invalidation.revision;
@@ -284,8 +305,11 @@
       if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed')) {
         untrack(() => {
           const concealed = invalidation.kinds.includes('catalog.concealed');
+          const membershipRevoked = invalidation.kinds.includes('membership.revoked');
           if (concealed || invalidation.reset) builderSession.needsReferenceCheck = true;
-          updated(invalidation.reset || invalidation.kinds.includes('membership.revoked') || concealed);
+          // A session transition still clears all server projections. The local
+          // typed patch is usable only after the new profile and epoch are read.
+          updated(invalidation.reset || membershipRevoked || concealed, sessionChanged && !membershipRevoked && !concealed);
         });
       }
     }
@@ -345,6 +369,7 @@
     window.addEventListener('online', foreground);
     return () => {
       disposed = true;
+      profileDrafts.clear();
       builderFocused = false;
       requests.cancel();
       document.removeEventListener('visibilitychange', foreground);
@@ -437,7 +462,7 @@
       {#if currentPage === 'characters' && people}
         <div bind:this={characterPanel}>
           <Characters bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision}
-            {builderAvailable} {compendiumAvailable} onUpdate={updated} />
+            {builderAvailable} {compendiumAvailable} bind:preferActiveSheet onUpdate={updated} />
         </div>
       {:else if currentPage === 'people' && people}
         <Participants bind:draft={identityDraft} {campaign} {people} {revision} onUpdate={updated} />
@@ -448,6 +473,7 @@
           onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
       {:else if currentPage === 'settings' && campaign.role === 'dm'}
         <Settings scope="campaign" {campaignId} onUpdate={updated} />
+        <GameplayPolicyForm {campaignId} {revision} onUpdate={updated} />
         {#if builderAvailable}<RulePolicy {campaignId} isDm {revision} onUpdate={updated} />{/if}
       {:else if currentPage === 'audit' && campaign.role === 'dm'}
         <CampaignAudit {campaignId} {revision} people={people?.people ?? []} />

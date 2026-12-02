@@ -4,11 +4,13 @@
   import type { Ability, CatalogOption, EntryRef, Evaluation, SheetReference } from './api';
   import { abilityAbbreviations, abilityLabels, abilityMethods, diagnosticLabel, proficiencyLabel, resourceLabel } from './labels';
 
-  let {evaluation, catalog = [], references = [], showIssues = true}: {
+  let {evaluation, catalog = [], references = [], showIssues = true, showClassLevels = true, showHitPoints = true}: {
     evaluation: Evaluation | null | undefined;
     catalog?: readonly CatalogOption[];
     references?: readonly SheetReference[];
     showIssues?: boolean;
+    showClassLevels?: boolean;
+    showHitPoints?: boolean;
   } = $props();
   const abilities = Object.keys(abilityLabels) as Ability[];
   const statLabels = [
@@ -36,7 +38,7 @@
       </ul>
     {/if}
   {/if}
-  {#if evaluation.classLevels.length}
+  {#if showClassLevels && evaluation.classLevels.length}
     <ul class="builder-chips" aria-label="Livelli per classe">
       {#each evaluation.classLevels as row (referenceKey(row.class))}
         <li>{named(row.class)} <strong>{row.level}</strong></li>
@@ -62,7 +64,7 @@
     <dl class="builder-stats">
       {#each statLabels as [key, label] (key)}
         {@const stat = baseValues[key]}
-        {#if stat && (key !== 'armor.class' || hasArmor)}
+        {#if stat && (key !== 'armor.class' || hasArmor) && (key !== 'hp.maximum' || showHitPoints)}
           <div>
             <dt>{label}</dt>
             <dd>{key === 'proficiency.bonus' ? signed(stat.value) : stat.value}{key === 'movement.walk' ? ' piedi' : ''}</dd>

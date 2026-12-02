@@ -31,6 +31,9 @@ export type Person = {
   accountName?: string;
   activeCharacterId?: string;
   characterName?: string;
+  characterClasses?: string[];
+  characterLevel?: number;
+  characterIllustrationUrl?: string;
   revealTargetId?: string;
 };
 export type People = { viewerAccountId: string; activeCharacterId: string | null; people: Person[] };

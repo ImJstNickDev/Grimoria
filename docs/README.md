@@ -16,7 +16,9 @@ La v0.4.4 separa la scelta del lignaggio e del livello dalla classe. La sequenza
 
 La v0.4.6 applica [Arcane Editorial](design-system.md) al Web, alla PWA e al launcher di Studio. Introduce Shadowfell e Celestia, la navigazione di campagna per ruolo e lo stepper del Character Builder. [Aggiornare alla v0.4.6](deploy.md#aggiornare-alla-v046)
 
-Il [ciclo v0.5.x — Session Cycle](session-cycle-v05.md) procede per release incrementali selezionate dalla pool approvata. La v0.5.0 è Character First: scheda, privacy, permessi, PF interattivi e fondamenta di storico e realtime. RTDungeon, Live (anche video e animazioni sincronizzate), Rules Engine completo, combattimento, economia e Game Clock fanno parte del ciclo; nessuna assegnazione anticipata alle release successive. La v0.6 orchestra i moduli con Director; la Mappa VTT resta v0.8.
+La v0.5.0 **Character First** apre la scheda attiva e introduce permessi di campagna e individuali, divulgazioni volontarie, PF interattivi e storico delle operazioni. Il [registro di copertura](../contracts/rules/README.md) identifica le meccaniche PF qualificate e i casi affidati al tavolo. [Aggiornare alla v0.5.0](deploy.md#aggiornare-alla-v050)
+
+Il [contratto del ciclo v0.5.x](session-cycle-v05.md) comprende RTDungeon, Live, Rules Engine, combattimento, economia e Game Clock. La prossima selezione dalla [Development Pool](https://github.com/ImJstNickDev/Grimoria/milestone/5) avverrà con Nico dopo la valutazione di Character First. La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |

@@ -8,6 +8,8 @@ Le prove ripercorrono la trascrizione di una scheda ferita, la pubblicazione di 
 
 Le prove delle anteprime contano i POST durante la digitazione nel profilo e i tocchi ravvicinati nel carrello. Chromium riceve anche risposte ritardate dopo una nuova scelta, un salvataggio, un cambio di bozza, un cambio dei pack, un occultamento, una riconnessione e la revoca dell’accesso. Una seconda sessione legge la bozza mentre l’anteprima è in corso e provoca un conflitto di revisione.
 
+Il collaudo Character First riusa una scheda guidata e una trascritta con quattro sessioni Chromium indipendenti. Verifica che il giocatore apra subito la propria scheda, che entrambi i Dungeon Master ricevano una correzione dei PF e che il giocatore escluso non riceva lo storico privato. Verifica anche due correzioni concorrenti, il retry dello stesso comando, il rientro dopo la disconnessione, la chiusura della sessione e la revoca dell’accesso.
+
 I pack di `fixtures/` contengono nomi, descrizioni e meccaniche di fantasia. `handbooks.json`, `supplement.json` e `homebrew.json` coprono più edizioni, dipendenze e provenienze. `atlas.json` aggiunge lignaggi, incantesimi con diversi criteri di eleggibilità e articoli acquistabili. `estuary.json` aggiunge sottoclassi con soglie diverse, un background moderno con aumenti annidati e uno legacy. `coast.json` aggiunge lingue condivise tra due gruppi, quattro stagioni, stili di combattimento e Maestrie d’arma. Il pacchetto ZIP `bank.zip` contiene due ritratti WebP geometrici, un background 2024 senza aumenti e articoli con prezzi molto grandi o frazionari. Il collaudo installa i pack tramite l’API Owner e genera account e inviti effimeri.
 
 ## Esecuzione locale

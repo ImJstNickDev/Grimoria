@@ -12,9 +12,14 @@ use super::{
     Problem, Result,
     auth::{authenticate, authenticate_in},
     campaigns::role_in,
-    events::{audit, invalidate, invalidate_for},
+    events::{invalidate, invalidate_for},
     options::require_module_tx,
 };
+
+mod disclosure;
+mod illustration;
+
+pub(crate) use disclosure::{invalidate_changed_stats, visible_stats};
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
@@ -35,10 +40,8 @@ pub fn routes() -> Router<PgPool> {
             "/api/v1/campaigns/{campaign}/characters/{character}/archive",
             post(archive_character),
         )
-        .route(
-            "/api/v1/campaigns/{campaign}/characters/{character}/reveal",
-            post(reveal_name),
-        )
+        .merge(disclosure::routes())
+        .merge(illustration::routes())
 }
 
 #[derive(Serialize)]
@@ -62,6 +65,12 @@ pub struct PersonView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub character_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_classes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_level: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_illustration_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reveal_target_id: Option<Uuid>,
 }
 
@@ -75,52 +84,11 @@ async fn get_people(
 }
 
 pub async fn project(pool: &PgPool, campaign: Uuid, viewer: Uuid) -> Result<PeopleView> {
-    let people = sqlx::query_as::<_, PersonView>(
-        "WITH viewer AS (
-            SELECT m.role, c.id AS active_character_id
-            FROM grimoria.memberships m
-            JOIN grimoria.accounts a ON a.id = m.account_id AND NOT a.suspended
-            LEFT JOIN grimoria.characters c ON c.campaign_id = m.campaign_id
-                AND c.account_id = m.account_id AND c.status = 'active' AND m.role = 'player'
-            WHERE m.campaign_id = $1 AND m.account_id = $2 AND m.revoked_at IS NULL
-        )
-        SELECT m.account_id, m.role,
-            CASE
-                WHEN m.role = 'dm' OR p.mode IS NULL OR p.mode = 'account' THEN a.name
-                WHEN p.mode = 'character' AND visibility.can_see_name THEN c.name
-                ELSE COALESCE(p.alias, 'Personaggio')
-            END AS display_name,
-            CASE WHEN m.role = 'dm' OR viewer.role = 'dm' OR m.account_id = $2
-                THEN a.name END AS account_name,
-            CASE WHEN viewer.role = 'dm' OR m.account_id = $2
-                THEN c.id END AS active_character_id,
-            CASE WHEN visibility.can_see_name THEN c.name END AS character_name,
-            c.reveal_target_id
-        FROM viewer
-        JOIN grimoria.memberships m ON m.campaign_id = $1 AND m.revoked_at IS NULL
-        JOIN grimoria.accounts a ON a.id = m.account_id AND NOT a.suspended
-        LEFT JOIN grimoria.public_identities p
-            ON p.campaign_id = m.campaign_id AND p.account_id = m.account_id
-        LEFT JOIN grimoria.characters c ON c.campaign_id = m.campaign_id
-            AND c.account_id = m.account_id AND c.status = 'active' AND m.role = 'player'
-        CROSS JOIN LATERAL (
-            SELECT c.id IS NOT NULL AND (
-                viewer.role = 'dm' OR m.account_id = $2 OR EXISTS (
-                    SELECT 1 FROM grimoria.character_disclosures d
-                    WHERE d.campaign_id = m.campaign_id AND d.subject_character_id = c.id
-                        AND d.field = 'name' AND (
-                            d.audience_character_id IS NULL
-                            OR d.audience_character_id = viewer.active_character_id
-                        )
-                )
-            ) AS can_see_name
-        ) visibility
-        ORDER BY m.role, m.account_id",
-    )
-    .bind(campaign)
-    .bind(viewer)
-    .fetch_all(pool)
-    .await?;
+    let people = sqlx::query_as::<_, PersonView>(include_str!("people/project.sql"))
+        .bind(campaign)
+        .bind(viewer)
+        .fetch_all(pool)
+        .await?;
     let me = people
         .iter()
         .find(|person| person.account_id == viewer)
@@ -501,102 +469,4 @@ async fn invalidate_character_lists(
         invalidate_for(tx, campaign, account).await?;
     }
     Ok(())
-}
-
-#[derive(Deserialize)]
-#[serde(
-    tag = "audience",
-    rename_all = "lowercase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-enum RevealAudience {
-    Campaign,
-    Character { target_id: Uuid },
-}
-
-#[derive(sqlx::FromRow)]
-struct RevealCharacter {
-    id: Uuid,
-    account_id: Uuid,
-    reveal_target_id: Uuid,
-}
-
-#[derive(Serialize)]
-struct Revelation {
-    revealed: bool,
-}
-
-async fn reveal_name(
-    State(pool): State<PgPool>,
-    Path((campaign, character)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
-    Json(audience): Json<RevealAudience>,
-) -> Result<Json<Revelation>> {
-    let target_id = match audience {
-        RevealAudience::Campaign => None,
-        RevealAudience::Character { target_id } => Some(target_id),
-    };
-    let mut tx = pool.begin().await?;
-    let actor = authenticate_in(&mut tx, &headers).await?;
-    let role = role_in(&mut tx, campaign, actor.id).await?;
-
-    // Lock both characters in the same order, including for simultaneous reciprocal grants.
-    let characters = sqlx::query_as::<_, RevealCharacter>(
-        "SELECT c.id, c.account_id, c.reveal_target_id
-        FROM grimoria.characters c
-        JOIN grimoria.memberships m ON m.campaign_id = c.campaign_id
-            AND m.account_id = c.account_id AND m.role = 'player' AND m.revoked_at IS NULL
-        JOIN grimoria.accounts a ON a.id = c.account_id AND NOT a.suspended
-        WHERE c.campaign_id = $1 AND c.status = 'active'
-            AND (c.id = $2 OR c.reveal_target_id = $3)
-        ORDER BY c.id FOR UPDATE OF c",
-    )
-    .bind(campaign)
-    .bind(character)
-    .bind(target_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    characters
-        .iter()
-        .find(|source| source.id == character && (role == "dm" || source.account_id == actor.id))
-        .ok_or_else(Problem::missing)?;
-    let target = target_id
-        .map(|id| {
-            characters
-                .iter()
-                .find(|target| target.reveal_target_id == id)
-                .ok_or_else(Problem::missing)
-        })
-        .transpose()?;
-    let inserted = sqlx::query(
-        "INSERT INTO grimoria.character_disclosures
-            (campaign_id, subject_character_id, field, audience_character_id, created_by)
-        VALUES ($1, $2, 'name', $3, $4)
-        ON CONFLICT (campaign_id, subject_character_id, field, audience_character_id) DO NOTHING",
-    )
-    .bind(campaign)
-    .bind(character)
-    .bind(target.map(|target| target.id))
-    .bind(actor.id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    if inserted != 0 {
-        audit(
-            &mut tx,
-            actor.id,
-            Some(campaign),
-            "character.name.reveal",
-            character,
-        )
-        .await?;
-        if let Some(target) = target {
-            invalidate_for(&mut tx, campaign, target.account_id).await?;
-        } else {
-            invalidate(&mut tx, campaign).await?;
-        }
-    }
-    tx.commit().await?;
-    Ok(Json(Revelation { revealed: true }))
 }

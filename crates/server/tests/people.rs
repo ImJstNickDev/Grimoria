@@ -299,6 +299,24 @@ async fn name_grants_follow_the_exact_active_character_and_respect_revocation(db
     let other = actor(&db, "fixture-other", "Altro giocatore").await;
     let campaign = campaign(&db, &dm, &[&source, &recipient, &other]).await;
     let identity_url = format!("{campaign}/identity");
+    assert_eq!(
+        request(
+            &app,
+            &source,
+            "PUT",
+            &identity_url,
+            json!({"mode":"character","alias":"Penombra"}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    for viewer in [&source, &dm] {
+        assert_eq!(
+            person(&roster(&app, viewer, &campaign).await, &source)["displayName"],
+            "Penombra"
+        );
+    }
     let name = "Nome personaggio riservato";
     let subject = create(&app, &source, &campaign, name).await;
     let recipient_character = create(&app, &recipient, &campaign, "Primo destinatario").await;
@@ -316,15 +334,6 @@ async fn name_grants_follow_the_exact_active_character_and_respect_revocation(db
         );
     }
 
-    let (status, _) = request(
-        &app,
-        &source,
-        "PUT",
-        &identity_url,
-        json!({ "mode": "character", "alias": "Penombra" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
     let before = roster(&app, &recipient, &campaign).await;
     let hidden = person(&before, &source);
     assert_eq!(hidden["displayName"], "Penombra");
@@ -453,6 +462,24 @@ async fn name_grants_follow_the_exact_active_character_and_respect_revocation(db
         )
         .await
         .0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        !roster(&app, &other, &campaign)
+            .await
+            .to_string()
+            .contains(name)
+    );
+    assert_eq!(
+        request(
+            &app,
+            &source,
+            "POST",
+            &reveal_url,
+            json!({ "audience": "campaign" })
+        )
+        .await
+        .0,
         StatusCode::OK
     );
     for viewer in [&recipient, &other] {
@@ -482,6 +509,38 @@ async fn name_grants_follow_the_exact_active_character_and_respect_revocation(db
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(!denied.to_string().contains(name));
+
+    // Changing the subject's owner never transfers the previous account's consent.
+    let successor = actor(&db, "fixture-successor", "Nuovo proprietario").await;
+    let campaign_id = Uuid::parse_str(campaign.rsplit('/').next().unwrap()).unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.memberships (campaign_id,account_id,role) VALUES($1,$2,'player')",
+    )
+    .bind(campaign_id)
+    .bind(successor.id)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE grimoria.characters SET account_id = $1 WHERE campaign_id = $2 AND id = $3",
+    )
+    .bind(successor.id)
+    .bind(campaign_id)
+    .bind(Uuid::parse_str(&subject).unwrap())
+    .execute(&db)
+    .await
+    .unwrap();
+    let after_transfer = roster(&app, &other, &campaign).await;
+    assert!(
+        person(&after_transfer, &successor)
+            .get("characterName")
+            .is_none()
+    );
+    assert!(!after_transfer.to_string().contains(name));
+    assert_eq!(
+        person(&roster(&app, &dm, &campaign).await, &successor)["characterName"],
+        name,
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -752,4 +811,574 @@ async fn retracting_a_catalog_entry_filters_saved_projections_but_keeps_sheet_pi
     .await
     .unwrap();
     assert_eq!(remaining, 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn owner_disclosures_scope_each_field_and_retire_image_urls(db: PgPool) {
+    use serde_json::json;
+
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let (app, _web) = app(db.clone());
+    let dm = actor(&db, "fixture-dm", "Il Dungeon Master").await;
+    let dm2 = actor(&db, "fixture-dm-two", "Il Dungeon Master II").await;
+    let owner = actor(&db, "fixture-owner", "Proprietario").await;
+    let friend = actor(&db, "fixture-friend", "Destinatario").await;
+    let peer = actor(&db, "fixture-peer", "Altro giocatore").await;
+    let campaign = campaign(&db, &dm, &[&owner, &friend, &peer]).await;
+    let campaign_id = Uuid::parse_str(campaign.rsplit('/').next().unwrap()).unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.memberships (campaign_id,account_id,role) VALUES($1,$2,'dm')",
+    )
+    .bind(campaign_id)
+    .bind(dm2.id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let owner_pc = create(&app, &owner, &campaign, "Nome riservato").await;
+    let friend_pc = create(&app, &friend, &campaign, "Prima identità").await;
+    let peer_pc = create(&app, &peer, &campaign, "Altra identità").await;
+    for (account, pc) in [
+        (&owner, &owner_pc),
+        (&friend, &friend_pc),
+        (&peer, &peer_pc),
+    ] {
+        assert_eq!(
+            transition(&app, account, &campaign, pc, "activate").await.0,
+            StatusCode::OK
+        );
+    }
+    sqlx::query(
+        "INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+         VALUES($1,$2,$3,'transcription',$4,$5)",
+    )
+    .bind(Uuid::parse_str(&owner_pc).unwrap())
+    .bind(campaign_id)
+    .bind(owner.id)
+    .bind(json!({"profile":{"backstory":"Storia riservata"}}))
+    .bind(json!({"level":7,"hitPoints":{"current":19,"maximum":28}}))
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // A migrated legacy group grant without a proven recipient is historical.
+    sqlx::query(
+        "INSERT INTO grimoria.character_disclosures
+            (campaign_id,subject_character_id,field,created_by,owner_joined_at)
+         SELECT campaign_id,$3,'name',account_id,joined_at FROM grimoria.memberships
+         WHERE campaign_id = $1 AND account_id = $2",
+    )
+    .bind(campaign_id)
+    .bind(owner.id)
+    .bind(Uuid::parse_str(&owner_pc).unwrap())
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let grants = format!("{campaign}/characters/{owner_pc}/disclosures");
+    let artwork = format!("{campaign}/characters/{owner_pc}/illustration");
+    let (status, view) = request(&app, &owner, "GET", &grants, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["grants"], json!([]));
+    let epoch = &view["membershipEpoch"];
+    assert!(epoch.is_string());
+    assert_eq!(view["availableFields"], json!(["name", "level"]));
+    for other in [&dm, &dm2, &friend] {
+        assert_eq!(
+            request(&app, other, "GET", &grants, Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    let target = person(&roster(&app, &owner, &campaign).await, &friend)["revealTargetId"].clone();
+    let level = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"field":"level",
+                       "audience":"character","targetId":target});
+    for other in [&dm, &dm2, &friend] {
+        assert_eq!(
+            request(&app, other, "PUT", &grants, level.clone()).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            request(&app, &owner, "PUT", &grants, level.clone()).await.0,
+            StatusCode::OK
+        );
+    }
+    let view = roster(&app, &friend, &campaign).await;
+    let authorized = person(&view, &owner);
+    assert_eq!(authorized["characterLevel"], 7);
+    assert!(authorized.get("characterName").is_none());
+    assert!(authorized.get("characterClasses").is_none());
+    assert!(authorized.get("hitPoints").is_none());
+    assert!(!view.to_string().contains("Storia riservata"));
+    assert!(
+        person(&roster(&app, &peer, &campaign).await, &owner)
+            .get("characterLevel")
+            .is_none()
+    );
+    assert_eq!(
+        person(&roster(&app, &dm2, &campaign).await, &owner)["characterName"],
+        "Nome riservato"
+    );
+
+    // This image file includes a private PNG Title text chunk.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAJHRFWHRUaXRsZQBEYXRpIHJpc2VydmF0aSBkZWwgcGVyc29uYWdnaW9q5g1xAAAAAElFTkSuQmCC";
+    let upload = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,
+                        "expectedToken":null,"mediaType":"image/png","content":PNG});
+    assert_eq!(
+        request(&app, &dm, "PUT", &artwork, upload.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let sync_path = format!("{campaign}/sync");
+    let (_, sync) = request(&app, &owner, "GET", &sync_path, Value::Null).await;
+    let previous_cursor = sync["sync"]["cursor"].as_str().unwrap();
+    let (status, stored) = request(&app, &owner, "PUT", &artwork, upload.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let (_, synced) = request(
+        &app,
+        &owner,
+        "GET",
+        &format!("{sync_path}?cursor={previous_cursor}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(synced["sync"]["mode"], "replay");
+    assert_eq!(
+        synced["sync"]["events"][0]["kind"],
+        "character.sheet_changed"
+    );
+    let url = stored["url"].as_str().unwrap();
+    assert!(url.starts_with(&format!("{campaign}/people/illustrations/")));
+    assert!(!url.contains(&owner_pc));
+    assert_eq!(
+        request(&app, &owner, "PUT", &artwork, upload.clone())
+            .await
+            .1,
+        stored
+    );
+    let mut changed_expectation = upload;
+    changed_expectation["expectedToken"] = json!(url.rsplit('/').next().unwrap());
+    assert_eq!(
+        request(&app, &owner, "PUT", &artwork, changed_expectation)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        request(&app, &friend, "GET", url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(
+        request(&app, &friend, "GET", &artwork, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, config) = request(&app, &owner, "GET", &grants, Value::Null).await;
+    let token = url.rsplit('/').next().unwrap();
+    assert_eq!(config["illustrationToken"], token);
+
+    let share = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"field":"illustration","expectedIllustrationToken":token,
+                       "audience":"campaign"});
+    assert_eq!(
+        request(&app, &owner, "PUT", &grants, share.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        person(&roster(&app, &peer, &campaign).await, &owner)["characterIllustrationUrl"],
+        url
+    );
+    let pixels = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(url)
+                .header(header::COOKIE, &peer.cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pixels.status(), StatusCode::OK);
+    assert_eq!(pixels.headers()[header::CONTENT_TYPE], "image/png");
+    assert!(
+        pixels.headers()[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    assert!(
+        pixels.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .contains("illustrazione.png")
+    );
+    let pixels = to_bytes(pixels.into_body(), 4096).await.unwrap();
+    let private_title = b"Dati riservati del personaggio";
+    assert!(
+        !pixels
+            .windows(private_title.len())
+            .any(|part| part == private_title)
+    );
+    let (_, assets) = request(&app, &dm, "GET", &format!("{campaign}/assets"), Value::Null).await;
+    assert!(!assets.to_string().contains(url.rsplit('/').next().unwrap()));
+
+    // Neither a new active character nor a new enrollment can inherit the old audience.
+    assert_eq!(
+        transition(&app, &friend, &campaign, &friend_pc, "archive")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let new_pc = create(&app, &friend, &campaign, "Identità successiva").await;
+    assert_eq!(
+        transition(&app, &friend, &campaign, &new_pc, "activate")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(&app, &friend, "GET", url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        person(&roster(&app, &friend, &campaign).await, &owner)
+            .get("characterLevel")
+            .is_none()
+    );
+    let old_peer_target =
+        person(&roster(&app, &owner, &campaign).await, &peer)["revealTargetId"].clone();
+    sqlx::query("UPDATE grimoria.memberships SET joined_at = clock_timestamp() WHERE campaign_id=$1 AND account_id=$2")
+        .bind(campaign_id)
+        .bind(peer.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_ne!(
+        person(&roster(&app, &owner, &campaign).await, &friend)["revealTargetId"],
+        target
+    );
+    assert_ne!(
+        person(&roster(&app, &owner, &campaign).await, &peer)["revealTargetId"],
+        old_peer_target,
+    );
+    let stale_target = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"field":"level",
+                              "audience":"character","targetId":old_peer_target});
+    assert_eq!(
+        request(&app, &owner, "PUT", &grants, stale_target).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, &peer, "GET", url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, &owner, "PUT", &grants, share.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(&app, &peer, "GET", url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let regrant = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"field":"illustration","expectedIllustrationToken":token,
+                         "audience":"campaign"});
+    assert_eq!(
+        request(&app, &owner, "PUT", &grants, regrant).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        person(&roster(&app, &peer, &campaign).await, &owner)["characterIllustrationUrl"],
+        url
+    );
+
+    let revoke = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"field":"illustration","expectedIllustrationToken":token,
+                        "audience":"campaign"});
+    assert_eq!(
+        request(&app, &owner, "DELETE", &grants, revoke).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(&app, &peer, "GET", url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        person(&roster(&app, &owner, &campaign).await, &owner)["characterIllustrationUrl"],
+        url
+    );
+
+    let replacement = json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"expectedToken":token,"mediaType":"image/png",
+        "content":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC"
+    });
+    let (status, replaced) = request(&app, &owner, "PUT", &artwork, replacement).await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    let new_url = replaced["url"].as_str().unwrap();
+    assert_ne!(new_url, url);
+    let stale_grant = json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,
+        "field":"illustration","expectedIllustrationToken":token,"audience":"campaign"
+    });
+    assert_eq!(
+        request(&app, &owner, "PUT", &grants, stale_grant).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let stale_remove = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"expectedToken":token});
+    assert_eq!(
+        request(&app, &owner, "DELETE", &artwork, stale_remove)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        request(&app, &owner, "GET", url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, &peer, "GET", new_url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, &dm2, "GET", &artwork, Value::Null).await.1["url"],
+        new_url
+    );
+    sqlx::query("UPDATE grimoria.memberships SET joined_at = clock_timestamp() WHERE campaign_id=$1 AND account_id=$2")
+        .bind(campaign_id)
+        .bind(owner.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let stale_enrollment = json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,
+        "field":"illustration","expectedIllustrationToken":token,"audience":"campaign"
+    });
+    let (status, problem) = request(&app, &owner, "PUT", &grants, stale_enrollment).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["error"]["code"], "membership_changed");
+    sqlx::query("UPDATE grimoria.characters SET status = 'archived' WHERE id = $1")
+        .bind(Uuid::parse_str(&owner_pc).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        request(&app, &owner, "GET", &artwork, Value::Null).await.1["url"],
+        new_url
+    );
+    assert_eq!(
+        request(&app, &dm2, "GET", &artwork, Value::Null).await.1["url"],
+        new_url
+    );
+    assert_eq!(
+        request(&app, &peer, "GET", &artwork, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    for reader in [&owner, &dm2] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(new_url)
+                    .header(header::COOKIE, &reader.cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn class_disclosure_keeps_versioned_catalog_permissions_and_history_scope(db: PgPool) {
+    use serde_json::json;
+
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let (app, _web) = app(db.clone());
+    let dm = actor(&db, "fixture-dm", "Il Dungeon Master").await;
+    let owner = actor(&db, "fixture-owner", "Proprietario").await;
+    let friend = actor(&db, "fixture-friend", "Destinatario").await;
+    let peer = actor(&db, "fixture-peer", "Altro giocatore").await;
+    let campaign = campaign(&db, &dm, &[&owner, &friend, &peer]).await;
+    let campaign_id = Uuid::parse_str(campaign.rsplit('/').next().unwrap()).unwrap();
+    let owner_pc = create(&app, &owner, &campaign, "Nome riservato").await;
+    let friend_pc = create(&app, &friend, &campaign, "Identità destinatario").await;
+    let peer_pc = create(&app, &peer, &campaign, "Identità esclusa").await;
+    for (account, pc) in [
+        (&owner, &owner_pc),
+        (&friend, &friend_pc),
+        (&peer, &peer_pc),
+    ] {
+        assert_eq!(
+            transition(&app, account, &campaign, pc, "activate").await.0,
+            StatusCode::OK
+        );
+    }
+
+    let class_references = ["class.test.mapper", "class.test.secret", "class.test.mapper"]
+        .map(|entry| json!({"entryId":entry,"packId":"fixture.classes","packVersion":"1.0.0","revision":1}));
+    let release = Uuid::new_v4();
+    sqlx::query(
+        "WITH pack AS (
+            INSERT INTO grimoria.catalog_packs (id,pack_id)
+            VALUES (gen_random_uuid(),'fixture.classes')
+            RETURNING id,pack_id
+         )
+         INSERT INTO grimoria.catalog_releases (id,pack_key,pack_id,version,name,manifest,digest)
+         SELECT $1,id,pack_id,'1.0.0','Manuale di prova','{}',repeat('0',64) FROM pack",
+    )
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
+            SELECT id,'test','Fonte di prova','2024','phb' FROM grimoria.catalog_releases;
+         INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+            SELECT pack_key, entry.id, 1, entry.id FROM grimoria.catalog_releases
+            CROSS JOIN (VALUES ('class.test.mapper'), ('class.test.secret')) entry(id);
+         INSERT INTO grimoria.catalog_entries (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+            SELECT r.id,r.pack_key,v.entry_id,'test','class',v.revision,v.fingerprint,
+                CASE WHEN v.entry_id = 'class.test.secret' THEN 'dm' ELSE 'public' END,'{}'
+            FROM grimoria.catalog_releases r JOIN grimoria.catalog_revisions v USING (pack_key);
+         INSERT INTO grimoria.catalog_translations (release_id,entry_id,language,name,description,aliases)
+            SELECT release_id,entry_id,'it',
+                CASE WHEN entry_id = 'class.test.secret' THEN 'Classe segreta' ELSE 'Cartografo' END,
+                'Descrizione riservata alla voce','{}' FROM grimoria.catalog_entries",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let owner_character = Uuid::parse_str(&owner_pc).unwrap();
+    sqlx::query(
+        "WITH sheet AS (
+            INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+            VALUES($1,$2,$3,'guided',$4,$5) RETURNING character_id,campaign_id,account_id
+         )
+         INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+         SELECT gen_random_uuid(),s.campaign_id,s.account_id,s.character_id,'character:' || s.character_id,
+                e.release_id,e.entry_id,e.revision
+         FROM sheet s CROSS JOIN grimoria.catalog_entries e WHERE e.release_id = $6",
+    )
+    .bind(owner_character)
+    .bind(campaign_id)
+    .bind(owner.id)
+    .bind(json!({"classes":class_references,"profile":{"backstory":"Storia riservata"}}))
+    .bind(json!({"level":3,"hitPoints":{"current":19,"maximum":28}}))
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let endpoint = format!("{campaign}/characters/{owner_pc}/disclosures");
+    let (_, config) = request(&app, &owner, "GET", &endpoint, Value::Null).await;
+    let epoch = &config["membershipEpoch"];
+    let target = person(&roster(&app, &owner, &campaign).await, &friend)["revealTargetId"].clone();
+    let share = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"field":"class",
+                       "audience":"character","targetId":target});
+    let (status, config) = request(&app, &owner, "PUT", &endpoint, share.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{config}");
+    assert_eq!(config["grants"][0]["targetId"], target);
+    let friend_view = roster(&app, &friend, &campaign).await;
+    assert_eq!(
+        person(&friend_view, &owner)["characterClasses"],
+        json!(["Cartografo"])
+    );
+    assert!(person(&friend_view, &owner).get("characterLevel").is_none());
+    for secret in [
+        "class.test.mapper",
+        "class.test.secret",
+        "Classe segreta",
+        "Nome riservato",
+        "Storia riservata",
+        "Descrizione riservata alla voce",
+    ] {
+        assert!(!friend_view.to_string().contains(secret));
+    }
+    assert!(
+        person(&roster(&app, &peer, &campaign).await, &owner)
+            .get("characterClasses")
+            .is_none()
+    );
+    assert_eq!(
+        person(&roster(&app, &dm, &campaign).await, &owner)["characterClasses"],
+        json!(["Cartografo", "Classe segreta"])
+    );
+
+    let history = format!("{campaign}/history");
+    let (_, friend_events) = request(&app, &friend, "GET", &history, Value::Null).await;
+    let shared = &friend_events["events"][0];
+    assert_eq!(shared["kind"], "character.disclosure.granted");
+    assert_eq!(shared["after"], json!({"field":"class","value":null}));
+    for attribute in [
+        "actorId",
+        "characterId",
+        "commandId",
+        "correlationId",
+        "before",
+    ] {
+        assert!(shared.get(attribute).is_none());
+    }
+    let (_, peer_events) = request(&app, &peer, "GET", &history, Value::Null).await;
+    assert_eq!(peer_events["events"], json!([]));
+    let (_, owner_events) = request(&app, &owner, "GET", &history, Value::Null).await;
+    assert_eq!(owner_events["events"][0]["after"]["field"], "class");
+
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entry_revelations
+             (campaign_id,account_id,release_id,entry_id,membership_joined_at)
+         SELECT $1,$2,$3,'class.test.secret',joined_at FROM grimoria.memberships
+         WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(campaign_id)
+    .bind(friend.id)
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        person(&roster(&app, &friend, &campaign).await, &owner)["characterClasses"],
+        json!(["Cartografo", "Classe segreta"])
+    );
+    sqlx::query("DELETE FROM grimoria.catalog_entry_revelations WHERE account_id=$1")
+        .bind(friend.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        person(&roster(&app, &friend, &campaign).await, &owner)["characterClasses"],
+        json!(["Cartografo"])
+    );
+
+    let revoke = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"field":"class",
+                        "audience":"character","targetId":target});
+    assert_eq!(
+        request(&app, &owner, "DELETE", &endpoint, revoke).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(&app, &owner, "PUT", &endpoint, share).await.0,
+        StatusCode::OK
+    );
+    assert!(
+        person(&roster(&app, &friend, &campaign).await, &owner)
+            .get("characterClasses")
+            .is_none()
+    );
+    let (_, friend_events) = request(&app, &friend, "GET", &history, Value::Null).await;
+    assert_eq!(friend_events["events"], json!([]));
+    let (_, dm_events) = request(&app, &dm, "GET", &history, Value::Null).await;
+    assert_eq!(dm_events["events"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        dm_events["events"][0]["kind"],
+        "character.disclosure.revoked"
+    );
+    assert_eq!(
+        dm_events["events"][1]["kind"],
+        "character.disclosure.granted"
+    );
 }

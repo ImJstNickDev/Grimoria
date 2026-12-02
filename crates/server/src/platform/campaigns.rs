@@ -286,7 +286,7 @@ async fn lock_campaign(
         .await?)
 }
 
-async fn authorize_dm_write(
+pub(super) async fn authorize_dm_write(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
     account: Uuid,

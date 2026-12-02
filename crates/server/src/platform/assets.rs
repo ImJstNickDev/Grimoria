@@ -9,7 +9,7 @@ use axum::{
     routing::{delete, get, put},
 };
 use base64::{Engine as _, engine::general_purpose};
-use image::{ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Semaphore;
@@ -25,7 +25,7 @@ use super::{
 
 const MODULE: &str = "campaign-assets";
 const MAX_BYTES: usize = 5 * 1024 * 1024;
-const MAX_UPLOAD_BODY: usize = MAX_BYTES.div_ceil(3) * 4 + 4096;
+pub(super) const MAX_UPLOAD_BODY: usize = MAX_BYTES.div_ceil(3) * 4 + 4096;
 const MAX_IMAGE_DIMENSION: u32 = 4096;
 
 static UPLOAD_SLOTS: Semaphore = Semaphore::const_new(2);
@@ -145,11 +145,15 @@ async fn content(
     .ok_or_else(Problem::missing)?;
     tx.commit().await?;
 
-    let content_type = match media_type.as_str() {
+    file_response(&name, &media_type, bytes)
+}
+
+pub(super) fn file_response(name: &str, media_type: &str, bytes: Vec<u8>) -> Result<Response> {
+    let content_type = match media_type {
         "text/plain" => HeaderValue::from_static("text/plain; charset=utf-8"),
-        _ => HeaderValue::from_str(&media_type).map_err(|_| Problem::internal())?,
+        _ => HeaderValue::from_str(media_type).map_err(|_| Problem::internal())?,
     };
-    let disposition = disposition(&name, media_type.starts_with("image/"));
+    let disposition = disposition(name, media_type.starts_with("image/"));
     let headers = [
         (header::CONTENT_TYPE, content_type),
         (header::CONTENT_DISPOSITION, disposition),
@@ -451,15 +455,7 @@ fn validate_upload(
         ));
     }
     if let Some(format) = format {
-        let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
-        limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
-        limits.max_alloc = Some(96 * 1024 * 1024);
-        reader.limits(limits);
-        reader
-            .decode()
-            .map_err(|_| Problem::bad("Immagine non valida o oltre 4096 × 4096 pixel."))?;
+        decode_image(&bytes, format)?;
     } else if mime == "application/pdf" {
         if !has_pdf_structure(&bytes) {
             return Err(Problem::bad("Il file non è un PDF riconoscibile."));
@@ -471,6 +467,56 @@ fn validate_upload(
         return Err(Problem::bad("Il file di testo deve usare UTF-8."));
     }
     Ok((name.to_owned(), media_type, bytes))
+}
+
+fn decode_image(bytes: &[u8], format: ImageFormat) -> Result<DynamicImage> {
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|_| Problem::bad("Immagine non valida o oltre 4096 × 4096 pixel."))
+}
+
+/// Decode and re-encode identity artwork so metadata such as an image title,
+/// GPS location or original author never travels with a disclosed file.
+pub(super) async fn sanitize_illustration(media_type: &str, content: String) -> Result<Vec<u8>> {
+    let format = match media_type {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" => ImageFormat::Jpeg,
+        "image/webp" => ImageFormat::WebP,
+        _ => return Err(Problem::bad("Usa un’immagine PNG, JPEG o WebP.")),
+    };
+    let permit = tokio::time::timeout(Duration::from_secs(5), UPLOAD_SLOTS.acquire())
+        .await
+        .map_err(|_| Problem::rate_limited())?
+        .map_err(|_| Problem::internal())?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let error =
+            || Problem::bad("Il file deve avere una dimensione compresa tra 1 byte e 5 MiB.");
+        let bytes = general_purpose::STANDARD
+            .decode(content)
+            .map_err(|_| Problem::bad("Contenuto del file non valido."))?;
+        if !(1..=MAX_BYTES).contains(&bytes.len()) {
+            return Err(error());
+        }
+        let image = decode_image(&bytes, format)?;
+        let mut encoded = Cursor::new(Vec::new());
+        image
+            .write_to(&mut encoded, format)
+            .map_err(|_| Problem::bad("Il formato dell’immagine non è compatibile."))?;
+        let encoded = encoded.into_inner();
+        if !(1..=MAX_BYTES).contains(&encoded.len()) {
+            return Err(error());
+        }
+        Ok(encoded)
+    })
+    .await
+    .map_err(|_| Problem::internal())?
 }
 
 fn has_pdf_structure(bytes: &[u8]) -> bool {

@@ -6,7 +6,7 @@ mod lifecycle;
 mod migration;
 mod performance;
 mod policy;
-mod profile;
+pub(super) mod profile;
 mod projection;
 mod storage;
 mod transcription;
