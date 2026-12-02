@@ -26,6 +26,17 @@ async ({ server, unavailable, redirected, broken, layout, expected, control }, p
 
   if (phase === 'zoom-setup') {
     await waitFor(() => !connect.disabled, 'Connessione non inizializzata.');
+    for (const [element, family, weight] of [
+      [document.querySelector('h1'), 'Marcellus', 400],
+      [address, 'DM Sans', 400],
+      [connect, 'DM Sans', 600],
+    ]) {
+      const style = getComputedStyle(element);
+      const faces = await document.fonts.load(`${weight} 1rem "${family}"`, 'Grimoria · È già qui');
+      if (style.fontFamily.split(',')[0].replaceAll('"', '') !== family || faces.length !== 1) {
+        throw new Error(`Carattere locale del launcher non applicato: ${family} ${weight}.`);
+      }
+    }
     await submit('file:///not-a-server', 'error');
     address.focus();
     address.setSelectionRange(1, 5);

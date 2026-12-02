@@ -289,11 +289,11 @@
         && (target.revision === undefined || detail.revision === target.revision)}
         <div class="catalog-stack">
           <div class="catalog-row">
-            <h3 lang={detail.language} tabindex="-1" bind:this={detailHeading}>{detail.name}</h3>
+            <h3 class="catalog-entry-title" lang={detail.language} tabindex="-1" bind:this={detailHeading}>{detail.name}</h3>
             <p class="catalog-muted">{kindLabel(detail.kind)}{detail.visibility === 'dm' ? (onDuplicate ? ' · Riservata al Dungeon Master' : ' · Rivelata a te') : ''}</p>
           </div>
           {#if detail.description}
-            <p class="catalog-description" lang={detail.language}>{detail.description}</p>
+            <p class="catalog-description reading-prose" lang={detail.language}>{detail.description}</p>
           {/if}
         </div>
         <dl class="catalog-details">

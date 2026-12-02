@@ -10,6 +10,7 @@
     'ability', 'category', 'endsOn', 'kind', 'mode', 'operation', 'orientation',
     'origin', 'rarity', 'savingThrows', 'shape', 'size', 'stacking', 'unit', 'visual',
   ]);
+  const proseFields = new Set(['description', 'text', 'body', 'notes', 'outcome']);
 
   const numberFormat = new Intl.NumberFormat('it-IT');
   const unitNames: Record<string, [string, string]> = {
@@ -109,7 +110,8 @@
       {@render facts(record, true)}
     {/if}
   {:else}
-    <span lang={key === 'description' || key === 'text' || key === 'body' ? language : undefined}>{scalar(value, key)}</span>
+    {@const prose = typeof value === 'string' && proseFields.has(key)}
+    <span class:reading-prose={prose} lang={prose ? language : undefined}>{scalar(value, key)}</span>
   {/if}
 {/snippet}
 

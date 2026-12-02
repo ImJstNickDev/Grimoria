@@ -1,6 +1,6 @@
 <script lang="ts">
   import { catalogName, referenceKey } from '../api';
-  import type { ChoiceView, DerivedProficiency, EntryRef } from '../api';
+  import type { ChoiceOption, ChoiceView, DerivedProficiency, EntryRef } from '../api';
   import { proficiencyLabel } from '../labels';
   import type { StepProps } from '../step-types';
   import ChoiceField from './ChoiceField.svelte';
@@ -47,12 +47,31 @@
       });
   });
 
+  function proficiencyCategory(reference: EntryRef | null | undefined, declaredCategory?: string) {
+    return declaredCategory?.trim() || (reference && entries.get(referenceKey(reference))?.proficiencyCategory?.trim());
+  }
+
   function domainOf(reference: EntryRef | null | undefined, key: string, declaredCategory?: string) {
-    const category = declaredCategory?.trim() || (reference && entries.get(referenceKey(reference))?.proficiencyCategory?.trim());
+    const category = proficiencyCategory(reference, declaredCategory);
     const kind = key.split('.')[0];
     const categoryKey = category?.toLowerCase();
     if (categoryKey && Object.hasOwn(domainLabels, categoryKey)) return domainLabels[categoryKey];
     return category || domainLabels[kind] || 'Altre competenze';
+  }
+
+  function isSkillOrLanguage(entry: EntryRef | null | undefined, declaredCategory?: string) {
+    const kind = entry?.entryId.split('.')[0];
+    const category = proficiencyCategory(entry, declaredCategory)?.toLowerCase();
+    return kind === 'skill' || kind === 'language' ||
+      (kind === 'proficiency' && (category === 'skill' || category === 'language'));
+  }
+
+  function keepAtCapacity(option: ChoiceOption) {
+    const training = option.benefits?.filter(benefit => benefit.kind === 'proficiency' || benefit.kind === 'expertise');
+    if (training?.length) {
+      return training.some(benefit => benefit.kind === 'proficiency' && isSkillOrLanguage(benefit.entry, benefit.proficiencyCategory));
+    }
+    return isSkillOrLanguage(option.entry);
   }
 
   function sourceNames(sources: EntryRef[]) {
@@ -83,7 +102,7 @@
         {#each choices as choice (choice.id)}
           <div class="proficiency-choice">
             <p class="campaign-muted">{choice.sourceName ?? catalogName(choice.source, options)}</p>
-            <ChoiceField {choice} {input} {onChange} {disabled} {pending} compact
+            <ChoiceField {choice} {input} {onChange} {disabled} {pending} compact {keepAtCapacity}
               confirmed={evaluation?.retainedChoices[choice.id] ?? []} />
           </div>
         {/each}

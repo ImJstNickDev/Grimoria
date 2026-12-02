@@ -10,7 +10,7 @@
   import type { BuildInput, ChoiceOption, ChoiceView } from '../api';
 
   let {choice, input, onChange, disabled = false, pending = false, optionBody, optionDetail, optionNote,
-    optionHasPreview, compact = false, hideUnavailable = false, confirmed}: {
+    optionHasPreview, compact = false, hideUnavailable = false, keepAtCapacity, confirmed}: {
     choice: ChoiceView;
     input: BuildInput;
     onChange: (value: BuildInput) => void;
@@ -18,6 +18,7 @@
     pending?: boolean;
     compact?: boolean;
     hideUnavailable?: boolean;
+    keepAtCapacity?: (option: ChoiceOption) => boolean;
     confirmed?: readonly string[];
     optionBody?: Snippet<[ChoiceOption]>;
     optionDetail?: Snippet<[ChoiceOption, string]>;
@@ -31,7 +32,9 @@
   const selected = $derived(input.choices[choice.id] ?? []);
   const full = $derived(choice.max !== 1 && selected.length >= choice.max);
   const visible = $derived(compact || hideUnavailable ? choice.options.filter(option =>
-    selected.includes(option.id) || (option.available && (!compact || !full))) : choice.options);
+    selected.includes(option.id) || (option.available && (!compact || !full || keepAtCapacity?.(option)))) : choice.options);
+  const canReplace = $derived(compact && full && selected.length > 0 &&
+    visible.some(option => option.available && !selected.includes(option.id)));
   const missing = $derived(selected.filter(id => !choice.options.some(option => option.id === id)));
 
   const acceptedCount = $derived(confirmed?.length ?? selected.length);
@@ -63,7 +66,7 @@
   <legend>{choice.label}</legend>
   <p id={uid + '-count'} class="campaign-muted" aria-live="polite" tabindex="-1" bind:this={count}>
     {#if choice.min === choice.max}{acceptedCount} di {choice.max} {choice.max === 1 ? 'scelta' : 'scelte'}{confirmed === undefined ? '' : choice.max === 1 ? ' confermata' : ' confermate'}
-    {:else}{acceptedCount} {confirmed === undefined ? 'selezionate' : 'confermate'} · da {choice.min} a {choice.max}{/if}
+    {:else}{acceptedCount} {confirmed === undefined ? 'selezionate' : 'confermate'} · da {choice.min} a {choice.max}{/if}{#if canReplace}. Deseleziona un’opzione per sceglierne un’altra.{/if}
   </p>
   {#if !compact && needsReview && !pending}<p class="campaign-problem">Rivedi le opzioni che richiedono una nuova selezione.</p>{/if}
   <div class="card-options" class:with-details={Boolean(optionDetail)}>

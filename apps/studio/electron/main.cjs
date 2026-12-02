@@ -14,8 +14,11 @@ const ASSETS = new Map([
   [LAUNCHER, ['index.html', 'text/html; charset=utf-8']],
   [SCHEME + '://launcher/launcher.js', ['launcher.js', 'text/javascript; charset=utf-8']],
   [SCHEME + '://launcher/launcher.css', ['launcher.css', 'text/css; charset=utf-8']],
+  [SCHEME + '://launcher/fonts/dm-sans-latin-400-normal.woff2', ['fonts/dm-sans-latin-400-normal.woff2', 'font/woff2']],
+  [SCHEME + '://launcher/fonts/dm-sans-latin-600-normal.woff2', ['fonts/dm-sans-latin-600-normal.woff2', 'font/woff2']],
+  [SCHEME + '://launcher/fonts/marcellus-latin-400-normal.woff2', ['fonts/marcellus-latin-400-normal.woff2', 'font/woff2']],
 ]);
-const LAUNCHER_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const LAUNCHER_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const SANDBOX = {
   sandbox: true,
   contextIsolation: true,

@@ -10,22 +10,33 @@
   },
   "entries": [
     {
+      "id": "rule.costa.character-languages",
+      "kind": "rule", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Lingue del personaggio", "description": "Il gergo del porto e due lingue standard."}, "it": {"name": "Lingue del personaggio", "description": "Il gergo del porto e due lingue standard."}},
+      "data": {
+        "characterLanguages": "2024",
+        "grants": [{"kind": "proficiency", "entry": {"target": "language.costa.cant"}}],
+        "choices": [{
+          "id": "standard-languages", "label": "Lingue standard", "step": "proficiencies", "min": 2, "max": 2,
+          "options": [
+            {"id": "cant", "entry": {"target": "language.costa.cant"}},
+            {"id": "island", "entry": {"target": "language.costa.island"}},
+            {"id": "brine", "entry": {"target": "language.costa.brine"}},
+            {"id": "reef", "entry": {"target": "language.costa.reef"}},
+            {"id": "shoal", "entry": {"target": "language.costa.shoal"}}
+          ]
+        }]
+      },
+      "relations": []
+    },
+    {
       "id": "species.costa.four-tides",
       "kind": "species", "source": "costa", "revision": 1, "visibility": "public",
       "translations": {"en": {"name": "Gente delle quattro maree", "description": "Segna le maree su una ruota di legno."}, "it": {"name": "Gente delle quattro maree", "description": "Segna le maree su una ruota di legno."}},
       "data": {
         "size": ["medium"],
         "movement": [{"mode": "walk", "feet": 30}],
-        "grants": [{"kind": "proficiency", "entry": {"target": "language.costa.cant"}}],
         "choices": [
-          {
-            "id": "harbor-languages", "label": "Lingue del porto", "step": "proficiencies", "min": 1, "max": 1,
-            "options": [
-              {"id": "cant", "entry": {"target": "language.costa.cant"}},
-              {"id": "island", "entry": {"target": "language.costa.island"}},
-              {"id": "brine", "entry": {"target": "language.costa.brine"}}
-            ]
-          },
           {
             "id": "fey-step-season", "label": "Stagione del passo fatato", "step": "options", "min": 1, "max": 1,
             "options": [
@@ -45,11 +56,22 @@
       "translations": {"en": {"name": "Guida della scogliera", "description": "Segue le correnti intorno alle rocce."}, "it": {"name": "Guida della scogliera", "description": "Segue le correnti intorno alle rocce."}},
       "data": {
         "hitDie": "d8",
-        "grants": [{"kind": "proficiency", "entry": {"target": "proficiency.costa.simple-weapons"}}],
+        "grants": [
+          {"kind": "proficiency", "entry": {"target": "proficiency.costa.simple-weapons"}},
+          {"kind": "proficiency", "entry": {"target": "skill.leggio2024.ropework"}},
+          {"kind": "proficiency", "entry": {"target": "skill.leggio2024.signals"}}
+        ],
         "levels": [{
           "level": 1,
           "features": [{"target": "feature.costa.coastal-explorer"}],
           "choices": [
+            {
+              "id": "coastal-skills", "label": "Addestramento costiero", "step": "proficiencies", "min": 0, "max": 1,
+              "options": [
+                {"id": "ropework", "entry": {"target": "skill.leggio2024.ropework"}},
+                {"id": "soundings", "entry": {"target": "skill.leggio2024.soundings"}}
+              ]
+            },
             {
               "id": "fighting-style", "label": "Stile di combattimento", "step": "features", "min": 1, "max": 1,
               "options": [
@@ -68,14 +90,20 @@
       "id": "feature.costa.coastal-explorer",
       "kind": "feature", "source": "costa", "revision": 1, "visibility": "public",
       "translations": {"en": {"name": "Esploratore Esperto", "description": "Impara i nomi delle correnti dagli abitanti della costa."}, "it": {"name": "Esploratore Esperto", "description": "Impara i nomi delle correnti dagli abitanti della costa."}},
-      "data": {"choices": [{
-        "id": "explorer-languages", "label": "Lingue di Esploratore Esperto", "step": "proficiencies", "min": 1, "max": 1,
-        "options": [
-          {"id": "cant", "entry": {"target": "language.costa.cant"}},
-          {"id": "island", "entry": {"target": "language.costa.island"}},
-          {"id": "brine", "entry": {"target": "language.costa.brine"}}
-        ]
-      }]},
+      "data": {"choices": [
+        {"id": "explorer-expertise", "min": 1, "max": 1, "selection": {"kind": "skillExpertise"}},
+        {
+          "id": "explorer-languages", "label": "Lingue di Esploratore Esperto", "step": "proficiencies", "min": 2, "max": 2,
+          "options": [
+            {"id": "cant", "entry": {"target": "language.costa.cant"}},
+            {"id": "island", "entry": {"target": "language.costa.island"}},
+            {"id": "brine", "entry": {"target": "language.costa.brine"}},
+            {"id": "reef", "entry": {"target": "language.costa.reef"}},
+            {"id": "shoal", "entry": {"target": "language.costa.shoal"}},
+            {"id": "silt", "entry": {"target": "language.costa.silt"}}
+          ]
+        }
+      ]},
       "relations": []
     },
     {
@@ -92,6 +120,21 @@
       "id": "language.costa.brine",
       "kind": "language", "source": "costa", "revision": 1, "visibility": "public",
       "translations": {"en": {"name": "Parlata del sale", "description": "Si insegna nei magazzini del sale."}, "it": {"name": "Parlata del sale", "description": "Si insegna nei magazzini del sale."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "language.costa.reef",
+      "kind": "language", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Parlata della scogliera", "description": "La lingua delle vedette sugli scogli."}, "it": {"name": "Parlata della scogliera", "description": "La lingua delle vedette sugli scogli."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "language.costa.shoal",
+      "kind": "language", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Parlata delle secche", "description": "Diffusa tra i barcaioli delle secche."}, "it": {"name": "Parlata delle secche", "description": "Diffusa tra i barcaioli delle secche."}}, "data": {}, "relations": []
+    },
+    {
+      "id": "language.costa.silt",
+      "kind": "language", "source": "costa", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Parlata del limo", "description": "La parlano gli abitanti delle paludi."}, "it": {"name": "Parlata del limo", "description": "La parlano gli abitanti delle paludi."}}, "data": {}, "relations": []
     },
     {
       "id": "option.costa.spring",

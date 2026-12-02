@@ -83,18 +83,18 @@
     {/if}
     {#if factsFirst}{@render children?.(item)}{/if}
     {#if preview && item.description.length > 280}
-      <p class="entry-text excerpt" lang={item.language}>{item.description.slice(0, 280).replace(/\s+\S*$/, '')}…</p>
+      <p class="entry-text reading-prose excerpt" lang={item.language}>{item.description.slice(0, 280).replace(/\s+\S*$/, '')}…</p>
       <details>
         <summary>Descrizione completa dal Compendium</summary>
-        <p class="entry-text" lang={item.language}>{item.description}</p>
+        <p class="entry-text reading-prose" lang={item.language}>{item.description}</p>
       </details>
     {:else if compact && item.description.length > 280}
       <details>
         <summary>Descrizione completa</summary>
-        <p class="entry-text" lang={item.language}>{item.description}</p>
+        <p class="entry-text reading-prose" lang={item.language}>{item.description}</p>
       </details>
     {:else if item.description}
-      <p class="entry-text" lang={item.language}>{item.description}</p>
+      <p class="entry-text reading-prose" lang={item.language}>{item.description}</p>
     {/if}
     {#if !factsFirst && children}{@render children(item)}
     {:else if !children && showFacts && Object.keys(item.data).length}
@@ -108,7 +108,7 @@
 
 <style>
   .step-entry { min-width: 0; overflow-wrap: anywhere; }
-  .step-entry h4 { margin: 0 0 .25rem; }
+  .step-entry h4 { margin: 0 0 .25rem; font-family: var(--heading); font-weight: 400; }
   .step-entry p { margin: .35rem 0; }
   .entry-text { white-space: pre-line; line-height: 1.55; }
   .excerpt:has(+ details[open]) { display: none; }

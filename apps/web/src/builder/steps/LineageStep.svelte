@@ -7,12 +7,14 @@
   import ChoiceField from './ChoiceField.svelte';
   import { choiceBook, sourceLabel, type CardGroup, type ChoiceCard } from './choice-cards';
   import EntryDetails from './EntryDetails.svelte';
+  import { lineageDisplayName } from './lineage-names';
   import OptionDescription from './OptionDescription.svelte';
 
   let {campaignId, catalogRevision, input, evaluation, disabled, pending, onChange}: StepProps = $props();
   const choices = $derived(evaluation?.choices.filter(choice => choice.lineage).map(choice => ({
     ...choice,
     label: choice.label === 'lineage' ? 'Lignaggio' : choice.label,
+    options: choice.options.map(option => ({...option, name: lineageDisplayName(option, choice.source)})),
   })) ?? []);
   const empty = 'Nessuna opzione di lignaggio disponibile nei manuali attivi.';
 

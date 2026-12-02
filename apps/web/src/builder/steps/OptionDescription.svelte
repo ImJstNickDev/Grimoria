@@ -42,7 +42,7 @@
     <EntryDetails {campaignId} {catalogRevision} reference={option.entry} {showMetadata} readDetails={previewReader?.read} />
   {/if}
   {#if description && description.trim() !== loadedPreview?.text.trim()}
-    <p class="option-description">{description}</p>
+    <p class="option-description reading-prose">{description}</p>
   {/if}
 {/snippet}
 
