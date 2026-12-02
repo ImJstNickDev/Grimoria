@@ -29,8 +29,7 @@ const actionModes = {
   mouse: locator => locator.click(),
 };
 const choice = (page, name) => page.getByRole('radio', { name, exact: true });
-const levelPicker = page => page.getByRole('group', { name: 'Livello del personaggio', exact: true });
-const levelOption = (page, level) => choice(levelPicker(page), String(level));
+const levelPicker = page => page.getByRole('slider', { name: 'Livello del personaggio', exact: true });
 const stepTitle = (page, name) => page.getByRole('heading', { name, exact: true, level: 2 });
 
 async function assertFocus(locator) {
@@ -88,8 +87,14 @@ async function assertCardSelection(control, selectedText, selected) {
 }
 
 async function chooseLevel(page, level, mode = 'mouse') {
-  await activateLabeledChoice(levelOption(page, level), mode);
-  assert.equal(await levelOption(page, level).isChecked(), true, `Livello ${level}`);
+  const slider = levelPicker(page);
+  const current = Number(await slider.inputValue());
+  const increase = level > current;
+  for (let remaining = Math.abs(level - current); remaining > 0; remaining -= 1) {
+    if (mode === 'keyboard') await slider.press(increase ? 'ArrowRight' : 'ArrowLeft');
+    else await actionModes[mode](button(page, increase ? 'Aumenta il livello' : 'Diminuisci il livello'));
+  }
+  assert.equal(await slider.inputValue(), String(level), `Livello ${level}`);
 }
 
 async function click(locator, touch = false) {
@@ -356,9 +361,18 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     await moveToStep(page, 'Punteggi di caratteristica', 'keyboard');
     await chooseScores(page, { pointBuy: true });
     await moveToStep(page, 'Competenze e lingue', 'keyboard');
-    await activateLabeledChoice(page.getByRole('checkbox', { name: 'Sondaggi' }), 'keyboard');
-    await activateLabeledChoice(page.getByRole('checkbox', { name: 'Segnali' }), 'keyboard');
-    assert.equal(await page.getByRole('checkbox', { name: 'Nodi' }).count(), 0);
+    const soundings = page.getByRole('checkbox', { name: 'Sondaggi', exact: true });
+    const signals = page.getByRole('checkbox', { name: 'Segnali', exact: true });
+    const ropework = page.getByRole('checkbox', { name: 'Nodi', exact: true });
+    await activateLabeledChoice(soundings, 'keyboard');
+    await activateLabeledChoice(signals, 'keyboard');
+    assert.equal(await ropework.locator('xpath=ancestor::label[1]').isVisible(), true, 'Nodi resta visibile a gruppo completo');
+    assert.equal(await ropework.isDisabled(), true);
+    await activateLabeledChoice(signals, 'keyboard');
+    await activateLabeledChoice(ropework, 'keyboard');
+    await assertCardSelection(ropework, 'Selezionata', true);
+    await activateLabeledChoice(ropework, 'keyboard');
+    await activateLabeledChoice(signals, 'keyboard');
     await moveToStep(page, 'Incantesimi e trucchetti', 'keyboard');
     await addSpell(page, 'Luci di segnalazione', 'Stoppino tiepido', 'keyboard');
     await moveToStep(page, 'Equipaggiamento e acquisti', 'keyboard');
@@ -382,8 +396,10 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     await moveToStep(page, 'Punteggi di caratteristica', 'keyboard');
     assert.equal(await field(page, 'Base Saggezza').inputValue(), '15');
     await moveToStep(page, 'Competenze e lingue', 'keyboard');
-    assert.equal(await page.getByRole('checkbox', { name: 'Sondaggi' }).isChecked(), true);
-    assert.equal(await page.getByRole('checkbox', { name: 'Segnali' }).isChecked(), true);
+    assert.equal(await soundings.isChecked(), true);
+    assert.equal(await signals.isChecked(), true);
+    assert.equal(await ropework.locator('xpath=ancestor::label[1]').isVisible(), true);
+    assert.equal(await ropework.isDisabled(), true);
     await moveToStep(page, 'Incantesimi e trucchetti', 'keyboard');
     await page.getByRole('listitem').getByText('Stoppino tiepido', { exact: true }).waitFor();
     await moveToStep(page, 'Identità e profilo', 'keyboard');
@@ -450,8 +466,21 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
     await selectCard(page, 'Gente di sale', 'touch');
     await moveToStep(page, 'Livello', 'touch');
     await page.getByText('Passo 2 di 12', { exact: true }).waitFor();
-    assert.equal(await levelOption(page, 1).isChecked(), true);
-    assert.equal(await levelPicker(page).getByRole('radio').count(), 20);
+    const level = levelPicker(page);
+    assert.equal(await level.inputValue(), '1');
+    assert.deepEqual(await level.evaluate(input => [input.type, input.min, input.max, input.step]),
+      ['range', '1', '20', '1']);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await inspectLayout(page, '08a-livello-1-telefono', { anchor: stepTitle(page, 'Livello'), viewportOnly: true });
+    const slider = await level.boundingBox();
+    assert.ok(slider.width >= 170, 'Lo slider offre spazio su telefono anche ai livelli intermedi');
+    await level.tap({ position: { x: slider.width - 2, y: slider.height / 2 } });
+    assert.equal(await level.inputValue(), '20');
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await inspectLayout(page, '08b-livello-20-tablet-orizzontale', { anchor: stepTitle(page, 'Livello'), viewportOnly: true });
+    await level.press('Home');
+    assert.equal(await level.inputValue(), '1');
+    await page.setViewportSize({ width: 820, height: 1180 });
     await chooseLevel(page, 3, 'touch');
     const saved = await action(page, 'PUT', `${path}/builder/drafts/${created.id}`, 200,
       () => button(page, 'Salva bozza').tap());
@@ -464,7 +493,7 @@ export async function simpleGuidedJourney({ path, simple, ref }) {
 
     await resumeWizard(page, saved, true);
     await stepTitle(page, 'Livello').waitFor();
-    assert.equal(await levelOption(page, 3).isChecked(), true);
+    assert.equal(await level.inputValue(), '3');
     await moveToStep(page, 'Specie', 'touch');
     assert.equal(await choice(page, 'Gente di sale').isChecked(), true);
     const unsavedStep = page.locator('.builder-workspace[data-pwa-update-blocked]');
@@ -825,6 +854,11 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
 
 async function editProfile(page, path, draft) {
   const age = field(page, 'Età');
+  const ageUnit = page.getByRole('group', { name: 'Identità e profilo', exact: true })
+    .getByText('anni', { exact: true });
+  assert.equal(await ageUnit.isVisible(), false, 'Il campo Età mostra solo il valore numerico');
+  const describedBy = await age.evaluate(input => input.ariaDescribedByElements?.map(element => element.textContent.trim()));
+  assert.deepEqual(describedBy, ['anni'], 'Il lettore di schermo riceve l’unità del campo Età');
   const neighbours = [age, field(page, 'Altezza'), field(page, 'Peso')];
   const geometry = () => Promise.all(neighbours.map(el => el.evaluate(input => {
     const { x, y, width, height } = input.getBoundingClientRect();
@@ -858,6 +892,7 @@ async function editProfile(page, path, draft) {
   await inspectLayout(page, 'profilo-errore-eta-mobile', { anchor: age, viewportOnly: true });
   await page.setViewportSize({ width: 820, height: 1180 });
   await age.fill('0');
+  await inspectLayout(page, 'profilo-eta-tablet', { anchor: age, viewportOnly: true });
   await field(page, 'Altezza').fill('170,5');
   await field(page, 'Peso').fill('63,25');
   for (const [label, expected] of [['Unità dell’altezza', 'cm'], ['Unità del peso', 'kg']]) {
@@ -930,7 +965,7 @@ export async function resumeLegacyGuidedJourney({ path, oldBuilder, oldDraft, re
     await resumeWizard(page, oldDraft);
     await heading(page, 'Privilegi di classe').waitFor();
     await moveToStep(page, 'Livello', 'keyboard');
-    assert.equal(await levelOption(page, 7).isChecked(), true);
+    assert.equal(await levelPicker(page).inputValue(), '7');
     await moveToStep(page, 'Classe', 'keyboard');
     assert.equal(await field(page, 'Distribuisci i livelli tra più classi').isChecked(), true);
     await field(page, 'Modifica la classe per livello').selectOption('7');
@@ -959,6 +994,29 @@ export async function resumeLegacyGuidedJourney({ path, oldBuilder, oldDraft, re
     await roll.fill('7');
     await page.getByRole('status').filter({ hasText: /PF massimi\s+53/u }).waitFor();
     await inspectLayout(page, '16-multiclasse-punti-ferita');
+    await moveToStep(page, 'Livello', 'keyboard');
+    const slider = levelPicker(page);
+    await slider.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await slider.boundingBox();
+    const midpoint = y + height / 2;
+    await page.mouse.move(x + 2, midpoint);
+    await page.mouse.down();
+    try {
+      assert.equal(await slider.inputValue(), '1');
+      await page.mouse.move(x + width * 7 / 19, midpoint);
+      assert.equal(await slider.inputValue(), '8');
+    } finally {
+      await page.mouse.up();
+    }
+    assert.equal(await slider.inputValue(), '8');
+    assert.equal(await page.getByText(/Hai rimosso parte della progressione/u).count(), 0);
+    await moveToStep(page, 'Classe', 'keyboard');
+    await page.getByText('8 / 8 livelli assegnati', { exact: true }).waitFor();
+    await field(page, 'Modifica la classe per livello').selectOption('8');
+    assert.equal(await choice(page, 'Scandagliatore dei canali').isChecked(), true);
+    await moveToStep(page, 'Punti ferita', 'keyboard');
+    assert.equal(await roll.inputValue(), '7');
+    await page.getByRole('status').filter({ hasText: /PF massimi\s+53/u }).waitFor();
     await moveToStep(page, 'Incantesimi e trucchetti', 'keyboard');
     await page.getByRole('group', { name: 'Luci di segnalazione' }).getByText('Stoppino tiepido', { exact: true }).waitFor();
     await moveToStep(page, 'Identità e profilo', 'keyboard');
@@ -1360,41 +1418,72 @@ export async function selectionCardsJourney({ path, dm, estuaryBuilder: actor, o
     await assertCardSelection(tideStyle, 'Selezionata', false);
 
     await moveToStep(page, 'Competenze e lingue', 'touch');
-    const languages = groupName => page.getByRole('group', { name: groupName, exact: true });
-    const harbor = languages('Lingue del porto');
-    const explorer = languages('Lingue di Esploratore Esperto');
-    const language = (group, name) => group.getByRole('checkbox', { name, exact: true });
+    const group = name => page.getByRole('group', { name, exact: true });
+    const standard = group('Lingue standard');
+    const explorer = group('Lingue di Esploratore Esperto');
+    const checkbox = (scope, name) => scope.getByRole('checkbox', { name, exact: true });
+    const toggle = control => action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(control, 'touch'));
     const cant = 'Gergo delle lanterne';
     const island = 'Parlata delle isole';
     const brine = 'Parlata del sale';
+    const reef = 'Parlata della scogliera';
+    const shoal = 'Parlata delle secche';
+    const silt = 'Parlata del limo';
     await page.getByRole('listitem').getByText(cant, { exact: true }).waitFor();
-    assert.equal(await language(harbor, cant).count() + await language(explorer, cant).count(), 0);
-    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(harbor, island), 'touch'));
-    await language(explorer, island).waitFor({ state: 'detached' });
-    await assertCardSelection(language(harbor, island), 'Selezionata', true);
-    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(harbor, island), 'touch'));
-    await language(explorer, island).waitFor();
-    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(explorer, island), 'touch'));
-    await language(harbor, island).waitFor({ state: 'detached' });
-    await action(page, 'POST', evaluatePath, 200, () => activateLabeledChoice(language(harbor, brine), 'touch'));
-    await language(explorer, brine).waitFor({ state: 'detached' });
-    await inspectLayout(page, 'competenze-card-lingue-tablet', { anchor: harbor, viewportOnly: true });
+    assert.equal(await checkbox(standard, cant).count() + await checkbox(explorer, cant).count(), 0);
+    assert.equal(await checkbox(standard, silt).count(), 0, 'Il limo è disponibile solo a Esploratore Esperto');
+    await toggle(checkbox(standard, island));
+    await checkbox(explorer, island).waitFor({ state: 'detached' });
+    await toggle(checkbox(standard, brine));
+    await checkbox(explorer, brine).waitFor({ state: 'detached' });
+    await assertCardSelection(checkbox(standard, island), 'Selezionata', true);
+    assert.equal(await checkbox(standard, reef).locator('xpath=ancestor::label[1]').isVisible(), true, 'Una lingua standard idonea resta visibile a gruppo completo');
+    assert.equal(await checkbox(standard, reef).isDisabled(), true);
+    await toggle(checkbox(standard, island));
+    await checkbox(explorer, island).waitFor();
+    await toggle(checkbox(standard, reef));
+    await checkbox(explorer, reef).waitFor({ state: 'detached' });
+    await toggle(checkbox(explorer, island));
+    await checkbox(standard, island).waitFor({ state: 'detached' });
+    await toggle(checkbox(explorer, silt));
+    assert.equal(await checkbox(explorer, shoal).locator('xpath=ancestor::label[1]').isVisible(), true, 'Le alternative di Esploratore Esperto restano visibili a gruppo completo');
+    assert.equal(await checkbox(explorer, shoal).isDisabled(), true);
+    await toggle(checkbox(explorer, island));
+    await checkbox(standard, island).waitFor();
+    assert.equal(await checkbox(explorer, shoal).isEnabled(), true);
+    await toggle(checkbox(explorer, island));
+    await checkbox(standard, island).waitFor({ state: 'detached' });
+
+    const training = group('Addestramento costiero');
+    await checkbox(training, 'Sondaggi').waitFor();
+    assert.equal(await checkbox(training, 'Nodi').count(), 0, 'La competenza automatica è esclusa dalle scelte');
+    const expertise = group('Maestria nelle abilità');
+    await checkbox(expertise, 'Segnali').waitFor();
+    assert.equal(await checkbox(expertise, 'Sondaggi').count(), 0, 'La Maestria richiede la competenza');
+    await toggle(checkbox(expertise, 'Segnali'));
+    await assertCardSelection(checkbox(expertise, 'Segnali'), 'Selezionata', true);
+
+    await inspectLayout(page, 'competenze-card-lingue-tablet', { anchor: standard, viewportOnly: true });
     const stored = await action(page, 'PUT', draftPath, 200, () => button(page, 'Salva bozza').tap());
     const languageKeys = stored.evaluation.stats.proficiencies.filter(row => row.key.startsWith('language.costa.')).map(row => row.key).sort();
-    assert.deepEqual(languageKeys, ['language.costa.brine', 'language.costa.cant', 'language.costa.island']);
-    const harborChoice = stored.evaluation.choices.find(group => group.label === 'Lingue del porto');
-    assert.ok(harborChoice);
+    assert.deepEqual(languageKeys, ['brine', 'cant', 'island', 'reef', 'silt'].map(id => `language.costa.${id}`));
+    const mastered = stored.evaluation.stats.proficiencies.find(row => row.key === 'skill.leggio2024.signals');
+    assert.deepEqual(mastered?.expertiseSources, [coast('feature.costa.coastal-explorer')]);
+    const standardChoice = stored.evaluation.choices.find(group => group.label === 'Lingue standard');
+    assert.ok(standardChoice);
     const { value: duplicate } = await actor.request(evaluatePath, {
       method: 'POST', body: {
         revision: stored.revision, targetLevel: stored.targetLevel, name: stored.name,
-        build: { ...stored.build, choices: { ...stored.build.choices, [harborChoice.id]: ['island'] } },
+        build: { ...stored.build, choices: { ...stored.build.choices, [standardChoice.id]: ['island', 'brine'] } },
       },
     });
     assert.ok(duplicate.evaluation.issues.some(issue => issue.code === 'duplicate_proficiency'));
     assert.notEqual(duplicate.evaluation.stats.proficiencies.find(row => row.key === 'language.costa.island')?.sources.length, 2);
     await resumeWizard(page, stored, true);
-    assert.equal(await language(harbor, brine).isChecked(), true);
-    assert.equal(await language(explorer, island).isChecked(), true);
+    for (const [scope, selected] of [[standard, [brine, reef]], [explorer, [island, silt]]]) {
+      for (const name of selected) assert.equal(await checkbox(scope, name).isChecked(), true);
+    }
+    assert.equal(await checkbox(expertise, 'Segnali').isChecked(), true);
     await desktopWeaponPreview(actor, stored);
 
     await moveToStep(page, 'Opzioni', 'touch');
@@ -1962,8 +2051,11 @@ export async function previewRaceJourney({ path, previewBuilder: challenger, dm,
     const levelPreview = holdPreview();
     await chooseLevel(page, 2);
     assert.equal(await levelPreview.ready.promise, 200);
+    const levelPending = page.getByText('Aggiornamento delle scelte…', { exact: true });
+    await levelPending.waitFor();
     await moveToStep(page, lineageStep);
     await releasePreview(levelPreview);
+    await levelPending.waitFor({ state: 'hidden' });
     await moveToStep(page, 'Specie');
 
     const concurrent = await saveDraft(challenger, path, saved, { name: 'Bozza modificata in un’altra sessione' });
