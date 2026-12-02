@@ -76,10 +76,12 @@ Heartbeat, room, riconnessione e acknowledgement di Socket.IO assistono il trasp
 
 ## Servizi e regia
 
+Per le decisioni approvate su runtime delle regole, Game Clock, storico, RTDungeon e Live, vedi [Session Cycle](session-cycle-v05.md). I due editor RTDungeon condividono un runtime dichiarativo; Live non è un secondo servizio. Il Director della v0.6 orchestra i servizi consegnati nel ciclo v0.5.x.
+
 | Componente | Responsabilità proposta |
 | --- | --- |
 | Platform Core | [Contratti v0.2](platform-core.md) per account, membership, autorizzazioni, identità e rivelazioni, sessioni, realtime, presenza, impostazioni, notifiche, audit, asset e registro moduli. In seguito si aggiungono instradamento degli output e integrazioni. |
-| Application Shell e Presentation Controller | La [shell di campagna](design-system.md) offre la navigazione per ruolo. La gestione centralizzata delle presentazioni prioritarie e del ritorno alla pagina precedente appartiene al futuro Presentation Controller. |
+| Application Shell e Presentation Controller | La [shell di campagna](design-system.md) offre la navigazione per ruolo. Il Presentation Controller di Live nel ciclo v0.5.x gestisce presentazioni prioritarie, sincronizzazione e ritorno alla pagina precedente. Il Director v0.6 lo riusa per orchestrare scene e output. |
 | Feature Modules | RTDungeon, Character, VTT e Media possiedono pagine, API, eventi, persistenza e permessi del loro dominio. Scambiano dati mediante servizi ed eventi, evitando scritture sulle tabelle degli altri moduli. Riusano il registro compilato con abilitazione configurabile per istanza e campagna, nel rispetto delle dipendenze. |
 | Compendium e Rules Engine | Il Compendium fornisce contenuti e regole come dati. Il Rules Engine gestisce scelte, modificatori e validazione del dominio, con automatismi configurabili e correggibili dal Dungeon Master. Il Platform Core rimane indipendente dalle meccaniche di D&D. |
 | Director Core | Coordina i moduli e gli output mediante revisioni di Draft, Preview e Program, scene, Cue, transizioni e azioni live. Riceve lo stato effettivo degli output dagli adapter. |

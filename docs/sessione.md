@@ -6,90 +6,23 @@ Per ruoli, permessi, protocollo realtime e collegamento locale a OBS, vedi [Arch
 
 ## Esperienza durante la sessione
 
-Dalla v0.4.6 la barra orizzontale in basso mostra **Scheda**, **Mappa**, **RTDungeon** e **Live** sul tablet del giocatore. **Scheda** apre la vista dei propri personaggi, dalla quale si accede alla scheda attiva o alle bozze disponibili. Le altre tre destinazioni mostrano **Non disponibile** finché il relativo modulo di gioco non entra in funzione. Il Dungeon Master usa le sezioni in alto per **Sessione**, **Personaggi**, **Partecipanti**, **Allegati** e **Compendium**, secondo la disponibilità dei moduli. [Design system Arcane Editorial](design-system.md) · [Shell v0.4.6](https://github.com/ImJstNickDev/Grimoria/issues/371)
-
-**Richieste di Nico**
-
-- Il Dungeon Master dirige il gioco e conserva l’autorità sulle regole. I giocatori partecipano da tablet e sono previste interazioni realtime in entrambe le direzioni. Il caso principale è il tavolo in presenza, con supporto anche da remoto.
-- La v0.5 sviluppa **Scheda** e le comunicazioni narrative in **RTDungeon**. Il Dungeon Master pubblicherà dalla v0.6 immagini, cinematiche e altri media in **Live** per i destinatari autorizzati dal server. **Mappa** mostrerà dalla v0.8 la scena pubblicata sul VTT. Il Dungeon Master controlla la mappa, vede le schede, gestisce RTDungeon e dirige audio e presentazioni. [Navigazione e flussi in partita](https://github.com/ImJstNickDev/Grimoria/issues/276)
-- Il Dungeon Master può invitare un Co-DM con cui condividere la gestione della campagna.
-- Tutti i dadi si tirano fisicamente. La piattaforma può chiedere e raccogliere i risultati dei tiri.
-- Il lavoro di preparazione del Dungeon Master resta in anteprima fino a un esplicito passaggio in diretta, secondo il modello OBS Studio. Le azioni già realtime restano disponibili durante il gioco.
-
-**Proposta da validare**
-
-Il server valida le azioni, conserva lo stato autorevole e distribuisce le informazioni al pubblico autorizzato. Il DM può autorizzare scelte narrative o regolamentari eccezionali, per esempio permettere un incantesimo senza slot o correggere i PF applicati. Queste eccezioni rispettano comunque l'isolamento tra campagne, i permessi e l'integrità dei dati. Per ciascuna automazione si è ipotizzata una modalità manuale, assistita o automatica con correzione del DM.
-
-Usare i servizi condivisi di permessi, sessione, identità, notifiche, asset e audit. Distinguere le azioni durevoli, come danni, trasferimenti e messaggi, dallo stato corrente, come scena attiva, effetti e video. Presenza, puntatori e ping sono possibili eventi effimeri. Dopo una riconnessione, recuperare gli aggiornamenti autorizzati oppure inviare uno snapshot. Un tablet che ha perso una notifica deve poter ritrovare il relativo messaggio.
+Le decisioni approvate per il ciclo v0.5.x sono nel [contratto Session Cycle](session-cycle-v05.md). La scheda è privata, la navigazione inferiore comprende Scheda, Mappa, RTDungeon e Live. Live è la proiezione della Diretta di RTDungeon e comprende media sincronizzati già nel ciclo v0.5.x. La Mappa resta della v0.8. Il Director v0.6 orchestra servizi già consegnati.
 
 ### Richiesta di iniziativa
 
-Il DM preme «Tirate iniziativa». Ai giocatori arriva una richiesta sul tablet. Ciascuno tira fisicamente il d20 e invia il totale, comprensivo del proprio bonus di iniziativa. Il DM riceve il totale associato al personaggio. Per esempio, con 14 sul dado e bonus +2, il giocatore comunica 16 e il DM vede 16.
-
-Il DM inserisce anche i totali dei nemici. L’elenco del DM ordina automaticamente i partecipanti per iniziativa decrescente. Il Dungeon Master può correggere l’ordine e premere «Turno successivo» per avanzare. Quando tocca a un giocatore, il suo tablet lo avvisa.
-
-Il Dungeon Master decide per ciascun incontro quali nemici hanno un’iniziativa individuale e quali condividono un’iniziativa. Le due modalità possono convivere anche tra creature dello stesso tipo. Per esempio, un capitano goblin occupa una posizione propria e tre sgherri occupano insieme un’altra posizione, con un solo totale per il gruppo. Sulla mappa ciascuno conserva il proprio token e i propri PF.
-
-Per ogni famiglio o altra creatura affidata a un giocatore, il Dungeon Master sceglie tra turno condiviso con il personaggio e iniziativa propria. Nel turno condiviso il giocatore può muovere entrambi i token. Con iniziativa propria, quando tocca alla creatura il giocatore riceve un avviso distinto che la identifica e può muoverne il token. Il controllo resta allo stesso giocatore in entrambi i casi.
-
-Il DM sceglie quali partecipanti, valori e posizioni nell’ordine dei turni mostrare sul tabellone dei giocatori.
-
-| Modalità | Cosa viene pubblicato |
-| --- | --- |
-| Pubblici dall’inizio | I totali dei partecipanti visibili sono pubblicati dall’inizio del combattimento. |
-| Discover | Durante il primo round, quando un nemico agisce per la prima volta, la sua iniziativa e la sua posizione compaiono sul tabellone e restano visibili nei round successivi. Fino a quel turno la sua posizione resta segreta anche se il token è già visibile sulla mappa. |
-| Completamente nascosti | Il tabellone pubblico elenca soltanto i personaggi dei giocatori al tavolo, con i loro valori in ordine di iniziativa. Le iniziative dei nemici restano nella vista del DM per tutto il combattimento, anche dopo che hanno agito. Il giocatore riceve comunque l’avviso quando tocca a lui. |
-
-Un gruppo di nemici segue la stessa modalità di visibilità delle iniziative individuali. In Discover si rivela il totale comune al primo turno del gruppo, rispettando la visibilità di ciascuna creatura.
-
-Il server applica la stessa visibilità agli aggiornamenti realtime e al rientro di un tablet. In Discover, chi si ricollega vede le iniziative già scoperte fino a quel turno. Il server ordina le sole righe pubblicabili per quel destinatario: numeri di posizione, spazi vuoti o anteprime del prossimo turno non devono rivelare la collocazione di un nemico nascosto. Per il nome mostrato vale la normale visibilità dell’identità.
+Seguire il contratto [Combattimento](session-cycle-v05.md#combattimento): dadi fisici, totale inclusivo del bonus, iniziativa individuale/gruppo/famigli, avanzamento esclusivo del DM e modalità Public/Discover/Hidden. Il controllo dei token sarà collegato in v0.8.
 
 ### Altri tiri al tavolo
 
-Il Dungeon Master può inviare richieste di prove di abilità o tiri salvezza a uno o più giocatori. Ciascun destinatario tira fisicamente e comunica il totale. I risultati restano riservati al giocatore che li invia e ai Dungeon Master della campagna.
+Seguire il contratto [RTDungeon e Live](session-cycle-v05.md): richieste tipizzate, tiri fisici, CD e risultati secondo visibilità.
 
 ## RTDungeon e rivelazioni
 
-**Richieste di Nico**
-
-- Il DM invia informazioni realtime a uno o più giocatori. I giocatori possono inviare messaggi a una conversazione privata condivisa dai Dungeon Master della campagna. Se ce ne sono due, entrambi ricevono i messaggi e ciascuno risponde con il proprio nome reale. Mostrare una notifica visiva anche mentre il destinatario usa un'altra pagina. Durante un video la notifica visiva può essere accodata.
-- Il DM può inviare un codice segreto rivelabile con animazione.
-- Il giocatore può scegliere quale identità mostrare agli altri tra nome reale e nome in gioco. La rivelazione selettiva del nome a singoli personaggi è richiesta fin dalla prima versione. Il giocatore può rivelare il nome del proprio personaggio a un altro personaggio o a tutti.
-
-**Proposta da validare**
-
-- I contenuti narrativi possono essere indirizzati a un utente, a un personaggio, a un gruppo o all'intera campagna.
-- Si ipotizzano diversi tipi di contenuto, tra cui messaggi, segreti, reveal, codici, immagini, documenti, scelte, richieste con risposta, riferimenti al Compendium e notifiche di servizio. Gli stati `sent`, `delivered`, `read`, `revealed` e `answered` servono solo dove hanno significato. L'animazione di reveal e il permesso di leggere il contenuto richiedono un flusso coerente.
-- Nel pannello del mittente, il DM può consultare lo stato per ciascun destinatario e distinguere una richiesta ancora in attesa di risposta da una già completata. I Dungeon Master della campagna condividono la vista delle conversazioni private e delle relative ricevute.
-- Distinguere nome account, nome del personaggio, identità pubblica di campagna ed eventuale alias narrativo. Risolvere l'identità sul server per ciascun destinatario e contesto. Per esempio, un personaggio conosce «Dorian Thalanor» e un altro vede «Lo straniero». Una rivelazione via RTDungeon aggiorna anche token, scheda e lista dei giocatori per il pubblico interessato.
-- La visibilità vale per risposte API, messaggi realtime, cache e output OBS. Consegnare solo i campi autorizzati. La revoca può interrompere gli accessi futuri. Una persona può ricordare ciò che ha già letto.
-- La stessa infrastruttura potrebbe estendersi ad alias distinti, identità false o multiple, illustrazione reale, razza/specie, classe, background, identità di un NPC, proprietà segrete di un oggetto e altri fatti narrativi.
+Il contratto corrente è in [RTDungeon e Live](session-cycle-v05.md). Diretta, Inventario narrativo e Chat privata condividono il runtime e le proiezioni; la tab Live mostra la stessa Diretta.
 
 ## Character durante il gioco
 
-**Richieste di Nico**
-
-- La scheda mostra illustrazione, nome, classe e sottoclasse, razza e sottorazza, background, talenti, tratti e privilegi, oltre a dati come velocità e dimensione. Il DM può modificare i campi e scegliere, campo per campo, quali modifiche consentire al giocatore.
-- I PF si modificano tramite slider e toccando il numero. Il numero apre un dialogo per scegliere quanti PF togliere o aggiungere. Se si tolgono PF, il dialogo chiede il tipo di danno, per esempio perforante, tagliente, necrotico o radioso.
-- Gli effetti magici attivi compaiono in un angolo, con Minecraft e Pokémon come riferimenti per la leggibilità.
-- La lista degli incantesimi mostra toggle per segnare gli slot usati e rimanenti per livello. Il nome di un incantesimo apre la sua descrizione. Lo stesso accesso diretto vale per talenti, privilegi di classe e tratti di razza.
-- L’inventario può contenere oggetti personalizzati inseriti durante la [trascrizione della scheda](compendium.md#character-builder-e-choice-engine). Il DM può salvarne la definizione nel Compendium per assegnare altri esemplari.
-- Equipaggiamento, armi e monete cambiano durante il gioco. Un giocatore può scartare ciò che possiede e trasferire monete a un altro. Il DM assegna risorse, oggetti e denaro. Gli accrediti tra giocatori corrispondono a un addebito al mittente.
-
-- La scheda è attiva appena il giocatore conclude la creazione o la trascrizione. Un giocatore ha al massimo un personaggio attivo per campagna. Alla morte definitiva il personaggio viene archiviato. Il giocatore può quindi crearne un altro. Il Dungeon Master può intervenire sulla condizione di morte.
-- I permessi iniziali consentono di aggiornare PF attuali e normali consumi della scheda, fra cui slot e risorse, e di spendere o cedere le monete e gli oggetti già posseduti. Il Dungeon Master può modificare i permessi per campo o azione e assegnare monete e oggetti.
-- Cedere un oggetto richiede l'accettazione del destinatario. Posare un oggetto lo rende raccoglibile anche senza una mappa, mediante il registro degli oggetti a terra.
-- Confermare il lancio consuma lo slot del livello scelto. Per un incantesimo ad area con mappa, vale la conferma del posizionamento. Senza mappa, si conferma dalla scheda. Annullare prima della conferma lascia disponibile lo slot. Il giocatore comunica i danni al Dungeon Master, che applica le variazioni di PF.
-- Il Dungeon Master può avviare un riposo breve o lungo per i personaggi interessati, con recupero secondo le regole della scheda.
-- Gli effetti a durata in round contano un round a ogni ritorno al turno di chi li ha attivati. L'indicatore cambia colore quando l'effetto sta per scadere e scompare alla scadenza. Se il combattimento termina prima, il tempo residuo passa al conteggio in secondi, usando circa sei secondi per round.
-
-**Proposta da validare**
-
-- Distinguere riferimenti a entità versionate del Compendium, stato modificabile e valori derivati. Classe, incantesimo, talento e descrizione fanno riferimento al Compendium. PF correnti, monete, slot e inventario appartengono allo stato corrente. CA, velocità effettiva e bonus possono essere calcolati dai dati e dagli effetti.
-- Tra i dati di scheda da coprire ci sono anche livello, punteggi di caratteristica e modificatori, competenze e tiri salvezza. Gli indicatori degli effetti possono mostrare la durata residua in round o lo stato della concentrazione.
-- Modellare risorse con valori correnti e massimi, regole di recupero, condizioni d'uso e permessi. Il modello può coprire PF temporanei, spell slot, Pact Magic, dadi vita, focus, Wild Shape, Rage e risorse personalizzate. Gli effetti possono avere fonte, durata, concentrazione, modificatori, condizioni di scadenza e regole di cumulo. Il tipo di danno può aiutare il Dungeon Master a valutare resistenze, immunità e vulnerabilità.
-- Distinguere definizione e istanza di un oggetto. Due esemplari della stessa spada possono avere nomi, cariche, condizioni o incantamenti diversi. Il DM può assegnare un'arma al personaggio e rivelarne alcune proprietà in un secondo momento. L'equipaggiamento iniziale proviene dal flusso autorizzato del Builder. In sessione, i permessi distinguono ottenimento da una fonte esistente, scarto, trasferimento di oggetti e concessione del DM.
-- Trasferire monete con un'operazione atomica e idempotente. Se A ha 100 monete e B ne ha 50, un trasferimento riuscito di 25 produce due saldi a 75. Un errore lascia entrambi i saldi di partenza. Doppio tap, disconnessione o richieste concorrenti consentono un solo addebito per comando valido. Il backend verifica permesso, proprietà e disponibilità. Lo storico permette al DM di ricostruire e correggere operazioni.
+Il contratto corrente è in [Character e runtime delle regole](session-cycle-v05.md#character-e-runtime-delle-regole), [Inventario, equipaggiamento ed economia](session-cycle-v05.md#inventario-equipaggiamento-ed-economia), Game Clock e storico nel medesimo documento.
 
 ## VTT
 
@@ -110,7 +43,7 @@ Il Dungeon Master può inviare richieste di prove di abilità o tiri salvezza a 
 
 ## Director
 
-**Richieste di Nico.** Preparare le scene, vederne l'anteprima e portarle in diretta con una decisione esplicita, lasciando disponibili le azioni realtime. La piattaforma segue le intenzioni del DM.
+**Richieste di Nico.** Preparare le scene, vederne l'anteprima e portarle in diretta con una decisione esplicita, lasciando disponibili le azioni realtime. La piattaforma segue le intenzioni del DM. Nella v0.6 il Director orchestra anche i contenuti Live già sviluppati nel ciclo v0.5.x.
 
 **Proposta da validare**
 
@@ -137,13 +70,7 @@ Le Browser Sources possono mostrare mappa, schede di gruppo o PF visibili, video
 
 ## Media e presentazioni
 
-**Richieste di Nico.** In Live arrivano immagini e cinematiche mandate in diretta dal Dungeon Master e sincronizzate in tempo reale. Quando il Dungeon Master pubblica una presentazione, l’app la porta in primo piano per i soli destinatari e impedisce loro di fermarla o cambiare pagina dall’interfaccia.
-
-**Flusso concordato**
-
-- Una presentazione può essere un singolo contenuto oppure una sequenza multimediale. Il controller gestisce priorità e destinatari. Una nuova presentazione sostituisce quella in corso. Alla fine di quella attiva, ogni tablet torna alla pagina precedente alla prima e mostra le eventuali notifiche visive RTDungeon accodate durante il video.
-- Consegnare i file via HTTP, con autorizzazione sugli asset, e usare il realtime per i comandi e lo stato. Precaricare gli asset autorizzati, rilevare i client pronti, indicare un istante di inizio basato sull'orologio del server e correggere lo scarto di riproduzione. La partenza non aspetta i tablet lenti o scollegati. Chi entra o si riconnette durante il video si riallinea alla posizione corrente.
-- L'autoplay può richiedere un'interazione iniziale utile anche a sbloccare l'audio. Prevedere un tentativo verificabile di attivazione e riportare i problemi al DM. Il vincolo di presentazione riguarda l'interfaccia. I dispositivi mantengono i controlli del sistema operativo e possono chiudere l'app.
+La riproduzione sincronizzata e le presentazioni di Live appartengono al ciclo v0.5.x, incluse timeline autorevole, preload, riallineamento dei client, autoplay, priorità UI e ritorno alla vista precedente. Vedi il [contratto Session Cycle](session-cycle-v05.md) e le issue #133–#136. Il Director della v0.6 coordinerà scene e Cue utilizzando questi servizi; non introduce una seconda implementazione di Live.
 
 ## Motore audio del progetto
 
