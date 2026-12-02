@@ -27,6 +27,8 @@ Il backend è un monolite modulare e mantiene lo stato ufficiale. Un client invi
 
 La codebase Svelte condivide componenti, accesso alle API, protocollo realtime e moduli tra Web e desktop. Nella topologia proposta, i moduli frontend interrogano un’astrazione di piattaforma per le capability native. L’editor e la preparazione restano disponibili sul Web. Le azioni che richiedono un dispositivo fisico possono raggiungerlo attraverso il Bridge autorizzato.
 
+Il marchio Grimoria e i titoli usano Marcellus. Navigazione, etichette e controlli usano DM Sans. I brani narrativi e le descrizioni del Compendium usano Newsreader anche quando il giocatore apre la voce dal Builder. I font sono distribuiti con Grimoria e disponibili sulla LAN.
+
 ## Istanza, campagna e accesso
 
 - **Istanza** è l’installazione. **Utente** è l’account personale. I ruoli di istanza sono Owner, Admin e Member.
