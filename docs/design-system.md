@@ -7,6 +7,7 @@ Il nome della campagna, il testo di un incantesimo e il comando che manda in dir
 | Narrative | Accesso, campagna, origine di un personaggio | Un titolo Marcellus, un’immagine o un segno inciso, una decisione principale. Lo spazio attorno alla scelta separa le informazioni di supporto. |
 | Codex | Voce del Compendium, tratto aperto dal Builder | Nome e fonte precedono il testo. Prosa in Newsreader a misura di lettura, dati e azioni in DM Sans. |
 | Studio | Sessione, manuali, gestione e strumenti del Dungeon Master | Tab superiori, controlli compatti, pannelli affiancati quando resta spazio per lavorare. Ordine di lettura e di tastiera coincidono anche in colonna. |
+| [RPG Companion](game-ui-design.md) | Scheda di gioco e indicatori di sessione | Gerarchia centrata sui valori usati al tavolo, con consultazione e comandi contestuali. Usa i token e le primitive condivisi. |
 
 ## Contratto dei token
 
@@ -56,6 +57,8 @@ La densità agisce su righe, intervalli e padding. Comfortable favorisce lettura
 Usare le durate comuni per feedback, cambio di stato, navigazione e apertura dei dialoghi. Le transizioni più lunghe sono riservate agli ingressi e alle rivelazioni narrative. La selezione resta operativa durante una transizione. Con `prefers-reduced-motion` mostrare lo stato finale senza spostamento, inclusa la faccia scelta sul d20.
 
 ## Verifica di una nuova superficie
+
+Per la scheda di gioco, [RPG Companion](game-ui-design.md#checkpoint-ed-evidenze) specifica anche le evidenze e le approvazioni richieste ai checkpoint A e B.
 
 1. Individuare il contesto, il compito principale e il ruolo autorizzato. Riutilizzare la primitiva esistente quando tastiera, focus, stato e significato coincidono. Una variante condivisa prende il nome dalla funzione, per esempio azione primaria o distruttiva.
 2. Partire da una singola colonna e aggiungere pannelli affiancati solo dove testo e controlli mantengono la loro misura. I gutter proteggono le safe area. Una barra fissa deve riservare spazio al contenuto e al focus. Eventuale scorrimento orizzontale resta confinato allo strumento interessato.

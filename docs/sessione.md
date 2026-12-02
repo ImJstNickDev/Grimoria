@@ -24,7 +24,7 @@ Diretta, Inventario narrativo e Chat privata condividono il runtime e le proiezi
 
 ## Character durante il gioco
 
-La v0.5.0 rende consultabile la scheda privata e abilita le azioni sui PF consentite al giocatore e al Dungeon Master. Le sezioni in arrivo mostrano i dati già disponibili. [Character e runtime delle regole](session-cycle-v05.md#character-e-runtime-delle-regole) · [Inventario, equipaggiamento ed economia](session-cycle-v05.md#inventario-equipaggiamento-ed-economia) · [Game Clock](session-cycle-v05.md#game-clock) · [Storico](session-cycle-v05.md#storico-della-campagna)
+La v0.5.0 rende consultabile la scheda privata e abilita le azioni sui PF consentite al giocatore e al Dungeon Master. La v0.5.1 Character Runtime ha come obiettivo la composizione di Generale e i flussi selezionati nella [milestone](session-cycle-v05.md#seconda-release-v051--character-runtime). Anatomia, interazioni e checkpoint visuali sono nella [specifica RPG Companion](game-ui-design.md). Le altre sottotab mostrano i dati già disponibili secondo i permessi. [Character e runtime delle regole](session-cycle-v05.md#character-e-runtime-delle-regole) · [Inventario, equipaggiamento ed economia](session-cycle-v05.md#inventario-equipaggiamento-ed-economia) · [Game Clock](session-cycle-v05.md#game-clock) · [Storico](session-cycle-v05.md#storico-della-campagna)
 
 ## VTT
 
