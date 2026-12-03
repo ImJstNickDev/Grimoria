@@ -402,6 +402,15 @@
 }
 
 /* Native modal dialogs paint above the peril effect; the sheet keeps its normal hit targets. */
+.companion-page.peril { isolation: auto; }
+.peril .life-state {
+  position: relative;
+  z-index: calc(var(--layer-overlay) + 1);
+  background: var(--surface);
+  border-inline-start: 3px solid var(--danger);
+  padding: var(--space-3) var(--space-4);
+}
+.peril .life-state h2 { color: var(--danger); }
 .death-save-vignette {
   position: fixed;
   inset: 0;

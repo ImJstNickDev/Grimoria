@@ -309,7 +309,7 @@
       <button class="review-settings" type="button" aria-label="Impostazioni del prototipo" aria-haspopup="dialog" onclick={()=>options = true}><SlidersHorizontal size={18}/><span>Prototipo</span></button>
     </div>
   </header>
-  <main id="review-sheet" class="companion-page" class:general={page === 'general'} class:down>
+  <main id="review-sheet" class="companion-page" class:peril={down && life === 'down'} class:general={page === 'general'} class:down>
     {#if page === 'general'}
       <div class="body-art" aria-hidden="true"><img src={portraitUrl} width="480" height="640" alt="" fetchpriority="high"/></div>
       <div class="hero-extended" inert={collapsed} aria-hidden={collapsed}>

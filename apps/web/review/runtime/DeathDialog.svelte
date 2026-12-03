@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NumberKeypad from './NumberKeypad.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
 
   type Outcome = {
@@ -15,7 +16,6 @@
     failures: number;
   } = $props();
 
-  const uid = $props.id();
   let total = $state<number | undefined>(undefined);
 
   // The review characters have no death-save modifier, so the total is the physical d20.
@@ -70,9 +70,7 @@
     </dl>
 
     <div class="roll-field">
-      <label for={uid + '-total'}>Totale del tiro</label>
-      <input id={uid + '-total'} bind:value={total} type="number" inputmode="numeric"
-        min="1" max="20" step="1" placeholder="1–20" required />
+      <NumberKeypad label="Totale del tiro" value={total} min={1} max={20} placeholder="1–20" onchange={value => total = value} />
     </div>
 
     <div class="preview" class:success={result?.tone === 'success'} class:danger={result?.tone === 'danger'}
@@ -119,33 +117,6 @@
   dd span {
     color: var(--muted);
     font-size: var(--label-size);
-  }
-
-  .roll-field {
-    display: grid;
-    align-content: start;
-    gap: var(--space-1);
-  }
-
-  label {
-    color: var(--ink);
-    font-size: var(--label-size);
-    font-weight: var(--weight-semibold);
-  }
-
-  input {
-    box-sizing: border-box;
-    inline-size: 7rem;
-    min-block-size: var(--control-min);
-    margin-block-start: var(--space-1);
-    padding: var(--space-2);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    background: var(--bg);
-    color: var(--ink);
-    font: inherit;
-    font-size: 1.5rem;
-    font-variant-numeric: var(--numeric);
   }
 
   .success {

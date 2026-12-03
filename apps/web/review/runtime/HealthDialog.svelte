@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { damageDraft, damageTypeKeys, damageTypes, hpInteger, maxHitPoints } from '../../src/game/hp-model';
   import type { DamageDraftPart, DamageType, Defense } from '../../src/game/hp-model';
+  import NumberKeypad from './NumberKeypad.svelte';
   import Icon, { type IconName } from '../../src/ui/Icon.svelte';
 
   type Operation = 'damage' | 'heal' | 'temporary';
@@ -117,23 +118,21 @@
     notice = '';
   }
 
-  function enterDigits(text: string) {
-    if (text && (!/^\d+$/.test(text) || !hpInteger(Number(text)))) return false;
-    setAmount(text ? Number(text) : undefined);
-    return true;
-  }
-
   function setType(type: DamageType) {
     if (!activePart) return;
     activePart.type = type;
     notice = '';
   }
 
-  function addPart() {
+  let partList = $state<HTMLDivElement>();
+
+  async function addPart() {
     const id = nextId++;
     parts.push({ id, type: 'generic' });
     activeId = id;
     notice = '';
+    await tick();
+    if (partList) partList.scrollLeft = partList.scrollWidth;
   }
 
   async function removePart(id: number) {
@@ -165,31 +164,6 @@
 
 </script>
 
-{#snippet quantity(value: number | undefined)}
-  <fieldset class="quantity">
-    <legend>Quantità</legend>
-    <div class="keypad">
-      <div class="readout">
-        <input aria-label="Quantità" type="text" inputmode="none" autocomplete="off" placeholder="0"
-          value={value ?? ''} oninput={({ currentTarget }) => {
-            if (!enterDigits(currentTarget.value)) currentTarget.value = String(value ?? '');
-          }} />
-        <button type="button" class="erase" aria-label="Cancella ultima cifra" disabled={value === undefined}
-          onclick={() => enterDigits(String(value ?? '').slice(0, -1))}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-            <path d="M9 5h12v14H9l-7-7zM11 9l6 6m0-6-6 6"/>
-          </svg>
-        </button>
-      </div>
-      <div class="digits">
-        {#each [1,2,3,4,5,6,7,8,9,0] as digit}
-          <button type="button" onclick={() => enterDigits(String(value ?? '') + digit)}
-            disabled={!hpInteger(Number(String(value ?? '') + digit))}>{digit}</button>
-        {/each}
-      </div>
-    </div>
-  </fieldset>
-{/snippet}
 
 <dialog class="health-dialog" bind:this={dialog} aria-label="Punti ferita" onclose={close}>
   <form onsubmit={apply}>
@@ -213,7 +187,7 @@
           <div class="editor">
             {#if tab.value === 'damage'}
               {#if activePart}
-                {@render quantity(activePart.amount)}
+                <NumberKeypad label="Quantità" value={activePart.amount} max={maxHitPoints} onchange={setAmount} />
 
                 <fieldset class="types">
                   <legend>Tipo di danno</legend>
@@ -231,26 +205,26 @@
               {/if}
 
               <div class="parts-section">
-                <div class="part-list">
-                  {#if parts.length > 1}
-                    {#each parts as part, index (part.id)}
-                      <div class="part" class:active={activeId === part.id}>
-                        <button type="button" class="part-select" data-part={part.id} aria-pressed={activeId === part.id}
-                          onclick={() => activeId = part.id}>
-                          <Icon name={`damage-${part.type}`} size={22} />
-                          {damageTypes[part.type]} <strong>{part.amount ?? '—'}</strong>
-                        </button>
+                <div class="part-list" bind:this={partList} role="group" aria-label="Componenti del danno">
+                  {#each parts as part, index (part.id)}
+                    <div class="part" class:active={activeId === part.id}>
+                      <button type="button" class="part-select" data-part={part.id} aria-pressed={activeId === part.id}
+                        onclick={() => activeId = part.id}>
+                        <Icon name={`damage-${part.type}`} size={22} />
+                        {damageTypes[part.type]} <strong>{part.amount ?? '—'}</strong>
+                      </button>
+                      {#if parts.length > 1}
                         <button type="button" class="part-remove" aria-label={`Rimuovi componente ${index + 1}, ${damageTypes[part.type]}`}
                           onclick={() => removePart(part.id)}><Icon name="x" size={22} /></button>
-                      </div>
-                    {/each}
-                  {/if}
-                  <button type="button" class="shell-button shell-plain add"
-                    onclick={addPart}><Icon name="plus" size={22} /> Aggiungi componente</button>
+                      {/if}
+                    </div>
+                  {/each}
                 </div>
+                <button type="button" class="shell-button shell-plain add" aria-label="Aggiungi componente" title="Aggiungi componente"
+                  onclick={addPart}><Icon name="plus" size={22} /><span>Aggiungi</span></button>
               </div>
             {:else}
-              {@render quantity(tab.value === 'heal' ? healAmount : temporaryAmount)}
+              <NumberKeypad label="Quantità" value={tab.value === 'heal' ? healAmount : temporaryAmount} max={maxHitPoints} onchange={setAmount} />
             {/if}
           </div>
 
@@ -401,21 +375,6 @@
   .editor { min-inline-size: 0; }
   fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
   legend { padding: 0; margin-block-end: var(--space-2); font-weight: var(--weight-semibold); }
-  .keypad { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
-  .readout { display: flex; align-items: center; border-block-end: 1px solid var(--accent); }
-  .readout input {
-    width: 5.5ch; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--ink);
-    font: var(--weight-semibold) 2rem/1.2 var(--sans); font-variant-numeric: tabular-nums;
-  }
-  .digits { display: grid; grid-template-columns: repeat(5, minmax(var(--control-min), 1fr)); gap: var(--space-1); }
-  .keypad button {
-    display: grid; place-items: center; min-width: var(--control-min); min-height: var(--control-min); padding: 0;
-    border: 0; border-radius: var(--radius-control); color: var(--ink); background: transparent;
-    font: var(--weight-medium) 1.375rem/1 var(--sans); touch-action: manipulation; cursor: pointer;
-  }
-  .digits button { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-  .keypad button:enabled:hover, .keypad button:active { color: var(--accent); background: var(--raised); }
-  .keypad button:disabled { opacity: .4; }
   .type-grid label {
     position: relative;
     display: flex;
@@ -457,9 +416,9 @@
   .type-grid label { flex-direction: column; gap: var(--space-1); padding: var(--space-1); font-size: var(--label-size); }
   .type-grid label span { max-inline-size: 100%; overflow-wrap: anywhere; text-align: center; }
 
-  .parts-section { margin-block-start: var(--space-2); }
-  .part-list { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-  .part { display: inline-flex; min-inline-size: 0; }
+  .parts-section { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2); margin-block-start: var(--space-2); }
+  .part-list { display: flex; align-items: center; gap: var(--space-2); overflow-x: scroll; overscroll-behavior-x: contain; scrollbar-width: thin; padding: 3px; }
+  .part { display: inline-flex; flex: none; white-space: nowrap; }
   .part.active .part-select { text-decoration: underline; text-underline-offset: .3em; }
   .part button {
     display: inline-flex;
@@ -476,6 +435,7 @@
   .part-remove { justify-content: center; inline-size: var(--control-min); padding: 0; }
   .part-select strong { color: var(--accent); }
   .add { padding-inline: var(--space-2); }
+  @media (min-width: 43.001rem) { .preview { align-self: stretch; contain: size; overflow-y: auto; } }
   .preview { border-inline-start: 1px solid var(--border); padding-inline-start: var(--space-4); }
   .snapshot { display: flex; gap: var(--space-1); align-items: baseline; margin-bottom: var(--space-3); font-size: var(--subsection-size); }
   .snapshot strong, .forecast strong { font-size: var(--stat-size); line-height: 1.2; }
@@ -517,8 +477,6 @@
   }
   @media (max-width: 30rem) {
     .health-dialog { --control-min: 3rem; }
-    .keypad { display: grid; }
-    .readout { justify-self: start; }
     .dialog-bar { padding-inline: var(--space-1); }
     .operation-tabs { flex: 1; }
     .operation-tabs button { flex: 1 1 auto; flex-direction: column; gap: 2px; font-size: 1rem; }
