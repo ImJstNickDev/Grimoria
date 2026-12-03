@@ -88,6 +88,13 @@
           <span class="maximum">/{maximum} PF</span>
           {#if temporary}<span class="temporary" title="Punti ferita temporanei">+{temporary}</span>{/if}
         </button>
+    {#if !compact}
+      <p class="metadata">
+        <span>Elfa alta</span>
+        <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
+        <span>Livello 5</span>
+      </p>
+    {/if}
       </div>
       {#if !compact}
         <div class="hit-dice" role="group" aria-label="Dadi Vita">
@@ -109,13 +116,7 @@
       {/if}
     </div>
 
-    {#if !compact}
-      <p class="metadata">
-        <span>Elfa alta</span>
-        <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
-        <span>Livello 5</span>
-      </p>
-    {/if}
+
 
     <div class="stats" role="group" aria-label="Statistiche in gioco">
       {#each metrics as metric (metric.icon)}
@@ -257,12 +258,12 @@
   .inspiration:hover { background: var(--raised); }
 
   .metadata {
-    grid-area: metadata;
+    margin-inline-start: auto;
     justify-self: end;
     text-align: end;
     max-inline-size: 46ch;
     align-self: baseline;
-    margin: 0;
+    margin: 0 0 0 auto;
     color: var(--muted);
     font: var(--label-size)/var(--label-line-height) var(--sans);
     overflow-wrap: anywhere;
@@ -414,6 +415,21 @@
   }
   @container companion (min-width: 22rem) and (max-width: 36rem) {
     .stats { grid-template-columns: 7.75rem 8.5rem; }
+  }
+  .hero:not(.compact) .name-row { width: 100%; }
+  .hero:not(.compact) .metadata { text-align: end; min-width: 0; }
+  @container companion (min-width: 28rem) {
+    .hero:not(.compact) .identity { display: contents; }
+    .hero:not(.compact) .hero-content { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "identity identity" "dice stats"; row-gap: var(--space-2); }
+    .hero:not(.compact) .name-row { grid-area: identity; }
+    .hit-dice { grid-area: dice; }
+    .metadata { max-width: 45%; }
+  }
+  @container companion (max-width: 28rem) {
+    .hero:not(.compact) .name-row { flex-wrap: wrap; }
+    .metadata { flex-basis: 100%; }
+    h1 { max-width: calc(100% - 9rem); }
+    .compact h1 { max-width: none; }
   }
   @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
 </style>
