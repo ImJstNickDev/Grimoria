@@ -75,7 +75,6 @@
     <div class="sr-only" role="status" aria-atomic="true">
       {#if result}{result.description} Successi {result.outcome.successes} su 3. Fallimenti {result.outcome.failures} su 3.{/if}
     </div>
-    {#if result?.outcome.status === 'awake'}<p class="special">Recuperi 1 PF.</p>{/if}
     <footer>
       <button class="shell-button shell-plain" type="button" onclick={onclose}>Annulla</button>
       <button class="shell-button shell-primary" type="submit" disabled={!result}>Registra il tiro</button>
@@ -128,7 +127,6 @@
   .positive { --keypad-ink: var(--success); }
   .negative { --keypad-ink: var(--danger); }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .special { text-align: center; color: var(--success); }
   footer button { font-size: 1.125rem; }
   footer {
     display: flex;
