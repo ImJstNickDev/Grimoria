@@ -346,7 +346,7 @@
     <div id="sheet-content" bind:this={sheetContent} role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
       {#if page === 'general'}
         <div class="general-primary">
-          <Stats {multiclass} oninspect={inspect}/>
+          <Stats metrics={headerMetrics} {multiclass} oninspect={inspect}/>
         </div>
         <SecondarySections {favoriteIds} {multiclass} oninspect={inspect}/>
       {:else if page === 'resources'}

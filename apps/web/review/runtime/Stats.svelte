@@ -3,7 +3,9 @@
   import StatRow from './StatRow.svelte';
   import { abilities, getStatChecks, proficiencyBonus, savingThrows, signed, type Ability } from './fixture';
 
-  let { multiclass = false, oninspect }: { multiclass?: boolean; oninspect: (title: string) => void } = $props();
+  import type { HeaderMetric } from './header-sheet-metrics';
+
+  let { multiclass = false, metrics, oninspect }: { metrics: readonly HeaderMetric[]; multiclass?: boolean; oninspect: (title: string) => void } = $props();
 
   const statChecks = $derived(getStatChecks(multiclass));
   const indicators = $derived<{ title: string; label: [string, string]; value: string }[]>([
@@ -42,6 +44,13 @@
         style:--folio-trio-column={index % 3 + 1} style:--folio-trio-row={folioRow(index, 3)}>
         {#if ability.code === 'COS'}
           <div class="derived">
+            {#each metrics as metric (metric.icon)}
+              <button type="button" class="derived-indicator metric" onclick={() => oninspect(metric.title)}
+                aria-haspopup="dialog" aria-label={`${metric.title}, ${metric.value} ${metric.unit ?? ''}`}>
+                <span class="derived-label">{metric.label.toUpperCase()}</span>
+                <strong class="derived-value">{metric.value}{metric.unit && metric.icon !== 'size' ? ' ' + metric.unit : ''}</strong>
+              </button>
+            {/each}
             {#each indicators as indicator (indicator.title)}
               <button type="button" class="derived-indicator" onclick={() => oninspect(indicator.title)}
                 aria-haspopup="dialog" aria-label={`${indicator.label.join(' ')}, ${indicator.value}`}>

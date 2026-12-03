@@ -102,13 +102,15 @@
           <span class="maximum">/{maximum} PF</span>
           {#if temporary}<span class="temporary" title="Punti ferita temporanei">+{temporary}</span>{/if}
         </button>
+    {#if !compact}
+      <p class="metadata">
+        <span>Elfa alta</span>
+        <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
+        <span>Livello 5</span>
+      </p>
+    {/if}
       </div>
       {#if !compact}
-        <p class="metadata">
-          <span>Elfa alta</span>
-          <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
-          <span>Livello 5</span>
-        </p>
         <div class="hit-dice" role="group" aria-label="Dadi Vita">
           {#each dieGroups as { die, first, length } (die.name + first)}
             {@const available = poolBalance(die, balances)}
@@ -130,39 +132,13 @@
 
 
 
-    <div class="stats" role="group" aria-label="Statistiche in gioco">
-      {#each metrics as metric (metric.icon)}
-        <button
-          type="button"
-          class="stat"
-          aria-label={`${metric.title}, ${metric.value}${metric.unit ? ` ${metric.unit}` : ''}. Apri il dettaglio`}
-          aria-haspopup="dialog"
-          onclick={event => open(event, () => oninspect(metric.title))}
-        >
-          <svg class="crest" width="36" height="19" viewBox="0 0 36 19" aria-hidden="true">
-            <path class="crest-wing" d="M1 12Q8 14 12 8L18 2L24 8Q28 14 35 12"/>
-            <path class="seal" d="M18 1Q21 5 26 8Q23 15 18 18Q13 15 10 8Q15 5 18 1Z"/>
-            {#if metric.icon === 'armor'}
-              <path class="sigil" d="M15 7L18 6L21 7V10Q21 12 18 14Q15 12 15 10Z"/>
-            {:else if metric.icon === 'initiative'}
-              <path class="sigil" d="M20 5L15 10H18L16.5 14L21 8.5H18Z"/>
-            {:else if metric.icon === 'speed'}
-              <path class="sigil" d="M14 12Q15 7 22 5Q21 12 15 12M15 12L19 8"/>
-            {:else}
-              <path class="sigil" d="M14 12L18 5L22 12ZM17 13.5H20"/>
-            {/if}
-          </svg>
-          <span class="stat-label">{metric.label}</span>
-          <span class="stat-value">
-            <strong>{metric.value}</strong>
-            {#if metric.unit && metric.icon !== 'size'}
-              <small>{metric.unit}</small>
-            {/if}
-          </span>
-        </button>
-      {/each}
-    </div>
-
+    {#if compact}
+      <dl class="metrics" aria-label="Statistiche in gioco">
+        {#each metrics as metric (metric.icon)}
+          <div><dt aria-label={metric.title}>{metric.label}</dt><dd>{metric.value}{metric.unit && metric.icon !== 'size' ? ' ' + metric.unit : ''}</dd></div>
+        {/each}
+      </dl>
+    {/if}
 
   </div>
 </section>
@@ -345,71 +321,26 @@
   .die-marks :global(svg) { max-width: 100%; }
   .die-marks .spent { color: var(--muted); }
 
-  .stats {
-    grid-area: stats;
-    justify-self: end;
-    display: grid;
-    grid-template-columns: 6.5rem 6.5rem 7.5rem 8.5rem;
-    gap: .75rem;
-  }
-  .stat {
-    position: relative;
-    display: grid;
-    grid-template-columns: 1fr 1px 1fr;
-    align-items: center;
-    align-content: center;
-    min-height: max(44px, var(--control-min));
-    padding-inline: .75rem;
-    color: var(--ink);
-  }
-  .stat {
-    background: transparent;
-  }
-  .stat { min-height: max(54px, var(--control-min)); }
-  .crest-wing { stroke: var(--accent); stroke-width: .85; fill: none; stroke-linecap: round; }
-  .crest { position: absolute; bottom: calc(50% - 27px); left: 50%; transform: translateX(-50%); pointer-events: none; }
-  .seal { fill: var(--raised); stroke: var(--accent); stroke-width: .85; }
-  .sigil { stroke: var(--accent); stroke-width: 1.15; stroke-linejoin: round; fill: none; }
-  .compact .stat { min-height: max(44px, var(--control-min)); }
-  .compact .crest { bottom: calc(50% - 22px); height: 16px; }
-  .stat-label {
-    position: relative;
-    justify-self: start;
-    color: var(--accent);
-    font: .78rem/1 var(--heading);
-    letter-spacing: .065em;
-    text-transform: uppercase;
-  }
-  .stat-value {
-    position: relative;
-    grid-column: 3;
-    justify-self: end;
-    display: inline-flex;
-    align-items: baseline;
-    gap: .16em;
-    font: var(--weight-semibold) 1.36rem/1 var(--sans);
-    letter-spacing: -.025em;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .stat-value strong { font-weight: inherit; }
-  .stat-value small { color: var(--muted); font: var(--weight-medium) .78rem/1 var(--sans); }
-  .stat:is(:hover, :focus-visible) {
-    background: transparent;
-  }
-  .stat:hover .stat-value { color: var(--accent); }
-  .stat:focus-visible { outline-offset: 1px; }
+  .metrics { grid-area: stats; justify-self: end; display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; margin: 0; }
+  .metrics div { display: flex; align-items: baseline; gap: .35rem; white-space: nowrap; }
+  .metrics dt { color: var(--muted); font: var(--caption-size)/1.3 var(--sans); text-transform: uppercase; }
+  .metrics dd { margin: 0; color: var(--ink); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
   .compact .hero-content { grid-template-areas: "identity stats"; min-height: 3.5rem; }
   .compact .identity { align-self: center; }
   .compact .name-row { --name-size: var(--subsection-size); --star-size: 17px; }
   .compact .health strong { font-size: var(--subsection-size); }
   .compact .profile-name { display: block; text-overflow: ellipsis; white-space: nowrap; }
   .compact .maximum, .compact .temporary { font-size: var(--caption-size); }
+  @container companion (min-width: 58.01rem) {
+    .hero:not(.compact) .identity { display: contents; }
+    .hero:not(.compact) .hero-content { grid-template-areas: "identity metadata" "dice stats"; row-gap: var(--space-2); }
+    .hero:not(.compact) .name-row { grid-area: identity; align-self: baseline; }
+    .hit-dice { grid-area: dice; }
+  }
   @container companion (max-width: 48rem) {
     .hero-content { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "identity stats" "metadata stats"; }
     .metadata { justify-self: start; text-align: start; }
     .compact .hero-content { grid-template-areas: "identity stats"; }
-    .stats { grid-template-columns: 7.75rem 8.25rem; gap: .5rem .625rem; }
     .metadata { max-width: 100%; font-size: var(--caption-size); }
   }
   @container companion (max-width: 38rem) {
@@ -424,45 +355,33 @@
     .health strong { font-size: 1.5rem; }
     .name-row { width: 100%; gap: 0; }
     .compact .name-row { --name-size: clamp(1.1rem, 5cqi, 1.3rem); }
-    .compact .stats { row-gap: 0; }
     .maximum, .temporary { font-size: var(--caption-size); }
     .temporary { margin-inline-start: 2px; }
-    .stats { width: min(calc(100% + var(--art-rail)), 17rem); grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); }
-    .stat { padding-inline: .75rem; }
   }
   @container companion (min-width: 22rem) and (max-width: 58rem) {
     .hero .hero-content { grid-template-columns: minmax(0,1fr); grid-template-areas: "identity" "metadata" "stats"; }
     .compact .hero-content { grid-template-areas: "identity" "stats"; }
     .hero .identity { display: flex; }
     .metadata { justify-self: end; text-align: end; }
-    .stats { width: max-content; grid-template-columns: 6.5rem 6.5rem 7.75rem 8.5rem; }
   }
   @container companion (min-width: 22rem) and (max-width: 36rem) {
-    .stats { grid-template-columns: 7.75rem 8.5rem; }
   }
-  .hero:not(.compact) .hero-content {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    grid-template-areas: "identity stats";
-  }
-  .hero:not(.compact) .metadata { text-align: start; justify-self: start; margin: 0; max-width: 100%; }
-  .hero:not(.compact) .stats {
-    width: 20rem;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 0 var(--space-2);
-  }
-  .hero:not(.compact) .stat { grid-column: span 2; }
-  .hero:not(.compact) .stat:nth-child(3) { grid-column: 2 / span 2; }
-  @container companion (min-width: 31rem) and (max-width: 44rem) {
+  .hero:not(.compact) .name-row { width: 100%; }
+  .hero:not(.compact) .metadata { text-align: end; min-width: 0; }
+  @container companion (min-width: 28rem) {
     .hero:not(.compact) .identity { display: contents; }
-    .hero:not(.compact) .hero-content { grid-template-areas: "name name" "description stats" "dice stats"; row-gap: var(--space-2); }
-    .hero:not(.compact) .name-row { grid-area: name; }
-    .metadata { grid-area: description; }
+    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "identity identity" "dice stats"; row-gap: var(--space-2); }
+    .hero:not(.compact) .name-row { grid-area: identity; }
     .hit-dice { grid-area: dice; }
+    .metadata { max-width: 45%; }
   }
-  @container companion (max-width: 30.999rem) {
-    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0,1fr); grid-template-areas: "identity" "stats"; }
-    .hero:not(.compact) .stats { width: min(calc(100% + var(--art-rail)), 18rem); }
-    .hero:not(.compact) .stat { padding-inline: var(--space-1); }
+  @container companion (max-width: 28rem) {
+    .hero:not(.compact) .name-row { flex-wrap: wrap; }
+    .metadata { flex-basis: 100%; }
+    h1 { max-width: calc(100% - 9rem); }
+    .compact h1 { max-width: none; }
   }
-  @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
+  @container companion (min-width: 28rem) and (max-width: 45rem) {
+    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; }
+  }
 </style>
