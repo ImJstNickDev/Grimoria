@@ -183,12 +183,12 @@
 
     <div class="dialog-body">
       {#each tabs as tab (tab.value)}
-        <div class="operation-panel" role="tabpanel" id={uid + '-panel-' + tab.value}
+        <div class="operation-panel" class:centered={tab.value !== 'damage'} role="tabpanel" id={uid + '-panel-' + tab.value}
           aria-labelledby={uid + '-tab-' + tab.value} inert={operation !== tab.value} aria-hidden={operation !== tab.value}>
           <div class="editor">
             {#if tab.value === 'damage'}
               {#if activePart}
-                <NumberKeypad label="Quantità" value={activePart.amount} max={maxHitPoints} onchange={setAmount} />
+                <NumberKeypad label="Quantità" showLabel={false} value={activePart.amount} max={maxHitPoints} onchange={setAmount} />
 
                 <fieldset class="types">
                   <legend>Tipo di danno</legend>
@@ -225,7 +225,7 @@
                   disabled={incompleteCount > 0} onclick={addPart}><Icon name="plus" size={22} /><span>Aggiungi</span></button>
               </div>
             {:else}
-              <NumberKeypad label="Quantità" value={tab.value === 'heal' ? healAmount : temporaryAmount} max={maxHitPoints} onchange={setAmount} />
+              <NumberKeypad label="Quantità" showLabel={false} value={tab.value === 'heal' ? healAmount : temporaryAmount} max={maxHitPoints} onchange={setAmount} />
             {/if}
           </div>
 
@@ -372,6 +372,8 @@
     align-content: start;
     align-items: start;
   }
+  .operation-panel.centered { align-content: center; }
+  .centered .editor { justify-self: center; width: min(100%, 12rem); }
   .operation-panel[inert] { visibility: hidden; }
   .editor { min-inline-size: 0; }
   fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
