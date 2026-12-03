@@ -132,11 +132,11 @@
               <svg x={right ? '50%' : '0'} width="50%" height="42" viewBox="0 0 13 42" preserveAspectRatio={right ? 'xMaxYMid meet' : 'xMinYMid meet'}>
                 <g transform={right ? 'translate(13 0) scale(-1 1)' : undefined}>
                   <path class="edge" d="M512 1.5H13 C11 1.5 10 5 6 7 C2 9 1.5 12 1.5 21 C1.5 30 2 33 6 35 C10 37 11 40.5 13 40.5 H512"/>
-                  <path class="filet" d={right ? 'M19 37H43' : 'M19 5H43'}/>
+                  <path class="filet" d={right ? 'M18 37h15' : 'M18 5h15'}/>
                 </g>
               </svg>
             {/each}
-            <svg x="50%" width="1" height="42"><path class="filet" d="M.5 10V32"/></svg>
+            <svg x="50%" width="1" height="42"><path class="filet" d="M.5 14V28"/></svg>
           </svg>
           <span class="stat-label">{metric.label}</span>
           <span class="stat-value">
@@ -360,14 +360,40 @@
     color: var(--ink);
   }
   .frame { position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); pointer-events: none; }
-  .edge { stroke: color-mix(in srgb,var(--accent) 62%,var(--muted)); fill: color-mix(in srgb,var(--surface) 40%,transparent); }
+  .stat {
+    --plaque-line: color-mix(in srgb, var(--accent) 36%, var(--border));
+    --plaque-paper: color-mix(in srgb, var(--raised) 70%, transparent);
+    background: transparent;
+  }
+  .edge { stroke: var(--plaque-line); fill: var(--plaque-paper); }
   .filet { stroke: var(--accent); opacity: .46; fill: none; }
-  .stat-label { z-index: 1; justify-self: start; color: var(--accent); font: .78rem/1.1 var(--heading); text-transform: uppercase; }
-  .stat-value { z-index: 1; grid-column: 3; justify-self: end; display: inline-flex; gap: .12em; align-items: baseline;
-    font: var(--weight-medium) 1.3rem/1.1 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat-label {
+    position: relative;
+    justify-self: start;
+    color: var(--accent);
+    font: .78rem/1 var(--heading);
+    letter-spacing: .065em;
+    text-transform: uppercase;
+  }
+  .stat-value {
+    position: relative;
+    grid-column: 3;
+    justify-self: end;
+    display: inline-flex;
+    align-items: baseline;
+    gap: .16em;
+    font: var(--weight-semibold) 1.36rem/1 var(--sans);
+    letter-spacing: -.025em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
   .stat-value strong { font-weight: inherit; }
-  .stat-value small { font-size: .82rem; }
-  .stat:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .stat-value small { color: var(--muted); font: var(--weight-medium) .78rem/1 var(--sans); }
+  .stat:is(:hover, :focus-visible) {
+    --plaque-line: var(--accent);
+    --plaque-paper: var(--raised);
+    background: transparent;
+  }
   .stat:focus-visible { outline-offset: 1px; }
   .compact .hero-content { grid-template-areas: "identity stats"; min-height: 3.5rem; }
   .compact .identity { align-self: center; }
