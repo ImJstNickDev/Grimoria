@@ -39,7 +39,7 @@
   let healAmount = $state<number | undefined>(6);
   let temporaryAmount = $state<number | undefined>(8);
   let replaceTemporary = $state(false);
-  let parts = $state<DamagePart[]>([{ id: 0, type: 'fire', amount: 12 }]);
+  let parts = $state<DamagePart[]>([{ id: 0, type: 'generic', amount: 12 }]);
   let activeId = $state(0);
   let nextId = 1;
   let notice = $state('');
@@ -147,15 +147,13 @@
     notice = '';
   }
 
-  async function addPart() {
+  function addPart() {
     const nextType = damageTypeKeys.find(type => !parts.some(part => part.type === type));
     if (!nextType) return;
     const id = nextId++;
     parts.push({ id, type: nextType, amount: 0 });
     activeId = id;
     notice = '';
-    await tick();
-    document.getElementById(uid + '-amount')?.focus();
   }
 
   async function removePart(id: number) {
@@ -178,7 +176,7 @@
       onapply(current, temporary);
       dialog.close();
     } else {
-      notice = 'Simulazione applicata. Valori aggiornati in questa finestra.';
+      notice = 'Punti ferita aggiornati.';
     }
   }
 
@@ -188,7 +186,7 @@
       onapply(current, temporary);
       dialog.close();
     } else {
-      notice = 'Correzione simulata dei PF correnti.';
+      notice = 'PF correnti corretti.';
     }
   }
 </script>
@@ -219,7 +217,7 @@
     <header class="dialog-heading">
       <div>
         <h2 id={uid + '-title'}><Icon name="heart" size={24} /> Punti ferita</h2>
-        <p><strong>{current} / {maximum} PF</strong><span>+{temporary} temporanei</span><span class="simulation">Simulazione locale</span></p>
+        <p><strong>{current} / {maximum} PF</strong>{#if temporary > 0}<span>+{temporary} temporanei</span>{/if}</p>
       </div>
       <button type="button" class="shell-button shell-plain close" aria-label="Chiudi punti ferita"
         onclick={() => dialog.close()}><Icon name="x" size={20} /></button>
@@ -244,7 +242,7 @@
                 <div class="damage-controls">
                   {@render quantity(activePart.amount)}
                   <fieldset class="basis">
-                    <legend>Valore inserito</legend>
+                    <legend>Danno inserito</legend>
                     <div class="segments">
                       <label title="Prima delle difese"><input type="radio" name={uid + '-basis'} value="original" checked={basis === 'original'}
                         onchange={() => setBasis('original')} />Originale</label>
@@ -252,6 +250,9 @@
                         onchange={() => setBasis('final')} />Finale</label>
                     </div>
                   </fieldset>
+                  <p class="basis-hint">{basis === 'original'
+                    ? 'Originale · Grimoria applica le difese al danno inserito.'
+                    : 'Finale · Il danno include già le difese calcolate al tavolo.'}</p>
                 </div>
 
                 <fieldset class="types">
@@ -304,45 +305,47 @@
       <div class="outcome">
         <section class="preview" aria-labelledby={uid + '-preview'}>
           <h3 id={uid + '-preview'}>Anteprima</h3>
-          {#if operation === 'damage' && !damageReady}
-            <p class="hint" role="status">{needsTable
-              ? 'La resistenza al tagliente è condizionata in questo esempio. Inserisci il danno finale deciso al tavolo o usa le opzioni del Dungeon Master.'
-              : override ? 'Indica quantità originali e finali valide per ogni componente.' : 'Indica una quantità valida per ogni componente.'}</p>
-          {:else}
-            <div class="preview-current">
-              <span>PF correnti</span>
-              <strong>{current} → {nextCurrent}</strong>
-            </div>
-            <dl class="preview-data">
+          <div aria-live="polite" aria-atomic="true">
+            {#if operation === 'damage' && !damageReady}
+              <p class="hint">{needsTable
+                ? 'Il tavolo deve valutare la resistenza al tagliente. Inserisci il danno finale oppure specifica le quantità nelle opzioni del Dungeon Master.'
+                : override ? 'Indica quantità originali e finali valide per ogni componente.' : 'Indica una quantità valida per ogni componente.'}</p>
+            {:else if operation !== 'damage' && !hpInteger(amount, 1)}
+              <p class="hint">Inserisci una quantità intera maggiore di zero.</p>
+            {:else}
+              {@const before = operation === 'temporary' ? temporary : current}
+              {@const after = operation === 'temporary' ? nextTemporary : nextCurrent}
+              <div class="forecast">
+                <span>{operation === 'temporary' ? 'PF temporanei' : 'PF correnti'}</span>
+                <div>
+                  {#if before !== after}<span class="previous">{before} → </span>{/if}
+                  <strong>{after}</strong>
+                  {#if operation !== 'temporary'}<small> / {maximum}</small>{/if}
+                </div>
+              </div>
               {#if operation === 'damage'}
-                <div><dt>Danno finale</dt><dd>{finalDamage}</dd></div>
-                <div><dt>Assorbiti dai temporanei</dt><dd>{absorbed}</dd></div>
-              {:else if operation === 'heal'}
-                <div><dt>PF recuperati</dt><dd>{nextCurrent - current}</dd></div>
-              {/if}
-              <div><dt>PF temporanei</dt><dd>{temporary} → {nextTemporary}</dd></div>
-            </dl>
-
-            {#if operation === 'damage'}
-              <details class="calculation">
-                <summary>Dettagli del calcolo</summary>
-                <ul>
+                <dl class="breakdown">
                   {#each split as part, index (part.id)}
-                    <li>
-                      <span>{damageTypes[part.type]}
-                        {#if override}<small>Valore deciso al tavolo</small>
-                        {:else if part.resisted}<small>Resistenza di esempio</small>{/if}
-                      </span>
-                      <strong>{basis === 'original' ? `${part.original} → ` : ''}{damage?.overrideFinal?.[index] ?? part.calculated}</strong>
-                    </li>
+                    {@const result = damage?.overrideFinal?.[index] ?? part.calculated}
+                    <div>
+                      <dt>{damageTypes[part.type]}
+                        {#if override}<small>Valore deciso dal Dungeon Master</small>
+                        {:else if part.resisted}<small>Resistenza · metà danno</small>{/if}
+                      </dt>
+                      <dd>{#if result !== part.original}<span class="previous">{part.original} → </span>{/if}{result}</dd>
+                    </div>
                   {/each}
-                </ul>
-                {#if finalDamage > temporary + current}
-                  <p class="hint">Danno eccedente {finalDamage - temporary - current}.</p>
-                {/if}
-              </details>
+                  {#if split.length > 1}<div class="total"><dt>Danno totale</dt><dd>{finalDamage}</dd></div>{/if}
+                  {#if absorbed > 0}<div><dt>Assorbiti dai PF temporanei<small>{temporary} → {nextTemporary} temporanei</small></dt><dd>{absorbed}</dd></div>{/if}
+                  {#if finalDamage > temporary + current}<div><dt>Danno eccedente</dt><dd>{finalDamage - temporary - current}</dd></div>{/if}
+                </dl>
+              {:else if operation === 'heal'}
+                <p class="explanation">{nextCurrent - current} PF recuperati{nextCurrent - current < (amount ?? 0) ? ' · raggiunto il massimo' : ''}.</p>
+              {:else if temporary > 0}
+                <p class="explanation">{replaceTemporary ? 'I nuovi PF temporanei sostituiscono quelli attuali.' : 'Conservi i PF temporanei attuali.'}</p>
+              {/if}
             {/if}
-          {/if}
+          </div>
         </section>
 
         <details class="advanced" bind:this={advanced}>
@@ -403,7 +406,7 @@
     margin: auto;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--border-strong);
+    border: 0;
     border-radius: var(--radius-panel);
     background: var(--surface);
     color: var(--ink);
@@ -437,7 +440,6 @@
   .dialog-heading h2 :global(svg) { color: var(--damage); }
   .dialog-heading p { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--caption-size); }
   .dialog-heading p strong { color: var(--ink); }
-  .simulation { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--border); }
   .close { inline-size: var(--control-min); padding: 0; }
 
   .operation-tabs {
@@ -512,12 +514,14 @@
     box-sizing: border-box;
     min-block-size: var(--control-min);
     padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--border-strong);
+    border: 0;
     border-radius: var(--radius-control);
-    background: var(--bg);
-    color: var(--ink);
+    background: transparent;
+    color: var(--muted);
     cursor: pointer;
   }
+  .segments label:hover, .type-grid label:hover { color: var(--ink); }
+  .basis-hint { flex-basis: 100%; margin: 0; color: var(--muted); font-size: var(--label-size); }
   .segments input, .type-grid input {
     position: absolute;
     inset: 0;
@@ -528,9 +532,10 @@
     cursor: inherit;
   }
   .segments label:has(input:checked), .type-grid label:has(input:checked) {
-    color: var(--on-selection);
-    background: var(--selection);
-    border-color: var(--selection);
+    color: var(--accent);
+    font-weight: var(--weight-semibold);
+    text-decoration: underline;
+    text-underline-offset: .3em;
   }
   .segments label:has(input:focus-visible), .type-grid label:has(input:focus-visible) {
     outline: var(--focus-width) solid var(--focus);
@@ -547,8 +552,8 @@
   .parts-section, .temporary-choice { margin-block-start: var(--space-2); }
   h3 { margin: 0 0 var(--space-2); font: var(--subsection-size) / var(--subsection-line-height) var(--heading); }
   .part-list { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-  .part { display: inline-flex; min-inline-size: 0; border: 1px solid var(--border); border-radius: var(--radius-control); }
-  .part.active { background: var(--raised); border-color: var(--border-strong); }
+  .part { display: inline-flex; min-inline-size: 0; }
+  .part.active .part-select { text-decoration: underline; text-underline-offset: .3em; }
   .part button {
     display: inline-flex;
     align-items: center;
@@ -568,31 +573,19 @@
   .temporary-choice input, .correction input { accent-color: var(--accent); }
 
   .outcome { display: grid; align-content: start; gap: var(--space-1); min-inline-size: 0; }
-  .preview {
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-panel);
-    background: var(--bg);
-  }
-  .preview-current {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: var(--space-1) var(--space-2);
-    padding-block: var(--space-2);
-    border-block: 1px solid var(--border);
-  }
-  .preview-current strong { color: var(--accent); font-size: var(--stat-size); }
-  .preview-data { display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; }
-  .preview-data > div, .preview li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
-  dt, .preview small { color: var(--muted); }
-  dd { margin: 0; font-weight: var(--weight-semibold); white-space: nowrap; }
-  .calculation { margin-block-start: var(--space-2); border-block-start: 1px solid var(--border); }
+  .preview { border-inline-start: 1px solid var(--border); padding-inline-start: var(--space-4); }
+  .forecast { padding-block: var(--space-1) var(--space-3); }
+  .forecast > span, .forecast small, .previous, .breakdown small, .explanation { color: var(--muted); }
+  .forecast > span, .breakdown small { display: block; font-size: var(--label-size); }
+  .forecast strong { font-size: var(--stat-size); line-height: 1.2; }
+  .forecast .previous { font-size: var(--subsection-size); }
+  .breakdown { margin: 0; padding-block-start: var(--space-2); border-block-start: 1px solid var(--border); }
+  .breakdown > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); padding-block: var(--space-1); }
+  .breakdown dd { flex-shrink: 0; margin: 0; font-weight: var(--weight-semibold); }
+  .breakdown .previous { margin-inline-end: .2em; font-weight: var(--weight-regular); }
+  .total { font-weight: var(--weight-semibold); }
+  .explanation { margin: 0; }
   summary { align-content: center; min-block-size: var(--control-min); cursor: pointer; color: var(--accent); }
-  .preview ul { display: grid; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
-  .preview small { display: block; font-size: var(--caption-size); }
-  .preview li strong { white-space: nowrap; }
 
   .advanced { font-size: var(--label-size); }
   .advanced > summary { color: var(--muted); }
@@ -642,22 +635,19 @@
     .dialog-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
     .operation-tabs { grid-template-columns: repeat(2, minmax(0, .8fr)) minmax(0, 1.4fr); gap: var(--space-1); }
     .operation-tabs button { padding-inline: var(--space-1); }
-    .preview { padding-block: var(--space-2); }
-    .preview-current { padding-block: var(--space-1); }
+    .preview { border-inline-start: 0; border-block-start: 1px solid var(--border); padding: var(--space-3) 0 0; }
   }
   @media (max-width: 30rem) {
-    .type-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .type-grid { grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr)); }
     .type-grid label { font-size: .75rem; }
     .damage-controls {
       display: grid;
       grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
       column-gap: var(--space-2);
     }
+    .basis-hint { grid-column: 1 / -1; }
     .damage-controls .stepper { inline-size: auto; }
     .stepper { grid-template-columns: var(--control-min) minmax(0, 2.5rem) var(--control-min); }
     .segments label { padding-inline: var(--space-1); }
-  }
-  @media (max-width: 21rem) {
-    .type-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 </style>
