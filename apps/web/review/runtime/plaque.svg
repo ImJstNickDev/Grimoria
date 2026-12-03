@@ -1,4 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="70" height="80" viewBox="0 0 70 80" fill="none" stroke="#a98c65">
-  <path opacity=".84" d="M7 .75H63L69.25 7v63q-5 0-5.5 5.5H41q-3 .2-6 3.5-3-3.3-6-3.5H6.25Q6 70.5.75 70V7Z"/>
+<svg id="hover" xmlns="http://www.w3.org/2000/svg" width="70" height="80" viewBox="0 0 70 80" fill="none" stroke="#a98c65">
+  <style>
+    .paper { fill: #201d24; fill-opacity: .58; stroke: none; }
+    @media (prefers-color-scheme: light) { .paper { fill: #fff9ef; } }
+    :root:target .paper { fill: #dfb883; fill-opacity: .1; }
+    @media (prefers-color-scheme: light) { :root:target .paper { fill: #744b23; } }
+    @media (prefers-contrast: more) { .paper { fill-opacity: 1; } }
+  </style>
+  <use class="paper" href="#outline"/>
+  <path id="outline" stroke-opacity=".84" d="M7 .75H63L69.25 7v63q-5 0-5.5 5.5H41q-3 .2-6 3.5-3-3.3-6-3.5H6.25Q6 70.5.75 70V7Z"/>
   <path opacity=".46" stroke-width=".8" d="M8.5 4h53l4.8 4.5v59q-4.3 1-5.3 5H40q-3 .1-5 2.4-2-2.3-5-2.4H9q-.8-4-5.3-5v-59Z"/>
 </svg>

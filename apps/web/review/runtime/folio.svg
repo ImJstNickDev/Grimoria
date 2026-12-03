@@ -1,4 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="200" height="158" viewBox="0 0 200 158" fill="none" stroke="#a58a65">
-  <path opacity=".78" d="M17 5H183Q188 5 189 8Q191 12 197 12V145Q191 145 189 150Q188 153 183 153H17Q12 153 11 150Q9 145 3 145V12Q9 12 11 8Q12 5 17 5Z"/>
+  <style>
+    .paper { fill: #201d24; fill-opacity: .58; stroke: none; }
+    @media (prefers-color-scheme: light) { .paper { fill: #fff9ef; } }
+    @media (prefers-contrast: more) { .paper { fill-opacity: 1; } }
+  </style>
+  <use class="paper" href="#outline"/>
+  <path id="outline" stroke-opacity=".78" d="M17 5H183Q188 5 189 8Q191 12 197 12V145Q191 145 189 150Q188 153 183 153H17Q12 153 11 150Q9 145 3 145V12Q9 12 11 8Q12 5 17 5Z"/>
   <path opacity=".85" stroke-width=".85" stroke-linecap="round" d="M4 9C10 9 10 2 15 2Q18 2 19 4M196 9C190 9 190 2 185 2Q182 2 181 4"/>
 </svg>

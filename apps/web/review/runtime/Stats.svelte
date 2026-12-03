@@ -82,8 +82,6 @@
     min-width: 0;
     container-type: inline-size;
     --stat-trim: color-mix(in srgb, var(--accent) 22%, var(--border-strong));
-    --stat-wash: color-mix(in srgb, var(--accent) 10%, transparent);
-    --stat-paper: color-mix(in srgb, var(--surface) 58%, transparent);
   }
   .visually-hidden {
     position: absolute;
@@ -105,22 +103,14 @@
   }
   .folio-group { min-inline-size: 0; align-self: start; }
   .ability-card, .derived-indicator { position: relative; isolation: isolate; min-width: 0; }
-  .ability-card::before, .derived-indicator::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset: 3px;
-    z-index: -1;
-    background: var(--stat-paper);
-    clip-path: polygon(14px 0,calc(100% - 14px) 0,100% 14px,100% calc(100% - 12px),calc(100% - 10px) calc(100% - 6px),55% calc(100% - 6px),50% 100%,45% calc(100% - 6px),10px calc(100% - 6px),0 calc(100% - 12px),0 14px);
-  }
   .ability-card::after, .derived-indicator::after {
+    z-index: -1;
     content: "";
     position: absolute;
     inset: 0;
     pointer-events: none;
     border: 20px solid transparent;
-    border-image: url('./folio.svg') 20 / 18px / 0 stretch;
+    border-image: url('./folio.svg') 20 fill / 18px / 0 stretch;
   }
   .ability-card {
     padding: var(--space-2) var(--space-3) var(--space-4);
@@ -156,8 +146,8 @@
     border: 0;
     color: var(--ink);
   }
-  .derived-indicator::after { border-image: url('./plaque.svg') 14 / 12px / 0 stretch; }
-  .derived-indicator:hover::before { background:var(--stat-wash); }
+  .derived-indicator::after { border-image: url('./plaque.svg') 14 fill / 12px / 0 stretch; }
+  .derived-indicator:hover::after { border-image-source: url('./plaque.svg#hover'); }
   .derived-value {
     grid-area: 1 / 1;
     justify-self: center;
@@ -177,6 +167,6 @@
     .ability-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
     .measured .folio-group { grid-column:var(--folio-trio-column); grid-row:var(--folio-trio-row) / span var(--folio-height); }
   }
-  @media (prefers-contrast:more) { .stats { --stat-paper:var(--surface); --stat-trim:var(--border-strong); } }
+  @media (prefers-contrast:more) { .stats { --stat-trim:var(--border-strong); } }
   @media (forced-colors:active) { .ability-card, .derived-indicator { border:1px solid ButtonText; } }
 </style>

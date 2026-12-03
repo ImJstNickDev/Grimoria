@@ -61,7 +61,7 @@ export function getHeaderMetrics(effects: readonly MetricEffect[] = [], down = f
   return [
     {
       icon: 'armor',
-      label: 'CA',
+      label: 'CLASSE ARMATURA',
       title: 'Classe Armatura',
       value: String(armor),
       detail: {

@@ -338,6 +338,7 @@
   .companion-page { --art-rail: clamp(7rem, 17vw, 10.5rem); --art-height: clamp(25rem, 52vw, 35rem); }
 }
 @media (min-width: 40.01rem) and (max-width: 54rem) {
+  .pinned-content .hero.compact { margin-inline-start: calc(var(--space-3) - var(--art-rail)); }
   .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-tail: 4rem; --art-height: 10rem; }
   .general-primary { padding-inline-start: 0; }
   .general-primary .ability-grid { margin-block-start: var(--space-5); }
