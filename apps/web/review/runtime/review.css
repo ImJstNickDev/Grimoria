@@ -400,3 +400,18 @@
     scroll-margin-block-start: 10rem;
   }
 }
+
+/* Native modal dialogs paint above the peril effect; the sheet keeps its normal hit targets. */
+.death-save-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-overlay);
+  pointer-events: none;
+  -webkit-backdrop-filter: grayscale(1);
+  backdrop-filter: grayscale(1);
+  background: radial-gradient(ellipse at center, transparent 36%,
+    rgb(128 17 38 / 16%) 69%, rgb(122 11 33 / 56%) 100%);
+}
+@media (forced-colors: active) {
+  .death-save-vignette { display: none; }
+}

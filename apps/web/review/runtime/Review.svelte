@@ -358,6 +358,9 @@
   </main>
   <HorizontalNavigation label="Navigazione campagna" placement="bottom" destinations={playerNavigation} current="characters" controls="review-sheet" onNavigate={()=>selectPage('general')}/>
 </div>
+{#if !forcedLive && down && life === 'down'}
+  <div class="death-save-vignette" aria-hidden="true"></div>
+{/if}
 {#if forcedLive}
   <main class="review-live" aria-label="Simulazione Live">
     <Icon name="clapperboard" size={40}/>

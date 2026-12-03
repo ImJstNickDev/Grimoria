@@ -1,9 +1,7 @@
 <script lang="ts">
-  import Icon from '../../src/ui/Icon.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
 
   type Outcome = {
-    natural: number;
     total: number;
     successes: number;
     failures: number;
@@ -18,38 +16,37 @@
   } = $props();
 
   const uid = $props.id();
-  let natural = $state<number | undefined>(undefined);
   let total = $state<number | undefined>(undefined);
 
-  function preview(natural: number | undefined, total: number | undefined) {
-    if (natural === undefined || total === undefined
-      || !Number.isInteger(natural) || natural < 1 || natural > 20 || !Number.isSafeInteger(total)) {
+  // The review characters have no death-save modifier, so the total is the physical d20.
+  function preview(total: number | undefined) {
+    if (total === undefined || !Number.isInteger(total) || total < 1 || total > 20) {
       return null;
     }
-    if (natural === 20) {
+    if (total === 20) {
       return {
-        outcome: { natural, total, successes: 0, failures: 0, status: 'awake' },
+        outcome: { total, successes: 0, failures: 0, status: 'awake' },
         description: '20 naturale. Recuperi 1 PF.',
         tone: 'success',
       } as const;
     }
 
-    const success = natural !== 1 && total >= 10;
+    const success = total !== 1 && total >= 10;
     const nextSuccesses = Math.min(3, successes + Number(success));
-    const nextFailures = Math.min(3, failures + (natural === 1 ? 2 : Number(!success)));
+    const nextFailures = Math.min(3, failures + (total === 1 ? 2 : Number(!success)));
     const status = nextSuccesses === 3 ? 'stable' : nextFailures === 3 ? 'pending' : 'down';
-    const result = natural === 1 ? '1 naturale. Due fallimenti.' : success ? 'Un successo.' : 'Un fallimento.';
+    const result = total === 1 ? '1 naturale. Due fallimenti.' : success ? 'Un successo.' : 'Un fallimento.';
     const state = status === 'stable' ? ' Ti stabilizzi a 0 PF.'
       : status === 'pending' ? ' Esito in attesa del Dungeon Master.' : '';
 
     return {
-      outcome: { natural, total, successes: nextSuccesses, failures: nextFailures, status },
+      outcome: { total, successes: nextSuccesses, failures: nextFailures, status },
       description: result + state,
       tone: success ? 'success' : 'danger',
     } as const;
   }
 
-  const result = $derived(preview(natural, total));
+  const result = $derived(preview(total));
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -61,8 +58,6 @@
 
 <ReviewDialog title="Tiro salvezza contro morte" {onclose}>
   <form onsubmit={submit}>
-    <p class="instruction"><Icon name="death-save" size={20} /> Tira un d20 fisico e inserisci il risultato.</p>
-
     <dl class="tracks">
       <div>
         <dt>Successi</dt>
@@ -74,19 +69,10 @@
       </div>
     </dl>
 
-    <div class="fields">
-      <div>
-        <label for={uid + '-natural'}>Risultato naturale</label>
-        <input id={uid + '-natural'} bind:value={natural} type="number" inputmode="numeric" min="1" max="20"
-          step="1" required aria-describedby={uid + '-natural-hint'} />
-        <small id={uid + '-natural-hint'}>Numero sul dado, da 1 a 20.</small>
-      </div>
-      <div>
-        <label for={uid + '-total'}>Totale del tiro</label>
-        <input id={uid + '-total'} bind:value={total} type="number" step="1" required
-          aria-describedby={uid + '-total-hint'} />
-        <small id={uid + '-total-hint'}>Includi eventuali modificatori.</small>
-      </div>
+    <div class="roll-field">
+      <label for={uid + '-total'}>Totale del tiro</label>
+      <input id={uid + '-total'} bind:value={total} type="number" inputmode="numeric"
+        min="1" max="20" step="1" placeholder="1–20" required />
     </div>
 
     <div class="preview" class:success={result?.tone === 'success'} class:danger={result?.tone === 'danger'}
@@ -106,20 +92,7 @@
     margin-block-start: var(--space-4);
   }
 
-  .instruction {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin: 0;
-    color: var(--muted);
-  }
-
-  .instruction :global(svg) {
-    flex: none;
-    color: var(--danger);
-  }
-
-  .tracks, .fields {
+  .tracks {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
@@ -131,7 +104,7 @@
     border-block: 1px solid var(--border);
   }
 
-  dt, small {
+  dt {
     color: var(--muted);
     font-size: var(--caption-size);
     font-weight: var(--weight-regular);
@@ -148,7 +121,7 @@
     font-size: var(--label-size);
   }
 
-  .fields > div {
+  .roll-field {
     display: grid;
     align-content: start;
     gap: var(--space-1);
@@ -161,7 +134,8 @@
   }
 
   input {
-    inline-size: 100%;
+    box-sizing: border-box;
+    inline-size: 7rem;
     min-block-size: var(--control-min);
     margin-block-start: var(--space-1);
     padding: var(--space-2);
@@ -170,7 +144,7 @@
     background: var(--bg);
     color: var(--ink);
     font: inherit;
-    font-size: 1rem;
+    font-size: 1.5rem;
     font-variant-numeric: var(--numeric);
   }
 
@@ -200,10 +174,6 @@
   }
 
   @media (max-width: 24rem) {
-    .fields {
-      grid-template-columns: 1fr;
-    }
-
     footer > button {
       flex: 1 1 auto;
     }
