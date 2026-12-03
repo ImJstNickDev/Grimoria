@@ -280,13 +280,13 @@
   }
 
   .health strong {
-    color: var(--gold);
+    color: var(--ink);
     font-size: clamp(1.75rem, 3cqi, 2.25rem);
     font-weight: var(--weight-semibold);
     line-height: 1.15;
   }
 
-  .health:hover strong { color: var(--accent-hover); }
+  .health:hover strong { text-decoration: underline; text-underline-offset: .12em; }
   .down .health strong { color: var(--danger); }
 
   .maximum, .temporary {
@@ -297,11 +297,10 @@
 
   .temporary {
     margin-inline-start: var(--space-1);
-    color: #8fcacb;
+    color: var(--gold);
     font-weight: var(--weight-semibold);
   }
 
-  :global(html[data-theme='light']) .temporary { color: #346569; }
 
   .hit-dice {
     align-self: start;
