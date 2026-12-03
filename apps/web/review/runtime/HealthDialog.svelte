@@ -176,7 +176,7 @@
           }} />
         <button type="button" class="erase" aria-label="Cancella ultima cifra" disabled={value === undefined}
           onclick={() => enterDigits(String(value ?? '').slice(0, -1))}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 5h12v14H9l-7-7zM11 9l6 6m0-6-6 6"/>
           </svg>
         </button>
@@ -199,11 +199,11 @@
           <button type="button" role="tab" id={uid + '-tab-' + tab.value}
             aria-selected={operation === tab.value} aria-controls={uid + '-panel-' + tab.value}
             tabindex={operation === tab.value ? 0 : -1}
-            onclick={() => selectOperation(tab.value)} onkeydown={(event) => tabKey(event, index)}><Icon name={tab.icon} size={18}/>{tab.label}</button>
+            onclick={() => selectOperation(tab.value)} onkeydown={(event) => tabKey(event, index)}><Icon name={tab.icon} size={24}/>{tab.label}</button>
         {/each}
       </div>
       <button type="button" class="shell-button shell-plain close" aria-label="Chiudi punti ferita"
-        onclick={() => dialog.close()}><Icon name="x" size={20} /></button>
+        onclick={() => dialog.close()}><Icon name="x" size={24} /></button>
     </header>
 
     <div class="dialog-body">
@@ -222,7 +222,7 @@
                       <label>
                         <input type="radio" name={uid + '-type'} value={type} checked={activePart.type === type}
                           onchange={() => setType(type)} />
-                        <Icon name={`damage-${type}`} size={18} />
+                        <Icon name={`damage-${type}`} size={30} />
                         <span>{damageTypes[type]}</span>
                       </label>
                     {/each}
@@ -237,16 +237,16 @@
                       <div class="part" class:active={activeId === part.id}>
                         <button type="button" class="part-select" data-part={part.id} aria-pressed={activeId === part.id}
                           onclick={() => activeId = part.id}>
-                          <Icon name={`damage-${part.type}`} size={17} />
+                          <Icon name={`damage-${part.type}`} size={22} />
                           {damageTypes[part.type]} <strong>{part.amount ?? '—'}</strong>
                         </button>
                         <button type="button" class="part-remove" aria-label={`Rimuovi componente ${index + 1}, ${damageTypes[part.type]}`}
-                          onclick={() => removePart(part.id)}><Icon name="x" size={17} /></button>
+                          onclick={() => removePart(part.id)}><Icon name="x" size={22} /></button>
                       </div>
                     {/each}
                   {/if}
                   <button type="button" class="shell-button shell-plain add"
-                    onclick={addPart}><Icon name="plus" size={16} /> Aggiungi componente</button>
+                    onclick={addPart}><Icon name="plus" size={22} /> Aggiungi componente</button>
                 </div>
               </div>
             {:else}
@@ -330,10 +330,16 @@
     --safe-right: max(var(--space-2), env(safe-area-inset-right, 0px));
     --safe-bottom: max(var(--space-2), env(safe-area-inset-bottom, 0px));
     --safe-left: max(var(--space-2), env(safe-area-inset-left, 0px));
-    --dialog-gutter: var(--space-5);
+    --dialog-gutter: clamp(1rem, 2.5vw, 2rem);
+    --control-size: clamp(1.0625rem, 1rem + .35vw, 1.25rem);
+    --label-size: 1rem;
+    --caption-size: 1rem;
+    --control-min: 3.25rem;
+    --stat-size: clamp(2rem, 3vw, 2.5rem);
+    --subsection-size: 1.5rem;
     box-sizing: border-box;
     inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-    inline-size: min(52rem, calc(100% - var(--safe-left) - var(--safe-right)));
+    inline-size: min(68rem, calc(100% - var(--safe-left) - var(--safe-right)));
     max-inline-size: none;
     max-block-size: calc(100dvh - var(--safe-top) - var(--safe-bottom));
     margin: auto;
@@ -356,6 +362,7 @@
     margin: 0;
   }
   .dialog-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--space-1); padding-inline: var(--dialog-gutter); border-block-end: 1px solid var(--border); }
+  .health-dialog .shell-button { font-size: var(--control-size); min-block-size: var(--control-min); }
   .close { flex: none; inline-size: var(--control-min); padding: 0; }
   .operation-tabs { display: flex; min-width: 0; gap: var(--space-2); }
   .operation-tabs button {
@@ -376,7 +383,7 @@
 
   .dialog-body {
     display: grid;
-    padding: var(--space-3) var(--dialog-gutter);
+    padding: var(--space-5) var(--dialog-gutter);
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
@@ -397,14 +404,14 @@
   .keypad { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
   .readout { display: flex; align-items: center; border-block-end: 1px solid var(--accent); }
   .readout input {
-    width: 7ch; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--ink);
-    font: var(--weight-semibold) 1.5rem/1.2 var(--sans); font-variant-numeric: tabular-nums;
+    width: 5.5ch; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--ink);
+    font: var(--weight-semibold) 2rem/1.2 var(--sans); font-variant-numeric: tabular-nums;
   }
-  .digits { display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); gap: var(--space-1); }
+  .digits { display: grid; grid-template-columns: repeat(5, minmax(var(--control-min), 1fr)); gap: var(--space-1); }
   .keypad button {
-    display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0;
+    display: grid; place-items: center; min-width: var(--control-min); min-height: var(--control-min); padding: 0;
     border: 0; border-radius: var(--radius-control); color: var(--ink); background: transparent;
-    font: var(--weight-medium) 1.125rem/1 var(--sans); touch-action: manipulation; cursor: pointer;
+    font: var(--weight-medium) 1.375rem/1 var(--sans); touch-action: manipulation; cursor: pointer;
   }
   .digits button { background: color-mix(in srgb, var(--accent) 8%, transparent); }
   .keypad button:enabled:hover, .keypad button:active { color: var(--accent); background: var(--raised); }
@@ -445,9 +452,9 @@
   }
   .hint { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--caption-size); }
 
-  .types { margin-block-start: var(--space-3); }
-  .type-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-1); }
-  .type-grid label { flex-direction: column; gap: 1px; padding: 2px; font-size: var(--caption-size); }
+  .types { margin-block-start: var(--space-5); }
+  .type-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: var(--space-2) var(--space-1); }
+  .type-grid label { flex-direction: column; gap: var(--space-1); padding: var(--space-1); font-size: var(--label-size); }
   .type-grid label span { max-inline-size: 100%; overflow-wrap: anywhere; text-align: center; }
 
   .parts-section { margin-block-start: var(--space-2); }
@@ -509,12 +516,13 @@
     .preview { border-inline-start: 0; border-block-start: 1px solid var(--border); padding: var(--space-3) 0 0; }
   }
   @media (max-width: 30rem) {
-    .type-grid { grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr)); }
-    .type-grid label { font-size: .75rem; }
+    .health-dialog { --control-min: 3rem; }
     .keypad { display: grid; }
     .readout { justify-self: start; }
     .dialog-bar { padding-inline: var(--space-1); }
-    .operation-tabs button { gap: 2px; }
+    .operation-tabs { flex: 1; }
+    .operation-tabs button { flex: 1 1 auto; flex-direction: column; gap: 2px; font-size: 1rem; }
+    .footer-actions { display: grid; width: 100%; grid-template-columns: auto minmax(0, 1fr); }
 
   }
 </style>
