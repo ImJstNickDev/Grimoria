@@ -35,6 +35,16 @@
 <section class="stats" aria-labelledby="runtime-ability-heading">
   <h2 id="runtime-ability-heading" class="visually-hidden">Caratteristiche</h2>
 
+  <div class="metric-strip">
+    {#each metrics as metric (metric.icon)}
+      <button type="button" class="derived-indicator metric" onclick={() => oninspect(metric.title)}
+        aria-haspopup="dialog" aria-label={`${metric.title}, ${metric.value} ${metric.unit ?? ''}`}>
+        <span class="derived-label">{metric.label.toUpperCase()}</span>
+        <strong class="derived-value">{metric.value}{metric.unit && metric.icon !== 'size' ? ' ' + metric.unit : ''}</strong>
+      </button>
+    {/each}
+  </div>
+
   <div class="ability-grid" class:measured>
     {#each groups as { ability, savingThrow, skills: abilitySkills }, index (ability.code)}
       <div class="folio-group"
@@ -44,13 +54,6 @@
         style:--folio-trio-column={index % 3 + 1} style:--folio-trio-row={folioRow(index, 3)}>
         {#if ability.code === 'COS'}
           <div class="derived">
-            {#each metrics as metric (metric.icon)}
-              <button type="button" class="derived-indicator metric" onclick={() => oninspect(metric.title)}
-                aria-haspopup="dialog" aria-label={`${metric.title}, ${metric.value} ${metric.unit ?? ''}`}>
-                <span class="derived-label">{metric.label.toUpperCase()}</span>
-                <strong class="derived-value">{metric.value}{metric.unit && metric.icon !== 'size' ? ' ' + metric.unit : ''}</strong>
-              </button>
-            {/each}
             {#each indicators as indicator (indicator.title)}
               <button type="button" class="derived-indicator" onclick={() => oninspect(indicator.title)}
                 aria-haspopup="dialog" aria-label={`${indicator.label.join(' ')}, ${indicator.value}`}>
@@ -126,6 +129,15 @@
   .ability-checks {
     border-block-start: 1px solid var(--stat-trim);
     padding-block-start: 2px;
+  }
+  .metric-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-4);
+    margin-block-end: var(--space-4);
+  }
+  @container (max-width: 23rem) {
+    .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
   }
   .derived {
     display: grid;

@@ -364,7 +364,15 @@
     .hero .identity { display: flex; }
     .metadata { justify-self: end; text-align: end; }
   }
-  @container companion (min-width: 22rem) and (max-width: 36rem) {
+  @container companion (min-width: 31rem) {
+    .compact .hero-content {
+      grid-template-columns: minmax(0, 1fr) max-content;
+      grid-template-areas: "identity stats";
+      align-content: center;
+      align-items: baseline;
+    }
+    .compact .identity { align-self: baseline; }
+    .compact .metrics { flex-wrap: nowrap; }
   }
   .hero:not(.compact) .name-row { width: 100%; }
   .hero:not(.compact) .metadata { text-align: end; min-width: 0; }
