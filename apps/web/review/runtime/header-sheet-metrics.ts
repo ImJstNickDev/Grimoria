@@ -80,7 +80,7 @@ export function getHeaderMetrics(effects: readonly MetricEffect[] = [], down = f
     },
     {
       icon: 'initiative',
-      label: 'INI',
+      label: 'INIZIATIVA',
       title: 'Iniziativa',
       value: signed(initiative),
       detail: {
@@ -94,7 +94,7 @@ export function getHeaderMetrics(effects: readonly MetricEffect[] = [], down = f
     },
     {
       icon: 'speed',
-      label: 'VEL',
+      label: 'VELOCITÀ',
       title: 'Velocità',
       value: String(speed),
       unit: 'm',

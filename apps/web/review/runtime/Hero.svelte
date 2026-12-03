@@ -392,4 +392,8 @@
   @container companion (min-width: 28rem) and (max-width: 45rem) {
     .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; }
   }
+  @container companion (31rem <= width <= 43rem) {
+    .compact .hero-content { column-gap: var(--space-2); }
+    .compact .metrics { column-gap: var(--space-2); }
+  }
 </style>

@@ -13,7 +13,7 @@ test('contextual armor and speed bonuses do not replace the ordinary header tota
 
 test('the 0 HP condition takes precedence over movement bonuses in all header details', () => {
   const metrics = getHeaderMetrics(getReviewEffects('many', true), true);
-  const velocity = metrics.find(metric => metric.label === 'VEL');
+  const velocity = metrics.find(metric => metric.label === 'VELOCITÀ');
   assert.equal(velocity.value, '0');
   assert.ok(velocity.detail.parts.some(part => part.label.includes('0 PF')));
   assert.ok(!velocity.detail.parts.some(part => part.value.includes('12 m')));
