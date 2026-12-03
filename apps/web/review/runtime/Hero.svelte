@@ -374,11 +374,10 @@
   .frame { position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); pointer-events: none; }
   .stat {
     --plaque-line: color-mix(in srgb, var(--accent) 36%, var(--border));
-    --plaque-paper: color-mix(in srgb, var(--raised) 70%, transparent);
     background: transparent;
   }
   .stat { min-height: max(54px, var(--control-min)); }
-  .enamel { fill: color-mix(in srgb, var(--accent) 5%, var(--plaque-paper)); stroke: var(--plaque-line); }
+  .enamel { fill: none; stroke: var(--plaque-line); }
   .scrollwork, .crest-wing { stroke: var(--accent); stroke-width: .85; fill: none; stroke-linecap: round; }
   .scrollwork { opacity: .72; }
   .crest { position: absolute; top: calc(50% - 27px); left: 50%; transform: translateX(-50%); pointer-events: none; }
@@ -411,7 +410,6 @@
   .stat-value small { color: var(--muted); font: var(--weight-medium) .78rem/1 var(--sans); }
   .stat:is(:hover, :focus-visible) {
     --plaque-line: var(--accent);
-    --plaque-paper: var(--raised);
     background: transparent;
   }
   .stat:focus-visible { outline-offset: 1px; }
