@@ -155,6 +155,7 @@
     font: var(--weight-semibold) var(--label-size) / var(--control-line-height) var(--sans);
   }
   .attack-list {
+    container: attack-list / inline-size;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -187,13 +188,12 @@
     font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading);
     overflow-wrap: anywhere;
   }
-  .attack-name,
-  .attack-values {
+  .attack-name {
     grid-column: 1;
   }
   .attack-disclosure {
     grid-column: 2;
-    grid-row: 1 / 3;
+    grid-row: 1;
     display: flex;
     color: var(--muted);
   }
@@ -206,26 +206,42 @@
     line-height: 1.3;
   }
   .attack-values {
+    grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-1) var(--space-3);
+    line-height: 1.4;
     font-size: var(--control-size);
     font-variant-numeric: var(--numeric);
   }
   .attack-check {
+    flex: 0 0 min(8.5rem, 100%);
+    overflow-wrap: anywhere;
     color: var(--muted);
   }
   .attack-check strong {
     color: var(--accent);
   }
   .attack-damage {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-width: 0;
+    position: relative;
+    max-inline-size: 100%;
+    padding-inline-start: 1.35em;
+    overflow-wrap: anywhere;
   }
-  .attack-damage :global(svg),
+  .attack-damage :global(svg) {
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-start: .2em;
+    width: 1em;
+    height: 1em;
+    color: var(--accent);
+  }
+  @container attack-list (max-width: 19rem) {
+    .attack-values { flex-direction: column; align-items: flex-start; }
+    .attack-check { flex-basis: auto; }
+  }
+  .attack-check strong, .attack-damage strong { font-size: inherit; line-height: inherit; }
   .empty-attacks :global(svg),
   summary > :global(svg) {
     flex: none;

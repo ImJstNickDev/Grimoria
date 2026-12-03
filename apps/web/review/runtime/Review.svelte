@@ -62,6 +62,8 @@
   let options = $state(false);
   let collapsed = $state(false);
   let sentinel = $state<HTMLDivElement>();
+  let pinnedContent = $state<HTMLDivElement>();
+  let sheetContent = $state<HTMLDivElement>();
   let tabStrip = $state<HTMLElement>();
   let tabShell = $state<HTMLElement>();
   let tabOverflow = $state(false);
@@ -213,18 +215,23 @@
     document.documentElement.dataset.density = density;
   });
   $effect(() => {
-    const marker = sentinel;
-    if (!marker || page !== 'general' || forcedLive) return;
-    function update() {
-      if (marker) collapsed = marker.getBoundingClientRect().bottom <= 0;
-    }
+    const marker = sentinel, bar = pinnedContent, sheet = sheetContent;
+    if (!marker || !bar || !sheet || page !== 'general' || forcedLive) return;
+    const update = () => {
+      collapsed = marker.getBoundingClientRect().bottom <= 0;
+      // Only the scrolling text disappears behind the bar. The portrait keeps its single original mask.
+      const covered = collapsed ? Math.max(0, bar.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top) : 0;
+      sheet.style.setProperty('--covered-by-header', covered + 'px');
+    };
     const observer = new ResizeObserver(update);
+    observer.observe(bar);
     if (marker.previousElementSibling) observer.observe(marker.previousElementSibling);
     window.addEventListener('scroll', update, {passive: true});
     update();
     return () => {
       observer.disconnect();
       window.removeEventListener('scroll', update);
+      sheet.style.removeProperty('--covered-by-header');
     };
   });
 
@@ -314,7 +321,7 @@
       <div class="compact-threshold" bind:this={sentinel}></div>
     {/if}
     <div class="pinned" class:overlay={collapsed && page === 'general'}>
-      <div class="pinned-content">
+      <div class="pinned-content" bind:this={pinnedContent}>
         {#if page !== 'general' || collapsed}{@render hero(true)}{/if}
         <div class="tab-shell" bind:this={tabShell}>
         <div class="sheet-tabs" onscroll={updateTabEdge} role="tablist" aria-label="Sezioni della scheda" bind:this={tabStrip}>
@@ -336,7 +343,7 @@
         </div>
       </div>
     </div>
-    <div id="sheet-content" role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
+    <div id="sheet-content" bind:this={sheetContent} role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
       {#if page === 'general'}
         <div class="general-primary">
           <Stats {multiclass} oninspect={inspect}/>

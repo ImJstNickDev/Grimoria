@@ -77,20 +77,37 @@
         >
           <Icon name="inspiration" size={compact ? 17 : 22} filled={inspired} />
         </button>
+        <button
+          class="health"
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={`Gestisci punti ferita. ${current} su ${maximum}${temporary ? `, più ${temporary} temporanei` : ''}.`}
+          onclick={event => open(event, onhealth)}
+        >
+          <strong>{current}</strong>
+          <span class="maximum">/{maximum} PF</span>
+          {#if temporary}<span class="temporary" title="Punti ferita temporanei">+{temporary}</span>{/if}
+        </button>
       </div>
+      {#if !compact}
+        <div class="hit-dice" role="group" aria-label="Dadi Vita">
+          {#each hitDice as die (die.name)}
+            {@const available = poolBalance(die, balances)}
+            {@const consumed = die.max - available}
+            {@const description = `Dadi Vita ${die.faces}, ${available} ${available === 1 ? 'disponibile' : 'disponibili'}, ${consumed} ${consumed === 1 ? 'consumato' : 'consumati'}`}
+            {#if canInspectHitDice}
+              <button type="button" class="die-group" aria-label={description} aria-haspopup="dialog" onclick={event => open(event, () => oninspect(die.name))}>
+                {@render dieMarks(die, available)}
+              </button>
+            {:else}
+              <span class="die-group" role="img" aria-label={description}>
+                {@render dieMarks(die, available)}
+              </span>
+            {/if}
+          {/each}
+        </div>
+      {/if}
     </div>
-
-    <button
-      class="health"
-      type="button"
-      aria-haspopup="dialog"
-      aria-label={`Gestisci punti ferita. ${current} su ${maximum}${temporary ? `, più ${temporary} temporanei` : ''}.`}
-      onclick={event => open(event, onhealth)}
-    >
-      <strong>{current}</strong>
-      <span class="maximum">/ {maximum} PF</span>
-      {#if temporary}<span class="temporary" title="Punti ferita temporanei">+{temporary}</span>{/if}
-    </button>
 
     {#if !compact}
       <p class="metadata">
@@ -98,25 +115,6 @@
         <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
         <span>Livello 5</span>
       </p>
-    {/if}
-
-    {#if !compact}
-      <div class="hit-dice" role="group" aria-label="Dadi Vita">
-        {#each hitDice as die (die.name)}
-          {@const available = poolBalance(die, balances)}
-          {@const consumed = die.max - available}
-          {@const description = `Dadi Vita ${die.faces}, ${available} ${available === 1 ? 'disponibile' : 'disponibili'}, ${consumed} ${consumed === 1 ? 'consumato' : 'consumati'}`}
-          {#if canInspectHitDice}
-            <button type="button" class="die-group" aria-label={description} aria-haspopup="dialog" onclick={event => open(event, () => oninspect(die.name))}>
-              {@render dieMarks(die, available)}
-            </button>
-          {:else}
-            <span class="die-group" role="img" aria-label={description}>
-              {@render dieMarks(die, available)}
-            </span>
-          {/if}
-        {/each}
-      </div>
     {/if}
 
     <div class="stats" role="group" aria-label="Statistiche in gioco">
@@ -128,7 +126,7 @@
           aria-haspopup="dialog"
           onclick={event => open(event, () => oninspect(metric.title))}
         >
-          <span class="stat-label"><Icon name={metric.icon} size={compact ? 14 : 16} />{metric.label}</span>
+          <span class="stat-label">{metric.label}</span>
           <span class="stat-value">
             <strong>{metric.value}</strong>
             {#if metric.unit && metric.icon !== 'size'}
@@ -151,10 +149,10 @@
 
   .hero-content {
     display: grid;
-    grid-template-columns: auto max-content minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) max-content;
     grid-template-areas:
-      "identity health metadata"
-      "dice dice stats";
+      "identity metadata"
+      "identity stats";
     align-items: center;
     column-gap: var(--space-4);
     padding-block: var(--space-1);
@@ -163,15 +161,18 @@
   .identity {
     grid-area: identity;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: var(--space-2);
+    flex-direction: column;
+    align-items: flex-start;
+    align-self: start;
+    gap: var(--space-2);
     min-inline-size: 0;
   }
 
   .name-row {
+    --name-size: clamp(2rem, 4.1cqi, 3.75rem);
+    --star-size: 22px;
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: var(--space-1);
     min-inline-size: 0;
     max-inline-size: 100%;
@@ -181,7 +182,7 @@
     min-inline-size: 0;
     margin: 0;
     color: var(--ink);
-    font: clamp(2rem, 4.1cqi, 3.75rem)/1.1 var(--heading);
+    font: var(--name-size)/1.1 var(--heading);
     letter-spacing: -.025em;
     overflow-wrap: anywhere;
   }
@@ -195,10 +196,8 @@
   }
 
   .profile {
-    display: grid;
-    align-items: center;
+    display: block;
     min-inline-size: 0;
-    min-block-size: var(--control-min);
     font: inherit;
     letter-spacing: inherit;
     text-align: start;
@@ -213,6 +212,16 @@
     overflow-wrap: anywhere;
   }
 
+  .name-row button { position: relative; }
+  .name-row button::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    min-height: var(--control-min);
+  }
+
   .profile:hover {
     color: var(--accent);
     text-decoration: underline;
@@ -221,13 +230,14 @@
   }
 
   .inspiration {
-    display: grid;
     flex: none;
-    place-items: center;
+    text-align: center;
+    font: var(--name-size)/1 var(--heading);
     min-inline-size: var(--control-min);
-    min-block-size: var(--control-min);
     color: var(--muted);
   }
+
+  .inspiration :global(svg) { display: inline-block; vertical-align: calc((1cap - var(--star-size)) / 2); }
 
   .inspiration:is(:hover, .inspired) { color: var(--accent); }
   .inspiration:hover { background: var(--raised); }
@@ -252,13 +262,13 @@
   }
 
   .health {
-    grid-area: health;
+    flex: none;
     justify-self: start;
     display: flex;
     align-items: baseline;
-    gap: var(--space-1);
-    min-block-size: var(--control-min);
-    padding-block: var(--space-1);
+    gap: 0;
+    font-family: var(--sans);
+    padding: 0;
     font-variant-numeric: var(--numeric);
     white-space: nowrap;
   }
@@ -286,7 +296,7 @@
   }
 
   .hit-dice {
-    grid-area: dice;
+    align-self: start;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -296,7 +306,7 @@
 
   .die-group {
     display: inline-flex;
-    align-items: center;
+    align-items: flex-start;
     min-inline-size: var(--control-min);
     min-block-size: var(--control-min);
     padding-inline: var(--space-1);
@@ -309,7 +319,7 @@
   .die-marks {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
+    justify-content: flex-start;
     gap: var(--space-1);
   }
 
@@ -320,18 +330,18 @@
     grid-area: stats;
     justify-self: end;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: clamp(4px, .7cqi, 10px);
+    grid-template-columns: 6.5rem 6.5rem 7.5rem 8.5rem;
+    gap: .75rem;
   }
   .stat {
     position: relative;
-    isolation: isolate;
-    display: grid;
-    place-items: center;
-    align-content: start;
-    width: clamp(3.55rem, 6.6cqi, 4.65rem);
-    padding: 7px 4px 11px;
-    min-height: var(--control-min);
+    display: flex;
+    align-items: center;
+    justify-content: space-evenly;
+    gap: .375rem;
+    min-height: 2.75rem;
+    padding: .25rem .75rem;
+    background: transparent;
     color: var(--ink);
   }
   .stat::before {
@@ -339,74 +349,55 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    border: 13px solid transparent;
-    border-image: url('./plaque.svg') 14 / 13px / 0 stretch;
+    border: 9px solid transparent;
+    border-image: url('./cartouche.svg') 10 / 9px / 0 stretch;
   }
   .stat-label {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
-    width: calc(100% - 6px);
-    padding-block: 0 4px;
-    background: linear-gradient(90deg, transparent, var(--plaque-wash), transparent);
-    border-block-end: 1px solid var(--plaque-line);
     color: var(--muted);
-    font: .67rem/1.2 var(--heading);
-    letter-spacing: .045em;
+    font: .85rem/1.15 var(--heading);
+    letter-spacing: .035em;
     text-transform: uppercase;
   }
-  .hero {
-    --plaque-line: color-mix(in srgb,var(--accent) 32%, transparent);
-    --plaque-wash: color-mix(in srgb,var(--accent) 8%, transparent);
+  .stat-value {
+    display: inline-flex;
+    align-items: baseline;
+    gap: .12em;
+    font: var(--weight-medium) 1.4rem/1.1 var(--sans);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
-  .stat-label :global(svg) { color: var(--accent); width: .84rem; height: .84rem; }
-  .stat-value { display: flex; align-items: baseline; gap: .12em; padding-block-start: 4px; font-variant-numeric: tabular-nums; }
-  .stat-value strong { font: var(--weight-medium) 1.6rem/1.02 var(--sans); color: var(--ink); }
-  .stat-value small { font-size: .79rem; }
-  .stat:hover { background: var(--plaque-wash); }
+  .stat-value strong { font-weight: inherit; }
+  .stat-value small { font-size: .82rem; }
+  .stat:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
   .stat:focus-visible { outline-offset: 1px; }
-  .compact .hero-content {
-    grid-template-columns: minmax(0, max-content) max-content minmax(max-content, 1fr);
-    grid-template-areas: "identity health stats";
-    gap: var(--space-2);
-    min-height: 3.5rem;
-  }
-  .compact h1 { font-size: var(--subsection-size); }
-  .compact .profile-name { display: block; text-overflow: ellipsis; white-space: nowrap; }
-  .compact .health { align-items: center; }
+  .compact .hero-content { grid-template-areas: "identity stats"; min-height: 3.5rem; }
+  .compact .identity { align-self: center; }
+  .compact .name-row { --name-size: var(--subsection-size); --star-size: 17px; }
   .compact .health strong { font-size: var(--subsection-size); }
+  .compact .profile-name { display: block; text-overflow: ellipsis; white-space: nowrap; }
   .compact .maximum, .compact .temporary { font-size: var(--caption-size); }
-  .compact .stat { width: clamp(3.1rem, 6cqi, 4rem); padding: 5px 3px 6px; }
-  .compact .stat-label { padding-block-end: 1px; font-size: .6rem; }
-  .compact .stat-value { padding-block-start: 1px; }
-  .compact .stat-value strong { font-size: 1.1rem; }
-  @container companion (max-width: 46rem) {
-    .hero-content { grid-template-columns: minmax(0,max-content) max-content minmax(0,1fr); column-gap: var(--space-1); }
-    .metadata { font-size: var(--caption-size); }
+  @container companion (max-width: 48rem) {
+    .hero-content { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+    .stats { grid-template-columns: 7rem 8.25rem; gap: .5rem .625rem; }
+    .metadata { max-width: 26ch; font-size: var(--caption-size); }
   }
   @container companion (max-width: 35rem) {
-    .hero-content {
-      grid-template-columns: minmax(0,max-content) minmax(0,1fr);
-      grid-template-areas: "identity health" "dice metadata" "stats stats";
-      gap: var(--space-1);
+    .hero-content, .compact .hero-content {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "identity" "metadata" "stats";
+      row-gap: var(--space-1);
     }
-    h1 { font-size: clamp(1.4rem, 6cqi, 2rem); }
-    .health { align-self: center; }
+    .compact .hero-content { grid-template-areas: "identity" "stats"; }
+    .name-row { --name-size: clamp(1.25rem, 6cqi, 2rem); }
+    .metadata { max-width: 100%; }
     .health strong { font-size: 1.5rem; }
-    .name-row { gap: 0; }
-    .compact .hero-content { grid-template-columns: minmax(0,1fr) max-content; grid-template-areas: "identity health" "stats stats"; }
-    .compact .stats { justify-self: end; }
-    .compact .health { justify-self: end; }
+    .name-row { width: 100%; gap: 0; }
+    .compact .name-row { --name-size: clamp(1.1rem, 5cqi, 1.3rem); }
+    .compact .profile-name { display: -webkit-box; white-space: normal; }
+    .maximum, .temporary { font-size: var(--caption-size); }
+    .temporary { margin-inline-start: 2px; }
+    .stats { width: min(100%, 16rem); grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+    .stat { padding-inline: .5rem; }
   }
-  @container companion (max-width: 21rem) {
-    .hero-content { grid-template-columns: minmax(0,1fr) max-content; }
-    .metadata { grid-column: 1 / -1; grid-row: 3; }
-    .stats { grid-row: 4; }
-    .stat { width: 3.05rem; }
-    .compact .stats { grid-row: 2; }
-    .inspiration { min-width: 36px; }
-  }
-  @media (pointer:coarse) { .inspiration { min-width:44px; } }
   @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
 </style>

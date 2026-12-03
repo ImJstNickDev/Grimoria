@@ -7,9 +7,9 @@
   let { multiclass = false, oninspect }: { multiclass?: boolean; oninspect: (title: string) => void } = $props();
 
   const statChecks = $derived(getStatChecks(multiclass));
-  const indicators = $derived<{ title: string; value: string; icon: IconName }[]>([
-    { title: 'Bonus di competenza', value: signed(proficiencyBonus), icon: 'proficiency' },
-    { title: 'Percezione passiva', value: String(statChecks.passivePerception), icon: 'eye' },
+  const indicators = $derived<{ title: string; label: [string, string]; value: string; icon: IconName }[]>([
+    { title: 'Bonus di competenza', label: ['Bonus', 'Competenza'], value: signed(proficiencyBonus), icon: 'proficiency' },
+    { title: 'Percezione passiva', label: ['Percezione', 'Passiva'], value: String(statChecks.passivePerception), icon: 'eye' },
   ]);
 
   const abilityOrder: Ability['code'][] = ['FOR', 'COS', 'DES', 'INT', 'SAG', 'CAR'];
@@ -45,9 +45,9 @@
           <div class="derived">
             {#each indicators as indicator (indicator.title)}
               <button type="button" class="derived-indicator" onclick={() => oninspect(indicator.title)}
-                aria-haspopup="dialog" aria-label={`${indicator.title}, ${indicator.value}`}>
+                aria-haspopup="dialog" aria-label={`${indicator.label.join(' ')}, ${indicator.value}`}>
                 <span class="derived-emblem" aria-hidden="true"><Icon name={indicator.icon} size={16} /></span>
-                <span class="derived-label">{indicator.title}</span>
+                <span class="derived-label">{indicator.label[0]}<br />{indicator.label[1]}</span>
                 <strong class="derived-value">{indicator.value}</strong>
               </button>
             {/each}
@@ -130,7 +130,7 @@
     display: grid;
     justify-items: center;
     align-content: center;
-    grid-template-columns: auto auto;
+    grid-template-columns: 1fr;
     gap: var(--space-1);
     padding: var(--space-2) 5px var(--space-3);
     background: none;
@@ -139,10 +139,10 @@
   }
   .derived-indicator::after { border-image: url('./plaque.svg') 14 / 12px / 0 stretch; }
   .derived-indicator:hover::before { background:var(--stat-wash); }
-  .derived-emblem { align-self: center; justify-self: end; color: var(--muted); line-height: 0; }
+  .derived-emblem { grid-area: 1 / 1; align-self: center; justify-self: start; margin-inline-start: var(--space-2); color: var(--muted); line-height: 0; }
   .derived-value {
-    grid-area: 1 / 2;
-    justify-self: start;
+    grid-area: 1 / 1;
+    justify-self: center;
     color: var(--ink);
     font: var(--weight-medium) 1.55rem/1.05 var(--sans);
     font-variant-numeric: tabular-nums;
