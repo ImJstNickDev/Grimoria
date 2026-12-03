@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { damageDraft, damageTypeKeys, damageTypes, hpInteger, maxHitPoints } from '../../src/game/hp-model';
-  import type { DamageBasis, DamageDraftPart, DamageType, Defense } from '../../src/game/hp-model';
-  import Icon from '../../src/ui/Icon.svelte';
+  import type { DamageDraftPart, DamageType, Defense } from '../../src/game/hp-model';
+  import Icon, { type IconName } from '../../src/ui/Icon.svelte';
 
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
@@ -16,10 +16,10 @@
   } = $props();
 
   const uid = $props.id();
-  const tabs: { value: Operation; label: string }[] = [
-    { value: 'damage', label: 'Danno' },
-    { value: 'heal', label: 'Cura' },
-    { value: 'temporary', label: 'PF temporanei' },
+  const tabs: { value: Operation; label: string; icon: IconName }[] = [
+    { value: 'damage', label: 'Danno', icon: 'damage-generic' },
+    { value: 'heal', label: 'Cura', icon: 'heart' },
+    { value: 'temporary', label: 'PF Temporanei', icon: 'proficiency' },
   ];
   const verbs = { damage: 'Applica danno', heal: 'Applica cura', temporary: 'Assegna PF temporanei' };
   const maximum = 45;
@@ -32,14 +32,13 @@
   let dialog: HTMLDialogElement;
   let opener: HTMLElement | null = null;
   let operation = $state<Operation>('damage');
-  let basis = $state<DamageBasis>('original');
   let current = $state(initial.current);
   let temporary = $state(initial.temporary);
   let correction = $state(initial.current);
-  let healAmount = $state<number | undefined>(6);
-  let temporaryAmount = $state<number | undefined>(8);
+  let healAmount = $state<number>();
+  let temporaryAmount = $state<number>();
   let replaceTemporary = $state(false);
-  let parts = $state<DamagePart[]>([{ id: 0, type: 'generic', amount: 12 }]);
+  let parts = $state<DamagePart[]>([{ id: 0, type: 'generic' }]);
   let activeId = $state(0);
   let nextId = 1;
   let notice = $state('');
@@ -50,15 +49,13 @@
 
   let split = $derived(parts.map(part => {
     const original = hpInteger(part.amount) ? part.amount : 0;
-    const applicable = basis === 'original'
-      ? fixtureResistances.filter(defense => defense.type === 'all' || defense.type === part.type)
-      : [];
+    const applicable = fixtureResistances.filter(defense => defense.type === 'all' || defense.type === part.type);
     const resisted = applicable.some(defense => defense.applicability === 'always');
     const unresolved = !resisted && original > 0 && applicable.some(defense => defense.applicability === 'table');
     const calculated = resisted ? Math.floor(original / 2) : original;
     return { ...part, original, calculated, resisted, unresolved };
   }));
-  let damage = $derived(damageDraft(basis, parts, basis === 'original' && override));
+  let damage = $derived(damageDraft('original', parts, override));
   let needsTable = $derived(!override && split.some(part => part.unresolved));
   let damageReady = $derived(damage !== null && !needsTable);
   let finalDamage = $derived(split.reduce((total, part, index) =>
@@ -116,8 +113,10 @@
     notice = '';
   }
 
-  function stepAmount(value: number | undefined, delta: number) {
-    setAmount(Math.min(maxHitPoints, Math.max(0, (hpInteger(value) ? value : 0) + delta)));
+  function enterDigits(text: string) {
+    if (text && (!/^\d+$/.test(text) || !hpInteger(Number(text)))) return false;
+    setAmount(text ? Number(text) : undefined);
+    return true;
   }
 
   function typeUsed(type: DamageType) {
@@ -128,12 +127,6 @@
     if (!activePart) return;
     activePart.type = type;
     activePart.finalAmount = undefined;
-    notice = '';
-  }
-
-  function setBasis(value: DamageBasis) {
-    basis = value;
-    if (value === 'final') override = false;
     notice = '';
   }
 
@@ -151,7 +144,7 @@
     const nextType = damageTypeKeys.find(type => !parts.some(part => part.type === type));
     if (!nextType) return;
     const id = nextId++;
-    parts.push({ id, type: nextType, amount: 0 });
+    parts.push({ id, type: nextType });
     activeId = id;
     notice = '';
   }
@@ -192,24 +185,29 @@
 </script>
 
 {#snippet quantity(value: number | undefined)}
-  <div class="quantity">
-    <label for={uid + '-amount'}>Quantità</label>
-    <div class="stepper">
-      <button type="button" class="shell-button" aria-label="Diminuisci quantità"
-        onclick={() => stepAmount(value, -1)} disabled={!value}>
-        <Icon name="minus" size={18} />
-      </button>
-      <input id={uid + '-amount'} type="number" min="0" max={maxHitPoints} step="1" inputmode="numeric"
-        value={value ?? ''} oninput={(event) => {
-          const number = event.currentTarget.valueAsNumber;
-          setAmount(Number.isNaN(number) ? undefined : number);
-        }} />
-      <button type="button" class="shell-button" aria-label="Aumenta quantità"
-        onclick={() => stepAmount(value, 1)} disabled={value === maxHitPoints}>
-        <Icon name="plus" size={18} />
-      </button>
+  <fieldset class="quantity">
+    <legend>Quantità</legend>
+    <div class="keypad">
+      <div class="readout">
+        <input aria-label="Quantità" type="text" inputmode="none" autocomplete="off" placeholder="0"
+          value={value ?? ''} oninput={({ currentTarget }) => {
+            if (!enterDigits(currentTarget.value)) currentTarget.value = String(value ?? '');
+          }} />
+        <button type="button" class="erase" aria-label="Cancella ultima cifra" disabled={value === undefined}
+          onclick={() => enterDigits(String(value ?? '').slice(0, -1))}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 5h12v14H9l-7-7zM11 9l6 6m0-6-6 6"/>
+          </svg>
+        </button>
+      </div>
+      <div class="digits">
+        {#each [1,2,3,4,5,6,7,8,9,0] as digit}
+          <button type="button" onclick={() => enterDigits(String(value ?? '') + digit)}
+            disabled={!hpInteger(Number(String(value ?? '') + digit))}>{digit}</button>
+        {/each}
+      </div>
     </div>
-  </div>
+  </fieldset>
 {/snippet}
 
 <dialog class="health-dialog" bind:this={dialog} aria-labelledby={uid + '-title'} onclose={close}>
@@ -228,7 +226,7 @@
         <button type="button" role="tab" id={uid + '-tab-' + tab.value}
           aria-selected={operation === tab.value} aria-controls={uid + '-panel-' + tab.value}
           tabindex={operation === tab.value ? 0 : -1}
-          onclick={() => selectOperation(tab.value)} onkeydown={(event) => tabKey(event, index)}>{tab.label}</button>
+          onclick={() => selectOperation(tab.value)} onkeydown={(event) => tabKey(event, index)}><Icon name={tab.icon} size={18}/>{tab.label}</button>
       {/each}
     </div>
 
@@ -239,21 +237,7 @@
           {#if operation === tab.value}
             {#if tab.value === 'damage'}
               {#if activePart}
-                <div class="damage-controls">
-                  {@render quantity(activePart.amount)}
-                  <fieldset class="basis">
-                    <legend>Danno inserito</legend>
-                    <div class="segments">
-                      <label title="Prima delle difese"><input type="radio" name={uid + '-basis'} value="original" checked={basis === 'original'}
-                        onchange={() => setBasis('original')} />Originale</label>
-                      <label title="Già calcolato al tavolo"><input type="radio" name={uid + '-basis'} value="final" checked={basis === 'final'}
-                        onchange={() => setBasis('final')} />Finale</label>
-                    </div>
-                  </fieldset>
-                  <p class="basis-hint">{basis === 'original'
-                    ? 'Originale · Grimoria applica le difese al danno inserito.'
-                    : 'Finale · Il danno include già le difese calcolate al tavolo.'}</p>
-                </div>
+                {@render quantity(activePart.amount)}
 
                 <fieldset class="types">
                   <legend>Tipo di danno</legend>
@@ -308,7 +292,7 @@
           <div aria-live="polite" aria-atomic="true">
             {#if operation === 'damage' && !damageReady}
               <p class="hint">{needsTable
-                ? 'Il tavolo deve valutare la resistenza al tagliente. Inserisci il danno finale oppure specifica le quantità nelle opzioni del Dungeon Master.'
+                ? 'Il tavolo deve valutare la resistenza al tagliente. Specifica la quantità nelle opzioni del Dungeon Master.'
                 : override ? 'Indica quantità originali e finali valide per ogni componente.' : 'Indica una quantità valida per ogni componente.'}</p>
             {:else if operation !== 'damage' && !hpInteger(amount, 1)}
               <p class="hint">Inserisci una quantità intera maggiore di zero.</p>
@@ -351,7 +335,7 @@
         <details class="advanced" bind:this={advanced}>
           <summary>Opzioni del Dungeon Master</summary>
           <div class="advanced-content">
-            {#if operation === 'damage' && basis === 'original'}
+            {#if operation === 'damage'}
               <label class="temporary-choice override">
                 <input type="checkbox" checked={override} onchange={switchOverride} /> Decidi i valori finali
               </label>
@@ -451,6 +435,7 @@
     border-block-end: 1px solid var(--border);
   }
   .operation-tabs button {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
     min-block-size: var(--control-min);
     margin-block-end: -1px;
     padding: var(--space-1) var(--space-2);
@@ -477,36 +462,24 @@
     scroll-padding-block: var(--space-3);
   }
   .editor { min-inline-size: 0; }
-  .damage-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
   fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
-  legend, .quantity > label { display: block; padding: 0; margin-block-end: var(--space-2); font-weight: var(--weight-semibold); }
-
-  .stepper {
-    display: grid;
-    grid-template-columns: var(--control-min) minmax(2.5rem, 4rem) var(--control-min);
-    inline-size: max-content;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    background: var(--bg);
+  legend { padding: 0; margin-block-end: var(--space-2); font-weight: var(--weight-semibold); }
+  .keypad { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+  .readout { display: flex; align-items: center; border-block-end: 1px solid var(--accent); }
+  .readout input {
+    width: 7ch; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--ink);
+    font: var(--weight-semibold) 1.5rem/1.2 var(--sans); font-variant-numeric: tabular-nums;
   }
-  .stepper > button { border: 0; background: transparent; padding: 0; }
-  .stepper > input {
-    inline-size: 100%;
-    padding: 0;
-    border: 0;
-    border-inline: 1px solid var(--border);
-    border-radius: 0;
-    appearance: textfield;
-    text-align: center;
-    color: var(--ink);
-    background: transparent;
-    font: var(--weight-semibold) var(--stat-size) / var(--stat-line-height) var(--sans);
-    font-variant-numeric: var(--numeric);
+  .digits { display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); gap: var(--space-1); }
+  .keypad button {
+    display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0;
+    border: 0; border-radius: var(--radius-control); color: var(--ink); background: transparent;
+    font: var(--weight-medium) 1.125rem/1 var(--sans); touch-action: manipulation; cursor: pointer;
   }
-  .stepper > input::-webkit-inner-spin-button, .stepper > input::-webkit-outer-spin-button { appearance: none; margin: 0; }
-
-  .segments { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-  .segments label, .type-grid label {
+  .digits button { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .keypad button:enabled:hover, .keypad button:active { color: var(--accent); background: var(--raised); }
+  .keypad button:disabled { opacity: .4; }
+  .type-grid label {
     position: relative;
     display: flex;
     align-items: center;
@@ -520,9 +493,8 @@
     color: var(--muted);
     cursor: pointer;
   }
-  .segments label:hover, .type-grid label:hover { color: var(--ink); }
-  .basis-hint { flex-basis: 100%; margin: 0; color: var(--muted); font-size: var(--label-size); }
-  .segments input, .type-grid input {
+  .type-grid label:hover { color: var(--ink); }
+  .type-grid input {
     position: absolute;
     inset: 0;
     inline-size: 100%;
@@ -531,13 +503,13 @@
     opacity: 0;
     cursor: inherit;
   }
-  .segments label:has(input:checked), .type-grid label:has(input:checked) {
+  .type-grid label:has(input:checked) {
     color: var(--accent);
     font-weight: var(--weight-semibold);
     text-decoration: underline;
     text-underline-offset: .3em;
   }
-  .segments label:has(input:focus-visible), .type-grid label:has(input:focus-visible) {
+  .type-grid label:has(input:focus-visible) {
     outline: var(--focus-width) solid var(--focus);
     outline-offset: var(--focus-offset);
   }
@@ -640,14 +612,9 @@
   @media (max-width: 30rem) {
     .type-grid { grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr)); }
     .type-grid label { font-size: .75rem; }
-    .damage-controls {
-      display: grid;
-      grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
-      column-gap: var(--space-2);
-    }
-    .basis-hint { grid-column: 1 / -1; }
-    .damage-controls .stepper { inline-size: auto; }
-    .stepper { grid-template-columns: var(--control-min) minmax(0, 2.5rem) var(--control-min); }
-    .segments label { padding-inline: var(--space-1); }
+    .keypad { display: grid; }
+    .readout { justify-self: start; }
+    .operation-tabs button { gap: 2px; }
+
   }
 </style>
