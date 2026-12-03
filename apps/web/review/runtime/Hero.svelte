@@ -131,18 +131,14 @@
             {#each [false, true] as right}
               <svg x={right ? '50%' : '0'} width="50%" height="54" viewBox="0 0 24 54" preserveAspectRatio={right ? 'xMaxYMid meet' : 'xMinYMid meet'}>
                 <g transform={right ? 'translate(24 0) scale(-1 1)' : undefined}>
-                  <path class="enamel" d="M512 9H24C16 9 14 5 10 5C11 12 6 16 3 19Q7 24 3 28Q7 33 4 38C9 39 13 42 13 46Q18 43 26 45H512"/>
-                  <path class="scrollwork" d="M512 9H29C18 9 18 2 11 3C4 4 4 12 9 13C14 14 15 7 11 7Q9 7 9 9
-                    M28 12C16 14 15 7 8 17C5 22 2 21 1 19Q1 25 6 25
-                    M4 27C11 29 1 35 6 40C9 44 14 40 12 37Q10 35 9 38
-                    M5 43C13 42 12 51 24 47C32 44 34 45 42 45H512"/>
-                  <path class="gilt-leaf" d="M17 7Q19 1 26 3Q23 8 17 7ZM14 43Q16 38 22 39Q20 44 14 43Z"/>
+                  <path class="enamel" d="M512 9H16Q11 9 10 12Q8 16 3 16V37Q9 37 11 42Q12 45 17 45H512"/>
+                  <path class="scrollwork" d="M4 13C10 13 9 6 15 6Q19 6 20 8"/>
                 </g>
               </svg>
             {/each}
           </svg>
           <svg class="crest" width="36" height="19" viewBox="0 0 36 19" aria-hidden="true">
-            <path class="crest-wing" d="M1 12Q8 14 12 8L18 2L24 8Q28 14 35 12M6 15Q12 16 15 12M30 15Q24 16 21 12"/>
+            <path class="crest-wing" d="M1 12Q8 14 12 8L18 2L24 8Q28 14 35 12"/>
             <path class="seal" d="M18 1Q21 5 26 8Q23 15 18 18Q13 15 10 8Q15 5 18 1Z"/>
             {#if metric.icon === 'armor'}
               <path class="sigil" d="M15 7L18 6L21 7V10Q21 12 18 14Q15 12 15 10Z"/>
@@ -384,7 +380,7 @@
   .stat { min-height: max(54px, var(--control-min)); }
   .enamel { fill: color-mix(in srgb, var(--accent) 5%, var(--plaque-paper)); stroke: var(--plaque-line); }
   .scrollwork, .crest-wing { stroke: var(--accent); stroke-width: .85; fill: none; stroke-linecap: round; }
-  .gilt-leaf { fill: var(--accent); opacity: .8; }
+  .scrollwork { opacity: .72; }
   .crest { position: absolute; top: calc(50% - 27px); left: 50%; transform: translateX(-50%); pointer-events: none; }
   .seal { fill: var(--raised); stroke: var(--accent); stroke-width: .85; }
   .sigil { stroke: var(--accent); stroke-width: 1.15; stroke-linejoin: round; fill: none; }
