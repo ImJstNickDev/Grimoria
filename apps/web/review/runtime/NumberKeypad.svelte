@@ -52,8 +52,8 @@
   .keypad { display: grid; width: min(100%, 16rem); gap: var(--space-2); }
   .readout { display: flex; align-items: center; border-block-end: 1px solid var(--accent); }
   .readout input {
-    width: 100%; text-align: center; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--ink);
-    font: var(--weight-semibold) 2rem/1.2 var(--sans); font-variant-numeric: tabular-nums;
+    width: 100%; text-align: center; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--keypad-ink, var(--ink));
+    font: var(--weight-semibold) var(--keypad-value-size, 2rem)/1.2 var(--sans); font-variant-numeric: tabular-nums;
   }
   .digits { display: grid; grid-template-columns: repeat(3, minmax(var(--control-min), 1fr)); gap: var(--space-2); }
   .keypad button {
