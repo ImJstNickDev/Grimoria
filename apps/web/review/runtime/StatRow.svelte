@@ -23,7 +23,7 @@
 <style>
   .stat-row {
     display: grid;
-    grid-template-columns: 1rem minmax(0, 1fr) max-content;
+    grid-template-columns: 1rem clamp(.35rem, 5cqw, 1.5rem) minmax(0, 1fr) max-content;
     align-items: center;
     gap: var(--space-2);
     width: 100%;
@@ -35,6 +35,11 @@
     color: var(--ink);
     text-align: left;
     cursor: pointer;
+  }
+  .stat-row::before {
+    content: "";
+    grid-area: 1 / 2;
+    border-block-start: 1px solid var(--stat-trim);
   }
   .saving-throw {
     border-block-end-color: var(--stat-trim);
@@ -50,7 +55,7 @@
   }
   .marker {
     position: relative;
-    grid-column: 1;
+    grid-area: 1 / 1;
     justify-self: center;
     width: .65rem;
     height: .65rem;

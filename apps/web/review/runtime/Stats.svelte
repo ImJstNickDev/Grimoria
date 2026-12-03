@@ -1,5 +1,5 @@
 <script lang="ts">
-  import TwinMoonFrame from './TwinMoonFrame.svelte';
+  import AbilityFrame from './AbilityFrame.svelte';
   import plaque from './plaque.svg?raw';
   import AbilityIndicator from './AbilityIndicator.svelte';
   import StatRow from './StatRow.svelte';
@@ -76,7 +76,7 @@
           </div>
         {/if}
         <article class="ability-card" data-ability={ability.code} aria-labelledby={`runtime-ability-${ability.code}`}>
-          <TwinMoonFrame/>
+          <AbilityFrame/>
           <h3 id={`runtime-ability-${ability.code}`}><AbilityIndicator {ability} {oninspect} /></h3>
           <div class="ability-checks">
             <StatRow stat={savingThrow} savingThrow {oninspect} />
@@ -129,8 +129,8 @@
   }
   h3 { margin: 0; }
   .ability-checks {
-    margin-inline: 12%;
-    padding-block-end: 14.33cqw;
+    margin-inline: 9%;
+    padding-block-end: 10.3cqw;
   }
   .metric-strip {
     display: grid;
