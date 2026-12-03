@@ -279,8 +279,8 @@
     white-space: nowrap;
   }
 
-  .health { --current-hp-color: #ff9778; }
-  :global(html[data-theme="light"]) .health { --current-hp-color: #a3442d; }
+  .health { --current-hp-color: #83b9ff; }
+  :global(html[data-theme="light"]) .health { --current-hp-color: #275b9b; }
 
   .health strong {
     color: var(--current-hp-color);
