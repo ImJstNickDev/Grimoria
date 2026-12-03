@@ -37,6 +37,20 @@
   let hitDice = $derived(capabilityPools(multiclass).filter(
     (pool): pool is HitDie => pool.kind === 'die' && pool.faces !== undefined,
   ));
+  const dicePerRow = 10;
+  let dieGroups = $derived.by(() => {
+    let count = 0;
+    return hitDice.flatMap(die => {
+      const groups = [];
+      for (let first = 0; first < die.max;) {
+        const length = Math.min(die.max - first, dicePerRow - count % dicePerRow);
+        groups.push({ die, first, length });
+        first += length;
+        count += length;
+      }
+      return groups;
+    });
+  });
   let current = $derived(hp ?? (down ? 0 : 38));
   let temporary = $derived(temp ?? (down ? 0 : 5));
   const maximum = 45;
@@ -47,11 +61,11 @@
   }
 </script>
 
-{#snippet dieMarks(die: HitDie, available: number)}
+{#snippet dieMarks(die: HitDie, available: number, first: number, length: number)}
   <span class="die-marks" aria-hidden="true">
-    {#each Array.from({ length: die.max }) as _, index (index)}
-      <span class:spent={index >= available}>
-        <Icon name={die.faces === 'd8' ? 'hit-die-d8' : 'hit-die-d10'} size={19} filled={index < available} />
+    {#each Array.from({ length }) as _, index (index)}
+      <span class:spent={first + index >= available}>
+        <Icon name={die.faces === 'd8' ? 'hit-die-d8' : 'hit-die-d10'} size={19} filled={first + index < available} />
       </span>
     {/each}
   </span>
@@ -98,17 +112,17 @@
       </div>
       {#if !compact}
         <div class="hit-dice" role="group" aria-label="Dadi Vita">
-          {#each hitDice as die (die.name)}
+          {#each dieGroups as { die, first, length } (die.name + first)}
             {@const available = poolBalance(die, balances)}
             {@const consumed = die.max - available}
             {@const description = `Dadi Vita ${die.faces}, ${available} ${available === 1 ? 'disponibile' : 'disponibili'}, ${consumed} ${consumed === 1 ? 'consumato' : 'consumati'}`}
             {#if canInspectHitDice}
-              <button type="button" class="die-group" aria-label={description} aria-haspopup="dialog" onclick={event => open(event, () => oninspect(die.name))}>
-                {@render dieMarks(die, available)}
+              <button type="button" class="die-group" style:grid-column={`span ${length}`} aria-label={description} aria-haspopup="dialog" onclick={event => open(event, () => oninspect(die.name))}>
+                {@render dieMarks(die, available, first, length)}
               </button>
             {:else}
-              <span class="die-group" role="img" aria-label={description}>
-                {@render dieMarks(die, available)}
+              <span class="die-group" style:grid-column={`span ${length}`} role="img" aria-label={description}>
+                {@render dieMarks(die, available, first, length)}
               </span>
             {/if}
           {/each}
@@ -325,33 +339,22 @@
 
   .hit-dice {
     align-self: start;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1);
-    min-inline-size: 0;
+    display: grid;
+    width: min(100%, 14.125rem);
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    column-gap: var(--space-1);
   }
-
   .die-group {
-    display: inline-flex;
+    display: flex;
     align-items: flex-start;
-    min-inline-size: var(--control-min);
+    min-inline-size: 0;
     min-block-size: var(--control-min);
-    padding-inline: var(--space-1);
     color: var(--accent);
   }
-
-  .hit-dice > .die-group:first-child { margin-inline-start: calc(-1 * var(--space-1)); }
   button.die-group:hover { background: var(--raised); }
-
-  .die-marks {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    gap: var(--space-1);
-  }
-
-  .die-marks > span { display: flex; }
+  .die-marks { display: flex; width: 100%; gap: var(--space-1); }
+  .die-marks > span { display: flex; flex: 1; min-width: 0; }
+  .die-marks :global(svg) { max-width: 100%; }
   .die-marks .spent { color: var(--muted); }
 
   .stats {
@@ -474,6 +477,19 @@
     .metadata { flex-basis: 100%; }
     h1 { max-width: calc(100% - 9rem); }
     .compact h1 { max-width: none; }
+  }
+  .hero:not(.compact) .stats { justify-self: center; }
+  @container companion (min-width: 48rem) {
+    .hero:not(.compact) .hero-content {
+      grid-template-columns: minmax(14.125rem, 1fr) max-content minmax(0, 1fr);
+      grid-template-areas: "identity identity identity" "dice stats .";
+    }
+  }
+  @container companion (min-width: 28rem) and (max-width: 47.999rem) {
+    .hero:not(.compact) .hero-content { grid-template-columns: 1fr; grid-template-areas: "identity" "dice" "stats"; }
+  }
+  @container companion (max-width: 28rem) {
+    .hero:not(.compact) .stats { margin-inline-start: calc(-1 * var(--art-rail)); }
   }
   @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
 </style>
