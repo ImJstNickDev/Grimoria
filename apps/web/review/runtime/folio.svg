@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="300" height="366" viewBox="0 0 300 366" fill="none" stroke="#dfb883" stroke-linecap="round" stroke-linejoin="round">
-  <style>@media (prefers-contrast: more) { .outer { fill-opacity: 1; } }</style>
-  <path class="outer" fill="#201d24" fill-opacity=".62" stroke-width="1.55" d="M18 52L12 35L36 8L107 13L136 6L190 13L244 6L284 28L278 52L278 326L289 343L260 358L207 352L168 361L109 353L60 359L14 339L18 326Z"/>
-  <path stroke-width=".8" stroke-opacity=".55" d="M26 52L21 37L41 17L107 21L136 13L190 21L240 14L276 31L269 52V323 M26 323L24 338L62 351L109 345L168 353L207 344L258 350L280 339L269 323"/>
-  <path fill="#4c3b39" fill-opacity=".6" stroke-width=".7" d="M12 35L36 8L43 35 M284 28L244 6L254 32 M14 339L60 359L47 335"/>
-</svg>

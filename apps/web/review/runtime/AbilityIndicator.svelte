@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConstellationStar from './ConstellationStar.svelte';
   import { modifier, signed, type Ability } from './fixture';
 
   let { ability, oninspect }: { ability: Ability; oninspect: (title: string) => void } = $props();
@@ -10,12 +11,16 @@
   aria-haspopup="dialog" aria-label={`${ability.label}, punteggio ${ability.score}, modificatore ${bonus}`}>
   <svg viewBox="0 0 300 145" fill="none" stroke="currentColor" aria-hidden="true">
     <g transform="translate(98 89)">
-      <path class="plate" d="M-12 -29L19 -24L31 -2L20 26L-8 29L-29 12L-27 -11Z"/>
-      <path class="fine" d="M-16 -28L-10 -21H10L16 -28M-30 -14L-23 -10V10L-30 14M30 -14L23 -10V10L30 14M-16 28L-10 21H10L16 28"/>
+      <circle class="fine" r="25" stroke-dasharray="2 4"/>
+      <ConstellationStar x={-25} y={0} radius={5}/>
+      <ConstellationStar x={25} y={0} radius={5}/>
+      <ConstellationStar x={0} y={-27} radius={4}/>
+      <ConstellationStar x={0} y={27} radius={4}/>
     </g>
     <g transform="translate(202 89)">
-      <path stroke-width="1.1" stroke-opacity=".88" d="M-24 -19H24L30 -10V10L24 19H-24L-30 10V-10Z"/>
-      <path class="fine" d="M-20 -14H20M-20 14H20"/>
+      <path class="fine" d="M-28 -16H-17M17 -16H28M-28 16H-17M17 16H28M-28 -16V16M28 -16V16"/>
+      <ConstellationStar x={-28} y={0} radius={3}/>
+      <ConstellationStar x={28} y={0} radius={3}/>
     </g>
     <path stroke-width=".9" stroke-opacity=".65" d="M36 139H264"/>
     <path class="jewel" d="M150 135.2L152.66 139L150 142.8L147.34 139Z"/>
@@ -34,7 +39,6 @@
     font-variant-numeric: tabular-nums;
   }
   svg { display: block; width: 100%; height: auto; color: var(--gold); pointer-events: none; stroke-linecap: round; stroke-linejoin: round; }
-  .plate { fill: var(--surface); fill-opacity: .78; stroke-width: 1.15; }
   .fine { stroke-width: .8; stroke-opacity: .55; }
   .jewel { fill: var(--gold); fill-opacity: .82; stroke-width: .85; }
   .ability > span, .mod { position: absolute; transform: translate(-50%, -50%); }

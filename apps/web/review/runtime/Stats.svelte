@@ -1,5 +1,5 @@
 <script lang="ts">
-  import folio from './folio.svg?raw';
+  import ConstellationFrame from './ConstellationFrame.svelte';
   import plaque from './plaque.svg?raw';
   import AbilityIndicator from './AbilityIndicator.svelte';
   import StatRow from './StatRow.svelte';
@@ -43,7 +43,7 @@
   })));
 </script>
 
-<section class="stats" style:--folio-image={frameImage(folio.replace('#dfb883', accent).replace('#4c3b39', theme === 'light' ? '#dfcdb1' : '#4c3b39'), paper)}
+<section class="stats"
   style:--plaque-image={frameImage(plaque, paper)} style:--plaque-hover={frameImage(plaque, accent, true)} aria-labelledby="runtime-ability-heading">
   <h2 id="runtime-ability-heading" class="visually-hidden">Caratteristiche</h2>
 
@@ -76,6 +76,7 @@
           </div>
         {/if}
         <article class="ability-card" data-ability={ability.code} aria-labelledby={`runtime-ability-${ability.code}`}>
+          <ConstellationFrame/>
           <h3 id={`runtime-ability-${ability.code}`}><AbilityIndicator {ability} {oninspect} /></h3>
           <div class="ability-checks">
             <StatRow stat={savingThrow} savingThrow {oninspect} />
@@ -115,7 +116,7 @@
   }
   .folio-group { min-inline-size: 0; align-self: start; }
   .ability-card, .derived-indicator { position: relative; isolation: isolate; min-width: 0; }
-  .ability-card::after, .derived-indicator::after {
+  .derived-indicator::after {
     z-index: -1;
     content: "";
     position: absolute;
@@ -125,11 +126,6 @@
   }
   .ability-card {
     container-type: inline-size;
-  }
-  /* At reference width 300, keep the first 52 and last 43 units proportional
-     to width. Only the straight sides absorb changes in content height. */
-  .ability-card::after {
-    border-image: var(--folio-image) 52 0 43 fill / calc(52cqw / 3) 0 calc(43cqw / 3) / 0 stretch;
   }
   h3 { margin: 0; }
   .ability-checks {
