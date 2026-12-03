@@ -75,7 +75,7 @@
           title="Ispirazione eroica"
           onclick={event => open(event, () => oninspect('Ispirazione eroica'))}
         >
-          <Icon name="inspiration" size={compact ? 17 : 22} filled={inspired} />
+          <span class="star-anchor"><Icon name="inspiration" size={compact ? 17 : 22} filled={inspired} /></span>
         </button>
         <button
           class="health"
@@ -241,13 +241,17 @@
   .inspiration {
     flex: none;
     position: relative;
-    height: 1cap;
+    height: auto;
+    /* An explicit baseline strut also anchors the out-of-flow SVG in WebKit. */
+    display: inline-block;
     font: var(--name-size)/1 var(--heading);
     min-inline-size: var(--control-min);
     color: var(--muted);
   }
 
-  .inspiration :global(svg) { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+  .star-anchor { position: relative; display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+  .inspiration::before { content: "\200b"; line-height: 1; }
+  .inspiration :global(svg) { position: absolute; top: -.47cap; left: 50%; transform: translate(-50%, -50%); }
 
   .inspiration:is(:hover, .inspired) { color: var(--accent); }
   .inspiration:hover { background: var(--raised); }
@@ -370,7 +374,7 @@
   .compact .health strong { font-size: var(--subsection-size); }
   .compact .profile-name { display: block; text-overflow: ellipsis; white-space: nowrap; }
   .compact .maximum, .compact .temporary { font-size: var(--caption-size); }
-  @container companion (min-width: 48.01rem) {
+  @container companion (min-width: 58.01rem) {
     .hero:not(.compact) .identity { display: contents; }
     .hero:not(.compact) .hero-content { grid-template-areas: "identity metadata" "dice stats"; row-gap: var(--space-2); }
     .hero:not(.compact) .name-row { grid-area: identity; align-self: baseline; }
@@ -400,6 +404,16 @@
     .temporary { margin-inline-start: 2px; }
     .stats { width: min(calc(100% + var(--art-rail)), 17rem); grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); }
     .stat { padding-inline: .75rem; }
+  }
+  @container companion (min-width: 22rem) and (max-width: 58rem) {
+    .hero .hero-content { grid-template-columns: minmax(0,1fr); grid-template-areas: "identity" "metadata" "stats"; }
+    .compact .hero-content { grid-template-areas: "identity" "stats"; }
+    .hero .identity { display: flex; }
+    .metadata { justify-self: end; text-align: end; }
+    .stats { width: max-content; grid-template-columns: 6.5rem 6.5rem 7.75rem 8.5rem; }
+  }
+  @container companion (min-width: 22rem) and (max-width: 36rem) {
+    .stats { grid-template-columns: 7.75rem 8.5rem; }
   }
   @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
 </style>
