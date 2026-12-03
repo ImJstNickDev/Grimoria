@@ -127,16 +127,32 @@
           aria-haspopup="dialog"
           onclick={event => open(event, () => oninspect(metric.title))}
         >
-          <svg class="frame" aria-hidden="true" width="100%" height="42">
+          <svg class="frame" aria-hidden="true" width="100%" height="54">
             {#each [false, true] as right}
-              <svg x={right ? '50%' : '0'} width="50%" height="42" viewBox="0 0 13 42" preserveAspectRatio={right ? 'xMaxYMid meet' : 'xMinYMid meet'}>
-                <g transform={right ? 'translate(13 0) scale(-1 1)' : undefined}>
-                  <path class="edge" d="M512 1.5H13 C11 1.5 10 5 6 7 C2 9 1.5 12 1.5 21 C1.5 30 2 33 6 35 C10 37 11 40.5 13 40.5 H512"/>
-                  <path class="filet" d={right ? 'M18 37h15' : 'M18 5h15'}/>
+              <svg x={right ? '50%' : '0'} width="50%" height="54" viewBox="0 0 24 54" preserveAspectRatio={right ? 'xMaxYMid meet' : 'xMinYMid meet'}>
+                <g transform={right ? 'translate(24 0) scale(-1 1)' : undefined}>
+                  <path class="enamel" d="M512 9H24C16 9 14 5 10 5C11 12 6 16 3 19Q7 24 3 28Q7 33 4 38C9 39 13 42 13 46Q18 43 26 45H512"/>
+                  <path class="scrollwork" d="M512 9H29C18 9 18 2 11 3C4 4 4 12 9 13C14 14 15 7 11 7Q9 7 9 9
+                    M28 12C16 14 15 7 8 17C5 22 2 21 1 19Q1 25 6 25
+                    M4 27C11 29 1 35 6 40C9 44 14 40 12 37Q10 35 9 38
+                    M5 43C13 42 12 51 24 47C32 44 34 45 42 45H512"/>
+                  <path class="gilt-leaf" d="M17 7Q19 1 26 3Q23 8 17 7ZM14 43Q16 38 22 39Q20 44 14 43Z"/>
                 </g>
               </svg>
             {/each}
-            <svg x="50%" width="1" height="42"><path class="filet" d="M.5 14V28"/></svg>
+          </svg>
+          <svg class="crest" width="36" height="19" viewBox="0 0 36 19" aria-hidden="true">
+            <path class="crest-wing" d="M1 12Q8 14 12 8L18 2L24 8Q28 14 35 12M6 15Q12 16 15 12M30 15Q24 16 21 12"/>
+            <path class="seal" d="M18 1Q21 5 26 8Q23 15 18 18Q13 15 10 8Q15 5 18 1Z"/>
+            {#if metric.icon === 'armor'}
+              <path class="sigil" d="M15 7L18 6L21 7V10Q21 12 18 14Q15 12 15 10Z"/>
+            {:else if metric.icon === 'initiative'}
+              <path class="sigil" d="M20 5L15 10H18L16.5 14L21 8.5H18Z"/>
+            {:else if metric.icon === 'speed'}
+              <path class="sigil" d="M14 12Q15 7 22 5Q21 12 15 12M15 12L19 8"/>
+            {:else}
+              <path class="sigil" d="M14 12L18 5L22 12ZM17 13.5H20"/>
+            {/if}
           </svg>
           <span class="stat-label">{metric.label}</span>
           <span class="stat-value">
@@ -365,8 +381,16 @@
     --plaque-paper: color-mix(in srgb, var(--raised) 70%, transparent);
     background: transparent;
   }
-  .edge { stroke: var(--plaque-line); fill: var(--plaque-paper); }
-  .filet { stroke: var(--accent); opacity: .46; fill: none; }
+  .stat { min-height: max(54px, var(--control-min)); }
+  .enamel { fill: color-mix(in srgb, var(--accent) 5%, var(--plaque-paper)); stroke: var(--plaque-line); }
+  .scrollwork, .crest-wing { stroke: var(--accent); stroke-width: .85; fill: none; stroke-linecap: round; }
+  .gilt-leaf { fill: var(--accent); opacity: .8; }
+  .crest { position: absolute; top: calc(50% - 27px); left: 50%; transform: translateX(-50%); pointer-events: none; }
+  .seal { fill: var(--raised); stroke: var(--accent); stroke-width: .85; }
+  .sigil { stroke: var(--accent); stroke-width: 1.15; stroke-linejoin: round; fill: none; }
+  .compact .stat { min-height: max(44px, var(--control-min)); }
+  .compact .frame { height: 54px; transform: translateY(-50%) scaleY(.81); }
+  .compact .crest { top: calc(50% - 22px); height: 16px; }
   .stat-label {
     position: relative;
     justify-self: start;
