@@ -338,13 +338,14 @@
   .companion-page { --art-rail: clamp(7rem, 17vw, 10.5rem); --art-height: clamp(25rem, 52vw, 35rem); }
 }
 @media (min-width: 40.01rem) and (max-width: 54rem) {
-  .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-tail: 4rem; --art-height: 31rem; }
+  .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-tail: 4rem; --art-height: 10rem; }
   .general-primary { padding-inline-start: 0; }
   .general-primary .ability-grid { margin-block-start: var(--space-5); }
   .body-art img { object-position: 96% 22%; }
 }
 @media (max-width: 40rem) {
   .companion-page { --art-rail: clamp(3.75rem, 19vw, 5.25rem); --art-tail: clamp(2.5rem, 8vw, 4rem); --art-height: 24rem; }
+  .general .pinned.overlay .pinned-content { padding-inline-start: 0; }
   .general-primary { padding-inline-start: 0; min-block-size: 0; }
   .companion-page:not(.general) #sheet-content { padding-inline-start: 0; }
   .body-art img { object-position: 91% 18%; }

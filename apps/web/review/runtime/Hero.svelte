@@ -62,7 +62,7 @@
     <div class="identity">
       <div class="name-row">
         <h1>
-          <button type="button" class="profile" onclick={onprofile} aria-label={`Apri il profilo di ${characterName}`}>
+          <button type="button" class="profile" title={characterName} onclick={onprofile} aria-label={`Apri il profilo di ${characterName}`}>
             <span class="profile-name">{characterName}</span>
           </button>
         </h1>
@@ -126,6 +126,17 @@
           aria-haspopup="dialog"
           onclick={event => open(event, () => oninspect(metric.title))}
         >
+          <svg class="frame" aria-hidden="true" width="100%" height="42">
+            {#each [false, true] as right}
+              <svg x={right ? '50%' : '0'} width="50%" height="42" viewBox="0 0 13 42" preserveAspectRatio={right ? 'xMaxYMid meet' : 'xMinYMid meet'}>
+                <g transform={right ? 'translate(13 0) scale(-1 1)' : undefined}>
+                  <path class="edge" d="M512 1.5H13 C11 1.5 10 5 6 7 C2 9 1.5 12 1.5 21 C1.5 30 2 33 6 35 C10 37 11 40.5 13 40.5 H512"/>
+                  <path class="filet" d={right ? 'M19 37H43' : 'M19 5H43'}/>
+                </g>
+              </svg>
+            {/each}
+            <svg x="50%" width="1" height="42"><path class="filet" d="M.5 10V32"/></svg>
+          </svg>
           <span class="stat-label">{metric.label}</span>
           <span class="stat-value">
             <strong>{metric.value}</strong>
@@ -153,7 +164,7 @@
     grid-template-areas:
       "identity metadata"
       "identity stats";
-    align-items: center;
+    align-items: start;
     column-gap: var(--space-4);
     padding-block: var(--space-1);
   }
@@ -163,7 +174,7 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    align-self: start;
+    align-self: baseline;
     gap: var(--space-2);
     min-inline-size: 0;
   }
@@ -184,7 +195,6 @@
     color: var(--ink);
     font: var(--name-size)/1.1 var(--heading);
     letter-spacing: -.025em;
-    overflow-wrap: anywhere;
   }
 
   button {
@@ -199,17 +209,16 @@
     display: block;
     min-inline-size: 0;
     font: inherit;
+    max-width: 100%;
     letter-spacing: inherit;
     text-align: start;
   }
 
   .profile-name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     overflow: hidden;
-    overflow-wrap: anywhere;
   }
 
   .name-row button { position: relative; }
@@ -231,13 +240,14 @@
 
   .inspiration {
     flex: none;
-    text-align: center;
+    position: relative;
+    height: 1cap;
     font: var(--name-size)/1 var(--heading);
     min-inline-size: var(--control-min);
     color: var(--muted);
   }
 
-  .inspiration :global(svg) { display: inline-block; vertical-align: calc((1cap - var(--star-size)) / 2); }
+  .inspiration :global(svg) { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
 
   .inspiration:is(:hover, .inspired) { color: var(--accent); }
   .inspiration:hover { background: var(--raised); }
@@ -247,7 +257,8 @@
     justify-self: end;
     text-align: end;
     max-inline-size: 46ch;
-    margin: var(--space-1) 0;
+    align-self: baseline;
+    margin: 0;
     color: var(--muted);
     font: var(--label-size)/var(--label-line-height) var(--sans);
     overflow-wrap: anywhere;
@@ -266,7 +277,7 @@
     justify-self: start;
     display: flex;
     align-items: baseline;
-    gap: 0;
+    gap: 2px;
     font-family: var(--sans);
     padding: 0;
     font-variant-numeric: var(--numeric);
@@ -335,37 +346,20 @@
   }
   .stat {
     position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: space-evenly;
-    gap: .375rem;
-    min-height: 2.75rem;
-    padding: .25rem .75rem;
-    background: transparent;
+    display: grid;
+    grid-template-columns: 1fr 1px 1fr;
+    align-items: baseline;
+    align-content: center;
+    min-height: max(44px, var(--control-min));
+    padding-inline: .75rem;
     color: var(--ink);
   }
-  .stat::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    border: 9px solid transparent;
-    border-image: url('./cartouche.svg') 10 / 9px / 0 stretch;
-  }
-  .stat-label {
-    color: var(--muted);
-    font: .85rem/1.15 var(--heading);
-    letter-spacing: .035em;
-    text-transform: uppercase;
-  }
-  .stat-value {
-    display: inline-flex;
-    align-items: baseline;
-    gap: .12em;
-    font: var(--weight-medium) 1.4rem/1.1 var(--sans);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
+  .frame { position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); pointer-events: none; }
+  .edge { stroke: color-mix(in srgb,var(--accent) 62%,var(--muted)); fill: color-mix(in srgb,var(--surface) 40%,transparent); }
+  .filet { stroke: var(--accent); opacity: .46; fill: none; }
+  .stat-label { z-index: 1; justify-self: start; color: var(--accent); font: .78rem/1.1 var(--heading); text-transform: uppercase; }
+  .stat-value { z-index: 1; grid-column: 3; justify-self: end; display: inline-flex; gap: .12em; align-items: baseline;
+    font: var(--weight-medium) 1.3rem/1.1 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .stat-value strong { font-weight: inherit; }
   .stat-value small { font-size: .82rem; }
   .stat:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -376,12 +370,20 @@
   .compact .health strong { font-size: var(--subsection-size); }
   .compact .profile-name { display: block; text-overflow: ellipsis; white-space: nowrap; }
   .compact .maximum, .compact .temporary { font-size: var(--caption-size); }
-  @container companion (max-width: 48rem) {
-    .hero-content { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-    .stats { grid-template-columns: 7rem 8.25rem; gap: .5rem .625rem; }
-    .metadata { max-width: 26ch; font-size: var(--caption-size); }
+  @container companion (min-width: 48.01rem) {
+    .hero:not(.compact) .identity { display: contents; }
+    .hero:not(.compact) .hero-content { grid-template-areas: "identity metadata" "dice stats"; row-gap: var(--space-2); }
+    .hero:not(.compact) .name-row { grid-area: identity; align-self: baseline; }
+    .hit-dice { grid-area: dice; }
   }
-  @container companion (max-width: 35rem) {
+  @container companion (max-width: 48rem) {
+    .hero-content { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "identity stats" "metadata stats"; }
+    .metadata { justify-self: start; text-align: start; }
+    .compact .hero-content { grid-template-areas: "identity stats"; }
+    .stats { grid-template-columns: 7.75rem 8.25rem; gap: .5rem .625rem; }
+    .metadata { max-width: 100%; font-size: var(--caption-size); }
+  }
+  @container companion (max-width: 38rem) {
     .hero-content, .compact .hero-content {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas: "identity" "metadata" "stats";
@@ -393,11 +395,11 @@
     .health strong { font-size: 1.5rem; }
     .name-row { width: 100%; gap: 0; }
     .compact .name-row { --name-size: clamp(1.1rem, 5cqi, 1.3rem); }
-    .compact .profile-name { display: -webkit-box; white-space: normal; }
+    .compact .stats { row-gap: 0; }
     .maximum, .temporary { font-size: var(--caption-size); }
     .temporary { margin-inline-start: 2px; }
-    .stats { width: min(100%, 16rem); grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
-    .stat { padding-inline: .5rem; }
+    .stats { width: min(calc(100% + var(--art-rail)), 17rem); grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); }
+    .stat { padding-inline: .75rem; }
   }
   @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
 </style>
