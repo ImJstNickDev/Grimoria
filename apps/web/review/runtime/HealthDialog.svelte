@@ -21,7 +21,7 @@
     { value: 'heal', label: 'Cura', icon: 'heart' },
     { value: 'temporary', label: 'PF Temporanei', icon: 'proficiency' },
   ];
-  const verbs = { damage: 'Applica danno', heal: 'Applica cura', temporary: 'Assegna PF temporanei' };
+  const verbs = { damage: 'Applica danno', heal: 'Applica cura', temporary: 'Aggiungi PF temporanei' };
   const maximum = 45;
   const initial = untrack(() => ({ current: hp ?? (down ? 0 : 38), temporary: temp ?? (down ? 0 : 5) }));
   const fixtureResistances: (Defense & { kind: 'resistance' })[] = [
@@ -34,53 +34,46 @@
   let operation = $state<Operation>('damage');
   let current = $state(initial.current);
   let temporary = $state(initial.temporary);
-  let correction = $state(initial.current);
   let healAmount = $state<number>();
   let temporaryAmount = $state<number>();
-  let replaceTemporary = $state(false);
   let parts = $state<DamagePart[]>([{ id: 0, type: 'generic' }]);
   let activeId = $state(0);
   let nextId = 1;
   let notice = $state('');
-  let override = $state(false);
-  let advanced = $state<HTMLDetailsElement>();
   let activePart = $derived(parts.find(part => part.id === activeId));
-  let amount = $derived(operation === 'heal' ? healAmount : temporaryAmount);
 
-  let overrides = $state<Partial<Record<DamageType, number>>>({});
+  let slashingResisted = $state<boolean>();
+  let incompleteCount = $derived(parts.filter(part => !hpInteger(part.amount)).length);
   let split = $derived.by(() => {
     const groups = new Map<DamageType, DamagePart[]>();
     for (const part of parts) {
+      if (!hpInteger(part.amount)) continue;
       const group = groups.get(part.type);
       if (group) group.push(part);
       else groups.set(part.type, [part]);
     }
     return Array.from(groups, ([type, components]) => {
-      const amount = components.every(part => hpInteger(part.amount))
-        ? components.reduce((sum, part) => sum + part.amount!, 0) : undefined;
+      const amount = components.reduce((sum, part) => sum + part.amount!, 0);
       const applicable = fixtureResistances.filter(defense => defense.type === 'all' || defense.type === type);
-      const resisted = applicable.some(defense => defense.applicability === 'always');
-      const unresolved = !resisted && !!amount && applicable.some(defense => defense.applicability === 'table');
-      const calculated = resisted ? Math.floor((amount ?? 0) / 2) : amount ?? 0;
-      return { type, components, amount, resisted, unresolved, calculated, finalAmount: overrides[type] };
+      const conditional = !!amount && applicable.some(defense => defense.applicability === 'table');
+      const resisted = applicable.some(defense => defense.applicability === 'always') || (conditional && slashingResisted === true);
+      let calculated: number | undefined;
+      if (hpInteger(amount) && (!conditional || slashingResisted !== undefined)) {
+        calculated = resisted ? Math.floor(amount / 2) : amount;
+      }
+      return { type, components, amount, resisted, conditional, calculated };
     });
   });
-  let damage = $derived(damageDraft('original', split, override));
-  let needsTable = $derived(!override && split.some(part => part.unresolved));
-  let damageReady = $derived(damage !== null && !needsTable);
-  let finalDamage = $derived(split.reduce((total, part, index) =>
-    total + (damage?.overrideFinal?.[index] ?? part.calculated), 0));
+  let needsDecision = $derived(split.some(part => part.conditional));
+  let damageReady = $derived(incompleteCount === 0 && damageDraft('original', split, false) !== null && (!needsDecision || slashingResisted !== undefined));
+  let finalDamage = $derived(split.reduce((total, part) => total + (part.calculated ?? 0), 0));
   let absorbed = $derived(Math.min(temporary, finalDamage));
   let netDamage = $derived(finalDamage - absorbed);
-  let nextCurrent = $derived(operation === 'damage'
-    ? Math.max(0, current - netDamage)
-    : operation === 'heal' ? Math.min(maximum, current + (hpInteger(amount) ? amount : 0)) : current);
-  let nextTemporary = $derived(operation === 'damage' ? temporary - absorbed
-    : operation === 'temporary' && hpInteger(amount, 1)
-      ? (replaceTemporary || temporary === 0 ? amount : temporary) : temporary);
-  let ready = $derived(operation === 'damage'
-    ? damageReady
-    : hpInteger(amount, 1) && (operation !== 'temporary' || nextTemporary !== temporary));
+  let damagedHp = $derived(Math.max(0, current - netDamage));
+  let healedHp = $derived(Math.min(maximum, current + (healAmount ?? 0)));
+  let grantedTemp = $derived(temporary + (temporaryAmount ?? 0));
+  let ready = $derived(operation === 'damage' ? damageReady : operation === 'heal'
+    ? hpInteger(healAmount, 1) : hpInteger(temporaryAmount, 1) && hpInteger(grantedTemp));
 
   onMount(() => {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -99,8 +92,8 @@
 
   function selectOperation(next: Operation) {
     operation = next;
+    dialog.querySelector('.dialog-body')?.scrollTo(0, 0);
     notice = '';
-    if (advanced) advanced.open = false;
   }
 
   async function tabKey(event: KeyboardEvent, index: number) {
@@ -132,22 +125,11 @@
 
   function setType(type: DamageType) {
     if (!activePart) return;
-    delete overrides[activePart.type];
-    delete overrides[type];
     activePart.type = type;
     notice = '';
   }
 
-  function switchOverride(event: Event & { currentTarget: HTMLInputElement }) {
-    if (event.currentTarget.checked) {
-      overrides = Object.fromEntries(split.map(part => [part.type, part.unresolved ? undefined : part.calculated]));
-    }
-    override = event.currentTarget.checked;
-    notice = '';
-  }
-
   function addPart() {
-    delete overrides.generic;
     const id = nextId++;
     parts.push({ id, type: 'generic' });
     activeId = id;
@@ -156,7 +138,6 @@
 
   async function removePart(id: number) {
     const index = parts.findIndex(part => part.id === id);
-    delete overrides[parts[index].type];
     parts.splice(index, 1);
     if (activeId === id) activeId = parts[Math.min(index, parts.length - 1)]?.id ?? -1;
     notice = '';
@@ -168,9 +149,12 @@
   function apply(event: SubmitEvent) {
     event.preventDefault();
     if (!ready) return;
-    current = nextCurrent;
-    temporary = nextTemporary;
-    correction = current;
+    if (operation === 'damage') {
+      const remainingTemp = temporary - absorbed;
+      current = damagedHp;
+      temporary = remainingTemp;
+    } else if (operation === 'heal') current = healedHp;
+    else temporary = grantedTemp;
     if (onapply) {
       onapply(current, temporary);
       dialog.close();
@@ -179,15 +163,6 @@
     }
   }
 
-  function correct() {
-    current = correction;
-    if (onapply) {
-      onapply(current, temporary);
-      dialog.close();
-    } else {
-      notice = 'PF correnti corretti.';
-    }
-  }
 </script>
 
 {#snippet quantity(value: number | undefined)}
@@ -233,9 +208,9 @@
 
     <div class="dialog-body">
       {#each tabs as tab (tab.value)}
-        <div class="editor" role="tabpanel" id={uid + '-panel-' + tab.value}
-          aria-labelledby={uid + '-tab-' + tab.value} hidden={operation !== tab.value}>
-          {#if operation === tab.value}
+        <div class="operation-panel" role="tabpanel" id={uid + '-panel-' + tab.value}
+          aria-labelledby={uid + '-tab-' + tab.value} inert={operation !== tab.value} aria-hidden={operation !== tab.value}>
+          <div class="editor">
             {#if tab.value === 'damage'}
               {#if activePart}
                 {@render quantity(activePart.amount)}
@@ -275,103 +250,77 @@
                 </div>
               </div>
             {:else}
-              {@render quantity(amount)}
-              {#if tab.value === 'temporary' && temporary > 0}
-                <label class="temporary-choice">
-                  <input type="checkbox" bind:checked={replaceTemporary} onchange={() => notice = ''} />
-                  Sostituisci i {temporary} PF temporanei attuali
-                </label>
-              {/if}
-            {/if}
-          {/if}
-        </div>
-      {/each}
-
-      <div class="outcome">
-        <section class="preview" aria-label="Resoconto punti ferita">
-          <div class="snapshot" aria-label={`${current} punti ferita su ${maximum}, ${temporary} temporanei`}>
-            <strong>{current}</strong><span> / {maximum}</span>{#if temporary > 0}<b>+{temporary}</b>{/if}
-          </div>
-          <div aria-live="polite" aria-atomic="true">
-            {#if operation === 'damage' && !damageReady}
-              <p class="hint">{needsTable
-                ? 'Il tavolo deve valutare la resistenza al tagliente. Specifica la quantità nelle opzioni del Dungeon Master.'
-                : override ? 'Indica quantità originali e finali valide per ogni componente.' : 'Indica una quantità valida per ogni componente.'}</p>
-            {:else if operation !== 'damage' && !hpInteger(amount, 1)}
-              <p class="hint">Inserisci una quantità intera maggiore di zero.</p>
-            {:else}
-              {@const before = operation === 'temporary' ? temporary : current}
-              {@const after = operation === 'temporary' ? nextTemporary : nextCurrent}
-              {#if operation === 'damage'}
-                <dl class="breakdown">
-                  {#each split as part, index (part.type)}
-                    {@const result = damage?.overrideFinal?.[index] ?? part.calculated}
-                    <div>
-                      <dt>{damageTypes[part.type]}
-                        {#if part.components.length > 1}<small>{part.components.map(component => component.amount).join(' + ')}</small>{/if}
-                        {#if override}<small>Valore deciso dal Dungeon Master</small>
-                        {:else if part.resisted}<small>Resistenza · metà danno</small>{/if}
-                      </dt>
-                      <dd>{#if result !== part.amount}<span class="previous">{part.amount} → </span>{/if}{result}</dd>
-                    </div>
-                  {/each}
-                  {#if absorbed > 0}<div><dt>Assorbiti dai PF temporanei</dt><dd>−{absorbed}</dd></div>{/if}
-                  <div class="total"><dt>Danno netto</dt><dd>{netDamage}</dd></div>
-                  {#if netDamage > current}<div><dt>Danno eccedente</dt><dd>{netDamage - current}</dd></div>{/if}
-                </dl>
-              {:else if operation === 'heal'}
-                <p class="explanation">{nextCurrent - current} PF recuperati{nextCurrent - current < (amount ?? 0) ? ' · raggiunto il massimo' : ''}.</p>
-              {:else if temporary > 0}
-                <p class="explanation">{replaceTemporary ? 'I nuovi PF temporanei sostituiscono quelli attuali.' : 'Conservi i PF temporanei attuali.'}</p>
-              {/if}
-              <div class="forecast">
-                <span>{operation === 'temporary' ? 'PF temporanei' : 'PF'}</span>
-                <span><span class="previous">{before} → </span><strong>{after}</strong></span>
-              </div>
+              {@render quantity(tab.value === 'heal' ? healAmount : temporaryAmount)}
             {/if}
           </div>
-        </section>
 
-        <details class="advanced" bind:this={advanced}>
-          <summary>Opzioni del Dungeon Master</summary>
-          <div class="advanced-content">
-            {#if operation === 'damage'}
-              <label class="temporary-choice override">
-                <input type="checkbox" checked={override} onchange={switchOverride} /> Decidi i valori finali
-              </label>
-              {#if override}
-                <div class="override-amounts">
-                  {#each split as part (part.type)}
-                    <label>
-                      {damageTypes[part.type]} finale
-                      <input type="number" min="0" max={maxHitPoints} step="1" inputmode="numeric"
-                        bind:value={overrides[part.type]} oninput={() => notice = ''} />
-                    </label>
+          <section class="preview" aria-label="Resoconto punti ferita">
+            <div class="snapshot" aria-label={`${current} punti ferita su ${maximum}, ${temporary} temporanei`}>
+              <strong>{current}</strong><span> / {maximum}</span>{#if temporary > 0}<b>+{temporary}</b>{/if}
+            </div>
+            <div aria-live="polite" aria-atomic="true">
+              {#if tab.value === 'damage' && needsDecision}
+                <fieldset class="resistance-choice">
+                  <legend>Si applica la resistenza al tagliente?</legend>
+                  {#each [true, false] as answer}
+                    <label><input type="radio" name={uid + '-resistance'} bind:group={slashingResisted} value={answer}/> {answer ? 'Sì' : 'No'}</label>
                   {/each}
+                </fieldset>
+              {/if}
+              {#if tab.value === 'damage' && !split.length}
+                <p class="hint">Inserisci una quantità per vedere il danno.</p>
+              {:else if tab.value !== 'damage' && !hpInteger(tab.value === 'heal' ? healAmount : temporaryAmount, 1)}
+                <p class="hint">Inserisci una quantità intera maggiore di zero.</p>
+              {:else if tab.value === 'temporary' && !hpInteger(grantedTemp)}
+                <p class="hint">Puoi aggiungere al massimo {maxHitPoints - temporary} PF temporanei.</p>
+              {:else}
+                {@const before = tab.value === 'temporary' ? temporary : current}
+                {@const after = tab.value === 'temporary' ? grantedTemp : tab.value === 'damage' ? damagedHp : healedHp}
+                {#if tab.value === 'damage'}
+                  <dl class="breakdown">
+                    {#each split as part (part.type)}
+                      {@const result = part.calculated}
+                      <div>
+                        <dt>{damageTypes[part.type]}
+                          {#if part.components.length > 1}<small>{part.components.map(component => component.amount).join(' + ')}</small>{/if}
+                          {#if part.resisted}<small>Resistenza · metà danno</small>{/if}
+                        </dt>
+                        <dd>{#if result === undefined}{hpInteger(part.amount) ? 'Da valutare' : 'Oltre il limite'}
+                          {:else}{#if result !== part.amount}<span class="previous">{part.amount} → </span>{/if}{result}{/if}</dd>
+                      </div>
+                    {/each}
+                    {#if absorbed > 0}<div><dt>Assorbiti dai PF temporanei</dt><dd>−{absorbed}</dd></div>{/if}
+                    <div class="total"><dt>{damageReady ? 'Danno netto' : 'Danno netto parziale'}</dt><dd>{netDamage}</dd></div>
+                    {#if netDamage > current}<div><dt>Danno eccedente</dt><dd>{netDamage - current}</dd></div>{/if}
+                  </dl>
+                  {#if incompleteCount}
+                    <p class="hint">{incompleteCount === 1 ? '1 componente da completare' : incompleteCount + ' componenti da completare'}</p>
+                  {/if}
+                {:else if tab.value === 'heal'}
+                  <p class="explanation">{healedHp - current} PF recuperati{healedHp - current < (healAmount ?? 0) ? ' · raggiunto il massimo' : ''}.</p>
+                {/if}
+                <div class="forecast">
+                  <span>{tab.value === 'temporary' ? 'PF temporanei' : 'PF'}</span>
+                  <span><span class="previous">{before} → </span><strong>{after}</strong></span>
                 </div>
               {/if}
-            {/if}
-            <section class="correction" aria-labelledby={uid + '-correction-label'}>
-              <h3 id={uid + '-correction-label'}>Correzione diretta</h3>
-              <div class="correction-controls">
-                <input id={uid + '-correction'} type="range" min="0" max={maximum} step="1" bind:value={correction}
-                  aria-label="Correzione PF correnti" aria-valuetext={`${correction} PF`} oninput={() => notice = ''} />
-                <output for={uid + '-correction'}>{correction}</output>
-              </div>
-              <button type="button" class="shell-button shell-plain" disabled={correction === current} onclick={correct}>Correggi PF</button>
-            </section>
-          </div>
-        </details>
-      </div>
-
-      <footer>
-        <p class:status-empty={!notice} role="status">{notice}</p>
-        <div class="footer-actions">
-          <button type="button" class="shell-button shell-plain" onclick={() => dialog.close()}>Annulla</button>
-          <button type="submit" class="shell-button shell-primary" disabled={!ready}>{verbs[operation]}</button>
+            </div>
+          </section>
         </div>
-      </footer>
+      {/each}
     </div>
+
+    <footer>
+      <p class:status-empty={!notice} role="status">{notice}</p>
+      <div class="footer-actions">
+        <button type="button" class="shell-button shell-plain" onclick={() => dialog.close()}>Annulla</button>
+        <button type="submit" class="shell-button shell-primary" disabled={!ready}>
+          {#each tabs as tab}
+            <span class="action-label" class:inactive={tab.value !== operation} aria-hidden={tab.value !== operation}>{verbs[tab.value]}</span>
+          {/each}
+        </button>
+      </div>
+    </footer>
   </form>
 </dialog>
 
@@ -427,15 +376,21 @@
 
   .dialog-body {
     display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    align-items: start;
-    gap: var(--space-3) var(--space-5);
     padding: var(--space-3) var(--dialog-gutter);
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    scroll-padding-block: var(--space-3);
   }
+  /* Every panel contributes its intrinsic height to the same grid cell. */
+  .operation-panel {
+    grid-area: 1 / 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    gap: var(--space-3) var(--space-5);
+    align-content: start;
+    align-items: start;
+  }
+  .operation-panel[inert] { visibility: hidden; }
   .editor { min-inline-size: 0; }
   fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
   legend { padding: 0; margin-block-end: var(--space-2); font-weight: var(--weight-semibold); }
@@ -495,8 +450,7 @@
   .type-grid label { flex-direction: column; gap: 1px; padding: 2px; font-size: var(--caption-size); }
   .type-grid label span { max-inline-size: 100%; overflow-wrap: anywhere; text-align: center; }
 
-  .parts-section, .temporary-choice { margin-block-start: var(--space-2); }
-  h3 { margin: 0 0 var(--space-2); font: var(--subsection-size) / var(--subsection-line-height) var(--heading); }
+  .parts-section { margin-block-start: var(--space-2); }
   .part-list { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
   .part { display: inline-flex; min-inline-size: 0; }
   .part.active .part-select { text-decoration: underline; text-underline-offset: .3em; }
@@ -515,10 +469,6 @@
   .part-remove { justify-content: center; inline-size: var(--control-min); padding: 0; }
   .part-select strong { color: var(--accent); }
   .add { padding-inline: var(--space-2); }
-  .temporary-choice { display: flex; gap: var(--space-2); align-items: center; min-block-size: var(--control-min); }
-  .temporary-choice input, .correction input { accent-color: var(--accent); }
-
-  .outcome { display: grid; align-content: start; gap: var(--space-1); min-inline-size: 0; }
   .preview { border-inline-start: 1px solid var(--border); padding-inline-start: var(--space-4); }
   .snapshot { display: flex; gap: var(--space-1); align-items: baseline; margin-bottom: var(--space-3); font-size: var(--subsection-size); }
   .snapshot strong, .forecast strong { font-size: var(--stat-size); line-height: 1.2; }
@@ -532,54 +482,28 @@
   .breakdown .previous { margin-inline-end: .2em; font-weight: var(--weight-regular); }
   .total { font-weight: var(--weight-semibold); }
   .explanation { margin: 0; }
-  summary { align-content: center; min-block-size: var(--control-min); cursor: pointer; color: var(--accent); }
-
-  .advanced { font-size: var(--label-size); }
-  .advanced > summary { color: var(--muted); }
-  .advanced-content {
-    display: grid;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-  }
-  .override { margin: 0; }
-  .override-amounts { display: grid; gap: var(--space-2); }
-  .override-amounts label { display: grid; grid-template-columns: 1fr minmax(0, 6rem); align-items: center; gap: var(--space-2); }
-  .override-amounts input {
-    box-sizing: border-box;
-    inline-size: 100%;
-    min-block-size: var(--control-min);
-    padding: var(--space-1);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    color: var(--ink);
-    background: var(--bg);
-    font: inherit;
-  }
-  .correction { padding: var(--space-3) 0 0; border-block-start: 1px solid var(--border); }
-  .correction-controls { display: flex; align-items: center; gap: var(--space-2); }
-  .correction input { flex: 1; min-inline-size: 0; min-block-size: var(--control-min); margin: 0; }
-  .correction output { min-inline-size: 2ch; text-align: end; }
-  .correction > button { padding-inline: var(--space-2); }
+  .resistance-choice label { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-min); margin-inline-end: var(--space-3); }
   footer {
-    grid-column: 1 / -1;
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2) var(--space-4);
-    padding-block-start: var(--space-2);
+    padding: var(--space-2) var(--dialog-gutter);
     border-block-start: 1px solid var(--border);
     background: var(--surface);
   }
   footer p { margin: 0; color: var(--muted); font-size: var(--caption-size); }
   .status-empty { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .footer-actions button[type="submit"] { display: grid; place-items: center; }
+  .action-label { grid-area: 1 / 1; }
+  .action-label.inactive { visibility: hidden; }
   .footer-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-inline-start: auto; }
 
   @media (max-width: 43rem) {
     .health-dialog { --dialog-gutter: var(--space-3); }
-    .dialog-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+    .operation-panel { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
     .operation-tabs { gap: 0; }
     .operation-tabs button { padding-inline: var(--space-1); }
     .preview { border-inline-start: 0; border-block-start: 1px solid var(--border); padding: var(--space-3) 0 0; }

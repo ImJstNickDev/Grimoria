@@ -60,7 +60,9 @@ Mostrare i dati e i comandi inclusi nella proiezione autorizzata. I valori che l
 
 ### PF, danno e stato del personaggio
 
-Il numero dei PF apre il dialogo se ci sono azioni consentite. Offrire percorsi distinti per **Danno**, **Cura** e **PF temporanei**, con quantità modificabile, anteprima dei saldi, Annulla e un pulsante di conferma con verbo specifico. L’esito confermato dal server aggiorna i saldi visibili.
+**Checkpoint A8, in revisione.** Il prototipo dimensiona il dialogo sulla più grande delle tre tab. Nel resoconto del danno entrano subito le componenti compilate, anche dello stesso tipo. Finché restano quantità da inserire o difese da valutare, il totale è parziale e il comando di applicazione resta disabilitato. La tab PF Temporanei somma la quantità confermata al saldo esistente. Le opzioni amministrative sono esterne al dialogo del prototipo.
+
+**Contratto della versione integrata precedente.** Il numero dei PF apre il dialogo se ci sono azioni consentite. Offrire percorsi distinti per **Danno**, **Cura** e **PF temporanei**, con quantità modificabile, anteprima dei saldi, Annulla e un pulsante di conferma con verbo specifico. L’esito confermato dal server aggiorna i saldi visibili.
 
 - **Danno.** Ogni componente ha quantità e tipo. Consentire aggiunta e rimozione delle componenti e mostrare un subtotale per tipo. **Generico** indica tipo non comunicato e usa soltanto difese qualificate che valgono per tutti i danni. Per un danno **originale** presentare contributi applicabili, totale e variazioni di PF. Per un danno **finale** registrare il valore deciso al tavolo senza applicare di nuovo le difese. In entrambi i percorsi i temporanei si consumano prima dei PF correnti. Se una condizione indeterminabile può cambiare l’esito, chiedere il valore finale al tavolo. [Contratto PF](../contracts/rules/README.md)
 - **Cura.** Inserire la quantità, mostrare il recupero effettivo fino al massimo e applicare con un comando esplicito. I temporanei rimangono un saldo separato.
