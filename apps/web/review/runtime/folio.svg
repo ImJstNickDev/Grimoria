@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="200" height="158" viewBox="0 0 200 158" fill="none" stroke="#a58a65">
   <style>@media (prefers-contrast: more) { .paper { fill-opacity: 1; } }</style>
   <use class="paper" href="#outline" fill="#201d24" fill-opacity=".58" stroke="none"/>
-  <path id="outline" stroke-opacity=".78" d="M17 5H183Q188 5 189 8Q191 12 197 12V145Q191 145 189 150Q188 153 183 153H17Q12 153 11 150Q9 145 3 145V12Q9 12 11 8Q12 5 17 5Z"/>
-  <path opacity=".85" stroke-width=".85" stroke-linecap="round" d="M4 9C10 9 10 2 15 2Q18 2 19 4M196 9C190 9 190 2 185 2Q182 2 181 4"/>
+  <path id="outline" stroke-opacity=".86" d="M18 3H182Q182 8 187 8H191V12Q191 17 197 17V141Q191 141 191 146V150H187Q182 150 182 155H18Q18 150 13 150H9V146Q9 141 3 141V17Q9 17 9 12V8H13Q18 8 18 3Z"/>
+  <g stroke-width=".8" stroke-linecap="round" opacity=".7">
+    <path d="M4 10Q11 10 11 3H15M185 3H189Q189 10 196 10M4 148Q11 148 11 155H15M185 155H189Q189 148 196 148"/>
+  </g>
 </svg>
