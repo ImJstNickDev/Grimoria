@@ -77,7 +77,7 @@
       if (!strip || !shell) return;
       const children = [...strip.children] as HTMLElement[];
       const first = children[0], last = children.at(-1);
-      if (first && last) tabOverflow = last.offsetLeft + last.offsetWidth - first.offsetLeft > shell.clientWidth + 1;
+      if (first && last) tabOverflow = last.offsetLeft + last.offsetWidth - first.offsetLeft > shell.clientWidth - (shell.querySelector<HTMLElement>('[data-effects-trigger]')?.offsetWidth ?? 0) + 1;
       updateTabEdge();
     }
     const observer = new ResizeObserver(measure);
@@ -215,11 +215,17 @@
   $effect(() => {
     const marker = sentinel;
     if (!marker || page !== 'general' || forcedLive) return;
-    const update = () => { collapsed = marker.getBoundingClientRect().bottom <= 0; };
-    const observer = new IntersectionObserver(update);
-    observer.observe(marker);
+    function update() {
+      if (marker) collapsed = marker.getBoundingClientRect().bottom <= 0;
+    }
+    const observer = new ResizeObserver(update);
+    if (marker.previousElementSibling) observer.observe(marker.previousElementSibling);
+    window.addEventListener('scroll', update, {passive: true});
     update();
-    return ()=>observer.disconnect();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', update);
+    };
   });
 
   async function selectPage(id: Page) {
@@ -285,8 +291,8 @@
 </script>
 
 {#snippet hero(compact = false)}
-  <Hero metrics={headerMetrics} {compact} {down} {hp} {temp} {inspired} {characterName} {effectCount} {multiclass} {balances}
-    onhealth={()=>healthOpen=true} oninspect={inspect} onprofile={openProfile} oneffects={()=>effectsOpen=true} />
+  <Hero metrics={headerMetrics} {compact} {down} {hp} {temp} {inspired} {characterName} {multiclass} {balances}
+    onhealth={()=>healthOpen=true} oninspect={inspect} onprofile={openProfile} />
 {/snippet}
 
 <div hidden={forcedLive}>
@@ -299,7 +305,7 @@
   <main id="review-sheet" class="companion-page" class:general={page === 'general'} class:down>
     {#if page === 'general'}
       <div class="body-art" aria-hidden="true"><img src={portraitUrl} width="480" height="640" alt="" fetchpriority="high"/></div>
-      <div class="hero-extended" inert={collapsed}>
+      <div class="hero-extended" inert={collapsed} aria-hidden={collapsed}>
         {@render hero()}
         {#if down}
           <LifeState status={life === 'awake' ? 'down' : life} {successes} {failures} oninspect={inspect} bind:heading={stateHeading}/>
@@ -318,6 +324,15 @@
           {/each}
         </div>
         {#if tabOverflow}<button type="button" class="tab-shift" onclick={shiftTabs} aria-label={tabAtEnd ? 'Mostra le prime sezioni' : 'Mostra altre sezioni'}><Icon name={tabAtEnd ? 'chevron-left' : 'chevron-right'} size={18}/></button>{/if}
+        <button type="button" class="effects-command" data-effects-trigger
+          aria-haspopup="dialog" aria-expanded={effectsOpen} aria-label={`Effetti attivi, ${effectCount}`}
+          title="Effetti attivi" onclick={event => {
+            event.currentTarget.focus({preventScroll:true});
+            effectsOpen = true;
+          }}>
+          <Icon name="effects" size={23} />
+          {#if effectCount}<span>{effectCount}</span>{/if}
+        </button>
         </div>
       </div>
     </div>

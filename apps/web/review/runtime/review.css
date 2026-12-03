@@ -73,7 +73,7 @@
   position: sticky;
   top: 0;
   z-index: var(--layer-sticky);
-  background: var(--bg);
+  background: transparent;
 }
 .pinned.overlay {
   height: 3rem;
@@ -84,7 +84,7 @@
 .pinned.overlay .pinned-content {
   position: absolute;
   inset: 0 0 auto;
-  box-shadow: 0 4px 8px var(--shadow-ink);
+
 }
 .tab-shell { display: flex; min-inline-size: 0; align-items: stretch; position: relative; }
 .tab-shell .sheet-tabs { flex: 1 1 0; }
@@ -237,7 +237,7 @@
 .companion-page {
   --art-rail: clamp(11rem, 19.5vw, 21rem);
   --art-tail: clamp(4.5rem, 9vw, 9rem);
-  --art-height: clamp(34rem, 51vw, 46rem);
+  --art-height: clamp(36rem, 56vw, 50rem);
   position: relative;
   isolation: isolate;
   padding-block-start: var(--space-3);
@@ -269,9 +269,43 @@
               linear-gradient(180deg, #000 51%, rgb(0 0 0 / .78) 70%, transparent 100%);
   mask-composite: intersect;
 }
-.pinned, .pinned-content, .pinned:not(.overlay) .sheet-tabs { background: transparent; }
-.pinned.overlay .pinned-content,
-.companion-page:not(.general) .pinned { background: var(--bg); }
+.hero-extended[inert] { visibility: hidden; }
+.pinned, .pinned-content, .pinned .sheet-tabs, .tab-shift { background: transparent; }
+.pinned-content { position: relative; isolation: isolate; }
+.pinned.overlay .pinned-content::before,
+.companion-page:not(.general) .pinned-content::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 0 calc(-1 * var(--page-right)) 0 calc(-1 * var(--page-left));
+  background: color-mix(in srgb, var(--bg) 93%, transparent);
+  backdrop-filter: blur(7px);
+  mask-image: linear-gradient(90deg, transparent, #0001 calc(var(--page-left) + var(--art-rail) * .55), #000 calc(var(--page-left) + var(--art-rail)), #000);
+}
+.effects-command {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 48px;
+  padding-inline: var(--space-2);
+  background: transparent;
+  border: 0;
+  border-block-end: 1px solid var(--border);
+  color: var(--muted);
+  font: var(--weight-medium) var(--caption-size)/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.effects-command::before { content:""; height: 1.15rem; border-inline-start:1px solid var(--border); margin-inline-end:var(--space-2); }
+.effects-command svg { color:var(--concentration); }
+.effects-command:hover, .effects-command:focus-visible { color:var(--ink); background:var(--surface); }
+@media (max-width:40rem) {
+  .pinned.overlay .pinned-content::before, .companion-page:not(.general) .pinned-content::before {
+    mask-image: linear-gradient(90deg,#000a,#000 calc(var(--page-left) + 1rem));
+  }
+}
 #sheet-content { position: relative; }
 .general-primary { min-block-size: max(0px, calc(var(--art-height) - 14rem)); }
 .general .secondary-sections {
@@ -299,19 +333,17 @@
 .favorite-detail-toggle svg { color: var(--accent); }
 .favorite-detail-toggle:hover { background: var(--raised); }
 @media (max-width: 62rem) {
-  .companion-page { --art-rail: clamp(7rem, 17vw, 10.5rem); --art-height: clamp(23rem, 48vw, 32rem); }
+  .companion-page { --art-rail: clamp(7rem, 17vw, 10.5rem); --art-height: clamp(25rem, 52vw, 35rem); }
 }
 @media (min-width: 40.01rem) and (max-width: 54rem) {
-  .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-tail: 4rem; --art-height: 28rem; }
+  .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-tail: 4rem; --art-height: 31rem; }
   .general-primary { padding-inline-start: 0; }
-  .general-primary .derived { margin-inline-start: var(--art-rail); }
   .general-primary .ability-grid { margin-block-start: var(--space-5); }
   .body-art img { object-position: 96% 22%; }
 }
 @media (max-width: 40rem) {
-  .companion-page { --art-rail: clamp(3.75rem, 19vw, 5.25rem); --art-tail: clamp(2.5rem, 8vw, 4rem); --art-height: 22rem; }
+  .companion-page { --art-rail: clamp(3.75rem, 19vw, 5.25rem); --art-tail: clamp(2.5rem, 8vw, 4rem); --art-height: 24rem; }
   .general-primary { padding-inline-start: 0; min-block-size: 0; }
-  .general-primary .derived { margin-inline-start: var(--art-rail); }
   .companion-page:not(.general) #sheet-content { padding-inline-start: 0; }
   .body-art img { object-position: 91% 18%; }
   .companion-page:not(.general) .pinned-content, .pinned.overlay .pinned-content { padding-inline-start: 0; }

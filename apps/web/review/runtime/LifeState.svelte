@@ -73,8 +73,7 @@
     align-items: center;
     column-gap: clamp(var(--space-4), 2.4vw, var(--space-8));
     row-gap: var(--space-2);
-    padding-block: var(--space-3);
-    border-block-start: 1px solid var(--border);
+    padding-block: var(--space-1) var(--space-2);
   }
 
   header {
@@ -164,7 +163,7 @@
 
   .save {
     justify-content: flex-start;
-    margin-inline-start: auto;
+    margin-inline-start: 0;
     padding-inline: var(--space-2);
     font-size: var(--label-size);
     text-align: start;

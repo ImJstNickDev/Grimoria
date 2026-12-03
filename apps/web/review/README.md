@@ -1,8 +1,8 @@
-# Revisione RPG Companion · Checkpoint A4
+# Revisione RPG Companion · Checkpoint A5
 
-Il prototipo apre la scheda sintetica di Iria Valcorvo e offre cinque sottotab in ordine, Generale, Risorse, Magia, Inventario e Profilo. Il nome apre Profilo, la stella apre Ispirazione, i PF aprono il dialogo di danno e cura e l’icona a destra apre Effetti. In Generale i dadi vita sotto ai PF sono rappresentati da glifi. Gli indicatori di CA, INI, VEL e Taglia, i badge e i valori delle card aprono i rispettivi dettagli. I preferiti offensivi sono raccolti sotto Armi fisiche, Trucchetti e Tratti. Ogni riga apre il dettaglio della voce sorgente, dove la stella aggiunge o rimuove il preferito. Risorse raccoglie le capacità e i loro contatori. Gli slot si consultano in Magia accanto al livello. Le due scorciatoie di riposo raggiungono il riepilogo personale in Profilo.
+Il prototipo apre la scheda sintetica di Iria Valcorvo e offre cinque sottotab in ordine, Generale, Risorse, Magia, Inventario e Profilo. Il nome apre Profilo, la stella apre Ispirazione, i PF aprono il dialogo di danno e cura e la fiamma a destra delle sottotab apre Effetti. In Generale i dadi vita sotto il nome sono rappresentati da glifi. Gli indicatori di CA, INI, VEL e Taglia, i badge e i valori delle card aprono i rispettivi dettagli. I preferiti offensivi sono raccolti sotto Armi fisiche, Trucchetti e Tratti. Ogni riga apre il dettaglio della voce sorgente, dove la stella aggiunge o rimuove il preferito. Risorse raccoglie le capacità e i loro contatori. Gli slot si consultano in Magia accanto al livello. Le due scorciatoie di riposo raggiungono il riepilogo personale in Profilo.
 
-In Generale il ritratto parte dal bordo sinistro sotto la barra della campagna e sfuma a destra e in basso. A destra del nome si consultano i quattro indicatori arcani. I riquadri delle caratteristiche seguono i due valori derivati e si dimensionano sul proprio contenuto. A 0 PF lo stato e i conteggi sono raccolti accanto ai valori vitali. A4 attende l’approvazione di Nico. A3 resta disponibile come confronto.
+In Generale il ritratto parte dal bordo sinistro sotto la barra della campagna e sfuma a destra e in basso. A destra del nome si consultano i quattro indicatori arcani. I due valori derivati precedono Costituzione nella stessa colonna. I riquadri delle caratteristiche si allineano in alto e si dimensionano sul proprio contenuto. A 0 PF lo stato e i conteggi sono raccolti accanto ai valori vitali. A5 attende l’approvazione di Nico. A4 resta disponibile come confronto.
 
 ## Avvio
 
@@ -21,7 +21,7 @@ npx --no-install vite build --config apps/web/review/vite.config.ts
 python -m http.server 5188 --bind 127.0.0.1 --directory apps/web/review/dist
 ```
 
-Nella build statica locale aprire `/review/runtime/` sulla porta 5188. Nel pacchetto di revisione il prototipo compilato si raggiunge da `/review/a4/`. I font, le icone e l’artwork vengono serviti localmente. Il ritratto è un’illustrazione originale realizzata per la fixture.
+Nella build statica locale aprire `/review/runtime/` sulla porta 5188. Nel pacchetto di revisione il prototipo compilato si raggiunge da `/review/a5/`. I font, le icone e l’artwork vengono serviti localmente. Il ritratto è un’illustrazione originale realizzata per la fixture.
 
 ## Scenari
 
