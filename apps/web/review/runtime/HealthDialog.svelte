@@ -127,6 +127,7 @@
   let partList = $state<HTMLDivElement>();
 
   async function addPart() {
+    if (incompleteCount) return;
     const id = nextId++;
     parts.push({ id, type: 'generic' });
     activeId = id;
@@ -221,7 +222,7 @@
                   {/each}
                 </div>
                 <button type="button" class="shell-button shell-plain add" aria-label="Aggiungi componente" title="Aggiungi componente"
-                  onclick={addPart}><Icon name="plus" size={22} /><span>Aggiungi</span></button>
+                  disabled={incompleteCount > 0} onclick={addPart}><Icon name="plus" size={22} /><span>Aggiungi</span></button>
               </div>
             {:else}
               <NumberKeypad label="Quantità" value={tab.value === 'heal' ? healAmount : temporaryAmount} max={maxHitPoints} onchange={setAmount} />

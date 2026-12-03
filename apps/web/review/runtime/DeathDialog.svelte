@@ -18,9 +18,8 @@
 
   let total = $state<number | undefined>(undefined);
 
-  // The review characters have no death-save modifier, so the total is the physical d20.
   function preview(total: number | undefined) {
-    if (total === undefined || !Number.isInteger(total) || total < 1 || total > 20) {
+    if (total === undefined || !Number.isSafeInteger(total) || total < 1) {
       return null;
     }
     if (total === 20) {
@@ -70,7 +69,7 @@
     </dl>
 
     <div class="roll-field">
-      <NumberKeypad label="Totale del tiro" value={total} min={1} max={20} placeholder="1–20" onchange={value => total = value} />
+      <NumberKeypad label="Totale del tiro" value={total} min={1} max={Number.MAX_SAFE_INTEGER} placeholder="—" onchange={value => total = value} />
     </div>
 
     <div class="preview" class:success={result?.tone === 'success'} class:danger={result?.tone === 'danger'}
