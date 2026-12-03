@@ -1,8 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="200" height="158" viewBox="0 0 200 158" fill="none" stroke="#a58a65">
   <style>@media (prefers-contrast: more) { .paper { fill-opacity: 1; } }</style>
+  <defs>
+    <g id="wing" stroke-linecap="round" stroke-linejoin="round">
+      <path fill="#a58a65" stroke="none" d="M1 1Q7 7 19 5Q15 9 10 9Q11 12 15 13Q9 15 6 11Q7 16 4 20Q5 10 1 1Z"/>
+      <path stroke-width=".8" d="M4 3Q13 10 21 3Q27 .5 33 4M2 5Q8 14 3 21"/>
+      <path stroke="#493a32" stroke-width=".9" d="M5 5Q8 9 13 10"/>
+    </g>
+    <g id="spur" stroke-width=".85" stroke-linejoin="round">
+      <path d="M2 137Q2 147 11 149Q5 143 7 139Q8 147 18 153Q9 152 6 150L3 155Q4 149 2 146Z"/>
+      <path fill="#a58a65" stroke="none" d="M9 150Q15 148 24 154Q16 155 9 150Z"/>
+    </g>
+  </defs>
   <use class="paper" href="#outline" fill="#201d24" fill-opacity=".58" stroke="none"/>
-  <path id="outline" stroke-opacity=".86" d="M18 3H182Q182 8 187 8H191V12Q191 17 197 17V141Q191 141 191 146V150H187Q182 150 182 155H18Q18 150 13 150H9V146Q9 141 3 141V17Q9 17 9 12V8H13Q18 8 18 3Z"/>
-  <g stroke-width=".8" stroke-linecap="round" opacity=".7">
-    <path d="M4 10Q11 10 11 3H15M185 3H189Q189 10 196 10M4 148Q11 148 11 155H15M185 155H189Q189 148 196 148"/>
-  </g>
+  <path id="outline" stroke-width="1.15" d="M2 2Q11 9 22 5Q28 2 36 4H164Q172 2 178 5Q189 9 198 2Q193 12 197 21V137Q194 146 198 154Q187 148 177 153H120Q110 152 100 157Q90 152 80 153H23Q13 148 2 154Q6 146 3 137V21Q7 12 2 2Z"/>
+  <use href="#wing"/><use href="#wing" transform="translate(200) scale(-1 1)"/>
+  <use href="#spur"/><use href="#spur" transform="translate(200) scale(-1 1)"/>
+  <path opacity=".60" stroke-width=".75" d="M29 8Q34 6 42 7H78M122 7H158Q166 6 171 8M66 150Q85 147 94 152M106 152Q115 147 134 150"/>
+  <path fill="#a58a65" stroke="none" d="M100 149L104 152L100 155L96 152Z"/>
 </svg>
