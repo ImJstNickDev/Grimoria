@@ -141,16 +141,6 @@
           aria-haspopup="dialog"
           onclick={event => open(event, () => oninspect(metric.title))}
         >
-          <svg class="frame" aria-hidden="true" width="100%" height="54">
-            {#each [false, true] as right}
-              <svg x={right ? '50%' : '0'} width="50%" height="54" viewBox="0 0 24 54" preserveAspectRatio={right ? 'xMaxYMid meet' : 'xMinYMid meet'}>
-                <g transform={right ? 'translate(24 0) scale(-1 1)' : undefined}>
-                  <path class="enamel" d="M512 9H16Q11 9 10 12Q8 16 3 16V37Q9 37 11 42Q12 45 17 45H512"/>
-                  <path class="scrollwork" d="M4 13C10 13 9 6 15 6Q19 6 20 8"/>
-                </g>
-              </svg>
-            {/each}
-          </svg>
           <svg class="crest" width="36" height="19" viewBox="0 0 36 19" aria-hidden="true">
             <path class="crest-wing" d="M1 12Q8 14 12 8L18 2L24 8Q28 14 35 12"/>
             <path class="seal" d="M18 1Q21 5 26 8Q23 15 18 18Q13 15 10 8Q15 5 18 1Z"/>
@@ -374,20 +364,15 @@
     padding-inline: .75rem;
     color: var(--ink);
   }
-  .frame { position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); pointer-events: none; }
   .stat {
-    --plaque-line: color-mix(in srgb, var(--accent) 36%, var(--border));
     background: transparent;
   }
   .stat { min-height: max(54px, var(--control-min)); }
-  .enamel { fill: none; stroke: var(--plaque-line); }
-  .scrollwork, .crest-wing { stroke: var(--accent); stroke-width: .85; fill: none; stroke-linecap: round; }
-  .scrollwork { opacity: .72; }
+  .crest-wing { stroke: var(--accent); stroke-width: .85; fill: none; stroke-linecap: round; }
   .crest { position: absolute; bottom: calc(50% - 27px); left: 50%; transform: translateX(-50%); pointer-events: none; }
   .seal { fill: var(--raised); stroke: var(--accent); stroke-width: .85; }
   .sigil { stroke: var(--accent); stroke-width: 1.15; stroke-linejoin: round; fill: none; }
   .compact .stat { min-height: max(44px, var(--control-min)); }
-  .compact .frame { height: 54px; transform: translateY(-50%) scaleY(.81); }
   .compact .crest { bottom: calc(50% - 22px); height: 16px; }
   .stat-label {
     position: relative;
@@ -412,9 +397,9 @@
   .stat-value strong { font-weight: inherit; }
   .stat-value small { color: var(--muted); font: var(--weight-medium) .78rem/1 var(--sans); }
   .stat:is(:hover, :focus-visible) {
-    --plaque-line: var(--accent);
     background: transparent;
   }
+  .stat:hover .stat-value { color: var(--accent); }
   .stat:focus-visible { outline-offset: 1px; }
   .compact .hero-content { grid-template-areas: "identity stats"; min-height: 3.5rem; }
   .compact .identity { align-self: center; }
@@ -467,7 +452,7 @@
   .hero:not(.compact) .metadata { text-align: end; min-width: 0; }
   @container companion (min-width: 28rem) {
     .hero:not(.compact) .identity { display: contents; }
-    .hero:not(.compact) .hero-content { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "identity identity" "dice stats"; row-gap: var(--space-2); }
+    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "identity identity" "dice stats"; row-gap: var(--space-2); }
     .hero:not(.compact) .name-row { grid-area: identity; }
     .hit-dice { grid-area: dice; }
     .metadata { max-width: 45%; }
@@ -478,18 +463,9 @@
     h1 { max-width: calc(100% - 9rem); }
     .compact h1 { max-width: none; }
   }
-  .hero:not(.compact) .stats { justify-self: center; }
-  @container companion (min-width: 48rem) {
-    .hero:not(.compact) .hero-content {
-      grid-template-columns: minmax(14.125rem, 1fr) max-content minmax(0, 1fr);
-      grid-template-areas: "identity identity identity" "dice stats .";
-    }
-  }
-  @container companion (min-width: 28rem) and (max-width: 47.999rem) {
-    .hero:not(.compact) .hero-content { grid-template-columns: 1fr; grid-template-areas: "identity" "dice" "stats"; }
-  }
-  @container companion (max-width: 28rem) {
-    .hero:not(.compact) .stats { margin-inline-start: calc(-1 * var(--art-rail)); }
+  @container companion (min-width: 28rem) and (max-width: 45rem) {
+    .hero:not(.compact) .stats { grid-template-columns: 7.75rem 8.5rem; }
+    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; }
   }
   @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
 </style>
