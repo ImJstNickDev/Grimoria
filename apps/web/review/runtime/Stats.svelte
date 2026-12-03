@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ConstellationFrame from './ConstellationFrame.svelte';
+  import TwinMoonFrame from './TwinMoonFrame.svelte';
   import plaque from './plaque.svg?raw';
   import AbilityIndicator from './AbilityIndicator.svelte';
   import StatRow from './StatRow.svelte';
@@ -76,7 +76,7 @@
           </div>
         {/if}
         <article class="ability-card" data-ability={ability.code} aria-labelledby={`runtime-ability-${ability.code}`}>
-          <ConstellationFrame/>
+          <TwinMoonFrame/>
           <h3 id={`runtime-ability-${ability.code}`}><AbilityIndicator {ability} {oninspect} /></h3>
           <div class="ability-checks">
             <StatRow stat={savingThrow} savingThrow {oninspect} />

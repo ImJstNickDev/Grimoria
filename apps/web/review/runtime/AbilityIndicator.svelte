@@ -11,16 +11,13 @@
   aria-haspopup="dialog" aria-label={`${ability.label}, punteggio ${ability.score}, modificatore ${bonus}`}>
   <svg viewBox="0 0 300 145" fill="none" stroke="currentColor" aria-hidden="true">
     <g transform="translate(98 89)">
-      <circle class="fine" r="25" stroke-dasharray="2 4"/>
-      <ConstellationStar x={-25} y={0} radius={5}/>
-      <ConstellationStar x={25} y={0} radius={5}/>
-      <ConstellationStar x={0} y={-27} radius={4}/>
-      <ConstellationStar x={0} y={27} radius={4}/>
+      <circle class="fine" r="26"/>
+      <path class="plate" d="M-2 -27A27 27 0 1 0 -2 27A23 27 0 0 1 -2 -27Z"/>
+      <ConstellationStar x={22} y={-18} radius={5}/>
     </g>
     <g transform="translate(202 89)">
-      <path class="fine" d="M-28 -16H-17M17 -16H28M-28 16H-17M17 16H28M-28 -16V16M28 -16V16"/>
-      <ConstellationStar x={-28} y={0} radius={3}/>
-      <ConstellationStar x={28} y={0} radius={3}/>
+      <path stroke-width="1.1" stroke-opacity=".88" d="M-25 -17Q0 -24 25 -17V17Q0 24 -25 17Z"/>
+      <path class="fine" d="M-21 -12H21M-21 12H21"/>
     </g>
     <path stroke-width=".9" stroke-opacity=".65" d="M36 139H264"/>
     <path class="jewel" d="M150 135.2L152.66 139L150 142.8L147.34 139Z"/>
@@ -39,6 +36,7 @@
     font-variant-numeric: tabular-nums;
   }
   svg { display: block; width: 100%; height: auto; color: var(--gold); pointer-events: none; stroke-linecap: round; stroke-linejoin: round; }
+  .plate { fill: var(--surface); fill-opacity: .78; stroke-width: 1.15; }
   .fine { stroke-width: .8; stroke-opacity: .55; }
   .jewel { fill: var(--gold); fill-opacity: .82; stroke-width: .85; }
   .ability > span, .mod { position: absolute; transform: translate(-50%, -50%); }
