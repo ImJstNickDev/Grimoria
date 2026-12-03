@@ -365,7 +365,7 @@
     position: relative;
     display: grid;
     grid-template-columns: 1fr 1px 1fr;
-    align-items: baseline;
+    align-items: center;
     align-content: center;
     min-height: max(44px, var(--control-min));
     padding-inline: .75rem;
@@ -380,12 +380,12 @@
   .enamel { fill: none; stroke: var(--plaque-line); }
   .scrollwork, .crest-wing { stroke: var(--accent); stroke-width: .85; fill: none; stroke-linecap: round; }
   .scrollwork { opacity: .72; }
-  .crest { position: absolute; top: calc(50% - 27px); left: 50%; transform: translateX(-50%); pointer-events: none; }
+  .crest { position: absolute; bottom: calc(50% - 27px); left: 50%; transform: translateX(-50%); pointer-events: none; }
   .seal { fill: var(--raised); stroke: var(--accent); stroke-width: .85; }
   .sigil { stroke: var(--accent); stroke-width: 1.15; stroke-linejoin: round; fill: none; }
   .compact .stat { min-height: max(44px, var(--control-min)); }
   .compact .frame { height: 54px; transform: translateY(-50%) scaleY(.81); }
-  .compact .crest { top: calc(50% - 22px); height: 16px; }
+  .compact .crest { bottom: calc(50% - 22px); height: 16px; }
   .stat-label {
     position: relative;
     justify-self: start;
