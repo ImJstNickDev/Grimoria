@@ -1,188 +1,147 @@
 <script lang="ts">
-  import Icon, { type IconName } from '../../src/ui/Icon.svelte';
-  import { recoveries, resourcePools, type Recovery } from './fixture';
+  import Icon from '../../src/ui/Icon.svelte';
+  import PoolCounter from './PoolCounter.svelte';
+  import { capabilityGroups, capabilityPools, poolBalance, restNames, type Rest } from './capabilities';
 
-  let { oninspect, balances }: {
+  let { multiclass, many, balances, oninspect, onrest }: {
+    multiclass: boolean;
+    many: boolean;
+    balances: Record<string, number>;
     oninspect: (title: string) => void;
-    balances?: Record<string, number>;
+    onrest: (rest: Rest) => void;
   } = $props();
 
-  type Pool = { name: string; current: number; max: number };
-
-  function withBalance<T extends Pool>(pool: T): Omit<T, 'current'> & { current: number } {
-    return { ...pool, current: balances?.[pool.name] ?? pool.current };
-  }
-
-  const wildShape = $derived(withBalance(resourcePools.wildShape));
-  const hitDice = $derived(withBalance(resourcePools.hitDice));
-  const slots = $derived(resourcePools.slots.map(withBalance));
+  const groups = $derived(capabilityGroups(multiclass, many));
+  const pools = $derived(capabilityPools(multiclass, many));
+  const rests: Rest[] = ['short', 'long'];
 </script>
 
-{#snippet counters(pool: Pool, icon: IconName)}
-  <span class="symbols" aria-hidden="true">
-    {#each Array(pool.max) as _, index}
-      <span class:available={index < pool.current}>
-        <Icon name={icon} size={19} filled={index < pool.current} />
-      </span>
+<section class="resources" aria-labelledby="runtime-resources-heading">
+  <header>
+    <h2 id="runtime-resources-heading" tabindex="-1">Risorse</h2>
+    <div class="rest-shortcuts" aria-label="Consulta i recuperi">
+      {#each rests as rest}
+        <button type="button" class="rest-shortcut" onclick={() => onrest(rest)}>
+          <Icon name={rest === 'short' ? 'rest-short' : 'rest-long'} size={17} />
+          <span>{restNames[rest]}</span>
+        </button>
+      {/each}
+    </div>
+  </header>
+  <div class="groups">
+    {#each groups as group (group.label)}
+      <section class="group" aria-label={group.label}>
+        <h3>{group.label}</h3>
+        <ul>
+          {#each group.entries as entry (entry.name)}
+            {@const pool = pools.find(pool => pool.name === entry.name)}
+            <li class="entry" class:metered={!!pool}>
+              <button type="button" aria-haspopup="dialog" class="entry-button" onclick={() => oninspect(entry.name)}>
+                <span class="entry-icon"><Icon name={entry.icon} size={19} /></span>
+                <span class="entry-content">
+                  <span class="entry-name">{entry.name}</span>
+                  <span class="entry-source">{entry.source}</span>
+                  <span class="entry-summary">{entry.summary}</span>
+                </span>
+                <span class="entry-chevron"><Icon name="chevron-right" size={15} /></span>
+                {#if pool}
+                  <span class="entry-pool"><PoolCounter {pool} current={poolBalance(pool, balances)} icon={entry.icon} /></span>
+                {/if}
+              </button>
+              {#if pool?.rest.length}
+                <span class="rest-icons" role="img" aria-label={`Recupero · ${pool.rest.map(rest => restNames[rest]).join(' e ')}`}>
+                  {#each pool.rest as rest}
+                    <span title={restNames[rest]}><Icon name={rest === 'short' ? 'rest-short' : 'rest-long'} size={15} /></span>
+                  {/each}
+                </span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/each}
-  </span>
-  <span class="quantity" aria-hidden="true">
-    <strong>{pool.current}</strong><span>{' / '}{pool.max}</span>
-  </span>
-{/snippet}
-
-{#snippet recovery(icon: IconName, rest: Recovery)}
-  <button type="button" class="recovery" onclick={() => oninspect(rest.title)}
-    aria-label={`${rest.title}. ${rest.summary}`}>
-    <Icon name={icon} size={16} />
-    <span class="recovery-tooltip" aria-hidden="true">{rest.title}<small>{rest.summary}</small></span>
-  </button>
-{/snippet}
-
-<section aria-labelledby="runtime-resources-heading">
-  <h2 id="runtime-resources-heading">Risorse</h2>
-
-  <div class="resource">
-    <button type="button" class="pool" onclick={() => oninspect(wildShape.name)}
-      aria-label={`${wildShape.name}, ${wildShape.current} di ${wildShape.max} usi disponibili`}>
-      <span class="pool-name">{wildShape.name}</span>
-      {@render counters(wildShape, 'wild-shape')}
-    </button>
-    <div class="recovery-list">
-      {@render recovery('rest-short', recoveries.wildShapeShort)}
-      {@render recovery('rest-long', recoveries.wildShapeLong)}
-    </div>
-  </div>
-
-  <div class="resource">
-    <button type="button" class="pool" onclick={() => oninspect(hitDice.name)}
-      aria-label={`${hitDice.name}, ${hitDice.current} di ${hitDice.max} dadi a otto facce disponibili`}>
-      <span class="pool-name">{hitDice.name} <span class="faces">{hitDice.faces}</span></span>
-      {@render counters(hitDice, 'hit-die-d8')}
-    </button>
-    <div class="recovery-list">
-      {@render recovery('rest-long', recoveries.hitDiceLong)}
-    </div>
-  </div>
-
-  <div class="resource spells">
-    <h3>Slot incantesimo</h3>
-    {#each slots as pool (pool.name)}
-      <button type="button" class="pool slot" onclick={() => oninspect(pool.name)}
-        aria-label={`${pool.name}, ${pool.current} di ${pool.max} disponibili`}>
-        <span class="pool-name">Livello {pool.level}</span>
-        {@render counters(pool, 'slot-diamond')}
-      </button>
-    {/each}
-    <div class="recovery-list">
-      {@render recovery('rest-long', recoveries.slotsLong)}
-    </div>
   </div>
 </section>
 
 <style>
-  h2, h3 { margin: 0; font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading); }
-  h2 {
-    padding-block-end: var(--space-2);
-    border-bottom: 1px solid var(--border);
-    font-size: var(--runtime-section-size);
-    line-height: var(--section-line-height);
-  }
-  h3 { margin-bottom: var(--space-1); }
-  .resource {
-    padding-block: var(--density-padding);
-    border-bottom: 1px solid var(--border);
-  }
-  .pool {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content max-content;
+  .resources header {
+    display: flex;
     align-items: center;
-    gap: var(--space-2);
-    width: 100%;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    flex-wrap: wrap;
+    padding-block-end: var(--space-3);
+    border-block-end: 1px solid var(--border);
+  }
+  h2 { margin: 0; font: var(--weight-regular) var(--runtime-section-size, 1.625rem) / var(--section-line-height) var(--heading); }
+  .rest-shortcuts { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .rest-shortcut {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
     min-height: 2rem;
-    padding: var(--space-1);
+    padding-inline: var(--space-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--muted);
+    white-space: nowrap;
+    font: var(--weight-medium) var(--caption-size) / var(--caption-line-height) var(--sans);
+  }
+  .rest-shortcut :global(svg) { color: var(--accent); }
+  .rest-shortcut:hover { background: var(--surface); color: var(--ink); }
+  .group { padding-block-start: var(--space-4); min-width: 0; }
+  .group h3 { margin: 0 0 var(--space-2); color: var(--muted); font-size: var(--label-size); font-weight: var(--weight-semibold); }
+  ul { list-style: none; padding: 0; margin: 0; }
+  .entry { position: relative; border-block-end: 1px solid var(--border); }
+  .entry-button {
+    display: grid;
+    grid-template-columns: 1.55rem minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--space-1) var(--space-2);
+    width: 100%;
+    min-height: var(--control-min);
+    padding: var(--space-2) var(--space-2);
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--ink);
     text-align: left;
-    cursor: pointer;
   }
-  .pool:hover { background: var(--surface); }
-  .pool:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 0; }
-  .pool-name { font-size: var(--control-size); font-weight: var(--weight-semibold); }
-  .slot .pool-name { font-weight: var(--weight-regular); }
-  .faces { color: var(--muted); font-size: var(--caption-size); font-weight: var(--weight-medium); }
-  .symbols { display: flex; flex-wrap: wrap; align-items: center; gap: .13rem; }
-  .symbols span { display: flex; color: var(--border-strong); }
-  .symbols .available { color: var(--accent); }
-  .spells .symbols .available { color: var(--magic); }
-  .quantity {
-    min-width: 2.5rem;
-    color: var(--muted);
-    font-variant-numeric: var(--numeric);
-    font-size: var(--caption-size);
-    text-align: right;
-    white-space: nowrap;
-  }
-  .quantity strong { color: var(--ink); font-size: var(--body-size); font-weight: var(--weight-semibold); }
-  .recovery-list {
-    display: flex;
-    gap: var(--space-1);
-    margin-block-start: var(--space-1);
-    padding-inline: var(--space-1);
-  }
-  .recovery {
-    position: relative;
-    display: inline-grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    padding: 0;
+  .entry-button:hover { background: var(--surface); }
+  .entry-button:focus-visible { outline-offset: -2px; }
+  .entry-icon { display: grid; place-items: center; width: 1.55rem; min-height: 1.55rem; color: var(--accent); }
+  .entry-content { display: grid; min-width: 0; gap: .12rem; }
+  .entry-name { font: var(--weight-regular) 1.08rem / 1.15 var(--heading); }
+  .entry-summary { font-size: var(--control-size); }
+  .entry-source { order: 2; }
+  .entry-source, .entry-chevron { color: var(--muted); font-size: var(--caption-size); }
+  .metered { margin-block: var(--space-1); border: 0; }
+  .metered .entry-button {
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--density-padding) var(--space-3);
+    border-radius: var(--radius-panel);
     border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
+    border-inline-start: 2px solid color-mix(in srgb, var(--accent) 56%, var(--border));
+    background: var(--surface);
   }
-  .recovery:focus-visible {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: 0;
-  }
-  .recovery:hover { border-color: var(--border-strong); color: var(--ink); }
-  .recovery-tooltip {
+  .metered .entry-button:hover { background: var(--raised); border-color: var(--border-strong); }
+  .metered .entry-icon { width: 2rem; height: 2rem; background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 50%; }
+  .metered .entry-name { font-size: 1.15rem; padding-inline-end: 2.45rem; }
+  .metered .entry-chevron { align-self: start; }
+  .entry-pool { grid-column: 2 / span 2; display: flex; align-items: center; min-height: 22px; }
+  .rest-icons {
     position: absolute;
-    z-index: 1;
-    top: calc(100% + var(--space-1));
-    inset-inline-start: -1px;
-    display: none;
-    width: 11.75rem;
-    padding: var(--space-2);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    background: var(--raised);
-    color: var(--ink);
-    box-shadow: var(--shadow);
-    font-size: var(--caption-size);
-    font-weight: var(--weight-semibold);
-    line-height: var(--caption-line-height);
-    text-align: left;
-    pointer-events: none;
+    inset: calc(var(--density-padding) + 2px) calc(var(--space-3) + 1.35rem) auto auto;
+    display: flex;
+    align-items: center;
+    gap: .18rem;
+    color: var(--muted);
   }
-  .recovery-tooltip small { display: block; color: var(--muted); font: inherit; font-weight: var(--weight-regular); }
-  .recovery:focus-visible .recovery-tooltip { display: block; }
-  @media (hover: hover) { .recovery:hover .recovery-tooltip { display: block; } }
+  .rest-icons span { display: flex; }
   @media (pointer: coarse) {
-    .pool { min-height: var(--control-min); }
-    .recovery { width: var(--control-min); height: var(--control-min); }
-  }
-  @media (max-width: 24rem) {
-    .pool { gap: var(--space-1); }
-    .symbols { gap: 1px; }
-    .symbols :global(svg) { width: .975rem; height: .975rem; }
-  }
-  @media (forced-colors: active) {
-    .symbols span { color: GrayText; }
-    .symbols .available, .spells .symbols .available { color: ButtonText; }
+    .rest-shortcut { min-height: var(--control-min); }
   }
 </style>

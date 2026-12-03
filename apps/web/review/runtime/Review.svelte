@@ -1,65 +1,138 @@
 <script lang="ts">
-  import {tick} from 'svelte';
+  import {onMount, tick} from 'svelte';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Icon from '../../src/ui/Icon.svelte';
   import HorizontalNavigation from '../../src/ui/HorizontalNavigation.svelte';
   import {campaignNavigation} from '../../src/campaigns/view';
+  import {createOverlaySession} from '../../src/ui/overlay-session';
   import Hero from './Hero.svelte';
   import LifeState from './LifeState.svelte';
   import DeathDialog from './DeathDialog.svelte';
   import Stats from './Stats.svelte';
-  import {resourcePoolList, statDetails} from './fixture';
+  import Resources from './Resources.svelte';
+  import SheetPages from './SheetPages.svelte';
+  import EffectHud from './EffectHud.svelte';
+  import {getReviewEffects, type EffectMode} from './effects-fixture';
+  import {capabilityDetails, capabilityPools, type Rest} from './capabilities';
+  import {statDetails} from './fixture';
   import HealthDialog from './HealthDialog.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
   import './review.css';
 
   const pages = [
-    {id:'general',name:'Generale'}, {id:'actions',name:'Azioni'}, {id:'magic',name:'Magia'},
-    {id:'inventory',name:'Inventario'}, {id:'features',name:'Privilegi'}, {id:'profile',name:'Profilo'}
+    {id:'general', name:'Generale'}, {id:'magic', name:'Magia'},
+    {id:'inventory', name:'Inventario'}, {id:'profile', name:'Profilo'}
   ] as const;
   type Page = typeof pages[number]['id'];
   const query = new URLSearchParams(location.search);
   const playerNavigation = campaignNavigation({role:'player', capabilities:{
     invitePlayers:false, inviteDungeonMasters:false, revokeMembers:false, manageLiveSession:false
   }}, []).primary;
+  const initialEffects = query.get('effects');
+  const initialRest = query.get('rest');
+  const startedDown = query.get('state') === 'down';
+  const characterName = query.get('name') || 'Iria Valcorvo';
+  const inspiration = 'Ispirazione eroica';
+  const death = 'Tiri salvezza contro morte';
 
   let theme = $state(query.get('theme') === 'light' ? 'light' : 'dark');
   let density = $state(query.get('density') === 'compact' ? 'compact' : 'comfortable');
-  let grouped = $state(query.has('view') ? query.get('view') === 'grouped' : localStorage.getItem('grimoria.review.skillOrder') === 'ability');
-  let hp = $state(query.get('state') === 'down' ? 0 : 38);
-  let temp = $state(query.get('state') === 'down' ? 0 : 5);
+  let multiclass = $state(query.get('character') === 'multi');
+  let many = $state(query.get('many') === '1');
+  let combat = $state(query.get('combat') === '1');
+  let roundsSuspended = $state(false);
+  let effectsMode = $state<EffectMode>(initialEffects === 'none' || initialEffects === 'many' || initialEffects === 'one' ? initialEffects : startedDown ? 'many' : 'one');
+  let concentrationEnded = $state(startedDown);
+  let effectCount = $derived(getReviewEffects(effectsMode, concentrationEnded).length);
+  let hp = $state(startedDown ? 0 : 38);
+  let temp = $state(startedDown ? 0 : 5);
   let down = $derived(hp === 0);
-  let inspired = $state(true);
-  let page = $state<Page>(pages.find(p=>p.id === query.get('tab'))?.id ?? 'general');
+  let inspired = $state(query.get('inspired') !== '0');
+  let rest = $state<Rest | null>(initialRest === 'short' || initialRest === 'long' ? initialRest : null);
+  let page = $state<Page>(initialRest === 'short' || initialRest === 'long' ? 'profile' : pages.find(p=>p.id === query.get('tab'))?.id ?? 'general');
   let healthOpen = $state(query.get('dialog') === 'health');
+  let effectsOpen = $state(query.get('panel') === 'effects' && query.get('dialog') !== 'health');
   let detail = $state('');
   let options = $state(false);
   let collapsed = $state(false);
   let sentinel = $state<HTMLDivElement>();
   let tabStrip = $state<HTMLElement>();
   let stateHeading = $state<HTMLHeadingElement>();
+  let liveHeading = $state<HTMLHeadingElement>();
   let lastGeneralScroll = 0;
   let balances = $state<Record<string, number>>({});
-  let pool = $derived(resourcePoolList.find(row => row.name === detail));
+  let pools = $derived(capabilityPools(multiclass, many));
+  let details = $derived({...statDetails, ...capabilityDetails(multiclass, many)});
+  let pool = $derived(pools.find(row => row.name === detail));
+  let entry = $derived(details[detail]);
   let successes = $state(2);
   let failures = $state(1);
-  let life = $state<'down'|'stable'|'pending'|'awake'>('down');
-  function changeResource(amount: number) {
-    if (!pool) return;
-    const available = balances[pool.name] ?? pool.current;
-    balances[pool.name] = Math.max(0, Math.min(pool.max, available + amount));
+  let life = $state<'down'|'stable'|'pending'|'awake'>(startedDown ? 'down' : 'awake');
+
+  const surfaces = createOverlaySession();
+  let forcedLive = $state(false);
+  let transitioning = false;
+  let screenBeforeLive = 0;
+  let originBeforeLive: HTMLElement | null = null;
+  let liveTimer: number | undefined;
+  let liveScheduled = $state(false);
+
+  onMount(() => {
+    const unregister = surfaces.register(() => {
+      healthOpen = false;
+      effectsOpen = false;
+      detail = '';
+      options = false;
+    });
+    function shortcut(event: KeyboardEvent) {
+      if (event.altKey && event.shiftKey && event.code === 'KeyL' && !event.repeat) {
+        event.preventDefault();
+        if (forcedLive) void leaveLive();
+        else void enterLive();
+      }
+    }
+    window.addEventListener('keydown', shortcut, true);
+    return () => {
+      window.removeEventListener('keydown', shortcut, true);
+      unregister();
+      clearTimeout(liveTimer);
+    };
+  });
+
+  async function enterLive() {
+    if (forcedLive || transitioning) return;
+    transitioning = true;
+    clearTimeout(liveTimer);
+    liveScheduled = false;
+    screenBeforeLive = window.scrollY;
+    originBeforeLive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    surfaces.closeTransientSurfaces();
+    await tick();
+    forcedLive = true;
+    await tick();
+    window.scrollTo({top:0, behavior:'instant'});
+    liveHeading?.focus({preventScroll:true});
+    transitioning = false;
   }
 
-  const effectTitle = 'Raggio lunare';
-  const inspiration = 'Ispirazione eroica';
-  const death = 'Tiri salvezza contro morte';
-  const secondary: Record<Exclude<Page,'general'>,{heading:string;items:[string,string][]}> = {
-    magic: {heading:'Magia druidica',items:[['Caratteristica da incantatore','Saggezza'],['CD degli incantesimi','15'],['Bonus di attacco','+7'],['Incantesimo in concentrazione', effectTitle]]},
-    inventory: {heading:'Equipaggiamento',items:[['Scudo','1'],['Bastone ferrato','1'],['Amuleto della brace','1']]},
-    features: {heading:'Privilegi',items:[['Circolo della Luna','Druida'],['Forma Selvatica','Druida'],['Scurovisione','Elfa alta']]},
-    actions: {heading:'Armi equipaggiate',items:[['Bastone ferrato','Mischia']]},
-    profile: {heading:'Profilo di Iria',items:[['Lignaggio','Elfa alta'],['Background','Guida']]}
-  };
+  async function leaveLive() {
+    if (!forcedLive || transitioning) return;
+    transitioning = true;
+    forcedLive = false;
+    await tick();
+    window.scrollTo({top:screenBeforeLive, behavior:'instant'});
+    const target = originBeforeLive?.isConnected && originBeforeLive.getClientRects().length
+      ? originBeforeLive : document.getElementById('tab-' + page);
+    target?.focus({preventScroll:true});
+    transitioning = false;
+  }
+
+  function scheduleLive() {
+    clearTimeout(liveTimer);
+    options = false;
+    liveScheduled = true;
+    liveTimer = window.setTimeout(enterLive, 5000);
+  }
 
   $effect(() => {
     document.documentElement.dataset.theme = theme;
@@ -67,7 +140,7 @@
   });
   $effect(() => {
     const marker = sentinel;
-    if (!marker || page !== 'general') return;
+    if (!marker || page !== 'general' || forcedLive) return;
     const update = () => { collapsed = marker.getBoundingClientRect().bottom <= 0; };
     const observer = new IntersectionObserver(update);
     observer.observe(marker);
@@ -75,90 +148,138 @@
     return ()=>observer.disconnect();
   });
 
-  function selectPage(id: Page) {
+  async function selectPage(id: Page) {
     if (page === id) return;
     if (page === 'general') lastGeneralScroll = window.scrollY;
     page = id;
+    rest = null;
     collapsed = false;
-    void tick().then(()=>window.scrollTo({top:id === 'general' ? lastGeneralScroll : 0, behavior:'instant'}));
+    await tick();
+    window.scrollTo({top:id === 'general' ? lastGeneralScroll : 0, behavior:'instant'});
+  }
+  async function openRest(target: Rest) {
+    await selectPage('profile');
+    rest = target;
+  }
+  async function openProfile() {
+    await selectPage('profile');
+    document.getElementById('tab-profile')?.focus({preventScroll:true});
   }
   function moveTab(event:KeyboardEvent, index:number) {
     const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
     if (!offset && event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? pages.length-1 : (index + offset + pages.length) % pages.length;
-    selectPage(pages[next].id);
-    void tick().then(() => {
+    void selectPage(pages[next].id).then(() => {
       const button = tabStrip?.querySelectorAll('button')[next];
-      button?.focus({preventScroll: true});
+      button?.focus({preventScroll:true});
       if (button && tabStrip) {
         const offset = button.offsetLeft - tabStrip.offsetLeft;
         if (offset < tabStrip.scrollLeft) tabStrip.scrollLeft = offset;
-        else if (offset + button.offsetWidth > tabStrip.scrollLeft + tabStrip.clientWidth) {
+        else if (offset + button.offsetWidth > tabStrip.scrollLeft + tabStrip.clientWidth)
           tabStrip.scrollLeft = offset + button.offsetWidth - tabStrip.clientWidth;
-        }
       }
     });
   }
-  function switchOrder() {
-    grouped = !grouped;
-    localStorage.setItem('grimoria.review.skillOrder', grouped ? 'ability' : 'alphabetical');
+  function changeBalances(changes: Record<string,number>) {
+    const valid = Object.entries(changes).every(([name, value]) => {
+      const pool = pools.find(p => p.name === name);
+      return pool && Number.isInteger(value) && value >= 0 && value <= pool.max;
+    });
+    if (valid) balances = {...balances, ...changes};
+  }
+  function changeResource(amount: number) {
+    if (pool) changeBalances({[pool.name]: (balances[pool.name] ?? pool.current) + amount});
   }
   function fixtureHealth(current:number, temporary:number) {
-    if (current === 0 && hp > 0) { successes = 0; failures = 0; life = 'down'; }
+    if (current === 0 && hp > 0) { successes = 0; failures = 0; life = 'down'; concentrationEnded = true; }
     if (current > 0) life = 'awake';
     hp = current;
     temp = temporary;
   }
+  function setCombat(next: boolean) {
+    if (combat && !next) roundsSuspended = true;
+    combat = next;
+  }
+  function fixtureCondition(injured: boolean) {
+    fixtureHealth(injured ? 0 : 38, injured ? 0 : 5);
+    concentrationEnded = injured;
+    if (injured) { successes=2; failures=1; life='down'; }
+  }
+  function inspect(title: string) { detail = title; }
 </script>
 
-<header class="review-mast">
-  <div class="mast-content">
-    <div class="campaign-name"><img src="/icons/grimoria-192.png" alt="" width="34" height="34" /><span class="wordmark">Grimoria</span><span class="mast-separator"></span><span class="campaign-title">Le Terre di Bruma</span></div>
-    <button class="review-settings" type="button" aria-label="Impostazioni del prototipo" aria-haspopup="dialog" onclick={()=>options = true}><SlidersHorizontal size={18}/><span>Prototipo</span></button>
-  </div>
-</header>
-<main id="review-sheet" class="companion-page" class:down>
-  {#if page === 'general'}
-    <div class="hero-extended" inert={collapsed}><Hero {down} {hp} {temp} {inspired} onhealth={()=>healthOpen=true} oninspect={(title)=>detail=title} /></div>
-    <div class="compact-threshold" bind:this={sentinel}></div>
-  {/if}
-  <div class="pinned" class:overlay={collapsed && page === 'general'}>
-    <div class="pinned-content">
-      {#if page !== 'general' || collapsed}<Hero compact {down} {hp} {temp} {inspired} onhealth={()=>healthOpen=true} oninspect={(title)=>detail=title} />{/if}
-      <div class="sheet-tabs" role="tablist" aria-label="Sezioni della scheda" bind:this={tabStrip}>
-        {#each pages as p,index}
-          <button type="button" id={'tab-'+p.id} role="tab" aria-selected={page === p.id} aria-controls="sheet-content" tabindex={page === p.id ? 0 : -1}
-            onkeydown={(e)=>moveTab(e,index)} onclick={()=>selectPage(p.id)}>{p.name}</button>
-        {/each}
+{#snippet hero(compact = false)}
+  <Hero {compact} {down} {hp} {temp} {inspired} {characterName} {effectCount} {multiclass} {balances}
+    onhealth={()=>healthOpen=true} oninspect={inspect} onprofile={openProfile} oneffects={()=>effectsOpen=true} />
+{/snippet}
+
+<div hidden={forcedLive}>
+  <header class="review-mast">
+    <div class="mast-content">
+      <div class="campaign-name"><img src="/icons/grimoria-192.png" alt="" width="34" height="34" /><span class="wordmark">Grimoria</span><span class="mast-separator"></span><span class="campaign-title">Le Terre di Bruma</span></div>
+      <button class="review-settings" type="button" aria-label="Impostazioni del prototipo" aria-haspopup="dialog" onclick={()=>options = true}><SlidersHorizontal size={18}/><span>Prototipo</span></button>
+    </div>
+  </header>
+  <main id="review-sheet" class="companion-page" class:down>
+    {#if page === 'general'}
+      <div class="hero-extended" inert={collapsed}>{@render hero()}</div>
+      <div class="compact-threshold" bind:this={sentinel}></div>
+    {/if}
+    <div class="pinned" class:overlay={collapsed && page === 'general'}>
+      <div class="pinned-content">
+        {#if page !== 'general' || collapsed}{@render hero(true)}{/if}
+        <div class="sheet-tabs" role="tablist" aria-label="Sezioni della scheda" bind:this={tabStrip}>
+          {#each pages as p,index}
+            <button type="button" id={'tab-'+p.id} role="tab" aria-selected={page === p.id} aria-controls="sheet-content" tabindex={page === p.id ? 0 : -1}
+              onkeydown={(e)=>moveTab(e,index)} onclick={()=>selectPage(p.id)}>{p.name}</button>
+          {/each}
+        </div>
       </div>
     </div>
-  </div>
-  <div id="sheet-content" role="tabpanel" aria-labelledby={'tab-'+page} tabindex="0">
-    {#if page === 'general'}
-      {#if down}
-        {#if life === 'stable' || life === 'pending'}
-          <section class="condition-note"><h2 tabindex="-1" bind:this={stateHeading}>{life === 'stable' ? 'Stabilizzata' : 'Decisione del Dungeon Master'}</h2><p>{life === 'stable' ? 'Iria è a 0 PF. I tiri salvezza contro morte sono sospesi.' : 'La morte definitiva richiede la conferma del Dungeon Master.'}</p></section>
-        {:else}<LifeState {successes} {failures} oninspect={(title)=>detail=title}/>{/if}
+    <div id="sheet-content" role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
+      {#if page === 'general'}
+        {#if down}
+          {#if life === 'stable' || life === 'pending'}
+            <section class="condition-note"><h2 tabindex="-1" bind:this={stateHeading}>{life === 'stable' ? 'Stabilizzata' : 'Decisione del Dungeon Master'}</h2><p>{life === 'stable' ? 'I tiri salvezza contro morte sono sospesi.' : 'La morte definitiva richiede la conferma del Dungeon Master.'}</p></section>
+          {:else}<LifeState {successes} {failures} oninspect={inspect}/>{/if}
+        {/if}
+        <div class="character-spread">
+          <Stats oninspect={inspect}/>
+          <Resources {multiclass} {many} {balances} oninspect={inspect} onrest={openRest}/>
+        </div>
+      {:else}
+        <SheetPages {characterName} {hp} {page} {rest} {multiclass} {many} {balances} oninspect={inspect} onbalances={changeBalances}/>
       {/if}
-      <Stats {grouped} {balances} ontoggle={switchOrder} oninspect={(title)=>detail=title}/>
-    {:else}
-      <section class="subpage">
-        <h2>{secondary[page].heading}</h2>
-        <dl>{#each secondary[page].items as row}<div><dt>{row[0]}</dt><dd>{row[1]}</dd></div>{/each}</dl>
-        {#if page === 'profile'}<h3>Backstory</h3><p class="reading-prose">Iria conosce la via che il fiume seguiva prima della piena. Ogni inverno torna a cercarla sotto il ghiaccio.</p>{/if}
-      </section>
-    {/if}
-  </div>
-</main>
-<HorizontalNavigation label="Navigazione campagna" placement="bottom" destinations={playerNavigation} current="characters" controls="review-sheet" onNavigate={()=>selectPage('general')}/>
+    </div>
+  </main>
+  <HorizontalNavigation label="Navigazione campagna" placement="bottom" destinations={playerNavigation} current="characters" controls="review-sheet" onNavigate={()=>selectPage('general')}/>
+</div>
+{#if forcedLive}
+  <main class="review-live" aria-label="Simulazione Live">
+    <Icon name="clapperboard" size={40}/>
+    <h1 tabindex="-1" bind:this={liveHeading}>Live</h1>
+    <p>Simulazione della regia del Dungeon Master</p>
+    <button class="shell-button" onclick={leaveLive}>Torna alla scheda</button>
+  </main>
+{/if}
+{#if liveScheduled}<div class="demo-announcement" role="status">Simulazione Live tra 5 secondi</div>{/if}
+
+<EffectHud open={effectsOpen} mode={effectsMode} combat={combat && !roundsSuspended} {concentrationEnded} restoreFocus={()=>!transitioning} onclose={()=>effectsOpen=false}/>
 {#if healthOpen}<HealthDialog {down} {hp} {temp} onapply={fixtureHealth} onclose={()=>healthOpen=false}/>{/if}
 {#if options}
   <ReviewDialog title="Impostazioni del prototipo" onclose={()=>options=false}>
-    <p class="fixture-note">Iria è un personaggio di prova. Le operazioni sulla scheda durano fino alla chiusura o al ricaricamento della pagina.</p>
+    <p class="fixture-note">Le scelte modificano questa scheda sintetica fino al ricaricamento della pagina.</p>
     <div class="review-field"><label for="review-theme">Tema</label><select id="review-theme" bind:value={theme}><option value="dark">Shadowfell</option><option value="light">Celestia</option></select></div>
     <div class="review-field"><label for="review-density">Densità</label><select id="review-density" bind:value={density}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></div>
-    <div class="review-field"><label for="review-state">Condizione iniziale</label><select id="review-state" value={down ? 'down' : 'active'} onchange={(e)=>{const injured=e.currentTarget.value==='down'; fixtureHealth(injured ? 0 : 38, injured ? 0 : 5); if (injured) { successes=2; failures=1; life='down'; }}}><option value="active">In gioco</option><option value="down">A 0 PF</option></select></div>
+    <div class="review-field"><label for="review-class">Personaggio</label><select id="review-class" value={multiclass?'multi':'druid'} onchange={e=>{multiclass=e.currentTarget.value==='multi';balances={};}}><option value="druid">Druida</option><option value="multi">Multiclasse</option></select></div>
+    <div class="review-field"><label for="review-abilities">Capacità</label><select id="review-abilities" value={many?'many':'normal'} onchange={e=>many=e.currentTarget.value==='many'}><option value="normal">Essenziali</option><option value="many">Numerose</option></select></div>
+    <div class="review-field"><label for="review-state">Condizione</label><select id="review-state" value={down?'down':'active'} onchange={e=>fixtureCondition(e.currentTarget.value==='down')}><option value="active">In gioco</option><option value="down">A 0 PF</option></select></div>
+    <div class="review-field"><label for="review-effects">Effetti attivi</label><select id="review-effects" bind:value={effectsMode}><option value="none">Nessuno</option><option value="one">Uno</option><option value="many">Numerosi</option></select></div>
+    <div class="review-field"><label for="review-combat">Combattimento</label><input id="review-combat" type="checkbox" checked={combat} onchange={e=>setCombat(e.currentTarget.checked)}/></div>
+    {#if combat && roundsSuspended}<div class="review-field"><span>Durate sospese</span><button type="button" class="shell-button" onclick={()=>roundsSuspended=false}>Riprendi il conteggio dei round</button></div>{/if}
+    <div class="review-field"><label for="review-inspiration">Ispirazione eroica</label><input id="review-inspiration" type="checkbox" bind:checked={inspired}/></div>
+    <div class="review-simulation"><button type="button" class="shell-button" onclick={scheduleLive}>Simula Live tra 5 secondi</button><small>Per attivarla subito usa Alt + Maiusc + L, anche con un dialogo aperto.</small></div>
   </ReviewDialog>
 {/if}
 {#if detail === death}
@@ -170,28 +291,26 @@
     detail = '';
     if (life !== 'down') void tick().then(() => {
       const target = stateHeading ?? document.querySelector<HTMLElement>('.pinned .health, .hero-extended:not([inert]) .health');
-      target?.focus({preventScroll: true});
+      target?.focus({preventScroll:true});
     });
   }}/>
 {:else if detail}
   <ReviewDialog title={detail} onclose={()=>detail=''}>
-    {#if detail === effectTitle}
-      <p class="reading-prose">Iria mantiene un raggio di luce sulla zona scelta. La concentrazione lega l’incantesimo alla druida finché riesce a sostenerlo.</p>
-      <dl class="companion-facts"><div><dt>Origine</dt><dd>Magia druidica</dd></div><div><dt>Concentrazione</dt><dd>Attiva</dd></div></dl>
-    {:else if detail === inspiration}
-      <p class="reading-prose">{inspired ? 'Puoi spendere l’Ispirazione per ritirare un dado appena tirato al tavolo. Tieni il nuovo risultato.' : 'Iria ha già speso la sua Ispirazione eroica.'}</p>
+    {#if detail === inspiration}
+      <p class="reading-prose">Puoi spendere l’Ispirazione per ritirare un dado appena tirato al tavolo. Tieni il nuovo risultato.</p>
       <dl class="companion-facts"><div><dt>Stato</dt><dd>{inspired ? 'Disponibile' : 'Assente'}</dd></div></dl>
       {#if inspired}<button class="shell-button shell-primary" onclick={()=>{inspired=false;detail='';}}>Spendi Ispirazione</button>{/if}
-    {:else if statDetails[detail]}
-      <p class="reading-prose">{statDetails[detail].description}</p>
+    {:else if entry || pool}
+      <p class="reading-prose">{entry?.description ?? pool?.description}</p>
       {#if pool}
         <dl class="companion-facts"><div><dt>Disponibili</dt><dd>{balances[pool.name] ?? pool.current} / {pool.max}</dd></div></dl>
-        <div class="pool-actions"><button type="button" class="shell-button" disabled={(balances[pool.name] ?? pool.current) < 1} onclick={()=>changeResource(-1)}>Consuma un utilizzo</button>
-          <button type="button" class="shell-button" disabled={(balances[pool.name] ?? pool.current) >= pool.max} onclick={()=>changeResource(1)}>Ripristina un utilizzo</button></div>
-      {:else if statDetails[detail].parts}
-        <dl class="companion-facts">{#each statDetails[detail].parts ?? [] as part}<div><dt>{part.label}</dt><dd>{part.value}</dd></div>{/each}</dl>
+        <div class="pool-actions"><button type="button" class="shell-button" disabled={(balances[pool.name] ?? pool.current)<1} onclick={()=>changeResource(-1)}>Consuma un utilizzo</button>
+          <button type="button" class="shell-button" disabled={(balances[pool.name] ?? pool.current)>=pool.max} onclick={()=>changeResource(1)}>Ripristina un utilizzo</button></div>
       {/if}
-      {#if statDetails[detail].source}<p class="source-note">Fonte · {statDetails[detail].source}</p>{/if}
+      {#if entry?.parts?.length}
+        <dl class="companion-facts">{#each entry.parts as part}<div><dt>{part.label}</dt><dd>{part.value}</dd></div>{/each}</dl>
+      {/if}
+      {#if entry?.source || pool?.source}<p class="source-note">Fonte · {entry?.source ?? pool?.source}</p>{/if}
     {/if}
   </ReviewDialog>
 {/if}

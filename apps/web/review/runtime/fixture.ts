@@ -102,48 +102,6 @@ export function checkTotal(check: CheckStat): number {
 const perception = skillEntries.find((skill) => skill.name === 'Percezione')!;
 export const passivePerception = 10 + checkTotal(perception);
 
-export const resourcePools = {
-  wildShape: { name: 'Forma Selvatica', current: 1, max: 2 },
-  hitDice: { name: 'Dadi Vita', current: 3, max: 5, faces: 'd8' },
-  slots: [
-    { name: 'Slot di livello I', level: 'I', current: 3, max: 4 },
-    { name: 'Slot di livello II', level: 'II', current: 2, max: 3 },
-    { name: 'Slot di livello III', level: 'III', current: 1, max: 2 },
-  ],
-} as const;
-
-export const resourcePoolList = [resourcePools.wildShape, resourcePools.hitDice, ...resourcePools.slots] as const;
-
-export const defenses = [
-  { name: 'Resistenza al fuoco', value: 'Dimezza i danni', icon: 'damage-fire' },
-  { name: 'Scurovisione', value: '18 m', icon: 'darkvision' },
-] as const;
-
-export const recoveries = {
-  wildShapeShort: {
-    title: 'Riposo breve · Forma Selvatica',
-    summary: 'Recupera 1 uso speso di Forma Selvatica.',
-    description: 'Al termine di un Riposo Breve recuperi un uso speso di Forma Selvatica, fino alla tua capienza.',
-  },
-  wildShapeLong: {
-    title: 'Riposo lungo · Forma Selvatica',
-    summary: 'Recupera tutti gli usi spesi di Forma Selvatica.',
-    description: 'Al termine di un Riposo Lungo recuperi tutti gli usi spesi di Forma Selvatica.',
-  },
-  hitDiceLong: {
-    title: 'Riposo lungo · Dadi Vita',
-    summary: 'Recupera tutti i Dadi Vita spesi.',
-    description: 'Al termine di un Riposo Lungo recuperi tutti i Dadi Vita spesi. Durante il Riposo Breve puoi spenderli per recuperare PF.',
-  },
-  slotsLong: {
-    title: 'Riposo lungo · Slot incantesimo',
-    summary: 'Recupera tutti gli slot incantesimo spesi.',
-    description: 'Al termine di un Riposo Lungo recuperi tutti gli slot incantesimo spesi, di qualsiasi livello.',
-  },
-} as const;
-
-export type Recovery = typeof recoveries[keyof typeof recoveries];
-
 type DetailPart = { label: string; value: string };
 type StatDetail = { description: string; parts?: DetailPart[]; source?: string };
 
@@ -189,22 +147,8 @@ const checkDetails = [...skills, ...savingThrows].map((check) => [
   },
 ] as const);
 
-const slotDetails = resourcePools.slots.map((slot) => [
-  slot.name,
-  {
-    description: recoveries.slotsLong.description,
-    parts: [{ label: 'Disponibili', value: `${slot.current} / ${slot.max}` }],
-    source: 'Incantesimi del Druido · livello 5',
-  },
-] as const);
-
-const recoveryDetails = Object.values(recoveries).map((recovery) => [
-  recovery.title,
-  { description: recovery.description },
-] as const);
-
 export const statDetails: Record<string, StatDetail> = {
-  ...Object.fromEntries([...abilityDetails, ...checkDetails, ...slotDetails, ...recoveryDetails]),
+  ...Object.fromEntries([...abilityDetails, ...checkDetails]),
   'Bonus di competenza': {
     description: 'Si aggiunge alle prove e ai tiri salvezza per cui il personaggio possiede la relativa competenza. Con Maestria, il contributo è doppio.',
     parts: [{ label: 'Bonus al livello 5', value: signed(proficiencyBonus) }],
@@ -213,28 +157,5 @@ export const statDetails: Record<string, StatDetail> = {
   'Percezione passiva': {
     description: 'Indica quanto il personaggio può notare senza effettuare una prova attiva di Percezione.',
     parts: [{ label: 'Valore base', value: '10' }, ...checkParts(perception), { label: 'Valore effettivo', value: String(passivePerception) }],
-  },
-  Taglia: {
-    description: 'Una creatura di taglia Media occupa uno spazio di 1,5 m per lato durante il combattimento.',
-    parts: [{ label: 'Taglia', value: 'Media' }],
-    source: 'Elfa alta',
-  },
-  'Forma Selvatica': {
-    description: 'Assumi una forma bestiale conosciuta. Un Riposo Breve recupera un uso speso, mentre un Riposo Lungo li recupera tutti.',
-    parts: [{ label: 'Usi disponibili', value: `${resourcePools.wildShape.current} / ${resourcePools.wildShape.max}` }],
-    source: 'Privilegio del Druido · livello 2',
-  },
-  'Dadi Vita': {
-    description: 'Durante un Riposo Breve puoi spendere i Dadi Vita per recuperare PF. A un Riposo Lungo recuperi tutti i dadi spesi.',
-    parts: [{ label: 'Dadi disponibili', value: `${resourcePools.hitDice.current} / ${resourcePools.hitDice.max} ${resourcePools.hitDice.faces}` }],
-    source: 'Dadi Vita del Druido · livello 5',
-  },
-  'Resistenza al fuoco': {
-    description: 'Dimezza i danni da fuoco subiti, arrotondando per difetto.',
-    source: 'Amuleto della Brace · concessione del Dungeon Master',
-  },
-  Scurovisione: {
-    description: 'Entro 18 m vedi in luce fioca come in luce intensa e al buio come in luce fioca. Al buio distingui solo tonalità di grigio.',
-    source: 'Tratto di specie · Elfa alta',
   },
 };

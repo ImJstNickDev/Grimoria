@@ -2,11 +2,10 @@
   import { checkTotal, proficiencyLabels, signed, type CheckStat } from './fixture';
 
   let {
-    stat, label = stat.name, showAbility = false, oninspect,
+    stat, savingThrow = false, oninspect,
   }: {
     stat: CheckStat;
-    label?: string;
-    showAbility?: boolean;
+    savingThrow?: boolean;
     oninspect: (title: string) => void;
   } = $props();
 
@@ -14,25 +13,23 @@
   const total = $derived(signed(checkTotal(stat)));
 </script>
 
-<button type="button" class="stat-row" onclick={() => oninspect(stat.name)}
+<button type="button" class="stat-row" class:saving-throw={savingThrow} onclick={() => oninspect(stat.name)}
   aria-label={`${stat.name}, ${total}, ${proficiencyLabels[proficiency]}`}>
   <span class="marker" data-proficiency={proficiency} title={proficiencyLabels[proficiency]} aria-hidden="true"></span>
-  <span class="name">{label}</span>
-  {#if showAbility}<span class="attribute">{stat.ability}</span>{/if}
+  <span class="name">{savingThrow ? 'Tiro salvezza' : stat.name}</span>
   <strong>{total}</strong>
 </button>
 
 <style>
   .stat-row {
     display: grid;
-    grid-template-columns: .9rem minmax(0, 1fr) max-content max-content;
+    grid-template-columns: 1rem minmax(0, 1fr) max-content;
     align-items: center;
     gap: var(--space-2);
     width: 100%;
     min-height: max(2rem, calc(var(--density-gap) + 1.45rem));
-    padding: var(--space-1) var(--space-1);
+    padding: var(--space-1) var(--space-2);
     border: 0;
-    border-bottom: 1px solid var(--border);
     border-radius: 0;
     background: transparent;
     color: var(--ink);
@@ -44,7 +41,7 @@
     position: relative;
     z-index: 1;
     outline: var(--focus-width) solid var(--focus);
-    outline-offset: 0;
+    outline-offset: calc(-1 * var(--focus-width));
   }
   .marker {
     position: relative;
@@ -78,14 +75,8 @@
     background: var(--accent);
   }
   .name { font-size: var(--control-size); overflow-wrap: anywhere; }
-  .attribute {
-    grid-column: 3;
-    color: var(--muted);
-    font-size: var(--caption-size);
-    letter-spacing: .035em;
-  }
+  .saving-throw .name { color: var(--muted); font-weight: var(--weight-medium); }
   strong {
-    grid-column: 4;
     min-width: 2rem;
     color: var(--ink);
     font-size: var(--body-size);

@@ -1,9 +1,24 @@
 <script lang="ts">
   import Icon, { type IconName } from '../../src/ui/Icon.svelte';
-  import EffectHud from './EffectHud.svelte';
+  import { capabilityPools, classSummary, poolBalance, type Pool } from './capabilities';
   import portraitUrl from './portrait.webp';
 
-  let { compact = false, down = false, inspired = true, hp, temp, onhealth, oninspect }: {
+  let {
+    compact = false,
+    down = false,
+    inspired = true,
+    hp,
+    temp,
+    onhealth,
+    oninspect,
+    onprofile,
+    oneffects,
+    effectCount,
+    multiclass = false,
+    characterName = 'Iria Valcorvo',
+    balances = {},
+    canInspectHitDice = true,
+  }: {
     compact?: boolean;
     down?: boolean;
     inspired?: boolean;
@@ -11,152 +26,255 @@
     temp?: number;
     onhealth: () => void;
     oninspect: (title: string) => void;
+    onprofile: () => void;
+    oneffects: () => void;
+    effectCount: number;
+    multiclass?: boolean;
+    characterName?: string;
+    balances?: Record<string, number>;
+    canInspectHitDice?: boolean;
   } = $props();
 
   const stats = [
-    { icon: 'armor', label: 'CA', short: 'CA', fullLabel: 'Classe Armatura', value: '16' },
-    { icon: 'initiative', label: 'Iniziativa', short: 'INI', fullLabel: 'Iniziativa', value: '+2' },
-    { icon: 'speed', label: 'Velocità', short: 'VEL', fullLabel: 'Velocità', value: '9', unit: 'm' },
-  ] satisfies { icon: IconName; label: string; short: string; fullLabel: string; value: string; unit?: string }[];
+    { icon: 'armor', label: 'CA', fullLabel: 'Classe Armatura', value: '16' },
+    { icon: 'initiative', label: 'INI', fullLabel: 'Iniziativa', value: '+2' },
+    { icon: 'speed', label: 'Velocità', shortLabel: 'Vel.', fullLabel: 'Velocità', value: '9', unit: 'm' },
+    { icon: 'size', label: 'Taglia', fullLabel: 'Taglia', value: 'Media' },
+  ] satisfies {
+    icon: IconName;
+    label: string;
+    shortLabel?: string;
+    fullLabel: string;
+    value: string;
+    unit?: string;
+  }[];
 
+  type HitDie = Pool & { faces: NonNullable<Pool['faces']> };
+  let hitDice = $derived(capabilityPools(multiclass).filter(
+    (pool): pool is HitDie => pool.kind === 'die' && pool.faces !== undefined,
+  ));
   let current = $derived(hp ?? (down ? 0 : 38));
   let temporary = $derived(temp ?? (down ? 0 : 5));
   const maximum = 45;
 </script>
 
-<section class="hero" class:compact class:down aria-label="Scheda di Iria Valcorvo">
+{#snippet dieMarks(faces: string, maximum: number, available: number)}
+  <span class="die-type" aria-hidden="true">{faces} {available}/{maximum}</span>
+  <span class="die-marks" aria-hidden="true">
+    {#each Array.from({ length: maximum }) as _, index (index)}
+      <span class:spent={index >= available}>
+        <Icon name={faces === 'd8' ? 'hit-die-d8' : 'hit-die-d10'} size={15} filled={index < available} />
+      </span>
+    {/each}
+  </span>
+{/snippet}
+
+<section class="hero" class:compact class:down aria-label={`Scheda di ${characterName}`}>
+  <img class="portrait" src={portraitUrl} alt="" width="480" height="640" />
+
   <div class="hero-content">
     <div class="identity">
-      <div class="portrait" aria-hidden="true">
-        <img src={portraitUrl} alt="" width="360" height="480" />
-      </div>
-      <div class="identity-copy">
-        <div class="name-row">
-          <h1>Iria Valcorvo</h1>
-          <button
-            class="inspiration"
-            class:inspired
-            type="button"
-            aria-label={inspired ? 'Ispirazione eroica disponibile' : 'Ispirazione eroica esaurita'}
-            aria-haspopup="dialog"
-            title="Ispirazione eroica"
-            onclick={() => oninspect('Ispirazione eroica')}
-          >
-            <Icon name="inspiration" size={20} filled={inspired} />
+      <div class="name-row">
+        <h1>
+          <button type="button" class="profile" onclick={onprofile} aria-label={`Apri il profilo di ${characterName}`}>
+            <span class="profile-name">{characterName}</span>
           </button>
-        </div>
-        {#if !compact}<p>Elfa alta <span aria-hidden="true">·</span> Druida del Circolo della Luna <span aria-hidden="true">·</span> Livello 5</p>{/if}
+        </h1>
+        <button
+          class="inspiration"
+          class:inspired
+          type="button"
+          aria-label={inspired ? 'Ispirazione eroica disponibile' : 'Ispirazione eroica esaurita'}
+          aria-haspopup="dialog"
+          title="Ispirazione eroica"
+          onclick={() => oninspect('Ispirazione eroica')}
+        >
+          <Icon name="inspiration" size={compact ? 17 : 21} filled={inspired} />
+        </button>
       </div>
+      {#if !compact}
+        <p class="metadata">
+          <span>Elfa alta</span>
+          <span>{multiclass ? classSummary(true) : 'Druida del Circolo della Luna'}</span>
+          <span>Livello 5</span>
+        </p>
+      {/if}
     </div>
 
-    <button
-      class="health"
-      type="button"
-      aria-haspopup="dialog"
-      aria-label={`Gestisci punti ferita. ${current} su ${maximum}${temporary ? `, più ${temporary} temporanei` : ''}.`}
-      onclick={onhealth}
-    >
-      <span class="health-main">
-        <span class="health-label"><Icon name="heart" size={16} /> {compact ? 'PF' : 'Punti ferita'}</span>
-        <span class="health-total"><strong>{current}</strong><span> / {maximum}</span></span>
-        {#if temporary}
-          <span class="temporary" title="Punti ferita temporanei">
-            <b>+{temporary}</b> <span class="temporary-label">{compact ? 'temp.' : 'temporanei'}</span>
-          </span>
-        {/if}
-      </span>
-      <span class="health-action">
-        {#if !compact}<span>Gestisci PF</span>{/if}
-        <Icon name="chevron-right" size={18} />
-      </span>
-      <span class="meter" aria-hidden="true">
-        <span style:width={`${current / maximum * 100}%`}></span>
-      </span>
-    </button>
+    <div class="vitals">
+      <button
+        class="health"
+        type="button"
+        aria-haspopup="dialog"
+        aria-label={`Gestisci punti ferita. ${current} su ${maximum}${temporary ? `, più ${temporary} temporanei` : ''}.`}
+        onclick={onhealth}
+      >
+        <span class="health-values">
+          <strong>{current}</strong>
+          <span class="maximum">/ {maximum} PF</span>
+          {#if temporary}<span class="temporary" title="Punti ferita temporanei">+{temporary}</span>{/if}
+        </span>
+      </button>
+
+      {#if !compact}
+        <div class="hit-dice" role="group" aria-label="Dadi Vita">
+          {#each hitDice as die (die.name)}
+            {@const available = poolBalance(die, balances)}
+            {@const description = `Dadi Vita ${die.faces}, ${available} su ${die.max}`}
+            {#if canInspectHitDice}
+              <button
+                type="button"
+                class="die-group"
+                aria-label={description}
+                aria-haspopup="dialog"
+                title={description}
+                onclick={() => oninspect(die.name)}
+              >
+                {@render dieMarks(die.faces, die.max, available)}
+              </button>
+            {:else}
+              <span class="die-group" role="img" aria-label={description} title={description}>
+                {@render dieMarks(die.faces, die.max, available)}
+              </span>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+    </div>
 
     <dl class="stats">
       {#each stats as stat (stat.icon)}
         <div>
-          <dt aria-label={stat.fullLabel}>
+          <dt aria-label={stat.fullLabel} title={stat.fullLabel}>
             <Icon name={stat.icon} size={16} />
-            <span class="stat-label" title={stat.fullLabel}>{stat.label}</span>
-            <span class="stat-short" title={stat.fullLabel}>{stat.short}</span>
+            <span class="stat-label">{stat.label}</span>
+            <span class="stat-short-label">{stat.shortLabel ?? stat.label}</span>
           </dt>
           <dd>{stat.value}{#if stat.unit}<small>{stat.unit}</small>{/if}</dd>
         </div>
       {/each}
     </dl>
 
-    <EffectHud {compact} {down} {oninspect} />
+    <button
+      type="button"
+      class="effects"
+      class:active={effectCount > 0}
+      data-effects-trigger
+      aria-haspopup="dialog"
+      aria-label={`Effetti attivi, ${effectCount}`}
+      title={`Effetti attivi · ${effectCount}`}
+      onclick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        oneffects();
+      }}
+    >
+      <Icon name="effects" size={compact ? 17 : 20} />
+      <span>{effectCount}</span>
+    </button>
   </div>
 </section>
 
 <style>
   .hero {
+    position: relative;
     container: companion / inline-size;
+    isolation: isolate;
     min-inline-size: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-panel);
     background: var(--surface);
   }
 
+  .portrait {
+    position: absolute;
+    z-index: -1;
+    inset: 0 auto 0 0;
+    inline-size: clamp(10rem, 24%, 17rem);
+    block-size: 100%;
+    border-start-start-radius: inherit;
+    border-end-start-radius: inherit;
+    object-fit: cover;
+    object-position: center 22%;
+    mask-image: linear-gradient(to right, #000 55%, transparent);
+    pointer-events: none;
+  }
+
+  .down .portrait { filter: saturate(.55); }
+
   .hero-content {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "identity" "health" "stats" "effects";
-    gap: var(--space-4);
-    padding: var(--space-4);
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    grid-template-areas:
+      "identity identity effects"
+      "vitals stats effects";
+    align-items: center;
+    column-gap: var(--space-5);
+    row-gap: var(--space-1);
+    padding: var(--space-4) var(--space-5) var(--space-4) clamp(9.25rem, 22cqi, 16rem);
   }
 
   .identity {
     grid-area: identity;
-    display: grid;
-    grid-template-columns: var(--space-20) minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-4);
+    column-gap: var(--space-3);
     min-inline-size: 0;
   }
-
-  .portrait {
-    position: relative;
-    aspect-ratio: 3 / 4;
-    padding: var(--space-1);
-    border: 1px solid color-mix(in srgb, var(--accent) 56%, var(--border));
-    border-radius: var(--radius-control);
-    background: var(--raised);
-  }
-
-  .portrait img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: 50% 40%;
-    border-radius: 2px;
-  }
-
-  .down .portrait img { filter: saturate(.65); }
 
   .name-row {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1);
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   h1 {
     min-inline-size: 0;
+    max-inline-size: min(100%, 34rem);
     margin: 0;
     color: var(--ink);
-    font: clamp(2rem, 3.8cqi, 2.5rem)/var(--heading-line-height) var(--heading);
+    font: clamp(1.875rem, 3.2cqi, 2.5rem)/var(--heading-line-height) var(--heading);
     letter-spacing: -.025em;
     overflow-wrap: anywhere;
   }
 
-  .identity p {
-    margin: var(--space-2) 0 0;
-    color: var(--muted);
-    font: var(--label-size)/var(--label-line-height) var(--sans);
-    text-wrap: pretty;
+  button {
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    color: inherit;
+    background: transparent;
+  }
+
+  button:hover { color: var(--accent); }
+
+  .profile {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    min-block-size: var(--control-min);
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: start;
+  }
+
+  .profile-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+
+  .profile:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: .15em;
   }
 
   .inspiration {
@@ -165,132 +283,135 @@
     place-items: center;
     inline-size: var(--control-min);
     block-size: var(--control-min);
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-control);
     color: var(--muted);
-    background: transparent;
   }
 
-  .inspiration:is(:hover, .inspired) {
+  .inspiration:is(:hover, .inspired) { color: var(--accent); }
+  .inspiration:hover, .effects:hover { background: var(--raised); }
+
+  .metadata {
+    margin: 0;
+    color: var(--muted);
+    font: var(--label-size)/var(--label-line-height) var(--sans);
+  }
+
+  .metadata > span + span::before {
+    margin-inline: var(--space-1);
     color: var(--accent);
+    content: '·';
   }
 
-  .inspiration:hover { background: var(--raised); }
+  .vitals {
+    grid-area: vitals;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-4);
+  }
 
   .health {
-    grid-area: health;
-    min-height: var(--control-min);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: inline-grid;
     align-items: center;
-    gap: var(--space-2) var(--space-3);
-    padding: var(--space-3);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    background: var(--bg);
-    color: var(--ink);
-    text-align: start;
-  }
-
-  .health:hover {
-    border-color: var(--accent);
-    background: var(--raised);
-  }
-
-  .health-main {
-    display: flex;
-    min-inline-size: 0;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-1) var(--space-2);
-  }
-
-  .health-label,
-  .temporary,
-  .health-action {
-    font: var(--weight-semibold) var(--caption-size)/var(--caption-line-height) var(--sans);
-  }
-
-  .health-label,
-  .health-action {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-  }
-
-  .health-label { color: var(--heal); flex-basis: 100%; }
-  .down .health-label { color: var(--danger); }
-
-  .health-total {
-    color: var(--muted);
-    font: var(--label-size)/1 var(--sans);
+    flex: none;
+    min-block-size: var(--control-min);
+    padding-block: var(--space-1);
     font-variant-numeric: var(--numeric);
     white-space: nowrap;
   }
 
-  .health-total strong {
-    color: var(--ink);
-    font-size: var(--stat-size);
+  .health-values {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1);
+  }
+
+  .health strong {
+    color: var(--heal);
+    font-size: clamp(1.625rem, 3cqi, 2rem);
     font-weight: var(--weight-semibold);
+    line-height: 1.18;
+  }
+
+  .health:hover strong { color: var(--accent); }
+  .down .health strong { color: var(--danger); }
+
+  .maximum, .temporary {
+    color: var(--muted);
+    font-size: var(--label-size);
+    font-weight: var(--weight-medium);
   }
 
   .temporary {
+    margin-inline-start: var(--space-1);
     color: var(--magic);
-    white-space: nowrap;
+    font-weight: var(--weight-semibold);
   }
 
-  .health-action {
+  .hit-dice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-2);
+    min-inline-size: 0;
+  }
+
+  .die-group {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-min);
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
     color: var(--accent);
-    text-align: end;
+  }
+
+  button.die-group:hover { background: var(--raised); }
+
+  .die-type {
+    font: var(--weight-medium) var(--caption-size)/1 var(--sans);
+    color: var(--muted);
     white-space: nowrap;
   }
 
-  .meter {
-    grid-column: 1 / -1;
-    display: block;
-    height: var(--space-1);
-    border-radius: var(--radius-control);
-    background: var(--border);
+  .die-marks {
+    --die-mark-size: 15px;
+    --die-mark-gap: var(--space-1);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--die-mark-gap);
+    max-inline-size: calc(10 * var(--die-mark-size) + 9 * var(--die-mark-gap));
   }
 
-  .meter span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: var(--heal);
-  }
+  .die-marks > span { display: flex; }
+  .die-marks :global(svg) { inline-size: var(--die-mark-size); block-size: var(--die-mark-size); }
+  .die-marks .spent { color: var(--muted); }
 
   .stats {
     grid-area: stats;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-5);
     margin: 0;
-    border-block: 1px solid var(--border);
   }
 
   .stats > div {
     display: flex;
-    justify-content: center;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-2);
-    padding: var(--space-2) var(--space-1);
+    align-items: center;
+    gap: var(--space-1);
   }
 
-  .stats > div + div { border-inline-start: 1px solid var(--border); }
-
   dt {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: var(--space-1);
     color: var(--muted);
     font-size: var(--caption-size);
+    white-space: nowrap;
   }
 
   dt :global(svg) { color: var(--accent); }
-
-  .stat-short { display: none; }
+  .stat-short-label { display: none; }
 
   dd {
     margin: 0;
@@ -307,140 +428,149 @@
     font-size: var(--caption-size);
   }
 
-  .compact .hero-content {
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "identity health" "stats effects";
+  .effects {
+    grid-area: effects;
+    justify-self: end;
+    display: flex;
     align-items: center;
-  }
-
-  .compact .identity {
-    grid-template-columns: var(--space-10) minmax(0, 1fr);
-    gap: var(--space-2);
-  }
-
-  .compact .portrait { padding: 0; }
-  .compact .portrait img { border-radius: inherit; }
-
-  .compact h1 { font-size: var(--subsection-size); }
-
-  .compact .inspiration {
-    inline-size: var(--space-8);
-    block-size: var(--space-8);
-  }
-
-  .compact .health {
-    padding: var(--space-2);
+    justify-content: center;
     gap: var(--space-1);
+    min-inline-size: var(--control-min);
+    min-block-size: var(--control-min);
+    padding-inline: var(--space-1);
+    color: var(--muted);
+    font: var(--weight-semibold) var(--label-size)/1 var(--sans);
+    font-variant-numeric: var(--numeric);
   }
 
-  .compact .health-label { flex-basis: auto; }
-  .compact .health-total strong { font-size: var(--control-size); }
-  .compact .stats > div { padding: var(--space-1); }
+  .effects.active { color: var(--concentration); }
 
-  @container companion (width < 36rem) {
-    .hero-content { gap: var(--space-2); padding: var(--space-3); }
-    .identity { grid-template-columns: 60px minmax(0, 1fr); gap: var(--space-3); }
-    h1 { font-size: 1.75rem; }
-    .health { padding: var(--space-2); row-gap: var(--space-1); }
-    .stats > div {
-      display: grid;
-      align-content: center;
-      justify-items: center;
-      padding-block: var(--space-1);
+  .compact .portrait {
+    inline-size: 6rem;
+    object-position: center 24%;
+    mask-image: linear-gradient(to right, #000 48%, transparent);
+  }
+
+  .compact .hero-content {
+    grid-template-columns: minmax(0, max-content) max-content minmax(max-content, 1fr) max-content;
+    grid-template-areas: "identity vitals stats effects";
+    min-block-size: 3.5rem;
+    padding: var(--space-1) var(--space-3) var(--space-1) 5.25rem;
+  }
+
+  .compact h1 {
+    max-inline-size: min(28cqi, 25rem);
+    font-size: var(--subsection-size);
+  }
+
+  .compact .profile-name {
+    display: block;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .compact .stats { justify-content: flex-end; }
+  .compact .health strong { font-size: var(--subsection-size); }
+  .compact .maximum, .compact .temporary { font-size: var(--caption-size); }
+
+  @container companion (width < 62rem) {
+    .hero-content {
+      grid-template-columns: minmax(0, 1fr) max-content;
+      grid-template-areas:
+        "identity effects"
+        "vitals effects"
+        "stats effects";
     }
-    dt, dd { line-height: 1.2; }
 
-    .compact .name-row { gap: 0; justify-content: flex-start; }
-    .compact .stat-label,
+    .stats { justify-content: flex-start; }
+  }
+
+  @container companion (width < 56rem) {
+    .compact .hero-content { column-gap: var(--space-2); padding-inline-start: 4.25rem; }
+    .compact .stats { justify-content: flex-start; column-gap: var(--space-2); }
+    .compact .stat-label { display: none; }
+  }
+
+  @container companion (width < 39rem) {
+    .hero-content {
+      padding-inline: clamp(5.5rem, 22cqi, 8.5rem) var(--space-2);
+      column-gap: var(--space-2);
+    }
+
+    .portrait {
+      inline-size: clamp(6.75rem, 28cqi, 11rem);
+      object-position: 55% 22%;
+    }
+
+    .stats { column-gap: var(--space-3); }
+  }
+
+  @container companion (width < 36.75rem) {
+    .compact .hero-content {
+      grid-template-columns: minmax(0, 1fr) auto max-content;
+      grid-template-areas:
+        "identity vitals vitals"
+        "stats stats effects";
+      padding-inline: var(--space-2);
+    }
+
+    .compact .portrait {
+      inline-size: 3.85rem;
+      block-size: 3.5rem;
+      mask-image: linear-gradient(to right, #000 28%, transparent), linear-gradient(#000 65%, transparent);
+      mask-composite: intersect;
+    }
+
+    .compact .identity { padding-inline-start: clamp(1.125rem, 6cqi, 2rem); }
+    .compact h1 { max-inline-size: 100%; font-size: clamp(1rem, 4.7cqi, 1.25rem); }
+    .compact .name-row { inline-size: 100%; gap: 0; }
+    .compact .inspiration { inline-size: 2.25rem; }
+    .compact .vitals { justify-self: end; }
+    .compact .stats { justify-content: space-between; }
     .compact dt :global(svg) { display: none; }
-    .compact .stat-short { display: inline; }
-    .compact .health-label :global(svg),
-    .compact .temporary-label { display: none; }
-    .compact .stats { border-block: 0; }
+    .compact .stat-short-label { display: inline; }
   }
 
-  @container companion (width < 25rem) {
-    .compact .identity {
-      grid-template-columns: var(--space-7) minmax(0, 1fr);
-      gap: var(--space-1);
+  @container companion (width < 27rem) {
+    .hero-content {
+      grid-template-columns: minmax(0, 1fr) max-content;
+      grid-template-areas:
+        "identity identity"
+        "vitals vitals"
+        "stats effects";
+      padding: var(--space-3) var(--space-2) var(--space-2) var(--space-3);
     }
 
-    .compact .name-row {
-      position: relative;
-      display: block;
-      padding-inline-end: var(--space-8);
+    .portrait {
+      inline-size: clamp(6rem, 36cqi, 8.5rem);
+      block-size: min(7rem, 100%);
+      mask-image: linear-gradient(to right, #000 48%, transparent), linear-gradient(#000 58%, transparent);
+      mask-composite: intersect;
     }
 
-    .compact .inspiration {
-      position: absolute;
-      inset-inline-end: 0;
-      inset-block-start: 50%;
-      translate: 0 -50%;
-    }
-  }
+    .hero-content > .identity { padding-inline-start: clamp(4.5rem, 27cqi, 6rem); }
+    h1 { font-size: clamp(1.35rem, 6.6cqi, 1.875rem); }
+    .metadata { font-size: var(--caption-size); }
+    .vitals { column-gap: var(--space-2); }
+    .hit-dice { column-gap: var(--space-1); }
+    .die-group { min-block-size: var(--space-8); }
+    .die-marks { --die-mark-size: 13px; --die-mark-gap: .125rem; }
+    .stat-label { display: none; }
 
-  @container companion (width < 20rem) {
-    .compact .identity { display: block; }
-    .compact .portrait { display: none; }
+    .compact .hero-content { padding: var(--space-1) var(--space-2); }
+    .compact .hero-content > .identity { padding-inline-start: clamp(1.125rem, 6cqi, 2rem); }
+    .compact .stats { column-gap: var(--space-1); }
   }
 
   @container companion (width < 19rem) {
-    .hero:not(.compact) .health-action span { display: none; }
-  }
-
-  @container companion (min-width: 36rem) {
-    .hero-content {
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-      grid-template-areas: "identity health" "identity stats" "identity effects";
-      align-items: center;
-      padding: var(--space-4);
-    }
-
-    .identity { grid-template-columns: 96px minmax(0, 1fr); }
-    .health { padding: var(--space-3); }
-    .identity p { max-inline-size: 32ch; }
-    .health-main { column-gap: var(--space-3); }
-    .stats > div { display: grid; align-content: center; justify-items: center; }
-    dd { font-size: var(--subsection-size); }
-    .compact dd { font-size: var(--control-size); }
-  }
-
-  @container companion (min-width: 50rem) {
-    .hero:not(.compact) .hero-content {
-      grid-template-columns: 104px minmax(0, 1.14fr) minmax(0, .95fr) minmax(0, .85fr);
-      grid-template-areas: "portrait identity health stats" "portrait effects health stats";
-      grid-template-rows: 1fr auto;
-      align-items: center;
-      gap: var(--space-3) var(--space-5);
-    }
-
-    .hero:not(.compact) .identity { display: contents; }
-    .hero:not(.compact) .portrait { grid-area: portrait; width: 100%; }
-    .hero:not(.compact) .identity-copy { grid-area: identity; align-self: end; }
-    .hero:not(.compact) .identity p { margin-block-start: var(--space-1); }
-    .hero:not(.compact) .stats { border-block: 0; border-inline-start: 1px solid var(--border); }
-    .hero:not(.compact) dd { font-size: 1.5rem; }
-
-    .compact .hero-content {
-      grid-template-areas: "identity health stats effects";
-      grid-template-columns: minmax(max-content, 1fr) minmax(9rem, 1fr) minmax(max-content, 1.3fr) minmax(max-content, 1fr);
-    }
-
-    .compact .stats { border-block: 0; }
-    .compact .stats > div { display: flex; }
+    .stats { column-gap: var(--space-1); }
+    .compact .stats { column-gap: .125rem; }
+    .stats > div { gap: .125rem; }
+    .stats dd { font-size: var(--label-size); }
   }
 
   @media (pointer: coarse) {
-    .compact .inspiration {
-      inline-size: var(--control-min);
-      block-size: var(--control-min);
-    }
-  }
-
-  @media (forced-colors: active) {
-    .meter { border: 1px solid CanvasText; }
-    .meter span { forced-color-adjust: none; background: Highlight; }
+    .compact .inspiration { inline-size: var(--control-min); }
+    button.die-group { min-block-size: var(--control-min); }
   }
 </style>

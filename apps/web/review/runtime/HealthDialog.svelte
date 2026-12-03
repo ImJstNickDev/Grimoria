@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import { damageTypeKeys, damageTypes, hpInteger, maxHitPoints } from '../../src/game/hp-model';
-  import type { DamageBasis, DamageType } from '../../src/game/hp-model';
+  import { damageDraft, damageTypeKeys, damageTypes, hpInteger, maxHitPoints } from '../../src/game/hp-model';
+  import type { DamageBasis, DamageDraftPart, DamageType, Defense } from '../../src/game/hp-model';
   import Icon from '../../src/ui/Icon.svelte';
 
   type Operation = 'damage' | 'heal' | 'temporary';
-  type DamagePart = { id: number; type: DamageType; amount: number | undefined };
+  type DamagePart = DamageDraftPart & { id: number };
 
   let { onclose, down = false, hp, temp, onapply }: {
     onclose: () => void;
@@ -24,7 +24,10 @@
   const verbs = { damage: 'Applica danno', heal: 'Applica cura', temporary: 'Assegna PF temporanei' };
   const maximum = 45;
   const initial = untrack(() => ({ current: hp ?? (down ? 0 : 38), temporary: temp ?? (down ? 0 : 5) }));
-  const fixtureResistance = 'fire';
+  const fixtureResistances: (Defense & { kind: 'resistance' })[] = [
+    { type: 'fire', kind: 'resistance', applicability: 'always' },
+    { type: 'slashing', kind: 'resistance', applicability: 'table' },
+  ];
 
   let dialog: HTMLDialogElement;
   let opener: HTMLElement | null = null;
@@ -40,15 +43,26 @@
   let activeId = $state(0);
   let nextId = 1;
   let notice = $state('');
+  let override = $state(false);
+  let advanced = $state<HTMLDetailsElement>();
   let activePart = $derived(parts.find(part => part.id === activeId));
   let amount = $derived(operation === 'heal' ? healAmount : temporaryAmount);
 
   let split = $derived(parts.map(part => {
     const original = hpInteger(part.amount) ? part.amount : 0;
-    const resisted = basis === 'original' && part.type === fixtureResistance;
-    return { ...part, original, resisted, final: resisted ? Math.floor(original / 2) : original };
+    const applicable = basis === 'original'
+      ? fixtureResistances.filter(defense => defense.type === 'all' || defense.type === part.type)
+      : [];
+    const resisted = applicable.some(defense => defense.applicability === 'always');
+    const unresolved = !resisted && original > 0 && applicable.some(defense => defense.applicability === 'table');
+    const calculated = resisted ? Math.floor(original / 2) : original;
+    return { ...part, original, calculated, resisted, unresolved };
   }));
-  let finalDamage = $derived(split.reduce((total, part) => total + part.final, 0));
+  let damage = $derived(damageDraft(basis, parts, basis === 'original' && override));
+  let needsTable = $derived(!override && split.some(part => part.unresolved));
+  let damageReady = $derived(damage !== null && !needsTable);
+  let finalDamage = $derived(split.reduce((total, part, index) =>
+    total + (damage?.overrideFinal?.[index] ?? part.calculated), 0));
   let absorbed = $derived(Math.min(temporary, finalDamage));
   let nextCurrent = $derived(operation === 'damage'
     ? Math.max(0, current - (finalDamage - absorbed))
@@ -57,7 +71,7 @@
     : operation === 'temporary' && hpInteger(amount, 1)
       ? (replaceTemporary || temporary === 0 ? amount : temporary) : temporary);
   let ready = $derived(operation === 'damage'
-    ? parts.length > 0 && parts.every(part => hpInteger(part.amount))
+    ? damageReady
     : hpInteger(amount, 1) && (operation !== 'temporary' || nextTemporary !== temporary));
 
   onMount(() => {
@@ -78,6 +92,7 @@
   function selectOperation(next: Operation) {
     operation = next;
     notice = '';
+    if (advanced) advanced.open = false;
   }
 
   async function tabKey(event: KeyboardEvent, index: number) {
@@ -109,6 +124,29 @@
     return parts.some(part => part.id !== activeId && part.type === type);
   }
 
+  function setType(type: DamageType) {
+    if (!activePart) return;
+    activePart.type = type;
+    activePart.finalAmount = undefined;
+    notice = '';
+  }
+
+  function setBasis(value: DamageBasis) {
+    basis = value;
+    if (value === 'final') override = false;
+    notice = '';
+  }
+
+  function switchOverride(event: Event & { currentTarget: HTMLInputElement }) {
+    if (event.currentTarget.checked) {
+      for (const [index, part] of split.entries()) {
+        parts[index].finalAmount = part.unresolved ? undefined : part.calculated;
+      }
+    }
+    override = event.currentTarget.checked;
+    notice = '';
+  }
+
   async function addPart() {
     const nextType = damageTypeKeys.find(type => !parts.some(part => part.type === type));
     if (!nextType) return;
@@ -126,7 +164,8 @@
     if (activeId === id) activeId = parts[Math.min(index, parts.length - 1)]?.id ?? -1;
     notice = '';
     await tick();
-    dialog.querySelector<HTMLButtonElement>(`[data-part="${activeId}"]`)?.focus();
+    const remaining = dialog.querySelector<HTMLButtonElement>(`[data-part="${activeId}"]`);
+    (remaining ?? dialog.querySelector<HTMLButtonElement>('.add'))?.focus();
   }
 
   function apply(event: SubmitEvent) {
@@ -143,16 +182,14 @@
     }
   }
 
-  function showPreview() {
-    const preview = document.getElementById(uid + '-preview');
-    preview?.scrollIntoView({ block: 'start' });
-    preview?.focus({ preventScroll: true });
-  }
-
   function correct() {
     current = correction;
-    onapply?.(current, temporary);
-    notice = 'Correzione simulata dei PF correnti.';
+    if (onapply) {
+      onapply(current, temporary);
+      dialog.close();
+    } else {
+      notice = 'Correzione simulata dei PF correnti.';
+    }
   }
 </script>
 
@@ -182,7 +219,7 @@
     <header class="dialog-heading">
       <div>
         <h2 id={uid + '-title'}><Icon name="heart" size={24} /> Punti ferita</h2>
-        <p><strong>{current} / {maximum} PF</strong><span>+{temporary} temporanei</span></p>
+        <p><strong>{current} / {maximum} PF</strong><span>+{temporary} temporanei</span><span class="simulation">Simulazione locale</span></p>
       </div>
       <button type="button" class="shell-button shell-plain close" aria-label="Chiudi punti ferita"
         onclick={() => dialog.close()}><Icon name="x" size={20} /></button>
@@ -209,12 +246,13 @@
                   <fieldset class="basis">
                     <legend>Valore inserito</legend>
                     <div class="segments">
-                      <label><input type="radio" name={uid + '-basis'} value="original" bind:group={basis} onchange={() => notice = ''} />Originale</label>
-                      <label><input type="radio" name={uid + '-basis'} value="final" bind:group={basis} onchange={() => notice = ''} />Finale</label>
+                      <label title="Prima delle difese"><input type="radio" name={uid + '-basis'} value="original" checked={basis === 'original'}
+                        onchange={() => setBasis('original')} />Originale</label>
+                      <label title="Già calcolato al tavolo"><input type="radio" name={uid + '-basis'} value="final" checked={basis === 'final'}
+                        onchange={() => setBasis('final')} />Finale</label>
                     </div>
                   </fieldset>
                 </div>
-                <p class="hint">{basis === 'original' ? 'Prima delle difese del personaggio.' : 'Già calcolato al tavolo.'}</p>
 
                 <fieldset class="types">
                   <legend>Tipo di danno</legend>
@@ -222,11 +260,8 @@
                     {#each damageTypeKeys as type (type)}
                       <label title={typeUsed(type) ? damageTypes[type] + ' già presente' : damageTypes[type]}>
                         <input type="radio" name={uid + '-type'} value={type} checked={activePart.type === type}
-                          disabled={typeUsed(type)} onchange={() => {
-                            if (activePart) activePart.type = type;
-                            notice = '';
-                          }} />
-                        <Icon name={`damage-${type}`} size={20} />
+                          disabled={typeUsed(type)} onchange={() => setType(type)} />
+                        <Icon name={`damage-${type}`} size={18} />
                         <span>{damageTypes[type]}</span>
                       </label>
                     {/each}
@@ -235,21 +270,20 @@
               {/if}
 
               <div class="parts-section">
-                <h3>Componenti</h3>
                 <div class="part-list">
-                  {#each parts as part (part.id)}
-                    <div class="part" class:active={activeId === part.id}>
-                      <button type="button" class="part-select" data-part={part.id} aria-pressed={activeId === part.id}
-                        onclick={() => activeId = part.id}>
-                        <Icon name={`damage-${part.type}`} size={17} />
-                        {damageTypes[part.type]} <strong>{part.amount ?? '—'}</strong>
-                      </button>
-                      <button type="button" class="part-remove" disabled={parts.length === 1}
-                        aria-label={`Rimuovi ${damageTypes[part.type]}`} onclick={() => removePart(part.id)}>
-                        <Icon name="x" size={17} />
-                      </button>
-                    </div>
-                  {/each}
+                  {#if parts.length > 1}
+                    {#each parts as part (part.id)}
+                      <div class="part" class:active={activeId === part.id}>
+                        <button type="button" class="part-select" data-part={part.id} aria-pressed={activeId === part.id}
+                          onclick={() => activeId = part.id}>
+                          <Icon name={`damage-${part.type}`} size={17} />
+                          {damageTypes[part.type]} <strong>{part.amount ?? '—'}</strong>
+                        </button>
+                        <button type="button" class="part-remove" aria-label={`Rimuovi ${damageTypes[part.type]}`}
+                          onclick={() => removePart(part.id)}><Icon name="x" size={17} /></button>
+                      </div>
+                    {/each}
+                  {/if}
                   <button type="button" class="shell-button shell-plain add" disabled={parts.length === damageTypeKeys.length}
                     onclick={addPart}><Icon name="plus" size={16} /> Aggiungi componente</button>
                 </div>
@@ -267,63 +301,90 @@
         </div>
       {/each}
 
-      <aside class="outcome" aria-label="Esito e correzione">
+      <div class="outcome">
         <section class="preview" aria-labelledby={uid + '-preview'}>
-          <h3 id={uid + '-preview'} tabindex="-1">Anteprima</h3>
-          <div class="preview-current">
-            <span>PF correnti</span>
-            <strong>{current} → {nextCurrent}</strong>
-          </div>
-          <dl class="preview-data">
-            {#if operation === 'damage'}
-              <div><dt>Danno finale</dt><dd>{finalDamage}</dd></div>
-              <div><dt>Assorbiti dai temporanei</dt><dd>{absorbed}</dd></div>
-            {:else if operation === 'heal'}
-              <div><dt>PF recuperati</dt><dd>{nextCurrent - current}</dd></div>
-            {/if}
-            <div><dt>PF temporanei</dt><dd>{temporary} → {nextTemporary}</dd></div>
-          </dl>
-
-          {#if operation === 'damage'}
-            {#if basis === 'original'}<p class="hint fixture-note">Resistenza al fuoco di esempio.</p>{/if}
-            <details>
-              <summary>Dettagli del calcolo</summary>
-              <ul>
-                {#each split as part (part.id)}
-                  <li>
-                    <span>{damageTypes[part.type]}{#if part.resisted}<small>Resistenza di esempio</small>{/if}</span>
-                    <strong>{basis === 'original' ? `${part.original} → ` : ''}{part.final}</strong>
-                  </li>
-                {/each}
-              </ul>
-              {#if finalDamage > temporary + current}
-                <p class="hint">Danno eccedente {finalDamage - temporary - current}.</p>
+          <h3 id={uid + '-preview'}>Anteprima</h3>
+          {#if operation === 'damage' && !damageReady}
+            <p class="hint" role="status">{needsTable
+              ? 'La resistenza al tagliente è condizionata in questo esempio. Inserisci il danno finale deciso al tavolo o usa le opzioni del Dungeon Master.'
+              : override ? 'Indica quantità originali e finali valide per ogni componente.' : 'Indica una quantità valida per ogni componente.'}</p>
+          {:else}
+            <div class="preview-current">
+              <span>PF correnti</span>
+              <strong>{current} → {nextCurrent}</strong>
+            </div>
+            <dl class="preview-data">
+              {#if operation === 'damage'}
+                <div><dt>Danno finale</dt><dd>{finalDamage}</dd></div>
+                <div><dt>Assorbiti dai temporanei</dt><dd>{absorbed}</dd></div>
+              {:else if operation === 'heal'}
+                <div><dt>PF recuperati</dt><dd>{nextCurrent - current}</dd></div>
               {/if}
-            </details>
+              <div><dt>PF temporanei</dt><dd>{temporary} → {nextTemporary}</dd></div>
+            </dl>
+
+            {#if operation === 'damage'}
+              <details class="calculation">
+                <summary>Dettagli del calcolo</summary>
+                <ul>
+                  {#each split as part, index (part.id)}
+                    <li>
+                      <span>{damageTypes[part.type]}
+                        {#if override}<small>Valore deciso al tavolo</small>
+                        {:else if part.resisted}<small>Resistenza di esempio</small>{/if}
+                      </span>
+                      <strong>{basis === 'original' ? `${part.original} → ` : ''}{damage?.overrideFinal?.[index] ?? part.calculated}</strong>
+                    </li>
+                  {/each}
+                </ul>
+                {#if finalDamage > temporary + current}
+                  <p class="hint">Danno eccedente {finalDamage - temporary - current}.</p>
+                {/if}
+              </details>
+            {/if}
           {/if}
         </section>
 
-        <section class="correction" aria-labelledby={uid + '-correction-label'}>
-          <h3 id={uid + '-correction-label'}>Correzione diretta</h3>
-          <div class="correction-controls">
-            <input id={uid + '-correction'} type="range" min="0" max={maximum} step="1" bind:value={correction}
-              aria-label="Correzione PF correnti" aria-valuetext={`${correction} PF`} oninput={() => notice = ''} />
-            <output for={uid + '-correction'}>{correction}</output>
+        <details class="advanced" bind:this={advanced}>
+          <summary>Opzioni del Dungeon Master</summary>
+          <div class="advanced-content">
+            {#if operation === 'damage' && basis === 'original'}
+              <label class="temporary-choice override">
+                <input type="checkbox" checked={override} onchange={switchOverride} /> Decidi i valori finali
+              </label>
+              {#if override}
+                <div class="override-amounts">
+                  {#each parts as part (part.id)}
+                    <label>
+                      {damageTypes[part.type]} finale
+                      <input type="number" min="0" max={maxHitPoints} step="1" inputmode="numeric"
+                        bind:value={part.finalAmount} oninput={() => notice = ''} />
+                    </label>
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+            <section class="correction" aria-labelledby={uid + '-correction-label'}>
+              <h3 id={uid + '-correction-label'}>Correzione diretta</h3>
+              <div class="correction-controls">
+                <input id={uid + '-correction'} type="range" min="0" max={maximum} step="1" bind:value={correction}
+                  aria-label="Correzione PF correnti" aria-valuetext={`${correction} PF`} oninput={() => notice = ''} />
+                <output for={uid + '-correction'}>{correction}</output>
+              </div>
+              <button type="button" class="shell-button shell-plain" disabled={correction === current} onclick={correct}>Correggi PF</button>
+            </section>
           </div>
-          <button type="button" class="shell-button shell-plain" disabled={correction === current} onclick={correct}>Correggi PF</button>
-        </section>
-      </aside>
-    </div>
+        </details>
+      </div>
 
-    <footer>
-      <p class:status-note={!notice} role="status">{notice || 'Simulazione locale.'}</p>
-      {#if !notice}
-        <button type="button" class="shell-button shell-plain jump" onclick={showPreview}>
-          <span>Anteprima PF</span><strong>{current} → {nextCurrent}</strong>
-        </button>
-      {/if}
-      <button type="submit" class="shell-button shell-primary" disabled={!ready}>{verbs[operation]}</button>
-    </footer>
+      <footer>
+        <p class:status-empty={!notice} role="status">{notice}</p>
+        <div class="footer-actions">
+          <button type="button" class="shell-button shell-plain" onclick={() => dialog.close()}>Annulla</button>
+          <button type="submit" class="shell-button shell-primary" disabled={!ready}>{verbs[operation]}</button>
+        </div>
+      </footer>
+    </div>
   </form>
 </dialog>
 
@@ -334,7 +395,6 @@
     --safe-bottom: max(var(--space-2), env(safe-area-inset-bottom, 0px));
     --safe-left: max(var(--space-2), env(safe-area-inset-left, 0px));
     --dialog-gutter: var(--space-5);
-    --damage-type-width: 5.375rem;
     box-sizing: border-box;
     inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
     inline-size: min(52rem, calc(100% - var(--safe-left) - var(--safe-right)));
@@ -361,6 +421,7 @@
   }
   .dialog-heading {
     display: flex;
+    flex: none;
     align-items: flex-start;
     justify-content: space-between;
     padding: var(--space-4) var(--dialog-gutter) var(--space-3);
@@ -376,10 +437,12 @@
   .dialog-heading h2 :global(svg) { color: var(--damage); }
   .dialog-heading p { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--caption-size); }
   .dialog-heading p strong { color: var(--ink); }
+  .simulation { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--border); }
   .close { inline-size: var(--control-min); padding: 0; }
 
   .operation-tabs {
     display: grid;
+    flex: none;
     grid-template-columns: repeat(3, minmax(0, max-content));
     gap: var(--space-4);
     padding-inline: var(--dialog-gutter);
@@ -402,9 +465,10 @@
 
   .dialog-body {
     display: grid;
-    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
-    gap: var(--space-5);
-    padding: var(--space-4) var(--dialog-gutter);
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--dialog-gutter);
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
@@ -475,12 +539,12 @@
   .type-grid label:has(input:disabled) { color: var(--muted); border-color: var(--border); opacity: .7; cursor: default; }
   .hint { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--caption-size); }
 
-  .types { margin-block-start: var(--space-4); }
-  .type-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--damage-type-width)), 1fr)); gap: var(--space-2); }
-  .type-grid label { flex-direction: column; min-block-size: 3.375rem; gap: var(--space-1); padding-inline: 2px; font-size: var(--caption-size); }
-  .type-grid label span { text-align: center; }
+  .types { margin-block-start: var(--space-3); }
+  .type-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-1); }
+  .type-grid label { flex-direction: column; gap: 1px; padding: 2px; font-size: var(--caption-size); }
+  .type-grid label span { max-inline-size: 100%; overflow-wrap: anywhere; text-align: center; }
 
-  .parts-section, .temporary-choice { margin-block-start: var(--space-4); }
+  .parts-section, .temporary-choice { margin-block-start: var(--space-2); }
   h3 { margin: 0 0 var(--space-2); font: var(--subsection-size) / var(--subsection-line-height) var(--heading); }
   .part-list { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
   .part { display: inline-flex; min-inline-size: 0; border: 1px solid var(--border); border-radius: var(--radius-control); }
@@ -498,20 +562,18 @@
   }
   .part-select { padding-inline: var(--space-2); }
   .part-remove { justify-content: center; inline-size: var(--control-min); padding: 0; }
-  .part-remove:disabled { display: none; }
   .part-select strong { color: var(--accent); }
   .add { padding-inline: var(--space-2); }
   .temporary-choice { display: flex; gap: var(--space-2); align-items: center; min-block-size: var(--control-min); }
   .temporary-choice input, .correction input { accent-color: var(--accent); }
 
-  .outcome { display: grid; align-content: start; gap: var(--space-4); min-inline-size: 0; }
+  .outcome { display: grid; align-content: start; gap: var(--space-1); min-inline-size: 0; }
   .preview {
     padding: var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-panel);
     background: var(--bg);
   }
-  .preview h3 { scroll-margin-block-start: var(--space-2); }
   .preview-current {
     display: flex;
     flex-wrap: wrap;
@@ -526,46 +588,76 @@
   .preview-data > div, .preview li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
   dt, .preview small { color: var(--muted); }
   dd { margin: 0; font-weight: var(--weight-semibold); white-space: nowrap; }
-  details { margin-block-start: var(--space-2); border-block-start: 1px solid var(--border); }
+  .calculation { margin-block-start: var(--space-2); border-block-start: 1px solid var(--border); }
   summary { align-content: center; min-block-size: var(--control-min); cursor: pointer; color: var(--accent); }
   .preview ul { display: grid; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
   .preview small { display: block; font-size: var(--caption-size); }
   .preview li strong { white-space: nowrap; }
 
+  .advanced { font-size: var(--label-size); }
+  .advanced > summary { color: var(--muted); }
+  .advanced-content {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+  }
+  .override { margin: 0; }
+  .override-amounts { display: grid; gap: var(--space-2); }
+  .override-amounts label { display: grid; grid-template-columns: 1fr minmax(0, 6rem); align-items: center; gap: var(--space-2); }
+  .override-amounts input {
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-block-size: var(--control-min);
+    padding: var(--space-1);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    color: var(--ink);
+    background: var(--bg);
+    font: inherit;
+  }
   .correction { padding: var(--space-3) 0 0; border-block-start: 1px solid var(--border); }
   .correction-controls { display: flex; align-items: center; gap: var(--space-2); }
   .correction input { flex: 1; min-inline-size: 0; min-block-size: var(--control-min); margin: 0; }
   .correction output { min-inline-size: 2ch; text-align: end; }
   .correction > button { padding-inline: var(--space-2); }
   footer {
+    grid-column: 1 / -1;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2) var(--space-4);
-    padding: var(--space-3) var(--dialog-gutter);
+    padding-block-start: var(--space-2);
     border-block-start: 1px solid var(--border);
     background: var(--surface);
   }
   footer p { margin: 0; color: var(--muted); font-size: var(--caption-size); }
-  footer button { flex: none; }
-  footer .jump { display: none; }
-  .fixture-note { font-size: var(--caption-size); }
+  .status-empty { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .footer-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-inline-start: auto; }
 
   @media (max-width: 43rem) {
-    .health-dialog { --dialog-gutter: var(--space-3); --damage-type-width: 5.5rem; }
-    .dialog-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
-    .operation-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); }
+    .health-dialog { --dialog-gutter: var(--space-3); }
+    .dialog-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+    .operation-tabs { grid-template-columns: repeat(2, minmax(0, .8fr)) minmax(0, 1.4fr); gap: var(--space-1); }
     .operation-tabs button { padding-inline: var(--space-1); }
-    footer .status-note { display: none; }
-    footer .jump { display: inline-flex; gap: var(--space-2); padding-inline: var(--space-2); }
-    .jump span { color: var(--muted); font-weight: var(--weight-medium); }
+    .preview { padding-block: var(--space-2); }
+    .preview-current { padding-block: var(--space-1); }
   }
-  @media (max-width: 24rem) {
-    .damage-controls { column-gap: var(--space-2); }
-    .stepper { grid-template-columns: var(--control-min) 2.5rem var(--control-min); }
+  @media (max-width: 30rem) {
+    .type-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .type-grid label { font-size: .75rem; }
+    .damage-controls {
+      display: grid;
+      grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+      column-gap: var(--space-2);
+    }
+    .damage-controls .stepper { inline-size: auto; }
+    .stepper { grid-template-columns: var(--control-min) minmax(0, 2.5rem) var(--control-min); }
     .segments label { padding-inline: var(--space-1); }
-    footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding-block-start: var(--space-1); }
-    footer button { inline-size: 100%; }
-    footer .jump { justify-content: space-between; }
+  }
+  @media (max-width: 21rem) {
+    .type-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 </style>

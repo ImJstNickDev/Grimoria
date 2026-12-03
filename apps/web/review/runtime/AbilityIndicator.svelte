@@ -12,25 +12,25 @@
       <path d="M50 4L91 27V73L50 96L9 73V27Z" />
       <path d="M50 12L84 31V69L50 88L16 69V31Z" />
     </svg>
-    <span class="code">{ability.code}</span>
     <strong>{bonus}</strong>
     <span class="score">{ability.score}</span>
   </span>
-  <span class="name" aria-hidden="true">{ability.label}</span>
+  <span class="name">{ability.label}</span>
 </button>
 
 <style>
   .ability {
-    display: grid;
-    justify-items: center;
-    gap: var(--space-1);
-    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
     min-height: var(--control-min);
-    padding: var(--space-1) 0;
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--ink);
+    text-align: left;
     cursor: pointer;
   }
   .hex {
@@ -39,10 +39,10 @@
     display: grid;
     align-content: center;
     justify-items: center;
-    gap: .1rem;
-    width: min(100%, 5.85rem);
+    gap: .125rem;
+    flex: none;
+    width: 3.25rem;
     aspect-ratio: 1;
-    color: var(--muted);
   }
   svg {
     position: absolute;
@@ -57,32 +57,37 @@
     stroke: color-mix(in srgb, var(--accent) 60%, var(--border-strong));
   }
   path:last-child { fill: none; stroke: color-mix(in srgb, var(--accent) 23%, var(--border)); }
+  .ability:hover { background: var(--surface); }
   .ability:hover path:first-child { stroke: var(--accent-hover); }
   strong, .score { font-variant-numeric: var(--numeric); }
   strong {
-    color: var(--ink);
-    font-size: clamp(1.875rem, 3vw, 2.125rem);
+    font-size: 1.125rem;
     font-weight: var(--weight-semibold);
     line-height: .96;
   }
-  .code, .score {
+  .score {
     color: var(--muted);
-    font-size: clamp(.8125rem, 1.16vw, 1rem);
+    font-size: .6875rem;
     line-height: 1;
   }
-  .code { color: var(--accent); font-weight: var(--weight-bold); letter-spacing: .1em; }
   .name {
-    color: var(--muted);
-    font-size: var(--caption-size);
-    font-weight: var(--weight-medium);
-    line-height: var(--caption-line-height);
+    color: var(--ink);
+    font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading);
     overflow-wrap: anywhere;
   }
   .ability:focus-visible {
     outline: var(--focus-width) solid var(--focus);
-    outline-offset: 0;
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+  @media (width < 62rem) {
+    .ability { padding-block: 0; }
+    .hex { width: 3rem; }
   }
   @media (forced-colors: active) {
-    path { stroke: ButtonText; }
+    .hex { forced-color-adjust: none; color: ButtonText; }
+    path:first-child { fill: ButtonFace; }
+    path:first-child, .ability:hover path:first-child { stroke: ButtonText; }
+    path:last-child { stroke: ButtonText; }
+    .score { color: ButtonText; }
   }
 </style>

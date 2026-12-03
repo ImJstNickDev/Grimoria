@@ -58,7 +58,7 @@ Usare le durate comuni per feedback, cambio di stato, navigazione e apertura dei
 
 ## Verifica di una nuova superficie
 
-Per la scheda di gioco, [RPG Companion](game-ui-design.md#checkpoint-ed-evidenze) specifica anche le evidenze e le approvazioni richieste ai checkpoint A e B.
+Per la scheda di gioco, [RPG Companion](game-ui-design.md#checkpoint-ed-evidenze) specifica le evidenze e le approvazioni dei checkpoint A2 e B.
 
 1. Individuare il contesto, il compito principale e il ruolo autorizzato. Riutilizzare la primitiva esistente quando tastiera, focus, stato e significato coincidono. Una variante condivisa prende il nome dalla funzione, per esempio azione primaria o distruttiva.
 2. Partire da una singola colonna e aggiungere pannelli affiancati solo dove testo e controlli mantengono la loro misura. I gutter proteggono le safe area. Una barra fissa deve riservare spazio al contenuto e al focus. Eventuale scorrimento orizzontale resta confinato allo strumento interessato.
