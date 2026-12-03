@@ -279,11 +279,9 @@
     white-space: nowrap;
   }
 
-  .health { --current-hp-color: #83b9ff; }
-  :global(html[data-theme="light"]) .health { --current-hp-color: #275b9b; }
 
   .health strong {
-    color: var(--current-hp-color);
+    color: var(--magic);
     font-size: clamp(1.75rem, 3cqi, 2.25rem);
     font-weight: var(--weight-semibold);
     line-height: 1.15;
