@@ -91,13 +91,6 @@
         >
           <span class="star-anchor"><Icon name="inspiration" size={compact ? 17 : 22} filled={inspired} /></span>
         </button>
-        {#if !compact}
-          <p class="metadata">
-            <span>Elfa alta</span>
-            <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
-            <span>Livello 5</span>
-          </p>
-        {/if}
         <button
           class="health"
           type="button"
@@ -109,6 +102,13 @@
           <span class="maximum">/{maximum} PF</span>
           {#if temporary}<span class="temporary" title="Punti ferita temporanei">+{temporary}</span>{/if}
         </button>
+    {#if !compact}
+      <p class="metadata">
+        <span>Elfa alta</span>
+        <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
+        <span>Livello 5</span>
+      </p>
+    {/if}
       </div>
       {#if !compact}
         <div class="hit-dice" role="group" aria-label="Dadi Vita">
@@ -248,10 +248,12 @@
   .inspiration:hover { background: var(--raised); }
 
   .metadata {
-    text-align: start;
+    margin-inline-start: auto;
+    justify-self: end;
+    text-align: end;
     max-inline-size: 46ch;
     align-self: baseline;
-    margin: 0;
+    margin: 0 0 0 auto;
     color: var(--muted);
     font: var(--label-size)/var(--label-line-height) var(--sans);
     overflow-wrap: anywhere;
@@ -340,6 +342,7 @@
   }
   @container companion (max-width: 48rem) {
     .hero-content { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "identity stats" "metadata stats"; }
+    .metadata { justify-self: start; text-align: start; }
     .compact .hero-content { grid-template-areas: "identity stats"; }
     .metadata { max-width: 100%; font-size: var(--caption-size); }
   }
@@ -362,6 +365,7 @@
     .hero .hero-content { grid-template-columns: minmax(0,1fr); grid-template-areas: "identity" "metadata" "stats"; }
     .compact .hero-content { grid-template-areas: "identity" "stats"; }
     .hero .identity { display: flex; }
+    .metadata { justify-self: end; text-align: end; }
   }
   @container companion (min-width: 31rem) {
     .compact .hero-content {
@@ -374,8 +378,7 @@
     .compact .metrics { flex-wrap: nowrap; }
   }
   .hero:not(.compact) .name-row { width: 100%; }
-  .hero:not(.compact) .health { margin-inline-start: auto; }
-  .metadata { min-width: 0; }
+  .hero:not(.compact) .metadata { text-align: end; min-width: 0; }
   @container companion (min-width: 28rem) {
     .hero:not(.compact) .identity { display: contents; }
     .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "identity identity" "dice stats"; row-gap: var(--space-2); }
@@ -385,7 +388,7 @@
   }
   @container companion (max-width: 28rem) {
     .hero:not(.compact) .name-row { flex-wrap: wrap; }
-    .metadata { flex-basis: 100%; order: 1; }
+    .metadata { flex-basis: 100%; }
     h1 { max-width: calc(100% - 9rem); }
     .compact h1 { max-width: none; }
   }
