@@ -160,8 +160,8 @@
   }
   .derived-indicator::after { border-image: var(--plaque-image) 14 fill / 12px / 0 stretch; }
   .derived-indicator:hover::after { border-image-source: var(--plaque-hover); }
+  .derived .derived-value { grid-row: 1; }
   .derived-value {
-    grid-area: 1 / 1;
     justify-self: center;
     color: var(--ink);
     font: var(--weight-medium) 1.55rem/1.05 var(--sans);
