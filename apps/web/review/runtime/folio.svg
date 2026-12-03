@@ -1,20 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="200" height="158" viewBox="0 0 200 158" fill="none" stroke="#a58a65">
-  <style>@media (prefers-contrast: more) { .paper { fill-opacity: 1; } }</style>
-  <defs>
-    <g id="wing" stroke-linecap="round" stroke-linejoin="round">
-      <path fill="#a58a65" stroke="none" d="M1 1Q7 7 19 5Q15 9 10 9Q11 12 15 13Q9 15 6 11Q7 16 4 20Q5 10 1 1Z"/>
-      <path stroke-width=".8" d="M4 3Q13 10 21 3Q27 .5 33 4M2 5Q8 14 3 21"/>
-      <path stroke="#493a32" stroke-width=".9" d="M5 5Q8 9 13 10"/>
-    </g>
-    <g id="spur" stroke-width=".85" stroke-linejoin="round">
-      <path d="M2 137Q2 147 11 149Q5 143 7 139Q8 147 18 153Q9 152 6 150L3 155Q4 149 2 146Z"/>
-      <path fill="#a58a65" stroke="none" d="M9 150Q15 148 24 154Q16 155 9 150Z"/>
-    </g>
-  </defs>
-  <use class="paper" href="#outline" fill="#201d24" fill-opacity=".58" stroke="none"/>
-  <path id="outline" stroke-width="1.15" d="M2 2Q11 9 22 5Q28 2 36 4H164Q172 2 178 5Q189 9 198 2Q193 12 197 21V137Q194 146 198 154Q187 148 177 153H120Q110 152 100 157Q90 152 80 153H23Q13 148 2 154Q6 146 3 137V21Q7 12 2 2Z"/>
-  <use href="#wing"/><use href="#wing" transform="translate(200) scale(-1 1)"/>
-  <use href="#spur"/><use href="#spur" transform="translate(200) scale(-1 1)"/>
-  <path opacity=".60" stroke-width=".75" d="M29 8Q34 6 42 7H78M122 7H158Q166 6 171 8M66 150Q85 147 94 152M106 152Q115 147 134 150"/>
-  <path fill="#a58a65" stroke="none" d="M100 149L104 152L100 155L96 152Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="366" viewBox="0 0 300 366" fill="none" stroke="#dfb883" stroke-linecap="round" stroke-linejoin="round">
+  <style>@media (prefers-contrast: more) { .outer { fill-opacity: 1; } }</style>
+  <path class="outer" fill="#201d24" fill-opacity=".62" stroke-width="1.55" d="M18 52L12 35L36 8L107 13L136 6L190 13L244 6L284 28L278 52L278 326L289 343L260 358L207 352L168 361L109 353L60 359L14 339L18 326Z"/>
+  <path stroke-width=".8" stroke-opacity=".55" d="M26 52L21 37L41 17L107 21L136 13L190 21L240 14L276 31L269 52V323 M26 323L24 338L62 351L109 345L168 353L207 344L258 350L280 339L269 323"/>
+  <path fill="#4c3b39" fill-opacity=".6" stroke-width=".7" d="M12 35L36 8L43 35 M284 28L244 6L254 32 M14 339L60 359L47 335"/>
 </svg>

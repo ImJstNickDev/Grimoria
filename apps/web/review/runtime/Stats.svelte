@@ -43,7 +43,7 @@
   })));
 </script>
 
-<section class="stats" style:--folio-image={frameImage(folio, paper)}
+<section class="stats" style:--folio-image={frameImage(folio.replace('#dfb883', accent).replace('#4c3b39', theme === 'light' ? '#dfcdb1' : '#4c3b39'), paper)}
   style:--plaque-image={frameImage(plaque, paper)} style:--plaque-hover={frameImage(plaque, accent, true)} aria-labelledby="runtime-ability-heading">
   <h2 id="runtime-ability-heading" class="visually-hidden">Caratteristiche</h2>
 
@@ -121,16 +121,20 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    border: 20px solid transparent;
-    border-image: var(--folio-image) 20 fill / 18px / 0 stretch;
+    border: 0 solid transparent;
   }
   .ability-card {
-    padding: var(--space-2) var(--space-3) var(--space-4);
+    container-type: inline-size;
+  }
+  /* At reference width 300, keep the first 52 and last 43 units proportional
+     to width. Only the straight sides absorb changes in content height. */
+  .ability-card::after {
+    border-image: var(--folio-image) 52 0 43 fill / calc(52cqw / 3) 0 calc(43cqw / 3) / 0 stretch;
   }
   h3 { margin: 0; }
   .ability-checks {
-    border-block-start: 1px solid var(--stat-trim);
-    padding-block-start: 2px;
+    margin-inline: 12%;
+    padding-block-end: 14.33cqw;
   }
   .metric-strip {
     display: grid;
