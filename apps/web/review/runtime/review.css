@@ -301,7 +301,7 @@
   font-variant-numeric: tabular-nums;
 }
 .effects-command::before { content:""; height: 1.15rem; border-inline-start:1px solid var(--border); margin-inline-end:var(--space-2); }
-.effects-command svg { color:var(--concentration); }
+.effects-command svg { color: var(--gold); }
 .effects-command:hover, .effects-command:focus-visible { color:var(--ink); background:var(--surface); }
 @media (max-width:40rem) {
   .companion-page:not(.general) .pinned-content::before {
