@@ -185,7 +185,7 @@
       {#each tabs as tab (tab.value)}
         <div class="operation-panel" class:centered={tab.value !== 'damage'} role="tabpanel" id={uid + '-panel-' + tab.value}
           aria-labelledby={uid + '-tab-' + tab.value} inert={operation !== tab.value} aria-hidden={operation !== tab.value}>
-          <div class="editor">
+          <div class="editor" class:damage-editor={tab.value === 'damage'}>
             {#if tab.value === 'damage'}
               {#if activePart}
                 <NumberKeypad label="Quantità" showLabel={false} value={activePart.amount} max={maxHitPoints} onchange={setAmount} />
@@ -367,13 +367,13 @@
   .operation-panel {
     grid-area: 1 / 1;
     display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
     gap: var(--space-3) var(--space-5);
     align-content: start;
     align-items: start;
   }
   .operation-panel.centered { align-content: center; }
-  .centered .editor { justify-self: center; width: min(100%, 12rem); }
+  .centered .editor { justify-self: center; width: min(100%, 16rem); }
   .operation-panel[inert] { visibility: hidden; }
   .editor { min-inline-size: 0; }
   fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
@@ -414,7 +414,8 @@
   }
   .hint { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--caption-size); }
 
-  .types { margin-block-start: var(--space-5); }
+  .damage-editor { display: grid; grid-template-columns: minmax(0, 16rem) minmax(0, 1fr); align-items: start; gap: var(--space-4); }
+  .damage-editor .parts-section { grid-column: 1 / -1; }
   .type-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: var(--space-2) var(--space-1); }
   .type-grid label { flex-direction: column; gap: var(--space-1); padding: var(--space-1); font-size: var(--label-size); }
   .type-grid label span { max-inline-size: 100%; overflow-wrap: anywhere; text-align: center; }
@@ -438,7 +439,7 @@
   .part-remove { justify-content: center; inline-size: var(--control-min); padding: 0; }
   .part-select strong { color: var(--accent); }
   .add { padding-inline: var(--space-2); }
-  @media (min-width: 43.001rem) { .preview { align-self: stretch; contain: size; overflow-y: auto; } }
+  @media (min-width: 60.001rem) { .preview { align-self: stretch; contain: size; overflow-y: auto; } }
   .preview { border-inline-start: 1px solid var(--border); padding-inline-start: var(--space-4); }
   .snapshot { display: flex; gap: var(--space-1); align-items: baseline; margin-bottom: var(--space-3); font-size: var(--subsection-size); }
   .snapshot strong, .forecast strong { font-size: var(--stat-size); line-height: 1.2; }
@@ -471,12 +472,19 @@
   .action-label.inactive { visibility: hidden; }
   .footer-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-inline-start: auto; }
 
+  @media (max-width: 60rem) {
+    .operation-panel { grid-template-columns: minmax(0, 1fr); }
+    .preview { border-inline-start: 0; border-block-start: 1px solid var(--border); padding: var(--space-3) 0 0; }
+  }
+  @media (max-width: 35rem) {
+    .damage-editor { grid-template-columns: minmax(0, 1fr); }
+  }
   @media (max-width: 43rem) {
     .health-dialog { --dialog-gutter: var(--space-3); }
-    .operation-panel { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+    .operation-panel { gap: var(--space-2); }
     .operation-tabs { gap: 0; }
     .operation-tabs button { padding-inline: var(--space-1); }
-    .preview { border-inline-start: 0; border-block-start: 1px solid var(--border); padding: var(--space-3) 0 0; }
+
   }
   @media (max-width: 30rem) {
     .health-dialog { --control-min: 3rem; }

@@ -49,17 +49,17 @@
 <style>
   fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
   legend { padding: 0; margin-block-end: var(--space-2); font-weight: var(--weight-semibold); }
-  .keypad { display: grid; width: min(100%, 12rem); gap: var(--space-2); }
+  .keypad { display: grid; width: min(100%, 16rem); gap: var(--space-2); }
   .readout { display: flex; align-items: center; border-block-end: 1px solid var(--accent); }
   .readout input {
     width: 100%; text-align: center; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--ink);
     font: var(--weight-semibold) 2rem/1.2 var(--sans); font-variant-numeric: tabular-nums;
   }
-  .digits { display: grid; grid-template-columns: repeat(3, minmax(var(--control-min), 1fr)); gap: var(--space-1); }
+  .digits { display: grid; grid-template-columns: repeat(3, minmax(var(--control-min), 1fr)); gap: var(--space-2); }
   .keypad button {
-    display: grid; place-items: center; min-width: var(--control-min); min-height: var(--control-min); padding: 0;
+    display: grid; place-items: center; min-width: var(--control-min); min-height: 4rem; padding: 0;
     border: 0; border-radius: var(--radius-control); color: var(--ink); background: transparent;
-    font: var(--weight-medium) 1.375rem/1 var(--sans); touch-action: manipulation; cursor: pointer;
+    font: var(--weight-medium) 1.625rem/1 var(--sans); touch-action: manipulation; cursor: pointer;
   }
   .digits button { background: color-mix(in srgb, var(--accent) 8%, transparent); }
   .keypad button:enabled:hover, .keypad button:active { color: var(--accent); background: var(--raised); }
