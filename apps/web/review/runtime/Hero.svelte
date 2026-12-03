@@ -448,6 +448,10 @@
   .compact .stat-value strong { font-size: var(--label-size); }
   .compact .effects { align-self: center; }
 
+  @media (pointer: coarse) {
+    .compact .stat { min-inline-size: 44px; }
+  }
+
   @container companion (width < 44rem) {
     .hero-content {
       grid-template-columns: minmax(0, 1fr) max-content;
