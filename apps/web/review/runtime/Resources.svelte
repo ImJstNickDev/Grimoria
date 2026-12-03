@@ -12,7 +12,7 @@
     favoriteIds: readonly string[];
     oninspect: (title: string) => void;
     onrest: (rest: Rest) => void;
-    ontogglefavorite: (id: string) => void;
+    ontogglefavorite: (id: string, opener: HTMLButtonElement) => void;
   } = $props();
 
   const groups = $derived(capabilityGroups(multiclass, many));
@@ -80,7 +80,7 @@
                 {#if !favorite}<span class="chevron"><Icon name="chevron-right" size={15} /></span>{/if}
               </button>
               {#if favorite}
-                <FavoriteToggle name={entry.name} active={favoriteIds.includes(favorite.id)} ontoggle={() => ontogglefavorite(favorite.id)} />
+                <FavoriteToggle opensDetail name={entry.name} active={favoriteIds.includes(favorite.id)} ontoggle={opener => ontogglefavorite(favorite.id, opener)} />
               {/if}
             </li>
           {/each}

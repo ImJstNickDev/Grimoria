@@ -131,7 +131,7 @@
           aria-haspopup="dialog"
           onclick={event => open(event, () => oninspect(metric.title))}
         >
-          <span class="stat-label"><Icon name={metric.icon} size={16} />{metric.label}</span>
+          <span class="stat-label"><Icon name={metric.icon} size={compact ? 14 : 16} />{metric.label}</span>
           <span class="stat-value">
             <strong>{metric.value}</strong>
             {#if metric.unit && metric.icon !== 'size'}
@@ -166,11 +166,11 @@
 
   .hero-content {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(22rem, 38%) max-content;
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 29%) max-content;
     grid-template-areas:
       "identity identity effects"
-      "health stats ."
-      "dice stats .";
+      "health stats stats"
+      "dice stats stats";
     align-items: center;
     column-gap: var(--space-4);
     padding-block: var(--space-1);
@@ -255,6 +255,8 @@
     overflow-wrap: anywhere;
   }
 
+  .metadata > span:last-child { white-space: nowrap; }
+
   .metadata > span + span::before {
     margin-inline: var(--space-1);
     color: var(--accent);
@@ -327,40 +329,90 @@
   .die-marks .spent { color: var(--muted); }
 
   .stats {
+    --cut: .4375rem;
+    --line: color-mix(in srgb, var(--accent) 38%, var(--border));
+
     grid-area: stats;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--space-1);
+    grid-template-columns: repeat(4, minmax(var(--control-min), 1fr));
     min-inline-size: 0;
+    position: relative;
+    isolation: isolate;
+  }
+
+  .stats::before,
+  .stats::after {
+    position: absolute;
+    pointer-events: none;
+    z-index: -1;
+    clip-path: polygon(
+      var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut),
+      100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
+      var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut)
+    );
+    content: '';
+  }
+
+  .stats::before {
+    inset: 0;
+    background: var(--line);
+  }
+
+  .stats::after {
+    --cut: .375rem;
+    inset: 1px;
+    background: color-mix(in srgb, var(--surface) 60%, var(--bg));
   }
 
   .stat {
+    position: relative;
     display: grid;
-    gap: var(--space-1);
-    justify-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .375rem;
+    justify-items: center;
     align-content: center;
     min-inline-size: 0;
     min-block-size: var(--control-min);
-    padding: var(--space-3) var(--space-2);
-    border-block-start: 1px solid var(--border-strong);
-    border-radius: 0 0 var(--radius-control) var(--radius-control);
-    background: linear-gradient(180deg, var(--surface), transparent);
-    text-align: start;
+    padding: var(--space-3) var(--space-1);
+    text-align: center;
+  }
+
+  .stat + .stat::before,
+  .stat + .stat::after {
+    position: absolute;
+    pointer-events: none;
+    background: var(--line);
+    content: '';
+  }
+
+  .stat + .stat::before {
+    inset-block: var(--space-2);
+    inset-inline-start: 0;
+    inline-size: 1px;
+  }
+
+  .stat + .stat::after {
+    inset-block-start: 50%;
+    inset-inline-start: 0;
+    inline-size: 4px;
+    block-size: 4px;
+    transform: translate(-50%, -50%) rotate(45deg);
   }
 
   .stat:hover {
-    border-block-start-color: var(--accent);
-    background: var(--raised);
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
   }
 
-  .stat:focus-visible { outline-offset: -2px; }
+  .stat:focus-visible { outline-offset: -3px; }
 
   .stat-label {
     display: flex;
     align-items: center;
     gap: var(--space-1);
+    min-block-size: 1rem;
     color: var(--muted);
-    font-size: var(--caption-size);
+    font: var(--weight-medium) var(--caption-size)/1 var(--heading);
+    letter-spacing: .035em;
     white-space: nowrap;
   }
 
@@ -372,12 +424,13 @@
     gap: var(--space-1);
     color: var(--ink);
     font-variant-numeric: var(--numeric);
+    line-height: 1;
     white-space: nowrap;
   }
 
   .stat-value strong {
-    font-size: clamp(1.5rem, 2.5cqi, 2.125rem);
-    font-weight: var(--weight-semibold);
+    font-size: clamp(1.5rem, 2.5cqi, 1.875rem);
+    font-weight: var(--weight-medium);
     line-height: 1;
   }
 
@@ -430,29 +483,29 @@
   .compact .maximum, .compact .temporary { font-size: var(--caption-size); }
 
   .compact .stats {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0;
+    justify-self: end;
+    grid-template-columns: repeat(4, minmax(3.75rem, 1fr));
   }
 
   .compact .stat {
-    display: flex;
-    align-items: center;
-    padding: var(--space-1) var(--space-2);
-    border: 0;
-    border-radius: var(--radius-control);
-    background: transparent;
+    gap: .125rem;
+    padding: var(--space-1);
   }
 
-  .compact .stat:hover { background: var(--raised); }
-  .compact .stat-value strong { font-size: var(--label-size); }
+  .compact .stat-label { min-block-size: .875rem; }
+  .compact .stat-value strong { font-size: var(--body-size); }
   .compact .effects { align-self: center; }
 
-  @media (pointer: coarse) {
-    .compact .stat { min-inline-size: 44px; }
+  @media (forced-colors: active) {
+    .stats { border: 1px solid ButtonText; }
+    .stat + .stat { border-inline-start: 1px solid ButtonText; }
   }
 
   @container companion (width < 44rem) {
+    .compact .hero-content { column-gap: var(--space-1); }
+  }
+
+  @container companion (width < 31rem) {
     .hero-content {
       grid-template-columns: minmax(0, 1fr) max-content;
       grid-template-areas:
@@ -462,13 +515,9 @@
         "stats stats";
       row-gap: var(--space-1);
     }
-
-    .compact .hero-content { column-gap: var(--space-1); }
-    .compact .stat { padding-inline: var(--space-1); }
-    .compact .stat-label :global(svg) { display: none; }
   }
 
-  @container companion (width < 33rem) {
+  @container companion (width < 35rem) {
     .compact .hero-content {
       grid-template-columns: minmax(0, 1fr) max-content max-content;
       grid-template-areas:
@@ -478,7 +527,10 @@
 
     .compact h1 { font-size: clamp(1.05rem, 4.6cqi, 1.35rem); }
     .compact .health { justify-self: end; }
-    .compact .stats { justify-content: space-between; }
+    .compact .stats {
+      justify-self: stretch;
+      grid-template-columns: repeat(4, minmax(var(--control-min), 1fr));
+    }
   }
 
   @container companion (width < 23rem) {
@@ -489,7 +541,13 @@
   }
 
   @container companion (width < 18rem) {
-    .stat-label { gap: .125rem; }
+    .stat { padding-inline: .125rem; }
+    .stat-label {
+      gap: .125rem;
+      font-size: .75rem;
+      letter-spacing: 0;
+    }
     .stat-label :global(svg) { inline-size: .875rem; block-size: .875rem; }
+    .compact .stat-label :global(svg) { inline-size: .75rem; block-size: .75rem; }
   }
 </style>

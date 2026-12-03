@@ -27,20 +27,20 @@
     align-items: center;
     gap: var(--space-2);
     width: 100%;
-    min-height: calc(var(--density-gap) + 1.375rem);
+    min-height: var(--control-min);
     padding: var(--space-1) var(--space-2);
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
+    border: 0;
+    border-block-end: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     background: transparent;
     color: var(--ink);
     text-align: left;
     cursor: pointer;
   }
   .saving-throw {
-    margin-block-end: var(--space-1);
-    border-color: var(--border);
-    background: var(--stat-wash);
+    border-block-end-color: var(--stat-trim);
+    background: linear-gradient(90deg, var(--stat-wash), transparent);
   }
+  .stat-row:last-child:not(.saving-throw) { border-block-end-color: transparent; }
   .stat-row:hover { background: var(--raised); }
   .stat-row:focus-visible {
     position: relative;
@@ -93,8 +93,8 @@
     text-align: right;
   }
   .saving-throw strong { color: var(--accent); }
-  @media (pointer: coarse) { .stat-row { min-height: var(--control-min); } }
   @media (forced-colors: active) {
+    .saving-throw { border-block-end-color: ButtonText; }
     .marker { forced-color-adjust: none; border-color: ButtonText; }
     .marker[data-proficiency='half'], .marker[data-proficiency='full'], .marker[data-proficiency='double'] { border-color: ButtonText; }
     .marker[data-proficiency='half']::after, .marker[data-proficiency='full'], .marker[data-proficiency='double']::after { background: ButtonText; }

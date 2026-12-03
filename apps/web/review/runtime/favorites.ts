@@ -6,6 +6,8 @@ type FavoriteCandidate =
   | { kind: 'spell'; level: number; offensive: boolean }
   | { kind: 'trait'; offensive: boolean };
 
+type AttackFavoriteKind = Exclude<FavoriteCandidate['kind'], 'item'>;
+
 type AttackCheck =
   | { kind: 'attack'; bonus: number }
   | { kind: 'save'; dc: number; ability: string };
@@ -13,6 +15,7 @@ type AttackCheck =
 export type AttackFavorite = Readonly<{
   id: string;
   name: string;
+  kind: AttackFavoriteKind;
   source: 'Inventario' | 'Magia' | 'Risorse';
   check: AttackCheck;
   checkLabel: string;
@@ -71,8 +74,8 @@ function checkLabel(check: AttackCheck): string {
 
 export const attackFavorites: readonly (AttackFavorite & { multiclassOnly?: boolean })[] = entries
   .filter(isAttackFavoriteEligible)
-  .map(({ id, name, source, check, damage, damageType, damageIcon, multiclassOnly }: FavoriteEntry) => ({
-    id, name, source, check, checkLabel: checkLabel(check), damage, damageType, damageIcon, multiclassOnly,
+  .map(({ id, name, kind, source, check, damage, damageType, damageIcon, multiclassOnly }) => ({
+    id, name, kind, source, check, checkLabel: checkLabel(check), damage, damageType, damageIcon, multiclassOnly,
   }));
 
 export const defaultFavoriteIds = ['bastone-ferrato', 'frusta-di-spine', 'spine-della-bruma'] as const;
@@ -92,6 +95,24 @@ export function getAttackFavorites(ids: readonly string[], multiclass = false): 
     const favorite = favorites.get(id);
     return favorite ? [favorite] : [];
   });
+}
+
+const attackFavoriteGroups = [
+  { kind: 'weapon', label: 'Armi fisiche' },
+  { kind: 'spell', label: 'Trucchetti' },
+  { kind: 'trait', label: 'Tratti' },
+] as const satisfies readonly { kind: AttackFavoriteKind; label: string }[];
+
+const favoriteNameOrder = new Intl.Collator('it');
+
+export function getAttackFavoriteGroups(ids: readonly string[], multiclass = false) {
+  const selected = getAttackFavorites(ids, multiclass);
+
+  return attackFavoriteGroups.map((group) => ({
+    ...group,
+    favorites: selected.filter((favorite) => favorite.kind === group.kind)
+      .sort((left, right) => favoriteNameOrder.compare(left.name, right.name)),
+  })).filter((group) => group.favorites.length > 0);
 }
 
 export function favoriteAttackParts(favorite: AttackFavorite): { label: string; value: string }[] {

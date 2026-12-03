@@ -11,8 +11,8 @@
   aria-haspopup="dialog" aria-label={`${ability.label}, punteggio ${ability.score}, modificatore ${bonus}`}>
   <span class="hex" aria-hidden="true">
     <svg viewBox="0 0 100 100" focusable="false">
-      <path d="M50 4L91 27V73L50 96L9 73V27Z" />
-      <path d="M50 11L85 31V69L50 89L15 69V31Z" />
+      <path d="M50 4 91 27V73L50 96 9 73V27Z" />
+      <path d="M15 39V31L50 11 85 31V39M15 61V69L50 89 85 69V61" />
     </svg>
     <strong>{bonus}</strong>
   </span>
@@ -33,7 +33,6 @@
     min-height: var(--control-min);
     padding: 0 var(--space-2) 0 0;
     border: 0;
-    border-radius: var(--radius-control);
     background: transparent;
     color: var(--ink);
     text-align: left;
@@ -44,7 +43,7 @@
     isolation: isolate;
     display: grid;
     place-items: center;
-    width: calc(3rem + var(--density-gap));
+    width: calc(2.5rem + var(--density-gap));
     aspect-ratio: 1;
     color: var(--accent);
   }
@@ -58,11 +57,11 @@
   path { vector-effect: non-scaling-stroke; }
   path:first-child {
     fill: var(--stat-wash);
-    stroke: color-mix(in srgb, var(--accent) 65%, var(--border));
+    stroke: var(--stat-trim);
   }
   path:last-child {
     fill: none;
-    stroke: var(--stat-trim);
+    stroke: color-mix(in srgb, var(--stat-trim) 64%, transparent);
   }
   .ability:hover { background: var(--stat-wash); }
   .ability:hover path:first-child { stroke: var(--accent-hover); }
@@ -78,7 +77,7 @@
   }
   .ability-caption {
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
     min-width: 0;
   }
   .name {

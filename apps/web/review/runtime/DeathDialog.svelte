@@ -126,11 +126,9 @@
     margin: 0;
   }
 
-  .tracks > div {
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--bg);
+  .tracks {
+    padding-block: var(--space-2);
+    border-block: 1px solid var(--border);
   }
 
   dt, small {

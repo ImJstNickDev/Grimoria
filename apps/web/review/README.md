@@ -1,6 +1,8 @@
-# Revisione RPG Companion · Checkpoint A3
+# Revisione RPG Companion · Checkpoint A4
 
-Il prototipo apre la scheda sintetica di Iria Valcorvo e offre cinque sottotab in ordine, Generale, Risorse, Magia, Inventario e Profilo. Il nome apre Profilo, la stella apre Ispirazione, i PF aprono il dialogo di danno e cura e l’icona a destra apre Effetti. In Generale i dadi vita sotto ai PF sono rappresentati da glifi. Gli indicatori di CA, INI, VEL e Taglia, i badge e i valori delle card aprono i rispettivi dettagli. I preferiti offensivi aprono gli stessi dettagli delle voci contrassegnate in Inventario, Magia e Risorse. Risorse raccoglie le capacità e i loro contatori. Gli slot si consultano in Magia accanto al livello. Le due scorciatoie di riposo raggiungono il riepilogo personale in Profilo.
+Il prototipo apre la scheda sintetica di Iria Valcorvo e offre cinque sottotab in ordine, Generale, Risorse, Magia, Inventario e Profilo. Il nome apre Profilo, la stella apre Ispirazione, i PF aprono il dialogo di danno e cura e l’icona a destra apre Effetti. In Generale i dadi vita sotto ai PF sono rappresentati da glifi. Gli indicatori di CA, INI, VEL e Taglia, i badge e i valori delle card aprono i rispettivi dettagli. I preferiti offensivi sono raccolti sotto Armi fisiche, Trucchetti e Tratti. Ogni riga apre il dettaglio della voce sorgente, dove la stella aggiunge o rimuove il preferito. Risorse raccoglie le capacità e i loro contatori. Gli slot si consultano in Magia accanto al livello. Le due scorciatoie di riposo raggiungono il riepilogo personale in Profilo.
+
+In Generale il ritratto parte dal bordo sinistro sotto la barra della campagna e sfuma a destra e in basso. A destra del nome si consultano i quattro indicatori arcani. I riquadri delle caratteristiche seguono i due valori derivati e si dimensionano sul proprio contenuto. A 0 PF lo stato e i conteggi sono raccolti accanto ai valori vitali. A4 attende l’approvazione di Nico. A3 resta disponibile come confronto.
 
 ## Avvio
 
@@ -19,7 +21,7 @@ npx --no-install vite build --config apps/web/review/vite.config.ts
 python -m http.server 5188 --bind 127.0.0.1 --directory apps/web/review/dist
 ```
 
-Nella build statica locale aprire `/review/runtime/` sulla porta 5188. Nel pacchetto di revisione distribuito il prototipo compilato si raggiunge da `/review/a3/`. I font, le icone e l’artwork vengono serviti localmente. Il ritratto è un’illustrazione originale realizzata per la fixture.
+Nella build statica locale aprire `/review/runtime/` sulla porta 5188. Nel pacchetto di revisione il prototipo compilato si raggiunge da `/review/a4/`. I font, le icone e l’artwork vengono serviti localmente. Il ritratto è un’illustrazione originale realizzata per la fixture.
 
 ## Scenari
 
@@ -30,7 +32,7 @@ Il comando **Prototipo** nella barra della campagna permette di cambiare tema, d
 | `theme=light`, `density=compact` | Tema Celestia, densità Compact. I predefiniti sono Shadowfell e Comfortable. |
 | `character=multi&many=1` | Druido 3 / Guerriero 1 / Warlock 1 con capacità aggiuntive, due tipi di dado vita e Magia del Patto. |
 | `tab=resources`, `tab=magic`, `tab=inventory`, `tab=profile` | Apertura di una sottotab con testata compatta. |
-| `favorites=none` | Generale senza preferiti offensivi. Contrassegnare le opzioni da Inventario, Magia o Risorse per popolarli. |
+| `favorites=none` | Generale senza preferiti offensivi. Aprire dalla fonte il dettaglio di un’arma, un trucchetto offensivo o un tratto offensivo e attivare la stella. |
 | `rest=short`, `rest=long` | Profilo con riepilogo del riposo scelto. |
 | `panel=effects&effects=many&combat=1` | Pannello con più effetti e durata in round per gli effetti pertinenti. `effects=none` e `effects=one` aprono gli altri scenari. |
 | `state=down`, `inspired=0` | Personaggio a 0 PF, Ispirazione assente. |

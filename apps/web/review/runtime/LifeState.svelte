@@ -1,26 +1,39 @@
 <script lang="ts">
   import Icon, { type IconName } from '../../src/ui/Icon.svelte';
 
-  let { successes = 2, failures = 1, oninspect }: {
+  let {
+    status = 'down',
+    successes = 2,
+    failures = 1,
+    oninspect,
+    heading = $bindable(),
+  }: {
+    status?: 'down' | 'stable' | 'pending';
     successes?: number;
     failures?: number;
     oninspect: (title: string) => void;
+    heading?: HTMLHeadingElement;
   } = $props();
-  const id = $props.id();
-  const title = 'Tiri salvezza contro morte';
 
+  const id = $props.id();
+  const death = 'Tiri salvezza contro morte';
+  const condition = {
+    down: { title: death },
+    stable: { title: 'Stabilizzata', description: 'I tiri salvezza contro morte sono sospesi.' },
+    pending: { title: 'Decisione del Dungeon Master', description: 'La morte definitiva richiede la conferma del Dungeon Master.' },
+  };
   const tracks = $derived([
     { label: 'Successi', marked: successes, icon: 'check' as IconName, result: 'success' },
     { label: 'Fallimenti', marked: failures, icon: 'x' as IconName, result: 'failure' },
   ]);
 </script>
 
-<section class="life-state" aria-labelledby={id}>
+<section class="life-state" class:stabilized={status === 'stable'} aria-labelledby={id}>
   <header>
-    <div class="emblem"><Icon name="death-save" size={24} /></div>
+    <div class="emblem"><Icon name="death-save" size={20} /></div>
     <div>
-      <span class="state">A 0 PF</span>
-      <h2 id={id}>{title}</h2>
+      <h2 id={id} tabindex="-1" bind:this={heading}>{condition[status].title}</h2>
+      {#if status !== 'down'}<p>{condition[status].description}</p>{/if}
     </div>
   </header>
 
@@ -32,19 +45,25 @@
           <span class="pips" aria-hidden="true">
             {#each [1, 2, 3] as marker (marker)}
               <span class:marked={marker <= track.marked}>
-                {#if marker <= track.marked}<Icon name={track.icon} size={14} />{/if}
+                {#if marker <= track.marked}<Icon name={track.icon} size={12} />{/if}
               </span>
             {/each}
           </span>
-          <strong>{track.marked}/3</strong>
+          <strong>{track.marked}<span>/3</span></strong>
         </dd>
       </div>
     {/each}
   </dl>
 
-  <button class="shell-button" type="button" aria-haspopup="dialog" onclick={() => oninspect(title)}>
-    Registra tiro salvezza <Icon name="chevron-right" size={16} />
-  </button>
+  {#if status === 'down'}
+    <button class="shell-button shell-plain save" type="button" aria-haspopup="dialog"
+      onclick={event => {
+        event.currentTarget.focus({ preventScroll: true });
+        oninspect(death);
+      }}>
+      Registra tiro salvezza <Icon name="chevron-right" size={16} />
+    </button>
+  {/if}
 </section>
 
 <style>
@@ -52,36 +71,28 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-4) var(--space-6);
-    padding: var(--space-4);
-    border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--border));
-    border-inline-start: var(--space-1) solid var(--danger);
-    border-radius: var(--radius-panel);
-    background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+    column-gap: clamp(var(--space-4), 2.4vw, var(--space-8));
+    row-gap: var(--space-2);
+    padding-block: var(--space-3);
+    border-block-start: 1px solid var(--border);
   }
 
   header {
     display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    flex: 1 1 16rem;
+    align-items: baseline;
+    gap: var(--space-2);
+    flex: 0 1 auto;
   }
 
   .emblem {
     display: grid;
+    align-self: start;
     flex: none;
-    place-items: center;
-    inline-size: var(--control-min);
-    block-size: var(--control-min);
-    border: 1px solid color-mix(in srgb, var(--danger) 58%, var(--border));
-    border-radius: var(--radius-control);
+    margin-block-start: 1px;
     color: var(--danger);
   }
 
-  .state {
-    color: var(--danger);
-    font: var(--weight-semibold) var(--caption-size)/var(--caption-line-height) var(--sans);
-  }
+  .stabilized .emblem { color: var(--muted); }
 
   h2 {
     margin: 0;
@@ -89,16 +100,24 @@
     font: var(--subsection-size)/var(--subsection-line-height) var(--heading);
   }
 
+  p {
+    margin: var(--space-1) 0 0;
+    color: var(--muted);
+    font-size: var(--label-size);
+  }
+
   dl {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-3) var(--space-5);
+    column-gap: var(--space-5);
+    row-gap: var(--space-2);
     margin: 0;
   }
 
   dt {
     color: var(--muted);
     font-size: var(--caption-size);
+    line-height: var(--caption-line-height);
   }
 
   dd,
@@ -111,41 +130,59 @@
   dd {
     margin: var(--space-1) 0 0;
     color: var(--ink);
-    font-size: var(--label-size);
     font-variant-numeric: var(--numeric);
+    line-height: 1;
   }
 
-  dd strong { padding-inline-start: var(--space-1); }
+  dd strong {
+    margin-inline-start: var(--space-1);
+    font-size: 1rem;
+    font-weight: var(--weight-semibold);
+  }
+
+  dd strong span {
+    color: var(--muted);
+    font-size: var(--caption-size);
+    font-weight: var(--weight-regular);
+  }
 
   .pips span {
     display: grid;
     place-items: center;
-    inline-size: var(--space-5);
-    block-size: var(--space-5);
+    inline-size: 1rem;
+    block-size: 1rem;
     border: 1px solid var(--border-strong);
     border-radius: 50%;
-    color: var(--success);
   }
 
   .pips .marked {
+    color: var(--success);
     border-color: currentColor;
-    background: color-mix(in srgb, var(--success) 16%, var(--surface));
   }
 
-  .failure .pips .marked {
-    color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 16%, var(--surface));
-  }
+  .failure .pips .marked { color: var(--danger); }
 
-  button.shell-button {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-block-size: var(--control-min);
+  .save {
+    justify-content: flex-start;
     margin-inline-start: auto;
+    padding-inline: var(--space-2);
+    font-size: var(--label-size);
+    text-align: start;
   }
 
-  @media (max-width: 36rem) {
-    button.shell-button { margin-inline-start: 0; }
+  .save :global(svg) { flex: none; }
+
+  @media (max-width: 40rem) {
+    .life-state { padding-block-end: 0; }
+
+    header { flex-basis: 100%; }
+
+    dl, .save {
+      margin-inline-start: calc(20px + var(--space-2));
+    }
+
+    dl { column-gap: var(--space-3); }
+
+    .save { padding-inline: 0; }
   }
 </style>

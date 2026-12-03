@@ -1,19 +1,14 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import Icon, { type IconName } from '../../src/ui/Icon.svelte';
-  import FavoriteToggle from './FavoriteToggle.svelte';
-  import { getAttackFavorites, type AttackFavorite } from './favorites';
+  import { getAttackFavoriteGroups, type AttackFavorite } from './favorites';
 
-  let { favoriteIds, multiclass = false, oninspect, onremovefavorite }: {
+  let { favoriteIds, multiclass = false, oninspect }: {
     favoriteIds: readonly string[];
     multiclass?: boolean;
-    oninspect?: (name: string) => void;
-    onremovefavorite?: (id: string) => void;
+    oninspect: (name: string, trigger: HTMLButtonElement) => void;
   } = $props();
 
-  let favoriteHeading: HTMLHeadingElement;
-  let favoriteList = $state<HTMLUListElement>();
-  const favorites = $derived(getAttackFavorites(favoriteIds, multiclass));
+  const attackGroups = $derived(getAttackFavoriteGroups(favoriteIds, multiclass));
 
   type Competence = { name: string; source: string };
   type CompetenceGroup = { label: string; icon: IconName; entries: Competence[] };
@@ -51,21 +46,10 @@
       ],
     },
   ]);
-
-  async function removeFavorite(id: string, index: number) {
-    onremovefavorite?.(id);
-    await tick();
-    const summaries = favoriteList?.querySelectorAll<HTMLButtonElement>('[data-favorite-summary]');
-    const target = summaries?.[index] ?? summaries?.[index - 1] ?? favoriteHeading;
-    target?.focus();
-  }
 </script>
 
 {#snippet attackSummary(favorite: AttackFavorite)}
-  <span class="attack-title">
-    <span class="attack-name">{favorite.name}</span>
-    <span class="attack-source">{favorite.source}</span>
-  </span>
+  <span class="attack-name">{favorite.name}</span>
   <span class="attack-values">
     <span class="attack-check">
       {#if favorite.check.kind === 'attack'}
@@ -83,27 +67,26 @@
 
 <div class="secondary-sections">
   <section class="attack-favorites" aria-labelledby="favorite-attacks-heading">
-    <h2 id="favorite-attacks-heading" tabindex="-1" bind:this={favoriteHeading}>Elementi offensivi</h2>
-    {#if favorites.length}
-      <ul class="attack-list" bind:this={favoriteList}>
-        {#each favorites as favorite, index (favorite.id)}
-          <li class="attack-card">
-            {#if oninspect}
-              <button type="button" class="attack-summary" aria-haspopup="dialog" data-favorite-summary
-                onclick={() => oninspect?.(favorite.name)}>
-                {@render attackSummary(favorite)}
-              </button>
-            {:else}
-              <div class="attack-summary">{@render attackSummary(favorite)}</div>
-            {/if}
-            {#if onremovefavorite}
-              <div class="favorite-toggle">
-                <FavoriteToggle name={favorite.name} active={true} ontoggle={() => removeFavorite(favorite.id, index)} />
-              </div>
-            {/if}
-          </li>
+    <h2 id="favorite-attacks-heading" tabindex="-1">Elementi offensivi</h2>
+    {#if attackGroups.length}
+      <div class="attack-groups">
+        {#each attackGroups as group (group.kind)}
+          <div class="attack-group">
+            <h3 id={`favorite-attacks-${group.kind}`}>{group.label}</h3>
+            <ul class="attack-list" role="list" aria-labelledby={`favorite-attacks-${group.kind}`}>
+              {#each group.favorites as favorite (favorite.id)}
+                <li>
+                  <button type="button" class="attack-summary" aria-haspopup="dialog"
+                    data-favorite-summary={favorite.id} onclick={(event) => oninspect(favorite.name, event.currentTarget)}>
+                    {@render attackSummary(favorite)}
+                    <span class="attack-disclosure" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </div>
         {/each}
-      </ul>
+      </div>
     {:else}
       <div class="empty-attacks">
         <Icon name="mastery" size={23} />
@@ -156,32 +139,39 @@
   summary {
     scroll-margin-block: 9rem 6rem;
   }
-  .attack-list,
-  .competence-grid {
+  .attack-groups {
+    --attack-gap: clamp(var(--space-3), 2vw, var(--space-6));
     display: grid;
-    gap: max(var(--density-gap), var(--space-2));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(14.5rem, (100% - 2 * var(--attack-gap)) / 3)), 1fr));
+    align-items: start;
+    gap: var(--attack-gap);
+  }
+  .attack-group {
+    min-width: 0;
+  }
+  .attack-group h3 {
+    margin: 0 0 var(--space-2);
+    color: var(--muted);
+    font: var(--weight-semibold) var(--label-size) / var(--control-line-height) var(--sans);
   }
   .attack-list {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
     margin: 0;
     padding: 0;
     list-style: none;
+    border-block: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 48%, transparent);
   }
-  .attack-card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    min-width: 0;
-    border-block-start: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border-strong));
-    border-block-end: 1px solid var(--border);
-    background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 6%, transparent), transparent 70%);
+  .attack-list li + li {
+    border-block-start: 1px solid var(--border);
   }
   .attack-summary {
     display: grid;
-    gap: var(--space-2);
-    align-content: center;
-    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    width: 100%;
     min-height: var(--control-min);
-    padding: max(var(--density-padding), var(--space-2)) var(--space-2);
+    padding: max(var(--density-padding), var(--space-2)) var(--space-3);
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
@@ -192,16 +182,24 @@
   summary:hover {
     background-color: var(--surface);
   }
-  .attack-title {
-    display: grid;
-    gap: 1px;
-  }
   .attack-name,
   .competence-title {
     font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading);
     overflow-wrap: anywhere;
   }
-  .attack-source,
+  .attack-name,
+  .attack-values {
+    grid-column: 1;
+  }
+  .attack-disclosure {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    display: flex;
+    color: var(--muted);
+  }
+  .attack-summary:is(:hover, :focus-visible) .attack-disclosure {
+    color: var(--accent);
+  }
   .competence-source {
     color: var(--muted);
     font-size: var(--label-size);
@@ -233,10 +231,6 @@
     flex: none;
     color: var(--accent);
   }
-  .favorite-toggle {
-    margin: var(--space-1);
-    align-self: start;
-  }
   .empty-attacks {
     display: flex;
     gap: var(--space-3);
@@ -249,7 +243,9 @@
     margin: 0;
   }
   .competence-grid {
+    display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: max(var(--density-gap), var(--space-2));
     align-items: start;
   }
   .competence-group {

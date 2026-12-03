@@ -13,6 +13,17 @@
   ]);
 
   const abilityOrder: Ability['code'][] = ['FOR', 'COS', 'DES', 'INT', 'SAG', 'CAR'];
+  const cardHeights = $state<Partial<Record<Ability['code'], number>>>({});
+  const measured = $derived(abilityOrder.every((code) => (cardHeights[code] ?? 0) > 0));
+
+  function folioRow(index: number, columns: number) {
+    let row = 1 + (index % columns) * 8;
+    for (let previous = index - columns; previous >= 0; previous -= columns) {
+      row += (cardHeights[abilityOrder[previous]] ?? 0) + 16;
+    }
+    return row;
+  }
+
   const groups = $derived(abilityOrder.map((code) => ({
     ability: abilities.find((ability) => ability.code === code)!,
     savingThrow: savingThrows.find((savingThrow) => savingThrow.ability === code)!,
@@ -21,7 +32,7 @@
 </script>
 
 <section class="stats" aria-labelledby="runtime-ability-heading">
-  <h2 id="runtime-ability-heading">Caratteristiche</h2>
+  <h2 id="runtime-ability-heading" class="visually-hidden">Caratteristiche</h2>
 
   <div class="derived">
     {#each indicators as indicator (indicator.title)}
@@ -29,15 +40,19 @@
         aria-haspopup="dialog" aria-label={`${indicator.title}, ${indicator.value}`}>
         <span class="derived-emblem" aria-hidden="true"><Icon name={indicator.icon} size={22} /></span>
         <span class="derived-label">{indicator.title}</span>
-        <strong>{indicator.value}</strong>
+        <strong class="derived-value">{indicator.value}</strong>
         <span class="derived-arrow" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
       </button>
     {/each}
   </div>
 
-  <div class="ability-grid">
-    {#each groups as { ability, savingThrow, skills: abilitySkills } (ability.code)}
-      <article class="ability-card" data-ability={ability.code} aria-labelledby={`runtime-ability-${ability.code}`}>
+  <div class="ability-grid" class:measured>
+    {#each groups as { ability, savingThrow, skills: abilitySkills }, index (ability.code)}
+      <article class="ability-card" data-ability={ability.code} aria-labelledby={`runtime-ability-${ability.code}`}
+        bind:offsetHeight={cardHeights[ability.code]}
+        style:--folio-height={cardHeights[ability.code]}
+        style:--folio-pair-column={index % 2 + 1} style:--folio-pair-row={folioRow(index, 2)}
+        style:--folio-trio-column={index % 3 + 1} style:--folio-trio-row={folioRow(index, 3)}>
         <h3 id={`runtime-ability-${ability.code}`}><AbilityIndicator {ability} {oninspect} /></h3>
         <div class="ability-checks">
           <StatRow stat={savingThrow} savingThrow {oninspect} />
@@ -54,14 +69,21 @@
   .stats {
     min-width: 0;
     container-type: inline-size;
-    --stat-trim: color-mix(in srgb, var(--accent) 32%, var(--border));
-    --stat-wash: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    --stat-trim: color-mix(in srgb, var(--accent) 22%, var(--border-strong));
+    --stat-wash: color-mix(in srgb, var(--accent) 10%, transparent);
+    --stat-paper: color-mix(in srgb, var(--surface) 84%, transparent);
   }
-  h2 {
-    margin: 0;
-    color: var(--ink);
-    font: var(--weight-regular) var(--runtime-section-size, 1.625rem) / var(--section-line-height) var(--heading);
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
+
   .derived,
   .ability-grid {
     display: grid;
@@ -69,43 +91,64 @@
   }
   .derived {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-block: var(--density-gap) calc(var(--density-gap) + var(--space-1));
+    margin-block-end: calc(var(--density-gap) + var(--space-2));
+  }
+
+  .derived-indicator,
+  .ability-card {
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+    --corner-cut: var(--space-4);
+    --foot-cut: var(--space-2);
+    --frame-ink: var(--stat-trim);
+  }
+  /* A cut edge and its incised rule share a contour, with the fill kept translucent. */
+  .derived-indicator::before,
+  .ability-card::before,
+  .derived-indicator::after,
+  .ability-card::after {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    content: '';
+    pointer-events: none;
+  }
+  .derived-indicator::before,
+  .ability-card::before {
+    background: linear-gradient(135deg, var(--stat-wash), transparent 10rem), var(--stat-paper);
+    clip-path: polygon(0 0, calc(100% - var(--corner-cut)) 0, 100% var(--corner-cut),
+      100% 100%, var(--foot-cut) 100%, 0 calc(100% - var(--foot-cut)));
+  }
+  .derived-indicator::after,
+  .ability-card::after {
+    background: var(--frame-ink);
+    clip-path: polygon(evenodd,
+      0 0, calc(100% - var(--corner-cut)) 0, 100% var(--corner-cut),
+      100% 100%, var(--foot-cut) 100%, 0 calc(100% - var(--foot-cut)), 0 0,
+      1px 1px, 1px calc(100% - var(--foot-cut) - .5px),
+      calc(var(--foot-cut) + .5px) calc(100% - 1px), calc(100% - 1px) calc(100% - 1px),
+      calc(100% - 1px) calc(var(--corner-cut) + .5px), calc(100% - var(--corner-cut) - .5px) 1px, 1px 1px);
   }
   .derived-indicator {
-    position: relative;
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
     align-items: center;
     gap: clamp(var(--space-2), 1.6cqi, var(--space-5));
-    min-width: 0;
-    min-height: calc(var(--control-min) + var(--density-padding));
-    padding: var(--density-padding) clamp(var(--space-2), 2cqi, var(--space-6));
-    border: 1px solid var(--stat-trim);
-    border-radius: var(--radius-panel) 2px;
-    background:
-      radial-gradient(ellipse at 12% 0%, var(--stat-wash), transparent 68%),
-      var(--surface);
+    min-height: var(--control-min);
+    padding: var(--density-padding) clamp(var(--space-3), 1.8cqi, var(--space-6));
+    border: 0;
+    background: transparent;
     color: var(--ink);
     text-align: left;
     cursor: pointer;
-  }
-  .derived-indicator::before,
-  .derived-indicator::after {
-    position: absolute;
-    width: var(--space-3);
-    height: var(--space-3);
-    border-color: var(--stat-trim);
-    border-style: solid;
-    content: '';
-    pointer-events: none;
+    --corner-cut: var(--space-3);
+    --foot-cut: var(--space-3);
   }
   .derived-indicator::before {
-    inset: 3px 3px auto auto;
-    border-width: 1px 1px 0 0;
-  }
-  .derived-indicator::after {
-    inset: auto auto 3px 3px;
-    border-width: 0 0 1px 1px;
+    background:
+      linear-gradient(90deg, transparent, var(--stat-wash) 82%, transparent),
+      var(--stat-paper);
   }
   .derived-emblem {
     position: relative;
@@ -113,14 +156,13 @@
     place-items: center;
     width: 2rem;
     aspect-ratio: 1;
-    color: var(--accent);
+    color: var(--muted);
   }
   .derived-emblem::before {
     position: absolute;
-    inset: 2px;
-    transform: rotate(45deg);
+    inset: 3px;
+    rotate: 45deg;
     border: 1px solid var(--stat-trim);
-    border-radius: 2px;
     content: '';
   }
   .derived-label {
@@ -128,53 +170,62 @@
     font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading);
     overflow-wrap: anywhere;
   }
-  .derived-indicator strong {
+  .derived-value {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 2.45ch;
+    padding-block: var(--space-1);
     color: var(--accent);
-    font-size: clamp(1.375rem, 3.5cqi, 1.875rem);
-    font-weight: var(--weight-semibold);
+    background:
+      linear-gradient(90deg, transparent, var(--stat-trim), transparent) top / 100% 1px no-repeat,
+      linear-gradient(90deg, transparent, var(--stat-trim), transparent) bottom / 100% 1px no-repeat;
+    font: var(--weight-semibold) clamp(1.375rem, 3.5cqi, 2rem) / 1 var(--sans);
     font-variant-numeric: var(--numeric);
-    line-height: 1;
   }
   .derived-arrow {
     display: flex;
     color: var(--muted);
   }
   .derived-indicator:hover {
-    border-color: var(--accent);
-    background-color: var(--stat-wash);
+    --frame-ink: var(--accent);
+    --stat-paper: color-mix(in srgb, var(--raised) 88%, transparent);
   }
   .derived-indicator:focus-visible {
     outline: var(--focus-width) solid var(--focus);
     outline-offset: var(--focus-offset);
   }
+
   .ability-grid {
     grid-template-columns: minmax(0, 1fr);
+    align-items: start;
   }
   .ability-card {
     container: ability-card / inline-size;
-    position: relative;
-    min-width: 0;
     padding: var(--density-padding);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-panel);
-    background: linear-gradient(160deg, var(--stat-wash), transparent 5.75rem), var(--surface);
+    --frame-ink: color-mix(in srgb, var(--stat-trim) 58%, var(--border));
   }
-  .ability-card::before {
+  .ability-card h3 {
+    position: relative;
+    margin: 0;
+    padding-block-end: var(--space-2);
+    background: linear-gradient(90deg, var(--stat-trim), var(--border) 67%, transparent)
+      left bottom / calc(100% - var(--space-3)) 1px no-repeat;
+  }
+  .ability-card h3::after {
     position: absolute;
-    inset: -1px var(--space-4) auto;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, var(--stat-trim) 20% 80%, transparent);
+    inset: auto var(--space-1) -1px auto;
+    width: 3px;
+    height: 3px;
+    rotate: 45deg;
+    background: var(--stat-trim);
     content: '';
     pointer-events: none;
   }
-  .ability-card h3 {
-    margin: 0;
-  }
   .ability-checks {
     display: grid;
-    gap: 1px;
-    margin-block-start: var(--space-2);
   }
+
   @container (width < 31rem) {
     .derived-indicator {
       grid-template-columns: minmax(0, 1fr) max-content;
@@ -196,10 +247,45 @@
     }
     .derived-arrow { display: none; }
   }
+  @container (width < 20rem) {
+    .derived-indicator { padding-inline: var(--space-2); }
+    .derived-label { font-size: var(--caption-size); }
+  }
+  /* Pixel tracks keep each card in flow and preserve DOM order while columns fill independently. */
   @container (min-width: 31rem) {
+    .ability-grid.measured {
+      grid-auto-rows: 1px;
+      row-gap: 0;
+    }
+  }
+  @container (31rem <= width < 47rem) {
     .ability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .measured .ability-card {
+      grid-column: var(--folio-pair-column);
+      grid-row: var(--folio-pair-row) / span var(--folio-height);
+    }
   }
   @container (min-width: 47rem) {
     .ability-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .measured .ability-card {
+      grid-column: var(--folio-trio-column);
+      grid-row: var(--folio-trio-row) / span var(--folio-height);
+    }
+  }
+  @media (prefers-contrast: more) {
+    .stats {
+      --stat-trim: var(--border-strong);
+      --stat-paper: var(--surface);
+    }
+    .ability-card { --frame-ink: var(--border-strong); }
+  }
+  @media (forced-colors: active) {
+    .derived-indicator,
+    .ability-card { border: 1px solid ButtonText; }
+    .derived-indicator::before,
+    .ability-card::before,
+    .derived-indicator::after,
+    .ability-card::after { display: none; }
+    .ability-card h3 { border-block-end: 1px solid ButtonText; }
   }
 </style>

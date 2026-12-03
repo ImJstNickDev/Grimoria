@@ -1,5 +1,6 @@
 <script lang="ts">
   import {onMount, tick} from 'svelte';
+  import Star from '@lucide/svelte/icons/star';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Icon from '../../src/ui/Icon.svelte';
   import HorizontalNavigation from '../../src/ui/HorizontalNavigation.svelte';
@@ -111,6 +112,29 @@
     if (!findAttackFavorite(id, multiclass)) return;
     favoriteIds = favoriteIds.includes(id) ? favoriteIds.filter(value => value !== id) : [...favoriteIds, id];
   }
+  let detailFavorite = $derived(findAttackFavorite(detail, multiclass));
+  let favoriteOpener: HTMLButtonElement | undefined;
+  let favoriteIndex = -1;
+  function returnToFavorite(): HTMLElement | undefined {
+    if (favoriteOpener?.isConnected) return favoriteOpener;
+    if (favoriteIndex < 0) return;
+    const rows = document.querySelectorAll<HTMLButtonElement>('[data-favorite-summary]');
+    return rows[Math.min(favoriteIndex, rows.length - 1)] ?? document.getElementById('favorite-attacks-heading') ?? undefined;
+  }
+  function selectSourceFavorite(id: string, opener: HTMLButtonElement) {
+    const favorite = findAttackFavorite(id, multiclass);
+    if (!favorite) return;
+    if (favoriteIds.includes(id)) inspect(favorite.name, opener);
+    else toggleFavorite(id);
+  }
+  async function closeDetail() {
+    const target = returnToFavorite();
+    favoriteOpener = undefined;
+    favoriteIndex = -1;
+    detail = '';
+    await tick();
+    if (!transitioning && !forcedLive) target?.focus({preventScroll: true});
+  }
   let pool = $derived(pools.find(row => row.name === detail));
   let entry = $derived(details[detail]);
   let successes = $state(2);
@@ -153,7 +177,9 @@
     clearTimeout(liveTimer);
     liveScheduled = false;
     screenBeforeLive = window.scrollY;
-    originBeforeLive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    originBeforeLive = returnToFavorite() ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    favoriteOpener = undefined;
+    favoriteIndex = -1;
     surfaces.closeTransientSurfaces();
     await tick();
     forcedLive = true;
@@ -250,7 +276,12 @@
     concentrationEnded = injured;
     if (injured) { successes=2; failures=1; life='down'; }
   }
-  function inspect(title: string) { detail = title; }
+  function inspect(title: string, opener?: HTMLButtonElement) {
+    favoriteOpener = opener;
+    favoriteIndex = opener ? [...document.querySelectorAll('[data-favorite-summary]')].indexOf(opener) : -1;
+    opener?.focus({preventScroll: true});
+    detail = title;
+  }
 </script>
 
 {#snippet hero(compact = false)}
@@ -267,9 +298,14 @@
   </header>
   <main id="review-sheet" class="companion-page" class:general={page === 'general'} class:down>
     {#if page === 'general'}
-      <div class="hero-extended" inert={collapsed}>{@render hero()}</div>
-      <div class="compact-threshold" bind:this={sentinel}></div>
       <div class="body-art" aria-hidden="true"><img src={portraitUrl} width="480" height="640" alt="" fetchpriority="high"/></div>
+      <div class="hero-extended" inert={collapsed}>
+        {@render hero()}
+        {#if down}
+          <LifeState status={life === 'awake' ? 'down' : life} {successes} {failures} oninspect={inspect} bind:heading={stateHeading}/>
+        {/if}
+      </div>
+      <div class="compact-threshold" bind:this={sentinel}></div>
     {/if}
     <div class="pinned" class:overlay={collapsed && page === 'general'}>
       <div class="pinned-content">
@@ -287,19 +323,14 @@
     </div>
     <div id="sheet-content" role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
       {#if page === 'general'}
-        {#if down}
-          {#if life === 'stable' || life === 'pending'}
-            <section class="condition-note"><h2 tabindex="-1" bind:this={stateHeading}>{life === 'stable' ? 'Stabilizzata' : 'Decisione del Dungeon Master'}</h2><p>{life === 'stable' ? 'I tiri salvezza contro morte sono sospesi.' : 'La morte definitiva richiede la conferma del Dungeon Master.'}</p></section>
-          {:else}<LifeState {successes} {failures} oninspect={inspect}/>{/if}
-        {/if}
         <div class="general-primary">
           <Stats {multiclass} oninspect={inspect}/>
         </div>
-        <SecondarySections {favoriteIds} {multiclass} oninspect={inspect} onremovefavorite={toggleFavorite}/>
+        <SecondarySections {favoriteIds} {multiclass} oninspect={inspect}/>
       {:else if page === 'resources'}
-        <Resources {favoriteIds} ontogglefavorite={toggleFavorite} {multiclass} {many} {balances} oninspect={inspect} onrest={openRest}/>
+        <Resources {favoriteIds} ontogglefavorite={selectSourceFavorite} {multiclass} {many} {balances} oninspect={inspect} onrest={openRest}/>
       {:else}
-        <SheetPages {favoriteIds} ontogglefavorite={toggleFavorite} {characterName} {hp} {page} {rest} {multiclass} {many} {balances} oninspect={inspect} onbalances={changeBalances}/>
+        <SheetPages {favoriteIds} ontogglefavorite={selectSourceFavorite} {characterName} {hp} {page} {rest} {multiclass} {many} {balances} oninspect={inspect} onbalances={changeBalances}/>
       {/if}
     </div>
   </main>
@@ -345,7 +376,7 @@
     });
   }}/>
 {:else if detail}
-  <ReviewDialog title={detail} onclose={()=>detail=''}>
+  <ReviewDialog title={detail} onclose={closeDetail}>
     {#if detail === inspiration}
       <p class="reading-prose">Puoi spendere l’Ispirazione per ritirare un dado appena tirato al tavolo. Tieni il nuovo risultato.</p>
       <dl class="companion-facts"><div><dt>Stato</dt><dd>{inspired ? 'Disponibile' : 'Assente'}</dd></div></dl>
@@ -361,6 +392,16 @@
         <dl class="companion-facts">{#each entry.parts as part}<div><dt>{part.label}</dt><dd>{part.value}</dd></div>{/each}</dl>
       {/if}
       {#if entry?.source || pool?.source}<p class="source-note">Fonte · {entry?.source ?? pool?.source}</p>{/if}
+      {#if detailFavorite}
+        {@const favorite = detailFavorite}
+        {@const marked = favoriteIds.includes(favorite.id)}
+        <div class="favorite-detail-action">
+          <button type="button" class="favorite-detail-toggle" aria-pressed={marked} onclick={()=>toggleFavorite(favorite.id)}>
+            <Star size={18} fill={marked ? 'currentColor' : 'none'} aria-hidden="true"/>
+            {marked ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+          </button>
+        </div>
+      {/if}
     {/if}
   </ReviewDialog>
 {/if}

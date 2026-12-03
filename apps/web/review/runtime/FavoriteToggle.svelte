@@ -1,10 +1,18 @@
 <script lang="ts">
   import Star from '@lucide/svelte/icons/star';
 
-  let { name, active, ontoggle }: { name: string; active: boolean; ontoggle: () => void } = $props();
+  let { name, active, opensDetail = false, ontoggle }: {
+    name: string;
+    active: boolean;
+    opensDetail?: boolean;
+    ontoggle: (trigger: HTMLButtonElement) => void;
+  } = $props();
+  const showsDetail = $derived(opensDetail && active);
 </script>
 
-<button type="button" aria-label={`Attacco preferito · ${name}`} aria-pressed={active} onclick={ontoggle}>
+<button type="button" class:active aria-label={`${showsDetail ? 'Dettagli del preferito' : 'Attacco preferito'} · ${name}`}
+  aria-haspopup={showsDetail ? 'dialog' : undefined} aria-pressed={showsDetail ? undefined : active}
+  onclick={(event) => ontoggle(event.currentTarget)}>
   <Star size={18} fill={active ? 'currentColor' : 'none'} aria-hidden="true" />
 </button>
 
@@ -21,5 +29,5 @@
     background: transparent;
   }
   button:hover { border-color: var(--border-strong); color: var(--accent); background: var(--raised); }
-  button[aria-pressed='true'] { color: var(--accent); }
+  button.active { color: var(--accent); }
 </style>

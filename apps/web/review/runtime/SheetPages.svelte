@@ -19,7 +19,7 @@
     favoriteIds: readonly string[];
     oninspect: (name: string) => void;
     onbalances: (changes: Record<string, number>) => void;
-    ontogglefavorite: (id: string) => void;
+    ontogglefavorite: (id: string, opener: HTMLButtonElement) => void;
   } = $props();
 
   const pools = $derived(capabilityPools(multiclass, many));
@@ -105,7 +105,7 @@
           {#if !favorite}<Icon name="chevron-right" size={15} />{/if}
         </button>
         {#if favorite}
-          <FavoriteToggle name={spell.name} active={favoriteIds.includes(favorite.id)} ontoggle={() => ontogglefavorite(favorite.id)} />
+          <FavoriteToggle opensDetail name={spell.name} active={favoriteIds.includes(favorite.id)} ontoggle={opener => ontogglefavorite(favorite.id, opener)} />
         {/if}
       </li>
     {/each}
@@ -252,7 +252,7 @@
                   <button type="button" class="weapon-lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
                     <Icon name={item.icon} size={21} /><span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.source}</small></span><Icon name="chevron-right" size={15} />
                   </button>
-                  <FavoriteToggle name={item.name} active={favoriteIds.includes(favorite.id)} ontoggle={() => ontogglefavorite(favorite.id)} />
+                  <FavoriteToggle opensDetail name={item.name} active={favoriteIds.includes(favorite.id)} ontoggle={opener => ontogglefavorite(favorite.id, opener)} />
                 </div>
                 <dl class="metrics weapon-metrics">
                   <div><dt>A colpire</dt><dd>{favorite.checkLabel}</dd></div>
