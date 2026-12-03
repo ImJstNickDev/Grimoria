@@ -102,15 +102,13 @@
           <span class="maximum">/{maximum} PF</span>
           {#if temporary}<span class="temporary" title="Punti ferita temporanei">+{temporary}</span>{/if}
         </button>
-    {#if !compact}
-      <p class="metadata">
-        <span>Elfa alta</span>
-        <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
-        <span>Livello 5</span>
-      </p>
-    {/if}
       </div>
       {#if !compact}
+        <p class="metadata">
+          <span>Elfa alta</span>
+          <span>{multiclass ? `${classSummary(true)} · Circolo della Luna` : 'Druida del Circolo della Luna'}</span>
+          <span>Livello 5</span>
+        </p>
         <div class="hit-dice" role="group" aria-label="Dadi Vita">
           {#each dieGroups as { die, first, length } (die.name + first)}
             {@const available = poolBalance(die, balances)}
@@ -407,12 +405,6 @@
   .compact .health strong { font-size: var(--subsection-size); }
   .compact .profile-name { display: block; text-overflow: ellipsis; white-space: nowrap; }
   .compact .maximum, .compact .temporary { font-size: var(--caption-size); }
-  @container companion (min-width: 58.01rem) {
-    .hero:not(.compact) .identity { display: contents; }
-    .hero:not(.compact) .hero-content { grid-template-areas: "identity metadata" "dice stats"; row-gap: var(--space-2); }
-    .hero:not(.compact) .name-row { grid-area: identity; align-self: baseline; }
-    .hit-dice { grid-area: dice; }
-  }
   @container companion (max-width: 48rem) {
     .hero-content { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "identity stats" "metadata stats"; }
     .metadata { justify-self: start; text-align: start; }
@@ -448,24 +440,29 @@
   @container companion (min-width: 22rem) and (max-width: 36rem) {
     .stats { grid-template-columns: 7.75rem 8.5rem; }
   }
-  .hero:not(.compact) .name-row { width: 100%; }
-  .hero:not(.compact) .metadata { text-align: end; min-width: 0; }
-  @container companion (min-width: 28rem) {
+  .hero:not(.compact) .hero-content {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-areas: "identity stats";
+  }
+  .hero:not(.compact) .metadata { text-align: start; justify-self: start; margin: 0; max-width: 100%; }
+  .hero:not(.compact) .stats {
+    width: 20rem;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0 var(--space-2);
+  }
+  .hero:not(.compact) .stat { grid-column: span 2; }
+  .hero:not(.compact) .stat:nth-child(3) { grid-column: 2 / span 2; }
+  @container companion (min-width: 31rem) and (max-width: 44rem) {
     .hero:not(.compact) .identity { display: contents; }
-    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "identity identity" "dice stats"; row-gap: var(--space-2); }
-    .hero:not(.compact) .name-row { grid-area: identity; }
+    .hero:not(.compact) .hero-content { grid-template-areas: "name name" "description stats" "dice stats"; row-gap: var(--space-2); }
+    .hero:not(.compact) .name-row { grid-area: name; }
+    .metadata { grid-area: description; }
     .hit-dice { grid-area: dice; }
-    .metadata { max-width: 45%; }
   }
-  @container companion (max-width: 28rem) {
-    .hero:not(.compact) .name-row { flex-wrap: wrap; }
-    .metadata { flex-basis: 100%; }
-    h1 { max-width: calc(100% - 9rem); }
-    .compact h1 { max-width: none; }
-  }
-  @container companion (min-width: 28rem) and (max-width: 45rem) {
-    .hero:not(.compact) .stats { grid-template-columns: 7.75rem 8.5rem; }
-    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0, 1fr) max-content; }
+  @container companion (max-width: 30.999rem) {
+    .hero:not(.compact) .hero-content { grid-template-columns: minmax(0,1fr); grid-template-areas: "identity" "stats"; }
+    .hero:not(.compact) .stats { width: min(calc(100% + var(--art-rail)), 18rem); }
+    .hero:not(.compact) .stat { padding-inline: var(--space-1); }
   }
   @media (forced-colors:active) { .stat { border:1px solid ButtonText; } }
 </style>
