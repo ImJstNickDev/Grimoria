@@ -85,6 +85,13 @@
   inset: 0 0 auto;
   box-shadow: 0 4px 8px var(--shadow-ink);
 }
+.tab-shell { display: flex; min-inline-size: 0; align-items: stretch; position: relative; }
+.tab-shell .sheet-tabs { flex: 1 1 0; }
+.tab-shift {
+  flex: none; display: grid; width: 44px; min-height: 44px; place-content: center;
+  background: var(--bg); color: var(--accent); border: none; border-block-end: 1px solid var(--border);
+}
+.tab-shift:hover { background: var(--surface); }
 .sheet-tabs {
   display: flex;
   align-items: end;
@@ -240,23 +247,81 @@
   text-align: end;
 }
 
-.character-spread {
-  display: grid;
-  align-items: start;
-  gap: var(--space-8);
+/* The portrait shares the body's origin with the tab strip. Only the opening
+   composition reserves its measure; the lower folio recovers the whole page. */
+.companion-page {
+  --art-rail: clamp(10rem, 19vw, 18rem);
+  --art-height: clamp(23rem, 34vw, 31rem);
+  position: relative;
+  padding-block-start: var(--space-3);
 }
-.character-spread > * { min-inline-size: 0; }
-@media (min-width: 62rem) {
-  .character-spread {
-    grid-template-columns: minmax(0, 59fr) minmax(0, 41fr);
-    gap: clamp(1.5rem, 3vw, 3rem);
-  }
-  .character-spread > :nth-child(2) {
-    padding-inline-start: clamp(1rem, 2vw, 2rem);
-    border-inline-start: 1px solid var(--border);
-  }
+.hero-extended, .pinned-content, .general-primary,
+.companion-page:not(.general) #sheet-content,
+.general #sheet-content > :is(.life-state, .condition-note) {
+  padding-inline-start: var(--art-rail);
 }
-.companion-page { padding-block-start: var(--space-3); }
+.hero-extended { padding-block: var(--space-2); }
+.compact-threshold {
+  position: relative;
+  z-index: 1;
+  background: var(--border);
+}
+.body-art {
+  position: relative;
+  z-index: 0;
+  pointer-events: none;
+  height: 0;
+}
+.body-art img {
+  display: block;
+  inline-size: calc(var(--art-rail) + var(--space-6));
+  block-size: var(--art-height);
+  object-fit: cover;
+  object-position: 79% 24%;
+  mask-image: linear-gradient(90deg, black 47%, rgba(0,0,0,.92) 64%, transparent 100%), linear-gradient(180deg, black 60%, transparent 100%);
+  mask-composite: intersect;
+}
+.pinned { background: transparent; }
+.pinned-content { background: transparent; }
+.pinned:not(.overlay) .sheet-tabs { background: transparent; }
+.pinned.overlay .pinned-content,
+.companion-page:not(.general) .pinned { background: var(--bg); }
+#sheet-content { position: relative; }
+.general-primary { min-block-size: calc(var(--art-height) - 5rem); }
+.general .secondary-sections {
+  position: relative;
+  margin-block-start: var(--space-8);
+  padding-block-start: var(--space-6);
+  border-block-start: 1px solid var(--border);
+}
+.companion-facts > div { grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); }
+.companion-facts dt { min-inline-size: 0; overflow-wrap: anywhere; }
+@media (max-width: 32rem) {
+  .companion-facts > div { grid-template-columns: minmax(0,1fr); gap: var(--space-1); }
+  .companion-facts dd { text-align: start; }
+}
+.companion-facts dd { overflow-wrap: anywhere; max-inline-size: 34ch; }
+@media (max-width: 62rem) {
+  .companion-page { --art-rail: clamp(6.5rem, 16vw, 10rem); --art-height: clamp(14rem, 34vw, 22rem); }
+}
+@media (min-width: 40.01rem) and (max-width: 54rem) {
+  .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-height: 12.5rem; }
+  .general-primary { padding-inline-start: 0; }
+  .general-primary :is(h2, .derived) { margin-inline-start: var(--art-rail); }
+  .general-primary .ability-grid { margin-block-start: var(--space-6); }
+  .body-art img { object-position: 68% 28%; }
+}
+@media (max-width: 40rem) {
+  .companion-page { --art-rail: clamp(3.75rem, 19vw, 5.25rem); --art-height: 7rem; }
+  .general-primary { padding-inline-start: 0; }
+  .general-primary :is(h2, .derived) { margin-inline-start: var(--art-rail); }
+  .companion-page:not(.general) #sheet-content { padding-inline-start: 0; }
+  .body-art img { inline-size: calc(var(--art-rail) + var(--space-1)); object-position: 82% 20%; }
+  .companion-page:not(.general) .pinned-content, .pinned.overlay .pinned-content { padding-inline-start: 0; }
+  .sheet-tabs { gap: var(--space-3); }
+  .pinned.overlay .pinned-content { padding-inline-start: 0; }
+  .general .secondary-sections { margin-block-start: var(--space-5); }
+}
 .review-live {
   min-height: 100dvh;
   display: grid;

@@ -1,10 +1,13 @@
 <script lang="ts">
   import Icon from '../../src/ui/Icon.svelte';
+  import FavoriteToggle from './FavoriteToggle.svelte';
   import PoolCounter from './PoolCounter.svelte';
   import { capabilityPools, classSummary, inventory, poolBalance, spells, restNames, recoveryAmount, shapeConversionKey, type Pool, type Rest } from './capabilities';
+  import { findAttackFavorite } from './favorites';
+  import { abilities, modifier, proficiencyBonus, signed } from './fixture';
   import portrait from './portrait.webp';
 
-  let { page, multiclass, many, balances, rest, characterName = 'Iria Valcorvo', hp = 38, maxHp = 45, oninspect, onbalances }: {
+  let { page, multiclass, many, balances, rest, characterName = 'Iria Valcorvo', hp = 38, maxHp = 45, favoriteIds, oninspect, onbalances, ontogglefavorite }: {
     page: 'magic' | 'inventory' | 'profile';
     multiclass: boolean;
     many: boolean;
@@ -13,8 +16,10 @@
     characterName?: string;
     hp?: number;
     maxHp?: number;
+    favoriteIds: readonly string[];
     oninspect: (name: string) => void;
     onbalances: (changes: Record<string, number>) => void;
+    ontogglefavorite: (id: string) => void;
   } = $props();
 
   const pools = $derived(capabilityPools(multiclass, many));
@@ -22,7 +27,17 @@
   const pactSlot = $derived(pools.find(pool => pool.kind === 'pact'));
   const lifeDice = $derived(pools.filter(pool => pool.kind === 'die'));
   const visibleSpells = $derived(spells.filter(spell => (!spell.pact || multiclass) && (!spell.druidFive || !multiclass)));
-  const spellLevels = ['I', 'II', 'III'] as const;
+  const spellLevels = { I: 1, II: 2, III: 3 } as const;
+  const weapons = inventory.flatMap(item => {
+    const favorite = findAttackFavorite(item.name);
+    return favorite ? [{ item, favorite }] : [];
+  });
+  const equipment = inventory.filter(item => !weapons.some(weapon => weapon.item.name === item.name));
+  const castingSources = [
+    { name: 'Druido', ability: abilities.find(ability => ability.code === 'SAG')! },
+    { name: 'Warlock', ability: abilities.find(ability => ability.code === 'CAR')! },
+  ];
+  const constitution = modifier(abilities.find(ability => ability.code === 'COS')!.score);
   let localRest = $state<Rest | null>(null);
   let shownRest = $derived(localRest ?? rest ?? 'short');
   let dieName = $state('');
@@ -31,7 +46,7 @@
   const selectedDie = $derived(availableDice.find(pool => pool.name === dieName) ?? availableDice[0]);
   const dieMax = $derived(selectedDie?.faces === 'd10' ? 10 : 8);
   const hasRoll = $derived(roll !== undefined && Number.isInteger(roll) && roll >= 1 && roll <= dieMax);
-  const healing = $derived(hasRoll && roll !== undefined ? Math.min(Math.max(0, maxHp - hp), roll + 2) : 0);
+  const healing = $derived(hasRoll && roll !== undefined ? Math.min(Math.max(0, maxHp - hp), Math.max(0, roll + constitution)) : 0);
 
   const shape = $derived(pools.find(pool => pool.name === 'Forma Selvatica'));
   const slotOne = $derived(ordinarySlots[0]);
@@ -73,20 +88,26 @@
 
 {#snippet slotCounter(pool: Pool)}
   <button type="button" class="slot-counter" aria-label={`${pool.name}, ${poolBalance(pool, balances)} di ${pool.max} disponibili`} aria-haspopup="dialog" onclick={() => oninspect(pool.name)}>
-    <span>{pool.kind === 'pact' ? `Slot del Patto · livello ${pool.level}` : 'Slot ordinari'}</span>
+    <span>{pool.kind === 'pact' ? 'Slot del Patto' : 'Slot ordinari'}</span>
     <PoolCounter {pool} current={poolBalance(pool, balances)} icon={pool.kind === 'pact' ? 'spell-slot' : 'slot-diamond'} />
   </button>
 {/snippet}
 
-{#snippet spellList(level: number)}
+{#snippet spellList(level: number, pact = false)}
   <ul class="lookup-list">
-    {#each visibleSpells.filter(spell => spell.level === level) as spell (spell.name)}
-      <li><button type="button" class="lookup" aria-haspopup="dialog" onclick={() => oninspect(spell.name)}>
-        <span class="lookup-icon"><Icon name={spell.icon} size={19} /></span>
-        <span class="lookup-main"><span class="lookup-name">{spell.name}</span><small>{spell.source}</small></span>
-        <span class="lookup-note">{spell.feature}</span>
-        <Icon name="chevron-right" size={15} />
-      </button></li>
+    {#each visibleSpells.filter(spell => spell.level === level && (level === 0 || !!spell.pact === pact)) as spell (spell.name)}
+      {@const favorite = level === 0 ? findAttackFavorite(spell.name, multiclass) : undefined}
+      <li class="lookup-row">
+        <button type="button" class="lookup" aria-haspopup="dialog" onclick={() => oninspect(spell.name)}>
+          <span class="lookup-icon"><Icon name={spell.icon} size={19} /></span>
+          <span class="lookup-main"><span class="lookup-name">{spell.name}</span><small>{spell.source}</small></span>
+          <span class="lookup-note">{spell.feature}</span>
+          {#if !favorite}<Icon name="chevron-right" size={15} />{/if}
+        </button>
+        {#if favorite}
+          <FavoriteToggle name={spell.name} active={favoriteIds.includes(favorite.id)} ontoggle={() => ontogglefavorite(favorite.id)} />
+        {/if}
+      </li>
     {/each}
   </ul>
 {/snippet}
@@ -130,7 +151,7 @@
           <details class="option-detail">
             <summary><Icon name="hit-die-d8" size={18} /><span>Dadi Vita</span></summary>
             {#if selectedDie}
-              <p>Durante il riposo puoi tirare fisicamente un dado disponibile e sommare il bonus di Costituzione (+2).</p>
+              <p>Durante il riposo puoi tirare fisicamente un dado disponibile e applicare il modificatore di Costituzione ({signed(constitution)}).</p>
               <div class="die-choices">
                 <label for="rest-die-kind">Dado disponibile</label>
                 <select id="rest-die-kind" value={selectedDie.name} onchange={(e) => { dieName = e.currentTarget.value; roll = undefined; }}>
@@ -142,7 +163,7 @@
               {#if hasRoll}<p class="outcome" role="status">Anteprima · +{healing} PF</p>{/if}
               {#if roll !== undefined && !hasRoll}<p class="support">Inserisci un risultato tra 1 e {dieMax}.</p>{/if}
             {:else}
-              <p>Iria ha esaurito i Dadi Vita.</p>
+              <p>{characterName} ha esaurito i Dadi Vita.</p>
             {/if}
           </details>
         {/if}
@@ -171,7 +192,7 @@
             {#if conversionStatus}<p class="outcome" role="status">{conversionStatus}</p>{/if}
           </details>
         {:else if shownRest === 'long'}
-          <p class="support">Iria non dispone di conversioni prima del recupero con questa progressione.</p>
+          <p class="support">Questa progressione non prevede conversioni prima del recupero.</p>
         {/if}
         <p class="rest-authority"><Icon name="info" size={17} /><span>Il Dungeon Master dichiara il riposo e sceglie i personaggi che ne beneficiano.</span></p>
       </section>
@@ -181,83 +202,95 @@
 
 {#if page === 'magic'}
   <section class="sheet-domain magic-domain" aria-labelledby="magic-heading">
-    <div class="section-top">
-      <h2 id="magic-heading">Magia</h2>
+    <div class="section-top"><h2 id="magic-heading">Magia</h2></div>
+    <div class="casting-sources" aria-label="Statistiche di lancio">
+      {#each castingSources.slice(0, multiclass ? 2 : 1) as source (source.name)}
+        {@const bonus = modifier(source.ability.score) + proficiencyBonus}
+        <section class="casting-source" aria-label={`Statistiche di lancio · ${source.name}`}>
+          <div class="casting-heading"><Icon name="spell-slot" size={21} /><h3>{source.name}</h3></div>
+          <dl class="metrics casting-metrics">
+            <div><dt>Caratteristica</dt><dd>{source.ability.label}</dd></div>
+            <div><dt>CD incantesimi</dt><dd>{8 + bonus}</dd></div>
+            <div><dt>Attacco</dt><dd>{signed(bonus)}</dd></div>
+          </dl>
+        </section>
+      {/each}
     </div>
-    <div class="domain-columns">
-      <div class="domain-main">
-        <section class="spell-level" aria-labelledby="cantrips-heading">
-          <div class="level-bar"><h3 id="cantrips-heading">Trucchetti</h3><span class="support">Senza slot</span></div>
-          {@render spellList(0)}
-        </section>
-        {#each ordinarySlots as pool, i (pool.name)}
-          <section class="spell-level" aria-label={`Incantesimi di livello ${spellLevels[i]}`}>
-            <div class="level-bar"><h3>Livello {spellLevels[i]}</h3>{@render slotCounter(pool)}</div>
-            {@render spellList(i + 1)}
-          </section>
-        {/each}
-      </div>
-      <aside class="domain-aside" aria-labelledby="casting-heading">
-        <section class="casting-stat">
-          <h3 id="casting-heading">Incantatrice</h3>
-          <div class="source-block">
-            <h4>Druido</h4>
-            <dl class="metrics">
-              <div><dt>Caratteristica</dt><dd>Saggezza</dd></div>
-              <div><dt>CD incantesimi</dt><dd>15</dd></div>
-              <div><dt>Attacco</dt><dd>+7</dd></div>
-            </dl>
-          </div>
-        </section>
-        {#if pactSlot}
-          <section class="pact" aria-labelledby="pact-heading">
-            <h3 id="pact-heading">Magia del Patto</h3>
-            <p class="support">Warlock 1 · Carisma</p>
-            <dl class="metrics pact-metrics"><div><dt>CD incantesimi</dt><dd>10</dd></div><div><dt>Attacco</dt><dd>+2</dd></div></dl>
-            {@render slotCounter(pactSlot)}
-            <p class="support pact-recovery"><Icon name="rest-short" size={15} /><Icon name="rest-long" size={15} /> Dopo un riposo breve o lungo</p>
+    <div class="spellbook">
+      <section class="spell-level" aria-labelledby="cantrips-heading">
+        <div class="level-bar"><h3 id="cantrips-heading">Trucchetti</h3><span class="support">Senza slot</span></div>
+        {@render spellList(0)}
+      </section>
+      {#each ordinarySlots as pool (pool.name)}
+        {#if pool.level}
+          <section class="spell-level" aria-label={`Incantesimi di livello ${pool.level}`}>
+            <div class="level-bar"><h3>Livello {pool.level}</h3>{@render slotCounter(pool)}</div>
+            {@render spellList(spellLevels[pool.level])}
           </section>
         {/if}
-      </aside>
+      {/each}
+      {#if pactSlot?.level}
+        <section class="spell-level pact" aria-labelledby="pact-heading">
+          <div class="level-bar"><h3 id="pact-heading">Magia del Patto · {pactSlot.level}</h3>{@render slotCounter(pactSlot)}</div>
+          {@render spellList(spellLevels[pactSlot.level], true)}
+          <p class="support pact-recovery"><Icon name="rest-short" size={15} /><Icon name="rest-long" size={15} /> Recupero dopo un riposo breve o lungo</p>
+        </section>
+      {/if}
     </div>
   </section>
 {:else if page === 'inventory'}
   <section class="sheet-domain inventory-domain" aria-labelledby="inventory-heading">
     <div class="section-top"><h2 id="inventory-heading">Inventario</h2></div>
     <div class="domain-columns">
-      <section class="domain-main" aria-labelledby="equipment-heading">
-        <div class="level-bar"><h3 id="equipment-heading">Equipaggiamento</h3><span class="support">Quantità</span></div>
-        <ul class="lookup-list">
-          {#each inventory as item (item.name)}
-            <li><button type="button" class="lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
-              <span class="lookup-icon"><Icon name={item.icon} size={19} /></span>
-              <span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.summary}</small></span>
-              <span class="lookup-note quantity">1</span>
-              <Icon name="chevron-right" size={15} />
-            </button></li>
-          {/each}
-        </ul>
+      <div class="domain-main">
         <section class="weapon" aria-labelledby="weapon-heading">
           <div class="level-bar"><h3 id="weapon-heading">Armi in uso</h3></div>
-          <div class="weapon-title"><Icon name="mastery" size={21} /><h4>Bastone ferrato</h4></div>
-          <dl class="metrics weapon-metrics">
-            <div><dt>A colpire</dt><dd>+3</dd></div>
-            <div><dt>Danno</dt><dd>1d6 contundenti</dd></div>
-            <div><dt>Versatile</dt><dd>1d8 a due mani</dd></div>
-            <div><dt>Maestria</dt><dd>{multiclass ? 'Abbattere' : 'Non acquisita'}</dd></div>
-          </dl>
-          <button type="button" class="shell-button" aria-haspopup="dialog" onclick={() => oninspect('Bastone ferrato')}>Dettagli dell’arma</button>
+          <ul class="weapon-list">
+            {#each weapons as { item, favorite } (item.name)}
+              <li class="weapon-card">
+                <div class="weapon-title">
+                  <button type="button" class="weapon-lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
+                    <Icon name={item.icon} size={21} /><span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.source}</small></span><Icon name="chevron-right" size={15} />
+                  </button>
+                  <FavoriteToggle name={item.name} active={favoriteIds.includes(favorite.id)} ontoggle={() => ontogglefavorite(favorite.id)} />
+                </div>
+                <dl class="metrics weapon-metrics">
+                  <div><dt>A colpire</dt><dd>{favorite.checkLabel}</dd></div>
+                  <div><dt>Danno</dt><dd>{favorite.damage} {favorite.damageType}</dd></div>
+                  {#each item.parts?.filter(part => part.label === 'Versatile') ?? [] as part (part.label)}
+                    <div><dt>{part.label}</dt><dd>{part.value}</dd></div>
+                  {/each}
+                  {#if multiclass}<div><dt>Maestria</dt><dd>Abbattere</dd></div>{/if}
+                </dl>
+              </li>
+            {/each}
+          </ul>
         </section>
-      </section>
+        <section class="equipment" aria-labelledby="equipment-heading">
+          <div class="level-bar"><h3 id="equipment-heading">Equipaggiamento</h3><span class="support">Quantità</span></div>
+          <ul class="lookup-list">
+            {#each equipment as item (item.name)}
+              <li class="lookup-row"><button type="button" class="lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
+                <span class="lookup-icon"><Icon name={item.icon} size={19} /></span>
+                <span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.summary}</small></span>
+                <span class="lookup-note quantity">{item.parts?.find(part => part.label === 'Quantità')?.value ?? '1'}</span>
+                <Icon name="chevron-right" size={15} />
+              </button></li>
+            {/each}
+          </ul>
+        </section>
+      </div>
       <aside class="domain-aside" aria-labelledby="purse-heading">
-        <h3 id="purse-heading">Borsa</h3>
-        <dl class="recoveries currency">
-          <div class="recovery-row"><dt>Platino</dt><dd>0</dd></div>
-          <div class="recovery-row"><dt>Oro</dt><dd>38</dd></div>
-          <div class="recovery-row"><dt>Electrum</dt><dd>0</dd></div>
-          <div class="recovery-row"><dt>Argento</dt><dd>14</dd></div>
-          <div class="recovery-row"><dt>Rame</dt><dd>6</dd></div>
-        </dl>
+        <div class="purse">
+          <div class="casting-heading"><Icon name="currency" size={21} /><h3 id="purse-heading">Borsa</h3></div>
+          <dl class="recoveries currency">
+            <div class="recovery-row"><dt>Platino</dt><dd>0</dd></div>
+            <div class="recovery-row"><dt>Oro</dt><dd>38</dd></div>
+            <div class="recovery-row"><dt>Electrum</dt><dd>0</dd></div>
+            <div class="recovery-row"><dt>Argento</dt><dd>14</dd></div>
+            <div class="recovery-row"><dt>Rame</dt><dd>6</dd></div>
+          </dl>
+        </div>
       </aside>
     </div>
   </section>
@@ -267,7 +300,7 @@
     <section class="profile" aria-labelledby="profile-heading">
       <div class="section-top"><h2 id="profile-heading">Profilo</h2></div>
       <div class="profile-layout">
-        <figure><img src={portrait} alt="Iria Valcorvo, elfa alta con capelli scuri e mantello verde" /></figure>
+        <figure><img src={portrait} alt={`Ritratto di ${characterName}`} /></figure>
         <div class="profile-core">
           <h3>{characterName}</h3>
           <p class="support">{classSummary(multiclass)}</p>
@@ -277,7 +310,6 @@
               <div class="recovery-row"><dt>Deroga del Dungeon Master</dt><dd>Multiclasse Warlock con Carisma 8</dd></div>{/if}
             <div class="recovery-row"><dt>Livello totale</dt><dd>5</dd></div>
             <div class="recovery-row"><dt>Background</dt><dd>Guida</dd></div>
-            <div class="recovery-row"><dt>Lingue</dt><dd>Comune, Elfico, Druidico</dd></div>
             <div class="recovery-row"><dt>Età</dt><dd>92 anni</dd></div>
             <div class="recovery-row"><dt>Aspetto</dt><dd>Capelli neri e mantello verde</dd></div>
             <div class="recovery-row"><dt>Allineamento</dt><dd>Neutrale buono</dd></div>
@@ -303,28 +335,46 @@
 {/if}
 
 <style>
-  .sheet-domain { width: min(100%, 70rem); margin-inline: auto; }
+  .sheet-domain { width: min(100%, 70rem); margin-inline-end: auto; }
   .section-top { padding-block-end: var(--space-3); border-block-end: 1px solid var(--border-strong); }
   .section-top h2 { margin: 0; font: var(--weight-regular) var(--section-size) / var(--section-line-height) var(--heading); }
   .section-top p { overflow-wrap: anywhere; margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--control-size); }
-  h3, h4 { margin: 0; font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading); }
-  h4 { font-size: 1.13rem; }
+  h3 { margin: 0; font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading); }
   .domain-columns, .rest-layout, .profile-notes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .48fr); gap: clamp(2rem, 5vw, 4.5rem); }
   .domain-main, .domain-aside, .rest-ledger, .rest-options { min-width: 0; }
   .domain-aside { padding-block-start: var(--space-4); }
   .support { color: var(--muted); font-size: var(--control-size); margin-block: var(--space-2) 0; }
   .level-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); min-height: 3.2rem; padding-block: var(--space-1); border-block-end: 1px solid var(--border-strong); }
   .level-bar .support { margin: 0; }
-  .spell-level, .weapon { margin-block-start: var(--space-3); }
-  .spell-level + .spell-level, .weapon { margin-block-start: var(--space-5); }
-  .lookup-list { list-style: none; margin: 0; padding: 0; }
-  .lookup-list li { border-block-end: 1px solid var(--border); }
+  .casting-sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: var(--space-3);
+    margin-block-start: var(--space-4);
+  }
+  .casting-source, .weapon-card, .purse {
+    padding: var(--density-padding) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+  .casting-source { border-inline-start: 2px solid color-mix(in srgb, var(--magic) 60%, var(--border)); }
+  .casting-heading { display: flex; align-items: center; gap: var(--space-2); }
+  .casting-heading :global(svg) { color: var(--accent); }
+  .casting-source .casting-heading :global(svg) { color: var(--magic); }
+  .spellbook { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--space-4) var(--space-6); margin-block-start: var(--space-4); }
+  .spell-level .level-bar { min-height: 3.35rem; }
+  .weapon { margin-block-start: var(--space-2); }
+  .equipment { margin-block-start: var(--space-4); }
+  .lookup-list, .weapon-list { list-style: none; margin: 0; padding: 0; }
+  .lookup-row { display: flex; align-items: center; gap: var(--space-1); border-block-end: 1px solid var(--border); }
   .lookup {
     display: grid;
     grid-template-columns: 2rem minmax(0, 1fr) minmax(0, max-content) auto;
     gap: var(--space-1) var(--space-2);
     align-items: center;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     min-height: var(--control-min);
     padding: var(--density-padding) var(--space-1);
     border: 0;
@@ -338,8 +388,8 @@
   .lookup-icon { color: var(--accent); display: grid; place-items: center; }
   .magic-domain .lookup-icon { color: var(--magic); }
   .lookup-main { display: grid; gap: .14rem; min-width: 0; }
-  .lookup-name { color: var(--ink); font: var(--weight-regular) 1.12rem / 1.2 var(--heading); }
-  .lookup small, .lookup-note { font-size: var(--caption-size); }
+  .lookup-name { color: var(--ink); font: var(--weight-regular) 1.12rem / 1.2 var(--heading); overflow-wrap: anywhere; }
+  .lookup small, .weapon-lookup small, .lookup-note { font-size: var(--caption-size); }
   .lookup-note { text-align: end; }
   .quantity { color: var(--ink); font-variant-numeric: var(--numeric); }
   .slot-counter {
@@ -357,24 +407,42 @@
     font: var(--weight-medium) var(--caption-size) / var(--caption-line-height) var(--sans);
   }
   .slot-counter:hover { border-color: var(--magic); color: var(--ink); }
-  .source-block, .pact { margin-block-start: var(--space-3); padding: var(--space-3) var(--space-4); border-inline-start: 2px solid var(--magic); background: var(--surface); }
-  .pact { margin-block-start: var(--space-5); }
-  .pact .slot-counter { background: var(--bg); margin-block-start: var(--space-3); }
+  .pact .level-bar { border-color: color-mix(in srgb, var(--magic) 62%, var(--border)); }
   .pact-recovery { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
   .metrics { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: var(--space-2) 0 0; }
+  .casting-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+  .weapon-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); }
   .metrics dt { color: var(--muted); font-size: var(--caption-size); }
   .metrics dd { margin: 0; font-weight: var(--weight-semibold); font-variant-numeric: var(--numeric); }
-  .weapon-title { display: flex; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
-  .weapon-title :global(svg) { color: var(--accent); }
-  .weapon .shell-button { margin-block-start: var(--space-3); }
-  .profile-layout { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: clamp(1.25rem, 5vw, 3.75rem); margin-block-start: var(--space-5); }
+  .weapon-list { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); }
+  .weapon-card { border-inline-start: 2px solid color-mix(in srgb, var(--accent) 56%, var(--border)); }
+  .weapon-title { display: flex; align-items: center; gap: var(--space-2); }
+  .weapon-lookup {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    align-items: center;
+    text-align: start;
+    gap: var(--space-2);
+    min-height: var(--control-min);
+    min-width: 0;
+    padding: var(--space-1);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+  }
+  .weapon-lookup:hover { background: var(--raised); }
+  .weapon-lookup > :global(svg:first-child) { color: var(--accent); }
+  .profile-layout { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: clamp(1.25rem, 5vw, 3.75rem); margin-block-start: var(--space-4); }
   .profile-layout figure { margin: 0; }
   .profile-layout img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; object-position: center 36%; border: 1px solid var(--border-strong); border-radius: var(--radius-panel); }
   .profile-core h3 { overflow-wrap: anywhere; font-size: clamp(1.35rem, 3vw, 2rem); }
   .profile-core .support { margin-block-start: var(--space-1); }
   .profile-core .identity { max-width: 35rem; }
   .profile-notes { margin-block-start: var(--space-6); }
-  .profile-notes .reading-prose { margin-block-start: var(--space-2); max-width: 40ch; }
+  .profile-notes h3 { padding-block-end: var(--space-2); border-block-end: 1px solid var(--border-strong); }
+  .profile-notes .reading-prose { margin-block-start: var(--space-2); max-width: 55ch; }
   .profile-domain > * + * { margin-block-start: clamp(1.5rem, 4vw, 3rem); }
   .rest-top h2 { scroll-margin-block: 10rem 6rem; }
   .rest-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: var(--space-3); }
@@ -403,9 +471,9 @@
   .die-choices :is(select, input) { padding: var(--space-1) var(--space-2); min-height: var(--control-min); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg); color: var(--ink); }
   .outcome { color: var(--accent); }
   .rest-authority { display: flex; align-items: start; gap: var(--space-2); margin: var(--space-4) 0 0; padding-block-start: var(--space-2); color: var(--muted); font-size: var(--control-size); }
-  .rest-authority :global(svg) { margin-top: .13rem; }
+  .rest-authority :global(svg) { flex-shrink: 0; margin-top: .13rem; }
   @media (max-width: 48rem) {
-    .domain-columns, .rest-layout, .profile-notes { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+    .domain-columns, .rest-layout, .profile-notes, .spellbook { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
     .domain-aside { padding-block-start: 0; }
   }
   @media (max-width: 36rem) {

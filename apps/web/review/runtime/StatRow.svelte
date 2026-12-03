@@ -14,7 +14,7 @@
 </script>
 
 <button type="button" class="stat-row" class:saving-throw={savingThrow} onclick={() => oninspect(stat.name)}
-  aria-label={`${stat.name}, ${total}, ${proficiencyLabels[proficiency]}`}>
+  aria-haspopup="dialog" aria-label={`${stat.name}, ${total}, ${proficiencyLabels[proficiency]}`}>
   <span class="marker" data-proficiency={proficiency} title={proficiencyLabels[proficiency]} aria-hidden="true"></span>
   <span class="name">{savingThrow ? 'Tiro salvezza' : stat.name}</span>
   <strong>{total}</strong>
@@ -27,16 +27,21 @@
     align-items: center;
     gap: var(--space-2);
     width: 100%;
-    min-height: max(2rem, calc(var(--density-gap) + 1.45rem));
+    min-height: calc(var(--density-gap) + 1.375rem);
     padding: var(--space-1) var(--space-2);
-    border: 0;
-    border-radius: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--ink);
     text-align: left;
     cursor: pointer;
   }
-  .stat-row:hover { background: var(--surface); }
+  .saving-throw {
+    margin-block-end: var(--space-1);
+    border-color: var(--border);
+    background: var(--stat-wash);
+  }
+  .stat-row:hover { background: var(--raised); }
   .stat-row:focus-visible {
     position: relative;
     z-index: 1;
@@ -69,21 +74,25 @@
     height: .88rem;
   }
   .marker[data-proficiency='double']::after {
-    inset: 2px;
-    border: 1px solid var(--accent);
+    inset: 3px;
     border-radius: inherit;
     background: var(--accent);
   }
-  .name { font-size: var(--control-size); overflow-wrap: anywhere; }
-  .saving-throw .name { color: var(--muted); font-weight: var(--weight-medium); }
+  .name {
+    font: var(--weight-regular) var(--control-size) / var(--control-line-height) var(--sans);
+    overflow-wrap: anywhere;
+  }
+  .saving-throw .name { font-weight: var(--weight-semibold); }
   strong {
     min-width: 2rem;
     color: var(--ink);
     font-size: var(--body-size);
     font-weight: var(--weight-semibold);
     font-variant-numeric: var(--numeric);
+    line-height: var(--control-line-height);
     text-align: right;
   }
+  .saving-throw strong { color: var(--accent); }
   @media (pointer: coarse) { .stat-row { min-height: var(--control-min); } }
   @media (forced-colors: active) {
     .marker { forced-color-adjust: none; border-color: ButtonText; }

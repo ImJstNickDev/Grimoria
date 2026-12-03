@@ -1,26 +1,37 @@
 <script lang="ts">
   import Icon from '../../src/ui/Icon.svelte';
+  import FavoriteToggle from './FavoriteToggle.svelte';
   import PoolCounter from './PoolCounter.svelte';
   import { capabilityGroups, capabilityPools, poolBalance, restNames, type Rest } from './capabilities';
+  import { findAttackFavorite } from './favorites';
 
-  let { multiclass, many, balances, oninspect, onrest }: {
+  let { multiclass, many, balances, favoriteIds, oninspect, onrest, ontogglefavorite }: {
     multiclass: boolean;
     many: boolean;
     balances: Record<string, number>;
+    favoriteIds: readonly string[];
     oninspect: (title: string) => void;
     onrest: (rest: Rest) => void;
+    ontogglefavorite: (id: string) => void;
   } = $props();
 
   const groups = $derived(capabilityGroups(multiclass, many));
   const pools = $derived(capabilityPools(multiclass, many));
   const rests: Rest[] = ['short', 'long'];
+  const tracked = $derived(groups.flatMap(group => group.entries).flatMap(entry => {
+    const pool = pools.find(pool => pool.name === entry.name);
+    return pool ? [{ entry, pool }] : [];
+  }));
+  const otherGroups = $derived(groups.map(group => ({
+    ...group, entries: group.entries.filter(entry => !tracked.some(item => item.entry.name === entry.name)),
+  })).filter(group => group.entries.length));
 </script>
 
 <section class="resources" aria-labelledby="runtime-resources-heading">
   <header>
     <h2 id="runtime-resources-heading" tabindex="-1">Risorse</h2>
     <div class="rest-shortcuts" aria-label="Consulta i recuperi">
-      {#each rests as rest}
+      {#each rests as rest (rest)}
         <button type="button" class="rest-shortcut" onclick={() => onrest(rest)}>
           <Icon name={rest === 'short' ? 'rest-short' : 'rest-long'} size={17} />
           <span>{restNames[rest]}</span>
@@ -28,32 +39,48 @@
       {/each}
     </div>
   </header>
+  <section class="tracked-section" aria-labelledby="tracked-heading">
+    <h3 id="tracked-heading">Usi disponibili</h3>
+    <ul class="tracked-grid">
+      {#each tracked as { entry, pool } (entry.name)}
+        <li class="tracked-card">
+          <button type="button" aria-haspopup="dialog" class="card-button" onclick={() => oninspect(entry.name)}>
+            <span class="card-icon"><Icon name={entry.icon} size={19} /></span>
+            <span class="card-heading"><span class="entry-name">{entry.name}</span><small>{entry.source}</small></span>
+            <span class="chevron"><Icon name="chevron-right" size={15} /></span>
+            <span class="entry-summary">{entry.summary}</span>
+            <span class="entry-pool"><PoolCounter {pool} current={poolBalance(pool, balances)} icon={entry.icon} /></span>
+          </button>
+          {#if pool.rest.length}
+            <div class="rest-icons" role="img" aria-label={`Recupero · ${pool.rest.map(rest => restNames[rest]).join(' e ')}`}>
+              {#each pool.rest as rest (rest)}
+                <span title={restNames[rest]}><Icon name={rest === 'short' ? 'rest-short' : 'rest-long'} size={15} /></span>
+              {/each}
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  </section>
   <div class="groups">
-    {#each groups as group (group.label)}
+    {#each otherGroups as group (group.label)}
       <section class="group" aria-label={group.label}>
         <h3>{group.label}</h3>
         <ul>
           {#each group.entries as entry (entry.name)}
-            {@const pool = pools.find(pool => pool.name === entry.name)}
-            <li class="entry" class:metered={!!pool}>
+            {@const favorite = findAttackFavorite(entry.name, multiclass)}
+            <li class="entry">
               <button type="button" aria-haspopup="dialog" class="entry-button" onclick={() => oninspect(entry.name)}>
-                <span class="entry-icon"><Icon name={entry.icon} size={19} /></span>
+                <span class="entry-icon"><Icon name={entry.icon} size={18} /></span>
                 <span class="entry-content">
                   <span class="entry-name">{entry.name}</span>
-                  <span class="entry-source">{entry.source}</span>
                   <span class="entry-summary">{entry.summary}</span>
+                  <small>{entry.source}</small>
                 </span>
-                <span class="entry-chevron"><Icon name="chevron-right" size={15} /></span>
-                {#if pool}
-                  <span class="entry-pool"><PoolCounter {pool} current={poolBalance(pool, balances)} icon={entry.icon} /></span>
-                {/if}
+                {#if !favorite}<span class="chevron"><Icon name="chevron-right" size={15} /></span>{/if}
               </button>
-              {#if pool?.rest.length}
-                <span class="rest-icons" role="img" aria-label={`Recupero · ${pool.rest.map(rest => restNames[rest]).join(' e ')}`}>
-                  {#each pool.rest as rest}
-                    <span title={restNames[rest]}><Icon name={rest === 'short' ? 'rest-short' : 'rest-long'} size={15} /></span>
-                  {/each}
-                </span>
+              {#if favorite}
+                <FavoriteToggle name={entry.name} active={favoriteIds.includes(favorite.id)} ontoggle={() => ontogglefavorite(favorite.id)} />
               {/if}
             </li>
           {/each}
@@ -64,6 +91,7 @@
 </section>
 
 <style>
+  .resources { width: min(100%, 70rem); margin-inline-end: auto; }
   .resources header {
     display: flex;
     align-items: center;
@@ -71,10 +99,11 @@
     gap: var(--space-2) var(--space-3);
     flex-wrap: wrap;
     padding-block-end: var(--space-3);
-    border-block-end: 1px solid var(--border);
+    border-block-end: 1px solid var(--border-strong);
   }
-  h2 { margin: 0; font: var(--weight-regular) var(--runtime-section-size, 1.625rem) / var(--section-line-height) var(--heading); }
-  .rest-shortcuts { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  h2 { margin: 0; font: var(--weight-regular) var(--section-size) / var(--section-line-height) var(--heading); }
+  h3 { margin: 0 0 var(--space-2); font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading); }
+  .rest-shortcuts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .rest-shortcut {
     display: inline-flex;
     align-items: center;
@@ -91,57 +120,60 @@
   }
   .rest-shortcut :global(svg) { color: var(--accent); }
   .rest-shortcut:hover { background: var(--surface); color: var(--ink); }
-  .group { padding-block-start: var(--space-4); min-width: 0; }
-  .group h3 { margin: 0 0 var(--space-2); color: var(--muted); font-size: var(--label-size); font-weight: var(--weight-semibold); }
+  .tracked-section { margin-block-start: var(--space-4); }
   ul { list-style: none; padding: 0; margin: 0; }
-  .entry { position: relative; border-block-end: 1px solid var(--border); }
-  .entry-button {
+  .tracked-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); gap: var(--space-3); }
+  .tracked-card {
     display: grid;
-    grid-template-columns: 1.55rem minmax(0, 1fr) auto;
+    grid-template-rows: 1fr auto;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-inline-start: 2px solid color-mix(in srgb, var(--accent) 56%, var(--border));
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+  .card-button, .entry-button {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
     gap: var(--space-1) var(--space-2);
-    width: 100%;
+    min-width: 0;
     min-height: var(--control-min);
-    padding: var(--space-2) var(--space-2);
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--ink);
     text-align: left;
   }
-  .entry-button:hover { background: var(--surface); }
-  .entry-button:focus-visible { outline-offset: -2px; }
-  .entry-icon { display: grid; place-items: center; width: 1.55rem; min-height: 1.55rem; color: var(--accent); }
-  .entry-content { display: grid; min-width: 0; gap: .12rem; }
-  .entry-name { font: var(--weight-regular) 1.08rem / 1.15 var(--heading); }
+  .card-button { grid-template-rows: auto 1fr auto; padding: var(--density-padding) var(--space-3) var(--space-2); }
+  .card-button:hover, .entry-button:hover { background: var(--raised); }
+  .card-button:focus-visible, .entry-button:focus-visible { outline-offset: -2px; }
+  .card-icon, .entry-icon { display: grid; place-items: center; color: var(--accent); }
+  .card-icon { width: 2.2rem; height: 2.2rem; border-radius: 50%; background: color-mix(in srgb, var(--accent) 13%, transparent); }
+  .entry-icon { width: 1.55rem; min-height: 1.55rem; }
+  .card-heading, .entry-content { display: grid; min-width: 0; gap: .16rem; }
+  .entry-name { font: var(--weight-regular) 1.12rem / 1.18 var(--heading); }
   .entry-summary { font-size: var(--control-size); }
-  .entry-source { order: 2; }
-  .entry-source, .entry-chevron { color: var(--muted); font-size: var(--caption-size); }
-  .metered { margin-block: var(--space-1); border: 0; }
-  .metered .entry-button {
-    grid-template-columns: 2rem minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-2);
-    padding: var(--density-padding) var(--space-3);
-    border-radius: var(--radius-panel);
-    border: 1px solid var(--border);
-    border-inline-start: 2px solid color-mix(in srgb, var(--accent) 56%, var(--border));
-    background: var(--surface);
-  }
-  .metered .entry-button:hover { background: var(--raised); border-color: var(--border-strong); }
-  .metered .entry-icon { width: 2rem; height: 2rem; background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 50%; }
-  .metered .entry-name { font-size: 1.15rem; padding-inline-end: 2.45rem; }
-  .metered .entry-chevron { align-self: start; }
-  .entry-pool { grid-column: 2 / span 2; display: flex; align-items: center; min-height: 22px; }
-  .rest-icons {
-    position: absolute;
-    inset: calc(var(--density-padding) + 2px) calc(var(--space-3) + 1.35rem) auto auto;
+  .card-button .entry-summary { grid-column: 2 / -1; }
+  small, .chevron { color: var(--muted); font-size: var(--caption-size); }
+  .entry-pool { grid-column: 2 / -1; display: flex; padding-block-start: var(--space-1); }
+  .rest-icons { display: flex; gap: var(--space-1); align-items: center; color: var(--muted); padding: 0 var(--space-3) var(--space-2); justify-content: end; }
+  .rest-icons span { display: flex; }
+  .groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-6); margin-block-start: var(--space-5); }
+  .group { min-width: 0; }
+  .group > ul { display: grid; gap: var(--space-1); }
+  .entry {
     display: flex;
     align-items: center;
-    gap: .18rem;
-    color: var(--muted);
+    gap: var(--space-1);
+    padding-inline-end: var(--space-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--surface) 60%, var(--bg));
   }
-  .rest-icons span { display: flex; }
-  @media (pointer: coarse) {
-    .rest-shortcut { min-height: var(--control-min); }
-  }
+  .entry-button { flex: 1; padding: var(--space-2); }
+  @media (max-width: 52rem) { .tracked-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 42rem) { .groups { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 34rem) { .tracked-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (pointer: coarse) { .rest-shortcut { min-height: var(--control-min); } }
 </style>

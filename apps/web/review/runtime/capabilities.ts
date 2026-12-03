@@ -1,5 +1,7 @@
 import type { IconName } from '../../src/ui/Icon.svelte';
 
+import { favoriteAttackParts, findAttackFavorite, offensiveTrait } from './favorites';
+
 export type Rest = 'short' | 'long';
 export type Detail = {
   description: string;
@@ -152,6 +154,7 @@ export function capabilityGroups(multiclass: boolean, many: boolean): Capability
       description: multiclass ? 'Iria ha imparato due trucchetti da Druido e una formula di 1° livello che può usare una volta gratuitamente tra due riposi lunghi.' : 'Per le prove di Percezione Iria applica due volte il bonus di competenza. Ha inoltre acquisito competenza in Indagare.',
     }] },
     { label: 'Altre fonti', entries: [
+      offensiveTrait,
       { name: 'Resistenza al tagliente', source: 'Decisione del Dungeon Master', icon: 'damage-slashing',
         summary: 'Si applica solo se confermata al tavolo.',
         description: 'Il Dungeon Master decide se la resistenza si applica al colpo. Se l’applicabilità resta da stabilire, inserisci nei PF il danno finale concordato al tavolo.',
@@ -211,6 +214,13 @@ export function capabilityDetails(multiclass: boolean, many = false): Record<str
       parts: [...(details['Bastone ferrato'].parts ?? []), { label: 'Maestria', value: 'Abbattere' }],
       description: 'Iria padroneggia la maestria Abbattere. Quando colpisce con il bastone può costringere il bersaglio a un tiro salvezza di Costituzione per evitare di cadere prono.',
     };
+  }
+  for (const entry of [...spells, ...inventory]) {
+    const favorite = findAttackFavorite(entry.name, multiclass);
+    if (!favorite) continue;
+    const projected = favoriteAttackParts(favorite);
+    const retained = (details[entry.name].parts ?? []).filter(part => !projected.some(stat => stat.label === part.label));
+    details[entry.name] = { ...details[entry.name], parts: [...retained, ...projected] };
   }
   details['Conversioni di Forma Selvatica'] = details['Rinascita Selvatica'] ?? {
     source: 'Druido · livello 5',

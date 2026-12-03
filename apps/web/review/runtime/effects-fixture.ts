@@ -26,6 +26,14 @@ const concentrating: ReviewEffect = {
 
 const independent: ReviewEffect[] = [
   {
+    id: 'guado-aspect',
+    name: 'Aspetto del guardiano',
+    source: 'Sigillo del guardiano del guado',
+    icon: 'size',
+    description: 'Il sigillo amplia la statura di Iria finché il suo potere resta attivo.',
+    modifiers: ['La taglia diventa Grande.'],
+  },
+  {
     id: 'ember-dew',
     name: 'Protezione dalla brace',
     source: 'Rugiada di brace',

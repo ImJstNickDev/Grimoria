@@ -1,6 +1,6 @@
-# Revisione RPG Companion · Checkpoint A2
+# Revisione RPG Companion · Checkpoint A3
 
-Questa superficie apre la scheda sintetica di Iria Valcorvo. Da Generale, il nome apre Profilo, la stella apre Ispirazione, i PF aprono il dialogo di danno e cura, l’icona a destra apre gli effetti. Nella zona Caratteristiche un tocco sul valore ne mostra il calcolo. Le capacità che hanno utilizzi espongono il saldo. Gli slot si consultano in Magia accanto al livello. Le due scorciatoie di riposo raggiungono il riepilogo personale in Profilo.
+Il prototipo apre la scheda sintetica di Iria Valcorvo e offre cinque sottotab in ordine, Generale, Risorse, Magia, Inventario e Profilo. Il nome apre Profilo, la stella apre Ispirazione, i PF aprono il dialogo di danno e cura e l’icona a destra apre Effetti. In Generale i dadi vita sotto ai PF sono rappresentati da glifi. Gli indicatori di CA, INI, VEL e Taglia, i badge e i valori delle card aprono i rispettivi dettagli. I preferiti offensivi aprono gli stessi dettagli delle voci contrassegnate in Inventario, Magia e Risorse. Risorse raccoglie le capacità e i loro contatori. Gli slot si consultano in Magia accanto al livello. Le due scorciatoie di riposo raggiungono il riepilogo personale in Profilo.
 
 ## Avvio
 
@@ -19,7 +19,7 @@ npx --no-install vite build --config apps/web/review/vite.config.ts
 python -m http.server 5188 --bind 127.0.0.1 --directory apps/web/review/dist
 ```
 
-Nell’edizione statica aprire `/review/runtime/` sulla porta 5188. I font, le icone e l’artwork vengono serviti localmente. Il ritratto è un’illustrazione originale realizzata per la fixture.
+Nella build statica locale aprire `/review/runtime/` sulla porta 5188. Nel pacchetto di revisione distribuito il prototipo compilato si raggiunge da `/review/a3/`. I font, le icone e l’artwork vengono serviti localmente. Il ritratto è un’illustrazione originale realizzata per la fixture.
 
 ## Scenari
 
@@ -29,7 +29,8 @@ Il comando **Prototipo** nella barra della campagna permette di cambiare tema, d
 | --- | --- |
 | `theme=light`, `density=compact` | Tema Celestia, densità Compact. I predefiniti sono Shadowfell e Comfortable. |
 | `character=multi&many=1` | Druido 3 / Guerriero 1 / Warlock 1 con capacità aggiuntive, due tipi di dado vita e Magia del Patto. |
-| `tab=magic`, `tab=inventory`, `tab=profile` | Apertura di una sottotab con testata compatta. |
+| `tab=resources`, `tab=magic`, `tab=inventory`, `tab=profile` | Apertura di una sottotab con testata compatta. |
+| `favorites=none` | Generale senza preferiti offensivi. Contrassegnare le opzioni da Inventario, Magia o Risorse per popolarli. |
 | `rest=short`, `rest=long` | Profilo con riepilogo del riposo scelto. |
 | `panel=effects&effects=many&combat=1` | Pannello con più effetti e durata in round per gli effetti pertinenti. `effects=none` e `effects=one` aprono gli altri scenari. |
 | `state=down`, `inspired=0` | Personaggio a 0 PF, Ispirazione assente. |

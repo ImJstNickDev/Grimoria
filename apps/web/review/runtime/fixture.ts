@@ -1,3 +1,5 @@
+import type { ReviewEffect } from './effects-fixture';
+
 export type Proficiency = 'none' | 'half' | 'full' | 'double';
 
 export const proficiencyLabels: Record<Proficiency, string> = {
@@ -50,7 +52,12 @@ const skillEntries: CheckStat[] = [
   { name: 'Storia', ability: 'INT', description: 'Ricordare eventi, popoli e personaggi del passato.' },
 ];
 
-export const skills = [...skillEntries].sort((a, b) => a.name.localeCompare(b.name, 'it'));
+const skills = [...skillEntries].sort((a, b) => a.name.localeCompare(b.name, 'it'));
+const multiclassSkills = skills.map((skill): CheckStat => {
+  if (skill.name === 'Percezione') return { ...skill, proficiency: 'full', source: 'Druido · competenza iniziale' };
+  if (skill.name === 'Indagare') return { ...skill, proficiency: 'none', source: undefined };
+  return skill;
+});
 
 const savingThrowDescriptions: Record<AbilityCode, string> = {
   FOR: 'Resistere a una forza che ti spinge, ti trascina o ti trattiene.',
@@ -99,22 +106,31 @@ export function checkTotal(check: CheckStat): number {
   return modifier(governingAbility(check).score) + proficiencyContribution(check.proficiency);
 }
 
-const perception = skillEntries.find((skill) => skill.name === 'Percezione')!;
-export const passivePerception = 10 + checkTotal(perception);
+const passivePerceptionBase = 10;
+const passiveAdvantageBonus = 5;
+
+export function getStatChecks(multiclass = false) {
+  const sheetSkills = multiclass ? multiclassSkills : skills;
+  const perception = sheetSkills.find((skill) => skill.name === 'Percezione')!;
+  return { skills: sheetSkills, perception, passivePerception: passivePerceptionBase + checkTotal(perception) };
+}
 
 type DetailPart = { label: string; value: string };
 type StatDetail = { description: string; parts?: DetailPart[]; source?: string };
+const sheetSource = 'Scheda sintetica di Iria Valcorvo · rev. 1';
 
-const abilityDetails = abilities.map((ability) => [
+const abilityDetails = abilities.map((ability): [string, StatDetail] => [
   ability.label,
   {
     description: ability.description,
     parts: [
       { label: 'Punteggio', value: String(ability.score) },
       { label: 'Modificatore', value: signed(modifier(ability.score)) },
+      { label: 'Calcolo', value: '(punteggio − 10) ÷ 2, arrotondato per difetto' },
     ],
+    source: sheetSource,
   },
-] as const);
+]);
 
 function checkParts(check: CheckStat): DetailPart[] {
   const ability = governingAbility(check);
@@ -133,29 +149,76 @@ function checkParts(check: CheckStat): DetailPart[] {
         { label: 'Maestria', value: signed(proficiencyBonus) },
       );
       break;
+    default:
+      parts.push({ label: 'Senza competenza', value: signed(0) });
   }
 
   return parts;
 }
 
-const checkDetails = [...skills, ...savingThrows].map((check) => [
-  check.name,
-  {
-    description: check.description,
-    parts: [...checkParts(check), { label: 'Bonus effettivo', value: signed(checkTotal(check)) }],
-    source: check.source,
-  },
-] as const);
+export function getStatDetails(multiclass = false, effects: readonly ReviewEffect[] = []): Record<string, StatDetail> {
+  const { skills: sheetSkills, perception, passivePerception } = getStatChecks(multiclass);
+  const effectsById = new Map(effects.map((effect) => [effect.id, effect]));
+  const details: Record<string, StatDetail> = Object.fromEntries(abilityDetails);
 
-export const statDetails: Record<string, StatDetail> = {
-  ...Object.fromEntries([...abilityDetails, ...checkDetails]),
-  'Bonus di competenza': {
+  function conditionalParts(...ids: string[]): DetailPart[] {
+    const parts: DetailPart[] = [];
+    for (const id of ids) {
+      const effect = effectsById.get(id);
+      if (effect) parts.push({
+        label: `${effect.name} · ${effect.source}`,
+        value: effect.modifiers.join(' '),
+      });
+    }
+    return parts;
+  }
+
+  for (const check of sheetSkills) {
+    details[check.name] = {
+      description: check.description,
+      parts: [
+        ...checkParts(check),
+        { label: 'Bonus effettivo', value: signed(checkTotal(check)) },
+        ...(check === perception ? conditionalParts('twilight-sight') : []),
+      ],
+      source: check.source ? `${check.source} · ${sheetSource}` : sheetSource,
+    };
+  }
+
+  for (const check of savingThrows) {
+    const effectIds = ['silver-garland'];
+    if (check.ability === 'FOR') effectIds.push('root-charm');
+    if (check.ability === 'COS') effectIds.push('wind-ward');
+    details[check.name] = {
+      description: check.description,
+      parts: [
+        ...checkParts(check),
+        { label: 'Bonus effettivo', value: signed(checkTotal(check)) },
+        ...conditionalParts(...effectIds),
+      ],
+      source: check.source ? `${check.source} · competenza iniziale · ${sheetSource}` : sheetSource,
+    };
+  }
+
+  details['Bonus di competenza'] = {
     description: 'Si aggiunge alle prove e ai tiri salvezza per cui il personaggio possiede la relativa competenza. Con Maestria, il contributo è doppio.',
     parts: [{ label: 'Bonus al livello 5', value: signed(proficiencyBonus) }],
-    source: 'Progressione del personaggio',
-  },
-  'Percezione passiva': {
+    source: `Progressione del personaggio · ${sheetSource}`,
+  };
+
+  details['Percezione passiva'] = {
+    source: details.Percezione.source,
     description: 'Indica quanto il personaggio può notare senza effettuare una prova attiva di Percezione.',
-    parts: [{ label: 'Valore base', value: '10' }, ...checkParts(perception), { label: 'Valore effettivo', value: String(passivePerception) }],
-  },
-};
+    parts: [
+      { label: 'Valore base', value: String(passivePerceptionBase) },
+      ...checkParts(perception),
+      { label: 'Valore effettivo', value: String(passivePerception) },
+      ...conditionalParts('watcher'),
+      ...conditionalParts('twilight-sight').map((part) => ({
+        ...part,
+        value: `${part.value} Quando il vantaggio si applica e si usa la Percezione passiva, il valore passivo aumenta di ${passiveAdvantageBonus}.`,
+      })),
+    ],
+  };
+  return details;
+}

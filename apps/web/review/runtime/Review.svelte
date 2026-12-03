@@ -9,18 +9,22 @@
   import LifeState from './LifeState.svelte';
   import DeathDialog from './DeathDialog.svelte';
   import Stats from './Stats.svelte';
+  import SecondarySections from './SecondarySections.svelte';
+  import {defaultFavoriteIds, findAttackFavorite} from './favorites';
+  import {getHeaderMetrics, headerMetricDetails} from './header-sheet-metrics';
+  import portraitUrl from './portrait.webp';
   import Resources from './Resources.svelte';
   import SheetPages from './SheetPages.svelte';
   import EffectHud from './EffectHud.svelte';
   import {getReviewEffects, type EffectMode} from './effects-fixture';
   import {capabilityDetails, capabilityPools, type Rest} from './capabilities';
-  import {statDetails} from './fixture';
+  import {getStatDetails} from './fixture';
   import HealthDialog from './HealthDialog.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
   import './review.css';
 
   const pages = [
-    {id:'general', name:'Generale'}, {id:'magic', name:'Magia'},
+    {id:'general', name:'Generale'}, {id:'resources', name:'Risorse'}, {id:'magic', name:'Magia'},
     {id:'inventory', name:'Inventario'}, {id:'profile', name:'Profilo'}
   ] as const;
   type Page = typeof pages[number]['id'];
@@ -43,7 +47,8 @@
   let roundsSuspended = $state(false);
   let effectsMode = $state<EffectMode>(initialEffects === 'none' || initialEffects === 'many' || initialEffects === 'one' ? initialEffects : startedDown ? 'many' : 'one');
   let concentrationEnded = $state(startedDown);
-  let effectCount = $derived(getReviewEffects(effectsMode, concentrationEnded).length);
+  let activeEffects = $derived(getReviewEffects(effectsMode, concentrationEnded));
+  let effectCount = $derived(activeEffects.length);
   let hp = $state(startedDown ? 0 : 38);
   let temp = $state(startedDown ? 0 : 5);
   let down = $derived(hp === 0);
@@ -57,12 +62,55 @@
   let collapsed = $state(false);
   let sentinel = $state<HTMLDivElement>();
   let tabStrip = $state<HTMLElement>();
+  let tabShell = $state<HTMLElement>();
+  let tabOverflow = $state(false);
+  let tabAtEnd = $state(false);
+  function updateTabEdge() {
+    if (tabStrip) tabAtEnd = tabStrip.scrollLeft + tabStrip.clientWidth >= tabStrip.scrollWidth - 2;
+  }
+  $effect(() => {
+    const strip = tabStrip;
+    const shell = tabShell;
+    if (!strip || !shell || forcedLive) return;
+    function measure() {
+      if (!strip || !shell) return;
+      const children = [...strip.children] as HTMLElement[];
+      const first = children[0], last = children.at(-1);
+      if (first && last) tabOverflow = last.offsetLeft + last.offsetWidth - first.offsetLeft > shell.clientWidth + 1;
+      updateTabEdge();
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(shell);
+    observer.observe(strip);
+    for (const child of strip.children) observer.observe(child);
+    measure();
+    return () => observer.disconnect();
+  });
+  function revealTab(id: Page) {
+    const active = document.getElementById('tab-' + id);
+    if (!tabStrip || !active) return;
+    const left = active.getBoundingClientRect().left - tabStrip.getBoundingClientRect().left;
+    if (left < 0) tabStrip.scrollLeft += left;
+    else if (left + active.offsetWidth > tabStrip.clientWidth) tabStrip.scrollLeft += left + active.offsetWidth - tabStrip.clientWidth;
+    updateTabEdge();
+  }
+  function shiftTabs() {
+    if (!tabStrip) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    tabStrip.scrollBy({left: (tabAtEnd ? -1 : 1) * tabStrip.clientWidth * .85, behavior: reduced ? 'instant' : 'smooth'});
+  }
   let stateHeading = $state<HTMLHeadingElement>();
   let liveHeading = $state<HTMLHeadingElement>();
   let lastGeneralScroll = 0;
   let balances = $state<Record<string, number>>({});
   let pools = $derived(capabilityPools(multiclass, many));
-  let details = $derived({...statDetails, ...capabilityDetails(multiclass, many)});
+  let headerMetrics = $derived(getHeaderMetrics(activeEffects, down));
+  let details = $derived({...getStatDetails(multiclass, activeEffects), ...capabilityDetails(multiclass, many), ...headerMetricDetails(headerMetrics)});
+  let favoriteIds = $state<string[]>(query.get('favorites') === 'none' ? [] : [...defaultFavoriteIds]);
+  function toggleFavorite(id: string) {
+    if (!findAttackFavorite(id, multiclass)) return;
+    favoriteIds = favoriteIds.includes(id) ? favoriteIds.filter(value => value !== id) : [...favoriteIds, id];
+  }
   let pool = $derived(pools.find(row => row.name === detail));
   let entry = $derived(details[detail]);
   let successes = $state(2);
@@ -155,6 +203,7 @@
     rest = null;
     collapsed = false;
     await tick();
+    revealTab(id);
     window.scrollTo({top:id === 'general' ? lastGeneralScroll : 0, behavior:'instant'});
   }
   async function openRest(target: Rest) {
@@ -173,12 +222,7 @@
     void selectPage(pages[next].id).then(() => {
       const button = tabStrip?.querySelectorAll('button')[next];
       button?.focus({preventScroll:true});
-      if (button && tabStrip) {
-        const offset = button.offsetLeft - tabStrip.offsetLeft;
-        if (offset < tabStrip.scrollLeft) tabStrip.scrollLeft = offset;
-        else if (offset + button.offsetWidth > tabStrip.scrollLeft + tabStrip.clientWidth)
-          tabStrip.scrollLeft = offset + button.offsetWidth - tabStrip.clientWidth;
-      }
+      revealTab(pages[next].id);
     });
   }
   function changeBalances(changes: Record<string,number>) {
@@ -210,7 +254,7 @@
 </script>
 
 {#snippet hero(compact = false)}
-  <Hero {compact} {down} {hp} {temp} {inspired} {characterName} {effectCount} {multiclass} {balances}
+  <Hero metrics={headerMetrics} {compact} {down} {hp} {temp} {inspired} {characterName} {effectCount} {multiclass} {balances}
     onhealth={()=>healthOpen=true} oninspect={inspect} onprofile={openProfile} oneffects={()=>effectsOpen=true} />
 {/snippet}
 
@@ -221,19 +265,23 @@
       <button class="review-settings" type="button" aria-label="Impostazioni del prototipo" aria-haspopup="dialog" onclick={()=>options = true}><SlidersHorizontal size={18}/><span>Prototipo</span></button>
     </div>
   </header>
-  <main id="review-sheet" class="companion-page" class:down>
+  <main id="review-sheet" class="companion-page" class:general={page === 'general'} class:down>
     {#if page === 'general'}
       <div class="hero-extended" inert={collapsed}>{@render hero()}</div>
       <div class="compact-threshold" bind:this={sentinel}></div>
+      <div class="body-art" aria-hidden="true"><img src={portraitUrl} width="480" height="640" alt="" fetchpriority="high"/></div>
     {/if}
     <div class="pinned" class:overlay={collapsed && page === 'general'}>
       <div class="pinned-content">
         {#if page !== 'general' || collapsed}{@render hero(true)}{/if}
-        <div class="sheet-tabs" role="tablist" aria-label="Sezioni della scheda" bind:this={tabStrip}>
+        <div class="tab-shell" bind:this={tabShell}>
+        <div class="sheet-tabs" onscroll={updateTabEdge} role="tablist" aria-label="Sezioni della scheda" bind:this={tabStrip}>
           {#each pages as p,index}
             <button type="button" id={'tab-'+p.id} role="tab" aria-selected={page === p.id} aria-controls="sheet-content" tabindex={page === p.id ? 0 : -1}
               onkeydown={(e)=>moveTab(e,index)} onclick={()=>selectPage(p.id)}>{p.name}</button>
           {/each}
+        </div>
+        {#if tabOverflow}<button type="button" class="tab-shift" onclick={shiftTabs} aria-label={tabAtEnd ? 'Mostra le prime sezioni' : 'Mostra altre sezioni'}><Icon name={tabAtEnd ? 'chevron-left' : 'chevron-right'} size={18}/></button>{/if}
         </div>
       </div>
     </div>
@@ -244,12 +292,14 @@
             <section class="condition-note"><h2 tabindex="-1" bind:this={stateHeading}>{life === 'stable' ? 'Stabilizzata' : 'Decisione del Dungeon Master'}</h2><p>{life === 'stable' ? 'I tiri salvezza contro morte sono sospesi.' : 'La morte definitiva richiede la conferma del Dungeon Master.'}</p></section>
           {:else}<LifeState {successes} {failures} oninspect={inspect}/>{/if}
         {/if}
-        <div class="character-spread">
-          <Stats oninspect={inspect}/>
-          <Resources {multiclass} {many} {balances} oninspect={inspect} onrest={openRest}/>
+        <div class="general-primary">
+          <Stats {multiclass} oninspect={inspect}/>
         </div>
+        <SecondarySections {favoriteIds} {multiclass} oninspect={inspect} onremovefavorite={toggleFavorite}/>
+      {:else if page === 'resources'}
+        <Resources {favoriteIds} ontogglefavorite={toggleFavorite} {multiclass} {many} {balances} oninspect={inspect} onrest={openRest}/>
       {:else}
-        <SheetPages {characterName} {hp} {page} {rest} {multiclass} {many} {balances} oninspect={inspect} onbalances={changeBalances}/>
+        <SheetPages {favoriteIds} ontogglefavorite={toggleFavorite} {characterName} {hp} {page} {rest} {multiclass} {many} {balances} oninspect={inspect} onbalances={changeBalances}/>
       {/if}
     </div>
   </main>
