@@ -280,8 +280,11 @@
   }
 
 
+  .health { --current-hp: #b077de; }
+  :global(html[data-theme="light"]) .health { --current-hp: #663091; }
+
   .health strong {
-    color: var(--magic);
+    color: var(--current-hp);
     font-size: clamp(1.75rem, 3cqi, 2.25rem);
     font-weight: var(--weight-semibold);
     line-height: 1.15;

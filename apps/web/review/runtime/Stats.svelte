@@ -93,6 +93,7 @@
   .stats {
     min-width: 0;
     container-type: inline-size;
+    --stat-wash: color-mix(in srgb, var(--accent) 8%, transparent);
     --stat-trim: color-mix(in srgb, var(--accent) 22%, var(--border-strong));
   }
   .visually-hidden {
