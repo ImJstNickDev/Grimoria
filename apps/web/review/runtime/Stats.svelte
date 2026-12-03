@@ -1,12 +1,23 @@
 <script lang="ts">
+  import folio from './folio.svg?raw';
+  import plaque from './plaque.svg?raw';
   import AbilityIndicator from './AbilityIndicator.svelte';
   import StatRow from './StatRow.svelte';
   import { abilities, getStatChecks, proficiencyBonus, savingThrows, signed, type Ability } from './fixture';
 
   import type { HeaderMetric } from './header-sheet-metrics';
 
-  let { multiclass = false, metrics, oninspect }: { metrics: readonly HeaderMetric[]; multiclass?: boolean; oninspect: (title: string) => void } = $props();
+  let { multiclass = false, metrics, theme, oninspect }: { theme: 'light' | 'dark'; metrics: readonly HeaderMetric[]; multiclass?: boolean; oninspect: (title: string) => void } = $props();
 
+  // External SVG images can see the system theme instead of the sheet theme in WebKit.
+  function frameImage(svg: string, color: string, hover = false) {
+    const paper = svg.replace('fill="#201d24"', `fill="${color}"`);
+    const image = hover ? paper.replace('fill-opacity=".58"', 'fill-opacity=".1"') : paper;
+    return `url("data:image/svg+xml,${encodeURIComponent(image)}")`;
+  }
+
+  let paper = $derived(theme === 'light' ? '#fff9ef' : '#201d24');
+  let accent = $derived(theme === 'light' ? '#744b23' : '#dfb883');
   const statChecks = $derived(getStatChecks(multiclass));
   const indicators = $derived<{ title: string; label: [string, string]; value: string }[]>([
     { title: 'Bonus di competenza', label: ['Bonus', 'Competenza'], value: signed(proficiencyBonus) },
@@ -32,7 +43,8 @@
   })));
 </script>
 
-<section class="stats" aria-labelledby="runtime-ability-heading">
+<section class="stats" style:--folio-image={frameImage(folio, paper)}
+  style:--plaque-image={frameImage(plaque, paper)} style:--plaque-hover={frameImage(plaque, accent, true)} aria-labelledby="runtime-ability-heading">
   <h2 id="runtime-ability-heading" class="visually-hidden">Caratteristiche</h2>
 
   <div class="metric-strip">
@@ -110,7 +122,7 @@
     inset: 0;
     pointer-events: none;
     border: 20px solid transparent;
-    border-image: url('./folio.svg') 20 fill / 18px / 0 stretch;
+    border-image: var(--folio-image) 20 fill / 18px / 0 stretch;
   }
   .ability-card {
     padding: var(--space-2) var(--space-3) var(--space-4);
@@ -146,8 +158,8 @@
     border: 0;
     color: var(--ink);
   }
-  .derived-indicator::after { border-image: url('./plaque.svg') 14 fill / 12px / 0 stretch; }
-  .derived-indicator:hover::after { border-image-source: url('./plaque.svg#hover'); }
+  .derived-indicator::after { border-image: var(--plaque-image) 14 fill / 12px / 0 stretch; }
+  .derived-indicator:hover::after { border-image-source: var(--plaque-hover); }
   .derived-value {
     grid-area: 1 / 1;
     justify-self: center;

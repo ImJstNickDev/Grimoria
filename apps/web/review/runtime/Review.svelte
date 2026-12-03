@@ -40,7 +40,7 @@
   const inspiration = 'Ispirazione eroica';
   const death = 'Tiri salvezza contro morte';
 
-  let theme = $state(query.get('theme') === 'light' ? 'light' : 'dark');
+  let theme = $state<'light' | 'dark'>(query.get('theme') === 'light' ? 'light' : 'dark');
   let density = $state(query.get('density') === 'compact' ? 'compact' : 'comfortable');
   let multiclass = $state(query.get('character') === 'multi');
   let many = $state(query.get('many') === '1');
@@ -346,7 +346,7 @@
     <div id="sheet-content" bind:this={sheetContent} role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
       {#if page === 'general'}
         <div class="general-primary">
-          <Stats metrics={headerMetrics} {multiclass} oninspect={inspect}/>
+          <Stats {theme} metrics={headerMetrics} {multiclass} oninspect={inspect}/>
         </div>
         <SecondarySections {favoriteIds} {multiclass} oninspect={inspect}/>
       {:else if page === 'resources'}
