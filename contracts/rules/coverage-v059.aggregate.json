@@ -14,7 +14,7 @@
     "integration": 15,
     "legacyUnreconciled": 51,
     "platform": 4,
-    "qualification": 6,
+    "qualification": 4,
     "regression": 0
   },
   "entityReviews": {
@@ -41,15 +41,15 @@
   "levels": {
     "L0": 10,
     "L1": 5,
-    "L2": 1,
-    "L3": 6,
-    "L4": 0
+    "L2": 0,
+    "L3": 5,
+    "L4": 2
   },
   "missingProofObligations": 0,
   "modes": {
     "assisted": 0,
-    "automatic": 0,
-    "interactive": 7,
+    "automatic": 2,
+    "interactive": 5,
     "manual-uncovered": 14,
     "not-applicable": 1
   },
