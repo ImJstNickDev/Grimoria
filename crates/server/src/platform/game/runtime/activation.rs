@@ -17,7 +17,7 @@ use crate::platform::{
 struct CatalogRule {
     release_id: Uuid,
     entry_id: String,
-    definition: DbJson<Definition>,
+    definition: Value,
     resource_release_id: Option<Uuid>,
     resource_entry_id: Option<String>,
 }
@@ -72,17 +72,19 @@ async fn declared<'a>(
     .await?;
     let mut result = Vec::new();
     for row in definitions {
-        let Some(source) = acquired
+        let source = acquired
             .iter()
             .copied()
             .find(|pin| pin.release_id == row.release_id && pin.entry_id == row.entry_id)
-        else {
-            continue;
-        };
-        let DbJson(definition) = row.definition;
-        if definition.trigger != Trigger::Activate || definition.validate().is_err() {
-            continue;
+            .ok_or_else(Problem::internal)?;
+        let unsupported =
+            || Problem::conflict("La revisione acquisita della capacità non è interpretabile.");
+        let definition: Definition =
+            serde_json::from_value(row.definition).map_err(|_| unsupported())?;
+        if definition.trigger != Trigger::Activate {
+            return Err(unsupported());
         }
+        definition.validate().map_err(|_| unsupported())?;
         let resource = references.iter().find(|pin| {
             Some(pin.release_id) == row.resource_release_id
                 && Some(pin.entry_id.as_str()) == row.resource_entry_id.as_deref()

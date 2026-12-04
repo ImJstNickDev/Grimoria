@@ -265,26 +265,30 @@ async fn imported_ability_shares_turn_resource_effect_and_rest_authority(db: PgP
     let assign = runtime_command(
         &bag,
         json!({
-            "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
-            "item":{"name":"Scudo trascritto","mechanics":{"kind":"shield","data":{"armorBonus":1}}}}
+        "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+        "item":{"name":"Oggetto trascritto","mechanics":{"kind":"shield","data":{"armorBonus":1}},
+        "secrets":[{"field":"mechanics","label":"Classificazione privata dello scudo"}]}}
         }),
     );
     let (status, received) = request(&f, dm, Method::POST, &inventory, Some(assign)).await;
     assert_eq!(status, StatusCode::OK, "{received}");
     let (_, carrying) = request(&f, player, Method::GET, &runtime, None).await;
     assert_eq!(carrying["activations"][0]["active"], true);
-    let (_, bag) = request(&f, player, Method::GET, &inventory, None).await;
+    let (_, bag) = request(&f, dm, Method::GET, &inventory, None).await;
     let equip = runtime_command(
         &bag,
         json!({
             "kind":"equip","itemId":received["itemId"],"equipped":true
         }),
     );
-    let (status, equipped) = request(&f, player, Method::POST, &inventory, Some(equip)).await;
+    let (status, equipped) = request(&f, dm, Method::POST, &inventory, Some(equip)).await;
     assert_eq!(status, StatusCode::OK, "{equipped}");
     let (_, stopped) = request(&f, player, Method::GET, &runtime, None).await;
     assert_eq!(stopped["activations"][0]["active"], false);
     assert_eq!(stopped["activations"][0]["blockedReason"], "requirements");
+    let projected = stopped["activations"].to_string();
+    assert!(!projected.contains("Classificazione privata"));
+    assert!(!projected.contains("grimoria:equipment/shield"));
     let blocked = runtime_command(
         &stopped,
         json!({
@@ -300,4 +304,18 @@ async fn imported_ability_shares_turn_resource_effect_and_rest_authority(db: PgP
     );
     let (_, unchanged) = request(&f, player, Method::GET, &runtime, None).await;
     assert_eq!(unchanged["resources"][0]["current"], 1);
+
+    // A runtime at an older interpreter version must report an incompatible
+    // acquired rule while leaving stored balances and effects intact.
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries
+        SET entry=jsonb_set(entry,'{data,rules,version}','2') WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(release)
+    .bind(ABILITY)
+    .execute(&db)
+    .await
+    .unwrap();
+    let (status, invalid) = request(&f, player, Method::GET, &runtime, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{invalid}");
 }
