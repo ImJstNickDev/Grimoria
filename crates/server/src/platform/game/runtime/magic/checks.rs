@@ -113,7 +113,7 @@ pub(super) async fn finish(
                 |c| c.duration(character, r),
             )
         });
-        concentration::set_duration(tx, campaign, character, id, duration).await?;
+        concentration::set_duration(tx, campaign, character, id, duration, None).await?;
     } else {
         concentration::finish(
             tx,

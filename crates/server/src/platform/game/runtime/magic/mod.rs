@@ -416,6 +416,9 @@ async fn command(
                     if sheet.revision != input.expected_revision {
                         return Err(stale());
                     }
+                    if !abandon {
+                        reactions::allow_completion(&mut tx, *intent_id).await?;
+                    }
                     let (status, facts) = long_cast::finish(
                         &mut tx,
                         campaign,

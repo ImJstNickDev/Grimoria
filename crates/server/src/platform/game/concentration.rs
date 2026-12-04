@@ -51,15 +51,17 @@ pub(in crate::platform) async fn set_duration(
     character: Uuid,
     id: Uuid,
     duration: Option<Duration>,
+    save_advantage: Option<bool>,
 ) -> Result<()> {
     let updated = sqlx::query(
-        "UPDATE grimoria.character_concentrations SET duration=$4
+        "UPDATE grimoria.character_concentrations SET duration=$4,save_advantage=COALESCE($5,save_advantage)
          WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND ended_at IS NULL",
     )
     .bind(campaign)
     .bind(character)
     .bind(id)
     .bind(duration.map(DbJson))
+    .bind(save_advantage)
     .execute(&mut **tx)
     .await?;
     if updated.rows_affected() != 1 {

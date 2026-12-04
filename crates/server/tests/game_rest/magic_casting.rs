@@ -133,16 +133,28 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
 async fn a_counterspell_window_survives_requests_and_intercepts_only_the_announced_cast(
     db: PgPool,
 ) {
-    exercise_interruption(db, "interruptByLevelCheck").await;
+    exercise_interruption(db, "interruptByLevelCheck", false, true).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn target_save_interrupts_without_spending_the_original_slot(db: PgPool) {
-    exercise_interruption(db, "interruptByTargetSave").await;
+    exercise_interruption(db, "interruptByTargetSave", false, true).await;
 }
 
-async fn exercise_interruption(db: PgPool, resolver: &str) {
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn prolonged_cast_can_be_countered_before_charging_and_retains_its_unused_slot(db: PgPool) {
+    exercise_interruption(db, "interruptByTargetSave", true, true).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn an_unobservable_cast_creates_no_component_based_reaction(db: PgPool) {
+    exercise_interruption(db, "interruptByTargetSave", false, false).await;
+}
+
+async fn exercise_interruption(db: PgPool, resolver: &str, prolonged: bool, component: bool) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
     let original = table.character(&db, &table.player, 21).await;
@@ -151,10 +163,15 @@ async fn exercise_interruption(db: PgPool, resolver: &str) {
     let spell = "spell.phb-2024.fixture-cast";
     let counter = "spell.phb-2024.fixture-intervention";
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
-    for (id, unit) in [(spell, "action"), (counter, "reaction")] {
+    for (id, unit) in [
+        (spell, if prolonged { "minute" } else { "action" }),
+        (counter, "reaction"),
+    ] {
         let mut data = json!({"level":1,"castingTime":{"amount":1,"unit":unit},"range":{"kind":"self"},"components":{},"duration":{"kind":"instantaneous"}});
         if id == counter {
-            data["castReaction"] = json!({"version":1,"on":["observedCast"],"resolve":resolver});
+            data["castReaction"] = json!({"version":1,"on":["observedCast"],"resolve":resolver,"requiresObservableComponent":true});
+        } else {
+            data["components"] = json!({"verbal":component});
         }
         catalog.entry(&db, id, "spell", 1, data, true).await;
     }
@@ -191,7 +208,7 @@ async fn exercise_interruption(db: PgPool, resolver: &str) {
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":rev,"expectedSessionId":table.session,
         "expectedMembershipEpoch":view["membershipEpoch"],"operation":op})
     };
-    let selection = |spell: &str, pool: Uuid| json!({"spell":reference(spell,1),"source":class_ref,"mode":"slot","level":2,"resourceId":pool});
+    let selection = |spell: &str, pool: Uuid| json!({"spell":reference(spell,1),"source":class_ref,"mode":"slot","level":2,"resourceId":pool,"attestations":{"voice":true}});
     let prepare = |choice: Value| json!({"kind":"prepare","selection":choice,"expectedTurn":null,"expectedConcentrationId":null});
     let original_api = format!("{}/commands", path(original));
     let react_api = format!("{}/commands", path(reactor));
@@ -211,7 +228,7 @@ async fn exercise_interruption(db: PgPool, resolver: &str) {
             &original_api,
             Some(&cmd(
                 &caster,
-                json!({"kind":"announce","intentId":draft["intentId"],"intentRevision":1}),
+                json!({"kind":if prolonged { "beginLongCast" } else { "announce" },"intentId":draft["intentId"],"intentRevision":1}),
                 1,
             )),
         )
@@ -233,6 +250,15 @@ async fn exercise_interruption(db: PgPool, resolver: &str) {
     let (status, window) = table
         .request(&table.dm, Method::POST, &windows, Some(&cmd(&dm, open, 1)))
         .await;
+    if !component {
+        assert_eq!(status, 409, "{window}");
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM grimoria.spell_reactions")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        return;
+    }
     assert_eq!(status, 200, "{window}");
     let (_, view) = table
         .request(&table.other, Method::GET, &path(reactor), None)
@@ -241,7 +267,11 @@ async fn exercise_interruption(db: PgPool, resolver: &str) {
     assert!(!view.to_string().contains(&draft["intentId"].to_string()));
     let finalise = cmd(
         &caster,
-        json!({"kind":"confirm","intentId":draft["intentId"],"intentRevision":2}),
+        if prolonged {
+            json!({"kind":"finishLongCast","intentId":draft["intentId"],"intentRevision":2,"elapsedAttested":true,"abandon":false})
+        } else {
+            json!({"kind":"confirm","intentId":draft["intentId"],"intentRevision":2})
+        },
         2,
     );
     assert_eq!(

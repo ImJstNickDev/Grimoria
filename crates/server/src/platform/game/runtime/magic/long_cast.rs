@@ -49,7 +49,7 @@ pub(super) async fn begin(
             release: plan.release,
             edition: plan.core_edition,
             expected: plan.concentration,
-            save_advantage: plan.save_advantage,
+            save_advantage: false,
             duration: None,
         },
     )
@@ -158,7 +158,15 @@ pub(super) async fn finish(
                 |window| window.duration(character, rounds),
             )
         });
-        concentration::set_duration(tx, campaign, character, held, duration).await?;
+        concentration::set_duration(
+            tx,
+            campaign,
+            character,
+            held,
+            duration,
+            Some(plan.save_advantage),
+        )
+        .await?;
     } else {
         concentration::finish(
             tx,

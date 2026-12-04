@@ -93,8 +93,9 @@ async fn mechanic(
     release: Uuid,
     spell: &EntryRef,
     trigger: &str,
-) -> Result<String> {
-    let source:Option<String>=sqlx::query_scalar("SELECT entry #>> '{data,castReaction,resolve}' FROM grimoria.catalog_entry_details
+) -> Result<(String, bool)> {
+    let source:Option<(String,bool)>=sqlx::query_as("SELECT entry #>> '{data,castReaction,resolve}',
+        COALESCE(entry #> '{data,castReaction,requiresObservableComponent}'='true'::jsonb,false) FROM grimoria.catalog_entry_details
         WHERE release_id=$1 AND entry_id=$2 AND revision=$3 AND (entry #> '{data,castReaction,on}') ? $4 AND entry #>> '{data,castingTime,unit}'='reaction'")
         .bind(release).bind(&spell.entry_id).bind(spell.revision).bind(trigger).fetch_optional(&mut **tx).await?;
     source.ok_or_else(|| Problem::conflict("La fonte acquisita non prevede questa opportunità."))
@@ -134,12 +135,13 @@ async fn candidates(
             )
         }))
         .collect();
-    let rows: Vec<(Uuid,String,Value)>=sqlx::query_as("SELECT e.release_id,e.entry_id,e.entry #> '{data,castReaction,on}'
+    let rows: Vec<(Uuid,String,Value,bool)>=sqlx::query_as("SELECT e.release_id,e.entry_id,e.entry #> '{data,castReaction,on}',
+        COALESCE(e.entry #> '{data,castReaction,requiresObservableComponent}'='true'::jsonb,false)
         FROM unnest($1::uuid[],$2::text[]) p(release_id,entry_id) JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
         WHERE e.entry #> '{data,castReaction,on}' IS NOT NULL ORDER BY e.entry_id,e.release_id")
         .bind(keys.keys().map(|k|k.0).collect::<Vec<_>>()).bind(keys.keys().map(|k|&k.1).collect::<Vec<_>>()).fetch_all(&mut *tx).await?;
     let mut options = Vec::new();
-    for (release, entry, on) in rows {
+    for (release, entry, on, observable) in rows {
         if let Some((spell, name)) = keys.get(&(release, entry)) {
             let eligible =
                 sources::options(&mut tx, campaign, &owner, &sheet, spell, combat.as_ref()).await?;
@@ -148,7 +150,7 @@ async fn candidates(
                 .iter()
                 .any(|o| o.available && o.turn_pool() == Some("reaction"))
             {
-                options.push(json!({"spell":spell,"name":name,"on":on}));
+                options.push(json!({"spell":spell,"name":name,"on":on,"requiresObservableComponent":observable}));
             }
         }
     }
@@ -219,7 +221,7 @@ async fn open(
             "Nessuna modalità di reazione disponibile.",
         ));
     }
-    mechanic(&mut tx, opts.spell_release, spell, trigger).await?;
+    let (_, requires_component) = mechanic(&mut tx, opts.spell_release, spell, trigger).await?;
     if let Some(c) = combat.as_mut()
         && (c.casting_boundary().is_none()
             || c.spell_payment(&mut tx, campaign, &owner, "reaction", None, false)
@@ -236,9 +238,18 @@ async fn open(
                 "Il livello del lancio collegato è già registrato.",
             ));
         }
-        let (level,revision):(i16,i32)=sqlx::query_as("SELECT (selection->>'level')::smallint,revision FROM grimoria.magic_casts
-            WHERE id=$1 AND campaign_id=$2 AND session_id=$3 AND character_id<>$4 AND status='announced' FOR UPDATE")
+        let (level,revision,components):(i16,i32,Value)=sqlx::query_as("SELECT (selection->>'level')::smallint,revision,preview #> '{option,components}' FROM grimoria.magic_casts
+            WHERE id=$1 AND campaign_id=$2 AND session_id=$3 AND character_id<>$4 AND status IN ('announced','casting') FOR UPDATE")
             .bind(origin).bind(campaign).bind(session).bind(character).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+        if requires_component
+            && components["verbal"] != true
+            && components["somatic"] != true
+            && components["material"].is_null()
+        {
+            return Err(Problem::conflict(
+                "Il lancio osservato non impiega le componenti richieste dalla reazione.",
+            ));
+        }
         (Some(level), Some(revision))
     } else {
         if (trigger == "observedCast") != original_level.is_some()
@@ -311,7 +322,7 @@ pub(super) async fn visible(
         AND r.expires_at>now() AND grimoria.catalog_entry_visible($1,$7,$6,e.release_id,e.entry_id,e.visibility)
         AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries q WHERE q.campaign_id=$1 AND q.entry_id=e.entry_id
             AND NOT grimoria.catalog_entry_visible($1,$7,$6,q.release_id,q.entry_id,q.visibility))
-        AND (r.origin_cast_id IS NULL OR EXISTS (SELECT FROM grimoria.magic_casts c WHERE c.id=r.origin_cast_id AND c.revision=r.origin_revision AND c.status='announced'))
+        AND (r.origin_cast_id IS NULL OR EXISTS (SELECT FROM grimoria.magic_casts c WHERE c.id=r.origin_cast_id AND c.revision=r.origin_revision AND c.status IN ('announced','casting')))
         ORDER BY r.expires_at,r.id")
         .bind(campaign).bind(sheet.character_id).bind(epoch).bind(session).bind(sheet.revision).bind(actor.is_dm)
         .bind(actor.account_id).bind(turn(combat.as_ref())).fetch_all(&mut **tx).await?)
@@ -337,7 +348,7 @@ pub(super) async fn check(
         return Err(stale());
     }
     if let Some(c) = r.origin_cast_id {
-        let alive:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM grimoria.magic_casts WHERE id=$1 AND status='announced' AND revision=$2)")
+        let alive:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM grimoria.magic_casts WHERE id=$1 AND status IN ('announced','casting') AND revision=$2)")
             .bind(c).bind(r.origin_revision).fetch_one(&mut **tx).await?;
         if !alive {
             return Err(stale());
@@ -361,7 +372,7 @@ pub(super) async fn accept(
     // Preview checked membership, revision, boundary and origin under the same
     // transaction before the combat/resource adapters committed their payments.
     let r = row(tx, campaign, sheet.character_id, id).await?;
-    let resolver = mechanic(tx, plan.release, &choice.spell, &r.trigger).await?;
+    let (resolver, _) = mechanic(tx, plan.release, &choice.spell, &r.trigger).await?;
     let mut outcome = json!({"resolver":resolver,"level":choice.level});
     let status = if resolver == "applySourceUntilOwnTurn" {
         use effects::timing::Duration;
@@ -529,10 +540,9 @@ async fn interrupt(
     let Some(origin) = r.origin_cast_id else {
         return Ok(());
     };
-    let (character,epoch,choice,snapshot):(Uuid,Uuid,DbJson<Selection>,Value)=sqlx::query_as("SELECT character_id,membership_epoch,selection,preview FROM grimoria.magic_casts WHERE id=$1 AND campaign_id=$2 AND session_id=$3 AND revision=$4 AND status='announced' FOR UPDATE")
+    let (character,epoch,choice,snapshot,origin_status):(Uuid,Uuid,DbJson<Selection>,Value,String)=sqlx::query_as("SELECT character_id,membership_epoch,selection,preview,status FROM grimoria.magic_casts WHERE id=$1 AND campaign_id=$2 AND session_id=$3 AND revision=$4 AND status IN ('announced','casting') FOR UPDATE")
         .bind(origin).bind(campaign).bind(r.session_id).bind(r.origin_revision).fetch_optional(&mut **tx).await?.ok_or_else(stale)?;
-    // The originating actor already committed this cost. The resolution uses
-    // that original character's eligibility; it never grants cross-sheet access.
+    // A long spell holds concentration but has not spent its completion costs.
     let owner_id: Uuid = sqlx::query_scalar(
         "SELECT account_id FROM grimoria.characters WHERE campaign_id=$1 AND id=$2",
     )
@@ -546,7 +556,7 @@ async fn interrupt(
     }
     let (mut sheet, _) = lock_sheets(tx, campaign, character, &owner, None, true).await?;
     let slot = retain_slot && matches!(choice.mode, Mode::Slot | Mode::Pact);
-    if slot {
+    if slot && origin_status == "announced" {
         let pins = sheet_references(tx, campaign, owner.account_id, false, character).await?;
         let pools = resources::visible_pools(&sheet.state, &sheet.report, &pins);
         let id = choice.resource_id.ok_or_else(Problem::internal)?;
@@ -593,7 +603,7 @@ async fn interrupt(
             session_id: Some(r.session_id),
             character_id: Some(character),
             command_id: Some(command),
-            before: json!({"intentId":origin,"status":"announced"}),
+            before: json!({"intentId":origin,"status":origin_status}),
             after: json!({"intentId":origin,"status":"interrupted","slotRetained":slot}),
             disclosure: None,
         },
