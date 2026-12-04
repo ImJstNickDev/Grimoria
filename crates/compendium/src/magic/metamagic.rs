@@ -29,6 +29,8 @@ pub fn target_max(data: &Value, rank: u8, level: u8) -> Option<u64> {
 pub struct SpellTraits {
     pub requires_save: bool,
     pub attack_roll: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_projectiles: bool,
     pub damage_dice: bool,
     pub single_creature: bool,
     pub upcast_target: bool,
@@ -49,6 +51,7 @@ impl SpellTraits {
                 || data.get("save").is_some()
                 || data["saves"].as_array().is_some_and(|s| !s.is_empty()),
             attack_roll: traits["attackRoll"] == true,
+            automatic_projectiles: traits["automaticProjectiles"] == true,
             damage_dice: traits["damageDice"] == true
                 || data
                     .pointer("/castFormula/kind")

@@ -154,8 +154,20 @@ async fn candidates(
             }
         }
     }
+    let projectile_origins: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.id FROM grimoria.magic_casts c WHERE c.campaign_id=$1 AND c.session_id=$2
+         AND c.projectiles_at>=now()-interval '5 minutes' AND grimoria.magic_projectile_open(c,$3)
+         ORDER BY c.projectiles_at DESC,c.id",
+    )
+    .bind(campaign)
+    .bind(live_session(&mut tx, campaign).await?)
+    .bind(character)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(Json(json!({"options":options})))
+    Ok(Json(
+        json!({"options":options,"projectileOrigins":projectile_origins}),
+    ))
 }
 
 async fn open(
@@ -232,7 +244,24 @@ async fn open(
             "La reazione non è disponibile in questo turno.",
         ));
     }
-    let (original, origin_revision) = if let Some(origin) = origin_cast_id {
+    let (original, origin_revision) = if let Some(origin) = origin_cast_id
+        && trigger == "magicMissile"
+        && original_level.is_none()
+    {
+        consequences::read(&mut tx, campaign, *origin, session).await?;
+        let revision: i32 = sqlx::query_scalar(
+            "SELECT c.revision FROM grimoria.magic_casts c WHERE c.id=$1 AND c.campaign_id=$2
+             AND c.session_id=$3 AND grimoria.magic_projectile_open(c,$4) FOR UPDATE",
+        )
+        .bind(origin)
+        .bind(campaign)
+        .bind(session)
+        .bind(character)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(stale)?;
+        (None, Some(revision))
+    } else if let Some(origin) = origin_cast_id {
         if trigger != "observedCast" || original_level.is_some() {
             return Err(Problem::bad(
                 "Il livello del lancio collegato è già registrato.",
@@ -322,7 +351,7 @@ pub(super) async fn visible(
         AND r.expires_at>now() AND grimoria.catalog_entry_visible($1,$7,$6,e.release_id,e.entry_id,e.visibility)
         AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries q WHERE q.campaign_id=$1 AND q.entry_id=e.entry_id
             AND NOT grimoria.catalog_entry_visible($1,$7,$6,q.release_id,q.entry_id,q.visibility))
-        AND (r.origin_cast_id IS NULL OR EXISTS (SELECT FROM grimoria.magic_casts c WHERE c.id=r.origin_cast_id AND c.revision=r.origin_revision AND c.status IN ('announced','casting')))
+        AND grimoria.magic_reaction_origin_open(r)
         ORDER BY r.expires_at,r.id")
         .bind(campaign).bind(sheet.character_id).bind(epoch).bind(session).bind(sheet.revision).bind(actor.is_dm)
         .bind(actor.account_id).bind(turn(combat.as_ref())).fetch_all(&mut **tx).await?)
@@ -347,9 +376,12 @@ pub(super) async fn check(
     {
         return Err(stale());
     }
-    if let Some(c) = r.origin_cast_id {
-        let alive:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM grimoria.magic_casts WHERE id=$1 AND status IN ('announced','casting') AND revision=$2)")
-            .bind(c).bind(r.origin_revision).fetch_one(&mut **tx).await?;
+    if let Some(origin) = r.origin_cast_id {
+        if r.trigger == "magicMissile" {
+            consequences::read(tx, campaign, origin, r.session_id).await?;
+        }
+        let alive:bool=sqlx::query_scalar("SELECT grimoria.magic_reaction_origin_open(r) FROM grimoria.spell_reactions r WHERE r.id=$1")
+            .bind(id).fetch_one(&mut **tx).await?;
         if !alive {
             return Err(stale());
         }
@@ -397,6 +429,19 @@ pub(super) async fn accept(
         )
         .await?;
         outcome["preventsMissiles"] = json!(r.trigger == "magicMissile");
+        if r.trigger == "magicMissile"
+            && let Some(origin) = r.origin_cast_id
+        {
+            sqlx::query(
+                "INSERT INTO grimoria.magic_projectile_protections(cast_id,target_kind,target_id)
+                VALUES($1,'character',$2) ON CONFLICT DO NOTHING",
+            )
+            .bind(origin)
+            .bind(sheet.character_id)
+            .execute(&mut **tx)
+            .await?;
+            crate::platform::events::changed_for_dms(tx, campaign, "magic.changed").await?;
+        }
         "resolved"
     } else {
         let original = i32::from(r.original_level.ok_or_else(Problem::internal)?);

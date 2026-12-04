@@ -1428,3 +1428,238 @@ async fn a_ritual_granted_by_a_feature_requires_time_and_never_uses_an_ordinary_
     let balance:i32=sqlx::query_scalar("SELECT (state #>> '{resources,0,current}')::integer FROM grimoria.character_sheets WHERE character_id=$1").bind(character).fetch_one(&db).await.unwrap();
     assert_eq!(balance, 1);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn projectile_defense_persists_per_cast_and_recipient_through_reporting(db: PgPool) {
+    let table = Table::new(&db).await;
+    let caster = table.character(&db, &table.player, 15).await;
+    let warded = table.character(&db, &table.other, 15).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let class = "class.phb-2024.fixture-caster";
+    let spell = "spell.phb-2024.glass-projectiles";
+    let ward = "spell.phb-2024.glass-ward";
+    catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
+    let base = json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},"components":{},"duration":{"kind":"instantaneous"}});
+    let mut darts = base.clone();
+    darts["castTraits"] = json!({"version":1,"automaticProjectiles":true});
+    darts["castFormula"] = json!({"version":1,"kind":"damage","scale":"castLevel","addCastingModifier":false,"steps":[{"at":1,"count":1,"sides":4}]});
+    catalog.entry(&db, spell, "spell", 1, darts, true).await;
+    let mut block = base;
+    block["castingTime"]["unit"] = json!("reaction");
+    block["castReaction"] = json!({"version":1,"on":["magicMissile","incomingAttack"],"resolve":"applySourceUntilOwnTurn"});
+    block["rules"] = json!({"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}]});
+    catalog.entry(&db, ward, "spell", 1, block, true).await;
+    let mut pools = Vec::new();
+    for (actor, learned) in [(caster, spell), (warded, ward)] {
+        for pin in [class, learned] {
+            catalog.pin(&db, &table, actor, pin, 1).await;
+        }
+        let pool = Uuid::new_v4();
+        pools.push(pool);
+        sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+          .bind(actor).bind(json!({"classes":[reference(class,1)]}))
+          .bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[reference(learned,1)]}}))
+          .bind(json!({"resources":[{"id":pool,"kind":"spellSlot","slotLevel":1,"current":4,"maximum":4}]})).execute(&db).await.unwrap();
+    }
+    let path = |id| format!("/characters/{id}/magic");
+    let origin = format!("{}/commands", path(caster));
+    let defense = format!("{}/commands", path(warded));
+    let requests = format!("{}/reactions", path(warded));
+    let (_, caster_opts) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{}/options", path(caster)),
+            Some(&json!({"spell":reference(spell,1)})),
+        )
+        .await;
+    assert_eq!(
+        caster_opts["options"][0]["metaProfile"]["automaticProjectiles"], true,
+        "{caster_opts}"
+    );
+    let (_, ward_opts) = table
+        .request(
+            &table.other,
+            Method::POST,
+            &format!("{}/options", path(warded)),
+            Some(&json!({"spell":reference(ward,1)})),
+        )
+        .await;
+    let (_, dm) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &format!("{}/options", path(warded)),
+            Some(&json!({"spell":reference(ward,1)})),
+        )
+        .await;
+    let env = |scope: &Value, rev: &Value, op: Value| json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":rev,"expectedSessionId":table.session,"expectedMembershipEpoch":scope["membershipEpoch"],"operation":op});
+    let prepare = |source: &str, pool: Uuid, r: Option<&Value>| json!({"kind":"prepare","expectedTurn":null,"expectedConcentrationId":null,"selection":{"spell":reference(source,1),"source":reference(class,1),"mode":"slot","level":1,"resourceId":pool,"reactionId":r,"targets":[{"kind":"description","text":"Una creatura dichiarata al tavolo"}]}});
+    let (_, draft) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &origin,
+            Some(&env(
+                &caster_opts,
+                &json!(1),
+                prepare(spell, pools[0], None),
+            )),
+        )
+        .await;
+    let id = &draft["intentId"];
+    let (_, cast) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &origin,
+            Some(&env(
+                &caster_opts,
+                &json!(1),
+                json!({"kind":"confirm","intentId":id,"intentRevision":1}),
+            )),
+        )
+        .await;
+    assert_eq!(cast["status"], "confirmed", "{cast}");
+    let (rc,window)=table.request(&table.dm,Method::POST,&requests,Some(&env(&dm,&json!(1),json!({"kind":"open","trigger":"magicMissile","spell":reference(ward,1),"originCastId":id})))).await;
+    assert_eq!(rc, 200, "{window}");
+    let (_,report)=table.request(&table.player,Method::POST,&origin,Some(&env(&caster_opts,&cast["revision"],json!({"kind":"report","intentId":id,"intentRevision":cast["intentRevision"],"total":3})))).await;
+    assert_eq!(report["status"], "resolved", "{report}");
+    let health = format!("/magic/{}/health", id.as_str().unwrap());
+    let protection = |panel: &Value, character: Uuid| {
+        panel["results"][0]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == character.to_string())
+            .unwrap()["damageProtection"]
+            .clone()
+    };
+    let (_, pending) = table.request(&table.dm, Method::GET, &health, None).await;
+    assert_eq!(protection(&pending, warded), "pending");
+    assert!(protection(&pending, caster).is_null());
+    let hp = |character| format!("/characters/{character}/hp");
+    let apply = |rev: &Value| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":rev,"expectedSessionId":table.session,
+      "expectedMembershipEpoch":dm["membershipEpoch"],"castResult":{"castId":id,"resultIndex":0,"reportedTotal":3},"operation":{"kind":"damage","basis":"final","parts":[{"type":"force","amount":3}]}})
+    };
+    let (rc, pending_damage) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &hp(warded),
+            Some(&apply(&json!(1))),
+        )
+        .await;
+    assert_eq!(rc, 409, "{pending_damage}");
+    assert!(
+        pending_damage
+            .to_string()
+            .contains("reazione ai proiettili"),
+        "{pending_damage}"
+    );
+
+    let (_, d) = table
+        .request(
+            &table.other,
+            Method::POST,
+            &defense,
+            Some(&env(
+                &ward_opts,
+                &json!(1),
+                prepare(ward, pools[1], Some(&window["id"])),
+            )),
+        )
+        .await;
+    let (rc, done) = table
+        .request(
+            &table.other,
+            Method::POST,
+            &defense,
+            Some(&env(
+                &ward_opts,
+                &json!(1),
+                json!({"kind":"confirm","intentId":d["intentId"],"intentRevision":1}),
+            )),
+        )
+        .await;
+    assert_eq!(rc, 200, "{done}");
+    let (_, after) = table.request(&table.dm, Method::GET, &health, None).await;
+    assert_eq!(protection(&after, warded), "prevented");
+    assert!(protection(&after, caster).is_null());
+    let (rc, message) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &hp(warded),
+            Some(&apply(&done["revision"])),
+        )
+        .await;
+    assert_eq!(rc, 409, "{message}");
+    assert!(message.to_string().contains("proiettili"), "{message}");
+    let (rc, other) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &hp(caster),
+            Some(&apply(&cast["revision"])),
+        )
+        .await;
+    assert_eq!(rc, 200, "{other}");
+    // A second cast while the ward is active keeps the decision even if the table
+    // removes the effect before reporting its physical result.
+    let (_, second) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &origin,
+            Some(&env(
+                &caster_opts,
+                &other["revision"],
+                prepare(spell, pools[0], None),
+            )),
+        )
+        .await;
+    let id = &second["intentId"];
+    let (_, confirmed) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &origin,
+            Some(&env(
+                &caster_opts,
+                &other["revision"],
+                json!({"kind":"confirm","intentId":id,"intentRevision":1}),
+            )),
+        )
+        .await;
+    assert_eq!(confirmed["status"], "confirmed", "{confirmed}");
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state-'effects' WHERE character_id=$1")
+        .bind(warded)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, report) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &origin,
+            Some(&env(
+                &caster_opts,
+                &confirmed["revision"],
+                json!({"kind":"report","intentId":id,"intentRevision":2,"total":3}),
+            )),
+        )
+        .await;
+    assert_eq!(report["status"], "resolved", "{report}");
+    let (_, after) = table
+        .request(
+            &table.dm,
+            Method::GET,
+            &format!("/magic/{}/health", id.as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(protection(&after, warded), "prevented");
+}

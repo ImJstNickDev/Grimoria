@@ -810,6 +810,23 @@ async fn command(
                 }
                 _ => return Err(stale()),
             };
+            // Capture existing wards once, when the projectiles are actually released.
+            if matches!(status, "announced" | "confirmed")
+                && matches!(row.status.as_str(), "prepared" | "delayed" | "casting")
+                && updated.pointer("/option/metaProfile/automaticProjectiles")
+                    == Some(&Value::Bool(true))
+            {
+                sqlx::query("UPDATE grimoria.magic_casts SET projectiles_at=now() WHERE id=$1")
+                    .bind(intent_id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(include_str!("projectiles.sql"))
+                    .bind(campaign)
+                    .bind(intent_id)
+                    .bind(session)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             let next:i32=sqlx::query_scalar("UPDATE grimoria.magic_casts SET status=$2,revision=revision+1,updated_at=clock_timestamp(),preview=$3,result=COALESCE($4,result),
                 encounter_id=COALESCE($5,encounter_id),turn_number=COALESCE($6,turn_number),turn_cast=COALESCE($7,turn_cast) WHERE id=$1 RETURNING revision")
                 .bind(intent_id).bind(status).bind(updated).bind((!result.is_null()).then_some(result))

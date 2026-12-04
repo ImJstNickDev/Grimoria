@@ -705,7 +705,10 @@ async fn command(
             campaign,
             session_id,
             &context.actor,
-            super::HealthRecipient::Character(character),
+            super::HealthRecipient::Character {
+                id: character,
+                previous_revision: input.expected_revision,
+            },
             input.operation.cast_decision(
                 &result["resolution"]["before"],
                 &result["resolution"]["after"],

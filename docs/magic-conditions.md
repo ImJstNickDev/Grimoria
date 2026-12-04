@@ -96,6 +96,10 @@ Il Dungeon Master può registrare la causa dei livelli di Esaurimento nel pannel
 
 Il Dungeon Master può registrare la resurrezione di un personaggio alla cui morte è seguita l’archiviazione. Registra la circostanza e i PF di ritorno. Il posto attivo deve essere disponibile per il giocatore. La morte confermata interrompe le sintonie e conserva gli oggetti, il loro equipaggiamento e le cariche. In entrambe le edizioni il ritorno in vita recupera un livello di Esaurimento disponibile e conserva quelli ancora vincolati. Se il grado risultante resta sei, Il Dungeon Master deve prima risolvere una causa sufficiente nel pannello Effetti. La scheda mostra il livello risultante e ricalcola il massimo effettivo dei PF. La revoca di una morte ancora in attesa di conferma conserva il livello e le sintonie.
 
+## Proiettili e protezione individuale
+
+Quando una fonte dichiara proiettili intercettabili, Il Dungeon Master può collegare la reazione al lancio in corso o appena confermato. La finestra digitale di cinque minuti parte dall’emissione dei proiettili. Comunicare il totale fisico lascia ancora risolvere la reazione del destinatario. Il riepilogo indica per chi il danno è sospeso e per chi è stato impedito. Gli altri destinatari conservano il proprio esito. Se lo scudo era già attivo, Grimoria conserva la protezione di quel lancio anche se l’effetto termina prima della registrazione dei PF. Per un evento giocato interamente al tavolo Il Dungeon Master può proporre la reazione indicando l’evento fisico.
+
 ## Decisioni del tavolo per revisione
 
 | Fonte | Decisione approvata |

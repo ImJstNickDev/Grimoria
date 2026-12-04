@@ -41,6 +41,7 @@ pub(super) struct Cast {
     pub(super) character_id: Uuid,
     revision: i32,
     pub(super) status: String,
+    pub(super) projectiles: bool,
     pub(super) result: Option<Value>,
     pub(super) selection: DbJson<Selection>,
     preview: Value,
@@ -59,7 +60,7 @@ pub(super) async fn read(
     cast: Uuid,
     session: Uuid,
 ) -> Result<Cast> {
-    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.result,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
+    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.projectiles_at IS NOT NULL AS projectiles,v.result,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
             (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
             e.entry#>'{data,castEffectWindow,on}' AS outcome,
             e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,

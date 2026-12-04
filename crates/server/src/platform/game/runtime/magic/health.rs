@@ -10,7 +10,10 @@ pub(in crate::platform) struct CastResultLink {
 }
 
 pub(in crate::platform) enum HealthRecipient {
-    Character(Uuid),
+    Character {
+        id: Uuid,
+        previous_revision: i32,
+    },
     Creature {
         participant: Uuid,
         presentation: Uuid,
@@ -20,14 +23,14 @@ pub(in crate::platform) enum HealthRecipient {
 impl HealthRecipient {
     fn kind(&self) -> &'static str {
         match self {
-            Self::Character(_) => "character",
+            Self::Character { .. } => "character",
             Self::Creature { .. } => "creature",
         }
     }
 
     fn id(&self) -> Uuid {
         match self {
-            Self::Character(id)
+            Self::Character { id, .. }
             | Self::Creature {
                 participant: id, ..
             } => *id,
@@ -43,6 +46,32 @@ struct Settlement {
     amount: i64,
     effective_amount: i64,
     command_id: Uuid,
+}
+
+#[derive(sqlx::FromRow)]
+struct Protection {
+    target_kind: String,
+    target_id: Uuid,
+    status: String,
+}
+
+async fn protections(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    cast: &Cast,
+    before: Option<(Uuid, i32)>,
+) -> Result<Vec<Protection>> {
+    if !cast.projectiles {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as("SELECT target_kind,target_id,'prevented'::text AS status
+        FROM grimoria.magic_projectile_protections WHERE cast_id=$1
+        UNION ALL
+        SELECT 'character',r.character_id,'pending' FROM grimoria.spell_reactions r
+        JOIN grimoria.character_sheets s ON (s.campaign_id,s.character_id)=(r.campaign_id,r.character_id)
+        WHERE r.origin_cast_id=$1 AND r.trigger='magicMissile' AND r.status='pending'
+        AND r.expires_at>now() AND r.sheet_revision=CASE WHEN s.character_id=$2 THEN $3 ELSE s.revision END AND grimoria.magic_reaction_origin_open(r)")
+        .bind(id).bind(before.map(|b| b.0)).bind(before.map(|b| b.1)).fetch_all(&mut **tx).await?)
 }
 
 fn targets_for_result<'a>(cast: &'a Cast, result: &Value) -> Result<&'a [Target]> {
@@ -105,6 +134,7 @@ async fn view(
         let creatures = cast.creatures(&mut tx, &actor, campaign, id).await?;
         let settled: Vec<Settlement> = sqlx::query_as("SELECT result_index,target_kind,target_id,amount,effective_amount,command_id FROM grimoria.magic_hit_point_results WHERE cast_id=$1")
             .bind(id).fetch_all(&mut *tx).await?;
+        let wards = protections(&mut tx, id, &cast, None).await?;
         for (index, entry) in entries.iter().enumerate() {
             if !matches!(entry["kind"].as_str(), Some("healing" | "damage")) {
                 continue;
@@ -120,6 +150,14 @@ async fn view(
                     })
                     .map(|r| json!({"amount":r.amount,"effectiveAmount":r.effective_amount,"commandId":r.command_id}))
             };
+            let protection = |kind: &str, id: Uuid| {
+                wards
+                    .iter()
+                    .find(|p| {
+                        entry["kind"] == "damage" && p.target_kind == kind && p.target_id == id
+                    })
+                    .map(|p| &p.status)
+            };
             let mut targets = Vec::new();
             for s in &sheets {
                 if eligible(
@@ -127,7 +165,7 @@ async fn view(
                     &Target::Person { id: s.token },
                     s.character_id == cast.character_id,
                 ) {
-                    targets.push(json!({"kind":"character","id":s.character_id,"revision":s.revision,"name":s.name,"settled":receipt("character",s.character_id)}));
+                    targets.push(json!({"kind":"character","id":s.character_id,"revision":s.revision,"name":s.name,"settled":receipt("character",s.character_id),"damageProtection":protection("character",s.character_id)}));
                 }
             }
             for c in &creatures {
@@ -136,7 +174,7 @@ async fn view(
                 if eligible(declared, &Target::Creature { id: token }, false)
                     || eligible(declared, &Target::Creature { id }, false)
                 {
-                    targets.push(json!({"kind":"creature","id":id,"encounterId":c["encounterId"],"revision":c["expectedRevision"],"name":c["name"],"settled":receipt("creature",id)}));
+                    targets.push(json!({"kind":"creature","id":id,"encounterId":c["encounterId"],"revision":c["expectedRevision"],"name":c["name"],"settled":receipt("creature",id),"damageProtection":protection("creature",id)}));
                 }
             }
             if let Some(limit) = recipient_limit(declared)
@@ -208,7 +246,7 @@ impl CastResultLink {
         }
         let targets = targets_for_result(&cast, entry)?;
         let allowed = match recipient {
-            HealthRecipient::Character(id) => {
+            HealthRecipient::Character { id, .. } => {
                 let rows = cast.recipients(tx, campaign, self.cast_id).await?;
                 rows.iter().any(|s| {
                     s.character_id == id
@@ -231,6 +269,27 @@ impl CastResultLink {
             return Err(Problem::conflict(
                 "Il destinatario non corrisponde al risultato comunicato.",
             ));
+        }
+        // The HP domain already wrote the tentative sheet in this transaction.
+        // Match a pending reaction against the revision that accepted the HP command.
+        let before = match recipient {
+            HealthRecipient::Character {
+                id,
+                previous_revision,
+            } => Some((id, previous_revision)),
+            HealthRecipient::Creature { .. } => None,
+        };
+        if decision.kind == "damage"
+            && let Some(protection) = protections(tx, self.cast_id, &cast, before)
+                .await?
+                .into_iter()
+                .find(|p| p.target_kind == recipient.kind() && p.target_id == recipient.id())
+        {
+            return Err(Problem::conflict(if protection.status == "prevented" {
+                "Il destinatario era protetto dai proiettili di questo lancio."
+            } else {
+                "Risolvi prima la reazione ai proiettili per questo destinatario."
+            }));
         }
         let index = i32::from(self.result_index);
         if let Some(limit) = recipient_limit(targets) {

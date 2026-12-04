@@ -42,7 +42,7 @@
         JOIN grimoria.character_sheets sheet ON (sheet.campaign_id,sheet.character_id)=(r.campaign_id,r.character_id)
         WHERE (r.campaign_id,r.id,r.character_id)=(n.campaign_id,n.target_id,n.character_id)
         AND r.status='pending' AND sheet.revision=r.sheet_revision AND r.expires_at>now()
-        AND (r.origin_cast_id IS NULL OR EXISTS (SELECT FROM grimoria.magic_casts c WHERE c.id=r.origin_cast_id AND c.revision=r.origin_revision AND c.status IN ('announced','casting')))
+        AND grimoria.magic_reaction_origin_open(r)
         AND (r.turn_context->'turn'='null'::jsonb AND NOT EXISTS (
             SELECT FROM grimoria.combat_encounters e CROSS JOIN LATERAL jsonb_array_elements(e.state->'participants') AS participant
             WHERE e.campaign_id=r.campaign_id AND e.ended_at IS NULL AND participant->>'characterId'=r.character_id::text)

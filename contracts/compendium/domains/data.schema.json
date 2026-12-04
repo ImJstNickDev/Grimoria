@@ -3364,6 +3364,7 @@
             "version": {
               "const": 1
             },
+            "automaticProjectiles": {"const": true},
             "singleCreature": {
               "const": true
             },
