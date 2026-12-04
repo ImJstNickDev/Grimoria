@@ -145,3 +145,24 @@ fn a_spell_grant_accepts_only_a_local_group_of_spell_references() {
     source["choices"][0]["options"][0]["entry"]["target"] = json!("feature.glasswork.prism");
     assert!(!validate_data("feat", &source, "/data").is_empty());
 }
+
+#[test]
+fn an_outcome_window_requires_an_operational_effect_and_one_clock() {
+    let mut spell = json!({"level":0,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
+        "components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false,
+        "castEffectWindow":{"version":1,"on":"attackHit","until":"endOfCasterNextTurn"}});
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+    spell["rules"] = json!({"version":1,"trigger":"effectApplied","contributions":[
+        {"stat":"movement.all","operation":"add","value":{"op":"constant","value":-10}}]});
+    let valid = validate_data("spell", &spell, "/data");
+    assert!(valid.is_empty(), "{valid:?}");
+    spell["concentration"] = json!(true);
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+    spell["castEffectWindow"]
+        .as_object_mut()
+        .unwrap()
+        .remove("until");
+    assert!(validate_data("spell", &spell, "/data").is_empty());
+    spell["castEffectWindow"]["on"] = json!("automaticAttack");
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+}

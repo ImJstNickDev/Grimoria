@@ -108,6 +108,11 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/itemSpellCast",
       "owner": "Inventory"
     },
+    "castEffectWindow": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castEffectWindow",
+      "owner": "Magic and Effects"
+    },
     "targetAllocation": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castTargetLimit",

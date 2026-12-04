@@ -7,6 +7,7 @@
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
   let view = $state<CastEffectOptions | null>(null);
   let picked = $state('');
+  let outcomeFor = $state('');
   let wholeTargetInside = $state(false);
   let busy = $state(false);
   let error = $state('');
@@ -40,13 +41,13 @@
   async function apply() {
     const context = view;
     const recipient = target;
-    if (busy || !context?.available || !recipient) return;
+    if (busy || !context?.available || !recipient || (context.requiredOutcome && outcomeFor !== recipientId(recipient))) return;
     busy = true;
     error = '';
     notice = '';
     const commandId = newCommandId();
     const attested = context.requiresWholeTargetInside ? wholeTargetInside : undefined;
-    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested);
+    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested, context.requiredOutcome ?? undefined);
     try {
       try { await send(); } catch (cause) {
         if (!uncertainHitPointResult(cause)) throw cause;
@@ -58,6 +59,7 @@
         targets:context.targets.map(row => recipientId(row) === match ? {...row, applied:true} : row),
         creatures:context.creatures?.map(row => recipientId(row) === match ? {...row, applied:true} : row),
       };
+      outcomeFor = '';
       wholeTargetInside = false;
       reload += 1;
     } catch (cause) {
@@ -76,16 +78,22 @@
       {#if remaining.length > 1}
         <label>Destinatario
           <select aria-label="Destinatario dell’effetto" value={target ? recipientId(target) : ''} disabled={busy}
-            onchange={event => { picked = event.currentTarget.value; wholeTargetInside = false; }}>
+            onchange={event => { picked = event.currentTarget.value; wholeTargetInside = false; outcomeFor = ''; }}>
             <option value="">Scegli un destinatario</option>
             {#each remaining as row (recipientId(row))}<option value={recipientId(row)}>{row.name}</option>{/each}
           </select>
         </label>
       {:else if target}<p>Destinatario · {target.name}</p>{/if}
+      {#if view.requiredOutcome && target}
+        <label class="attest"><input type="checkbox" checked={outcomeFor === recipientId(target)} disabled={busy}
+          onchange={event => outcomeFor = event.currentTarget.checked && target ? recipientId(target) : ''} />
+          {view.requiredOutcome === 'attackHit' ? 'Il bersaglio è stato colpito.' : 'Il bersaglio ha fallito il tiro salvezza.'}
+        </label>
+      {/if}
       {#if view.requiresWholeTargetInside && target}
         <label class="attest"><input type="checkbox" bind:checked={wholeTargetInside} disabled={busy} /> Il bersaglio è interamente nell’area.</label>
       {/if}
-      <button type="button" class="shell-button shell-primary" disabled={busy || !target} onclick={apply}>Applica effetto</button>
+      <button type="button" class="shell-button shell-primary" disabled={busy || !target || (!!view.requiredOutcome && outcomeFor !== recipientId(target))} onclick={apply}>Applica effetto</button>
     </div>
   </section>
 {/if}

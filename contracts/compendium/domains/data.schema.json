@@ -3313,6 +3313,7 @@
         "effectLifecycle": {
           "$ref": "#/$defs/effectLifecycle"
         },
+        "castEffectWindow": {"$ref": "#/$defs/castEffectWindow"},
         "castTargetLimit": {
           "$ref": "#/$defs/castTargetLimit"
         },
@@ -5684,6 +5685,16 @@
           }
         }
       ]
+    },
+    "castEffectWindow": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "on": {"enum": ["attackHit", "failedSave"]},
+        "until": {"enum": ["startOfCasterNextTurn", "endOfCasterNextTurn"]}
+      },
+      "required": ["version", "on"],
+      "additionalProperties": false
     },
     "castTargetLimit": {
       "type": "object",

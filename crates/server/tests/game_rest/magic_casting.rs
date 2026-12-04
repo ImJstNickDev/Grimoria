@@ -371,6 +371,16 @@ async fn exercise_interruption(db: PgPool, resolver: &str, prolonged: bool, comp
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn a_dm_applies_one_linked_effect_per_recipient_of_a_confirmed_cast(db: PgPool) {
+    applied_cast_fixture(db, true).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_confirmed_hit_anchors_the_effect_separately_from_spell_duration(db: PgPool) {
+    applied_cast_fixture(db, false).await;
+}
+
+async fn applied_cast_fixture(db: PgPool, concentrated: bool) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
     let caster = table.character(&db, &table.player, 15).await;
@@ -380,9 +390,20 @@ async fn a_dm_applies_one_linked_effect_per_recipient_of_a_confirmed_cast(db: Pg
     let sr = reference(spell, 1);
     let cl = reference(class, 1);
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
-    catalog.entry(&db,spell,"spell",1,json!({"level":0,"castingTime":{"amount":1,"unit":"action"},"components":{},
-        "duration":{"kind":"timed","amount":1,"unit":"minute"},"concentration":true,"range":{"kind":"touch"},
-        "rules":{"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}]}}),true).await;
+    let mut data = json!({"level":0,"castingTime":{"amount":1,"unit":"action"},"components":{},
+        "duration":{"kind":"timed","amount":1,"unit":"minute"},"concentration":concentrated,"range":{"kind":"touch"},
+        "rules":{"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}]}});
+    let trigger = if concentrated {
+        "failedSave"
+    } else {
+        "attackHit"
+    };
+    data["castEffectWindow"] = json!({"version":1,"on":trigger});
+    if !concentrated {
+        data["duration"] = json!({"kind":"instantaneous"});
+        data["castEffectWindow"]["until"] = json!("startOfCasterNextTurn");
+    }
+    catalog.entry(&db, spell, "spell", 1, data, true).await;
     for pin in [class, spell] {
         catalog.pin(&db, &table, caster, pin, 1).await;
     }
@@ -431,6 +452,7 @@ async fn a_dm_applies_one_linked_effect_per_recipient_of_a_confirmed_cast(db: Pg
         .await;
     assert_eq!(status, 200, "{panel}");
     assert_eq!(panel["targets"].as_array().unwrap().len(), 2, "{panel}");
+    assert_eq!(panel["requiredOutcome"], trigger);
     for target in [recipient, caster] {
         let entry = panel["targets"]
             .as_array()
@@ -438,8 +460,16 @@ async fn a_dm_applies_one_linked_effect_per_recipient_of_a_confirmed_cast(db: Pg
             .iter()
             .find(|t| t["characterId"] == target.to_string())
             .unwrap();
-        let body = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":panel["membershipEpoch"],
+        let mut body = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":panel["membershipEpoch"],
             "expectedSessionId":table.session,"expectedRevision":entry["revision"],"characterId":target,"castRevision":cast["intentRevision"]});
+        assert_eq!(
+            table
+                .request(&table.dm, Method::POST, &effect_route, Some(&body))
+                .await
+                .0,
+            409
+        );
+        body["attestedOutcome"] = json!(trigger);
         let (status, first) = table
             .request(&table.dm, Method::POST, &effect_route, Some(&body))
             .await;
@@ -468,7 +498,16 @@ async fn a_dm_applies_one_linked_effect_per_recipient_of_a_confirmed_cast(db: Pg
         .await
         .unwrap();
         assert_eq!(values.as_array().unwrap().len(), 1);
-        assert!(values[0]["concentrationId"].is_string());
+        if concentrated {
+            assert!(values[0]["concentrationId"].is_string());
+        } else {
+            assert_eq!(values[0]["duration"]["anchor"], "turnStart");
+            assert_eq!(
+                values[0]["duration"]["anchorCharacterId"],
+                caster.to_string()
+            );
+            assert_eq!(values[0]["duration"]["status"], "suspended");
+        }
     }
 }
 

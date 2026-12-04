@@ -10,6 +10,29 @@ pub(super) fn routes() -> Router<PgPool> {
     Router::new().route(PATH, get(view).post(apply))
 }
 
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Outcome {
+    AttackHit,
+    FailedSave,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum EffectBoundary {
+    StartOfCasterNextTurn,
+    EndOfCasterNextTurn,
+}
+
+impl EffectBoundary {
+    fn anchor(&self) -> effects::timing::Anchor {
+        match self {
+            Self::StartOfCasterNextTurn => effects::timing::Anchor::TurnStart,
+            Self::EndOfCasterNextTurn => effects::timing::Anchor::TurnEnd,
+        }
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct Cast {
     owner: Uuid,
@@ -24,11 +47,15 @@ struct Cast {
     encounter_id: Option<Uuid>,
     turn_number: Option<i32>,
     whole_target_inside: bool,
+    outcome: Option<DbJson<Outcome>>,
+    effect_boundary: Option<DbJson<EffectBoundary>>,
 }
 
 async fn read(tx: &mut Tx<'_>, campaign: Uuid, cast: Uuid, session: Uuid) -> Result<Cast> {
     let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
             (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
+            e.entry#>'{data,castEffectWindow,on}' AS outcome,
+            e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
             v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
             FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
@@ -149,7 +176,7 @@ async fn view(
     tx.commit().await?;
     Ok(Json(
         json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
-        "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,"available":available}),
+        "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,"requiredOutcome":cast.outcome,"available":available}),
     ))
 }
 
@@ -165,6 +192,7 @@ struct Apply {
     character_id: Option<Uuid>,
     encounter_id: Option<Uuid>,
     participant_id: Option<Uuid>,
+    attested_outcome: Option<Outcome>,
     #[serde(default)]
     whole_target_inside: bool,
 }
@@ -213,6 +241,11 @@ async fn apply(
     {
         return Err(stale());
     }
+    if input.attested_outcome != cast.outcome.as_ref().map(|value| value.0) {
+        return Err(Problem::conflict(
+            "Conferma l’esito previsto dalla fonte per questo destinatario.",
+        ));
+    }
     if input.whole_target_inside && !cast.whole_target_inside {
         return Err(Problem::bad(
             "Questa fonte non prevede una verifica di inclusione nell’area.",
@@ -239,9 +272,14 @@ async fn apply(
     let concentration = cast.concentration_id()?;
     // The concentration clock already advances all of its dependants. Other
     // timed effects start at the actual cast boundary, even after a retry.
+    let rounds = if cast.effect_boundary.is_some() {
+        Some(1)
+    } else {
+        concentration::rounds(&cast.preview["option"]["duration"])
+    };
     let duration = if concentration.is_some() {
         None
-    } else if let Some(rounds) = concentration::rounds(&cast.preview["option"]["duration"]) {
+    } else if let Some(rounds) = rounds {
         let boundary = match cast.preview.get("completionBoundary") {
             Some(value) => value["encounterId"]
                 .as_str()
@@ -258,10 +296,18 @@ async fn apply(
                 "Il turno del lancio è terminato. Verifica la durata residua nel pannello Effetti.",
             ));
         }
-        Some(combat.as_ref().map_or_else(
-            || Duration::unanchored(cast.character_id, rounds),
-            |c| c.duration(cast.character_id, rounds),
-        ))
+        Some(if let Some(boundary) = &cast.effect_boundary {
+            let anchor = boundary.anchor();
+            combat.as_ref().map_or_else(
+                || Duration::unanchored_at(cast.character_id, anchor, 1),
+                |c| c.until_next_boundary(cast.character_id, anchor),
+            )
+        } else {
+            combat.as_ref().map_or_else(
+                || Duration::unanchored(cast.character_id, rounds),
+                |c| c.duration(cast.character_id, rounds),
+            )
+        })
     } else {
         None
     };

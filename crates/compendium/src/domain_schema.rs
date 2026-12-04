@@ -95,6 +95,23 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if let Some(window) = data.get("castEffectWindow") {
+        let applied = data
+            .pointer("/rules/trigger")
+            .is_some_and(|trigger| trigger == "effectApplied")
+            || data.get("effectLifecycle").is_some();
+        let concentrated = data["concentration"] == true
+            || data["castDurationSteps"]
+                .as_array()
+                .is_some_and(|steps| steps.iter().any(|step| step["concentration"] == true));
+        if !applied || window.get("until").is_some() && concentrated {
+            return vec![ValidationError::new(
+                format!("{path}/castEffectWindow"),
+                "invalid_effect_window",
+                "La finestra richiede un effetto operativo. Il confine di turno indipendente richiede un effetto senza concentrazione.",
+            )];
+        }
+    }
     for (index, grant) in data["spellGrants"]
         .as_array()
         .into_iter()

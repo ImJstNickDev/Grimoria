@@ -1502,9 +1502,9 @@ mod effects;
 
 #[path = "game_hp/equipment.rs"]
 mod equipment;
-#[path = "game_hp/reaction.rs"]
-mod reaction;
 #[path = "game_hp/exhaustion.rs"]
 mod exhaustion;
 #[path = "game_hp/lifecycle.rs"]
 mod lifecycle;
+#[path = "game_hp/reaction.rs"]
+mod reaction;

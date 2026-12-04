@@ -210,7 +210,7 @@ export type CastEffectCreature = {encounterId: string; participantId: string; na
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
 export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   castRevision: number; available: boolean; targets: CastEffectTarget[]; creatures?: CastEffectCreature[];
-  requiresWholeTargetInside?: boolean;
+  requiresWholeTargetInside?: boolean; requiredOutcome?: 'attackHit' | 'failedSave' | null;
 };
 
 function castEffectsPath(campaign: string, cast: string) {
@@ -222,13 +222,14 @@ export function readCastEffectOptions(campaign: string, cast: string, signal?: A
 }
 
 export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
-    target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean) {
+    target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean,
+    attestedOutcome?: CastEffectOptions['requiredOutcome']) {
   const scope = 'characterId' in target ? {characterId: target.characterId, expectedRevision: target.revision} :
     {encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision};
   return api<{effectId: string; revision: number}>(castEffectsPath(campaign, cast), {
     method: 'POST', body: {
       protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
-      expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, ...scope,
+      expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, attestedOutcome, ...scope,
     },
   });
 }

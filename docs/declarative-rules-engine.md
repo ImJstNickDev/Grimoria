@@ -69,3 +69,19 @@ Sull’incantesimo, `castFormula` e `castDurationSteps` indicano le soglie dalle
 La proprietà facoltativa `spellcasting.preparedFormula` dichiara `version: 1`, il numero di livelli di classe da usare (`full` oppure `halfDown`) e `minimum: 1`. Il Builder aggiunge il modificatore della caratteristica dichiarata dalla fonte e calcola la capienza a partire dal primo livello con slot propri. La selezione dal libro e il riposo usano gli stessi riferimenti acquisiti. Una progressione può continuare a usare la tabella fissa `prepared`.
 
 Una concessione in `spellGrants` può fissare `ability` oppure riferirsi con `abilityChoice` a una scelta univoca della stessa definizione. L’ID può essere quello di un gruppo locale o di un incremento guidato `ability-increase-N` che seleziona una sola caratteristica. Il server risolve la selezione conservata nella valutazione di quella scheda e distingue le acquisizioni ripetute con un identificatore opaco. Il giocatore seleziona la fonte di lancio già acquisita.
+
+### Esito fisico e finestra individuale
+
+`castEffectWindow.on` accetta `attackHit` e `failedSave`. Il Dungeon Master conferma il fatto osservato per il singolo destinatario prima di applicare i contributi di `rules.trigger = effectApplied` o il profilo `effectLifecycle`. La semplice dichiarazione del danno non conferma il colpo. L’eventuale `until` consente di ancorare la conseguenza all’inizio o alla fine del prossimo turno del lanciatore. Nel secondo caso la fine del turno in cui ha lanciato non consuma il residuo. Fuori incontro rimane disponibile la sospensione gestita dal servizio Effetti.
+
+Per esempio un trucchetto Homebrew può dichiarare questi due campi accanto al proprio tempo, portata, durata e componenti. Il beneficio dura oltre la risoluzione istantanea del danno.
+
+```json
+{
+  "castEffectWindow": {"version":1, "on":"attackHit", "until":"startOfCasterNextTurn"},
+  "rules": {
+    "version":1, "trigger":"effectApplied",
+    "contributions":[{"stat":"movement.all","operation":"add","value":{"op":"constant","value":-10}}]
+  }
+}
+```

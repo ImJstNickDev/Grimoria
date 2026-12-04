@@ -143,18 +143,29 @@ impl AbilityCombat {
     }
 
     pub(in crate::platform) fn until_next_start(&self, character: Uuid) -> Duration {
-        self.casting_boundary().map_or_else(
-            || Duration::unanchored(character, 1),
-            |(encounter, _)| {
-                Duration::new(
-                    encounter,
-                    self.turn().participant_id,
-                    Some(character),
-                    Anchor::TurnStart,
-                    1,
-                )
-            },
-        )
+        self.until_next_boundary(character, Anchor::TurnStart)
+    }
+
+    pub(in crate::platform) fn until_next_boundary(
+        &self,
+        character: Uuid,
+        anchor: Anchor,
+    ) -> Duration {
+        let Some((encounter, _)) = self.casting_boundary() else {
+            return Duration::unanchored_at(character, anchor, 1);
+        };
+        let duration = Duration::new(
+            encounter,
+            self.turn().participant_id,
+            Some(character),
+            anchor,
+            1,
+        );
+        if anchor == Anchor::TurnEnd && self.own_cast_round().is_some() {
+            duration.after_current_end()
+        } else {
+            duration
+        }
     }
 
     pub(in crate::platform) fn casting_targets(
