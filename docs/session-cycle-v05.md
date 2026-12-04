@@ -27,9 +27,17 @@ La [milestone v0.5.1](https://github.com/ImJstNickDev/Grimoria/milestone/19) sel
 | [#412](https://github.com/ImJstNickDev/Grimoria/issues/412) | [Misura della latenza](realtime-character-runtime.md) dal comando al render sui due client. |
 | [#413](https://github.com/ImJstNickDev/Grimoria/issues/413) | Qualifica integrata, migrazione da v0.5.0 e evidenza A10 approvata e accettazione della build al checkpoint B. |
 
-Le altre issue non selezionate restano nella [pool del ciclo](https://github.com/ImJstNickDev/Grimoria/milestone/5). Tra queste, l’orchestrazione dei riposi #102, il sistema generale di effetti e condizioni #103, il lancio degli incantesimi, le operazioni complete di inventario, il combattimento, RTDungeon, Live, Game Clock e la qualifica dell’intero corpus #387.
+Le altre issue non selezionate restano nella [pool del ciclo](https://github.com/ImJstNickDev/Grimoria/milestone/5). Fra quelle rimaste dopo v0.5.2, il sistema generale di effetti e condizioni #103, il lancio degli incantesimi, le operazioni complete di inventario, il combattimento, RTDungeon, Live, Game Clock e la qualifica dell’intero corpus #387.
 
-Nico ha approvato il [checkpoint A10 e la build integrata del checkpoint B](game-ui-design.md#checkpoint-ed-evidenze) e ha autorizzato la pubblicazione della v0.5.1. La [qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413) raccoglie i risultati. La prossima selezione dalla Development Pool spetta al proprietario dopo la valutazione della release.
+Nico ha approvato il [checkpoint A10 e la build integrata del checkpoint B](game-ui-design.md#checkpoint-ed-evidenze) e ha autorizzato la pubblicazione della v0.5.1. La [qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413) raccoglie i risultati.
+
+## Terza release: v0.5.2 — Rest & Recovery
+
+La [milestone v0.5.2](https://github.com/ImJstNickDev/Grimoria/milestone/20) comprende cinque issue. Il Dungeon Master dichiara una volta il riposo breve o lungo per tutti i personaggi attivi o un sottoinsieme. I recuperi indipendenti sono immediati. Ciascun giocatore può riprendere le proprie scelte, riferire i tiri fisici o saltare un’opportunità. I recuperi dipendenti seguono la decisione del singolo personaggio. Le scorciatoie in Profilo rimandano alle informazioni personali. [Riposi #102](https://github.com/ImJstNickDev/Grimoria/issues/102)
+
+Il Dungeon Master applica, corregge e termina gli effetti nel pannello della scheda. I contributi qualificati vengono ricalcolati. Le regole di concentrazione e il conteggio dei turni restano nei rispettivi domini. La scadenza degli effetti è indipendente dal Game Clock. [Effetti operativi #415](https://github.com/ImJstNickDev/Grimoria/issues/415) · [Sistema generale #103](https://github.com/ImJstNickDev/Grimoria/issues/103)
+
+Il proprietario gestisce il ritratto e il punto focale in Profilo. Le Rivelazioni regolano chi può vedere l’illustrazione. Dalla scheda la freccia della campagna torna ai personaggi, dall’elenco torna alle campagne. La pubblicazione segue la qualifica integrata e il gate ordinario. [Illustrazione #416](https://github.com/ImJstNickDev/Grimoria/issues/416) · [Navigazione #417](https://github.com/ImJstNickDev/Grimoria/issues/417) · [Qualifica #418](https://github.com/ImJstNickDev/Grimoria/issues/418)
 
 ## Contratti trasversali
 
