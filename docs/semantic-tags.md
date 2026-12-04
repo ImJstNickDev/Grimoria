@@ -17,6 +17,8 @@ Il nome contiene il namespace, i due punti e un percorso con almeno due segmenti
 
 L’importatore rifiuta nomi non definiti, namespace occupati, definizioni duplicate e appartenenze incompatibili con i campi derivati. Per gli oggetti trascritti senza manifest sono disponibili le categorie comuni. Il campo storico `data.tags` continua a contenere le etichette originarie delle fonti. I predicati usano i dati meccanici autorizzati lato server. Le proiezioni di un oggetto riservato e delle cause di indisponibilità seguono i permessi di campagna.
 
+Il namespace `official.*` è riservato ai pack importati dall’Owner. Per sostituire una vecchia release Homebrew con questo prefisso, rimuovila dalla selezione e ripubblica le varianti con un identificatore del tavolo. Le definizioni storiche e i riferimenti già acquisiti restano archiviati con la loro provenienza.
+
 ## Esempio verificabile
 
 La fixture Atelier contiene uno scudo di bronzo con bonus +3, una categoria locale, una risorsa e una classe che acquisisce un privilegio. Per provarla offline eseguire il comando dal repository. [Pack sintetico completo](../contracts/rules/fixtures/resonance.json)

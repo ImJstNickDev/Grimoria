@@ -178,7 +178,9 @@
               <select id={pickerId} value={candidate?.id ?? ''} disabled={loading || busy !== undefined} onchange={event => changeRelease(releases, event.currentTarget.value)}>
                 <option value="">Disattivato</option>
                 {#each releases as release (release.id)}
-                  <option value={release.id}>{release.version}{release.id === active?.id ? ' · attiva' : ''}</option>
+                  <option value={release.id} disabled={release.selectable === false}>
+                    {release.version}{release.id === active?.id ? ' · attiva' : ''}{release.selectable === false ? ' · namespace riservato' : ''}
+                  </option>
                 {/each}
               </select>
             </div>

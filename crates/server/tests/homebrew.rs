@@ -130,6 +130,102 @@ fn publication(drafts: &[&Value], scope: &str) -> Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn official_namespace_requires_owner_import_and_preserves_retired_homebrew(db: PgPool) {
+    let app = app(&db).await;
+    let owner = Client::new(&app, &db, "owner").await;
+    let (campaign, base) = owner.campaign().await;
+    let authored = entry("item", "ledger", "public", json!({}));
+    let draft = owner
+        .expect(
+            "POST",
+            &format!("{base}/drafts"),
+            json!({"entry":authored}),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert!(draft["id"].is_string());
+    for scope in ["instance", "campaign"] {
+        let mut request = publication(&[&draft], scope);
+        request["manifest"]["id"] = json!("official.synthetic-fixture");
+        let reviewed = owner
+            .expect(
+                "POST",
+                &format!("{base}/review"),
+                request.clone(),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(reviewed["valid"], false, "{reviewed}");
+        assert_eq!(reviewed["diagnostics"][0]["path"], "/manifest/id");
+        let (status, _) = owner
+            .call("POST", &format!("{base}/publish"), request)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let mut import = publication(&[&draft], "instance");
+    import["manifest"]["id"] = json!("official.synthetic-fixture");
+    let accepted = owner
+        .expect(
+            "POST",
+            "/api/v1/admin/catalog/install",
+            json!({"manifest":import["manifest"],"entries":[draft["entry"]]}),
+            StatusCode::OK,
+        )
+        .await;
+    let id: Uuid = serde_json::from_value(accepted["releaseId"].clone()).unwrap();
+    let lock = format!("{base}/lock");
+    let selection = json!({"ruleset":"2024","releaseIds":[id]});
+    owner
+        .expect("PUT", &lock, selection.clone(), StatusCode::OK)
+        .await;
+
+    // Fixture for an immutable Homebrew publication from before the namespace
+    // policy. Keep its existing selection and rows available for consultation.
+    sqlx::query("UPDATE grimoria.catalog_releases SET homebrew=true WHERE id=$1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let before = owner
+        .expect("GET", &lock, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(before["releaseIds"], json!([id]));
+    let release = before["available"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .unwrap();
+    assert_eq!(release["selectable"], false);
+    owner
+        .expect("PUT", &lock, selection.clone(), StatusCode::CONFLICT)
+        .await;
+    owner
+        .expect(
+            "PUT",
+            &lock,
+            json!({"ruleset":"2024","releaseIds":[],"expectedReleaseIds":[id]}),
+            StatusCode::OK,
+        )
+        .await;
+    owner
+        .expect("PUT", &lock, selection, StatusCode::CONFLICT)
+        .await;
+    let stored: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.catalog_entries WHERE release_id=$1) AND
+         EXISTS(SELECT FROM grimoria.memberships WHERE campaign_id=$2 AND role='dm')",
+    )
+    .bind(id)
+    .bind(campaign)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(stored);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn publishing_cannot_change_the_provenance_of_an_imported_release(db: PgPool) {
     let app = app(&db).await;
     let owner = Client::new(&app, &db, "owner").await;
