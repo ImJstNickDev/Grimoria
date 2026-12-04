@@ -13,6 +13,7 @@
 !contracts/narrative/registry.v1.json
 !contracts/rules
 !contracts/rules/legacy-bindings.v1.json
+!contracts/rules/legacy-bindings.v1-1.5.0.json
 !contracts/rules/semantic-tags.v1.json
 !contracts/compendium
 !contracts/compendium/**
