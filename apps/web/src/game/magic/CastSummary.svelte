@@ -57,7 +57,7 @@
       <div><dt>Reazione</dt><dd>{reactionTriggers[record.reaction.trigger]}{#if record.reaction.resolution?.dc != null} · CD {record.reaction.resolution.dc}{/if}</dd></div>
     {/if}
     {#if targets}<div><dt>Bersagli</dt><dd>{targets}</dd></div>{/if}
-    {#if time}<div><dt>Tempo di lancio</dt><dd>{time}</dd></div>{/if}
+    {#if time}<div><dt>Tempo di lancio</dt><dd>{time}{#if spell.additionalCastingMinutes} + {spell.additionalCastingMinutes} min (rituale){/if}</dd></div>{/if}
     {#if duration || spell.concentration}
       <div><dt>Durata</dt><dd>{[duration, spell.concentration ? 'Concentrazione' : ''].filter(Boolean).join(' · ')}</dd></div>
     {/if}

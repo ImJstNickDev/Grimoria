@@ -17,6 +17,8 @@ try {
   const request = await signIn(context, caster.actor);
   const dmContext = await browser.newContext({ baseURL: origin });
   const dm = await signIn(dmContext, baseline.actors.dm);
+  const secondDmContext = await browser.newContext({baseURL: origin});
+  const secondDm = await signIn(secondDmContext, baseline.actors.secondDm);
   const characterPath = `${baseline.path}/characters/${caster.id}`;
   const {value: runtime} = await request(characterPath + '/runtime');
   if (!runtime.sessionId) await dm(baseline.path + '/sessions', {method:'POST', body:{}});
@@ -127,6 +129,11 @@ try {
   const shared = (await casts(dm, baseline.path)).find(row => row.id === id);
   assert.equal(shared?.status, 'confirmed');
   assert.ok(shared.preview.targets.some(target => target.name === 'Alleata alla soglia'));
+  await measure('secondDmMs', async () => {
+    const projected = (await casts(secondDm, baseline.path)).find(row => row.id === id);
+    assert.equal(projected?.status, 'confirmed');
+    assert.ok(projected.preview.targets.some(target => target.name === 'Alleata alla soglia'));
+  });
   const notice = dmPage.getByRole('button',{name:/Lancio di un incantesimo/u}).first();
   await measure('dmNoticeMs', async () => {
     await notice.waitFor();
@@ -137,6 +144,15 @@ try {
   });
   const playerAccess = await context.request.get('/api/v1' + baseline.path + '/magic');
   assert.equal(playerAccess.status(), 403);
+  for (const actor of [baseline.actors.guided, baseline.actors.transcribed]) {
+    const member = await browser.newContext({baseURL: origin});
+    await signIn(member, actor);
+    const spotlight = await member.request.get('/api/v1' + baseline.path + '/magic');
+    const castingSheet = await member.request.get('/api/v1' + characterPath + '/magic');
+    assert.equal(spotlight.status(),403);
+    assert.ok([403,404].includes(castingSheet.status()));
+    await member.close();
+  }
 
   await dialog.getByText('Tipo di risultato e altre comunicazioni',{exact:true}).click();
   await dialog.getByLabel('Tieni aperta la risoluzione per altri risultati.',{exact:true}).check();
@@ -153,6 +169,7 @@ try {
   const finalReport = (await casts(dm, baseline.path)).find(row => row.id === id);
   assert.equal(finalReport?.result.total,9);
   assert.deepEqual(finalReport.result.entries.map(entry => entry.total),[8,9]);
+  assert.equal((await casts(secondDm, baseline.path)).find(row => row.id === id)?.result.total,9);
   await dmPage.getByRole('dialog').getByText('Risultato comunicato',{exact:true}).waitFor();
   if (baseline.magic) {
     const effectDialog = dmPage.getByRole('dialog');

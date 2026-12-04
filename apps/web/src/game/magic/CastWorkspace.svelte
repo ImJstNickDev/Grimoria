@@ -14,7 +14,7 @@
     type CastSelection, type CastTarget,
   } from './api';
   import {
-    castOptionKey, castOptionLabel, castSourceKey, castingTerms, resultKinds, rollBounds,
+    castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, resultKinds, rollBounds,
   } from './presentation';
   import CastSummary from './CastSummary.svelte';
   import MetamagicReroll from './MetamagicReroll.svelte';
@@ -49,6 +49,7 @@
   const elements: DamageType[] = ['acid','cold','fire','lightning','poison','thunder'];
   let exceptionReason = $state('');
   let component = $state('');
+  let requiredFocusId = $state('');
   let recordedAction = $state<string | undefined>();
   let turnPool = $state<string | undefined>();
   let consumeOptionalMaterial = $state(false);
@@ -78,10 +79,22 @@
   const meta = $derived(metamagicOptions.find(row => referenceKey(row.reference) === metamagic));
   const components = $derived((readingPreview ? chosen?.components : preview?.option.components) ?? chosen?.components);
   const material = $derived(components?.material);
-  const compatibleFocuses = $derived(material && !material.cost && !(material.consumed && (!material.optionalConsumption || consumeOptionalMaterial))
+  const activeOption = $derived((readingPreview ? chosen : preview?.option) ?? chosen);
+  const requiredFocus = $derived(activeOption?.requiredFocus);
+  const requiredFocuses = $derived(requiredFocus ? chosen?.focuses ?? [] : []);
+  const selectedFocus = $derived(requiredFocuses.find(row => row.id === requiredFocusId));
+  const exceptions = $derived(activeOption?.componentExceptions ?? []);
+  const canWildShape = $derived(exceptions.some(kind => kind === 'beastCasting2014' || kind === 'beastCasting2024'));
+  const occupiedHands = $derived(components?.somatic && !material && exceptions.includes('somaticWithOccupiedHands'));
+  const requiresMaterial = $derived(Boolean(material
+    && (!requiredFocus || material.cost || (material.consumed && (!material.optionalConsumption || consumeOptionalMaterial)))));
+  const compatibleFocuses = $derived(!requiredFocus && material && !material.cost && !(material.consumed && (!material.optionalConsumption || consumeOptionalMaterial))
     ? chosen?.focuses ?? [] : []);
-  const materials = $derived(material ? options?.materials ?? [] : []);
+  const materials = $derived(requiresMaterial ? options?.materials ?? [] : []);
+  const selectedMaterial = $derived(materials.find(row => component === 'material/' + row.id));
   const movement = $derived(preview?.option.castingTime.unit ?? chosen?.castingTime.unit);
+  const extraCastingTime = $derived(activeOption?.additionalCastingMinutes);
+  const attestCastingTime = $derived(activeOption?.requiresCastingTimeAttestation);
   const targetRows = $derived(options?.targets ?? []);
   const castingCheck = $derived(preview?.castingCheck);
   const castingCheckReady = $derived(!castingCheck || (Number.isInteger(castingDie) && castingDie! >= 1 && castingDie! <= castingCheck.sides));
@@ -121,8 +134,16 @@
       resourceId: chosen.resourceId, itemId: chosen.itemId, targets: selectedTargets,
       allocations: distribute && targets?.kind === 'projectiles' && !missingAllocation
         ? selectedTargets.map(target => allocations[targetIdentity(target)]!) : undefined,
-      attestations: {...attestations},
-      focusId: component.startsWith('focus/') ? component.slice(6) : undefined,
+      attestations: {
+        voice: attestations.voice, hands: attestations.hands, material: attestations.material,
+        ritualTime: attestations.ritualTime, tableTurn: attestations.tableTurn,
+        wildShape: attestations.wildShape || undefined,
+        occupiedByWeaponOrShield: attestations.occupiedByWeaponOrShield || undefined,
+        toolProficiency: attestations.toolProficiency || undefined,
+        ownFocusWork: attestations.ownFocusWork || undefined,
+        castingTime: attestations.castingTime || undefined,
+      },
+      focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
       materialId: component.startsWith('material/') ? component.slice(9) : undefined,
       consumeOptionalMaterial, metamagic: meta ? [meta.reference] : [], recordedAction, turnPool, reactionId,
       metaChoices: metaTargetLimit > 0 ? {targetIndices:metaTargetIndices} :
@@ -140,6 +161,8 @@
     const first = available.find(row => row.available && row.mode !== 'ritual') ?? available.find(row => row.available) ?? available[0];
     option = first ? castOptionKey(first) : '';
     component = '';
+    requiredFocusId = '';
+    attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false, occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -155,6 +178,8 @@
     chosenMetaTargets = [];
     fromDamage = ''; toDamage = '';
     component = '';
+    requiredFocusId = '';
+    attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false, occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -167,7 +192,13 @@
     option = castOptionKey(config);
     distribute = Boolean(config.allocations?.length);
     allocations = Object.fromEntries(config.targets.map((target, index) => [targetIdentity(target), config.allocations?.[index]]));
-    component = config.focusId ? `focus/${config.focusId}` : config.materialId ? `material/${config.materialId}` : '';
+    const storedOption = options?.options.find(row => castOptionKey(row) === option);
+    if (storedOption?.requiredFocus) {
+      requiredFocusId = config.focusId ?? '';
+      component = config.materialId ? `material/${config.materialId}` : '';
+    } else {
+      component = config.focusId ? `focus/${config.focusId}` : config.materialId ? `material/${config.materialId}` : '';
+    }
     const describedTarget = config.targets.find(target => target.kind === 'description' || target.kind === 'area');
     targetSelector = describedTarget?.kind ?? '';
     described = describedTarget && 'text' in describedTarget ? describedTarget.text : '';
@@ -289,7 +320,10 @@
   function sameSelection(stored: CastSelection, chosen: CastSelection) {
     const normalize = (value: CastSelection) =>
       JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
-        Boolean(value.consumeOptionalMaterial), value.attestations, value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
+        Boolean(value.consumeOptionalMaterial),
+        (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork', 'castingTime'] as const)
+          .map(key => Boolean(value.attestations[key])),
+        value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
         value.metaChoices?.fromDamage ?? null, value.metaChoices?.toDamage ?? null,
         value.turnPool ?? null, value.recordedAction ?? null, value.reactionId ?? null, value.exceptionReason ?? null]);
     return normalize(stored) === normalize(chosen);
@@ -491,7 +525,20 @@
 
   function focusMaterialChoice(event: Event) {
     component = (event.currentTarget as HTMLSelectElement).value;
-    if (component) attestations.material = false;
+    attestations.material = false;
+  }
+
+  function chooseRequiredFocus(event: Event) {
+    requiredFocusId = (event.currentTarget as HTMLSelectElement).value;
+    attestations.toolProficiency = false;
+    attestations.ownFocusWork = false;
+  }
+
+  function chooseWildShape(event: Event) {
+    attestations.wildShape = (event.currentTarget as HTMLInputElement).checked;
+    component = '';
+    requiredFocusId = '';
+    consumeOptionalMaterial = false;
   }
 </script>
 
@@ -687,7 +734,7 @@
             </label>
           </div>
         {/if}
-        {#if castingTerms(components ?? {}) || chosen.mode === 'ritual' || movement === 'reaction'}
+        {#if castingTerms(components ?? {}) || canWildShape || chosen.mode === 'ritual' || movement === 'reaction' || attestCastingTime}
           <section class="attestations" aria-label="Requisiti al tavolo">
             <h4>Requisiti al tavolo{#if castingTerms(components ?? {})}<small>{castingTerms(components ?? {})}</small>{/if}</h4>
             {#if components?.verbal}
@@ -696,29 +743,62 @@
             {#if components?.somatic || material}
               <label class="check"><input type="checkbox" bind:checked={attestations.hands} /> Posso usare le mani come richiesto.</label>
             {/if}
-            {#if material}
+            {#if occupiedHands}
+              <label class="check"><input type="checkbox" bind:checked={attestations.occupiedByWeaponOrShield} /> Uso la capacità acquisita per gestire le componenti somatiche con arma o scudo in mano.</label>
+            {/if}
+            {#if canWildShape}
+              <label class="check"><input type="checkbox" checked={attestations.wildShape ?? false} onchange={chooseWildShape} /> Lancio in Forma Selvatica.</label>
+            {/if}
+            {#if requiredFocus}
+              {#if requiredFocuses.length}
+                <label>Strumento di lancio
+                  <select value={requiredFocusId} onchange={chooseRequiredFocus}>
+                    <option value="">Scegli uno strumento equipaggiato</option>
+                    {#each requiredFocuses as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+                  </select>
+                </label>
+              {:else}
+                <p class="support">Equipaggia uno strumento adatto a questa fonte per proseguire.</p>
+              {/if}
+              {#if selectedFocus?.proof === 'toolProficiency'}
+                <label class="check"><input type="checkbox" bind:checked={attestations.toolProficiency} /> Confermo la competenza con lo strumento impugnato.</label>
+              {:else if selectedFocus?.proof === 'ownFocusWork'}
+                <label class="check"><input type="checkbox" bind:checked={attestations.ownFocusWork} /> Confermo che l’oggetto proviene dalla mia capacità acquisita.</label>
+              {/if}
+            {/if}
+            {#if material && requiresMaterial}
               {#if material.description}<p class="material-name">{material.description}</p>{/if}
               {#if material.cost}<p class="support">Valore richiesto · {formatCoins({[material.cost.currency]: material.cost.amount})}</p>{/if}
               {#if compatibleFocuses.length || materials.length}
-                <label>Componente o focus
-                  <select aria-label="Componente o focus" value={component} onchange={focusMaterialChoice}>
-                    <option value="">Attestazione al tavolo</option>
+                <label>{requiredFocus ? 'Componente materiale' : 'Componente o focus'}
+                  <select value={component} onchange={focusMaterialChoice}>
+                    <option value="">{options.requiresInventoryMaterial ? 'Scegli dall’inventario' : 'Attestazione al tavolo'}</option>
                     {#each compatibleFocuses as item (item.id)}<option value={'focus/' + item.id}>Focus · {item.name}</option>{/each}
-                    {#each materials as item (item.id)}<option value={'material/' + item.id}>{item.name} · {item.quantity}</option>{/each}
+                    {#each materials as item (item.id)}
+                      <option value={'material/' + item.id} disabled={item.meetsValue === false}>{item.name} · {item.quantity}{item.meetsValue === false ? ' · Valore insufficiente' : ''}</option>
+                    {/each}
                   </select>
                 </label>
               {/if}
-              {#if !component}
+              {#if !component && options.requiresInventoryMaterial}
+                <p class="support">{materials.length ? 'Seleziona la componente richiesta dall’inventario o un focus compatibile.' : 'La componente richiesta deve essere presente nell’inventario.'}</p>
+              {:else if !component}
                 <label class="check"><input type="checkbox" bind:checked={attestations.material} />
                   Confermo disponibilità, valore ed eventuale consumo della componente al tavolo.</label>
-              {/if}
-              {#if material.optionalConsumption}
-                <label class="check"><input type="checkbox" bind:checked={consumeOptionalMaterial} onchange={() => { if (component.startsWith('focus/')) component = ''; }} />
-                  Consuma la componente.</label>
+              {:else if material.cost && selectedMaterial && selectedMaterial.meetsValue == null}
+                <label class="check"><input type="checkbox" bind:checked={attestations.material} /> Confermo che la componente raggiunge il valore richiesto.</label>
               {/if}
             {/if}
+            {#if material?.optionalConsumption}
+              <label class="check"><input type="checkbox" bind:checked={consumeOptionalMaterial} onchange={() => { if (component.startsWith('focus/')) component = ''; }} />
+                Consuma la componente.</label>
+            {/if}
             {#if chosen.mode === 'ritual'}
-              <label class="check"><input type="checkbox" bind:checked={attestations.ritualTime} /> Confermo il tempo aggiuntivo del rituale.</label>
+              <p class="support">Tempo di lancio · {castTime(activeOption?.castingTime ?? chosen.castingTime)}{#if extraCastingTime} + {extraCastingTime} min{/if}</p>
+              <label class="check"><input type="checkbox" bind:checked={attestations.ritualTime} /> Confermo il tempo richiesto per il rituale.</label>
+            {:else if attestCastingTime}
+              <p class="support">Tempo di lancio · {castTime(activeOption?.castingTime ?? chosen.castingTime)}</p>
+              <label class="check"><input type="checkbox" bind:checked={attestations.castingTime} /> Confermo che è trascorso il tempo di lancio richiesto.</label>
             {/if}
             {#if movement === 'reaction' && !options.expectedTurn && !reactionId}
               <label class="check"><input type="checkbox" bind:checked={attestations.tableTurn} /> Il tavolo conferma l’evento e la disponibilità della reazione.</label>

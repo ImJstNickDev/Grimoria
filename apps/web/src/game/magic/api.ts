@@ -34,10 +34,14 @@ export type CastOption = {
   metaProfile?: {requiresSave: boolean; damageDice: boolean; attackRoll: boolean; singleCreature: boolean;
     damageTypes: string[]; charismaLimit: number; upcastTarget: boolean};
   castingTime: MagicTime; duration: MagicTime; range: {kind?: string; feet?: number};
+  additionalCastingMinutes?: number; requiresCastingTimeAttestation?: boolean;
   compatibleMetamagic?: EntryRef[];
   targetLimit?: {kind: 'recipients' | 'projectiles'; maximum: number};
   appliesEffect?: boolean;
-  concentration: boolean; components: SpellComponents; focuses: {id: string; name: string}[];
+  concentration: boolean; components: SpellComponents;
+  focuses: {id: string; name: string; proof?: 'trained' | 'toolProficiency' | 'ownFocusWork'}[];
+  componentExceptions?: string[];
+  requiredFocus?: {proficientTool: true; alternative?: 'infusedItem' | 'replicatedWandOrWeapon'} | null;
 };
 
 export type Metamagic = {
@@ -46,7 +50,10 @@ export type Metamagic = {
   edition: '2014' | '2024'; resourceId: string; points: number; current: number;
 };
 
-export type Attestations = {voice: boolean; hands: boolean; material: boolean; ritualTime: boolean; tableTurn: boolean};
+export type Attestations = {
+  voice: boolean; hands: boolean; material: boolean; ritualTime: boolean; tableTurn: boolean;
+  wildShape?: boolean; occupiedByWeaponOrShield?: boolean; toolProficiency?: boolean; ownFocusWork?: boolean; castingTime?: boolean;
+};
 
 export type CastSelection = {
   spell: EntryRef; source: EntryRef; mode: CastMode; level: number;
@@ -63,7 +70,8 @@ export type CastContext = HitPointContext & {
 
 export type CastOptions = CastContext & {
   canCast: boolean; options: CastOption[]; targets: VisibleTarget[];
-  materials: {id: string; name: string; quantity: number}[]; metamagic: Metamagic[];
+  materials: {id: string; name: string; quantity: number; meetsValue?: boolean | null}[]; metamagic: Metamagic[];
+  requiresInventoryMaterial?: boolean;
 };
 
 export type CastPreview = {
@@ -191,6 +199,7 @@ export type CastEffectCreature = {encounterId: string; participantId: string; na
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
 export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   castRevision: number; available: boolean; targets: CastEffectTarget[]; creatures?: CastEffectCreature[];
+  requiresWholeTargetInside?: boolean;
 };
 
 function castEffectsPath(campaign: string, cast: string) {
@@ -202,13 +211,13 @@ export function readCastEffectOptions(campaign: string, cast: string, signal?: A
 }
 
 export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
-    target: CastEffectRecipient, commandId: string) {
+    target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean) {
   const scope = 'characterId' in target ? {characterId: target.characterId, expectedRevision: target.revision} :
     {encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision};
   return api<{effectId: string; revision: number}>(castEffectsPath(campaign, cast), {
     method: 'POST', body: {
       protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
-      expectedSessionId: options.sessionId, castRevision: options.castRevision, ...scope,
+      expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, ...scope,
     },
   });
 }

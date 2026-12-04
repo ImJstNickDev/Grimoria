@@ -7,6 +7,7 @@
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
   let view = $state<CastEffectOptions | null>(null);
   let picked = $state('');
+  let wholeTargetInside = $state(false);
   let busy = $state(false);
   let error = $state('');
   let notice = $state('');
@@ -44,7 +45,8 @@
     error = '';
     notice = '';
     const commandId = newCommandId();
-    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId);
+    const attested = context.requiresWholeTargetInside ? wholeTargetInside : undefined;
+    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested);
     try {
       try { await send(); } catch (cause) {
         if (!uncertainHitPointResult(cause)) throw cause;
@@ -56,6 +58,7 @@
         targets:context.targets.map(row => recipientId(row) === match ? {...row, applied:true} : row),
         creatures:context.creatures?.map(row => recipientId(row) === match ? {...row, applied:true} : row),
       };
+      wholeTargetInside = false;
       reload += 1;
     } catch (cause) {
       error = cause instanceof ApiError && cause.detail ? cause.detail : errorMessage(cause, 'L’effetto non è stato applicato.');
@@ -73,12 +76,15 @@
       {#if remaining.length > 1}
         <label>Destinatario
           <select aria-label="Destinatario dell’effetto" value={target ? recipientId(target) : ''} disabled={busy}
-            onchange={event => { picked = event.currentTarget.value; }}>
+            onchange={event => { picked = event.currentTarget.value; wholeTargetInside = false; }}>
             <option value="">Scegli un destinatario</option>
             {#each remaining as row (recipientId(row))}<option value={recipientId(row)}>{row.name}</option>{/each}
           </select>
         </label>
       {:else if target}<p>Destinatario · {target.name}</p>{/if}
+      {#if view.requiresWholeTargetInside && target}
+        <label class="attest"><input type="checkbox" bind:checked={wholeTargetInside} disabled={busy} /> Il bersaglio è interamente nell’area.</label>
+      {/if}
       <button type="button" class="shell-button shell-primary" disabled={busy || !target} onclick={apply}>Applica effetto</button>
     </div>
   </section>
@@ -92,6 +98,7 @@
   p{margin:0;color:var(--muted)}
   .apply-row{display:flex;flex-wrap:wrap;gap:.45rem;align-items:end;justify-content:space-between}
   label{display:grid;min-width:0;gap:.2rem;font-size:var(--label-size);flex:1 1 11rem}
+  .attest{display:flex;align-items:center;gap:.45rem;flex-basis:100%}
   select{width:100%;min-width:0}
   .campaign-feedback,.campaign-problem{margin:.56rem 0 0}
 </style>
