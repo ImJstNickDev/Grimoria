@@ -1,5 +1,20 @@
 use super::*;
-use grimoria_compendium::magic::{CastPolicy, Formula, Ritual};
+use grimoria_compendium::magic::{CastPolicy, Edition, Formula, Ritual};
+
+fn armor_allows_casting(training: &[(&str, Option<bool>)], edition: Edition) -> Option<bool> {
+    let mut result = Some(true);
+    for &(kind, proficient) in training {
+        if kind == "shield" && edition == Edition::Revised {
+            continue;
+        }
+        match proficient {
+            Some(false) => return Some(false),
+            None => result = None,
+            Some(true) => {}
+        }
+    }
+    result
+}
 
 /// Origins are evaluated independently. A selection made during a rest
 /// overrides only the initial preparation of its own class.
@@ -73,7 +88,6 @@ pub(super) struct Options {
     pub materials: Vec<Value>,
     pub materials_required: Option<(Uuid, String)>,
     pub spell_release: Uuid,
-    pub untrained_armor: bool,
     pub data: Value,
     pub character_level: u8,
 }
@@ -162,11 +176,23 @@ pub(super) async fn options(
             override_value: None,
         });
     crate::platform::game::effects::apply_statistics(&mut stats, &sheet.state, &pins)?;
-    let untrained_armor = gear.iter().any(|item| {
-        item.equipped
-            && equipment::mechanics::armor_training(&item.definition, &sheet.report, &sheet.build)
-                == Some(false)
-    });
+    let training: Vec<_> = gear
+        .iter()
+        .filter(|item| item.equipped)
+        .filter_map(|item| {
+            let kind = equipment::mechanics::kind(&item.definition)?;
+            matches!(kind, "armor" | "shield").then(|| {
+                (
+                    kind,
+                    equipment::mechanics::armor_training(
+                        &item.definition,
+                        &sheet.report,
+                        &sheet.build,
+                    ),
+                )
+            })
+        })
+        .collect();
     let value = |key: &str| {
         stats
             .values
@@ -251,6 +277,7 @@ pub(super) async fn options(
                 meta_profile: Default::default(),
                 effective_level: rank,
                 applies_effect: false,
+                armor_training: Some(true),
                 additional_casting_minutes: 0,
                 requires_casting_time_attestation: false,
                 attack_mode: "normal",
@@ -327,6 +354,8 @@ pub(super) async fn options(
         crate::platform::game::effects::CheckScope::Attack,
     )?;
     for option in &mut rows {
+        option.armor_training =
+            armor_allows_casting(&training, core_edition(&sheet.report, option.edition));
         option.additional_casting_minutes = if option.mode == Mode::Ritual { 10 } else { 0 };
         option.requires_casting_time_attestation = option.mode == Mode::Ritual
             || matches!(
@@ -452,8 +481,26 @@ pub(super) async fn options(
         metamagic,
         materials_required: material,
         spell_release: release,
-        untrained_armor,
         character_level: char_level,
         data,
     })
+}
+
+#[cfg(test)]
+mod armor_tests {
+    use super::*;
+    #[test]
+    fn shield_training_and_unobserved_armor_follow_the_selected_rules() {
+        let shield = [("shield", Some(false))];
+        assert_eq!(armor_allows_casting(&shield, Edition::Classic), Some(false));
+        assert_eq!(armor_allows_casting(&shield, Edition::Revised), Some(true));
+        for edition in [Edition::Classic, Edition::Revised] {
+            assert_eq!(armor_allows_casting(&[], edition), Some(true));
+            assert_eq!(armor_allows_casting(&[("armor", None)], edition), None);
+            assert_eq!(
+                armor_allows_casting(&[("armor", None), ("armor", Some(false))], edition),
+                Some(false)
+            );
+        }
+    }
 }

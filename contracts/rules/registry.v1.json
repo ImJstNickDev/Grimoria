@@ -144,6 +144,11 @@
       "sourceProperty": "spell.concentration",
       "physicalRequest": "concentration",
       "documentation": "../../docs/magic-conditions.md"
+    },
+    "preparedFormula": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting",
+      "owner": "Character Builder and Rest"
     }
   }
 }

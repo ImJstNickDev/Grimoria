@@ -3,7 +3,9 @@ mod alternatives;
 mod checks;
 mod components;
 mod consequences;
+mod long_cast;
 mod metamagic;
+pub(in crate::platform::game) use long_cast::interrupt_casting_for_focus;
 mod model;
 mod payment;
 mod preview;
@@ -157,6 +159,19 @@ enum CastCommand {
         replace_concentration: bool,
         casting_die: Option<u8>,
     },
+    BeginLongCast {
+        intent_id: Uuid,
+        intent_revision: i32,
+        #[serde(default)]
+        replace_concentration: bool,
+    },
+    FinishLongCast {
+        intent_id: Uuid,
+        intent_revision: i32,
+        abandon: bool,
+        elapsed_attested: bool,
+        recorded_action: Option<Uuid>,
+    },
     FinishDelayed {
         intent_id: Uuid,
         intent_revision: i32,
@@ -192,6 +207,8 @@ impl CastCommand {
             Self::Announce { .. } => "magic.announced",
             Self::Cancel { .. } => "magic.cancelled",
             Self::Confirm { .. } => "magic.confirmed",
+            Self::BeginLongCast { .. } => "magic.long_cast_started",
+            Self::FinishLongCast { .. } => "magic.long_cast_finished",
             Self::FinishDelayed { .. } => "magic.delayed_cast_resolved",
             Self::Report { .. } => "magic.reported",
             Self::Reroll { .. } => "magic.rerolled",
@@ -228,6 +245,8 @@ async fn command(
         input.operation,
         CastCommand::Confirm { .. }
             | CastCommand::Announce { .. }
+            | CastCommand::BeginLongCast { .. }
+            | CastCommand::FinishLongCast { .. }
             | CastCommand::FinishDelayed { .. }
     ) {
         concentration::lock(&mut tx, campaign).await?;
@@ -241,6 +260,8 @@ async fn command(
             input.operation,
             CastCommand::Confirm { .. }
                 | CastCommand::Announce { .. }
+                | CastCommand::BeginLongCast { .. }
+                | CastCommand::FinishLongCast { .. }
                 | CastCommand::FinishDelayed { .. }
         ),
     )
@@ -285,6 +306,7 @@ async fn command(
             )
             .await?;
             if (plan.option.concentration
+                || plan.view["longCasting"].is_object()
                 || plan.view["castingCheck"]["mayReplaceConcentration"] == true)
                 && plan.concentration != *expected_concentration_id
             {
@@ -309,6 +331,16 @@ async fn command(
         | CastCommand::Cancel {
             intent_id,
             intent_revision,
+        }
+        | CastCommand::BeginLongCast {
+            intent_id,
+            intent_revision,
+            ..
+        }
+        | CastCommand::FinishLongCast {
+            intent_id,
+            intent_revision,
+            ..
         }
         | CastCommand::FinishDelayed {
             intent_id,
@@ -337,6 +369,71 @@ async fn command(
             let mut updated = row.preview;
             let mut turn = None;
             let status = match &input.operation {
+                CastCommand::BeginLongCast {
+                    replace_concentration,
+                    ..
+                } if row.status == "prepared" => {
+                    if sheet.revision != input.expected_revision
+                        || row.encounter_id.zip(row.turn_number)
+                            != combat.as_ref().and_then(AbilityCombat::casting_boundary)
+                    {
+                        return Err(stale());
+                    }
+                    let plan = preview::evaluate(
+                        &mut tx,
+                        campaign,
+                        &actor,
+                        &sheet,
+                        combat.as_mut(),
+                        &row.selection,
+                    )
+                    .await?;
+                    if plan.view != updated {
+                        return Err(stale());
+                    }
+                    long_cast::begin(
+                        &mut tx,
+                        campaign,
+                        &actor,
+                        &mut sheet,
+                        combat.as_mut(),
+                        *intent_id,
+                        session,
+                        meta.command_id,
+                        &row.selection,
+                        &plan,
+                        *replace_concentration,
+                        &mut updated,
+                    )
+                    .await?
+                }
+                CastCommand::FinishLongCast {
+                    elapsed_attested,
+                    abandon,
+                    recorded_action,
+                    ..
+                } if row.status == "casting" => {
+                    if sheet.revision != input.expected_revision {
+                        return Err(stale());
+                    }
+                    let (status, facts) = long_cast::finish(
+                        &mut tx,
+                        campaign,
+                        &actor,
+                        &mut sheet,
+                        combat.as_mut(),
+                        session,
+                        meta.command_id,
+                        &row.selection,
+                        *elapsed_attested,
+                        *abandon,
+                        *recorded_action,
+                        &mut updated,
+                    )
+                    .await?;
+                    turn = facts;
+                    status
+                }
                 CastCommand::Cancel { .. } if row.status == "prepared" => "cancelled",
                 CastCommand::Confirm { .. } if row.status == "announced" => {
                     reactions::allow_completion(&mut tx, *intent_id).await?;
@@ -388,7 +485,9 @@ async fn command(
                     }
                     let outcome = checks::resolve(&plan.view["castingCheck"], *casting_die)?;
                     let delayed = outcome == checks::Outcome::Delayed;
-                    let starts_concentration = plan.option.concentration || delayed;
+                    let retrospective = plan.view["longCasting"].is_object();
+                    let starts_concentration =
+                        plan.option.concentration || delayed || retrospective;
                     if starts_concentration
                         && plan.concentration.is_some()
                         && !*replace_concentration
@@ -414,7 +513,7 @@ async fn command(
                     .await?;
                     sheet.revision =
                         save(&mut tx, campaign, character, Some(&sheet.state), None).await?;
-                    if starts_concentration {
+                    let focus_started = if starts_concentration {
                         concentration::replace(
                             &mut tx,
                             &actor,
@@ -425,7 +524,7 @@ async fn command(
                                 command: meta.command_id,
                                 source: &choice.spell,
                                 release: plan.release,
-                                edition: plan.option.edition,
+                                edition: plan.core_edition,
                                 expected: plan.concentration,
                                 save_advantage: plan.save_advantage,
                                 duration: concentration::rounds(&plan.option.duration)
@@ -438,10 +537,14 @@ async fn command(
                                     }),
                             },
                         )
-                        .await?;
-                    }
-                    if outcome == checks::Outcome::Failed {
-                        if starts_concentration {
+                        .await?
+                    } else {
+                        false
+                    };
+                    let interrupted = outcome == checks::Outcome::Failed
+                        || starts_concentration && !focus_started;
+                    if interrupted {
+                        if focus_started {
                             concentration::finish(
                                 &mut tx,
                                 &actor,
@@ -474,6 +577,27 @@ async fn command(
                         )
                         .await?;
                     }
+                    if retrospective
+                        && focus_started
+                        && !interrupted
+                        && !delayed
+                        && !plan.option.concentration
+                    {
+                        concentration::finish(
+                            &mut tx,
+                            &actor,
+                            concentration::End {
+                                campaign,
+                                character,
+                                id: meta.command_id,
+                                session,
+                                command: meta.command_id,
+                                reason: "castingCompleted",
+                                bump_caster: false,
+                            },
+                        )
+                        .await?;
+                    }
                     sqlx::query("UPDATE grimoria.magic_casts SET spell_release_id=$2 WHERE id=$1")
                         .bind(intent_id)
                         .bind(plan.release)
@@ -483,7 +607,7 @@ async fn command(
                     updated["payments"] = paid;
                     updated["temporarySlot"] = json!(temporary);
                     updated["concentrationAfter"] = json!(
-                        (starts_concentration && outcome != checks::Outcome::Failed)
+                        (focus_started && !interrupted && (plan.option.concentration || delayed))
                             .then_some(meta.command_id)
                     );
                     turn = plan.turn;
@@ -498,7 +622,10 @@ async fn command(
                     if let Some(die) = casting_die {
                         updated["physicalCastingDie"] = json!(die);
                     }
-                    if delayed {
+                    if starts_concentration && !focus_started {
+                        updated["interruptionReason"] = json!("incapacitatedOnReplacement");
+                    }
+                    if delayed && !interrupted {
                         updated["delayedAt"] = json!(
                             combat
                                 .as_ref()
@@ -507,7 +634,7 @@ async fn command(
                         );
                         updated["openReactionAfterDelay"] = json!(announcing);
                         "delayed"
-                    } else if outcome == checks::Outcome::Failed {
+                    } else if interrupted {
                         "interrupted"
                     } else if announcing {
                         "announced"
@@ -622,14 +749,14 @@ async fn command(
     let receipt = json!({"commandId":meta.command_id,"intentId":id,"intentRevision":revision,"status":status,"revision":sheet.revision});
     if matches!(
         status,
-        "confirmed" | "announced" | "interrupted" | "delayed"
+        "confirmed" | "announced" | "interrupted" | "delayed" | "casting"
     ) {
         reactions::notify_cast(&mut tx, campaign, session, &actor, character, id).await?;
     }
     changed_for_character(&mut tx, campaign, sheet.account_id, "magic.changed").await?;
     if matches!(
         status,
-        "confirmed" | "resolved" | "announced" | "delayed" | "interrupted"
+        "confirmed" | "resolved" | "announced" | "delayed" | "interrupted" | "casting"
     ) {
         record_event(
             &mut tx,

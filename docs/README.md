@@ -76,6 +76,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.5.5](https://github.com/ImJstNickDev/Grimoria/milestone/23) | Narrative Engine · Esperienze interattive, runtime e simulazioni private. |
 | [v0.5.8](https://github.com/ImJstNickDev/Grimoria/milestone/26) | Combat & Encounters · Incontri, iniziativa, turni ed effetti. |
 | [v0.5.9](https://github.com/ImJstNickDev/Grimoria/milestone/27) | Declarative Rules Foundation · Regole dei pack, scelte persistenti e qualifica del corpus. |
+| [v0.5.10](https://github.com/ImJstNickDev/Grimoria/milestone/28) | Magic & Conditions · Lancio, risoluzioni fisiche, concentrazione, condizioni e audit del dominio. |
 | [v0.5.7](https://github.com/ImJstNickDev/Grimoria/milestone/25) | Inventory & Economy · Beni fisici, transazioni e assegnazioni narrative. |
 | [v0.5.6](https://github.com/ImJstNickDev/Grimoria/milestone/24) | Narrative Studio · Editor Blocchi e Nodi, preset, modelli e debug visuale. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, scene, Preview/Program, Take e Cue multi-modulo; integra Live/RTDungeon già disponibili. |

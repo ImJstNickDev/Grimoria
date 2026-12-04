@@ -397,6 +397,7 @@ impl Alternative {
                     meta_profile: Default::default(),
                     effective_level: level,
                     applies_effect: false,
+                    armor_training: Some(true),
                     additional_casting_minutes: 0,
                     requires_casting_time_attestation: false,
                     attack_mode: "normal",
@@ -411,7 +412,11 @@ impl Alternative {
                         .map(|n| n as i32)
                         .or(bonus),
                     formula: formula.and_then(|f| f.resolve(level, char_level, modifier)),
-                    casting_time: data["castingTime"].clone(),
+                    casting_time: self
+                        .detail
+                        .get("castingTime")
+                        .unwrap_or(&data["castingTime"])
+                        .clone(),
                     range: data["range"].clone(),
                     duration: duration.clone(),
                     components,

@@ -29,6 +29,7 @@ pub(in crate::platform::game) mod activation;
 mod combat;
 mod magic;
 pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
+pub(in crate::platform::game) use magic::interrupt_casting_for_focus;
 mod offense;
 mod resources;
 mod rest;

@@ -375,7 +375,14 @@ pub(super) async fn candidates(
         references,
     );
     if active_inventory {
-        equipment::apply_statistics(&mut stats, &items, Some(report), &sheet.build,state,references);
+        equipment::apply_statistics(
+            &mut stats,
+            &items,
+            Some(report),
+            &sheet.build,
+            state,
+            references,
+        );
     }
     crate::platform::game::effects::apply_statistics(&mut stats, state, references)?;
     let acquired: BTreeSet<_> = rows(&state["references"])
@@ -762,7 +769,14 @@ pub(super) async fn inventory_weapon_context(
         &pins,
     );
     if active {
-        equipment::apply_statistics(&mut stats, &items, Some(&sheet.report), &sheet.build,&sheet.state,&pins);
+        equipment::apply_statistics(
+            &mut stats,
+            &items,
+            Some(&sheet.report),
+            &sheet.build,
+            &sheet.state,
+            &pins,
+        );
     }
     crate::platform::game::effects::apply_statistics(&mut stats, &sheet.state, &pins)?;
     let trained: BTreeSet<_> = super::rest_rules::rest_choice::permanent_training(&sheet.report)

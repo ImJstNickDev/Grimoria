@@ -143,6 +143,25 @@ pub struct PreparationOptions<'a> {
     pub candidates: Vec<(&'a CatalogEntry, u8)>,
 }
 
+pub(super) fn formula_capacity(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    class_level: u8,
+    modifier: Option<i32>,
+) -> Option<u64> {
+    let casting = &owner.data["spellcasting"];
+    let formula = casting.get("preparedFormula")?;
+    if spell_ceiling(catalog, owner, casting, class_level) == 0 {
+        return None;
+    }
+    let levels = match formula["classLevels"].as_str()? {
+        "full" => class_level,
+        "halfDown" => class_level / 2,
+        _ => return None,
+    };
+    u64::try_from(i32::from(levels).checked_add(modifier?)?.max(1)).ok()
+}
+
 /// Use the same scoped catalog list and slot progression used at character creation.
 pub fn preparation_options<'a>(
     entries: &'a [CatalogEntry],
@@ -150,10 +169,24 @@ pub fn preparation_options<'a>(
     class_level: u8,
     spellbook: Option<&BTreeSet<EntryRef>>,
 ) -> Option<PreparationOptions<'a>> {
+    preparation_options_with_modifier(entries, class, class_level, spellbook, None)
+}
+
+pub fn preparation_options_with_modifier<'a>(
+    entries: &'a [CatalogEntry],
+    class: &EntryRef,
+    class_level: u8,
+    spellbook: Option<&BTreeSet<EntryRef>>,
+    modifier: Option<i32>,
+) -> Option<PreparationOptions<'a>> {
     let catalog = Catalog::new(entries);
     let owner = catalog.get(class)?;
     let casting = &owner.data["spellcasting"];
-    let capacity = track_maximum(&catalog, owner, &casting["prepared"], class_level);
+    let capacity = if casting.get("preparedFormula").is_some() {
+        formula_capacity(&catalog, owner, class_level, modifier)?
+    } else {
+        track_maximum(&catalog, owner, &casting["prepared"], class_level)
+    };
     let ceiling = spell_ceiling(&catalog, owner, casting, class_level);
     if capacity == 0 || ceiling == 0 {
         return None;

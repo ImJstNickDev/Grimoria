@@ -20,6 +20,12 @@ Il giocatore può indicare sé stesso, un partecipante visibile o una descrizion
 
 Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel libro anche quando la preparazione ordinaria non lo comprende. Il giocatore attesta il tempo aggiuntivo trascorso al tavolo. Una bacchetta con cariche proprie indica i livelli autorizzati e i rispettivi costi. I materiali con valore minimo si verificano sul bene, senza addebitare quel valore al portamonete.
 
+## Registrare un lancio prolungato
+
+Puoi attestare che il tempo previsto è trascorso al tavolo oppure scegliere **Registra il lancio dall’inizio**. Nel secondo percorso il personaggio inizia a concentrarsi. In combattimento registra la prima azione. Il registro conserva l’intenzione anche se chiudi la scheda. Ritrovi il lancio in **Lanci della sessione**. Se il personaggio perde la concentrazione prima di completarlo, il lancio si interrompe e lo slot resta disponibile. Quando confermi il completamento, il server verifica di nuovo costi e disponibilità. Un incantesimo che richiede concentrazione mantiene lo stesso legame dopo il completamento.
+
+Per le classi con preparazione variabile il pack specifica il livello della classe da usare, la caratteristica e il minimo. Il Builder tiene conto degli aumenti già acquisiti. Al riposo ritrovi il numero di magie consentito dal livello e dal modificatore. Per il Mago la selezione resta limitata agli incantesimi del suo libro.
+
 ## Scegliere una modalità e la metamagia
 
 Lo stesso incantesimo può comparire come preparato dalla classe e concesso da un privilegio. Nel dettaglio scegli la fonte. L’uso gratuito legge gli utilizzi della concessione, il lancio da oggetto usa le cariche o consuma l’esemplare secondo il pack. Un trucchetto può aumentare il numero di dadi al livello del personaggio. Gli slot ordinari e di patto usano il livello effettivamente speso. Il Dungeon Master può autorizzare un’eccezione motivata dalla scheda.

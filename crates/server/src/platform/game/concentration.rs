@@ -263,6 +263,14 @@ pub(in crate::platform) async fn finish(
         return Ok(None);
     }
 
+    super::runtime::interrupt_casting_for_focus(
+        tx,
+        end.campaign,
+        end.character,
+        end.id,
+        end.reason,
+    )
+    .await?;
     let affected = super::effects::remove_concentration_dependents(
         tx,
         end.campaign,

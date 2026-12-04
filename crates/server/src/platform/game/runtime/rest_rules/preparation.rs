@@ -186,6 +186,16 @@ async fn plans(
         .map(|(class, level, _, _, _, book)| rest_preparation::Class {
             reference: class,
             level: *level,
+            modifier: references
+                .iter()
+                .find(|pin| same_reference(pin, class))
+                .and_then(|pin| pin.casting_ability.as_deref())
+                .and_then(|ability| {
+                    sheet.report["stats"]["values"][format!("ability.{ability}.modifier")]["value"]
+                        .as_f64()
+                })
+                .filter(|value| value.is_finite() && value.fract() == 0. && value.abs() <= 100.)
+                .map(|value| value as i32),
             spellbook: book.as_ref(),
         })
         .collect();
@@ -208,7 +218,11 @@ async fn plans(
                 |prep| updated_selection(prep, &baseline),
             );
             let ordinary: Vec<_> = current.difference(&always).collect();
-            if ordinary.len() as u64 != options.capacity {
+            if ordinary.len() as u64 != options.capacity
+                && !rows(&sheet.report["formulaPreparationSources"])
+                    .filter_map(read_reference)
+                    .any(|r| &r == class)
+            {
                 return None;
             }
             let sort = |mut spells: Vec<Spell>| {

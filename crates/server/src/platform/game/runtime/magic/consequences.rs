@@ -66,6 +66,9 @@ impl Cast {
             return Ok(false);
         }
         let linked = self.concentration_id()?;
+        if self.preview["option"]["concentration"] == true && linked.is_none() {
+            return Ok(false);
+        }
         Ok(linked.is_none()
             || concentration::current(tx, campaign, self.character_id).await? == linked)
     }
@@ -239,9 +242,18 @@ async fn apply(
     let duration = if concentration.is_some() {
         None
     } else if let Some(rounds) = concentration::rounds(&cast.preview["option"]["duration"]) {
-        if cast.encounter_id.zip(cast.turn_number)
-            != combat.as_ref().and_then(AbilityCombat::casting_boundary)
-        {
+        let boundary = match cast.preview.get("completionBoundary") {
+            Some(value) => value["encounterId"]
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .zip(
+                    value["turnNumber"]
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok()),
+                ),
+            None => cast.encounter_id.zip(cast.turn_number),
+        };
+        if boundary != combat.as_ref().and_then(AbilityCombat::casting_boundary) {
             return Err(Problem::conflict(
                 "Il turno del lancio è terminato. Verifica la durata residua nel pannello Effetti.",
             ));

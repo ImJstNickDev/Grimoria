@@ -16,7 +16,9 @@ mod progression;
 mod shop;
 mod stats;
 
-pub use dynamic_choices::{PreparationOptions, preparation_options};
+pub use dynamic_choices::{
+    PreparationOptions, preparation_options, preparation_options_with_modifier,
+};
 pub use mechanics::{Ability, Modifier, ModifierOperation, Prerequisite, Target};
 pub use origin::guided_background_issue;
 pub use origin_abilities::{
@@ -430,6 +432,8 @@ pub struct BuilderResult {
     pub retained_choices: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub spell_selection_tracks: BTreeMap<String, BTreeSet<EntryRef>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub formula_preparation_sources: BTreeSet<EntryRef>,
     pub replacements: Vec<ReplacementView>,
     pub applied_replacements: Vec<AppliedReplacement>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

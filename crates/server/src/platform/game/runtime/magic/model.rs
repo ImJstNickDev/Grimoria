@@ -60,6 +60,8 @@ pub(super) struct Attestations {
     pub tool_proficiency: bool,
     #[serde(default)]
     pub own_focus_work: bool,
+    #[serde(default)]
+    pub armor_training: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -116,6 +118,7 @@ pub(super) struct OptionView {
     pub consume_item: bool,
     pub remaining: Option<u64>,
     pub available: bool,
+    pub armor_training: Option<bool>,
     pub ability: Option<String>,
     pub save_dc: Option<i32>,
     pub attack_bonus: Option<i32>,
@@ -159,5 +162,13 @@ impl OptionView {
             "reaction" => Some("reaction"),
             _ => None,
         }
+    }
+}
+
+pub(super) fn core_edition(report: &Value, source: Edition) -> Edition {
+    match report["originRules"].as_str() {
+        Some("2024") => Edition::Revised,
+        Some("2014") => Edition::Classic,
+        _ => source,
     }
 }

@@ -1029,6 +1029,29 @@
         },
         "knownReplacement": {
           "const": true
+        },
+        "preparedFormula": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "classLevels": {
+              "enum": [
+                "full",
+                "halfDown"
+              ]
+            },
+            "minimum": {
+              "const": 1
+            }
+          },
+          "required": [
+            "version",
+            "classLevels",
+            "minimum"
+          ]
         }
       },
       "minProperties": 1,
@@ -1039,6 +1062,11 @@
         ],
         "knownReplacement": [
           "known"
+        ],
+        "preparedFormula": [
+          "ability",
+          "slots",
+          "list"
         ]
       },
       "not": {
@@ -1046,7 +1074,17 @@
           "slots",
           "pact"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "prepared",
+              "preparedFormula"
+            ]
+          }
+        }
+      ]
     },
     "featChoice": {
       "type": "object",
@@ -5381,6 +5419,9 @@
           "type": "integer",
           "minimum": -30,
           "maximum": 99
+        },
+        "castingTime": {
+          "$ref": "#/$defs/castingTime"
         }
       },
       "required": [

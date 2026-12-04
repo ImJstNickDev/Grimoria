@@ -101,6 +101,10 @@ pub(super) async fn finish(
             "Verifica il turno e l’azione richiesti per completare il lancio.",
         ));
     }
+    preview["completionBoundary"] = combat.as_ref().and_then(|c| c.casting_boundary()).map_or(
+        Value::Null,
+        |(encounter, turn)| json!({"encounterId":encounter,"turnNumber":turn}),
+    );
     if preview["option"]["concentration"] == true {
         let rounds = concentration::rounds(&preview["option"]["duration"]);
         let duration = rounds.map(|r| {

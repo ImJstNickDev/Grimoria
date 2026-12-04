@@ -4,6 +4,7 @@ use grimoria_compendium::magic::{Alteration, Edition, TurnCast};
 pub(super) struct Preview {
     pub view: Value,
     pub option: OptionView,
+    pub core_edition: Edition,
     pub release: Uuid,
     pub extra_cost: Vec<(Uuid, u32)>,
     pub save_advantage: bool,
@@ -65,8 +66,10 @@ pub(super) async fn evaluate(
     {
         missing.push("Lo stato attuale del personaggio impedisce il lancio.");
     }
-    if opts.untrained_armor {
+    if option.armor_training == Some(false) {
         missing.push("L’equipaggiamento attuale impedisce il lancio con questa fonte.");
+    } else if option.armor_training.is_none() && !selection.attestations.armor_training {
+        missing.push("Attesta l’addestramento richiesto dall’equipaggiamento indossato.");
     }
     let mut extra_cost = Vec::new();
     let mut save_advantage = false;
@@ -268,14 +271,9 @@ pub(super) async fn evaluate(
             "Attesta il materiale specificato, il valore e l’eventuale consumo al tavolo."
         });
     }
-    if option.mode == Mode::Ritual && !attest.ritual_time {
-        missing.push("Attesta il tempo aggiuntivo del rituale.");
-    } else if option.mode != Mode::Ritual
-        && option.requires_casting_time_attestation
-        && !attest.casting_time
-    {
-        missing.push("Conferma di aver completato il tempo di lancio al tavolo.");
-    }
+    // A guided sheet pins the core rules with its original evaluation.
+    // Historical and transcribed sheets may only have their pinned casting source.
+    let core_edition = core_edition(&sheet.report, option.edition);
     let mut payment = Value::Null;
     let mut turn = None;
     if let Some(window) = combat.as_deref_mut() {
@@ -291,11 +289,6 @@ pub(super) async fn evaluate(
             };
             let previous:Vec<DbJson<TurnCast>>=sqlx::query_scalar("SELECT turn_cast FROM grimoria.magic_casts WHERE encounter_id=$1 AND turn_number=$2 AND character_id=$3 AND turn_cast IS NOT NULL")
                 .bind(encounter).bind(index).bind(sheet.character_id).fetch_all(&mut **tx).await?;
-            let core_edition = match sheet.report["originRules"].as_str() {
-                Some("2024") => Edition::Revised,
-                Some("2014") => Edition::Classic,
-                _ => option.edition,
-            };
             if !facts.permitted(
                 core_edition,
                 &previous.into_iter().map(|r| r.0).collect::<Vec<_>>(),
@@ -340,14 +333,61 @@ pub(super) async fn evaluate(
         &option,
         concentration,
     );
+    let requires_continuous_casting = option.mode == Mode::Ritual
+        || matches!(
+            option.casting_time["unit"].as_str(),
+            Some("round" | "minute" | "hour" | "day")
+        )
+        || option.casting_time["unit"] == "action"
+            && option.casting_time["amount"].as_u64().unwrap_or(1) > 1;
+    let long_casting = if requires_continuous_casting {
+        let can_pay_first_action = if let Some(window) = combat.as_deref_mut() {
+            if window.own_cast_round().is_some() {
+                let action = window
+                    .spell_payment(
+                        tx,
+                        campaign,
+                        actor,
+                        "action",
+                        selection.recorded_action,
+                        false,
+                    )
+                    .await?;
+                selection
+                    .recorded_action
+                    .map_or(action["available"] == true, |id| {
+                        action["recorded"] == id.to_string()
+                    })
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        Some(
+            json!({"canBegin":missing.is_empty() && can_pay_first_action,
+                    "replacesConcentration":concentration.is_some()}),
+        )
+    } else {
+        None
+    };
+    if option.mode == Mode::Ritual && !attest.ritual_time {
+        missing.push("Attesta il tempo aggiuntivo del rituale.");
+    } else if option.mode != Mode::Ritual
+        && option.requires_casting_time_attestation
+        && !attest.casting_time
+    {
+        missing.push("Conferma di aver completato il tempo di lancio al tavolo.");
+    }
     let ready = missing.is_empty();
-    let view = json!({"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
+    let view = json!({"coreEdition":core_edition,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
         "materialCost":material_cost.map(|(id,quantity)|json!({"id":id,"quantity":quantity})),
         "expectedTurn":combat.as_deref().map(AbilityCombat::turn),"concentrationId":concentration,
-        "replacesConcentration":option.concentration && concentration.is_some(),
+        "replacesConcentration":(option.concentration || requires_continuous_casting) && concentration.is_some(),
         "revision":sheet.revision});
     Ok(Preview {
         view,
+        core_edition,
         option,
         extra_cost,
         save_advantage,
