@@ -67,7 +67,41 @@
       103
     ],
     "preDamageReaction": [
+      454,
       387
+    ],
+    "creatureRecharge": [
+      453
+    ],
+    "crossParticipantHelp": [
+      455
+    ],
+    "variableItemRecovery": [
+      456
     ]
+  },
+  "domainAdapters": {
+    "restChoice": {
+      "schema": "../compendium/domains/data.schema.json#/$defs/restChoice",
+      "version": 1,
+      "trigger": "tranceCompleted",
+      "stateFields": [
+        "source",
+        "feature",
+        "option",
+        "proficiencies"
+      ],
+      "owner": "Rest Engine"
+    },
+    "resource": {
+      "schema": "../compendium/domains/data.schema.json#/$defs/resource",
+      "fullRecovery": "restRecovery",
+      "proficiencyMaximum": "maximumByProficiency",
+      "owner": "Character Runtime"
+    },
+    "equipment": {
+      "registry": "semantic-tags.v1.json",
+      "owner": "Inventory"
+    }
   }
 }

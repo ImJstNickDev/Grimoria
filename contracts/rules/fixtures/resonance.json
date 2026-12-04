@@ -157,7 +157,50 @@
               }
             ]
           }
+        ],
+        "hitDie": "d8"
+      },
+      "relations": []
+    },
+    {
+      "id": "species.testatelier.wayfarer",
+      "kind": "species",
+      "source": "testatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Wayfarer",
+          "description": "Synthetic origin for the Atelier campaign."
+        }
+      },
+      "data": {
+        "size": [
+          "medium"
+        ],
+        "movement": [
+          {
+            "mode": "walk",
+            "feet": 30
+          }
         ]
+      },
+      "relations": []
+    },
+    {
+      "id": "background.testatelier.apprentice",
+      "kind": "background",
+      "source": "testatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Apprentice",
+          "description": "Synthetic origin for the Atelier campaign."
+        }
+      },
+      "data": {
+        "originAbilityIncreases": "none"
       },
       "relations": []
     }

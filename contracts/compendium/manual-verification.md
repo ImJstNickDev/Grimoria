@@ -63,3 +63,10 @@ Il controllo degli archivi confronta con le fonti le quattro varianti di un trat
 Per riprodurre la verifica locale, generare l’indice con l’adattatore privato. Verificare con la CLI v0.4.1 ogni ZIP e le sue dipendenze esatte. Su PostgreSQL 18, inizializzare un’istanza di prova con i manuali precedenti, aggiornarla e installare gli ZIP numerati del nuovo indice in ordine di dipendenza. Installare entrambe le versioni del manuale base richieste dall’indice, compreso il PHB 2014 come dipendenza. Verificare che un giocatore con il PHB 2024 attivo veda il PHB 2024 e i supplementi selezionati.
 
 L’Owner installa le nuove release e il Dungeon Master le adotta aggiornando il lock della campagna. Le schede continuano a usare i riferimenti precedenti. Il Dungeon Master può confrontare e migrare ciascuna scheda separatamente. [Aggiornamento a Grimoria v0.4.1](../../docs/deploy.md#aggiornare-alla-v041)
+
+
+## v0.5.9 · Manuali di Ravenloft
+
+L’installazione di verifica comprende i dodici archivi dell’indice Builder 1.4.0 e due release Ravenloft 1.1.0. *Van Richten’s Guide to Ravenloft* porta 861 voci, *Ravenloft: The Horrors Within* ne porta 1.204. Entrambi i pack offrono il testo inglese con fallback di lingua. Le illustrazioni e la traduzione italiana restano fuori da queste release.
+
+Nel collaudo con PostgreSQL, l’Owner ha importato i due ZIP e il secondo invio ha restituito le medesime release. Il Dungeon Master ha fissato le 14 dipendenze in campagna. La ricerca e il dettaglio hanno restituito il testo autorizzato per il giocatore, mentre le voci riservate sono rimaste accessibili al Dungeon Master. Un lock incompleto e il tentativo di modifica da parte del giocatore sono stati rifiutati. I digest e le prove specifiche rimangono nel repository privato. [Censimento](../../docs/rules-coverage.md) · [Verifica dei due manuali](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten](https://github.com/ImJstNickDev/Grimoria/issues/451)

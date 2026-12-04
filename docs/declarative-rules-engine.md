@@ -26,6 +26,12 @@ Il client riceve la capacità disponibile e il costo dalla proiezione della sche
 
 Le future reazioni preventive richiederanno intenzioni persistenti con identità, revisione, contesto, scadenza, pubblico e conferma rivalidata. L’attesa di una decisione umana avviene a transazione chiusa. Il registro determina quali trigger sono utilizzabili nella release. Gli attacchi, le distanze e i dadi rimangono fisici. Le conseguenze narrative passano dagli adattatori e dalle autorizzazioni della rispettiva operazione di gioco. [Platform Core](platform-core.md) · [Primitive narrative](narrative-primitives.md)
 
+## Scelte al riposo e fatti osservati al tavolo
+
+La definizione `data.restChoice` usa il trigger `tranceCompleted`. Il Rest Engine verifica la fonte acquisita e il riposo lungo pertinente. `feature.target` e `initialChoice` collegano la prima scelta al Builder. Ogni opzione ha un identificatore stabile e un riferimento alla voce che ne descrive il beneficio. Il giocatore può mantenere la scelta attuale o confermare una nuova opzione dopo la Trance. `minimumLevel` regola quando il beneficio contestuale compare. Il Runtime conserva la scelta dopo il riposo e l’avanzamento. Se una fonte prevede addestramenti temporanei, `temporaryProficiencies` indica quantità e candidati ammessi. Il rinnovo della concessione riguarda solo la sua fonte. [Schema dei domini](../contracts/compendium/domains/data.schema.json)
+
+`endsOnTableEvent: "twoHandedWeaponAttack"` permette di registrare una causa di cessazione osservata al tavolo quando l’effetto acquisito la prevede. Il comando termina l’istanza attiva e rimuove i contributi associati. Gli obiettivi spaziali, i risultati dei tiri fisici e le decisioni del Dungeon Master restano distinti dai costi pagati dalla capacità.
+
 ## Compatibilità
 
 Un pack v1 senza `rules` mantiene l’interpretazione della propria revisione. Per una definizione dichiarativa valida il server conserva la definizione selezionata sull’istanza dell’effetto. Le revisioni legacy mantengono gli adattatori qualificati. Il resolver riconosce le corrispondenze verificate tra release per questi adattatori, lasciando intatte le identità della scheda e dei contributi. Errori di importazione e revisioni sconosciute restano distinguibili. Un aggiornamento delle traduzioni o della selezione di campagna mantiene i riferimenti acquisiti fino alla migrazione esplicita.
@@ -46,7 +52,8 @@ La classe sintetica Artisan concede Resonance e la relativa risorsa. Il costo è
 ```sh
 cargo test --locked -p grimoria-compendium --test declarative_rules
 cargo test --locked -p grimoria-server --lib effects::declarative
+cargo test --locked -p grimoria-server --test builder_migration homebrew_class_acquires_and_activates_a_rule_through_the_guided_builder -- --ignored
 cargo test --locked -p grimoria-server --test narrative_program imported_ability_shares_turn_resource_effect_and_rest_authority -- --ignored
 ```
 
-L’ultimo test richiede `DATABASE_URL` verso PostgreSQL di collaudo con permesso di creare database temporanei. Gli archivi dei manuali del tavolo seguono il workflow privato. [Censimento e qualifica](rules-coverage.md)
+I test di integrazione contrassegnati con `--ignored` richiedono `DATABASE_URL` verso PostgreSQL di collaudo con permesso di creare database temporanei. Gli archivi dei manuali del tavolo seguono il workflow privato. [Censimento e qualifica](rules-coverage.md)
