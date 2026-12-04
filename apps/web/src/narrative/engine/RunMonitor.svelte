@@ -7,8 +7,9 @@
   import RunIntervention from './RunIntervention.svelte';
   import { engineMessage, statusLabels, type Run, type RunAction } from './engine-api';
   import type { Option } from './graph';
-  let { campaignId, epoch, runs, onUpdate, simulation = false, focusId }: {
+  let { campaignId, epoch, runs, onUpdate, simulation = false, focusId, onEarlier, earlierBusy = false, earlierError = '' }: {
     campaignId: string; epoch: string; runs: Run[]; onUpdate: () => void; simulation?: boolean; focusId?: string;
+    onEarlier?: () => Promise<void>; earlierBusy?: boolean; earlierError?: string;
   } = $props();
   const write = commandWriter();
   const resolutionLabels: Record<string, string> = { tie: 'Votazione in parità', insufficientVotes: 'Voti validi insufficienti', insufficientParticipants: 'Quorum di partecipazione insufficiente', timeout: 'Tempo scaduto' };
@@ -17,7 +18,13 @@
   let expanded = $state(false), outcomes = $state<Record<string, string>>({});
   let selected = $state(''), participant = $state(''), failure = $state(''), busy = $state(false), signal = $state('');
   let panel = $state<HTMLElement>();
-  $effect(() => { if (focusId && available.some((item) => item.id === focusId)) selected = focusId; });
+  let lastFocusId: string | undefined;
+  $effect(() => {
+    if (focusId && focusId !== lastFocusId && available.some((item) => item.id === focusId)) {
+      lastFocusId = focusId;
+      selected = focusId;
+    }
+  });
   const run = $derived(available.find((item) => item.id === selected));
   const actors = $derived(run?.participants ?? []);
   const activeActor = $derived(actors.find((item) => item.participantId === participant) ?? actors[0]);
@@ -71,7 +78,7 @@
   }
 </script>
 
-{#if available.length}
+{#if available.length || (!simulation && onEarlier)}
   <section class="ne-monitor" aria-label={simulation ? 'Simulazione privata' : 'Regia delle esperienze'}>
     {#if !simulation}
       <header class="ne-monitor-heading"><span class="ne-block-glyph" data-category="control"><Icon name="radio" size={21} /></span><div><h3>Esperienze in regia</h3><p>Controlla i passaggi in corso e le risposte del tavolo.</p></div></header>
@@ -82,7 +89,9 @@
           </button>
         {/each}
       </div>
-      {#if available.length > 4}<button type="button" class="n-link ne-show-runs" aria-expanded={expanded} onclick={() => expanded = !expanded}>{expanded ? 'Mostra solo le più recenti' : 'Mostra tutte le esecuzioni (' + available.length + ')'}</button>{/if}
+      {#if available.length > 4}<button type="button" class="n-link ne-show-runs" aria-expanded={expanded} onclick={() => expanded = !expanded}>{expanded ? 'Mostra solo le più recenti' : (onEarlier ? 'Mostra le esecuzioni caricate (' : 'Mostra tutte le esecuzioni (') + available.length + ')'}</button>{/if}
+      {#if onEarlier}<button type="button" class="n-link ne-show-runs" disabled={earlierBusy} onclick={() => { expanded = true; void onEarlier?.(); }}>{earlierBusy ? 'Caricamento…' : 'Esecuzioni precedenti'}</button>{/if}
+      {#if earlierError}<p class="campaign-problem" role="alert">{earlierError}</p>{/if}
     {/if}
     {#if run}
       <div class="ne-run-detail" tabindex="-1" bind:this={panel}>

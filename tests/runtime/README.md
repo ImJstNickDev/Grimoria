@@ -72,3 +72,8 @@ La sottocartella `visual` contiene otto schermate e `esito.json`. Includono il t
 Ripristinare su loopback una fixture v0.5.3 con le identità sintetiche del porto e la relativa scheda in `migration-v050.json`. Applicare le migrazioni e abilitare lo storage privato dei video. In `GRIMORIA_QA_OUT` conservare il JSON della fixture e un video sintetico MP4 H.264/AAC 1280 × 720, 25 fps e 90 secondi con timecode visibile, denominato `timecode.mp4`. È possibile indicare il file con `GRIMORIA_QA_VIDEO`.
 
 Eseguire in ordine `node tests/runtime/synchronized-live.mjs` e `node tests/runtime/live-recovery.mjs` con le variabili del banco Chromium. La prima prova prepara e pubblica la sequenza, confronta i frame restituiti dal browser con la timeline e salva screenshot e campioni. La seconda usa una decisione autoplay simulata e il throttling di rete CDP per verificare lo sblocco, il buffering reale, il recupero e la coda cinematografica.
+## Qualifica delle esperienze interattive
+
+Ripristinare la fixture sintetica dalla v0.5.4, copiarne il file `migration-v050.json` in `GRIMORIA_QA_OUT` e usare un’origine di loopback dedicata. Lanciare `node tests/runtime/narrative-engine.mjs` per misurare l’avvio, il voto, il reveal e la riconnessione su Socket.IO. `node tests/runtime/narrative-editor.mjs` compone l’esperienza in Chromium e verifica anche la simulazione isolata.
+
+Su una seconda copia migrata, con porta libera e `GRIMORIA_TEST_SERVER` impostato al binario, `node tests/runtime/narrative-restart.mjs` avvia il proprio server, accoda 24 istanze, interrompe due volte il processo e verifica stato e retry. `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/narrative-consequence.mjs` verifica la concessione e la spesa reali dell’Ispirazione sul personaggio sintetico.

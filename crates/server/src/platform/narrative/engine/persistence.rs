@@ -281,11 +281,28 @@ pub(super) async fn save_run(
     Ok(())
 }
 
+pub(super) type Cursor = (bool, time::OffsetDateTime, Uuid);
+
+pub(super) async fn cursor(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &Actor,
+    id: Uuid,
+) -> Result<Cursor> {
+    Ok(sqlx::query_as("SELECT NOT finished,created_at,id FROM grimoria.narrative_runs r
+        WHERE id=$1 AND campaign_id=$2 AND (
+           ($3 AND (revision_id IS NOT NULL OR (author_id=$4 AND author_epoch=$5)))
+           OR EXISTS(SELECT FROM grimoria.narrative_run_audience a WHERE a.run_id=r.id AND a.account_id=$4))")
+        .bind(id).bind(campaign).bind(actor.is_dm).bind(actor.account_id).bind(actor.membership_epoch).fetch_one(&mut **tx).await?)
+}
+
 pub(super) async fn views(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &Actor,
     selected: Option<Uuid>,
+    cursor: Option<Cursor>,
+    limit: i64,
 ) -> Result<Vec<Value>> {
     if !actor.is_dm {
         let rows:Vec<(Uuid,String,i64,Uuid,Value,Vec<Uuid>)>=sqlx::query_as("SELECT r.id,r.title,m.revision,m.character_id,m.projection,
@@ -293,7 +310,9 @@ pub(super) async fn views(
                 ON t.publication_id=e.output_id AND t.account_id=m.account_id WHERE e.run_id=r.id AND e.character_id=m.character_id AND e.kind='publish')
             FROM grimoria.narrative_runs r
             JOIN grimoria.narrative_run_audience m ON m.run_id=r.id AND m.account_id=$2 WHERE r.campaign_id=$1 AND ($3::uuid IS NULL OR r.id=$3)
-            ORDER BY r.finished,r.created_at DESC LIMIT 64").bind(campaign).bind(actor.account_id).bind(selected).fetch_all(&mut **tx).await?;
+            AND ($4::boolean IS NULL OR (NOT r.finished,r.created_at,r.id)<($4,$5,$6))
+            ORDER BY r.finished,r.created_at DESC,r.id DESC LIMIT $7").bind(campaign).bind(actor.account_id).bind(selected)
+            .bind(cursor.map(|c|c.0)).bind(cursor.map(|c|c.1)).bind(cursor.map(|c|c.2)).bind(limit).fetch_all(&mut **tx).await?;
         let mut views = Vec::new();
         for (id, title, revision, character, mut view, visible) in rows {
             if let Some(reveals) = view["reveals"].as_array_mut() {
@@ -325,7 +344,9 @@ pub(super) async fn views(
               WHERE run_id=r.id GROUP BY effect_id,activation_id,kind,output_id ORDER BY max(applied_at) DESC LIMIT 100)
          END FROM grimoria.narrative_runs r
          WHERE campaign_id=$1 AND ($2::uuid IS NULL OR r.id=$2) AND (simulation_graph IS NULL OR (author_id=$3 AND author_epoch=$4))
-         ORDER BY finished,created_at DESC LIMIT 64").bind(campaign).bind(selected).bind(actor.account_id).bind(actor.membership_epoch).fetch_all(&mut **tx).await?;
+         AND ($5::boolean IS NULL OR (NOT r.finished,r.created_at,r.id)<($5,$6,$7))
+         ORDER BY finished,created_at DESC,r.id DESC LIMIT $8").bind(campaign).bind(selected).bind(actor.account_id).bind(actor.membership_epoch)
+         .bind(cursor.map(|c|c.0)).bind(cursor.map(|c|c.1)).bind(cursor.map(|c|c.2)).bind(limit).fetch_all(&mut **tx).await?;
     let mut views = Vec::new();
     for (id, title, revision, source, state, mut recipients, effects) in rows {
         let mut view = state.staff_view();

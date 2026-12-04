@@ -25,6 +25,8 @@ export type Interaction = {
   awaitingConfirmation?: boolean;
   allowAbstain?: boolean;
   allowDecline?: boolean;
+  minSelections?: number | null;
+  maxSelections?: number | null;
   resolutionReason?: string;
   editable?: boolean;
   deadlineAtMs?: number | null;
@@ -98,6 +100,8 @@ export type Run = RunResult & {
   previews?: (PlayerState & { participantId: string })[];
   history?: { kind?: string; type?: string }[];
 };
+
+export type RunPage = { items: Run[]; nextCursor?: string | null };
 
 export function validateGraph(campaignId: string, graph: Graph) {
   return api<{ issues: GraphIssue[] }>(narrativePath(campaignId) + '/engine/validate', { method: 'POST', body: { graph } });

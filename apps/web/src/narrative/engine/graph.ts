@@ -46,6 +46,17 @@ export type Option = { id: string; label: string };
 
 export const blankGraph = (): Graph => ({ version: 1, registryVersion: 1, entry: '', nodes: [], edges: [], variables: [] });
 
+function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function isGraphShape(value: unknown): value is Graph {
+  if (!object(value) || typeof value.version !== 'number' || typeof value.registryVersion !== 'number' || typeof value.entry !== 'string') return false;
+  return Array.isArray(value.nodes) && value.nodes.every((node) => object(node) && typeof node.id === 'string' && typeof node.op === 'string' && typeof node.version === 'number' && object(node.params)) &&
+    Array.isArray(value.edges) && value.edges.every((edge) => object(edge) && typeof edge.from === 'string' && typeof edge.to === 'string' && typeof edge.port === 'string') &&
+    Array.isArray(value.variables) && value.variables.every((item) => object(item) && typeof item.id === 'string' && typeof item.type === 'string' && typeof item.scope === 'string');
+}
+
 export function primitive(registry: Registry, block: Block) {
   return registry.primitives.find((item) => item.id === block.op);
 }

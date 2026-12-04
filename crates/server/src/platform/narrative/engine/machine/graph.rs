@@ -96,6 +96,7 @@ enum ParameterKind {
     Value,
     Uuid,
     Document,
+    Characters,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -267,6 +268,8 @@ pub(super) struct Prompt {
     pub default_option: Option<String>,
     pub quorum: Option<usize>,
     pub min_votes: Option<usize>,
+    pub min_selections: Option<usize>,
+    pub max_selections: Option<usize>,
     pub condition: Option<Condition>,
     pub variable: Option<String>,
 }
@@ -320,9 +323,11 @@ impl Prompt {
         };
         match self.kind {
             PromptKind::Choice | PromptKind::Vote => option(value),
-            PromptKind::Multiple => value
-                .as_array()
-                .is_some_and(|ids| !ids.is_empty() && ids.iter().all(option)),
+            PromptKind::Multiple => value.as_array().is_some_and(|ids| {
+                ids.len() >= self.min_selections.unwrap_or(1)
+                    && ids.len() <= self.max_selections.unwrap_or(self.options.len())
+                    && ids.iter().all(option)
+            }),
             PromptKind::Confirm => value.as_bool() == Some(true),
             PromptKind::Text => value.as_str().is_some_and(|value| !value.trim().is_empty()),
             PromptKind::Number => true,
@@ -433,6 +438,7 @@ pub(super) enum Operation {
     Roll(Roll),
     Set(Assignment),
     Branch(Condition),
+    Audience(BTreeSet<Uuid>),
     Wait(WaitFor),
     Sync,
     EndProgram,
@@ -629,6 +635,29 @@ impl CompiledGraph {
         self.references.clone()
     }
 
+    pub fn audience_filters(&self) -> impl Iterator<Item = (&str, &BTreeSet<Uuid>)> {
+        self.nodes
+            .iter()
+            .filter_map(|(id, node)| match &node.operation {
+                Operation::Audience(members) => Some((id.as_str(), members)),
+                _ => None,
+            })
+    }
+
+    pub fn simulation_participants(&self, count: usize) -> Vec<Uuid> {
+        // Stand-ins for configured characters use their identifier only inside the private simulation.
+        // Leave a virtual participant outside all selections so the alternative route can be tried.
+        let mut sample: BTreeSet<_> = self
+            .audience_filters()
+            .filter_map(|(_, members)| members.first().copied())
+            .take(if count > 1 { count - 1 } else { 1 })
+            .collect();
+        while sample.len() < count {
+            sample.insert(Uuid::new_v4());
+        }
+        sample.into_iter().collect()
+    }
+
     pub fn warnings(&self) -> &[Diagnostic] {
         &self.warnings
     }
@@ -759,6 +788,12 @@ impl Parameter {
             ParameterKind::Uuid => {
                 serde_json::from_value::<Uuid>(value.clone()).is_ok_and(|id| !id.is_nil())
             }
+            ParameterKind::Characters => serde_json::from_value::<Vec<Uuid>>(value.clone())
+                .is_ok_and(|ids| {
+                    (1..=100).contains(&ids.len())
+                        && ids.iter().all(|id| !id.is_nil())
+                        && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+                }),
             ParameterKind::Document => value.is_object(),
         }
     }
@@ -874,6 +909,7 @@ fn compile_node(
         "prompt" => serde_json::from_value(params).map(Operation::Prompt),
         "roll" => serde_json::from_value(params).map(Operation::Roll),
         "set" => serde_json::from_value(params).map(Operation::Set),
+        "audience" => serde_json::from_value(params["characters"].clone()).map(Operation::Audience),
         "branch" => {
             serde_json::from_value::<Branch>(params).map(|p| Operation::Branch(p.condition))
         }
@@ -997,6 +1033,17 @@ fn compile_node(
             }
         }
         Operation::Prompt(prompt) => {
+            if (prompt.min_selections.is_some() || prompt.max_selections.is_some())
+                && (prompt.kind != PromptKind::Multiple
+                    || prompt.min_selections.unwrap_or(1)
+                        > prompt.max_selections.unwrap_or(prompt.options.len())
+                    || prompt.max_selections.unwrap_or(1) > prompt.options.len())
+            {
+                invalid(
+                    "minSelections",
+                    "Indica un minimo e un massimo compatibili con le opzioni della scelta multipla.",
+                );
+            }
             if prompt.kind.accepts_options() == prompt.options.is_empty() {
                 invalid("options", "Per scelte e voti indica opzioni distinte.");
             }
@@ -1228,7 +1275,7 @@ fn validate_flow(
 
 fn diverges(operation: &Operation, variables: &BTreeMap<String, Variable>) -> bool {
     match operation {
-        Operation::Roll(_) => true,
+        Operation::Roll(_) | Operation::Audience(_) => true,
         Operation::Publish(publish) => publish.wait_for_completion,
         Operation::Prompt(prompt) => prompt.mode == PromptMode::Individual,
         Operation::Reveal(reveal) => reveal.mode != RevealMode::Immediate,

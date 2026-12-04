@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, setContext, tick, untrack } from 'svelte';
+  import { getContext, onDestroy, setContext, tick, untrack } from 'svelte';
   import { createNarrativeSession, narrativeSessionKey } from './drafts';
   import { message, read, updateReceipt } from './api';
   import { type DocumentView, type Revision, type Program, type Subtab, type Target } from './model';
@@ -14,7 +14,9 @@
   import type ExperienceEditor from './engine/ExperienceEditor.svelte';
   import EngineLive from './engine/EngineLive.svelte';
   import RunMonitor from './engine/RunMonitor.svelte';
-  import { playerView, type Run } from './engine/engine-api';
+  import { playerView, type RunPage } from './engine/engine-api';
+  import { mergeRunPages } from './engine/run-pages';
+  import { ApiError } from '../ui/api';
   import './narrative.css';
   import './engine/engine.css';
   let {
@@ -39,8 +41,11 @@
     composer = $state<Composer>(),
     targets = $state<Target[]>([]);
   let editor = $state<ExperienceEditor>(), Editor = $state<typeof ExperienceEditor>();
-  let editorOpen = $state(false), runs = $state<Run[]>([]), runError = $state(''), monitorFocus = $state('');
-  let runScope = '';
+  let editorOpen = $state(false), editorError = $state(''), runError = $state(''), monitorFocus = $state('');
+  let runScope = $state(''), recentRuns = $state<RunPage>({ items: [] }), historyRuns = $state<RunPage>();
+  let historyBusy = $state(false), historyError = $state('');
+  let historyRequest: AbortController | undefined;
+  onDestroy(() => historyRequest?.abort());
   let initialThreadId = $state<string>(),
     activated = $state(false),
     chatVisited = $state(false);
@@ -65,6 +70,9 @@
           { id: 'chat', label: 'Chat' },
         ] as const),
   );
+  const authorizedEngineScope = $derived(program ? [campaignId, isDm, accountId, program.membershipEpoch, program.activeCharacterId].join('/') : '');
+  const runs = $derived(runScope === authorizedEngineScope ? mergeRunPages(recentRuns.items, historyRuns?.items ?? []) : []);
+  const runCursor = $derived(runScope === authorizedEngineScope && isDm ? (historyRuns ? historyRuns.nextCursor : recentRuns.nextCursor) : undefined);
   const visible = $derived(page === 'rtdungeon' || page === 'program');
   const revealedPublication = $derived(program?.current?.receipt?.revealedAt ? program.current.id : undefined);
   const playerVisible = $derived(visible && (page === 'program' || tab === 'diretta'));
@@ -112,35 +120,87 @@
   });
   $effect(() => {
     const id = campaignId;
-    if (!program) return;
-    const scope = [id, isDm, accountId, program.membershipEpoch, program.activeCharacterId].join('/');
-    if (scope !== runScope) { runs = []; monitorFocus = ''; runScope = scope; }
+    const scope = authorizedEngineScope;
+    if (scope !== untrack(() => runScope)) {
+      resetRunHistory();
+      recentRuns = { items: [] };
+      runError = '';
+      monitorFocus = '';
+      runScope = scope;
+    }
+    if (!scope) return;
     void currentRevision;
     const ctl = new AbortController();
-    read<{ items: Run[] }>(id, '/engine/runs', ctl.signal)
-      .then(({ items }) => {
+    read<RunPage>(id, isDm ? '/engine/runs?limit=64' : '/engine/runs', ctl.signal)
+      .then((result) => {
         if (ctl.signal.aborted) return;
         if (!isDm) {
-          const active = new Set(items.flatMap((run) => {
+          const active = new Set(result.items.flatMap((run) => {
             const id = playerView(run).interaction?.activationId;
             return id ? [run.id + '//' + id] : [];
           }));
           const buffer = session.active().engineAnswers;
           for (const key of buffer.keys()) if (!active.has(key)) buffer.delete(key);
         }
-        runs = items; runError = '';
+        if (historyRuns) {
+          const first = new Set(result.items.map((run) => run.id));
+          const displaced = recentRuns.items.filter((run) => !first.has(run.id));
+          historyRuns = { ...historyRuns, items: mergeRunPages(displaced, historyRuns.items) };
+        }
+        recentRuns = result;
+        runError = '';
       })
-      .catch((failure) => { if (!ctl.signal.aborted) { runs = []; runError = message(failure); } });
+      .catch((failure) => {
+        if (ctl.signal.aborted) return;
+        if (!isDm || (failure instanceof ApiError && [401, 403, 404].includes(failure.status))) {
+          resetRunHistory();
+          recentRuns = { items: [] };
+        }
+        runError = message(failure);
+      });
     return () => ctl.abort();
   });
+  function resetRunHistory() {
+    historyRequest?.abort();
+    historyRequest = undefined;
+    historyRuns = undefined;
+    historyBusy = false;
+    historyError = '';
+  }
+  async function loadEarlierRuns() {
+    const cursor = runCursor;
+    const scope = authorizedEngineScope;
+    if (!cursor || !scope || historyBusy) return;
+    const previous = recentRuns.items;
+    const ctl = new AbortController();
+    historyRequest = ctl;
+    historyBusy = true;
+    historyError = '';
+    try {
+      const query = new URLSearchParams({ before: cursor, limit: '64' });
+      const result = await read<RunPage>(campaignId, '/engine/runs?' + query, ctl.signal);
+      if (ctl.signal.aborted || scope !== authorizedEngineScope) return;
+      const recent = new Set(recentRuns.items.map((run) => run.id));
+      const displaced = previous.filter((run) => !recent.has(run.id));
+      historyRuns = { ...result, items: mergeRunPages(displaced, historyRuns?.items ?? [], result.items) };
+    } catch (failure) {
+      if (!ctl.signal.aborted && scope === authorizedEngineScope) historyError = message(failure);
+    } finally {
+      if (historyRequest === ctl) {
+        historyRequest = undefined;
+        historyBusy = false;
+      }
+    }
+  }
   async function openExperience(fresh = false, doc?: DocumentView, duplicate = false, prior?: Revision) {
     const scope = validatedScope;
+    editorError = '';
     try {
       Editor ??= (await import('./engine/ExperienceEditor.svelte')).default;
       await tick();
       if (scope !== validatedScope || !isDm) return;
       if (fresh ? editor?.newDraft() : editor?.openDraft(doc, duplicate, prior)) { editorOpen = true; tab = 'library'; }
-    } catch (failure) { runError = message(failure); }
+    } catch (failure) { editorError = message(failure); }
   }
   async function draft(doc: DocumentView, duplicate: boolean, prior?: Revision) {
     if ((prior?.content ?? doc.content).kind === 'experience') await openExperience(false, doc, duplicate, prior);
@@ -195,7 +255,7 @@
         <div id="narrative-outlet">
           {#if isDm}
             <div hidden={page !== 'rtdungeon' || tab !== 'diretta'} data-narrative-form>
-              {#if page === 'rtdungeon' && tab === 'diretta'}<RunMonitor {campaignId} epoch={program.membershipEpoch} {runs} onUpdate={updated} focusId={monitorFocus} />{/if}
+              {#if page === 'rtdungeon' && tab === 'diretta'}<RunMonitor {campaignId} epoch={program.membershipEpoch} {runs} onUpdate={updated} focusId={monitorFocus} onEarlier={runCursor ? loadEarlierRuns : undefined} earlierBusy={historyBusy} earlierError={historyError} />{/if}
               {#if runError && page === 'rtdungeon' && tab === 'diretta'}<p class="campaign-problem" role="alert">{runError}</p>{/if}
               <Composer
                 active={page === 'rtdungeon' && tab === 'diretta'}
@@ -231,6 +291,7 @@
                 />{/if}
             </div>
           {/if}
+          {#if page === 'rtdungeon' && isDm && tab === 'library' && editorError}<p class="campaign-problem" role="alert">{editorError}</p>{/if}
           {#if page === 'rtdungeon' && (tab === 'inventory' || (tab === 'library' && !editorOpen))}
             <Archive {campaignId} {isDm} {program} revision={currentRevision} onDraft={draft} onUpdate={updated} onExperience={() => openExperience()} onNewExperience={() => openExperience(true)} />
             {#if !isDm}<details class="n-tools n-roll-history" bind:open={historyOpen}>

@@ -767,3 +767,106 @@ async fn revoked_conductor_suspends_and_codm_explicitly_resumes_then_cancels(db:
     );
     worker.abort();
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn configured_audience_routes_a_subset_without_enrolling_other_characters(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let [a, b, excluded] = &f.players;
+    let g = graph(
+        vec![
+            node(
+                "cast",
+                "audience",
+                json!({"characters":[a.character,excluded.character]}),
+            ),
+            node(
+                "chosen",
+                "prompt",
+                json!({"kind":"multiple","title":"Scegli due rune","options":[{"id":"a","label":"Alba"},{"id":"b","label":"Bruma"},{"id":"c","label":"Cielo"}],"minSelections":2,"maxSelections":2}),
+            ),
+            node(
+                "other",
+                "prompt",
+                json!({"kind":"confirm","title":"Attendi fuori?"}),
+            ),
+            node("end", "end", json!({})),
+        ],
+        vec![
+            edge("cast", "yes", "chosen"),
+            edge("cast", "no", "other"),
+            edge("chosen", "next", "end"),
+            edge("other", "next", "end"),
+        ],
+        json!([]),
+    );
+    let started = run(&f, &g, &[a, b]).await;
+    let chosen = run_view(&f, a, &started).await;
+    let other = run_view(&f, b, &started).await;
+    assert_eq!(chosen["interaction"]["minSelections"], 2);
+    assert_eq!(other["interaction"]["title"], "Attendi fuori?");
+    assert!(!other.to_string().contains("Scegli due rune"));
+    assert_eq!(
+        ok(&f, excluded, Method::GET, "/engine/runs", None).await["items"],
+        json!([])
+    );
+    for selection in [json!(["a"]), json!(["a", "b", "c"])] {
+        let update=control_body(&f,a,&chosen,json!({"action":"respond","activationId":chosen["interaction"]["activationId"],"value":selection})).await;
+        assert!(
+            !f.api(
+                a,
+                Method::PUT,
+                &format!("/engine/runs/{}", started["id"].as_str().unwrap()),
+                Some(update)
+            )
+            .await
+            .status()
+            .is_success()
+        );
+    }
+    act(&f,a,&chosen,json!({"action":"respond","activationId":chosen["interaction"]["activationId"],"value":["a","c"]})).await;
+    let before = f.program(&f.dm).await;
+    let simulated=ok(&f,&f.dm,Method::POST,"/engine/simulations",Some(json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"expectedMembershipEpoch":before["membershipEpoch"],"graph":g,"title":"Le due rune","participants":2}))).await;
+    let previews = run_view(&f, &f.dm, &simulated).await["previews"].clone();
+    assert!(
+        previews.to_string().contains("Attendi fuori?")
+            && previews.to_string().contains("Scegli due rune")
+    );
+    assert_eq!(f.program(&f.dm).await, before);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn run_history_pages_apply_membership_before_the_cursor(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let [a, b, _] = &f.players;
+    let graph = graph(vec![node("end", "end", json!({}))], vec![], json!([]));
+    let oldest = run(&f, &graph, &[a]).await;
+    let private = run(&f, &graph, &[b]).await;
+    let newest = run(&f, &graph, &[a]).await;
+    let page = ok(&f, a, Method::GET, "/engine/runs?limit=1", None).await;
+    assert_eq!(page["items"][0]["id"], newest["id"]);
+    assert_eq!(page["nextCursor"], newest["id"]);
+    let next = ok(
+        &f,
+        a,
+        Method::GET,
+        &format!(
+            "/engine/runs?limit=1&before={}",
+            page["nextCursor"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(next["items"][0]["id"], oldest["id"]);
+    assert!(next["nextCursor"].is_null());
+    let unseen = f
+        .api(
+            a,
+            Method::GET,
+            &format!("/engine/runs?before={}", private["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(unseen.status(), StatusCode::NOT_FOUND);
+}

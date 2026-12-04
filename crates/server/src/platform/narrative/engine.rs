@@ -253,8 +253,8 @@ async fn simulate(
         .await?
         .map_err(blocked_definition)?;
     let now = now_ms(&mut tx).await?;
-    let state = Machine::start(&graph, (0..count).map(|_| Uuid::new_v4()).collect(), now)
-        .map_err(machine_error)?;
+    let state =
+        Machine::start(&graph, graph.simulation_participants(count), now).map_err(machine_error)?;
     let mut run = Run::new(
         campaign,
         &actor,
@@ -273,15 +273,42 @@ async fn simulate(
     Ok(Json(result))
 }
 
+#[derive(Deserialize)]
+struct RunPage {
+    before: Option<Uuid>,
+    limit: Option<u16>,
+}
 async fn list(
     State(pool): State<PgPool>,
     Path(campaign): Path<Uuid>,
+    axum::extract::Query(page): axum::extract::Query<RunPage>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = narrative_notices::begin(&pool, &headers, campaign).await?;
-    Ok(Json(
-        json!({"items":persistence::views(&mut tx,campaign,&actor,None).await?}),
-    ))
+    let limit = page.limit.unwrap_or(64);
+    if !(1..=64).contains(&limit) {
+        return Err(Problem::bad("Scegli una pagina da 1 a 64 esecuzioni."));
+    }
+    let cursor = match page.before {
+        Some(id) => Some(persistence::cursor(&mut tx, campaign, &actor, id).await?),
+        None => None,
+    };
+    let mut items = persistence::views(
+        &mut tx,
+        campaign,
+        &actor,
+        None,
+        cursor,
+        i64::from(limit) + 1,
+    )
+    .await?;
+    let more = items.len() > usize::from(limit);
+    items.truncate(usize::from(limit));
+    let next = items
+        .last()
+        .and_then(|item| item["id"].as_str())
+        .filter(|_| more);
+    Ok(Json(json!({"items":items,"nextCursor":next})))
 }
 async fn detail(
     State(pool): State<PgPool>,
@@ -290,7 +317,7 @@ async fn detail(
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = narrative_notices::begin(&pool, &headers, campaign).await?;
     Ok(Json(
-        persistence::views(&mut tx, campaign, &actor, Some(id))
+        persistence::views(&mut tx, campaign, &actor, Some(id), None, 1)
             .await?
             .pop()
             .ok_or_else(Problem::missing)?,

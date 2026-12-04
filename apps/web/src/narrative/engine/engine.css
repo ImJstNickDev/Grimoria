@@ -294,3 +294,9 @@
   .ne-drag-grip { display: grid; place-items: center; padding-inline: .35rem 0; color: var(--muted); cursor: grab; }
   .ne-drag-grip:active { cursor: grabbing; }
 }
+.ne-character-picker legend { margin-block-end: .3rem; font: 650 var(--label-size)/1.4 var(--sans); }
+.ne-character-option { border-block-start: 1px solid var(--border); padding-block: .2rem; }
+.ne-character-option img { width: 1.65rem; height: 1.65rem; object-fit: cover; border-radius: 50%; }
+.ne-character-option span { overflow-wrap: anywhere; }
+.ne-choice-bounds { color: var(--muted); font-size: .86rem; }
+.narrative .ne-choice-unavailable { color: var(--muted); cursor: default; }

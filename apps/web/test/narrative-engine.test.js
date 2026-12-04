@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canEditStructure, conditionUses, connectSync, duplicateBlock, insertBlock, moveBlock, removeBlock, renameCondition, reorderBlock } from '../src/narrative/engine/graph.ts';
+import { canEditStructure, conditionUses, connectSync, duplicateBlock, isGraphShape, insertBlock, moveBlock, removeBlock, renameCondition, reorderBlock } from '../src/narrative/engine/graph.ts';
 import { blankContent, contentPayload } from '../src/narrative/model.ts';
 
 const node = (id, op = 'reveal', params = {}) => ({ id, op, version: 1, params });
@@ -104,4 +104,15 @@ test('renaming a variable updates nested conditions and leaves arbitrary compari
   assert.equal(conditionUses(updated, 'old'), false);
   assert.equal(updated.conditions[1].conditions[0].value, 'old');
   assert.deepEqual(updated.conditions[1].conditions[1], { variable: 'new', operator: 'eq', field: 'total', value: 15 });
+});
+
+
+test('inspection tolerates malformed draft graphs and keeps recognizable future structures', () => {
+  assert.equal(isGraphShape(null), false);
+  assert.equal(isGraphShape({ ...graph(), nodes: [null] }), false);
+  assert.equal(isGraphShape({ ...graph(), nodes: [node('known', 'reveal', null)] }), false);
+  const future = { ...graph(), version: 2, extra: { text: 'Indizio non rappresentabile' } };
+  assert.equal(isGraphShape(future), true);
+  assert.equal(canEditStructure(future, registry), false);
+  assert.equal(future.extra.text, 'Indizio non rappresentabile');
 });

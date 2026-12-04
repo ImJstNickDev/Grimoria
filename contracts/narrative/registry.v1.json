@@ -464,6 +464,20 @@
           "label": "Identificativo dell’opzione alla scadenza",
           "type": "text",
           "maxLength": 80
+        },
+        {
+          "id": "minSelections",
+          "label": "Numero minimo di scelte",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        {
+          "id": "maxSelections",
+          "label": "Numero massimo di scelte",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
         }
       ],
       "ports": [
@@ -800,6 +814,48 @@
         "variable": "indizi",
         "operation": "increment",
         "value": 1
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "audience",
+      "version": 1,
+      "label": "Seleziona i personaggi",
+      "description": "Instrada i personaggi scelti e gli altri partecipanti su due percorsi distinti.",
+      "category": "logic",
+      "parameters": [
+        {
+          "id": "characters",
+          "label": "Personaggi scelti",
+          "type": "characters",
+          "required": true
+        }
+      ],
+      "ports": [
+        {
+          "id": "yes",
+          "label": "Personaggi scelti",
+          "type": "flow"
+        },
+        {
+          "id": "no",
+          "label": "Altri destinatari",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "group"
+      },
+      "execution": "Interseca i personaggi scelti con il pubblico del percorso corrente e conserva i gruppi risultanti.",
+      "awaits": [],
+      "authorization": "La selezione del blocco può restringere solo il pubblico autorizzato dell’esecuzione.",
+      "example": {
+        "characters": [
+          "00000000-0000-4000-8000-000000000001"
+        ]
       },
       "compatibility": {
         "graphVersion": 1,

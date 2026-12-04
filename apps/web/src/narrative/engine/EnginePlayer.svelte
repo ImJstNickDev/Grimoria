@@ -29,7 +29,10 @@
   const duration = $derived(Math.max(0, Math.ceil(((interaction?.deadlineAtMs ?? 0) - clock) / 1000)));
   const time = $derived(duration >= 3600 ? `${Math.floor(duration / 3600)} h ${Math.floor(duration % 3600 / 60)} min` : duration >= 60 ? `${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, '0')}` : `${duration} s`);
   const selected = $derived(Array.isArray(answer) ? answer as string[] : []);
-  const canAnswer = $derived(interaction?.kind === 'confirm' || (roll || interaction?.kind === 'number' ? typeof answer === 'number' : interaction?.kind === 'multiple' ? selected.length > 0 : typeof answer === 'string' && answer.trim().length > 0));
+  const minimum = $derived(interaction?.minSelections ?? 1);
+  const maximum = $derived(interaction?.maxSelections ?? options.length);
+  const bounded = $derived(interaction?.kind === 'multiple' && (interaction.minSelections != null || interaction.maxSelections != null));
+  const canAnswer = $derived(interaction?.kind === 'confirm' || (roll || interaction?.kind === 'number' ? typeof answer === 'number' : interaction?.kind === 'multiple' ? selected.length >= minimum && selected.length <= maximum : typeof answer === 'string' && answer.trim().length > 0));
   $effect(() => {
     const id = interaction?.activationId ?? '';
     const response = interaction?.response;
@@ -114,10 +117,11 @@
             <fieldset disabled={busy || !canInteract}>
               {#if options.length}
                 <div class="ne-choice-options">
+                  {#if bounded}<p class="ne-choice-bounds">{minimum === maximum ? `Scegli ${minimum} ${minimum === 1 ? 'opzione' : 'opzioni'}` : `Scegli da ${minimum} a ${maximum} opzioni`} · {selected.length} {selected.length === 1 ? 'selezionata' : 'selezionate'}</p>{/if}
                   {#each options as option, index (option.id)}
                     {@const checked = interaction.kind === 'multiple' ? selected.includes(option.id) : answer === option.id}
-                    <label class="ne-choice" class:ne-choice-selected={checked}>
-                      <input type={interaction.kind === 'multiple' ? 'checkbox' : 'radio'} name={uid} {checked} onchange={() => choose(option.id)} />
+                    <label class="ne-choice" class:ne-choice-selected={checked} class:ne-choice-unavailable={interaction.kind === 'multiple' && !checked && selected.length >= maximum}>
+                      <input type={interaction.kind === 'multiple' ? 'checkbox' : 'radio'} name={uid} {checked} disabled={interaction.kind === 'multiple' && !checked && selected.length >= maximum} onchange={() => choose(option.id)} />
                       <span class="ne-choice-key">{String.fromCharCode(65 + index)}</span><strong>{option.label}</strong>
                     </label>
                   {/each}

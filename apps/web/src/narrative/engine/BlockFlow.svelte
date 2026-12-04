@@ -4,15 +4,21 @@
   import { abilityLabels, skillLabels } from '../../builder/labels';
   import BlockIcon from './BlockIcon.svelte';
   import { type Block, type Graph, type Registry, type Slot, portsFor, primitive, slotTarget } from './graph';
+  import type { Person } from '../model';
   import type { GraphIssue } from './engine-api';
-  let { graph, registry, issues, selected, focusSlot, placement, dragging, isCollapsed, onSelect, onCollapse, onInsert, onDrag, onDragEnd }: {
-    graph: Graph; registry: Registry; issues: GraphIssue[]; selected?: string; focusSlot?: Slot;
+  let { graph, registry, people, issues, selected, focusSlot, placement, dragging, isCollapsed, onSelect, onCollapse, onInsert, onDrag, onDragEnd }: {
+    graph: Graph; registry: Registry; people: Person[]; issues: GraphIssue[]; selected?: string; focusSlot?: Slot;
     placement?: { id: string; label: string }; dragging?: boolean; isCollapsed: (key: string) => boolean;
     onSelect: (id: string) => void; onCollapse: (key: string) => void; onInsert: (slot: Slot, label: string) => void; onDrag: (event: DragEvent, id: string) => void; onDragEnd: () => void;
   } = $props();
   const nodes = $derived(new Map(graph.nodes.map((block) => [block.id, block])));
   function summary(block: Block) {
-    const { title, document, durationMs, event, variable, condition, dc, kind, stat, dcVisibility } = block.params;
+    const { title, document, durationMs, event, variable, condition, dc, kind, stat, dcVisibility, characters } = block.params;
+    if (block.op === 'audience' && Array.isArray(characters) && characters.length) {
+      const names = people.filter((person) => characters.includes(person.characterId)).map((person) => person.name);
+      if (!names.length) return 'Personaggi selezionati da verificare';
+      return names.slice(0, 3).join(' · ') + (characters.length > names.slice(0, 3).length ? ` · +${characters.length - names.slice(0, 3).length}` : '');
+    }
     if (block.op === 'roll' && typeof dc === 'number') {
       const skill = skillLabels.find(([id]) => id === stat)?.[2] ?? abilityLabels[stat as keyof typeof abilityLabels];
       return [title, skill, 'CD ' + dc + (dcVisibility === 'public' ? '' : ' riservata')].filter(Boolean).join(' · ');
@@ -60,7 +66,7 @@
     {@const ports = portsFor(registry, block)}
     {@const children = graph.edges.filter((edge) => edge.from === block.id)}
     {@const problem = issues.some((item) => item.nodeId === block.id)}
-    {@const incomplete = definition.parameters.some((parameter) => parameter.required && (block.params[parameter.id] === undefined || block.params[parameter.id] === '')) || (block.op === 'publish' && !block.params.document && !block.params.documentId)}
+    {@const incomplete = definition.parameters.some((parameter) => parameter.required && (block.params[parameter.id] === undefined || block.params[parameter.id] === '' || (parameter.type === 'characters' && Array.isArray(block.params[parameter.id]) && !(block.params[parameter.id] as unknown[]).length))) || (block.op === 'publish' && !block.params.document && !block.params.documentId)}
     <div class="ne-flow-item">
       <div class="ne-block" class:ne-current-block={selected === block.id} class:ne-problem-block={problem} data-category={definition.category} data-block-id={block.id}>
         {#if graph.edges.filter((edge) => edge.to === block.id).length <= 1}<span class="ne-drag-grip" draggable="true" ondragstart={(event) => onDrag(event, block.id)} ondragend={onDragEnd} aria-hidden="true"><GripVertical size={17} strokeWidth={1.7} /></span>{/if}

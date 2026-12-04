@@ -17,7 +17,7 @@
   import { getNarrativeDrafts } from '../drafts';
   import { blankContent, contentPayload, defaultNotice, type DocumentView, type Program, type Revision, type Target } from '../model';
   import { engineMessage, validateGraph, type GraphIssue, type Run, type RunResult } from './engine-api';
-  import { blankGraph, blockSlot, canEditStructure, choiceOptions, conditionUses, connectSync, duplicateBlock, initialValue, renameCondition, insertBlock, moveBlock, newBlock, portsFor, primitive, removeBlock, reorderBlock, slotTarget,
+  import { blankGraph, blockSlot, canEditStructure, isGraphShape, choiceOptions, conditionUses, connectSync, duplicateBlock, initialValue, renameCondition, insertBlock, moveBlock, newBlock, portsFor, primitive, removeBlock, reorderBlock, slotTarget,
     type Block, type Graph, type Primitive, type Registry, type Slot, type Variable } from './graph';
 
   let { campaignId, program, active, runs, onUpdate, onBack, onStart }: {
@@ -26,6 +26,7 @@
   const drafts = getNarrativeDrafts();
   const restored = untrack(() => drafts.experience);
   let graph = $state<Graph>(restored?.graph ?? blankGraph()), title = $state(restored?.title ?? '');
+  let unsupported = $state<unknown>(restored?.unsupported);
   let documentId = $state(restored?.documentId), revision = $state(restored?.revision), publishedVersion = $state(restored?.publishedVersion), saved = $state(restored?.saved ?? '');
   let registry = $state<Registry>();
   let registryError = $state(''), reloadRegistry = $state(0);
@@ -40,9 +41,9 @@
   let targets = $state<Target[]>([]), all = $state(false), notice = $state(defaultNotice());
   let inspector = $state<HTMLElement>(), desktopPalette = $state<HTMLElement>(), header = $state<HTMLElement>(), canvas = $state<HTMLElement>();
   const saveDraft = commandWriter(), launch = commandWriter(), simulate = commandWriter();
-  const fingerprint = $derived(JSON.stringify([title.trim(), graph]));
+  const fingerprint = $derived(JSON.stringify([title.trim(), (unsupported === undefined ? graph : unsupported)]));
   const dirty = $derived(!!(title || graph.nodes.length || graph.variables.length) && saved !== fingerprint);
-  const structural = $derived(!!registry && canEditStructure(graph, registry));
+  const structural = $derived(!!registry && unsupported === undefined && canEditStructure(graph, registry));
   const definition = $derived(registry?.primitives.find((item) => item.id === block?.op));
   const block = $derived(graph.nodes.find((item) => item.id === selected));
   const converged = $derived(graph.edges.filter((edge) => edge.to === selected).length > 1);
@@ -66,7 +67,7 @@
     return () => ctl.abort();
   });
   $effect(() => {
-    drafts.experience = { title, graph: $state.snapshot(graph), documentId, revision, publishedVersion, saved };
+    drafts.experience = { title, graph: $state.snapshot(graph), unsupported: $state.snapshot(unsupported), documentId, revision, publishedVersion, saved };
   });
 
   export function openDraft(doc?: DocumentView, duplicate = false, prior?: Revision) {
@@ -79,11 +80,13 @@
     if (dirty && !window.confirm('Scartare le modifiche a questa esperienza?')) return false;
     reset();
     title = content?.title ? content.title + (duplicate ? ' (copia)' : '') : '';
-    graph = content?.experience ? JSON.parse(JSON.stringify(content.experience)) : blankGraph();
+    const experience = content?.experience;
+    if (isGraphShape(experience)) graph = JSON.parse(JSON.stringify(experience));
+    else if (experience !== undefined) unsupported = JSON.parse(JSON.stringify(experience));
     documentId = duplicate ? undefined : doc?.id;
     revision = duplicate ? undefined : doc?.revision;
     publishedVersion = duplicate ? undefined : prior?.id;
-    saved = duplicate ? '' : JSON.stringify([title.trim(), graph]);
+    saved = duplicate ? '' : JSON.stringify([title.trim(), (unsupported === undefined ? graph : unsupported)]);
     if (graph.entry) { selected = graph.entry; pane = 'block'; }
     void focusHeader();
     return true;
@@ -95,7 +98,7 @@
     return true;
   }
   function reset() {
-    graph = blankGraph(); title = ''; documentId = undefined; revision = undefined; publishedVersion = undefined; saved = '';
+    graph = blankGraph(); unsupported = undefined; title = ''; documentId = undefined; revision = undefined; publishedVersion = undefined; saved = '';
     selected = undefined; folded = []; slot = null; slotLabel = 'Inizio dell’esperienza'; pane = 'palette'; screen = 'build';
     placement = undefined; pendingInsert = undefined; search = ''; status = ''; error = ''; issues = []; validated = ''; simulationId = ''; targets = []; all = false; notice = defaultNotice();
   }
@@ -121,8 +124,8 @@
     folded = [];
     select(issue.nodeId, false);
     await tick();
-    document.querySelector<HTMLElement>('[data-block-id="' + CSS.escape(issue.nodeId) + '"]')?.scrollIntoView({ block: 'nearest' });
-    if (matchMedia('(max-width: 760px)').matches) await focusInspector();
+    canvas?.querySelector<HTMLElement>('[data-block-id="' + CSS.escape(issue.nodeId) + '"]')?.scrollIntoView({ block: 'nearest' });
+    await focusInspector();
   }
   function returnToFlow() {
     const node = selected ? canvas?.querySelector<HTMLElement>('[data-block-id="' + CSS.escape(selected) + '"] button') : canvas;
@@ -274,7 +277,7 @@
     if (patch.type) next.initial = ['rollResult', 'reference'].includes(patch.type) ? undefined : initialValue(patch.type);
     replace({ ...graph, nodes, variables: graph.variables.map((item, position) => position === index ? next : item) });
   }
-  async function save(source = $state.snapshot(graph), currentTitle = title.trim(), key = fingerprint) {
+  async function save(source = $state.snapshot((unsupported === undefined ? graph : unsupported)) as Graph, currentTitle = title.trim(), key = fingerprint) {
     if (documentId && revision && saved === key && !publishedVersion) return { id: documentId, revision };
     const value = await saveDraft<{ id: string; revision: string }>(campaignId, '/library', 'POST', program.membershipEpoch, {
       documentId, expectedRevision: revision, content: contentPayload({ ...blankContent(), title: currentTitle, kind: 'experience', experience: source }),
@@ -286,7 +289,7 @@
     return value;
   }
   async function check() {
-    const snapshot = $state.snapshot(graph);
+    const snapshot = $state.snapshot((unsupported === undefined ? graph : unsupported)) as Graph;
     const key = fingerprint;
     const result = await validateGraph(campaignId, snapshot);
     issues = result.issues;
@@ -308,7 +311,7 @@
         if (!(await check())) return;
         if (action === 'simulate') {
           simulationId = (await simulate<RunResult>(campaignId, '/engine/simulations', 'POST', program.membershipEpoch, {
-            graph: $state.snapshot(graph), title: title.trim(), participants: count,
+            graph: $state.snapshot(unsupported === undefined ? graph : unsupported), title: title.trim(), participants: count,
           })).id;
           onUpdate();
         } else if (action === 'send') {
@@ -385,17 +388,17 @@
     </div>
   {:else}
     <div class="ne-editor-toolbar"><div class="ne-editor-tools"><button type="button" class="n-link" class:ne-action-selected={pane === 'palette'} disabled={!structural} onclick={() => target(slot, slotLabel)}><Icon name="plus" size={17} />Blocchi</button><button type="button" class="n-link" class:ne-action-selected={pane === 'variables'} onclick={() => { pane = 'variables'; void focusInspector(); }}><VariableIcon size={18} aria-hidden="true" />Variabili</button><button type="button" class="n-link" class:ne-action-selected={pane === 'validation'} disabled={busy} onclick={() => { void submit('check'); void focusInspector(); }}><Icon name="check" size={17} />Verifica{issues.length ? ` (${issues.length})` : ''}</button></div><small>{graph.nodes.length} {graph.nodes.length === 1 ? 'blocco' : 'blocchi'}</small></div>
-    {#if placement}<div class="ne-placement" role="status"><GitBranch size={19} aria-hidden="true" /><span>Scegli il punto in cui {placement.mode === 'move' ? 'spostare' : 'duplicare'} il blocco.</span><button type="button" onclick={() => placement = undefined}>Annulla</button></div>{/if}
+    {#if placement && !dragging}<div class="ne-placement" role="status"><GitBranch size={19} aria-hidden="true" /><span>Scegli il punto in cui {placement.mode === 'move' ? 'spostare' : 'duplicare'} il blocco.</span><button type="button" onclick={() => placement = undefined}>Annulla</button></div>{/if}
     <div class="ne-editor-body">
       <section class="ne-desktop-palette" aria-label="Libreria dei blocchi" bind:this={desktopPalette} tabindex="-1">{@render palette(registry, true)}</section>
       <section class="ne-canvas" aria-label="Percorso dell’esperienza" bind:this={canvas} tabindex="-1">
         <header class="ne-canvas-heading"><div><GitBranch size={19} aria-hidden="true" /><h3>Percorso</h3></div>{#if folded.length}<button type="button" class="n-link" onclick={() => folded = []}>Espandi tutto</button>{/if}</header>
         {#if structural}
           {#if !graph.nodes.length}<div class="ne-empty-flow"><p>Da dove inizia la storia?</p>Inserisci il primo blocco per creare il percorso.</div>{/if}
-          <BlockFlow {graph} {registry} {issues} {selected} focusSlot={pane === 'palette' ? slot : undefined} {placement} {dragging} onDrag={drag} onDragEnd={endDrag} isCollapsed={(key) => folded.includes(key)} onSelect={select} onCollapse={toggleFold} onInsert={target} />
+          <BlockFlow {graph} {registry} people={program.recipients ?? []} {issues} {selected} focusSlot={pane === 'palette' ? slot : undefined} {placement} {dragging} onDrag={drag} onDragEnd={endDrag} isCollapsed={(key) => folded.includes(key)} onSelect={select} onCollapse={toggleFold} onInsert={target} />
         {:else}
-          <div class="ne-graph-preserved"><h4>Connessioni del grafo</h4><p>Questo percorso richiede una struttura avanzata. Puoi consultare i blocchi e verificare le connessioni.</p>
-            <ul>{#each graph.nodes as item (item.id)}<li data-block-id={item.id}><button class="n-link" type="button" onclick={() => select(item.id)}>{primitive(registry, item)?.label ?? item.op}</button><small>{graph.edges.filter((edge) => edge.from === item.id).map((edge) => edge.port + ' → ' + (primitive(registry!, graph.nodes.find((node) => node.id === edge.to) ?? item)?.label ?? edge.to)).join(' · ')}</small></li>{/each}</ul>
+          <div class="ne-graph-preserved"><h4>Connessioni del grafo</h4><p>{unsupported !== undefined ? 'Il formato della bozza è stato conservato. Verifica la definizione per consultare i dettagli.' : 'Questo percorso richiede una struttura avanzata. Puoi consultare i blocchi e verificare le connessioni.'}</p>
+            <ul>{#each graph.nodes as item}<li data-block-id={item.id}><button class="n-link" type="button" onclick={() => select(item.id)}>{primitive(registry, item)?.label ?? item.op}</button><small>{graph.edges.filter((edge) => edge.from === item.id).map((edge) => edge.port + ' → ' + (primitive(registry!, graph.nodes.find((node) => node.id === edge.to) ?? item)?.label ?? edge.to)).join(' · ')}</small></li>{/each}</ul>
           </div>
         {/if}
       </section>
@@ -409,7 +412,7 @@
           {#if definition}<p class="ne-inspector-description">{definition.description}</p>{/if}
           {#if currentIssues.length}<ul class="ne-block-errors">{#each currentIssues as issue}<li>{issue.message}</li>{/each}</ul>{/if}
           {#if definition && structural}<fieldset class="ne-parameter-fields" disabled={busy}>
-              {#key block.id}<BlockParameters {campaignId} {graph} {block} description={definition} onChange={patch} />{/key}
+              {#key block.id}<BlockParameters {campaignId} {graph} people={program.recipients ?? []} {block} description={definition} onChange={patch} />{/key}
             </fieldset>
             {#if converged}<p>Questo ricongiungimento è condiviso da più rami.</p>{:else}<div class="ne-block-actions">
               <button type="button" disabled={busy} onclick={() => action('duplicate')}>Duplica</button><button type="button" disabled={busy} onclick={() => action('move')}>Sposta</button>

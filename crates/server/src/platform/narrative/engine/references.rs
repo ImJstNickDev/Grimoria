@@ -68,6 +68,16 @@ pub(super) async fn validated(
             issues.push(json!({"nodeId":node_id,"severity":"error","code":"invalid_content","message":error.message}));
         }
     }
+    for (node_id, members) in graph.audience_filters() {
+        let ids = members.iter().copied().collect::<Vec<_>>();
+        let count:i64=sqlx::query_scalar("SELECT count(*) FROM grimoria.characters c JOIN grimoria.memberships m
+            ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id) JOIN grimoria.accounts a ON a.id=m.account_id
+            WHERE c.campaign_id=$1 AND c.id=ANY($2) AND c.status='active' AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended")
+            .bind(campaign).bind(&ids).fetch_one(&mut **tx).await?;
+        if count as usize != ids.len() {
+            issues.push(json!({"nodeId":node_id,"field":"characters","severity":"error","code":"invalid_audience","message":"Uno dei personaggi scelti non è più disponibile in campagna."}));
+        }
+    }
     for reference in graph.references() {
         let result = match reference.kind {
             ReferenceKind::Document {

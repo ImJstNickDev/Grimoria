@@ -1,18 +1,21 @@
 <script lang="ts">
   import { newCommandId } from '../../game/command';
   import { abilityLabels, skillLabels } from '../../builder/labels';
+  import type { Person } from '../model';
   import ConditionEditor from './ConditionEditor.svelte';
   import BlockDocument from './BlockDocument.svelte';
   import TypedValue from './TypedValue.svelte';
   import Icon from '../../ui/Icon.svelte';
   import RevealArt from './RevealArt.svelte';
   import { blockOptions, choiceOptions, initialValue, slotTarget, type Block, type Condition, type Graph, type Parameter, type Primitive } from './graph';
-  let { campaignId, graph, block, description, onChange }: {
-    campaignId: string; graph: Graph; block: Block; description: Primitive; onChange: (patch: Record<string, unknown>) => void;
+  let { campaignId, graph, people, block, description, onChange }: {
+    campaignId: string; graph: Graph; people: Person[]; block: Block; description: Primitive; onChange: (patch: Record<string, unknown>) => void;
   } = $props();
   const choiceKinds = ['choice', 'multiple', 'vote'];
   const stats = { ability: abilityLabels, skill: Object.fromEntries(skillLabels.map(([id, , label]) => [id, label])) };
   const options = $derived(blockOptions(block.params.options));
+  const characters = $derived(Array.isArray(block.params.characters) ? block.params.characters as string[] : []);
+  const eligible = $derived(people.filter((person) => person.characterId));
   const currentValueType = $derived(graph.variables.find((item) => item.id === block.params.variable)?.type);
   let restartArt = $state(0);
   function visible(field: Parameter) {
@@ -21,6 +24,7 @@
     if (id === 'documentId' || id === 'versionId') return false;
     if (block.op === 'reveal' && id === 'secret') return !['image', 'document'].includes(String(kind));
     if (block.op === 'prompt' && id === 'options') return choiceKinds.includes(String(kind ?? 'choice'));
+    if (block.op === 'prompt' && ['minSelections', 'maxSelections'].includes(id)) return kind === 'multiple';
     if (block.op === 'prompt' && ['quorum', 'minVotes', 'allowAbstain'].includes(id)) return kind === 'vote';
     if (block.op === 'prompt' && id === 'timeoutPolicy') return block.params.mode === 'timed' || typeof block.params.timeoutMs === 'number';
     if (block.op === 'prompt' && id === 'defaultOption') return block.params.timeoutPolicy === 'default';
@@ -43,6 +47,7 @@
   function setEnum(field: Parameter, value: string) {
     const patch: Record<string, unknown> = { [field.id]: value || undefined };
     if (field.id === 'rollKind') patch.stat = undefined;
+    if (field.id === 'kind' && block.op === 'prompt' && value !== 'multiple') { patch.minSelections = undefined; patch.maxSelections = undefined; }
     if (field.id === 'kind' && block.op === 'prompt' && value === 'vote' && (block.params.mode ?? 'individual') === 'individual') patch.mode = 'group';
     if (field.id === 'kind' && block.op === 'reveal') {
       if (['image', 'document'].includes(value)) patch.secret = undefined;
@@ -63,6 +68,14 @@
   {@const value = block.params[field.id] ?? field.default}
   {#if field.type === 'document'}
     <BlockDocument {campaignId} params={block.params} {onChange} />
+  {:else if field.type === 'characters'}
+    <fieldset class="ne-character-picker"><legend>{field.label}</legend>
+      {#each eligible as person (person.accountId)}
+        {@const id = person.characterId!}
+        <label class="n-check ne-character-option"><input type="checkbox" checked={characters.includes(id)} onchange={(event) => onChange({ [field.id]: event.currentTarget.checked ? [...characters, id] : characters.filter((current) => current !== id) })} />{#if person.illustrationUrl}<img src={person.illustrationUrl} alt="" />{/if}<span>{person.name}</span></label>
+      {:else}<p class="n-empty">Nessun personaggio attivo.</p>{/each}
+      {#if characters.some((id) => !eligible.some((person) => person.characterId === id))}<p class="ne-interaction-info">Alcuni personaggi scelti non sono più attivi.</p><button class="n-link" type="button" onclick={() => onChange({ [field.id]: characters.filter((id) => eligible.some((person) => person.characterId === id)) })}>Aggiorna la selezione</button>{/if}
+    </fieldset>
   {:else if field.type === 'boolean'}
     <label class="n-check ne-switch"><input type="checkbox" checked={value === true} onchange={(event) => onChange({ [field.id]: event.currentTarget.checked })} />{field.label}</label>
   {:else if field.type === 'enum'}

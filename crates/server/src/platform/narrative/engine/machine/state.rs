@@ -759,6 +759,26 @@ impl State {
                 }
                 return;
             }
+            Operation::Audience(members) => {
+                let (chosen, others): (BTreeSet<_>, BTreeSet<_>) = self.paths[&id]
+                    .participants
+                    .iter()
+                    .copied()
+                    .partition(|p| members.contains(p));
+                if chosen.is_empty() || others.is_empty() {
+                    self.advance(graph, id, if chosen.is_empty() { "no" } else { "yes" });
+                } else {
+                    let other = self.allocate_id();
+                    let mut path = self.paths[&id].clone();
+                    path.participants = others;
+                    path.activation_id = Some(format!("a{other}"));
+                    self.paths.insert(other, path);
+                    self.paths.get_mut(&id).unwrap().participants = chosen;
+                    self.advance(graph, id, "yes");
+                    self.advance(graph, other, "no");
+                }
+                return;
+            }
             Operation::Branch(condition) => {
                 match self.condition_matches(graph, id, condition) {
                     Ok(result) => self.advance(graph, id, if result { "yes" } else { "no" }),

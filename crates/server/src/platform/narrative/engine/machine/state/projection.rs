@@ -54,6 +54,7 @@ impl State {
                     "allowAbstain":prompt.allow_abstain,
                     "allowDecline":prompt.allow_decline,
                     "editable":prompt.editable,
+                    "minSelections":prompt.min_selections,"maxSelections":prompt.max_selections,
                     "canRespond":running && resolution.is_none() && (!responses.contains_key(&participant_id) || prompt.editable),
                     "resolutionReason":resolution,
                     "mode":prompt.mode,
