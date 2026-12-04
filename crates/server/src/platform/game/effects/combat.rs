@@ -57,6 +57,70 @@ impl Effects {
             .as_ref()
     }
 
+    pub(in crate::platform) async fn attach_cast(
+        &mut self,
+        tx: &mut Tx<'_>,
+        request: CatalogEffect<'_>,
+    ) -> Result<()> {
+        let effect = exact_effect(tx, request).await?;
+        if effect
+            .lifecycle
+            .as_ref()
+            .is_some_and(lifecycle::Lifecycle::requires_unarmored)
+        {
+            return Err(Problem::conflict(
+                "L’armatura indossata dalla creatura richiede una decisione al tavolo.",
+            ));
+        }
+        self.0.push(effect);
+        Ok(())
+    }
+
+    pub(in crate::platform) fn cast_consequence(
+        &self,
+        id: Uuid,
+        duration: Duration,
+    ) -> Option<Value> {
+        self.0
+            .iter()
+            .find(|effect| effect.id == id)
+            .and_then(|effect| lifecycle::consequence(effect, duration))
+            .map(|effect| json!(effect))
+    }
+
+    pub(in crate::platform) fn settle_cast(
+        &mut self,
+        id: Uuid,
+        consequence: Option<Value>,
+        encounter: Uuid,
+        participant: Uuid,
+    ) -> Result<bool> {
+        let before = self.0.len();
+        self.0.retain(|effect| effect.id != id);
+        if self.0.len() == before {
+            return Ok(false);
+        }
+        if let Some(consequence) = consequence {
+            let mut effect: Effect =
+                serde_json::from_value(consequence).map_err(|_| Problem::internal())?;
+            if effect
+                .duration
+                .as_ref()
+                .is_some_and(|duration| duration.encounter_id != encounter)
+            {
+                effect.duration = Some(Duration::unanchored_at(
+                    participant,
+                    timing::Anchor::TurnEnd,
+                    1,
+                ));
+            }
+            if !self.0.iter().any(|current| current.id == effect.id) {
+                self.0.push(effect);
+            }
+        }
+        Ok(true)
+    }
+
     pub(crate) fn tags(&self) -> Tags {
         let mut tags = Tags::default();
         for rule in self.0.iter().filter_map(Effect::rule) {
@@ -115,7 +179,8 @@ impl Effects {
                 .collect(),
             at_start,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub(crate) fn statistics(
@@ -259,6 +324,7 @@ impl Effects {
             applied.definition = next.definition.clone();
             applied.lifecycle = next.lifecycle.clone();
             applied.restrict_movement_and_actions = next.restrict_movement_and_actions;
+            applied.forced_incapacitation = next.forced_incapacitation;
         }
         let mut changes = vec![primary];
         changes.extend(

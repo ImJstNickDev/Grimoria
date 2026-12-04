@@ -6,6 +6,7 @@ mod library;
 mod model;
 mod projection;
 mod rules;
+mod spell_effects;
 mod turns;
 
 use super::{Problem, Result, events, game, narrative_rolls, options, runtime_timing};
@@ -23,6 +24,10 @@ use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
 pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
+pub(in crate::platform) use spell_effects::{
+    CastCreatureEffect, apply_cast_creature_effect, cast_creature_effect_targets,
+    retire_concentration,
+};
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -60,6 +65,7 @@ struct Stored {
     definition_revision: Option<i32>,
     roll: Option<Uuid>,
     enc: Encounter,
+    settled_cast_effects: Vec<Uuid>,
 }
 struct Scope<'a> {
     campaign: Uuid,
@@ -110,7 +116,7 @@ impl Stored {
     }
     async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
         self.revision = sqlx::query_scalar(
-            "UPDATE grimoria.combat_encounters SET state=$2, roll_id=$3, revision=revision+1,
+            "UPDATE grimoria.combat_encounters SET state=$2, roll_id=$3, revision=GREATEST(revision+1,$5),
               ended_at=CASE WHEN $4 THEN COALESCE(ended_at,clock_timestamp()) END
               WHERE id=$1 RETURNING revision",
         )
@@ -118,8 +124,14 @@ impl Stored {
         .bind(DbJson(&self.enc))
         .bind(self.roll)
         .bind(self.enc.phase == Phase::Concluded)
+        .bind(self.revision)
         .fetch_one(&mut **tx)
         .await?;
+        if !self.settled_cast_effects.is_empty() {
+            sqlx::query("UPDATE grimoria.magic_cast_creature_effects SET settled=true WHERE effect_id=ANY($1)")
+                .bind(&self.settled_cast_effects).execute(&mut **tx).await?;
+            self.settled_cast_effects.clear();
+        }
         Ok(())
     }
 }
@@ -143,7 +155,7 @@ async fn load(
         Option<Uuid>,
         DbJson<Encounter>,
     );
-    Ok(sqlx::query_as::<_, Record>(sqlx::AssertSqlSafe(query))
+    let mut stored = sqlx::query_as::<_, Record>(sqlx::AssertSqlSafe(query))
         .bind(campaign)
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -156,8 +168,15 @@ async fn load(
                 definition_revision,
                 roll,
                 enc,
+                settled_cast_effects: Vec::new(),
             },
-        ))
+        );
+    if let Some(stored) = stored.as_mut()
+        && stored.enc.phase != Phase::Concluded
+    {
+        spell_effects::reconcile(tx, campaign, stored).await?;
+    }
+    Ok(stored)
 }
 fn check_revision(current: i32, expected: i32) -> Result<()> {
     if current != expected {

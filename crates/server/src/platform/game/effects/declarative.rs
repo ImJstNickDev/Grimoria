@@ -212,6 +212,8 @@ pub(in crate::platform) fn attach_activation(
         exhaustion: None,
         lifecycle: None,
         restrict_movement_and_actions: false,
+        forced_incapacitation: false,
+        whole_target_inside: false,
     });
     state["effects"] = json!(effects);
     Ok(id)
@@ -310,6 +312,7 @@ pub(super) async fn hydrate(
         next.definition = old.definition.clone();
         next.lifecycle = old.lifecycle.clone();
         next.restrict_movement_and_actions = old.restrict_movement_and_actions;
+        next.forced_incapacitation = old.forced_incapacitation;
     } else {
         // A transcribed effect becomes operational on confirmation, possibly after its pack
         // has left the campaign lock. In that case the existing sheet pin selects the release.

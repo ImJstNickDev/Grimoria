@@ -45,6 +45,12 @@ impl Exhaustion {
         self.edition == RestEdition::Legacy && self.level >= 4
     }
 
+    pub(super) fn rounds_down(self, key: &str) -> bool {
+        self.edition == RestEdition::Legacy
+            && ((key == "hp.maximum" && self.halves_maximum())
+                || (key.starts_with("movement.") && self.level >= 2))
+    }
+
     pub(super) fn adjust(self, key: &str) -> Option<(ModifierOperation, f64)> {
         use ModifierOperation::{Add, Disadvantage, Maximum, Multiply};
         let check =
@@ -76,7 +82,32 @@ impl Exhaustion {
 }
 
 pub(super) fn active(effects: &[Effect]) -> Option<Exhaustion> {
-    effects.iter().find_map(|effect| effect.exhaustion)
+    active_with_effect(effects).map(|(_, value)| value)
+}
+
+pub(super) fn active_with_effect(effects: &[Effect]) -> Option<(uuid::Uuid, Exhaustion)> {
+    effects
+        .iter()
+        .find_map(|effect| effect.exhaustion.map(|value| (effect.id, value)))
+        .or_else(|| {
+            effects
+                .iter()
+                .find(|effect| {
+                    effect
+                        .lifecycle
+                        .as_ref()
+                        .is_some_and(super::lifecycle::Lifecycle::exhaustion_floor_one)
+                })
+                .map(|effect| {
+                    (
+                        effect.id,
+                        Exhaustion {
+                            level: 1,
+                            edition: RestEdition::Revised,
+                        },
+                    )
+                })
+        })
 }
 
 pub(in crate::platform) fn level(state: &Value) -> Result<Option<u8>> {
@@ -89,6 +120,10 @@ pub(in crate::platform) fn needs_sustenance(state: &Value) -> Result<bool> {
 }
 
 pub(in crate::platform) fn recover(state: &mut Value, sustenance_confirmed: bool) -> Result<()> {
+    let restrictions = super::recovery_restrictions(state)?;
+    if restrictions.no_long_rest_healing_or_exhaustion && level(state)?.is_some() {
+        return Ok(());
+    }
     let Some(rows) = state.get_mut("effects") else {
         return Ok(());
     };
@@ -104,6 +139,9 @@ pub(in crate::platform) fn recover(state: &mut Value, sustenance_confirmed: bool
         .as_mut()
         .expect("located typed exhaustion");
     if value.edition == RestEdition::Legacy && !sustenance_confirmed {
+        return Ok(());
+    }
+    if value.level == 1 && restrictions.exhaustion_floor_one {
         return Ok(());
     }
     value.level = value.level.saturating_sub(1);

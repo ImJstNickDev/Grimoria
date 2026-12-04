@@ -15,6 +15,89 @@ pub(super) struct Lifecycle {
     armor_class: Option<ArmorFormula>,
     on_end: Option<EndRule>,
     physical_roll_bonus: Option<PhysicalBonus>,
+    casting_restriction: Option<CastingRestriction>,
+    recovery_restriction: Option<RecoveryRestriction>,
+    whole_target_inside: Option<AreaConsequences>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CastingRestriction {
+    kind: CastingRestrictionKind,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum CastingRestrictionKind {
+    VerbalUnavailable,
+    SlowCast2014,
+    SlowCast2024,
+}
+
+#[derive(Default)]
+pub(in crate::platform) struct CastingRestrictions {
+    pub verbal_unavailable: bool,
+    pub classic_slow: bool,
+    pub revised_slow: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RecoveryRestriction {
+    kind: RecoveryRestrictionKind,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RecoveryRestrictionKind {
+    NoLongRestHealingOrExhaustion,
+    ExhaustionFloorOne,
+}
+
+#[derive(Default)]
+pub(in crate::platform) struct RecoveryRestrictions {
+    pub no_long_rest_healing_or_exhaustion: bool,
+    pub exhaustion_floor_one: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct AreaConsequences {
+    pub(super) thunder_immunity: bool,
+    pub(super) deafened: bool,
+}
+
+pub(in crate::platform) fn casting_restrictions(state: &Value) -> Result<CastingRestrictions> {
+    let effects = decode_effects(state.get("effects"))?;
+    let mut restrictions = CastingRestrictions::default();
+    for rule in effects
+        .iter()
+        .filter_map(|effect| effect.lifecycle.as_ref()?.casting_restriction)
+    {
+        match rule.kind {
+            CastingRestrictionKind::VerbalUnavailable => restrictions.verbal_unavailable = true,
+            CastingRestrictionKind::SlowCast2014 => restrictions.classic_slow = true,
+            CastingRestrictionKind::SlowCast2024 => restrictions.revised_slow = true,
+        }
+    }
+    Ok(restrictions)
+}
+
+pub(in crate::platform) fn recovery_restrictions(state: &Value) -> Result<RecoveryRestrictions> {
+    let effects = decode_effects(state.get("effects"))?;
+    let mut restrictions = RecoveryRestrictions::default();
+    for rule in effects
+        .iter()
+        .filter_map(|effect| effect.lifecycle.as_ref()?.recovery_restriction)
+    {
+        match rule.kind {
+            RecoveryRestrictionKind::NoLongRestHealingOrExhaustion => {
+                restrictions.no_long_rest_healing_or_exhaustion = true
+            }
+            RecoveryRestrictionKind::ExhaustionFloorOne => restrictions.exhaustion_floor_one = true,
+        }
+    }
+    Ok(restrictions)
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -36,6 +119,7 @@ struct EndRule {
 #[serde(rename_all = "camelCase")]
 enum EndKind {
     RestrictMovementAndActions,
+    IncapacitatedAndZeroSpeed,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -83,7 +167,10 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
     if definition.version != 1
         || (definition.armor_class.is_none()
             && definition.on_end.is_none()
-            && definition.physical_roll_bonus.is_none())
+            && definition.physical_roll_bonus.is_none()
+            && definition.casting_restriction.is_none()
+            && definition.recovery_restriction.is_none()
+            && definition.whole_target_inside.is_none())
         || definition
             .armor_class
             .as_ref()
@@ -100,6 +187,15 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
 }
 
 impl Lifecycle {
+    pub(super) fn area_consequences(&self) -> Option<AreaConsequences> {
+        self.whole_target_inside
+    }
+
+    pub(super) fn exhaustion_floor_one(&self) -> bool {
+        self.recovery_restriction
+            .is_some_and(|rule| matches!(rule.kind, RecoveryRestrictionKind::ExhaustionFloorOne))
+    }
+
     pub(super) fn requires_unarmored(&self) -> bool {
         self.armor_class
             .as_ref()
@@ -171,6 +267,28 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
         .collect())
 }
 
+pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effect> {
+    let rule = previous.lifecycle.as_ref()?.on_end.as_ref()?;
+    Some(Effect {
+        id: Uuid::new_v4(),
+        name: "Recupero dall’effetto".into(),
+        description: String::new(),
+        reference: previous.reference.clone(),
+        operational: true,
+        concentration: false,
+        concentration_id: None,
+        declared_modifiers: Vec::new(),
+        condition: None,
+        duration: Some(duration),
+        definition: None,
+        exhaustion: None,
+        lifecycle: None,
+        restrict_movement_and_actions: true,
+        forced_incapacitation: matches!(rule.kind, EndKind::IncapacitatedAndZeroSpeed),
+        whole_target_inside: false,
+    })
+}
+
 /// Transforms an ended instance into its qualified consequence. A creature
 /// without an anchored turn keeps a suspended consequence for the table.
 pub(super) async fn on_end(
@@ -180,7 +298,8 @@ pub(super) async fn on_end(
     effects: &mut Vec<Effect>,
     ended: Vec<&Effect>,
     at_start: bool,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut breaks_concentration = false;
     for previous in ended {
         if previous
             .lifecycle
@@ -213,24 +332,12 @@ pub(super) async fn on_end(
                 )
             },
         );
-        effects.push(Effect {
-            id: Uuid::new_v4(),
-            name: "Recupero dall’effetto".into(),
-            description: String::new(),
-            reference: previous.reference.clone(),
-            operational: true,
-            concentration: false,
-            concentration_id: None,
-            declared_modifiers: Vec::new(),
-            condition: None,
-            duration: Some(duration),
-            definition: None,
-            exhaustion: None,
-            lifecycle: None,
-            restrict_movement_and_actions: true,
-        });
+        if let Some(after) = consequence(previous, duration) {
+            breaks_concentration |= after.forced_incapacitation;
+            effects.push(after);
+        }
     }
-    Ok(())
+    Ok(breaks_concentration)
 }
 
 pub(super) fn display_dice(effect: &Effect) -> Option<Value> {

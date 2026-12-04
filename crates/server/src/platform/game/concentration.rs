@@ -45,6 +45,29 @@ pub(in crate::platform) async fn current(
     .await?)
 }
 
+pub(in crate::platform) async fn set_duration(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    id: Uuid,
+    duration: Option<Duration>,
+) -> Result<()> {
+    let updated = sqlx::query(
+        "UPDATE grimoria.character_concentrations SET duration=$4
+         WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND ended_at IS NULL",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(id)
+    .bind(duration.map(DbJson))
+    .execute(&mut **tx)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(stale());
+    }
+    Ok(())
+}
+
 pub(in crate::platform) struct Cast<'a> {
     pub campaign: Uuid,
     pub character: Uuid,
@@ -237,6 +260,13 @@ pub(in crate::platform) async fn finish(
         end.reason == "expired",
     )
     .await?;
+    crate::platform::combat::retire_concentration(
+        tx,
+        end.campaign,
+        end.id,
+        end.reason == "expired",
+    )
+    .await?;
     let owner: Uuid = sqlx::query_scalar(
         "SELECT account_id FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
     )
@@ -247,7 +277,7 @@ pub(in crate::platform) async fn finish(
     if end.bump_caster
         && !affected
             .iter()
-            .any(|(character, _)| *character == end.character)
+            .any(|(character, _, _)| *character == end.character)
     {
         sqlx::query(
             "UPDATE grimoria.character_sheets SET revision=revision+1, updated_at=clock_timestamp()
@@ -268,9 +298,27 @@ pub(in crate::platform) async fn finish(
     .fetch_all(&mut **tx)
     .await?;
     narrative_rolls::retire_run_rolls(tx, end.campaign, owner, end.character, &rolls).await?;
+    for (character, _, breaks_concentration) in &affected {
+        if *breaks_concentration && let Some(id) = current(tx, end.campaign, *character).await? {
+            Box::pin(finish(
+                tx,
+                actor,
+                End {
+                    campaign: end.campaign,
+                    character: *character,
+                    id,
+                    session: end.session,
+                    command: end.command,
+                    reason: "incapacitated",
+                    bump_caster: false,
+                },
+            ))
+            .await?;
+        }
+    }
     let mut recipients = affected
         .into_iter()
-        .map(|(_, owner)| owner)
+        .map(|(_, owner, _)| owner)
         .collect::<Vec<_>>();
     if end.bump_caster {
         recipients.push(owner);

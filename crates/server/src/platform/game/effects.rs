@@ -36,7 +36,8 @@ pub(in crate::platform) use declarative::{
 };
 use grimoria_compendium::rules::Definition;
 pub(in crate::platform) use lifecycle::{
-    BonusDie, CheckScope, armor_formulas, bonus_dice, remove_unarmored_formulas,
+    BonusDie, CheckScope, armor_formulas, bonus_dice, casting_restrictions, recovery_restrictions,
+    remove_unarmored_formulas,
 };
 pub(in crate::platform) mod timing;
 use conditions::Condition;
@@ -290,18 +291,41 @@ struct Effect {
     lifecycle: Option<lifecycle::Lifecycle>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     restrict_movement_and_actions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    forced_incapacitation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    whole_target_inside: bool,
 }
 
 impl Effect {
     fn rule(&self) -> Option<QualifiedRule> {
+        if self.operational && self.forced_incapacitation {
+            return Some(QualifiedRule::Incapacitated2024);
+        }
         if !self.operational || self.definition.is_some() || self.restrict_movement_and_actions {
             return None;
+        }
+        if self.area_consequences().is_some_and(|area| area.deafened) {
+            return Some(QualifiedRule::Condition(Condition::Deafened));
         }
         self.condition.map(QualifiedRule::Condition).or_else(|| {
             self.reference
                 .as_ref()
                 .and_then(QualifiedRule::for_reference)
         })
+    }
+
+    fn area_consequences(&self) -> Option<lifecycle::AreaConsequences> {
+        self.whole_target_inside.then_some(())?;
+        self.lifecycle.as_ref()?.area_consequences()
+    }
+
+    fn area_defense(&self) -> Option<Modifier> {
+        self.area_consequences()
+            .filter(|area| area.thunder_immunity)
+            .map(|_| Modifier::Immunity {
+                damage_type: Some(DamageType::Thunder),
+            })
     }
 
     fn visible_reference<'a>(&self, pins: &'a [SheetReference]) -> Option<&'a SheetReference> {
@@ -356,7 +380,8 @@ impl Effect {
                     .flat_map(QualifiedRule::modifiers)
                     .copied(),
             )
-            .chain(self.displayed_modifiers().filter(|_| counted));
+            .chain(self.displayed_modifiers().filter(|_| counted))
+            .chain(self.area_defense());
         let mut view = json!({
             "id":self.id,
             "name":self.title(pin),
@@ -441,13 +466,18 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
     Ok(decode_effects(effects)?
         .iter()
         .flat_map(|effect| {
-            effect.declared_modifiers.iter().copied().chain(
-                effect
-                    .rule()
-                    .into_iter()
-                    .flat_map(QualifiedRule::modifiers)
-                    .copied(),
-            )
+            effect
+                .declared_modifiers
+                .iter()
+                .copied()
+                .chain(effect.area_defense())
+                .chain(
+                    effect
+                        .rule()
+                        .into_iter()
+                        .flat_map(QualifiedRule::modifiers)
+                        .copied(),
+                )
         })
         .filter_map(Modifier::damage_defense)
         .collect())
@@ -458,6 +488,7 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
 pub(in crate::platform) fn ability_check_effects(state: &Value, key: &str) -> Result<(f64, bool)> {
     let effects = decode_effects(state.get("effects"))?;
     let key = format!("check.{key}");
+    let active_exhaustion = exhaustion::active_with_effect(&effects);
     let mut bonus = 0.0;
     let mut disadvantage = false;
     for effect in &effects {
@@ -468,9 +499,9 @@ pub(in crate::platform) fn ability_check_effects(state: &Value, key: &str) -> Re
             .copied()
             .filter_map(|modifier| modifier.stat_adjustment(&key))
             .chain(
-                effect
-                    .exhaustion
-                    .and_then(|exhaustion| exhaustion.adjust(&key)),
+                active_exhaustion
+                    .filter(|(id, _)| *id == effect.id)
+                    .and_then(|(_, exhaustion)| exhaustion.adjust(&key)),
             );
         for (operation, value) in changes {
             match operation {
@@ -494,14 +525,16 @@ pub(in crate::platform) fn apply_statistics(
     }
 
     let evaluated = declarative::evaluate(&effects, statistics)?;
-    if effects.iter().any(|effect| {
-        effect.exhaustion.is_some()
-            || effect
+    let active_exhaustion = exhaustion::active_with_effect(&effects);
+    if active_exhaustion.is_some()
+        || effects.iter().any(|effect| {
+            effect
                 .rule()
                 .into_iter()
                 .flat_map(QualifiedRule::modifiers)
                 .any(|modifier| modifier.stat_adjustment("roll.attack").is_some())
-    }) {
+        })
+    {
         statistics
             .values
             .entry("roll.attack".into())
@@ -531,9 +564,9 @@ pub(in crate::platform) fn apply_statistics(
                 .filter_map(|m| m.stat_adjustment(key))
                 .chain(rows.iter().filter_map(|r| r.adjustment(key)))
                 .chain(
-                    effect
-                        .exhaustion
-                        .and_then(|exhaustion| exhaustion.adjust(key)),
+                    active_exhaustion
+                        .filter(|(id, _)| *id == effect.id)
+                        .and_then(|(_, exhaustion)| exhaustion.adjust(key)),
                 )
                 .chain(
                     (effect.restrict_movement_and_actions && key.starts_with("movement."))
@@ -566,6 +599,14 @@ pub(in crate::platform) fn apply_statistics(
             if hidden {
                 value.contributions.pop();
             }
+        }
+        if active_exhaustion.is_some_and(|(_, exhaustion)| exhaustion.rounds_down(key))
+            && value.override_value.is_none()
+        {
+            value.value = value
+                .value
+                .floor()
+                .max(if key == "hp.maximum" { 1.0 } else { 0.0 });
         }
         if key.starts_with("movement.") && value.value < 0.0 && value.override_value.is_none() {
             value.apply_runtime_contribution(Contribution {
@@ -697,6 +738,8 @@ struct EffectInput {
     condition: Option<Condition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exhaustion_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    whole_target_inside: Option<bool>,
 }
 
 impl EffectInput {
@@ -751,6 +794,8 @@ impl EffectInput {
             exhaustion,
             lifecycle: None,
             restrict_movement_and_actions: false,
+            forced_incapacitation: false,
+            whole_target_inside: self.whole_target_inside.unwrap_or_default(),
         })
     }
 }
@@ -1000,7 +1045,11 @@ async fn command(
                 .iter_mut()
                 .find(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
+            let area_attestation = effect.whole_target_inside;
             let mut effect = effect.effect(effect_id)?;
+            if area_attestation.is_none() && effect.reference == current.reference {
+                effect.whole_target_inside = current.whole_target_inside;
+            }
             effect.duration = current.duration.clone();
             if effect.exhaustion.is_none() && effect.reference == current.reference {
                 effect.exhaustion = current.exhaustion;
@@ -1046,6 +1095,11 @@ async fn command(
         ));
     }
     if let Some(next) = &next {
+        if next.whole_target_inside && next.area_consequences().is_none() {
+            return Err(Problem::bad(
+                "La fonte non definisce conseguenze per un bersaglio interamente nell’area.",
+            ));
+        }
         if let Some(id) = next.concentration_id {
             let active: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT FROM grimoria.character_concentrations
@@ -1186,7 +1240,7 @@ pub(super) async fn remove_concentration_dependents(
     id: Uuid,
     bump_caster: bool,
     at_start: bool,
-) -> Result<Vec<(Uuid, Uuid)>> {
+) -> Result<Vec<(Uuid, Uuid, bool)>> {
     let affected: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
         "SELECT character_id,account_id,state FROM grimoria.character_sheets
          WHERE campaign_id=$1 AND state->'effects' @>
@@ -1202,7 +1256,7 @@ pub(super) async fn remove_concentration_dependents(
         let (ended, mut effects): (Vec<_>, Vec<_>) = decode_effects(state.get("effects"))?
             .into_iter()
             .partition(|effect| effect.concentration_id == Some(id));
-        lifecycle::on_end(
+        let breaks_concentration = lifecycle::on_end(
             tx,
             campaign,
             character,
@@ -1223,7 +1277,7 @@ pub(super) async fn remove_concentration_dependents(
         .bind(i32::from(character != caster || bump_caster))
         .execute(&mut **tx)
         .await?;
-        modified.push((character, owner));
+        modified.push((character, owner, breaks_concentration));
     }
     Ok(modified)
 }
@@ -1265,7 +1319,8 @@ async fn require_unarmored(
 }
 
 pub(in crate::platform) fn cast_source_operational(source: &EntryRef, data: &Value) -> bool {
-    data.pointer("/rules/trigger").is_some_and(|trigger| trigger == "effectApplied")
+    data.pointer("/rules/trigger")
+        .is_some_and(|trigger| trigger == "effectApplied")
         || data.get("effectLifecycle").is_some()
         || QualifiedRule::for_reference(source).is_some()
 }
@@ -1279,6 +1334,61 @@ pub(in crate::platform) struct CastEffect<'a> {
     pub command: Uuid,
     pub duration: Option<timing::Duration>,
     pub concentration: Option<Uuid>,
+    pub whole_target_inside: bool,
+}
+
+pub(in crate::platform) struct CatalogEffect<'a> {
+    pub source: &'a EntryRef,
+    pub release: Uuid,
+    pub instance: Uuid,
+    pub concentration: Option<Uuid>,
+    pub duration: Option<Duration>,
+    pub whole_target_inside: bool,
+}
+
+async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effect> {
+    let (data, lifecycle_data): (Option<Value>,Option<Value>) = sqlx::query_as(
+        "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}' FROM grimoria.catalog_entry_details e
+         WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
+    )
+    .bind(entry.release)
+    .bind(&entry.source.pack_id)
+    .bind(&entry.source.pack_version)
+    .bind(&entry.source.entry_id)
+    .bind(entry.source.revision)
+    .fetch_one(&mut **tx)
+    .await?;
+    let definition = data.map(declarative::applied_definition).transpose()?;
+    let lifecycle = lifecycle_data.map(lifecycle::definition).transpose()?;
+    let effect = Effect {
+        id: entry.instance,
+        name: String::new(),
+        description: String::new(),
+        reference: Some(entry.source.clone()),
+        operational: true,
+        concentration: entry.concentration.is_some(),
+        concentration_id: entry.concentration,
+        declared_modifiers: Vec::new(),
+        condition: None,
+        duration: entry.duration,
+        definition,
+        exhaustion: None,
+        lifecycle,
+        restrict_movement_and_actions: false,
+        forced_incapacitation: false,
+        whole_target_inside: entry.whole_target_inside,
+    };
+    if effect.whole_target_inside && effect.area_consequences().is_none() {
+        return Err(Problem::bad(
+            "La fonte non definisce conseguenze per un bersaglio interamente nell’area.",
+        ));
+    }
+    if effect.rule().is_none() && effect.definition.is_none() && effect.lifecycle.is_none() {
+        return Err(Problem::conflict(
+            "La fonte del lancio non contiene un effetto operativo.",
+        ));
+    }
+    Ok(effect)
 }
 
 pub(in crate::platform) async fn apply_cast_effect(
@@ -1294,40 +1404,18 @@ pub(in crate::platform) async fn apply_cast_effect(
     .bind(cast.character)
     .fetch_one(&mut **tx)
     .await?;
-    let (data, lifecycle_data): (Option<Value>,Option<Value>) = sqlx::query_as(
-        "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}' FROM grimoria.catalog_entry_details e
-         WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
+    let effect = exact_effect(
+        tx,
+        CatalogEffect {
+            source: cast.source,
+            release: cast.release,
+            instance: cast.command,
+            concentration: cast.concentration,
+            duration: cast.duration,
+            whole_target_inside: cast.whole_target_inside,
+        },
     )
-    .bind(cast.release)
-    .bind(&cast.source.pack_id)
-    .bind(&cast.source.pack_version)
-    .bind(&cast.source.entry_id)
-    .bind(cast.source.revision)
-    .fetch_one(&mut **tx)
     .await?;
-    let definition = data.map(declarative::applied_definition).transpose()?;
-    let lifecycle = lifecycle_data.map(lifecycle::definition).transpose()?;
-    let effect = Effect {
-        id: cast.command,
-        name: String::new(),
-        description: String::new(),
-        reference: Some(cast.source.clone()),
-        operational: true,
-        concentration: cast.concentration.is_some(),
-        concentration_id: cast.concentration,
-        declared_modifiers: Vec::new(),
-        condition: None,
-        duration: cast.duration,
-        definition,
-        exhaustion: None,
-        lifecycle,
-        restrict_movement_and_actions: false,
-    };
-    if effect.rule().is_none() && effect.definition.is_none() && effect.lifecycle.is_none() {
-        return Err(Problem::conflict(
-            "La fonte del lancio non contiene un effetto operativo.",
-        ));
-    }
     pin_reference(
         tx,
         cast.campaign,

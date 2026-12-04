@@ -66,7 +66,7 @@ pub(super) fn new_encounter(participant: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn advance_action_revision(participant: &mut Value) -> Result<()> {
+pub(super) fn advance_action_revision(participant: &mut Value) -> Result<()> {
     let mut economy = Economy::read(participant)?;
     economy.changed();
     economy.store(participant);
@@ -652,6 +652,26 @@ async fn update_durations(
                     &changes,
                 )
                 .await?;
+            if sheet.effects.breaks_concentration()
+                && let Some(id) =
+                    game::concentration::current(tx, context.campaign, sheet.character).await?
+                && let Some(command) = context.command_id
+            {
+                game::concentration::finish(
+                    tx,
+                    context.actor,
+                    game::concentration::End {
+                        campaign: context.campaign,
+                        character: sheet.character,
+                        id,
+                        session: Some(context.session),
+                        command,
+                        reason: "incapacitated",
+                        bump_caster: false,
+                    },
+                )
+                .await?;
+            }
             advance_action_revision(participant)?;
         }
     }

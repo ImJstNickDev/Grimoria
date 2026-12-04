@@ -501,9 +501,14 @@ pub(super) fn begin_attested(
         RestKind::Long => {
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
+            let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
+            let healing_blocked =
+                recovery.no_long_rest_healing_or_exhaustion && before.exhaustion.is_some();
             exhaustion::recover(&mut sheet.state, sustenance_confirmed)?;
             let recovered = long_rest_hit_points(hit_points(&sheet.state)?);
-            sheet.state["hitPoints"]["current"] = json!(recovered.current);
+            if !healing_blocked {
+                sheet.state["hitPoints"]["current"] = json!(recovered.current);
+            }
             sheet.state["hitPoints"]["temporary"] = json!(recovered.temporary);
             if let Some(choice) = long_rest_dice(edition, sheet, &pools)? {
                 pending.push(choice);
@@ -754,6 +759,7 @@ fn spend_dice(
     }
     let available: BTreeMap<_, _> = dice(pools).map(|pool| (pool.resource_id, pool)).collect();
     let mut costs = BTreeMap::<Uuid, u32>::new();
+    let mut healing_total = 0u32;
     for roll in rolls {
         let pool = available
             .get(&roll.resource_id)
@@ -774,8 +780,16 @@ fn spend_dice(
             hit_die_healing(edition, pool.faces, roll.result, constitution).ok_or_else(|| {
                 Problem::bad("Il risultato fisico non rientra nelle facce del dado vita.")
             })?;
-        points.current = points.current.saturating_add(healing).min(points.maximum);
+        healing_total = healing_total.saturating_add(healing);
     }
+    let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
+    if recovery.no_long_rest_healing_or_exhaustion && exhaustion::level(&sheet.state)?.is_some() {
+        healing_total /= 2;
+    }
+    points.current = points
+        .current
+        .saturating_add(healing_total)
+        .min(points.maximum);
     for (resource_id, amount) in costs {
         resources::update_balance(
             pools,

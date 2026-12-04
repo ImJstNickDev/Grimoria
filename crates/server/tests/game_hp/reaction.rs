@@ -246,3 +246,102 @@ async fn damage_reaction_waits_for_physical_result_and_spends_once(db: PgPool) {
     );
     assert_eq!(t.get(&t.player, &hp).await["hitPoints"]["current"], 26);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "local timing sample, requires PostgreSQL with permission to create test databases"]
+async fn measure_damage_concentration_and_turn_journeys(db: PgPool) {
+    use std::{collections::BTreeMap, time::Instant};
+
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let source = seed_reaction(&db, &t).await;
+    let release: Uuid = sqlx::query_scalar(
+        "SELECT release_id FROM grimoria.campaign_catalog_packs WHERE campaign_id=$1",
+    )
+    .bind(t.campaign)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    start(&t).await;
+    let hp = t.hp();
+    let reactions = format!("{hp}/reactions");
+    let epoch = t.get(&t.player, &hp).await["membershipEpoch"].clone();
+    let mut timings: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+
+    for sample in 0..32 {
+        let mut measured = |name, started: Instant| {
+            if sample >= 2 {
+                timings
+                    .entry(name)
+                    .or_default()
+                    .push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+        };
+        concentration::start(&db, &t, release, "2024").await;
+        let view = t.get(&t.dm, &hp).await;
+        let mut offer = command(
+            &view,
+            json!({"kind":"damage","basis":"original",
+            "parts":[{"type":"bludgeoning","amount":18}]}),
+        );
+        offer["source"] = source.clone();
+        offer["context"] = json!({"attackHit":true,"attackerVisible":true,"rangedWeapon":false});
+        let started = Instant::now();
+        let pending = t.post(&t.dm, &reactions, offer).await;
+        measured("offerta reazione", started);
+        let path = format!("{reactions}/{}", pending["id"].as_str().unwrap());
+        let reply = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,
+            "expectedRevision":1,"action":"accept","physicalRoll":8});
+        let started = Instant::now();
+        let (status, result) = t.request(&t.player, Method::PUT, &path, reply).await;
+        measured("risposta, PF e richiesta concentrazione", started);
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["damage"]["resolution"]["totalDamage"], 4);
+        let started = Instant::now();
+        let rolls = t.get(&t.player, "/narrative/rolls?pending=true").await;
+        measured("lettura richieste RTDungeon", started);
+        let roll = &rolls["items"][0];
+        let path = format!(
+            "/narrative/rolls/{}/{}",
+            roll["id"].as_str().unwrap(),
+            t.character
+        );
+        let reply = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,
+            "expectedRevision":1,"action":"answer","total":1});
+        let started = Instant::now();
+        let (status, result) = t.request(&t.player, Method::PUT, &path, reply).await;
+        measured("risoluzione concentrazione", started);
+        assert_eq!(status, StatusCode::OK, "{result}");
+        let view = t.get(&t.dm, &hp).await;
+        let hit = command(
+            &view,
+            json!({"kind":"damage","basis":"final","parts":[{"type":"generic","amount":1}]}),
+        );
+        let started = Instant::now();
+        t.post(&t.dm, &hp, hit).await;
+        measured("danno semplice", started);
+        let view = t.get(&t.dm, &hp).await;
+        t.post(
+            &t.dm,
+            &hp,
+            command(&view, json!({"kind":"heal","amount":5})),
+        )
+        .await;
+        for _ in 0..2 {
+            let view = t.get(&t.dm, "/combat").await;
+            let turn = json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"kind":"nextTurn",
+                "payload":{},"expectedRevision":view["active"]["revision"],"encounterId":view["active"]["id"],
+                "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"]});
+            let started = Instant::now();
+            t.post(&t.dm, "/combat/commands", turn).await;
+            measured("avanzamento turno", started);
+        }
+    }
+
+    for (name, mut samples) in timings {
+        samples.sort_by(f64::total_cmp);
+        let n = samples.len();
+        let median = (samples[(n - 1) / 2] + samples[n / 2]) / 2.0;
+        let p95 = samples[(n * 95).div_ceil(100) - 1];
+        println!("{name}: n={n}, mediana={median:.2} ms, p95={p95:.2} ms");
+    }
+}

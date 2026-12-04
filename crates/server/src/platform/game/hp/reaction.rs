@@ -61,6 +61,13 @@ struct Definition {
     #[serde(default)]
     damage_types: Vec<DamageType>,
     on_negated: Option<FollowUp>,
+    supersedes: Option<SupersededReference>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SupersededReference {
+    target: String,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -103,6 +110,7 @@ struct Candidate {
     reduction: Reduction,
     damage_types: Vec<DamageType>,
     on_negated: Option<FollowUp>,
+    superseded: Option<(Uuid, String)>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -199,23 +207,22 @@ async fn candidates(context: &mut HpContext<'_>) -> Result<Vec<Candidate>> {
         .iter()
         .map(|(pin, _)| pin.entry_id.as_str())
         .collect();
-    let definitions: Vec<(Uuid, String, Value)> = sqlx::query_as(
-        "SELECT d.release_id,d.entry_id,d.entry#>'{data,damageReaction}'
+    let definitions: Vec<(Uuid,String,Value,Option<Uuid>,Option<String>)> = sqlx::query_as(
+        "SELECT d.release_id,d.entry_id,d.entry#>'{data,damageReaction}',
+                edge.target_release_id,edge.target_entry_id
          FROM unnest($1::uuid[],$2::text[]) AS acquired(release_id,entry_id)
          JOIN grimoria.catalog_entry_details d USING(release_id,entry_id)
+         LEFT JOIN grimoria.catalog_relations edge ON (edge.release_id,edge.entry_id)=(d.release_id,d.entry_id)
+             AND edge.kind='/damageReaction/supersedes/target'
          WHERE d.entry#>'{data,damageReaction}' IS NOT NULL",
-    )
-    .bind(releases)
-    .bind(entries)
-    .fetch_all(&mut *context.tx)
-    .await?;
+    ).bind(releases).bind(entries).fetch_all(&mut *context.tx).await?;
     if definitions.is_empty() {
         return Ok(Vec::new());
     }
     let mut stats = runtime_statistics::project(&mode, &build, &state, Some(&report), &pins);
     super::super::effects::apply_statistics(&mut stats, &state, &pins)?;
     let mut result = Vec::new();
-    for (release, entry, definition) in definitions {
+    for (release, entry, definition, target_release, target_entry) in definitions {
         let Some((pin, source)) = matches
             .iter()
             .find(|(pin, _)| pin.release_id == release && pin.entry_id == entry)
@@ -277,8 +284,21 @@ async fn candidates(context: &mut HpContext<'_>) -> Result<Vec<Candidate>> {
             reduction,
             damage_types: definition.damage_types,
             on_negated: definition.on_negated,
+            superseded: target_release.zip(target_entry).filter(|(_, entry)| {
+                definition
+                    .supersedes
+                    .as_ref()
+                    .is_some_and(|relation| relation.target == *entry)
+            }),
         });
     }
+    let replaced: std::collections::BTreeSet<_> = result
+        .iter()
+        .filter_map(|candidate| candidate.superseded.clone())
+        .collect();
+    result.retain(|candidate| {
+        !replaced.contains(&(candidate.release, candidate.source.entry_id.clone()))
+    });
     result.sort_by(|first, last| {
         first
             .title

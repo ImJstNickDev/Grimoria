@@ -127,3 +127,83 @@ async fn effect_dice_are_physical_and_concentration_end_materializes_only_its_co
         json!([])
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn revised_end_consequence_breaks_the_other_casters_concentration(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let first = concentration::start(&db, &t, release, "2024").await;
+    let target = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.characters(id,campaign_id,account_id,name,status)
+                  VALUES($1,$2,$3,'Secondo','active')",
+    )
+    .bind(target)
+    .bind(t.campaign)
+    .bind(t.other.id)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+         VALUES($1,$2,$3,'transcription','{}','{\"hitPoints\":{\"current\":18,\"maximum\":18}}')")
+        .bind(target).bind(t.campaign).bind(t.other.id).execute(&db).await.unwrap();
+    let second = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.character_concentrations
+       (campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+       VALUES($1,$2,$3,$4,'spell.phb-2024.n-1-shield',3,'2024')",
+    )
+    .bind(t.campaign)
+    .bind(target)
+    .bind(second)
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    let source = enter(
+        &db,
+        release,
+        "cessazione-2024",
+        json!({"version":1,"onEnd":{
+        "kind":"incapacitatedAndZeroSpeed","until":"endOfTargetNextTurn"}}),
+    )
+    .await;
+    let target_path = format!("/characters/{target}/effects");
+    let dm = t.get(&t.dm, &target_path).await;
+    t.post(
+        &t.dm,
+        &target_path,
+        command(
+            &dm,
+            json!({"kind":"apply","effect":{
+        "name":"","description":"","reference":source,"modifiers":[],
+        "concentration":false,"concentrationId":first}}),
+        ),
+    )
+    .await;
+    let caster_path = format!("/characters/{}/effects", t.character);
+    let owner = t.get(&t.player, &caster_path).await;
+    t.post(
+        &t.player,
+        &caster_path,
+        command(
+            &owner,
+            json!({"kind":"endConcentration","concentrationId":first}),
+        ),
+    )
+    .await;
+    let after = t.get(&t.other, &target_path).await;
+    assert!(after["concentration"].is_null());
+    assert_eq!(after["effects"][0]["condition"], "incapacitated");
+    let ended: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grimoria.character_concentrations
+        WHERE id=ANY($1) AND ended_at IS NOT NULL",
+    )
+    .bind([first, second])
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(ended, 2);
+}
