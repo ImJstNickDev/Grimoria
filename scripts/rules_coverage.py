@@ -175,6 +175,9 @@ def audit(packs, configuration, proofs):
         raise ValueError("Each source gap needs a valid status and a reason")
     if len({row["source"] for row in gaps}) != len(gaps):
         raise ValueError("A source gap was declared more than once")
+    citations = configuration.get("textualCitations", {"selectedSource": 0, "externalSource": 0})
+    if set(citations) != {"selectedSource", "externalSource"} or any(type(count) is not int or count < 0 for count in citations.values()):
+        raise ValueError("Textual citation counts must be non-negative integers")
     inventory = reconcile(packs, configuration, evaluated)
     if configuration["mechanicalDenominatorKnown"] and not inventory["reconciled"]:
         raise ValueError("An unreconciled scope cannot have a known denominator")
@@ -188,6 +191,7 @@ def audit(packs, configuration, proofs):
             "eligibleCensusedObligations": eligible,
             "mechanicalDenominator": eligible if configuration["mechanicalDenominatorKnown"] else None,
             "sourceGaps": gaps,
+            "textualCitations": citations,
         },
         "packs": [pack_summary(key, pack) for key, pack in sorted(packs.items())],
         "obligations": evaluated,
@@ -200,7 +204,7 @@ def pack_summary(key, pack):
     entries = pack["entries"]
     relations = Counter(relation["kind"] for row in entries for relation in row["relations"])
     return {
-        "id": key[0], "version": key[1], "sha256": pack["sha256"],
+        "id": key[0], "name": pack["manifest"].get("name", key[0]), "version": key[1], "sha256": pack["sha256"],
         "dependencies": pack["manifest"]["dependencies"],
         "entries": len(entries),
         "kinds": dict(Counter(row["kind"] for row in entries)),
@@ -232,6 +236,7 @@ def public_summary(report):
         },
         "levels": {level: sum(row["level"] == level for row in obligations) for level in LEVELS},
         "modes": {mode: sum(row["mode"] == mode for row in obligations) for mode in MODES},
+        "textualCitations": {location: scope["textualCitations"][location] for location in ("selectedSource", "externalSource")},
         "missingProofObligations": sum(bool(row["missingProofs"]) for row in obligations),
         "entityReviews": {status: sum(row["status"] == status for row in report["entities"])
                           for status in ("reviewed", "consultative", "unreviewed", "stale")},

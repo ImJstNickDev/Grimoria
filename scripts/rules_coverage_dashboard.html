@@ -140,7 +140,8 @@
     const term = normalize(control.search.value.trim());
     options(control.primitive, report.obligations.flatMap(obligation => obligation.primitives));
     options(control.domain, report.obligations.map(obligation => obligation.domain));
-    options(control.manual, report.packs.map(pack => pack.id));
+    const manualNames = Object.fromEntries(report.packs.map(pack => [pack.id, pack.name]));
+    options(control.manual, report.packs.map(pack => pack.id), manualNames);
     options(control.edition, allEntities.map(entity => entity.edition));
     options(control.issue, report.obligations.flatMap(obligation => obligation.issues));
     options(control.gap, [...allEntities.map(entity => entity.status), ...report.scope.sourceGaps.map(gap => gap.status)], gapStatuses);
@@ -175,7 +176,7 @@
     const pageCount = Math.ceil(entities.length / pageSize);
     if (page >= pageCount) page = Math.max(0, pageCount - 1);
     const active = entities.slice(page * pageSize, (page + 1) * pageSize);
-    find('entities').replaceChildren(...active.map(item => row([item.title, `${item.pack} · ${item.edition}`, gapStatuses[item.status],
+    find('entities').replaceChildren(...active.map(item => row([item.title, `${manualNames[item.pack] ?? item.pack} · ${item.edition}`, gapStatuses[item.status],
       Object.entries(item.families).map(([family, type]) => `${families[family]}${type === 'textual' ? ' · testo' : ''}`).join(', '),
       details('Mostra riscontri', [item.entry, `${item.version} r${item.revision}`, `SHA-256 · ${item.digest}`,
         ...item.declaredShapes, ...item.obligations, ...(item.reason ? [item.reason] : [])]),
@@ -191,9 +192,9 @@
     find('legacy').replaceChildren(...legacy.map(item => element('li', `${item.id} · ${legacyStatuses[item.status]} ${item.linkedObligations.join(', ')}`)));
     find('gaps').replaceChildren(...gaps.map(gap => element('li', `${gap.source} · ${gapStatuses[gap.status]} · ${gap.reason}`)));
     find('packs').replaceChildren(...packs.map(pack => row([
-      pack.id, pack.version, pack.entries, pack.structuredEntries,
+      pack.name ?? pack.id, pack.version, pack.entries, pack.structuredEntries,
       details('Mostra riscontri', [
-        `SHA-256 · ${pack.sha256}`,
+        pack.id, `SHA-256 · ${pack.sha256}`,
         ...pack.dependencies.map(ref => `Dipendenza · ${ref.id}@${ref.version}`),
         ...Object.entries(pack.relations).map(([kind, count]) => `${kind} · ${count}`),
         ...pack.variants.map(ref => `Variante · ${ref.entry} r${ref.revision} → ${ref.target}`),

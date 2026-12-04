@@ -240,6 +240,24 @@
               "type": "boolean"
             }
           }
+        },
+        "textualCitations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "selectedSource",
+            "externalSource"
+          ],
+          "properties": {
+            "selectedSource": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "externalSource": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       },
       "if": {
