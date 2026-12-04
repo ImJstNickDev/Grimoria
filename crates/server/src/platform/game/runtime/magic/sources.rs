@@ -81,6 +81,125 @@ struct CasterRow {
     policy: Value,
 }
 
+fn casting_sources<'a>(sheet: &LockedSheet, pins: &'a [SheetReference]) -> Vec<&'a SheetReference> {
+    let classes: BTreeSet<_> = resources::rows(&sheet.build["classes"])
+        .filter_map(resources::read_reference)
+        .collect();
+    pins.iter()
+        .filter(|pin| {
+            pin.casting_ability.is_some()
+                && (classes.contains(&resources::entry_reference(pin))
+                    || pin.kind == "subclass" && resources::acquired(pin, &sheet.report).is_some())
+        })
+        .collect()
+}
+
+async fn casting_policies(tx: &mut Tx<'_>, sources: &[&SheetReference]) -> Result<Vec<CasterRow>> {
+    Ok(sqlx::query_as("SELECT e.release_id,e.entry_id,e.entry #> '{data,spellcasting,castPolicy}' AS policy
+        FROM unnest($1::uuid[],$2::text[]) p(release_id,entry_id) JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
+        WHERE e.entry #> '{data,spellcasting,castPolicy}' IS NOT NULL")
+        .bind(sources.iter().map(|p|p.release_id).collect::<Vec<_>>())
+        .bind(sources.iter().map(|p|p.entry_id.as_str()).collect::<Vec<_>>()).fetch_all(&mut **tx).await?)
+}
+
+#[derive(Default)]
+pub(super) struct NonItemCasting {
+    pub(super) qualified: bool,
+    pub(super) abilities: BTreeSet<String>,
+}
+
+impl NonItemCasting {
+    fn add(&mut self, ability: Option<&str>) {
+        self.qualified = true;
+        if let Some(ability @ ("str" | "dex" | "con" | "int" | "wis" | "cha")) = ability {
+            self.abilities.insert(ability.to_owned());
+        }
+    }
+}
+
+pub(super) async fn nonitem_casting(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &LockedSheet,
+    pins: &[SheetReference],
+    pools: &[resources::Pool],
+) -> Result<NonItemCasting> {
+    let mut result = NonItemCasting::default();
+    let sources = casting_sources(sheet, pins);
+    for row in casting_policies(tx, &sources).await? {
+        let Some(pin) = sources
+            .iter()
+            .find(|pin| pin.release_id == row.release_id && pin.entry_id == row.entry_id)
+        else {
+            continue;
+        };
+        let source = resources::entry_reference(pin);
+        let Ok(policy) = serde_json::from_value::<CastPolicy>(row.policy) else {
+            continue;
+        };
+        for spell in pins.iter().filter(|pin| pin.kind == "spell") {
+            let access = spell_access(sheet, pins, &source, &resources::entry_reference(spell));
+            if (access.known || access.prepared)
+                && spell.spell_level.is_some_and(|level| {
+                    level == 0
+                        || pools.iter().any(|pool| {
+                            matches!(pool.kind.as_str(), "spellSlot" | "pactSlot")
+                                && pool.maximum > 0
+                                && pool.slot_level.is_some_and(|rank| i32::from(rank) >= level)
+                        })
+                })
+            {
+                result.add(pin.casting_ability.as_deref());
+                break;
+            }
+            let ritual_access = match policy.ritual {
+                Ritual::None => false,
+                Ritual::Book => access.book,
+                Ritual::Known => access.known,
+                Ritual::Prepared => access.prepared,
+            };
+            if ritual_access && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM grimoria.catalog_entries WHERE (release_id,entry_id,revision)=($1,$2,$3)
+                 AND entry #> '{data,ritual}'='true'::jsonb)",
+            ).bind(spell.release_id).bind(&spell.entry_id).bind(spell.revision).fetch_one(&mut **tx).await? {
+                result.add(pin.casting_ability.as_deref());
+                break;
+            }
+        }
+    }
+    // The acquired-only path has no objects, so the object attunement check is never reached.
+    let grants = Box::pin(alternatives::available(
+        tx,
+        campaign,
+        actor,
+        sheet,
+        pins,
+        &equipment::SheetItems::default(),
+        pools,
+    ))
+    .await?;
+    for grant in grants {
+        if u8::try_from(grant.base_level).is_ok_and(|base| !grant.modes(base, pools).is_empty()) {
+            result.add(grant.casting_ability());
+        }
+    }
+    Ok(result)
+}
+
+pub(in super::super) async fn has_nonitem_spell(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &LockedSheet,
+    pins: &[SheetReference],
+) -> Result<bool> {
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, pins);
+    Ok(nonitem_casting(tx, campaign, actor, sheet, pins, &pools)
+        .await?
+        .qualified)
+}
+
 pub(super) struct Options {
     pub rows: Vec<OptionView>,
     pub targets: Vec<Value>,
@@ -129,22 +248,8 @@ pub(super) async fn options(
         .as_u64()
         .and_then(|n| u8::try_from(n).ok())
         .ok_or_else(Problem::missing)?;
-    let classes: BTreeSet<_> = resources::rows(&sheet.build["classes"])
-        .filter_map(resources::read_reference)
-        .collect();
-    let sources: Vec<_> = pins
-        .iter()
-        .filter(|pin| {
-            pin.casting_ability.is_some()
-                && (classes.contains(&resources::entry_reference(pin))
-                    || pin.kind == "subclass" && resources::acquired(pin, &sheet.report).is_some())
-        })
-        .collect();
-    let policies: Vec<CasterRow> = sqlx::query_as("SELECT e.release_id,e.entry_id,e.entry #> '{data,spellcasting,castPolicy}' AS policy
-        FROM unnest($1::uuid[],$2::text[]) p(release_id,entry_id) JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
-        WHERE e.entry #> '{data,spellcasting,castPolicy}' IS NOT NULL")
-        .bind(sources.iter().map(|p|p.release_id).collect::<Vec<_>>())
-        .bind(sources.iter().map(|p|p.entry_id.as_str()).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
+    let sources = casting_sources(sheet, &pins);
+    let policies = casting_policies(tx, &sources).await?;
     let (active, gear) = equipment::combat_items(
         tx,
         campaign,

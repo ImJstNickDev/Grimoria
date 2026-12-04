@@ -75,9 +75,11 @@
   const choices = $derived([
     ...(caps.equip && gear?.canEquip ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
-    ...(caps.attune && (gear?.requiresAttunement || gear?.attuned)
+    ...(caps.attune && (gear?.attuned || (gear?.requiresAttunement && (gear?.attunementEligible !== false || view.isDm)))
       ? [['attune', gear.attuned ? 'Interrompi sintonia' : 'Sintonizza']]
       : []),
+    ...(view.isDm && caps.attune && gear?.attuned && gear.attunementEligible === false
+      ? [['reconcileAttunement', 'Riconcilia sintonia']] : []),
     ...(caps.offer && transfers.length ? [['offer', 'Offri']] : []),
     ...(caps.drop ? [['drop', 'Lascia']] : []),
     ...(view.isDm && item.properties.some((p) => p.id) ? [['identify', 'Gestisci rivelazioni']] : []),
@@ -116,7 +118,7 @@
       op = { kind: 'equip', itemId: item.id, equipped: !gear?.equipped, ...override };
     if (
       action === 'attune' &&
-      (attest || gear?.attuned || override.overrideReason) &&
+      (gear?.attuned || override.overrideReason || (gear?.attunementEligible !== false && (!gear?.requiresConfirmation || attest))) &&
       (!exception || override.overrideReason)
     )
       op = {
@@ -127,6 +129,9 @@
         confirmRequirement: attest,
         ...override,
       };
+    if (action === 'reconcileAttunement' && view.isDm && reason.trim()) {
+      op = {kind: 'attune', itemId: item.id, attuned: true, overrideReason: reason.trim()};
+    }
     if (
       action === 'use' &&
       quantity &&
@@ -261,6 +266,9 @@
         <dt>Requisito di sintonia</dt>
         <dd>{gear.attunementRequirement}</dd>
       </div>{/if}
+    {#if gear?.attunementEligible === false}<div>
+        <dt>Sintonia</dt><dd>Requisito da verificare sulla scheda</dd>
+      </div>{/if}
     {#each item.properties as p}<div>
         <dt>{p.label}</dt>
         <dd>{p.value ?? 'Disponibile'}</dd>
@@ -381,10 +389,10 @@
   {#if view.isDm && ['attune', 'equip'].includes(action)}<label class="inv-check"
       ><input type="checkbox" bind:checked={exception} />Applica un’eccezione del Dungeon Master</label
     >{/if}
-  {#if exception || ['offer', 'correct', 'custom', 'charges'].includes(action)}<label
+  {#if exception || ['offer', 'correct', 'custom', 'charges', 'reconcileAttunement'].includes(action)}<label
       >Motivazione<input bind:value={reason} maxlength="240" /></label
     >{/if}
-  {#if action === 'attune' && !gear?.attuned && !exception}<label class="inv-check"
+  {#if action === 'attune' && !gear?.attuned && !exception && gear?.requiresConfirmation}<label class="inv-check"
       ><input type="checkbox" bind:checked={attest} />Confermo le condizioni di sintonia al tavolo.</label
     >{/if}
   {#if action === 'use'}

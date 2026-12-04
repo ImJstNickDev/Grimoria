@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::platform::{Problem, Result, game::Tx};
 
 mod actions;
-mod attunement;
+pub(super) mod attunement;
 mod charges;
 pub(super) mod mechanics;
 mod seed;
@@ -105,7 +105,9 @@ fn healing_formula(definition: &Value) -> Option<HealingRoll> {
 
 fn attunement_required(definition: &Value) -> bool {
     let data = &definition["mechanics"]["data"];
-    data["attunement"] == true || data["attunementRequirement"].is_string()
+    data["attunement"] == true
+        || data["attunementRequirement"].is_string()
+        || !data["attunementGate"].is_null()
 }
 
 pub(in crate::platform::game) fn requires_instance(definition: &Value, runtime: &Value) -> bool {
@@ -156,6 +158,7 @@ pub(in crate::platform::game) fn validate_custom_mechanics(mechanics: &Value) ->
     Ok(())
 }
 
+#[derive(Default)]
 pub(in crate::platform) struct SheetItems {
     owned: Vec<super::super::inventory::Item>,
     seeded: std::collections::BTreeSet<Uuid>,

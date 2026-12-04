@@ -2,6 +2,19 @@ use grimoria_compendium::domain_schema::validate_data;
 use serde_json::json;
 
 #[test]
+fn attunement_accepts_a_typed_casting_or_class_gate_alongside_a_description() {
+    let mut item = json!({"attunement":true,"attunementRequirement":"Requisito sintetico",
+        "attunementGate":{"version":1,"kind":"class","classIds":["class.phb-2014.wizard","class.phb-2024.wizard"]}});
+    assert!(validate_data("magic-item", &item, "/data").is_empty());
+    item["attunementGate"] = json!({"version":1,"kind":"class","classIds":["wizard"]});
+    assert!(!validate_data("magic-item", &item, "/data").is_empty());
+    item["attunementGate"] = json!({"version":1,"kind":"spellcaster"});
+    assert!(validate_data("magic-item", &item, "/data").is_empty());
+    item["attunementGate"]["version"] = json!(2);
+    assert!(!validate_data("magic-item", &item, "/data").is_empty());
+}
+
+#[test]
 fn an_importable_spell_can_declare_a_revision_specific_physical_roll() {
     let mut spell = json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
         "components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false,

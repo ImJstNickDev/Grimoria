@@ -15,6 +15,7 @@ mod preview;
 mod reactions;
 mod reports;
 mod sources;
+pub(super) use sources::has_nonitem_spell;
 
 use super::*;
 use crate::platform::{

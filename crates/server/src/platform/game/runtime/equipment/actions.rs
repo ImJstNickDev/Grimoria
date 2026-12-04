@@ -269,7 +269,9 @@ async fn item_view(
     let requirement = item
         .definition
         .pointer("/mechanics/data/attunementRequirement");
-    let confirmation = requirement.is_some()
+    let eligible = attunement::meets_requirement(tx, campaign, actor, sheet, item).await?;
+    let confirmation = attunement::gate(item).is_none()
+        && requirement.is_some()
         && !attunement::ignores_requirement(&item.definition, &attunement::capacity(&sheet.report));
     let reconciliation = charges && item.runtime["chargeReconciliationRequired"] == true;
     let armor = match mechanics::kind(&item.definition) {
@@ -292,11 +294,12 @@ async fn item_view(
         "canEquip":mechanics::can_equip(&item.definition), "equipped":item.runtime["equipped"] == true,
         "requiresAttunement":attunes, "attuned":item.runtime["attuned"] == true,
         "requiresConfirmation":confirmation, "attunementRequirement":requirement,
+        "attunementEligible":eligible,
         "attunementRestId":rest,
         "charges":if charges { item.runtime["charges"].clone() } else { Value::Null },
         "recharge":if charges { charge_rule(&item.definition)["recharge"].clone() } else { Value::Null },
         "chargeReconciliationRequired":reconciliation,
-        "canUse":!reconciliation && (!attunes || item.runtime["attuned"] == true)
+        "canUse":eligible && !reconciliation && (!attunes || item.runtime["attuned"] == true)
             && (charges && item.runtime["charges"]["current"].as_u64().unwrap_or_default()>0
                 || item.runtime["charges"].is_null() && is_consumable(&item.definition)),
         "healingRoll":healing_formula(&item.definition),
@@ -389,13 +392,27 @@ pub(in crate::platform::game) async fn apply(
                 return Err(Problem::bad("Scegli un’istanza che richiede sintonia."));
             }
             let before = item.runtime["attuned"] == true;
-            if before == attuned {
+            let reconciling = before
+                && attuned
+                && exception.is_some()
+                && attunement::gate(item).is_some()
+                && !attunement::meets_requirement(tx, campaign, actor, sheet, item).await?;
+            if before == attuned && !reconciling {
                 return Err(Problem::conflict(
                     "Lo stato di sintonia è già quello richiesto.",
                 ));
             }
             if attuned
                 && exception.is_none()
+                && !attunement::meets_requirement(tx, campaign, actor, sheet, item).await?
+            {
+                return Err(Problem::conflict(
+                    "Il personaggio non soddisfa il requisito di sintonia.",
+                ));
+            }
+            if attuned
+                && exception.is_none()
+                && attunement::gate(item).is_none()
                 && item
                     .definition
                     .pointer("/mechanics/data/attunementRequirement")
@@ -438,6 +455,15 @@ pub(in crate::platform::game) async fn apply(
             }
             let mut runtime = item.runtime.clone();
             runtime["attuned"] = json!(attuned);
+            let override_gate = attuned
+                .then_some(exception)
+                .flatten()
+                .and_then(|_| attunement::gate(item));
+            if let Some(gate) = override_gate {
+                runtime["attunementGateOverride"] = json!({"gate":gate,"characterId":sheet.id});
+            } else if let Some(runtime) = runtime.as_object_mut() {
+                runtime.remove("attunementGateOverride");
+            }
             save_runtime(tx, campaign, item.id, &runtime).await?;
             Ok((
                 json!({"itemId":item.id,"attuned":before}),
@@ -517,6 +543,11 @@ async fn use_item(
     if attunement_required(&item.definition) && item.runtime["attuned"] != true {
         return Err(Problem::conflict(
             "Il personaggio deve essere in sintonia con questo oggetto.",
+        ));
+    }
+    if !attunement::meets_requirement(tx, campaign, actor, sheet, item).await? {
+        return Err(Problem::conflict(
+            "Il personaggio non soddisfa il requisito di sintonia.",
         ));
     }
     if !item.runtime["charges"].is_null() {

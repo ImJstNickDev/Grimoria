@@ -94,6 +94,7 @@ export type Gear = {
   restoresSpellSlot?: boolean;
   attunementRestId?: string;
   attunementRequirement?: string;
+  attunementEligible?: boolean;
   requiresConfirmation?: boolean;
   recharge?: string;
   warnings?: string[];

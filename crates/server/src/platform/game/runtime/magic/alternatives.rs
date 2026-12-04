@@ -266,6 +266,12 @@ pub(super) async fn available(
         {
             continue;
         }
+        if equipment::attunement::gate(item).is_some()
+            && (item.runtime["attuned"] != true
+                || !equipment::attunement::permits(tx, campaign, actor, sheet, pins, item).await?)
+        {
+            continue;
+        }
         let view = inventory::view_item(tx, campaign, actor, item).await?;
         releases.push(id);
         entries.push(r.entry_id.clone());
@@ -387,6 +393,10 @@ pub(super) async fn available(
 }
 
 impl Alternative {
+    pub(super) fn casting_ability(&self) -> Option<&str> {
+        self.detail["ability"].as_str()
+    }
+
     pub(super) fn focus_tags(&self) -> Vec<String> {
         self.detail["focusTags"]
             .as_array()
