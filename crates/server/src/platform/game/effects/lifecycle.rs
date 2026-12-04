@@ -274,6 +274,7 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         name: "Recupero dall’effetto".into(),
         description: String::new(),
         reference: previous.reference.clone(),
+        source_release_id: previous.source_release_id,
         operational: true,
         concentration: false,
         concentration_id: None,

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use grimoria_compendium::{builder::RuntimeStatistics, hit_points::HitPoints};
+use grimoria_compendium::builder::RuntimeStatistics;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -450,6 +450,8 @@ async fn edit_effect(
     } else {
         let mut effects = Effects::read(participant.get("ruleEffects"))?;
         let changes = effects.apply_edit(tx, context.campaign, None, edit).await?;
+        let id = uid(participant, "id").ok_or_else(Problem::missing)?;
+        effects.on_ended_creature(&changes, &creature_consequence_duration(context, id, false));
         participant["ruleEffects"] = effects.value();
         changes
     };
@@ -609,6 +611,28 @@ pub(super) async fn suspend(
     game::concentration::suspend(tx, context.campaign, context.encounter, removed).await
 }
 
+fn creature_consequence_duration(
+    context: &Context<'_>,
+    participant: Uuid,
+    at_start: bool,
+) -> Duration {
+    if !context.running {
+        return Duration::unanchored_participant(participant, Anchor::TurnEnd, 1);
+    }
+    let remaining = if context.turn_members.contains(&participant) && !at_start {
+        2
+    } else {
+        1
+    };
+    Duration::new(
+        context.encounter,
+        participant,
+        None,
+        Anchor::TurnEnd,
+        remaining,
+    )
+}
+
 async fn update_durations(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
@@ -686,6 +710,10 @@ async fn update_durations(
         let id = uid(participant, "id").ok_or_else(Problem::internal)?;
         let changes = update(&mut effects, id);
         if !changes.is_empty() {
+            effects.on_ended_creature(
+                &changes,
+                &creature_consequence_duration(context, id, at_start),
+            );
             participant["ruleEffects"] = effects.value();
             advance_action_revision(participant)?;
             for change in changes {
@@ -845,20 +873,29 @@ pub(super) async fn project(
     }
     let mut fields = json!({"economy":Economy::read(participant)?.view(&mechanics.window(context, participant))});
     if context.actor.is_dm {
-        let references = mechanics
-            .sheet
-            .as_ref()
-            .map(|sheet| sheet.references.as_slice())
-            .unwrap_or_default();
-        fields["effects"] = json!(mechanics.effects.projection(references, true));
-        fields["conditions"] = json!(mechanics.effects.names());
+        let creature_sources;
+        let references = if let Some(sheet) = &mechanics.sheet {
+            sheet.references.as_slice()
+        } else {
+            creature_sources = mechanics
+                .effects
+                .creature_references(tx, context.campaign, context.actor.account_id)
+                .await?;
+            creature_sources.as_slice()
+        };
+        let projected = mechanics.effects.projection(references, true);
+        fields["conditions"] = json!(
+            projected
+                .iter()
+                .filter_map(|effect| effect["name"].as_str())
+                .collect::<Vec<_>>()
+        );
+        fields["effects"] = json!(projected);
         fields["armorClass"] = json!(mechanics.stat("armor.class"));
         fields["speedFeet"] = json!(mechanics.stat("movement.walk"));
         if let Some(sheet) = &mechanics.sheet {
             fields["sheetRevision"] = json!(sheet.revision);
-            if let Ok(points) =
-                serde_json::from_value::<HitPoints>(sheet.state["hitPoints"].clone())
-            {
+            if let Ok(points) = game::effects::exhaustion::hit_points(&sheet.state) {
                 fields["hp"] = json!(points.current);
                 fields["maxHp"] = json!(points.maximum);
                 fields["temporaryHp"] = json!(points.temporary);

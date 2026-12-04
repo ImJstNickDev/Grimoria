@@ -269,6 +269,8 @@ struct Effect {
     description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference: Option<EntryRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_release_id: Option<Uuid>,
     // Legacy transcription records remain manual until Il Dungeon Master
     // explicitly applies or corrects the entry as an operational effect.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -331,17 +333,19 @@ impl Effect {
     fn visible_reference<'a>(&self, pins: &'a [SheetReference]) -> Option<&'a SheetReference> {
         let r = self.reference.as_ref()?;
         pins.iter().find(|pin| {
-            (
-                pin.pack_id.as_str(),
-                pin.pack_version.as_str(),
-                pin.entry_id.as_str(),
-                pin.revision,
-            ) == (
-                r.pack_id.as_str(),
-                r.pack_version.as_str(),
-                r.entry_id.as_str(),
-                r.revision,
-            )
+            self.source_release_id
+                .is_none_or(|release| pin.release_id == release)
+                && (
+                    pin.pack_id.as_str(),
+                    pin.pack_version.as_str(),
+                    pin.entry_id.as_str(),
+                    pin.revision,
+                ) == (
+                    r.pack_id.as_str(),
+                    r.pack_version.as_str(),
+                    r.entry_id.as_str(),
+                    r.revision,
+                )
         })
     }
 
@@ -443,6 +447,7 @@ pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
     if let Some(obj) = effect.as_object_mut() {
         obj.remove("definition");
         obj.remove("lifecycle");
+        obj.remove("sourceReleaseId");
         if obj.remove("concentrationId").is_some() {
             obj.insert("dependsOnConcentration".into(), json!(true));
         }
@@ -784,6 +789,7 @@ impl EffectInput {
             name,
             description,
             reference: self.reference,
+            source_release_id: None,
             operational: true,
             concentration: self.concentration || self.concentration_id.is_some(),
             concentration_id: self.concentration_id,
@@ -1365,6 +1371,7 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effec
         name: String::new(),
         description: String::new(),
         reference: Some(entry.source.clone()),
+        source_release_id: Some(entry.release),
         operational: true,
         concentration: entry.concentration.is_some(),
         concentration_id: entry.concentration,

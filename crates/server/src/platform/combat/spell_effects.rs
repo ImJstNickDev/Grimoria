@@ -125,7 +125,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
         .await?;
     let potential = effects.cast_consequence(
         effect.command,
-        Duration::unanchored_at(effect.participant, Anchor::TurnEnd, 1),
+        Duration::unanchored_participant(effect.participant, Anchor::TurnEnd, 1),
     );
     let linked = sqlx::query(
         "INSERT INTO grimoria.magic_cast_creature_effects
@@ -206,7 +206,7 @@ pub(in crate::platform) async fn retire_concentration(
                     if current && !at_start { 2 } else { 1 },
                 )
             } else {
-                Duration::unanchored_at(participant, Anchor::TurnEnd, 1)
+                Duration::unanchored_participant(participant, Anchor::TurnEnd, 1)
             };
             let target = &mut stored.enc.participants[index];
             let effects = Effects::read(target.get("ruleEffects"))?;

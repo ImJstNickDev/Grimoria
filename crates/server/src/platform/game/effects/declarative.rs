@@ -202,6 +202,7 @@ pub(in crate::platform) fn attach_activation(
         name: String::new(),
         description: String::new(),
         reference: Some(reference.clone()),
+        source_release_id: None,
         operational: true,
         concentration: false,
         concentration_id: None,
@@ -310,6 +311,7 @@ pub(super) async fn hydrate(
     let previous = before.filter(|old| old.reference.as_ref() == Some(reference));
     if let Some(old) = previous.filter(|old| old.operational) {
         next.definition = old.definition.clone();
+        next.source_release_id = old.source_release_id;
         next.lifecycle = old.lifecycle.clone();
         next.restrict_movement_and_actions = old.restrict_movement_and_actions;
         next.forced_incapacitation = old.forced_incapacitation;

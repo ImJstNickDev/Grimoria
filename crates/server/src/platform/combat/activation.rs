@@ -178,7 +178,11 @@ impl AbilityCombat {
             .flatten()
             .filter_map(|row| {
                 let id = uid(row, "id")?;
-                if row["kind"] == "character" {
+                let original =
+                    self.encounter.enc.participants.iter().find(|p| {
+                        uid(p, "id") == Some(id) || uid(p, "presentationId") == Some(id)
+                    })?;
+                if original["kind"] == "character" {
                     return None;
                 }
                 Some(json!({"kind":"creature","id":id,"name":row["name"]}))

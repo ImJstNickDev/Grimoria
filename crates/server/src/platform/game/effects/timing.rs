@@ -109,6 +109,21 @@ impl Duration {
         }
     }
 
+    pub(crate) fn unanchored_participant(
+        participant: Uuid,
+        anchor: Anchor,
+        rounds_remaining: u32,
+    ) -> Self {
+        Self {
+            anchor,
+            anchor_participant_id: participant,
+            anchor_character_id: None,
+            encounter_id: Uuid::nil(),
+            rounds_remaining,
+            status: Status::Suspended,
+        }
+    }
+
     pub(crate) fn new(
         encounter_id: Uuid,
         anchor_participant_id: Uuid,

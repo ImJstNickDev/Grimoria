@@ -108,7 +108,7 @@ impl Effects {
                 .as_ref()
                 .is_some_and(|duration| duration.encounter_id != encounter)
             {
-                effect.duration = Some(Duration::unanchored_at(
+                effect.duration = Some(Duration::unanchored_participant(
                     participant,
                     timing::Anchor::TurnEnd,
                     1,
@@ -183,6 +183,17 @@ impl Effects {
         Ok(())
     }
 
+    pub(crate) fn on_ended_creature(&mut self, changes: &[Change], duration: &Duration) {
+        self.0.extend(
+            changes
+                .iter()
+                .filter(|change| change.kind == "character.effect_ended")
+                .filter_map(|change| {
+                    lifecycle::consequence(change.previous.as_ref()?, duration.clone())
+                }),
+        );
+    }
+
     pub(crate) fn statistics(
         &self,
         armor: Option<u32>,
@@ -205,6 +216,56 @@ impl Effects {
         }
         apply_statistics(&mut statistics, &json!({"effects":self.0}), &[])?;
         Ok(statistics)
+    }
+
+    pub(crate) async fn creature_references(
+        &self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        account: Uuid,
+    ) -> Result<Vec<SheetReference>> {
+        let sources: Vec<_> = self
+            .0
+            .iter()
+            .filter_map(|effect| Some((effect.reference.as_ref()?, effect.source_release_id)))
+            .collect();
+        if sources.is_empty() {
+            return Ok(Vec::new());
+        }
+        let packs: Vec<_> = sources
+            .iter()
+            .map(|(entry, _)| entry.pack_id.as_str())
+            .collect();
+        let versions: Vec<_> = sources
+            .iter()
+            .map(|(entry, _)| entry.pack_version.as_str())
+            .collect();
+        let entries: Vec<_> = sources
+            .iter()
+            .map(|(entry, _)| entry.entry_id.as_str())
+            .collect();
+        let revisions: Vec<_> = sources.iter().map(|(entry, _)| entry.revision).collect();
+        let releases: Vec<_> = sources.iter().map(|(_, release)| *release).collect();
+        Ok(sqlx::query_as(
+            "SELECT DISTINCT e.pack_id,e.version AS pack_version,e.entry_id,e.release_id,e.revision,e.kind,e.source_name,
+                    n.summary->>'name' AS name,NULL::text AS proficiency_category,
+                    NULL::int AS spell_level,NULL::text AS casting_ability,false AS casting_pact,
+                    NULL::jsonb AS species_movement,NULL::text[] AS species_sizes,NULL::text[] AS class_saves,
+                    NULL::jsonb AS unattuned_item_charges,NULL::text AS resource_full_recovery
+             FROM unnest($3::text[],$4::text[],$5::text[],$6::int[],$7::uuid[])
+                AS source(pack_id,version,entry_id,revision,release_id)
+             JOIN grimoria.catalog_entry_details e USING(pack_id,version,entry_id,revision)
+             JOIN grimoria.catalog_releases r ON r.id=e.release_id
+             CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
+                COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) n
+             WHERE (r.campaign_id IS NULL OR r.campaign_id=$1)
+               AND grimoria.catalog_entry_visible($1,$2,true,e.release_id,e.entry_id,e.visibility)
+               AND (source.release_id=e.release_id OR (source.release_id IS NULL AND EXISTS (
+                 SELECT FROM grimoria.campaign_catalog_entries p
+                 WHERE p.campaign_id=$1 AND (p.release_id,p.entry_id)=(e.release_id,e.entry_id)
+               )))",
+        ).bind(campaign).bind(account).bind(packs).bind(versions).bind(entries)
+            .bind(revisions).bind(releases).fetch_all(&mut **tx).await?)
     }
 
     pub(crate) fn projection(&self, pins: &[SheetReference], dm: bool) -> Vec<Value> {
@@ -322,6 +383,7 @@ impl Effects {
                 .find(|e| e.id == next.id)
                 .ok_or_else(Problem::internal)?;
             applied.definition = next.definition.clone();
+            applied.source_release_id = next.source_release_id;
             applied.lifecycle = next.lifecycle.clone();
             applied.restrict_movement_and_actions = next.restrict_movement_and_actions;
             applied.forced_incapacitation = next.forced_incapacitation;
