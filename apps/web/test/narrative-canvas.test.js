@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { blankLayout, canvasPorts, connectNodes, copySelection, deleteSelection, layoutGraph, pasteSelection, boxSelection, freeNodePosition } from '../src/narrative/engine/studio/canvas-model.ts';
+
+const node = (id, op = 'reveal', params = {}) => ({ id, op, version: 1, params });
+const edge = (from, port, to) => ({ from, port, to });
+const registry = { version: 1, primitives: [
+  { id: 'reveal', version: 1, parameters: [], ports: [{ id: 'next', label: 'Prosegui' }] },
+  { id: 'branch', version: 1, parameters: [], ports: [{ id: 'yes', label: 'Vero' }, { id: 'no', label: 'Falso' }] },
+  { id: 'prompt', version: 1, parameters: [], ports: [], dynamicPorts: { parameter: 'options', prefix: 'option:' } },
+  { id: 'end', version: 1, parameters: [], ports: [] },
+] };
+const graph = () => ({
+  version: 1, registryVersion: 1, entry: 'first', variables: [],
+  nodes: [node('first'), node('fork', 'branch'), node('left'), node('right'), node('end', 'end'), node('detached')],
+  edges: [edge('first', 'next', 'fork'), edge('fork', 'yes', 'left'), edge('fork', 'no', 'right'), edge('right', 'next', 'end')],
+});
+
+test('layout places branches in separate lanes, downstream nodes to their right and holds positioned nodes in place', () => {
+  const draft = graph();
+  const anchors = { first: { x: 48, y: 120 }, detached: { x: 368, y: 120 } };
+  const positions = layoutGraph(draft, registry, anchors);
+  assert.deepEqual(positions.first, { x: 48, y: 120 });
+  assert.deepEqual(positions.detached, { x: 368, y: 120 });
+  assert.ok(positions.fork.x > positions.first.x);
+  assert.equal(positions.left.x, positions.right.x);
+  assert.notEqual(positions.left.y, positions.right.y);
+  assert.ok(positions.end.x > positions.right.x);
+  assert.notDeepEqual(positions.fork, positions.detached);
+  assert.deepEqual(positions, layoutGraph(draft, registry, anchors));
+});
+
+test('ports include dynamic options and keep wired obsolete ports visible for repair', () => {
+  const prompt = node('question', 'prompt', { options: [{ id: 'wait', label: 'Aspetta' }] });
+  assert.deepEqual(canvasPorts(registry, prompt, [edge('question', 'option:gone', 'end')]), [
+    { id: 'option:wait', label: 'Aspetta', obsolete: false, attached: false },
+    { id: 'option:gone', label: 'option:gone', obsolete: true, attached: true },
+  ]);
+});
+
+test('an occupied output requires explicit replacement and a cyclic edit preserves the draft', () => {
+  const draft = graph();
+  const link = edge('first', 'next', 'left');
+  assert.deepEqual(connectNodes(draft, registry, link), { graph: draft, status: 'occupied' });
+  assert.deepEqual(connectNodes(draft, registry, link, { replace: true }).graph.edges, [
+    edge('first', 'next', 'left'), edge('fork', 'yes', 'left'), edge('fork', 'no', 'right'), edge('right', 'next', 'end'),
+  ]);
+  assert.deepEqual(connectNodes(draft, registry, edge('left', 'next', 'first')), { graph: draft, status: 'cycle' });
+});
+
+test('repair reassigns the old invalid edge without modifying sibling connections', () => {
+  const draft = graph();
+  draft.edges.push(edge('fork', 'stale', 'end'), edge('absent', 'next', 'right'));
+  const repaired = connectNodes(draft, registry, edge('left', 'next', 'end'), { repairIndex: 4 });
+  assert.equal(repaired.status, 'changed');
+  assert.deepEqual(repaired.graph.edges, [
+    edge('first', 'next', 'fork'), edge('fork', 'yes', 'left'), edge('fork', 'no', 'right'), edge('right', 'next', 'end'),
+    edge('left', 'next', 'end'), edge('absent', 'next', 'right'),
+  ]);
+  assert.equal(connectNodes(draft, registry, edge('fork', 'stale', 'left')).status, 'invalid');
+});
+
+test('copy and paste remap internal links and retain relative positions without copying entry or data references', () => {
+  const draft = graph();
+  draft.nodes[1].params = { condition: { variable: 'word' } };
+  const clip = copySelection(draft, { first: { x: 40, y: 90 }, fork: { x: 360, y: 90 } }, ['first', 'fork']);
+  const result = pasteSelection(draft, blankLayout(), clip, { x: -40, y: 0 }, (id) => 'copy-' + id);
+  assert.equal(result.graph.entry, 'first');
+  assert.deepEqual(result.graph.edges, [...draft.edges, edge('copy-first', 'next', 'copy-fork')]);
+  assert.deepEqual(result.layout.positions, { 'copy-first': { x: -40, y: 0 }, 'copy-fork': { x: 280, y: 0 } });
+  assert.equal(result.graph.nodes.at(-1).params.condition.variable, 'word');
+  result.graph.nodes.at(-1).params.condition.variable = 'new-word';
+  assert.equal(draft.nodes[1].params.condition.variable, 'word');
+});
+
+test('deleting selected nodes removes only their incident links and clears a deleted entry', () => {
+  const draft = graph();
+  const layout = { ...blankLayout(), positions: { first: { x: 0, y: 0 }, fork: { x: 40, y: 0 } },
+    groups: [{ id: 'one', title: 'Ramo', nodes: ['first', 'fork'], comment: 'Nota' }, { id: 'two', title: 'Fine', nodes: ['end'] }] };
+  const result = deleteSelection(draft, layout, ['first', 'end']);
+  assert.equal(result.graph.entry, '');
+  assert.deepEqual(result.graph.nodes.map(({ id }) => id), ['fork', 'left', 'right', 'detached']);
+  assert.deepEqual(result.graph.edges, [edge('fork', 'yes', 'left'), edge('fork', 'no', 'right')]);
+  assert.deepEqual(result.layout.groups, [{ id: 'one', title: 'Ramo', nodes: ['fork'], comment: 'Nota' }]);
+  assert.deepEqual(result.layout.positions, { fork: { x: 40, y: 0 } });
+});
+
+test('box selection includes intersected card edges at negative world coordinates', () => {
+  const rect = { x: -50, y: -40, width: 65, height: 55 };
+  assert.deepEqual(boxSelection(rect, new Map([
+    ['edge', { x: -200, y: -30, width: 160, height: 30 }],
+    ['inside', { x: -10, y: -10, width: 25, height: 30 }],
+    ['outside', { x: 40, y: 10, width: 40, height: 50 }],
+  ])), ['edge', 'inside']);
+});
+
+test('the default insertion point moves off existing cards while a free point stays directly under the center', () => {
+  const preferred = { x: 0, y: 0 };
+  const existing = [{ x: 0, y: 0, width: 232, height: 140 }];
+  assert.deepEqual(freeNodePosition(preferred, []), preferred);
+  assert.deepEqual(freeNodePosition(preferred, existing), { x: 0, y: 160 });
+});
