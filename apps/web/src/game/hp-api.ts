@@ -10,7 +10,7 @@ export function readHitPoints(campaignId: string, characterId: string, signal: A
   return api<HitPointView>(hpPath(campaignId, characterId), {signal});
 }
 
-export type Resurrection = {hitPoints: number; circumstance: string; correctedExhaustionLevel?: number};
+export type Resurrection = {hitPoints: number; circumstance: string};
 
 export function recordResurrection(campaignId: string, characterId: string, context: HitPointContext,
     result: Resurrection, commandId: string) {

@@ -38,7 +38,7 @@ export type HitPointView = HitPointContext & {
     correctDeathSaves: boolean;
   };
   defenses?: Defense[];
-  resurrection?: {maximum: number; requiresExhaustionCorrection: boolean};
+  resurrection?: {maximum: number; exhaustionLevelAfter?: number | null};
 };
 export type DamageBasis = 'original' | 'final';
 export type DamageCommand = {

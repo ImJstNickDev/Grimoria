@@ -8,6 +8,7 @@
   import { ApiError, errorMessage } from '../ui/api';
 
   let {campaignId, characterId, onUpdate}: {campaignId: string; characterId: string; onUpdate: () => void} = $props();
+  const maximumHint = $props.id();
   let opened = $state(false);
   let beginning = $state<HTMLButtonElement>();
   let amountField = $state<HTMLInputElement>();
@@ -17,11 +18,9 @@
   let problem = $state('');
   let amount = $state<number | undefined>();
   let circumstance = $state('');
-  let correctedLevel = $state<number | undefined>();
   let attempt = $state<{context: HitPointView; result: Resurrection; commandId: string} | null>(null);
   const capacity = $derived(view?.resurrection);
-  const valid = $derived(!!capacity && hpInteger(amount, 1) && amount <= capacity.maximum && !!circumstance.trim()
-    && (!capacity.requiresExhaustionCorrection || (hpInteger(correctedLevel) && correctedLevel <= 5)));
+  const valid = $derived(!!capacity && hpInteger(amount, 1) && amount <= capacity.maximum && !!circumstance.trim());
 
   $effect(() => {
     if (!opened) return;
@@ -53,8 +52,7 @@
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (saving || !view || !capacity || !valid || amount === undefined) return;
-    const result = {hitPoints: amount, circumstance: circumstance.trim(),
-      correctedExhaustionLevel: capacity.requiresExhaustionCorrection ? correctedLevel : undefined};
+    const result = {hitPoints: amount, circumstance: circumstance.trim()};
     attempt ??= {context: view, result, commandId: newCommandId()};
     saving = true;
     problem = '';
@@ -81,12 +79,12 @@
     {#if capacity}
       <label class="shell-field">PF di ritorno
         <input bind:this={amountField} type="number" min="1" max={capacity.maximum} step="1" required
-          bind:value={amount} disabled={saving || !!attempt} />
+          aria-describedby={maximumHint} bind:value={amount} disabled={saving || !!attempt} />
       </label>
-      {#if capacity.requiresExhaustionCorrection}
-        <label class="shell-field">Livello di Esaurimento 2024 dopo la correzione dichiarata
-          <input type="number" min="0" max="5" step="1" required bind:value={correctedLevel} disabled={saving || !!attempt} />
-        </label>
+      <small id={maximumHint} class="campaign-muted">Massimo al ritorno · {capacity.maximum} PF</small>
+      {#if capacity.exhaustionLevelAfter != null}
+        <p class="campaign-muted">Esaurimento dopo la resurrezione ·
+          {capacity.exhaustionLevelAfter === 0 ? 'Rimosso' : `Livello ${capacity.exhaustionLevelAfter}`}</p>
       {/if}
       <label class="shell-field">Circostanza della resurrezione
         <textarea bind:value={circumstance} maxlength="400" required disabled={saving || !!attempt}></textarea>
