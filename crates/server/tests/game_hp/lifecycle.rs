@@ -874,36 +874,46 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
     let dm_effects = t.get(&t.dm, &sheet).await;
     let id = dm_effects["effects"][0]["id"].clone();
     assert_eq!(dm_effects["effects"][0]["endOnSave"]["available"], false);
-    let save_request = || {
+    let save_request = |window: &Value| {
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
             "expectedSessionId":dm["sessionId"],"expectedMembershipEpoch":dm["membershipEpoch"],
             "recipients":[t.character],"label":"Tiro sintetico","kind":"save","stat":"wis",
-            "mode":"normal","dc":15,"endEffectId":id
+            "mode":"normal","dc":15,"endEffectId":id,"effectSaveWindowId":window
         })
     };
     assert_eq!(
-        t.request(&t.dm, Method::POST, "/narrative/rolls", save_request())
-            .await
-            .0,
+        t.request(
+            &t.dm,
+            Method::POST,
+            "/narrative/rolls",
+            save_request(&Value::Null)
+        )
+        .await
+        .0,
         StatusCode::CONFLICT
     );
     reaction::combat(&t, "nextTurn", json!({})).await;
-    assert_eq!(
-        t.get(&t.dm, &sheet).await["effects"][0]["endOnSave"]["available"],
-        true
-    );
+    let ready = t.get(&t.dm, &sheet).await;
+    assert_eq!(ready["effects"][0]["endOnSave"]["available"], true);
+    let first_window = &ready["effects"][0]["endOnSave"]["opportunityId"];
+    assert!(first_window.is_string());
     assert!(
         creature_row(&t.get(&t.dm, "/combat").await)
             .get("effectSaves")
             .is_none()
     );
-    let request = save_request();
+    let request = save_request(first_window);
     let first = t.post(&t.dm, "/narrative/rolls", request.clone()).await;
     assert_eq!(t.post(&t.dm, "/narrative/rolls", request).await, first);
     assert_eq!(
-        t.request(&t.dm, Method::POST, "/narrative/rolls", save_request())
-            .await
-            .0,
+        t.request(
+            &t.dm,
+            Method::POST,
+            "/narrative/rolls",
+            save_request(first_window)
+        )
+        .await
+        .0,
         StatusCode::CONFLICT
     );
     reaction::combat(&t, "nextTurn", json!({})).await;
@@ -939,7 +949,23 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
         t.get(&t.player, &path).await["recipients"][0]["status"],
         "expired"
     );
-    let second = t.post(&t.dm, "/narrative/rolls", save_request()).await;
+    assert_eq!(
+        t.request(
+            &t.dm,
+            Method::POST,
+            "/narrative/rolls",
+            save_request(first_window)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let ready = t.get(&t.dm, &sheet).await;
+    let second_window = &ready["effects"][0]["endOnSave"]["opportunityId"];
+    assert_ne!(first_window, second_window);
+    let second = t
+        .post(&t.dm, "/narrative/rolls", save_request(second_window))
+        .await;
     reaction::combat(&t, "nextTurn", json!({})).await;
     let combat = t.get(&t.dm, "/combat").await;
     let next = creature_row(&combat)["effectSaves"][0].clone();

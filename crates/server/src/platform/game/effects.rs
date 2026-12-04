@@ -866,7 +866,12 @@ async fn view(
             }
             if actor.is_dm && let Some(save) = effect.lifecycle.as_ref().and_then(|rule| rule.end_on_save) {
                 view["endOnSave"] = json!(save);
-                view["endOnSave"]["available"] = json!(turn_saves.as_ref().is_none_or(|ids| ids.contains(&effect.id)));
+                let window = turn_saves.as_ref().and_then(|windows| windows.iter()
+                    .find_map(|(id, window)| (*id == effect.id).then_some(*window)));
+                view["endOnSave"]["available"] = json!(turn_saves.is_none() || window.is_some());
+                if let Some(window) = window {
+                    view["endOnSave"]["opportunityId"] = json!(window);
+                }
             }
             if let Some(id) = effect.concentration_id {
                 view["dependsOnConcentration"] = json!(true);

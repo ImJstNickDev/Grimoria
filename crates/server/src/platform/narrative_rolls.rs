@@ -57,6 +57,8 @@ pub(super) struct NewRoll {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end_effect_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    effect_save_window_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_session_id: Option<Uuid>,
     #[serde(default)]
     public_dc: bool,
@@ -271,14 +273,15 @@ pub(super) async fn create_tx(
         if session != input.expected_session_id {
             return Err(stale_effect_save());
         }
-        let link = prepare_effect_save(tx, campaign, ids[0], effect).await?;
+        let link =
+            prepare_effect_save(tx, campaign, ids[0], effect, input.effect_save_window_id).await?;
         if key.as_deref() != Some(&format!("saving-throw.{}", link.ability.key())) {
             return Err(Problem::bad(
                 "Il tiro salvezza non corrisponde alla fonte dell’effetto.",
             ));
         }
         Some(DbJson(link))
-    } else if input.expected_session_id.is_some() {
+    } else if input.expected_session_id.is_some() || input.effect_save_window_id.is_some() {
         return Err(Problem::bad(
             "La sessione attesa si usa per un tiro collegato a un effetto.",
         ));

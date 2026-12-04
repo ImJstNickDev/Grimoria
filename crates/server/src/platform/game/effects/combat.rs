@@ -524,6 +524,7 @@ pub(in crate::platform) async fn prepare_effect_save(
     campaign: Uuid,
     character: Uuid,
     id: Uuid,
+    expected_window: Option<Uuid>,
 ) -> Result<EffectSave> {
     let target = sheets(tx, campaign, &[character], false, None)
         .await?
@@ -531,8 +532,14 @@ pub(in crate::platform) async fn prepare_effect_save(
         .filter(|target| target.playable)
         .ok_or_else(Problem::missing)?;
     let mut link = target.effects.save_for(id).ok_or_else(stale_effect_save)?;
-    link.window =
-        crate::platform::combat::effect_saves::claim(tx, campaign, character, &link).await?;
+    link.window = crate::platform::combat::effect_saves::claim(
+        tx,
+        campaign,
+        character,
+        &link,
+        expected_window,
+    )
+    .await?;
     Ok(link)
 }
 

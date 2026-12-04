@@ -39,7 +39,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   dependsOnConcentration?: boolean;
   edition?: '2014' | '2024';
   condition?: string | null;
-  endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'; available: boolean};
+  endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'; available: boolean; opportunityId?: string};
   physicalRollBonus?: {scopes: ('attack' | 'save')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
 export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
@@ -78,7 +78,7 @@ export function requestEffectSave(campaignId: string, characterId: string, conte
       protocolVersion: 1, commandId, expectedSessionId: context.sessionId,
       expectedMembershipEpoch: context.membershipEpoch, recipients: [characterId],
       kind: 'save', stat: effect.endOnSave?.ability, label: 'Tiro salvezza per terminare un effetto',
-      mode: 'normal', dc, endEffectId: effect.id,
+      mode: 'normal', dc, endEffectId: effect.id, effectSaveWindowId: effect.endOnSave?.opportunityId,
     },
   });
 }

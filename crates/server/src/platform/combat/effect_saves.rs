@@ -113,19 +113,24 @@ pub(in crate::platform) async fn claim(
     campaign: Uuid,
     character: Uuid,
     effect: &EffectSave,
+    expected: Option<Uuid>,
 ) -> Result<Option<Uuid>> {
     let Some((encounter, participant)) = character_encounter(tx, campaign, character).await? else {
+        if expected.is_some() {
+            return Err(stale_effect_save());
+        }
         return Ok(None);
     };
     let window: Option<Uuid> = sqlx::query_scalar(
         "UPDATE grimoria.effect_turn_saves SET status='requested'
-         WHERE encounter_id=$1 AND participant_id=$2 AND effect_id=$3 AND link=$4 AND status='open'
+         WHERE encounter_id=$1 AND participant_id=$2 AND effect_id=$3 AND link=$4 AND id=$5 AND status='open'
          RETURNING id",
     )
     .bind(encounter)
     .bind(participant)
     .bind(effect.effect_id)
     .bind(DbJson(effect))
+    .bind(expected)
     .fetch_optional(&mut **tx)
     .await?;
     window.map(Some).ok_or_else(|| {
@@ -139,13 +144,13 @@ pub(in crate::platform) async fn available_character(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     character: Uuid,
-) -> Result<Option<Vec<Uuid>>> {
+) -> Result<Option<Vec<(Uuid, Uuid)>>> {
     let Some((encounter, participant)) = character_encounter(tx, campaign, character).await? else {
         return Ok(None);
     };
     Ok(Some(
-        sqlx::query_scalar(
-            "SELECT effect_id FROM grimoria.effect_turn_saves
+        sqlx::query_as(
+            "SELECT effect_id,id FROM grimoria.effect_turn_saves
          WHERE encounter_id=$1 AND participant_id=$2 AND status='open'",
         )
         .bind(encounter)
