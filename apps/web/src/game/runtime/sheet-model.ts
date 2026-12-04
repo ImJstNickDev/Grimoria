@@ -136,7 +136,12 @@ export function hitDice(resources: readonly RuntimeResource[]) {
   });
 }
 
-const damageIcons = Object.fromEntries(Object.keys(damageTypes).map(key => [key, `damage-${key}`])) as Record<keyof typeof damageTypes, IconName>;
+const damageIcons = new Map<string, IconName>();
+for (const [key, localizedName] of Object.entries(damageTypes)) {
+  const icon = `damage-${key}` as IconName;
+  damageIcons.set(key, icon);
+  damageIcons.set(localizedName.toLocaleLowerCase('it'), icon);
+}
 
 export function offensiveFavorite(row: RuntimeFavorite): AttackFavorite {
   return {
@@ -144,10 +149,10 @@ export function offensiveFavorite(row: RuntimeFavorite): AttackFavorite {
     attackBonus: row.attackBonus == null ? undefined : signed(row.attackBonus),
     saveDc: row.saveDc,
     saveAbility: abilities.find(([key]) => key === row.saveAbility)?.[2],
-    damage: row.damage.map(part => {
-      const type = part.damageType as keyof typeof damageTypes;
-      return {formula: part.formula, label: damageTypes[type] ?? '', icon: damageIcons[type] ?? 'damage-generic'};
-    }),
+    damage: row.damage.map(part => ({
+      formula: part.formula, label: part.damageType,
+      icon: damageIcons.get(part.damageType.toLocaleLowerCase('it')) ?? 'damage-generic',
+    })),
   };
 }
 

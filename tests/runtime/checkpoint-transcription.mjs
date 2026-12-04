@@ -58,7 +58,7 @@ try {
   assert.equal(saved.status(), 200, await saved.text());
   assert.deepEqual((await saved.json()).transcription.proficiencyRanks, expected);
   assert.deepEqual((await player.request(draftPath)).value.transcription.proficiencyRanks, expected);
-  await controls.locator('summary').scrollIntoViewIfNeeded();
+  await controls.locator('summary').evaluate(summary => summary.scrollIntoView({block: 'start', behavior: 'instant'}));
   await page.screenshot({path: join(evidence, 'trascrizione-competenze-tablet.png'), animations: 'disabled'});
 
   const invalid = await page.locator('form :invalid').evaluateAll(fields =>
@@ -68,7 +68,7 @@ try {
     item.request().method() === 'POST' && new URL(item.url()).pathname === `/api/v1${draftPath}/activate`);
   const [activated] = await Promise.all([
     activation,
-    page.getByRole('button', {name: 'Conferma scheda', exact: true}).click(),
+    page.getByRole('button', {name: 'Attiva personaggio', exact: true}).tap(),
   ]);
   assert.equal(activated.status(), 201, await activated.text());
   const sheet = await activated.json();
