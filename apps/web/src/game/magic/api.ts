@@ -52,6 +52,7 @@ export type CastOption = {
   additionalCastingMinutes?: number; requiresCastingTimeAttestation?: boolean;
   compatibleMetamagic?: EntryRef[];
   targetLimit?: {kind: 'recipients' | 'projectiles'; maximum: number};
+  targetScope?: 'self' | null;
   appliesEffect?: boolean;
   concentration: boolean; components: SpellComponents;
   focuses: {id: string; name: string; proof?: 'trained' | 'toolProficiency' | 'ownFocusWork'}[];

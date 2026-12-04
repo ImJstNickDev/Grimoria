@@ -78,6 +78,7 @@
   const sourceRows = $derived([...new Map((options?.options ?? []).map(row => [castSourceKey(row), row])).values()]);
   const rows = $derived((options?.options ?? []).filter(row => castSourceKey(row) === source));
   const chosen = $derived(rows.find(row => castOptionKey(row) === option));
+  const fixedSelfTarget = $derived(chosen?.targetScope === 'self');
   const metamagicOptions = $derived(options?.metamagic.filter(row =>
     (chosen?.compatibleMetamagic ?? []).some(ref => referenceKey(ref) === referenceKey(row.reference))) ?? []);
   const meta = $derived(metamagicOptions.find(row => referenceKey(row.reference) === metamagic));
@@ -92,9 +93,10 @@
   const exceptions = $derived(activeOption?.componentExceptions ?? []);
   const canWildShape = $derived(exceptions.some(kind => kind === 'beastCasting2014' || kind === 'beastCasting2024'));
   const occupiedHands = $derived(components?.somatic && !material && exceptions.includes('somaticWithOccupiedHands'));
+  const consumesMaterial = $derived(material?.optionalConsumption ? consumeOptionalMaterial : Boolean(material?.consumed));
   const requiresMaterial = $derived(Boolean(material && !material.parts?.length
-    && (!requiredFocus || material.cost || (material.consumed && (!material.optionalConsumption || consumeOptionalMaterial)))));
-  const compatibleFocuses = $derived(!usesMaterialParts && !requiredFocus && material && !material.cost && !(material.consumed && (!material.optionalConsumption || consumeOptionalMaterial))
+    && (!requiredFocus || material.cost || consumesMaterial)));
+  const compatibleFocuses = $derived(!usesMaterialParts && !requiredFocus && material && !material.cost && !consumesMaterial
     ? chosen?.focuses ?? [] : []);
   const materials = $derived(requiresMaterial ? options?.materials ?? [] : []);
   const selectedMaterial = $derived(materials.find(row => component === 'material/' + row.id));
@@ -110,6 +112,7 @@
     || (castingCheck?.mayReplaceConcentration && preview?.concentrationId)));
   const longReplacementConfirmed = $derived(mightReplaceConcentration ? replaceConcentration : replaceForLongCast);
   const selectedTargets = $derived.by<CastTarget[]>(() => {
+    if (fixedSelfTarget) return [{kind: 'self'}];
     const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
     const value = described.trim();
     return kind && value ? [...markedTargets, {kind, text: value}] : [...markedTargets];
@@ -222,7 +225,7 @@
     const describedTarget = config.targets.find(target => target.kind === 'description' || target.kind === 'area');
     targetSelector = describedTarget?.kind ?? '';
     described = describedTarget && 'text' in describedTarget ? describedTarget.text : '';
-    markedTargets = config.targets.filter(target => target !== describedTarget);
+    markedTargets = storedOption?.targetScope === 'self' ? [] : config.targets.filter(target => target !== describedTarget);
     consumeOptionalMaterial = Boolean(config.consumeOptionalMaterial);
     materialParts = config.materialParts ?? [];
     attestations = {...config.attestations};
@@ -732,53 +735,57 @@
             <input type="text" maxlength="300" bind:value={exceptionReason} />
           </label>
         {/if}
-        <label><span>{perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'} <span class="optional">(facoltativi)</span></span>
-          <select aria-label="Bersagli" bind:this={targetControl} value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
-            <option value="">Seleziona o descrivi</option>
-            {#if !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
-            {#each targetRows as target (target.kind + target.id)}
-              <option value={target.kind + '/' + target.id}>{target.name}</option>
-            {/each}
-            <option value="description">Descrivi un bersaglio</option>
-            {#if !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
-          </select>
-        </label>
-        {#if perRecipientMaterial}<p class="support">Il lanciatore è già incluso fra i destinatari.</p>{/if}
-        {#if targetSelector === 'description' || targetSelector === 'area'}
-          <label>{targetSelector === 'area' ? 'Punto o area' : 'Bersaglio descritto'}
-            <input type="text" maxlength="500" bind:value={described} placeholder={targetSelector === 'area' ? 'Per esempio, davanti al portone' : 'Per esempio, l’alleata sulla soglia'} />
+        {#if fixedSelfTarget}
+          <p class="support">Bersaglio · <strong>Te stesso</strong></p>
+        {:else}
+          <label><span>{perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'} <span class="optional">(facoltativi)</span></span>
+            <select aria-label="Bersagli" bind:this={targetControl} value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
+              <option value="">Seleziona o descrivi</option>
+              {#if !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
+              {#each targetRows as target (target.kind + target.id)}
+                <option value={target.kind + '/' + target.id}>{target.name}</option>
+              {/each}
+              <option value="description">Descrivi un bersaglio</option>
+              {#if !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
+            </select>
           </label>
-        {/if}
-        {#if (targetSelector === 'description' || targetSelector === 'area') && described.trim()}
-          {@const candidate = {kind:targetSelector, text:described.trim()} as CastTarget}
-          <button type="button" class="shell-button shell-plain target-add"
-            onclick={() => {
-              if (!markedTargets.some(target => targetIdentity(target) === targetIdentity(candidate))) markedTargets = [...markedTargets, candidate];
-              targetSelector = ''; described = '';
-              void tick().then(() => targetControl?.focus({preventScroll:true}));
-            }}>Aggiungi un altro bersaglio</button>
-        {/if}
-        {#if markedTargets.length}
-          <ul class="target-list" aria-label="Bersagli aggiunti">
-            {#each markedTargets as target, index (targetCaption(target) + index)}
-              <li><button type="button" class="shell-button shell-plain" aria-label={'Rimuovi ' + targetCaption(target)}
-                onclick={() => markedTargets = markedTargets.filter((_, position) => position !== index)}>{targetCaption(target)} <Icon name="x" size={14} /></button></li>
-            {/each}
-          </ul>
-        {/if}
-        {#if targets}
-          <p class="support">{targets.kind === 'projectiles' ? 'Proiettili' : 'Destinatari massimi'} · {targets.maximum}</p>
-          {#if targets.kind === 'projectiles' && selectedTargets.length}
-            <label class="check"><input type="checkbox" bind:checked={distribute} /> Assegna i proiettili ai bersagli</label>
-            {#if distribute}
-              <div class="result-fields">
-                {#each selectedTargets as target, index (targetIdentity(target) + index)}
-                  <label>{targetCaption(target)}
-                    <input type="number" min="1" max={targets.maximum} step="1" bind:value={allocations[targetIdentity(target)]} />
-                  </label>
-                {/each}
-              </div>
-              {#if missingAllocation}<p class="support" role="status">Assegna in totale {targets.maximum} proiettili.</p>{/if}
+          {#if perRecipientMaterial}<p class="support">Il lanciatore è già incluso fra i destinatari.</p>{/if}
+          {#if targetSelector === 'description' || targetSelector === 'area'}
+            <label>{targetSelector === 'area' ? 'Punto o area' : 'Bersaglio descritto'}
+              <input type="text" maxlength="500" bind:value={described} placeholder={targetSelector === 'area' ? 'Per esempio, davanti al portone' : 'Per esempio, l’alleata sulla soglia'} />
+            </label>
+          {/if}
+          {#if (targetSelector === 'description' || targetSelector === 'area') && described.trim()}
+            {@const candidate = {kind:targetSelector, text:described.trim()} as CastTarget}
+            <button type="button" class="shell-button shell-plain target-add"
+              onclick={() => {
+                if (!markedTargets.some(target => targetIdentity(target) === targetIdentity(candidate))) markedTargets = [...markedTargets, candidate];
+                targetSelector = ''; described = '';
+                void tick().then(() => targetControl?.focus({preventScroll:true}));
+              }}>Aggiungi un altro bersaglio</button>
+          {/if}
+          {#if markedTargets.length}
+            <ul class="target-list" aria-label="Bersagli aggiunti">
+              {#each markedTargets as target, index (targetCaption(target) + index)}
+                <li><button type="button" class="shell-button shell-plain" aria-label={'Rimuovi ' + targetCaption(target)}
+                  onclick={() => markedTargets = markedTargets.filter((_, position) => position !== index)}>{targetCaption(target)} <Icon name="x" size={14} /></button></li>
+              {/each}
+            </ul>
+          {/if}
+          {#if targets}
+            <p class="support">{targets.kind === 'projectiles' ? 'Proiettili' : 'Destinatari massimi'} · {targets.maximum}</p>
+            {#if targets.kind === 'projectiles' && selectedTargets.length}
+              <label class="check"><input type="checkbox" bind:checked={distribute} /> Assegna i proiettili ai bersagli</label>
+              {#if distribute}
+                <div class="result-fields">
+                  {#each selectedTargets as target, index (targetIdentity(target) + index)}
+                    <label>{targetCaption(target)}
+                      <input type="number" min="1" max={targets.maximum} step="1" bind:value={allocations[targetIdentity(target)]} />
+                    </label>
+                  {/each}
+                </div>
+                {#if missingAllocation}<p class="support" role="status">Assegna in totale {targets.maximum} proiettili.</p>{/if}
+              {/if}
             {/if}
           {/if}
         {/if}
@@ -864,6 +871,13 @@
                 <label class="check"><input type="checkbox" bind:checked={attestations.ownFocusWork} /> Confermo che l’oggetto proviene dalla mia capacità acquisita.</label>
               {/if}
             {/if}
+            {#if material?.optionalConsumption}
+              <label class="check"><input type="checkbox" bind:checked={consumeOptionalMaterial} onchange={() => {
+                if (component.startsWith('focus/')) component = '';
+                attestations.material = false;
+              }} />
+                {material.consumptionTiming === 'effectEnd' ? 'Consuma la componente quando termina l’effetto.' : 'Consuma la componente.'}</label>
+            {/if}
             {#if material?.parts?.length}
               <CastMaterialParts parts={material.parts} items={options.materialPartItems ?? []} selected={materialParts}
                 breakdown={readingPreview ? [] : preview?.materialBreakdown ?? []} recipients={materialRecipients}
@@ -874,7 +888,7 @@
               {#if material.consumptionTiming}<p class="support">Consumo · {materialTiming[material.consumptionTiming]}</p>{/if}
               {#if compatibleFocuses.length || materials.length}
                 <label>{requiredFocus ? 'Componente materiale' : 'Componente o focus'}
-                  <select value={component} onchange={focusMaterialChoice}>
+                  <select aria-label={requiredFocus ? 'Componente materiale' : 'Componente o focus'} value={component} onchange={focusMaterialChoice}>
                     <option value="">{options.requiresInventoryMaterial ? 'Scegli dall’inventario' : 'Attestazione al tavolo'}</option>
                     {#each compatibleFocuses as item (item.id)}<option value={'focus/' + item.id}>Focus · {item.name}</option>{/each}
                     {#each materials as item (item.id)}
@@ -891,10 +905,6 @@
               {:else if material.cost && selectedMaterial && selectedMaterial.meetsValue == null}
                 <label class="check"><input type="checkbox" bind:checked={attestations.material} /> Confermo che la componente raggiunge il valore richiesto.</label>
               {/if}
-            {/if}
-            {#if material?.optionalConsumption}
-              <label class="check"><input type="checkbox" bind:checked={consumeOptionalMaterial} onchange={() => { if (component.startsWith('focus/')) component = ''; }} />
-                {material.consumptionTiming === 'effectEnd' ? 'Consuma la componente quando termina l’effetto.' : 'Consuma la componente.'}</label>
             {/if}
             {#if material?.consumptionTiming === 'sequenceCompletion'}
               <label class="check"><input type="checkbox" bind:checked={attestations.sequenceComplete} /> Questo lancio conclude la sequenza e consuma il materiale.</label>
