@@ -83,7 +83,7 @@
       </label>
       <small id={maximumHint} class="campaign-muted">Massimo al ritorno · {capacity.maximum} PF</small>
       {#if capacity.exhaustionLevelAfter != null}
-        <p class="campaign-muted">Esaurimento dopo la resurrezione ·
+        <p class="campaign-muted">Esaurimento al ritorno ·
           {capacity.exhaustionLevelAfter === 0 ? 'Rimosso' : `Livello ${capacity.exhaustionLevelAfter}`}</p>
       {/if}
       <label class="shell-field">Circostanza della resurrezione
