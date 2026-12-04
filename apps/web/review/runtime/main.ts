@@ -6,4 +6,21 @@ import '../../src/ui/shell.css';
 import { mount } from 'svelte';
 import Review from './Review.svelte';
 
-mount(Review, { target: document.getElementById('prototype')! });
+const prototype = document.getElementById('prototype')!;
+
+// Kiosk input may arrive as a mouse or as a click without a preceding touch.
+function usePointerFocus() {
+  prototype.removeAttribute('data-keyboard-focus');
+}
+window.addEventListener('pointerdown', usePointerFocus, true);
+window.addEventListener('touchstart', usePointerFocus, { capture: true, passive: true });
+window.addEventListener('click', event => {
+  if (event.detail > 0) usePointerFocus();
+}, true);
+window.addEventListener('keydown', event => {
+  if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    prototype.setAttribute('data-keyboard-focus', '');
+  }
+}, true);
+
+mount(Review, { target: prototype });

@@ -18,7 +18,7 @@
   import SheetPages from './SheetPages.svelte';
   import EffectHud from './EffectHud.svelte';
   import {getReviewEffects, type EffectMode} from './effects-fixture';
-  import {capabilityDetails, capabilityPools, type Rest} from './capabilities';
+  import {capabilityDetails, capabilityPools, poolBalance, type Pool, type Rest} from './capabilities';
   import {getStatDetails} from './fixture';
   import HealthDialog from './HealthDialog.svelte';
   import ReviewDialog from './ReviewDialog.svelte';
@@ -59,11 +59,12 @@
   let healthOpen = $state(query.get('dialog') === 'health');
   let effectsOpen = $state(query.get('panel') === 'effects' && query.get('dialog') !== 'health');
   let detail = $state('');
+  let spellSlot = $state<Pool>();
   let options = $state(false);
   let collapsed = $state(false);
+  let bar: HTMLDivElement;
+  let sheet: HTMLDivElement;
   let sentinel = $state<HTMLDivElement>();
-  let pinnedContent = $state<HTMLDivElement>();
-  let sheetContent = $state<HTMLDivElement>();
   let tabStrip = $state<HTMLElement>();
   let tabShell = $state<HTMLElement>();
   let tabOverflow = $state(false);
@@ -80,7 +81,7 @@
       const children = [...strip.children] as HTMLElement[];
       const first = children[0], last = children.at(-1);
       if (first && last) tabOverflow = last.offsetLeft + last.offsetWidth - first.offsetLeft > shell.clientWidth - (shell.querySelector<HTMLElement>('[data-effects-trigger]')?.offsetWidth ?? 0) + 1;
-      updateTabEdge();
+      revealTab(page);
     }
     const observer = new ResizeObserver(measure);
     observer.observe(shell);
@@ -215,23 +216,31 @@
     document.documentElement.dataset.density = density;
   });
   $effect(() => {
-    const marker = sentinel, bar = pinnedContent, sheet = sheetContent;
-    if (!marker || !bar || !sheet || page !== 'general' || forcedLive) return;
-    const update = () => {
-      collapsed = marker.getBoundingClientRect().bottom <= 0;
-      // Only the scrolling text disappears behind the bar. The portrait keeps its single original mask.
-      const covered = collapsed ? Math.max(0, bar.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top) : 0;
-      sheet.style.setProperty('--covered-by-header', covered + 'px');
-    };
-    const observer = new ResizeObserver(update);
-    observer.observe(bar);
-    if (marker.previousElementSibling) observer.observe(marker.previousElementSibling);
+    const marker = sentinel;
+    const general = page === 'general';
+    if (!bar || !sheet || forcedLive || (general && !marker)) return;
+    const nativeClip = CSS.supports('animation-range: exit-crossing');
+    let threshold = 0;
+    function update() {
+      collapsed = general && window.scrollY >= threshold;
+      if (!nativeClip) {
+        sheet.style.clipPath = (!general || collapsed) ? `inset(${Math.max(0, bar.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top)}px -8px -8px)` : '';
+      }
+    }
+    function measure() {
+      if (marker) threshold = marker.getBoundingClientRect().bottom + window.scrollY;
+      sheet.style.setProperty('--sheet-bar-height', bar.offsetHeight + 'px');
+      update();
+    }
+    const size = new ResizeObserver(measure);
+    size.observe(bar);
+    if (marker?.previousElementSibling) size.observe(marker.previousElementSibling);
+    measure();
     window.addEventListener('scroll', update, {passive: true});
-    update();
     return () => {
-      observer.disconnect();
+      size.disconnect();
       window.removeEventListener('scroll', update);
-      sheet.style.removeProperty('--covered-by-header');
+      sheet?.style.removeProperty('clip-path');
     };
   });
 
@@ -271,8 +280,8 @@
     });
     if (valid) balances = {...balances, ...changes};
   }
-  function changeResource(amount: number) {
-    if (pool) changeBalances({[pool.name]: (balances[pool.name] ?? pool.current) + amount});
+  function changeResource(target: Pool, amount: number) {
+    changeBalances({[target.name]: poolBalance(target, balances) + amount});
   }
   function fixtureHealth(current:number, temporary:number) {
     if (current === 0 && hp > 0) { successes = 0; failures = 0; life = 'down'; concentrationEnded = true; }
@@ -289,7 +298,8 @@
     concentrationEnded = injured;
     if (injured) { successes=2; failures=1; life='down'; }
   }
-  function inspect(title: string, opener?: HTMLButtonElement) {
+  function inspect(title: string, opener?: HTMLButtonElement, slot?: Pool) {
+    spellSlot = slot;
     favoriteOpener = opener;
     favoriteIndex = opener ? [...document.querySelectorAll('[data-favorite-summary]')].indexOf(opener) : -1;
     opener?.focus({preventScroll: true});
@@ -310,8 +320,9 @@
     </div>
   </header>
   <main id="review-sheet" class="companion-page" class:peril={down && life === 'down'} class:general={page === 'general'} class:down>
+    <div class="body-art" aria-hidden="true"><img src={portraitUrl} width="480" height="640" alt="" fetchpriority="high"/></div>
+    <div class="sheet-fade" aria-hidden="true"></div>
     {#if page === 'general'}
-      <div class="body-art" aria-hidden="true"><img src={portraitUrl} width="480" height="640" alt="" fetchpriority="high"/></div>
       <div class="hero-extended" inert={collapsed} aria-hidden={collapsed}>
         {@render hero()}
         {#if down}
@@ -321,8 +332,10 @@
       <div class="compact-threshold" bind:this={sentinel}></div>
     {/if}
     <div class="pinned" class:overlay={collapsed && page === 'general'}>
-      <div class="pinned-content" bind:this={pinnedContent}>
-        {#if page !== 'general' || collapsed}{@render hero(true)}{/if}
+      <div class="pinned-content" bind:this={bar}>
+        {#if page !== 'general' || collapsed}
+          {@render hero(true)}
+        {/if}
         <div class="tab-shell" bind:this={tabShell}>
         <div class="sheet-tabs" onscroll={updateTabEdge} role="tablist" aria-label="Sezioni della scheda" bind:this={tabStrip}>
           {#each pages as p,index}
@@ -343,17 +356,21 @@
         </div>
       </div>
     </div>
-    <div id="sheet-content" bind:this={sheetContent} role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
-      {#if page === 'general'}
-        <div class="general-primary">
-          <Stats {theme} metrics={headerMetrics} {multiclass} oninspect={inspect}/>
+    <div bind:this={sheet} id="sheet-content" role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
+      <div class="sheet-window">
+        <div class="sheet-paper">
+          {#if page === 'general'}
+            <div class="general-primary">
+              <Stats {theme} metrics={headerMetrics} {multiclass} oninspect={inspect}/>
+            </div>
+            <SecondarySections {favoriteIds} {multiclass} oninspect={inspect}/>
+          {:else if page === 'resources'}
+            <Resources {favoriteIds} ontogglefavorite={selectSourceFavorite} {multiclass} {many} {balances} oninspect={inspect} onrest={openRest}/>
+          {:else}
+            <SheetPages {favoriteIds} ontogglefavorite={selectSourceFavorite} {characterName} {hp} {page} {rest} {multiclass} {many} {balances} oninspect={inspect} onbalances={changeBalances}/>
+          {/if}
         </div>
-        <SecondarySections {favoriteIds} {multiclass} oninspect={inspect}/>
-      {:else if page === 'resources'}
-        <Resources {favoriteIds} ontogglefavorite={selectSourceFavorite} {multiclass} {many} {balances} oninspect={inspect} onrest={openRest}/>
-      {:else}
-        <SheetPages {favoriteIds} ontogglefavorite={selectSourceFavorite} {characterName} {hp} {page} {rest} {multiclass} {many} {balances} oninspect={inspect} onbalances={changeBalances}/>
-      {/if}
+      </div>
     </div>
   </main>
   <HorizontalNavigation label="Navigazione campagna" placement="bottom" destinations={playerNavigation} current="characters" controls="review-sheet" onNavigate={()=>selectPage('general')}/>
@@ -409,14 +426,26 @@
     {:else if entry || pool}
       <p class="reading-prose">{entry?.description ?? pool?.description}</p>
       {#if pool}
-        <dl class="companion-facts"><div><dt>Disponibili</dt><dd>{balances[pool.name] ?? pool.current} / {pool.max}</dd></div></dl>
-        <div class="pool-actions"><button type="button" class="shell-button" disabled={(balances[pool.name] ?? pool.current)<1} onclick={()=>changeResource(-1)}>Consuma un utilizzo</button>
-          <button type="button" class="shell-button" disabled={(balances[pool.name] ?? pool.current)>=pool.max} onclick={()=>changeResource(1)}>Ripristina un utilizzo</button></div>
+        {@const resource = pool}
+        {@const current = poolBalance(resource, balances)}
+        {@const isSlot = resource.kind === 'slot' || resource.kind === 'pact'}
+        <dl class="companion-facts"><div><dt>{spellSlot ? 'Usi gratuiti del lignaggio' : 'Disponibili'}</dt><dd aria-live="polite">{current} / {resource.max}</dd></div></dl>
+        <div class="pool-actions">
+          <button type="button" class="shell-button" disabled={current === 0} onclick={()=>changeResource(resource, -1)}>{isSlot ? 'Usa uno slot' : 'Consuma un utilizzo'}</button>
+          <button type="button" class="shell-button" disabled={current >= resource.max} onclick={()=>changeResource(resource, 1)}>{isSlot ? 'Recupera uno slot' : 'Ripristina un utilizzo'}</button>
+        </div>
       {/if}
       {#if entry?.parts?.length}
         <dl class="companion-facts">{#each entry.parts as part}<div><dt>{part.label}</dt><dd>{part.value}</dd></div>{/each}</dl>
       {/if}
       {#if entry?.source || pool?.source}<p class="source-note">Fonte · {entry?.source ?? pool?.source}</p>{/if}
+      {#if spellSlot}
+        {@const slot = spellSlot}
+        {@const current = poolBalance(slot, balances)}
+        <dl class="companion-facts"><div><dt>{slot.name}</dt><dd>{current} / {slot.max}</dd></div></dl>
+        <button type="button" class="shell-button shell-primary" disabled={current === 0}
+          onclick={() => { changeResource(slot, -1); void closeDetail(); }}>Conferma uso dello slot</button>
+      {/if}
       {#if detailFavorite}
         {@const favorite = detailFavorite}
         {@const marked = favoriteIds.includes(favorite.id)}

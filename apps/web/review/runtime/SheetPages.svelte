@@ -5,7 +5,6 @@
   import { capabilityPools, classSummary, inventory, poolBalance, spells, restNames, recoveryAmount, shapeConversionKey, type Pool, type Rest } from './capabilities';
   import { findAttackFavorite } from './favorites';
   import { abilities, modifier, proficiencyBonus, signed } from './fixture';
-  import portrait from './portrait.webp';
 
   let { page, multiclass, many, balances, rest, characterName = 'Iria Valcorvo', hp = 38, maxHp = 45, favoriteIds, oninspect, onbalances, ontogglefavorite }: {
     page: 'magic' | 'inventory' | 'profile';
@@ -17,7 +16,7 @@
     hp?: number;
     maxHp?: number;
     favoriteIds: readonly string[];
-    oninspect: (name: string) => void;
+    oninspect: (name: string, opener?: HTMLButtonElement, spellSlot?: Pool) => void;
     onbalances: (changes: Record<string, number>) => void;
     ontogglefavorite: (id: string, opener: HTMLButtonElement) => void;
   } = $props();
@@ -86,19 +85,25 @@
   }
 </script>
 
-{#snippet slotCounter(pool: Pool)}
-  <button type="button" class="slot-counter" aria-label={`${pool.name}, ${poolBalance(pool, balances)} di ${pool.max} disponibili`} aria-haspopup="dialog" onclick={() => oninspect(pool.name)}>
-    <span>{pool.kind === 'pact' ? 'Slot del Patto' : 'Slot ordinari'}</span>
-    <PoolCounter {pool} current={poolBalance(pool, balances)} icon={pool.kind === 'pact' ? 'spell-slot' : 'slot-diamond'} />
-  </button>
+{#snippet levelHeading(pool: Pool)}
+  {@const current = poolBalance(pool, balances)}
+  <h3 class="level-bar">
+    <button type="button" class="slot-counter" aria-haspopup="dialog"
+      aria-label={`Gestisci ${pool.name}, ${current} di ${pool.max} disponibili`}
+      onclick={event => oninspect(pool.name, event.currentTarget)}>
+      <span>{pool.kind === 'pact' ? 'Magia del Patto ·' : 'Livello'} {pool.level}</span>
+      <PoolCounter {pool} {current} icon={pool.kind === 'pact' ? 'spell-slot' : 'slot-diamond'} />
+    </button>
+  </h3>
 {/snippet}
 
-{#snippet spellList(level: number, pact = false)}
+{#snippet spellList(level: number, pool?: Pool)}
   <ul class="lookup-list">
-    {#each visibleSpells.filter(spell => spell.level === level && (level === 0 || !!spell.pact === pact)) as spell (spell.name)}
+    {#each visibleSpells.filter(spell => spell.level === level && (level === 0 || !!spell.pact === (pool?.kind === 'pact'))) as spell (spell.name)}
       {@const favorite = level === 0 ? findAttackFavorite(spell.name, multiclass) : undefined}
       <li class="lookup-row">
-        <button type="button" class="lookup" aria-haspopup="dialog" onclick={() => oninspect(spell.name)}>
+        <button type="button" class="lookup" aria-haspopup="dialog"
+          onclick={event => oninspect(spell.name, event.currentTarget, pool)}>
           <span class="lookup-icon"><Icon name={spell.icon} size={19} /></span>
           <span class="lookup-main"><span class="lookup-name">{spell.name}</span><small>{spell.source}</small></span>
           <span class="lookup-note">{spell.feature}</span>
@@ -202,7 +207,7 @@
 
 {#if page === 'magic'}
   <section class="sheet-domain magic-domain" aria-labelledby="magic-heading">
-    <div class="section-top"><h2 id="magic-heading">Magia</h2></div>
+    <div class="chapter-opening"><h2 class="chapter-title" id="magic-heading">Magia</h2></div>
     <div class="casting-sources" aria-label="Statistiche di lancio">
       {#each castingSources.slice(0, multiclass ? 2 : 1) as source (source.name)}
         {@const bonus = modifier(source.ability.score) + proficiencyBonus}
@@ -218,21 +223,21 @@
     </div>
     <div class="spellbook">
       <section class="spell-level" aria-labelledby="cantrips-heading">
-        <div class="level-bar"><h3 id="cantrips-heading">Trucchetti</h3><span class="support">Senza slot</span></div>
+        <div class="level-bar"><h3 id="cantrips-heading">Trucchetti</h3></div>
         {@render spellList(0)}
       </section>
       {#each ordinarySlots as pool (pool.name)}
         {#if pool.level}
           <section class="spell-level" aria-label={`Incantesimi di livello ${pool.level}`}>
-            <div class="level-bar"><h3>Livello {pool.level}</h3>{@render slotCounter(pool)}</div>
-            {@render spellList(spellLevels[pool.level])}
+            {@render levelHeading(pool)}
+            {@render spellList(spellLevels[pool.level], pool)}
           </section>
         {/if}
       {/each}
       {#if pactSlot?.level}
-        <section class="spell-level pact" aria-labelledby="pact-heading">
-          <div class="level-bar"><h3 id="pact-heading">Magia del Patto · {pactSlot.level}</h3>{@render slotCounter(pactSlot)}</div>
-          {@render spellList(spellLevels[pactSlot.level], true)}
+        <section class="spell-level pact" aria-label="Magia del Patto">
+          {@render levelHeading(pactSlot)}
+          {@render spellList(spellLevels[pactSlot.level], pactSlot)}
           <p class="support pact-recovery"><Icon name="rest-short" size={15} /><Icon name="rest-long" size={15} /> Recupero dopo un riposo breve o lungo</p>
         </section>
       {/if}
@@ -240,70 +245,74 @@
   </section>
 {:else if page === 'inventory'}
   <section class="sheet-domain inventory-domain" aria-labelledby="inventory-heading">
-    <div class="section-top"><h2 id="inventory-heading">Inventario</h2></div>
-    <div class="domain-columns">
-      <div class="domain-main">
-        <section class="weapon" aria-labelledby="weapon-heading">
-          <div class="level-bar"><h3 id="weapon-heading">Armi in uso</h3></div>
-          <ul class="weapon-list">
-            {#each weapons as { item, favorite } (item.name)}
-              <li class="weapon-card">
-                <div class="weapon-title">
-                  <button type="button" class="weapon-lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
-                    <Icon name={item.icon} size={21} /><span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.source}</small></span><Icon name="chevron-right" size={15} />
-                  </button>
-                  <FavoriteToggle opensDetail name={item.name} active={favoriteIds.includes(favorite.id)} ontoggle={opener => ontogglefavorite(favorite.id, opener)} />
-                </div>
-                <dl class="metrics weapon-metrics">
-                  <div><dt>A colpire</dt><dd>{favorite.checkLabel}</dd></div>
-                  <div><dt>Danno</dt><dd>{favorite.damage} {favorite.damageType}</dd></div>
-                  {#each item.parts?.filter(part => part.label === 'Versatile') ?? [] as part (part.label)}
-                    <div><dt>{part.label}</dt><dd>{part.value}</dd></div>
-                  {/each}
-                  {#if multiclass}<div><dt>Maestria</dt><dd>Abbattere</dd></div>{/if}
-                </dl>
-              </li>
-            {/each}
-          </ul>
-        </section>
-        <section class="equipment" aria-labelledby="equipment-heading">
-          <div class="level-bar"><h3 id="equipment-heading">Equipaggiamento</h3><span class="support">Quantità</span></div>
-          <ul class="lookup-list">
-            {#each equipment as item (item.name)}
-              <li class="lookup-row"><button type="button" class="lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
-                <span class="lookup-icon"><Icon name={item.icon} size={19} /></span>
-                <span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.summary}</small></span>
-                <span class="lookup-note quantity">{item.parts?.find(part => part.label === 'Quantità')?.value ?? '1'}</span>
-                <Icon name="chevron-right" size={15} />
-              </button></li>
-            {/each}
-          </ul>
-        </section>
+    <div class="chapter-opening"><h2 class="chapter-title" id="inventory-heading">Inventario</h2></div>
+    <aside class="domain-aside" aria-labelledby="purse-heading">
+      <div class="purse">
+        <div class="casting-heading"><Icon name="currency" size={21} /><h3 id="purse-heading">Borsa</h3></div>
+        <dl class="recoveries currency">
+          <div class="recovery-row"><dt>Platino</dt><dd>0</dd></div>
+          <div class="recovery-row"><dt>Oro</dt><dd>38</dd></div>
+          <div class="recovery-row"><dt>Electrum</dt><dd>0</dd></div>
+          <div class="recovery-row"><dt>Argento</dt><dd>14</dd></div>
+          <div class="recovery-row"><dt>Rame</dt><dd>6</dd></div>
+        </dl>
       </div>
-      <aside class="domain-aside" aria-labelledby="purse-heading">
-        <div class="purse">
-          <div class="casting-heading"><Icon name="currency" size={21} /><h3 id="purse-heading">Borsa</h3></div>
-          <dl class="recoveries currency">
-            <div class="recovery-row"><dt>Platino</dt><dd>0</dd></div>
-            <div class="recovery-row"><dt>Oro</dt><dd>38</dd></div>
-            <div class="recovery-row"><dt>Electrum</dt><dd>0</dd></div>
-            <div class="recovery-row"><dt>Argento</dt><dd>14</dd></div>
-            <div class="recovery-row"><dt>Rame</dt><dd>6</dd></div>
-          </dl>
-        </div>
-      </aside>
+    </aside>
+    <div class="domain-columns">
+      <section class="weapon" aria-labelledby="weapon-heading">
+        <div class="level-bar"><h3 id="weapon-heading">Armi in uso</h3></div>
+        <ul class="weapon-list">
+          {#each weapons as { item, favorite } (item.name)}
+            <li class="weapon-card">
+              <div class="weapon-title">
+                <button type="button" class="weapon-lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
+                  <Icon name={item.icon} size={21} /><span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.source}</small></span><Icon name="chevron-right" size={15} />
+                </button>
+                <FavoriteToggle opensDetail name={item.name} active={favoriteIds.includes(favorite.id)} ontoggle={opener => ontogglefavorite(favorite.id, opener)} />
+              </div>
+              <dl class="metrics weapon-metrics">
+                <div><dt>A colpire</dt><dd>{favorite.checkLabel}</dd></div>
+                <div><dt>Danno</dt><dd>{favorite.damage} {favorite.damageType}</dd></div>
+                {#each item.parts?.filter(part => part.label === 'Versatile') ?? [] as part (part.label)}
+                  <div><dt>{part.label}</dt><dd>{part.value}</dd></div>
+                {/each}
+                {#if multiclass}<div><dt>Maestria</dt><dd>Abbattere</dd></div>{/if}
+              </dl>
+            </li>
+          {/each}
+        </ul>
+      </section>
+      <section class="equipment" aria-labelledby="equipment-heading">
+        <div class="level-bar"><h3 id="equipment-heading">Equipaggiamento</h3><span class="support">Quantità</span></div>
+        <ul class="lookup-list">
+          {#each equipment as item (item.name)}
+            <li class="lookup-row"><button type="button" class="lookup" aria-haspopup="dialog" onclick={() => oninspect(item.name)}>
+              <span class="lookup-icon"><Icon name={item.icon} size={19} /></span>
+              <span class="lookup-main"><span class="lookup-name">{item.name}</span><small>{item.summary}</small></span>
+              <span class="lookup-note quantity">{item.parts?.find(part => part.label === 'Quantità')?.value ?? '1'}</span>
+              <Icon name="chevron-right" size={15} />
+            </button></li>
+          {/each}
+        </ul>
+      </section>
     </div>
   </section>
 {:else}
   <div class="sheet-domain profile-domain">
     {#if rest}{@render recovery()}{/if}
-    <section class="profile" aria-labelledby="profile-heading">
-      <div class="section-top"><h2 id="profile-heading">Profilo</h2></div>
+    <section aria-labelledby="profile-heading">
+      <h2 class="chapter-title" id="profile-heading">Profilo</h2>
       <div class="profile-layout">
-        <figure><img src={portrait} alt={`Ritratto di ${characterName}`} /></figure>
-        <div class="profile-core">
+        <div class="biography">
           <h3>{characterName}</h3>
           <p class="support">{classSummary(multiclass)}</p>
+          <section aria-labelledby="story-heading">
+            <h3 id="story-heading">Storia</h3>
+            <p class="reading-prose">Iria conosce la via che il fiume seguiva prima della piena. Ogni inverno torna a cercarla sotto il ghiaccio. Conserva le carte che disegnò da apprendista, con il nome dei villaggi cancellati lasciato in fondo al foglio.</p>
+          </section>
+        </div>
+        <div class="profile-core">
+          <h3>Identità</h3>
           <dl class="recoveries identity">
             <div class="recovery-row"><dt>Specie e lignaggio</dt><dd>Elfa alta</dd></div>
             {#if multiclass}<div class="recovery-row"><dt>Sottoclasse</dt><dd>Circolo della Luna · Druido</dd></div>
@@ -318,10 +327,6 @@
       </div>
     </section>
     <div class="profile-notes">
-      <section aria-labelledby="story-heading">
-        <h3 id="story-heading">Storia</h3>
-        <p class="reading-prose">Iria conosce la via che il fiume seguiva prima della piena. Ogni inverno torna a cercarla sotto il ghiaccio. Conserva le carte che disegnò da apprendista, con il nome dei villaggi cancellati lasciato in fondo al foglio.</p>
-      </section>
       <section aria-labelledby="privacy-heading">
         <h3 id="privacy-heading">Visibilità</h3>
         <dl class="recoveries identity">
@@ -340,9 +345,15 @@
   .section-top h2 { margin: 0; font: var(--weight-regular) var(--section-size) / var(--section-line-height) var(--heading); }
   .section-top p { overflow-wrap: anywhere; margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--control-size); }
   h3 { margin: 0; font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading); }
-  .domain-columns, .rest-layout, .profile-notes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .48fr); gap: clamp(2rem, 5vw, 4.5rem); }
-  .domain-main, .domain-aside, .rest-ledger, .rest-options { min-width: 0; }
-  .domain-aside { padding-block-start: var(--space-4); }
+  .domain-columns, .rest-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(2rem, 5vw, 4.5rem); }
+  .domain-aside, .rest-ledger, .rest-options { min-width: 0; }
+  .domain-aside { padding-block: var(--space-4); }
+  .purse { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; border-block: 1px solid var(--border-strong); padding-block: var(--space-2); }
+  .purse .currency { margin: 0; display: flex; flex: 1; justify-content: space-around; flex-wrap: wrap; gap: var(--space-2); }
+  .currency .recovery-row { display: flex; flex-direction: column-reverse; gap: 0; border: 0; }
+  .currency dt { color: var(--muted); font-size: var(--caption-size); }
+  .currency dd { font-size: 1.4rem; }
+
   .support { color: var(--muted); font-size: var(--control-size); margin-block: var(--space-2) 0; }
   .level-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); min-height: 3.2rem; padding-block: var(--space-1); border-block-end: 1px solid var(--border-strong); }
   .level-bar .support { margin: 0; }
@@ -352,20 +363,16 @@
     gap: var(--space-3);
     margin-block-start: var(--space-4);
   }
-  .casting-source, .weapon-card, .purse {
-    padding: var(--density-padding) var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-panel);
-    background: var(--surface);
-  }
-  .casting-source { border-inline-start: 2px solid color-mix(in srgb, var(--magic) 60%, var(--border)); }
+  .casting-source { padding: var(--space-3) 0; border-block: 1px solid var(--border-strong); }
+  .casting-metrics dd { font-size: clamp(1.25rem, 2.5vw, 1.75rem); }
+  .casting-metrics dt { padding-block-end: var(--space-1); }
   .casting-heading { display: flex; align-items: center; gap: var(--space-2); }
   .casting-heading :global(svg) { color: var(--accent); }
   .casting-source .casting-heading :global(svg) { color: var(--magic); }
   .spellbook { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--space-4) var(--space-6); margin-block-start: var(--space-4); }
   .spell-level .level-bar { min-height: 3.35rem; }
-  .weapon { margin-block-start: var(--space-2); }
-  .equipment { margin-block-start: var(--space-4); }
+  .spell-level h3 { color: var(--accent); }
+  .weapon, .equipment { min-width: 0; }
   .lookup-list, .weapon-list { list-style: none; margin: 0; padding: 0; }
   .lookup-row { display: flex; align-items: center; gap: var(--space-1); border-block-end: 1px solid var(--border); }
   .lookup {
@@ -394,19 +401,22 @@
   .quantity { color: var(--ink); font-variant-numeric: var(--numeric); }
   .slot-counter {
     --pool-color: var(--magic);
-    display: inline-flex;
+    display: flex;
+    width: 100%;
     flex-wrap: wrap;
+    justify-content: space-between;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
-    min-height: 2.25rem;
-    padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    color: var(--muted);
-    background: var(--surface);
-    font: var(--weight-medium) var(--caption-size) / var(--caption-line-height) var(--sans);
+    gap: var(--space-2);
+    min-height: var(--control-min);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
   }
-  .slot-counter:hover { border-color: var(--magic); color: var(--ink); }
+  .slot-counter:hover { color: var(--ink); }
+  .slot-counter :global(.counter) { font-family: var(--sans); }
   .pact .level-bar { border-color: color-mix(in srgb, var(--magic) 62%, var(--border)); }
   .pact-recovery { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
   .metrics { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: var(--space-2) 0 0; }
@@ -415,7 +425,8 @@
   .metrics dt { color: var(--muted); font-size: var(--caption-size); }
   .metrics dd { margin: 0; font-weight: var(--weight-semibold); font-variant-numeric: var(--numeric); }
   .weapon-list { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); }
-  .weapon-card { border-inline-start: 2px solid color-mix(in srgb, var(--accent) 56%, var(--border)); }
+  .weapon-card { padding-block: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
+  .weapon-metrics dd { font-size: 1.125rem; }
   .weapon-title { display: flex; align-items: center; gap: var(--space-2); }
   .weapon-lookup {
     flex: 1;
@@ -434,15 +445,14 @@
   }
   .weapon-lookup:hover { background: var(--raised); }
   .weapon-lookup > :global(svg:first-child) { color: var(--accent); }
-  .profile-layout { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: clamp(1.25rem, 5vw, 3.75rem); margin-block-start: var(--space-4); }
-  .profile-layout figure { margin: 0; }
-  .profile-layout img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; object-position: center 36%; border: 1px solid var(--border-strong); border-radius: var(--radius-panel); }
-  .profile-core h3 { overflow-wrap: anywhere; font-size: clamp(1.35rem, 3vw, 2rem); }
-  .profile-core .support { margin-block-start: var(--space-1); }
+  .profile-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); margin-block-start: var(--space-5); }
+  .biography > h3 { font-size: clamp(1.75rem, 3vw, 2.5rem); overflow-wrap: anywhere; }
+  .biography section { margin-top: var(--space-5); }
+  .biography .reading-prose { margin: var(--space-2) 0 0; max-width: 52ch; }
+  .biography .reading-prose::first-letter { float: left; padding: .08em .12em 0 0; color: var(--accent); font: 3em/.8 var(--heading); }
   .profile-core .identity { max-width: 35rem; }
-  .profile-notes { margin-block-start: var(--space-6); }
+  .profile-notes { display: block; max-width: 52rem; margin-block-start: var(--space-5); }
   .profile-notes h3 { padding-block-end: var(--space-2); border-block-end: 1px solid var(--border-strong); }
-  .profile-notes .reading-prose { margin-block-start: var(--space-2); max-width: 55ch; }
   .profile-domain > * + * { margin-block-start: clamp(1.5rem, 4vw, 3rem); }
   .rest-top h2 { scroll-margin-block: 10rem 6rem; }
   .rest-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: var(--space-3); }
@@ -477,8 +487,11 @@
     .domain-aside { padding-block-start: 0; }
   }
   @media (max-width: 36rem) {
+    .domain-aside .purse { display: block; }
+    .purse .currency { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-block-start: var(--space-2); gap: var(--space-1); }
+    .purse .currency dt { font-size: .75rem; }
     .profile-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-    .profile-layout figure { max-width: 9rem; }
+
     .lookup { grid-template-columns: 1.5rem minmax(0, 1fr) auto; }
     .magic-domain .lookup > :global(svg) { grid-row: 1 / span 2; grid-column: 3; }
     .magic-domain .lookup-note { text-align: start; grid-row: 2; grid-column: 2; }

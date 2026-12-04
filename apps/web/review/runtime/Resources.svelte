@@ -29,7 +29,7 @@
 
 <section class="resources" aria-labelledby="runtime-resources-heading">
   <header>
-    <h2 id="runtime-resources-heading" tabindex="-1">Risorse</h2>
+    <h2 class="chapter-title" id="runtime-resources-heading" tabindex="-1">Risorse</h2>
     <div class="rest-shortcuts" aria-label="Consulta i recuperi">
       {#each rests as rest (rest)}
         <button type="button" class="rest-shortcut" onclick={() => onrest(rest)}>
@@ -99,9 +99,9 @@
     gap: var(--space-2) var(--space-3);
     flex-wrap: wrap;
     padding-block-end: var(--space-3);
-    border-block-end: 1px solid var(--border-strong);
+
   }
-  h2 { margin: 0; font: var(--weight-regular) var(--section-size) / var(--section-line-height) var(--heading); }
+
   h3 { margin: 0 0 var(--space-2); font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading); }
   .rest-shortcuts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .rest-shortcut {
@@ -122,15 +122,13 @@
   .rest-shortcut:hover { background: var(--surface); color: var(--ink); }
   .tracked-section { margin-block-start: var(--space-4); }
   ul { list-style: none; padding: 0; margin: 0; }
-  .tracked-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); gap: var(--space-3); }
+  .tracked-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--space-3); }
   .tracked-card {
     display: grid;
-    grid-template-rows: 1fr auto;
+    position: relative;
     min-width: 0;
-    border: 1px solid var(--border);
-    border-inline-start: 2px solid color-mix(in srgb, var(--accent) 56%, var(--border));
-    border-radius: var(--radius-panel);
-    background: var(--surface);
+    border-block: 1px solid var(--border-strong);
+    background: color-mix(in srgb, var(--surface) 66%, transparent);
   }
   .card-button, .entry-button {
     display: grid;
@@ -154,22 +152,21 @@
   .card-heading, .entry-content { display: grid; min-width: 0; gap: .16rem; }
   .entry-name { font: var(--weight-regular) 1.12rem / 1.18 var(--heading); }
   .entry-summary { font-size: var(--control-size); }
-  .card-button .entry-summary { grid-column: 2 / -1; }
+  .card-button .entry-summary { grid-column: 1 / -1; color: var(--muted); }
   small, .chevron { color: var(--muted); font-size: var(--caption-size); }
-  .entry-pool { grid-column: 2 / -1; display: flex; padding-block-start: var(--space-1); }
-  .rest-icons { display: flex; gap: var(--space-1); align-items: center; color: var(--muted); padding: 0 var(--space-3) var(--space-2); justify-content: end; }
+  .entry-pool { grid-column: 1 / -1; padding-inline-end: 2.5rem; display: flex; padding-block-start: var(--space-1); }
+  .rest-icons { position: absolute; inset: auto 0 0 auto; display: flex; gap: var(--space-1); align-items: center; color: var(--muted); padding: 0 var(--space-3) var(--space-2); justify-content: end; }
   .rest-icons span { display: flex; }
   .groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-6); margin-block-start: var(--space-5); }
   .group { min-width: 0; }
+  .group h3 { color: var(--accent); padding-block-end: var(--space-2); border-bottom: 1px solid var(--border-strong); }
   .group > ul { display: grid; gap: var(--space-1); }
   .entry {
     display: flex;
     align-items: center;
     gap: var(--space-1);
     padding-inline-end: var(--space-1);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+    border-bottom: 1px solid var(--border);
   }
   .entry-button { flex: 1; padding: var(--space-2); }
   @media (max-width: 52rem) { .tracked-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

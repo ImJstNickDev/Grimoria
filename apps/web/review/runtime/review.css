@@ -122,7 +122,8 @@
   outline-offset: -3px;
 }
 #sheet-content {
-  padding-block-start: var(--space-6);
+  --sheet-gutter: var(--space-6);
+  padding-block-start: var(--sheet-gutter);
   outline-offset: var(--space-1);
 }
 .subpage {
@@ -201,7 +202,7 @@
     padding-block-start: var(--space-3);
   }
   #sheet-content {
-    padding-block-start: var(--space-4);
+    --sheet-gutter: var(--space-4);
   }
 }
 @media (forced-colors: active) {
@@ -235,6 +236,7 @@
 /* The canvas starts at the masthead's edge. Its optical measure can run
    under the type while the text inset stays independent of the source image. */
 .companion-page {
+  --art-width: min(46rem, calc(var(--page-left) + var(--art-rail) + var(--art-tail)));
   --art-rail: clamp(11rem, 19.5vw, 21rem);
   --art-tail: clamp(4.5rem, 9vw, 9rem);
   --art-height: clamp(36rem, 56vw, 50rem);
@@ -255,7 +257,7 @@
 .body-art {
   position: absolute;
   inset: 0 auto auto 0;
-  inline-size: min(46rem, calc(var(--page-left) + var(--art-rail) + var(--art-tail)));
+  inline-size: var(--art-width);
   block-size: var(--art-height);
   pointer-events: none;
   user-select: none;
@@ -265,25 +267,53 @@
   width: 100%; height: 100%;
   object-fit: cover;
   object-position: 94% 22%;
-  mask-image: linear-gradient(90deg, #000 28%, rgb(0 0 0 / .92) 44%, rgb(0 0 0 / .35) 68%, transparent 100%),
-              linear-gradient(180deg, #000 51%, rgb(0 0 0 / .78) 70%, transparent 100%);
-  mask-composite: intersect;
+  mask-image: linear-gradient(180deg, #000 51%, rgb(0 0 0 / .78) 70%, transparent 100%);
+}
+/* A single sticky wash spans the portrait and the bar. Its negative margins
+   reserve no layout space and align its left/top edge with the artwork. */
+.sheet-fade {
+  position: sticky;
+  top: 0;
+  inline-size: var(--art-width);
+  block-size: var(--art-height);
+  margin-inline-start: calc(-1 * var(--page-left));
+  margin-block: calc(-1 * var(--space-3)) calc(var(--space-3) - var(--art-height));
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 28%,
+    color-mix(in srgb, var(--bg) 8%, transparent) 44%,
+    color-mix(in srgb, var(--bg) 65%, transparent) 68%, var(--bg));
 }
 .hero-extended[inert] { visibility: hidden; }
 .pinned, .pinned-content, .pinned .sheet-tabs, .tab-shift { background: transparent; }
 .pinned-content { position: relative; isolation: isolate; }
-.general .pinned.overlay + #sheet-content {
-  clip-path: inset(var(--covered-by-header, 0px) -8px -8px);
-}
-.companion-page:not(.general) .pinned-content::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  inset: 0 calc(-1 * var(--page-right)) 0 calc(-1 * var(--page-left));
-  background: color-mix(in srgb, var(--bg) 93%, transparent);
-  backdrop-filter: blur(7px);
-  mask-image: linear-gradient(90deg, transparent, #0001 calc(var(--page-left) + var(--art-rail) * .55), #000 calc(var(--page-left) + var(--art-rail)), #000);
+/* Clip only the scrolling controls where they pass behind the sticky bar.
+   The portrait stays in document coordinates throughout the transition. */
+@property --sheet-bar-height { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@supports (animation-range: exit-crossing) {
+  /* The window and paper move equal distances in opposite directions.
+     Only the window's edge moves relative to the sheet. Use transforms so
+     the compositor can move the clip along with the native scroll. */
+  @keyframes pin-sheet-window { to { transform: translateY(100%); } }
+  @keyframes scroll-sheet-paper { to { transform: translateY(-100%); } }
+  #sheet-content {
+    padding-block-start: 0;
+    overflow: clip;
+    overflow-clip-margin: 8px;
+  }
+  .sheet-window { overflow: clip; }
+  .sheet-paper { display: flow-root; padding-block-start: var(--sheet-gutter); }
+  :is(.general .pinned.overlay, .companion-page:not(.general) .pinned) + #sheet-content {
+    view-timeline: --sheet-scroll block;
+    view-timeline-inset: var(--sheet-bar-height) 0px;
+  }
+  :is(.pinned.overlay, .companion-page:not(.general) .pinned) + #sheet-content .sheet-window,
+  :is(.pinned.overlay, .companion-page:not(.general) .pinned) + #sheet-content .sheet-paper {
+    animation: pin-sheet-window linear both;
+    animation-timeline: --sheet-scroll;
+    animation-range: exit-crossing;
+    will-change: transform;
+  }
+  :is(.pinned.overlay, .companion-page:not(.general) .pinned) + #sheet-content .sheet-paper { animation-name: scroll-sheet-paper; }
 }
 .effects-command {
   flex: none;
@@ -303,11 +333,6 @@
 .effects-command::before { content:""; height: 1.15rem; border-inline-start:1px solid var(--border); margin-inline-end:var(--space-2); }
 .effects-command svg { color: var(--gold); }
 .effects-command:hover, .effects-command:focus-visible { color:var(--ink); background:var(--surface); }
-@media (max-width:40rem) {
-  .companion-page:not(.general) .pinned-content::before {
-    mask-image: linear-gradient(90deg,#000a,#000 calc(var(--page-left) + 1rem));
-  }
-}
 #sheet-content { position: relative; }
 .general-primary { min-block-size: max(0px, calc(var(--art-height) - 14rem)); }
 .general .secondary-sections {
@@ -423,4 +448,49 @@
 }
 @media (forced-colors: active) {
   .death-save-vignette { display: none; }
+}
+
+#prototype:not([data-keyboard-focus]) :focus,
+#prototype:not([data-keyboard-focus]) label:has(input:focus-visible) {
+  outline: none;
+}
+
+#prototype { -webkit-tap-highlight-color: transparent; }
+
+/* Chapter openings share the title measure and the fine rules of the sheet. */
+.chapter-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1;
+  margin: 0;
+  color: var(--ink);
+  font: 400 clamp(1.75rem, 3vw, 2.5rem)/1.15 var(--heading);
+}
+.chapter-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent), transparent);
+}
+@media (max-width: 54rem) {
+  .companion-page:not(.general) { --art-height: 10rem; }
+  .companion-page:not(.general) #sheet-content { padding-inline-start: 0; }
+}
+@media (max-width: 54rem) {
+  .companion-page:not(.general) > :is(.body-art, .sheet-fade) { display: none; }
+  .companion-page:not(.general) .pinned-content { padding-inline-start: 0; }
+  .companion-page:not(.general) .pinned-content .hero.compact { margin-inline-start: 0; }
+  .companion-page:not(.general) .chapter-title {
+    min-height: 5rem;
+    flex-basis: 100%;
+    border-block-end: 1px solid var(--border-strong);
+  }
+  .companion-page:not(.general) .chapter-title::after {
+    height: 5rem;
+    min-width: 3rem;
+    align-self: stretch;
+    background: url('./portrait.webp') right 26% / auto 240% no-repeat;
+    mask-image: linear-gradient(90deg, transparent calc(100% - 6rem), black);
+  }
 }
