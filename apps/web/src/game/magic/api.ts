@@ -1,7 +1,9 @@
 import type { EntryRef } from '../../builder/api';
 import { campaignPath } from '../../campaigns/api';
+import { postCombat } from '../../combat/api';
 import { api } from '../../ui/api';
-import type { HitPointContext } from '../hp-model';
+import { applyHitPoints } from '../hp-api';
+import type { CastResultLink, HitPointContext, HitPointOperation, PreparedOperation } from '../hp-model';
 
 export type CastMode = 'cantrip' | 'ritual' | 'slot' | 'pact' | 'resource' | 'item' | 'dmException';
 export type CastTarget =
@@ -232,4 +234,31 @@ export function applyCastEffect(campaign: string, cast: string, options: CastEff
       expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, attestedOutcome, ...scope,
     },
   });
+}
+
+export type CastHealthTarget = {
+  id: string; name: string; revision: number;
+  settled?: {amount: number; commandId: string; effectiveAmount?: number} | null;
+} & ({kind: 'character'} | {kind: 'creature'; encounterId: string});
+export type CastHealthResult = {
+  resultIndex: number; kind: 'damage' | 'healing'; reportedTotal: number; targets: CastHealthTarget[];
+};
+export type CastHealthOptions = Omit<HitPointContext, 'revision'> & {results: CastHealthResult[]};
+
+export function readCastHealthOptions(campaign: string, cast: string, signal?: AbortSignal) {
+  return api<CastHealthOptions>(`${campaignPath(campaign)}/magic/${encodeURIComponent(cast)}/health`, {signal});
+}
+
+export function applyCastHealth(campaign: string, context: PreparedOperation, target: CastHealthTarget,
+    castResult: CastResultLink, commandId: string) {
+  if (target.kind === 'character') return applyHitPoints(campaign, target.id, context, undefined, commandId, castResult);
+  return postCombat(campaign, {
+    protocolVersion: 1, commandId, encounterId: target.encounterId, kind: 'creatureHp',
+    expectedMembershipEpoch: context.membershipEpoch, expectedSessionId: context.sessionId, expectedRevision: context.revision,
+    payload: {participantId: target.id, operation: context.operation, castResult},
+  });
+}
+
+export function castHealthOperation(kind: CastHealthResult['kind'], amount: number): HitPointOperation {
+  return kind === 'healing' ? {kind: 'heal', amount} : {kind: 'damage', basis: 'final', parts: [{type: 'generic', amount}]};
 }

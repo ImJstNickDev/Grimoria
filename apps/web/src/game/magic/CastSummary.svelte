@@ -4,7 +4,7 @@
   import { castMode, castRank, castRoll, castStatus, castTime, magicPoints, materialTiming, reactionTriggers, resultKinds, signed, spellAbility } from './presentation';
 
   let {preview, record, presentation = 'full'}: {
-    preview: CastPreview; record?: CastRecord; presentation?: 'full' | 'cost' | 'details';
+    preview: CastPreview; record?: CastRecord; presentation?: 'full' | 'cost' | 'details' | 'ledger';
   } = $props();
   const spell = $derived(preview.option);
   const alteration = $derived(preview.metamagicEffect);
@@ -41,9 +41,31 @@
     ? Math.max(0, spell.remaining - spell.cost) : null);
 </script>
 
+{#snippet physicalResults()}
+  {#if results.length}
+    <div class="cast-results">
+      <dt>{results.length === 1 ? 'Risultato fisico' : 'Risultati fisici'}</dt>
+      <dd>
+        <ul>
+          {#each results as entry, index (index)}
+            <li><strong>{entry.total}</strong>
+              {entry.kind ? ' · ' + resultKinds[entry.kind] : ''}
+              {#if entry.targetIndex != null && preview.targets[entry.targetIndex]} · {preview.targets[entry.targetIndex].name}{/if}
+              {#if entry.reroll}<small> · Dopo il nuovo tiro, da {entry.reroll.originalTotal} a {entry.total}</small>{/if}
+              {#if entry.success}<small> · Successo automatico{entry.noSaveDamage ? ', nessun danno' : ''}</small>{/if}
+              {#if entry.rollMode === 'disadvantage'}<small> · Svantaggio</small>{/if}
+              {#if entry.damageSubstitution}<small> · {damageLabel(entry.damageSubstitution.from)} → {damageLabel(entry.damageSubstitution.to)}</small>{/if}
+            </li>
+          {/each}
+        </ul>
+      </dd>
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet details()}
   <dl>
-    {#if record}
+    {#if record && presentation !== 'ledger'}
       <div><dt>Stato</dt><dd>{castStatus(record.status)}</dd></div>
     {/if}
     <div><dt>Fonte</dt><dd>{spell.sourceName}</dd></div>
@@ -94,34 +116,16 @@
         {#if deferred.status === 'settled'} · Registrato{/if}</dd></div>
     {/if}
 
-    {#if presentation === 'full' && (costs || preview.payment)}
+    {#if (presentation === 'full' || presentation === 'ledger') && (costs || preview.payment)}
       <div><dt>Costi</dt><dd>{costs || 'Disponibilità del turno da verificare'}</dd></div>
     {/if}
-    {#if results.length}
-      <div class="cast-results">
-        <dt>{results.length === 1 ? 'Risultato fisico' : 'Risultati fisici'}</dt>
-        <dd>
-          <ul>
-            {#each results as entry, index (index)}
-              <li><strong>{entry.total}</strong>
-                {entry.kind ? ' · ' + resultKinds[entry.kind] : ''}
-                {#if entry.targetIndex != null && preview.targets[entry.targetIndex]} · {preview.targets[entry.targetIndex].name}{/if}
-                {#if entry.reroll}<small> · Dopo il nuovo tiro, da {entry.reroll.originalTotal} a {entry.total}</small>{/if}
-                {#if entry.success}<small> · Successo automatico{entry.noSaveDamage ? ', nessun danno' : ''}</small>{/if}
-                {#if entry.rollMode === 'disadvantage'}<small> · Svantaggio</small>{/if}
-                {#if entry.damageSubstitution}<small> · {damageLabel(entry.damageSubstitution.from)} → {damageLabel(entry.damageSubstitution.to)}</small>{/if}
-              </li>
-            {/each}
-          </ul>
-        </dd>
-      </div>
-    {/if}
+    {#if presentation !== 'ledger'}{@render physicalResults()}{/if}
   </dl>
 {/snippet}
 
 <section class="cast-summary" class:cost-only={presentation === 'cost'} class:details-only={presentation === 'details'}
   aria-label={presentation === 'cost' ? 'Formula e costo' : 'Riepilogo del lancio'}>
-  {#if presentation === 'cost' || (presentation === 'full' && formula)}
+  {#if presentation === 'cost' || ((presentation === 'full' || presentation === 'ledger') && formula)}
     <div class="cast-roll">
       {#if formula}
         <div>
@@ -142,7 +146,13 @@
       {/if}
     </div>
   {/if}
-  {#if presentation === 'details'}
+  {#if presentation === 'ledger' && record}
+    <dl class="ledger-results">
+      <div><dt>Stato</dt><dd>{castStatus(record.status)}</dd></div>
+      {@render physicalResults()}
+    </dl>
+  {/if}
+  {#if presentation === 'details' || presentation === 'ledger'}
     <details class="cast-details">
       <summary>Dettagli del lancio
         {#if spell.saveDc != null || preview.metamagic}
@@ -173,6 +183,7 @@
   dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem .8rem}
   dl div{display:grid;min-width:0;gap:.04rem}
   .cast-results{grid-column:1/-1}
+  .ledger-results .cast-results{grid-column:auto}
   ul{padding:0;margin:0;list-style:none}
   dt{color:var(--muted)}
   dd{margin:0;overflow-wrap:anywhere}

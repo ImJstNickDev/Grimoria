@@ -74,6 +74,7 @@ export type HitPointResolution = {
 };
 export type HitPointPreview = {revision: number; requiresConfirmation: boolean; life: LifeState; resolution: HitPointResolution | null};
 export type PreparedOperation = HitPointContext & {operation: HitPointOperation};
+export type CastResultLink = {castId: string; resultIndex: number; reportedTotal: number};
 export type HitPointResult = {revision: number; commandId: string; eventId: string; life?: LifeState; resolution: HitPointResolution | null};
 export type DamageDraftPart = {type: DamageType; amount?: number; finalAmount?: number};
 

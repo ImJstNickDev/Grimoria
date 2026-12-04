@@ -2,12 +2,14 @@
   import { errorMessage } from '../../ui/api';
   import { readDungeonMasterCasts, type CastRecord } from './api';
   import ApplyCastEffect from './ApplyCastEffect.svelte';
+  import ApplyCastHealth from './ApplyCastHealth.svelte';
   import CastSummary from './CastSummary.svelte';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
   let cast = $state<CastRecord | undefined>();
   let error = $state('');
   let loading = $state(true);
+  const canDecideHealth = $derived(cast?.result?.entries?.some(result => result.kind === 'damage' || result.kind === 'healing'));
 
   $effect(() => {
     const path = campaignId;
@@ -33,7 +35,12 @@
 {#if cast}
   <p class="caster">{cast.characterName}</p>
   <h3>{cast.preview.option.spellName}</h3>
-  <CastSummary preview={cast.preview} record={cast} />
+  <CastSummary preview={cast.preview} record={cast} presentation={canDecideHealth ? 'ledger' : 'full'} />
+  {#if canDecideHealth}
+    {#key cast.id}
+      <ApplyCastHealth {campaignId} castId={cast.id} revision={revision + cast.intentRevision} />
+    {/key}
+  {/if}
   {#if cast.preview.option.appliesEffect && (cast.status === 'confirmed' || cast.status === 'resolved')}
     <ApplyCastEffect {campaignId} {castId} revision={revision + cast.intentRevision} />
   {/if}
