@@ -216,7 +216,7 @@
         <dt>Equipaggiamento</dt>
         <dd>Equipaggiato</dd>
       </div>{/if}
-    {#if gear?.attuned}<div>
+    {#if gear?.attuned && gear.attunementEligible !== false}<div>
         <dt>Sintonia</dt>
         <dd>In sintonia</dd>
       </div>{/if}

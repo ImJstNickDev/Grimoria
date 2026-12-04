@@ -340,7 +340,7 @@
                     {#if row.gear?.equipped || row.gear?.attuned || row.gear?.charges}<small
                         >{[
                           row.gear.equipped ? 'Equipaggiato' : '',
-                          row.gear.attuned ? 'In sintonia' : '',
+                          row.gear.attunementEligible === false ? 'Sintonia da verificare' : row.gear.attuned ? 'In sintonia' : '',
                           row.gear.charges
                             ? 'Cariche ' +
                               (row.gear.charges.current ?? '—') +
