@@ -382,6 +382,35 @@ async fn area_attestation_and_disease_rules_are_active_only_for_the_recorded_sub
         "participants":[{"characterId":t.character,"expectedRevision":roster["participants"][0]["revision"]}]});
     t.post(&t.dm, "/rests", rest).await;
     assert_eq!(t.get(&t.player, &hp).await["hitPoints"]["current"], 12);
+    let view = t.get(&t.dm, &effects).await;
+    let disease = view["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "riposo-sintetico")
+        .unwrap();
+    t.post(
+        &t.dm,
+        &effects,
+        command(&view, json!({"kind":"end","effectId":disease["id"]})),
+    )
+    .await;
+    let roster = t.get(&t.dm, "/rests").await;
+    t.post(
+        &t.dm,
+        "/rests",
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":roster["sessionId"],
+            "expectedMembershipEpoch":roster["membershipEpoch"],"kind":"long","requirementsConfirmed":true,
+            "participants":[{"characterId":t.character,"expectedRevision":roster["participants"][0]["revision"]}]}),
+    )
+    .await;
+    assert_eq!(t.get(&t.player, &hp).await["hitPoints"]["current"], 30);
+    assert_eq!(
+        t.get(&t.player, &format!("/characters/{}/sheet", t.character))
+            .await["runtimeStatistics"]["values"]["roll.attack"]["value"]
+            .as_f64(),
+        Some(-2.0)
+    );
 }
 
 #[sqlx::test(migrations = false)]
