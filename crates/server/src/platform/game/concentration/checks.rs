@@ -303,7 +303,7 @@ async fn facts(tx: &mut Tx<'_>, check: &Check) -> Result<Option<SaveFacts>> {
         .map(|value| value.value + situational.map_or(0.0, |bonus| bonus.value));
     Ok(Some(SaveFacts {
         modifier,
-        bonus_dice: bonus_dice(&state, CheckScope::Save)?,
+        bonus_dice: bonus_dice(&state, CheckScope::Concentration)?,
         mode: match (advantage, disadvantage) {
             (true, false) => "advantage",
             (false, true) => "disadvantage",

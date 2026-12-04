@@ -158,6 +158,26 @@ enum EndBoundary {
 pub(in crate::platform) enum CheckScope {
     Attack,
     Save,
+    AbilityCheck,
+    Concentration,
+}
+
+impl CheckScope {
+    pub(in crate::platform) fn for_stat(key: &str) -> Option<Self> {
+        if key == "roll.attack" {
+            Some(Self::Attack)
+        } else if key.starts_with("saving-throw.") {
+            Some(Self::Save)
+        } else if key == "initiative" || key.starts_with("skill.") || key.starts_with("ability.") {
+            Some(Self::AbilityCheck)
+        } else {
+            None
+        }
+    }
+
+    fn includes(self, scope: Self) -> bool {
+        self == scope || (self == Self::Concentration && scope == Self::Save)
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -206,6 +226,11 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             .is_some_and(|formula| !formula.requires_unarmored || !(1..=30).contains(&formula.base))
         || definition.physical_roll_bonus.as_ref().is_some_and(|dice| {
             dice.scopes.is_empty()
+                || dice
+                    .scopes
+                    .iter()
+                    .enumerate()
+                    .any(|(index, scope)| dice.scopes[..index].contains(scope))
                 || !(1..=20).contains(&dice.count)
                 || !matches!(dice.sides, 4 | 6 | 8 | 10 | 12 | 20 | 100)
         })
@@ -286,7 +311,7 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
         .filter_map(|effect| {
             let dice = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
             let reference = effect.reference.as_ref()?;
-            if !dice.scopes.contains(&scope)
+            if !dice.scopes.iter().any(|&declared| scope.includes(declared))
                 || !counted.insert((&reference.pack_id, &reference.entry_id))
             {
                 return None;

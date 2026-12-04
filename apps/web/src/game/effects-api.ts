@@ -44,7 +44,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   exhaustionCauses?: ExhaustionCauses;
   condition?: string | null;
   endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'; available: boolean; opportunityId?: string};
-  physicalRollBonus?: {scopes: ('attack' | 'save')[]; count: number; sides: number; sign: 'add' | 'subtract'};
+  physicalRollBonus?: {scopes: ('attack' | 'save' | 'abilityCheck' | 'concentration')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
 export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
 export type ConcentrationTarget = {id: string; title: string; characterId: string; characterName: string};

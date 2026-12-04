@@ -146,6 +146,122 @@ async fn effect_dice_are_physical_and_concentration_end_materializes_only_its_co
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn scoped_physical_penalty_is_fresh_per_roll_and_ends_on_its_intelligence_save(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":50,"maximum":50})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    concentration::start(&db, &t, release, "2024").await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let penalty = enter(&db, release, "penalita-fisica", json!({"version":1,
+        "physicalRollBonus":{"scopes":["attack","abilityCheck","concentration"],"count":1,"sides":6,"sign":"subtract"},
+        "endOnSave":{"ability":"int","when":"endOfTargetTurn"}
+    })).await;
+    let bane = enter(&db, release, "sottrazione-ordinaria", json!({"version":1,
+        "physicalRollBonus":{"scopes":["attack","save","concentration"],"count":1,"sides":4,"sign":"subtract"}
+    })).await;
+    let target = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.characters(id,campaign_id,account_id,name,status) VALUES($1,$2,$3,'Bersaglio sintetico','active')")
+        .bind(target).bind(t.campaign).bind(t.other.id).execute(&db).await.unwrap();
+    let sheet = format!("/characters/{}/effects", t.character);
+    let mut ids = Vec::new();
+    for source in [&penalty, &penalty, &bane] {
+        let view = t.get(&t.dm, &sheet).await;
+        t.post(&t.dm, &sheet, command(&view, json!({"kind":"apply","effect":{
+            "name":"","description":"","reference":source,"modifiers":[],"concentration":false
+        }}))).await;
+        let updated = t.get(&t.dm, &sheet).await;
+        ids.push(updated["effects"].as_array().unwrap().last().unwrap()["id"].clone());
+    }
+    let view = t.get(&t.dm, &sheet).await;
+    let expected_request = |kind: &str, stat: Option<&str>, fields: Value| {
+        let mut payload = json!({"kind":kind,"stat":stat,"recipients":[t.character],"label":"Tiro fisico", "mode":"normal",
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":view["membershipEpoch"]});
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        payload
+    };
+    let six = json!({"count":1,"sides":6,"sign":"subtract"});
+    let four = json!({"count":1,"sides":4,"sign":"subtract"});
+    for (kind, stat, context, expected) in [
+        (
+            "attack",
+            None,
+            json!({"attackContext":{"target":{"kind":"character","characterId":target}}}),
+            json!([six, four]),
+        ),
+        ("ability", Some("int"), json!({}), json!([six])),
+        ("skill", Some("perception"), json!({}), json!([six])),
+        ("initiative", None, json!({}), json!([six])),
+        ("save", Some("con"), json!({}), json!([four])),
+    ] {
+        let sent = expected_request(kind, stat, context);
+        let receipt = t.post(&t.dm, "/narrative/rolls", sent.clone()).await;
+        assert_eq!(receipt, t.post(&t.dm, "/narrative/rolls", sent).await);
+        let detail = t
+            .get(
+                &t.player,
+                &format!("/narrative/rolls/{}", receipt["id"].as_str().unwrap()),
+            )
+            .await;
+        assert_eq!(
+            detail["recipients"][0]["bonusDice"], expected,
+            "{kind}: {detail}"
+        );
+    }
+    let mut concentration_rolls = Vec::new();
+    for amount in [4, 6] {
+        let hp = t.get(&t.dm, &t.hp()).await;
+        t.post(&t.dm,&t.hp(),command(&hp,json!({"kind":"damage","basis":"final","parts":[{"type":"generic","amount":amount}]}))).await;
+        let view = t.get(&t.player, "/narrative/rolls?pending=true").await;
+        let roll = &view["items"][0];
+        assert_eq!(roll["reason"], "concentration");
+        assert_eq!(roll["recipients"][0]["bonusDice"], json!([six, four]));
+        concentration_rolls.push(roll["id"].clone());
+    }
+    assert_ne!(concentration_rolls[0], concentration_rolls[1]);
+
+    for (id, total, expected) in [(0, 13, "retained"), (1, 15, "ended"), (0, 18, "ended")] {
+        let sent = expected_request(
+            "save",
+            Some("int"),
+            json!({"endEffectId":ids[id],"expectedSessionId":view["sessionId"],"dc":15}),
+        );
+        let roll = t.post(&t.dm, "/narrative/rolls", sent).await;
+        let path = format!("/narrative/rolls/{}", roll["id"].as_str().unwrap());
+        let player = t.get(&t.player, &path).await;
+        assert_eq!(player["recipients"][0]["bonusDice"], json!([four]));
+        let player_sheet = t.get(&t.player, &sheet).await;
+        let (status,response) = t.request(&t.player,Method::PUT,&format!("{path}/{}",t.character),json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player_sheet["membershipEpoch"],
+            "expectedRevision":1,"action":"answer","total":total
+        })).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let (status,response) = t.request(&t.second_dm,Method::PUT,&format!("{path}/{}",t.character),json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":t.get(&t.second_dm,&sheet).await["membershipEpoch"],
+            "expectedRevision":2,"action":"resolveEffectSave"
+        })).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["effectSaveOutcome"], expected);
+    }
+    let after = t
+        .post(
+            &t.dm,
+            "/narrative/rolls",
+            expected_request("skill", Some("perception"), json!({})),
+        )
+        .await;
+    let view = t
+        .get(
+            &t.player,
+            &format!("/narrative/rolls/{}", after["id"].as_str().unwrap()),
+        )
+        .await;
+    assert!(view["recipients"][0].get("bonusDice").is_none());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn revised_end_consequence_breaks_the_other_casters_concentration(db: PgPool) {
     let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
     let release = effects::seed_effect_sources(&db, &t).await;

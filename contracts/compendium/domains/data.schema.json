@@ -6007,11 +6007,13 @@
               "type": "array",
               "uniqueItems": true,
               "minItems": 1,
-              "maxItems": 2,
+              "maxItems": 4,
               "items": {
                 "enum": [
                   "attack",
-                  "save"
+                  "save",
+                  "abilityCheck",
+                  "concentration"
                 ]
               }
             },

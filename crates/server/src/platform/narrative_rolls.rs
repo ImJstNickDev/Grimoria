@@ -247,13 +247,10 @@ async fn modifier(
         revision: Some(revision),
         modifier: value,
         mode: effective_mode(requested_mode, advantage, disadvantage),
-        bonus_dice: if attack.is_some() {
-            bonus_dice(&state, CheckScope::Attack)?
-        } else if key.starts_with("saving-throw.") {
-            bonus_dice(&state, CheckScope::Save)?
-        } else {
-            Vec::new()
-        },
+        bonus_dice: CheckScope::for_stat(key)
+            .map(|scope| bonus_dice(&state, scope))
+            .transpose()?
+            .unwrap_or_default(),
         automatic_failure: game::effects::automatic_save_failure(&state, key)?,
     })
 }

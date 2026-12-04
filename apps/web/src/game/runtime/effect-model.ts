@@ -38,8 +38,12 @@ export function companionEffect(effect: RuntimeEffect): CompanionEffect {
   const dice = effect.physicalRollBonus;
   if (dice) {
     const sign = dice.sign === 'subtract' ? '−' : '+';
-    const contexts = dice.scopes.map(scope => scope === 'attack' ? 'tiri per colpire' : 'tiri salvezza').join(' e ');
-    modifiers.push(`${sign}${dice.count}d${dice.sides} ai ${contexts} · dado fisico`);
+    const labels = {
+      attack: 'ai tiri per colpire', save: 'ai tiri salvezza',
+      abilityCheck: 'alle prove di caratteristica', concentration: 'ai tiri per mantenere la concentrazione',
+    };
+    const contexts = new Intl.ListFormat('it').format(dice.scopes.map(scope => labels[scope]));
+    modifiers.push(`${sign}${dice.count}d${dice.sides} ${contexts} · dado fisico`);
   }
   return {
     id: effect.id, name: effect.exhaustionLevel ? `${effect.name} · Livello ${effect.exhaustionLevel}` : effect.name, description: effect.description, icon: 'effects',

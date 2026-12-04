@@ -2,6 +2,39 @@ use grimoria_compendium::domain_schema::validate_data;
 use serde_json::json;
 
 #[test]
+fn physical_dice_can_target_ability_checks_and_concentration_separately() {
+    let data = |scopes| {
+        json!({"level":5,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":120},"components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},"concentration":false,
+        "effectLifecycle":{"version":1,"physicalRollBonus":{"scopes":scopes,"count":1,"sides":6,"sign":"subtract"},
+            "endOnSave":{"ability":"int","when":"endOfTargetTurn"}}})
+    };
+    assert!(
+        validate_data(
+            "spell",
+            &data(json!(["attack", "abilityCheck", "concentration"])),
+            "/data"
+        )
+        .is_empty()
+    );
+    assert!(
+        validate_data(
+            "spell",
+            &data(json!(["attack", "save", "abilityCheck", "concentration"])),
+            "/data"
+        )
+        .is_empty()
+    );
+    for scopes in [
+        json!(["concentration", "concentration"]),
+        json!(["concentrationCheck"]),
+    ] {
+        assert!(!validate_data("spell", &data(scopes), "/data").is_empty());
+    }
+}
+
+#[test]
 fn spell_grant_cost_and_class_limits_are_checked_at_import() {
     let grant = json!({"version":1,"target":"spell.phb-2014.fixture-lift","minLevel":3,"edition":"2014","ability":"wis",
         "castWithSlots":false,"freeComponents":"without-material","freeConcentration":"normal","targetScope":"self",
