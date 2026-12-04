@@ -32,6 +32,8 @@ La v0.5.7 **Inventory & Economy** introduce beni persistenti, borsa operativa, d
 
 La v0.5.8 **Combat & Encounters** collega la Libreria incontri ai turni effettivi, alle disponibilità e alle durate degli effetti. [Guida a Combattimento](combat-encounters.md) · [Qualifica al tavolo](evidenze/v058/README.md) · [Aggiornamento](deploy.md#aggiornare-alla-v058)
 
+La selezione corrente è [v0.5.9 · Declarative Rules Foundation](session-cycle-v05.md#decima-release-v059--declarative-rules-foundation). Il censimento include anche *Ravenloft: The Horrors Within* e *Van Richten’s Guide to Ravenloft*. La [milestone di sviluppo](https://github.com/ImJstNickDev/Grimoria/milestone/27) traccia implementazione e qualifica.
+
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |

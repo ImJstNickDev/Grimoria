@@ -114,7 +114,7 @@ Registro di eventi di gioco persistente distinto dall'audit tecnico-amministrati
 
 ## Criteri di completamento del ciclo
 
-Tutte le meccaniche approvate e la copertura del corpus qualificato sono implementate e verificate, non soltanto descritte. Dadi e decisioni narrative restano umani. Qualifica integrata con più player e due Dungeon Master, rientri, revoche, concorrenza, privacy, sessioni senza mappa, migrazioni, Web/PWA/Studio, temi, tablet, LAN e prestazioni. Ogni release mantiene una sezione funzionante end-to-end, senza chiudere anticipatamente gruppi futuri. La v0.6 inizia solo dopo maturità del ciclo. Nessuna assegnazione anticipata alle patch successive.
+La chiusura richiede un corpus identificato per release e digest, il censimento verificato di ogni fonte e obbligo applicabile e la loro qualifica L4. Ogni obbligo ha una classificazione, una provenienza e prove verificabili. Il residuo manual-uncovered deve essere zero. Le evidenze coprono interazioni pertinenti, differenze di edizione, compatibilità, policy del tavolo, migrazioni e regressioni. Il numero di patch resta aperto. [Epic di copertura #387](https://github.com/ImJstNickDev/Grimoria/issues/387). Dadi e decisioni narrative restano umani. Qualifica integrata con più player e due Dungeon Master, rientri, revoche, concorrenza, privacy, sessioni senza mappa, migrazioni, Web/PWA/Studio, temi, tablet, LAN e prestazioni. Ogni release mantiene una sezione funzionante end-to-end, senza chiudere anticipatamente gruppi futuri. La v0.6 inizia solo dopo maturità del ciclo. Nessuna assegnazione anticipata alle patch successive.
 
 
 ## Indice operativo delle issue
@@ -208,3 +208,23 @@ La selezione comprende #388, #389, #106–#110, #437 e #438. La consultazione de
 ## Nona release v0.5.8 · Combat & Encounters
 
 La selezione comprende #197, #111–#115, #390, #386, #104, #105 e la qualifica #440. Le due parti della #386 collegano la consultazione delle armi in Inventario al tracciamento delle disponibilità durante il turno. Dopo la selezione la Development Pool conta 23 issue. [Milestone v0.5.8](https://github.com/ImJstNickDev/Grimoria/milestone/26) · [Guida a Combattimento](combat-encounters.md)
+
+
+## Decima release v0.5.9 · Declarative Rules Foundation
+
+Il tavolo ha dato precedenza alle fondamenta dichiarative. La piattaforma interpreta primitive versionate. I pack ne specificano parametri, condizioni e composizione. Il Dungeon Master mantiene il controllo sulle circostanze attestate al tavolo. La baseline immutabile è v0.5.8, commit `8a498b79e863aa9f6aaad07a963b97a83f0a434f`. Le 51 righe di quel registro descrivono 18 automatismi, 22 interazioni, 2 percorsi assistiti, 8 obblighi manuali scoperti e una esclusione motivata. Il denominatore globale richiede l’inventario privato.
+
+| Attività della milestone | Prova richiesta |
+| --- | --- |
+| [#442 · Censimento e copertura](https://github.com/ImJstNickDev/Grimoria/issues/442) | Inventario versionato, audit ripetibile, dashboard locale e regressioni delle evidenze. |
+| [#443 · Tag semantici](https://github.com/ImJstNickDev/Grimoria/issues/443) | Appartenenze validate e scudi di pack differenti con parametri individuali. |
+| [#444 · Contratto](https://github.com/ImJstNickDev/Grimoria/issues/444) | Primitive eseguibili e versionate, limiti ed errori di importazione. |
+| [#445 · Runtime](https://github.com/ImJstNickDev/Grimoria/issues/445) | Autorità transazionale, migrazione incrementale e confronto dei contributi con il percorso precedente. |
+| [#446 · Progressione](https://github.com/ImJstNickDev/Grimoria/issues/446) | ASI e talenti ripetibili per acquisizione e livello di classe. |
+| [#447 · Eladrin](https://github.com/ImJstNickDev/Grimoria/issues/447) | Scelta persistente, Trance e Fey Step secondo la revisione acquisita. |
+| [#448 · Bladesong](https://github.com/ImJstNickDev/Grimoria/issues/448) | Attivazione, costo, requisiti, durata, cessazione e riuso Homebrew. |
+| [#449 · Qualifica integrata](https://github.com/ImJstNickDev/Grimoria/issues/449) | Due Dungeon Master, tre giocatori, UI, ripristino dalla v0.5.8, prestazioni, CI e gate. |
+
+Il perimetro del corpus comprende anche *Ravenloft: The Horrors Within* e *Van Richten’s Guide to Ravenloft*. Generazione, fonti ed evidenze puntuali vivono nel Git privato. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
+
+Il ciclo mantiene in pool Magia, Concentrazione, gli effetti generali, le primitive e le conseguenze narrative, la shell e la parità del corpus. Gli obblighi di recupero #420–#425 restano aperti fino alle prove dei relativi comportamenti. L’audit può aggiungere famiglie senza assegnare versioni future.
