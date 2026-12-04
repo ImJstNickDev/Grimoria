@@ -243,7 +243,7 @@ async fn plans(
                     .filter_map(|reference| spell_from_pin(references, reference))
                     .collect(),
             );
-            (!candidates.is_empty()).then_some(PreparationPlan {
+            Some(PreparationPlan {
                 class: class.clone(),
                 name,
                 capacity: options.capacity,
@@ -272,7 +272,7 @@ pub(in super::super) async fn prepare_choices(
     {
         return Ok(());
     }
-    let (classes, _) = plans(tx, campaign, kind, sheet, references).await?;
+    let (mut classes, _) = plans(tx, campaign, kind, sheet, references).await?;
     if !classes.is_empty() {
         for choice in &mut outcome.pending {
             if let Choice::AcknowledgePreparation { sources } = choice {
@@ -284,7 +284,10 @@ pub(in super::super) async fn prepare_choices(
             }
         }
         outcome.pending.retain(|choice| !matches!(choice, Choice::AcknowledgePreparation {sources} if sources.is_empty()));
-        outcome.pending.push(Choice::PrepareSpells { classes });
+        classes.retain(|class| !class.candidates.is_empty());
+        if !classes.is_empty() {
+            outcome.pending.push(Choice::PrepareSpells { classes });
+        }
     }
     Ok(())
 }

@@ -27,6 +27,7 @@ export type Choice =
   | {kind: 'spendHitDice'; constitutionModifier: number; dice: Die[]}
   | {kind: 'recoverHitDice'; limit: number; dice: Die[]}
   | {kind: 'convertWildShape'; conversions: RuntimeConversion[]}
+  | {kind: 'grantResourceful'; source:EntryRef}
   | {kind: 'meditateForKi'; source:EntryRef; resourceId:string; amount:number}
   | {kind: 'recoverSorceryPoints'; source:EntryRef; resourceId:string; limit:number}
   | {kind: 'recordPortent'; count: number; source: EntryRef}
@@ -34,7 +35,7 @@ export type Choice =
   | {kind: 'acknowledgePreparation'; sources: {reference: EntryRef; limit?: number}[]};
 export type Resolution =
   | {kind: 'prepareSpells'; changes:PreparationChange[]}
-  | {kind: 'skip' | 'acknowledgePreparation' | 'meditateForKi'}
+  | {kind: 'skip' | 'acknowledgePreparation' | 'meditateForKi' | 'grantResourceful'}
   | {kind: 'spendHitDice'; rolls: {resourceId: string; result: number}[]}
   | {kind: 'recoverHitDice'; allocations: {resourceId: string; amount: number}[]}
   | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean}
@@ -44,6 +45,7 @@ export const choiceName: Record<Choice['kind'], string> = {
   spendHitDice: 'Tirare i Dadi Vita',
   recoverHitDice: 'Recuperare Dadi Vita',
   convertWildShape: 'Conversione di Forma Selvatica',
+  grantResourceful: 'Intraprendente',
   meditateForKi: 'Meditazione per il Ki',
   recoverSorceryPoints: 'Recuperare Punti Stregoneria',
   recordPortent: 'Portento',
@@ -127,6 +129,7 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
       return {kind:choice.kind, conversionId:option.id, fromResourceId:option.fromResourceId, confirmTurn:confirmed};
     }
     case 'prepareSpells': return null;
+    case 'grantResourceful':
     case 'meditateForKi':
     case 'acknowledgePreparation': return {kind:choice.kind};
   }

@@ -738,6 +738,9 @@ async fn character_view(
             let acquired = match choice {
                 Choice::RecordPortent { .. } => visibility.portent,
                 Choice::ConvertWildShape { .. } => visibility.conversion,
+                Choice::GrantResourceful { .. } => {
+                    active_capability(&sheet.report, &references, resources::RESOURCEFUL).is_some()
+                }
                 _ => true,
             };
             let visible = acquired
@@ -753,10 +756,14 @@ async fn character_view(
                 )
                 .await?;
             if visible || active_participant {
+                let ready = !matches!(choice, Choice::GrantResourceful { .. })
+                    || private.inspiration.is_none()
+                    || private.excess_inspiration.is_none();
                 choices.push(ChoiceView {
                     id,
                     can_resolve: visible
                         && active_participant
+                        && ready
                         && permits_resolution(&effective, &choice),
                     can_skip: active_participant,
                     choice: visible.then_some(choice),
@@ -827,7 +834,10 @@ fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
         | Choice::RecoverSorceryPoints { .. }
         | Choice::RecordPortent { .. } => effective.runtime[&RuntimeAction::RecoverResource],
         Choice::ConvertWildShape { .. } => effective.runtime[&RuntimeAction::Convert],
-        Choice::AcknowledgePreparation { .. } | Choice::PrepareSpells { .. } => true,
+        // The Dungeon Master already declared the rest that granted this opportunity.
+        Choice::AcknowledgePreparation { .. }
+        | Choice::PrepareSpells { .. }
+        | Choice::GrantResourceful { .. } => true,
     }
 }
 

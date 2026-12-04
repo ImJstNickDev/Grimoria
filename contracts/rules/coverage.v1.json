@@ -294,8 +294,8 @@
       "id": "rest.portent-and-resourceful",
       "state": "interactive",
       "sources": ["rest-recovery-table-packs"],
-      "behavior": "Al lungo Portento sostituisce i risultati precedenti con due d20 fisici o tre per Portento Superiore. Intraprendente concede l'Ispirazione eroica al lungo o apre una scelta di assegnazione o scarto dell'eccedenza secondo la disponibilità.",
-      "integrationTests": ["revoked_catalog_visibility_redacts_rest_history_and_portent_preview"],
+      "behavior": "Al lungo Portento sostituisce i risultati precedenti con due d20 fisici o tre per Portento Superiore. Intraprendente concede l'Ispirazione eroica al lungo. Se anche l'eccedenza è già occupata, la nuova opportunità resta sospesa e il giocatore può registrarla dopo aver liberato un posto oppure saltarla. Il lungo successivo rinnova un'eventuale opportunità ancora pendente.",
+      "integrationTests": ["revoked_catalog_visibility_redacts_rest_history_and_portent_preview", "resourceful_preserves_an_existing_excess_and_keeps_only_the_latest_opportunity"],
       "limit": "L'impiego di Portento e le altre concessioni di Ispirazione richiedono una decisione del tavolo."
     },
     {
@@ -303,7 +303,7 @@
       "state": "interactive",
       "sources": ["rest-recovery-table-packs"],
       "behavior": "Per schede guidate con dati qualificati, il server valida per classe lista, livello, capienza, revisioni e disponibilità. Chierico, Druido e Mago 2024 possono aggiornare la lista al lungo. Paladino e Ranger 2024 possono cambiarne uno. Il Mago 2024 con Memorizzare Incantesimo può sostituirne uno al breve e sceglie sempre dal suo libro. Le preparazioni automatiche restano fuori capienza.",
-      "integrationTests": ["guided_preparation_uses_class_capacity_and_exact_visible_references"],
+      "integrationTests": ["guided_preparation_uses_class_capacity_and_exact_visible_references", "wizard_memorizes_one_spell_from_the_book_after_a_short_rest"],
       "limit": "Schede trascritte e classi prive dei dati qualificati rimangono al tavolo. La preparazione modifica la lista operativa e il lancio resta oggetto di #100."
     },
     {
@@ -313,6 +313,21 @@
       "conditions": "Riposo breve dichiarato, privilegio del 5° livello di Stregone PHB 2024 acquisito, riserva qualificata con punti spesi, utilizzo disponibile.",
       "behavior": "Il giocatore sceglie quanti punti recuperare entro la metà arrotondata per difetto del proprio livello da Stregone e del saldo mancante. La scelta consuma l’utilizzo fino al prossimo riposo lungo. Il salto conserva l’utilizzo.",
       "tests": ["sorcerous_restoration_is_optional_class_limited_and_refreshes_once_per_long_rest"]
+    },
+    {
+      "id": "rest.qualified-class-balances",
+      "state": "automatic",
+      "sources": ["rest-recovery-table-packs"],
+      "behavior": "Ispirazione Bardica ripristina le quantità al lungo e anche al breve con Fonte di Ispirazione acquisita. I Dadi di Energia Psionica qualificati del 2024 recuperano uno al breve e tutti al lungo. Lo Stregone 2014 con Ripristino Stregonesco acquisito recupera fino a quattro Punti Stregoneria al breve. Il recupero rispetta la capienza del saldo.",
+      "tests": ["each_revised_psionic_subclass_recovers_one_die_on_short_rest", "legacy_sorcerous_restoration_refreshes_up_to_four_points_only_when_acquired_and_visible", "bardic_inspiration_requires_the_acquired_font_for_short_rests_in_each_edition"],
+      "limit": "Le fonti e le revisioni qualificate governano i recuperi. La conversione degli slot in Ispirazione Bardica richiede un'operazione distinta."
+    },
+    {
+      "id": "rest.legacy-ki-meditation",
+      "state": "interactive",
+      "sources": ["rest-recovery-table-packs"],
+      "behavior": "Il Monaco 2014 con un saldo qualificato recupera i punti Ki spesi al breve o al lungo quando conferma di aver meditato almeno trenta minuti durante il riposo.",
+      "tests": ["legacy_ki_waits_for_meditation_after_either_rest"]
     },
     {
       "id": "rest.unqualified-effects-and-contextual-recovery",

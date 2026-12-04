@@ -1,6 +1,5 @@
 //! Character construction and already activated sheets share the Platform character ID.
 mod catalog;
-pub(in crate::platform) mod rest_preparation;
 mod drafts;
 mod initial_state;
 mod lifecycle;
@@ -9,6 +8,7 @@ mod performance;
 mod policy;
 pub(super) mod profile;
 mod projection;
+pub(in crate::platform) mod rest_preparation;
 pub(in crate::platform) mod runtime_statistics;
 pub(in crate::platform) mod storage;
 mod transcription;

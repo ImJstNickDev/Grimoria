@@ -112,7 +112,7 @@ mod tests {
             revision: 1,
             build: json!({"classes": classes}),
             state: json!({"level":10,"hitPoints":{"current":25,"maximum":25,"temporary":0},
-                "resources":[{"id":pool_id,"key":POINTS,"kind":"classResource",
+                "resources":[{"id":pool_id,"key":POINTS,"kind":"custom",
                     "reference":entry_reference(&references[2]),"current":0,"maximum":5}]}),
             report: json!({"grants":[{"benefit":{"kind":"entry","entry":entry_reference(&references[1])}}]}),
         };

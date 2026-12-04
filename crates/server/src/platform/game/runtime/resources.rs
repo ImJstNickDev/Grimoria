@@ -9,8 +9,9 @@ use uuid::Uuid;
 
 use crate::platform::{Problem, Result, builder::storage::SheetReference};
 
-#[cfg(test)]
 mod class_recovery;
+pub(super) use class_recovery::legacy_ki;
+use class_recovery::qualified_recoveries;
 
 pub(super) const WILD_SHAPE: &str = "resource.phb-2024.druid-wild-shape-1-1";
 pub(super) const WILD_RESURGENCE: &str =
@@ -71,7 +72,10 @@ pub(super) struct Pool {
 impl Pool {
     pub(super) fn derives_from(&self, source: &SheetReference) -> bool {
         self.key.as_deref() == Some(source.entry_id.as_str())
-            && self.reference.as_ref().is_some_and(|entry| same_reference(source, entry))
+            && self
+                .reference
+                .as_ref()
+                .is_some_and(|entry| same_reference(source, entry))
     }
 
     fn slot(&self) -> bool {
@@ -229,7 +233,8 @@ pub(super) fn visible_pools(
                 .as_ref()
                 .and_then(|entry| references.iter().find(|known| same_reference(known, entry)));
             let declared_recovery = definition.and_then(|entry| entry.recovery.clone());
-            let recoveries = qualified_recoveries(key.as_deref(), kind, reference.as_ref());
+            let recoveries =
+                qualified_recoveries(key.as_deref(), kind, reference.as_ref(), report, references);
             let current = row["current"].as_u64()?;
             let maximum = row["maximum"].as_u64()?;
             let extra_capacity = row["extraCapacity"].as_u64().unwrap_or_default();
@@ -367,58 +372,6 @@ fn charge_id(item: Uuid) -> Uuid {
     let mut output = [0; 16];
     output.copy_from_slice(&hash.finalize()[..16]);
     Uuid::from_bytes(output)
-}
-
-fn qualified_recoveries(
-    key: Option<&str>,
-    kind: &str,
-    reference: Option<&EntryRef>,
-) -> &'static [Recovery] {
-    match kind {
-        "pactSlot" | "spellSlot" => {
-            return if kind == "pactSlot" {
-                &[FULL_SHORT, FULL_LONG]
-            } else {
-                &[FULL_LONG]
-            };
-        }
-        "hitDie" => return &[FULL_LONG],
-        _ => {}
-    }
-    let Some(reference) = reference.filter(|reference| {
-        Some(reference.entry_id.as_str()) == key
-            && reference.pack_version == "1.3.0"
-            && reference.revision == 1
-    }) else {
-        return &[];
-    };
-    if reference.pack_id == "official.phb-2014"
-        && reference.entry_id == "resource.phb-2014.sorcerer-sorcery-points-1-1"
-    {
-        return &[FULL_LONG];
-    }
-    if reference.pack_id != "official.phb-2024" {
-        return &[];
-    }
-    match key {
-        Some(
-            WILD_SHAPE
-            | "resource.phb-2024.barbarian-rages-1-1"
-            | "resource.phb-2024.fighter-second-wind-1-1"
-            | "resource.phb-2024.cleric-channel-divinity-1-1"
-            | "resource.phb-2024.paladin-channel-divinity-1-1",
-        ) => &[ONE_SHORT, FULL_LONG],
-        Some("resource.phb-2024.monk-focus-points-1-2") => &[FULL_SHORT, FULL_LONG],
-        Some(
-            "resource.phb-2024.sorcerer-sorcery-points-1-1"
-            | "resource.phb-2024.ranger-favored-enemy-1-1"
-            | "resource.phb-2024.fighter-psi-warrior-number-1-2"
-            | "resource.phb-2024.rogue-soulknife-number-1-2",
-        ) => &[FULL_LONG],
-        // The resource schema records when it refreshes, but does not encode how
-        // much it restores. Only project a quantity for a qualified rule.
-        _ => &[],
-    }
 }
 
 pub(super) fn update_balance(

@@ -19,12 +19,24 @@ const harness = {
     if (id !== '/rest-test.js') return;
     return `
       import {mount} from 'svelte';
+      import {fromStore,writable} from 'svelte/store';
       import DeclareRest from '/src/game/rest/DeclareRest.svelte';
       import CharacterRestPanel from '/src/game/rest/CharacterRestPanel.svelte';
       const target = document.querySelector('main');
       const props = {campaignId:'c',revision:1,onUpdate(){}};
       if (location.search === '?dm') mount(DeclareRest,{target,props});
-      else mount(CharacterRestPanel,{target,props:{...props, characterId:'a',resources:[],sourceLabel:()=>''}});
+      else {
+        const full = fromStore(writable(true));
+        mount(CharacterRestPanel,{target,props:{...props, characterId:'a',resources:[],sourceLabel:()=>'',
+          get inspirationFull() { return full.current; },
+          onManageInspiration(resume) {
+            const discard = document.createElement('button');
+            discard.textContent = 'Scarta eccedenza';
+            discard.onclick = () => {full.current = false; discard.remove(); resume();};
+            target.append(discard);
+          },
+        }});
+      }
     `;
   },
 };
@@ -127,6 +139,16 @@ try {
     await page.getByText('Riposo completato.').waitFor();
     assert.deepEqual(choice.resolution,expected);
   }
+  pending.choices = [{id:'grant',choice:{kind:'grantResourceful',source:ref('intraprendente')},canResolve:true,canSkip:true}];
+  await page.reload();
+  await button('Riepilogo del riposo').click();
+  assert.ok(await button('Registra la concessione').isDisabled());
+  await button('Gestisci Ispirazione eroica').click();
+  assert.equal(await page.getByRole('dialog').count(),0);
+  await button('Scarta eccedenza').click();
+  await button('Registra la concessione').click();
+  await page.getByText('Riposo completato.').waitFor();
+  assert.deepEqual(choice.resolution,{kind:'grantResourceful'});
   assert.deepEqual(errors,[]);
 } finally { await browser?.close(); await vite.close(); }
-console.log('Riposi verificati in Chromium con deroga, retry, dadi fisici, rientro, preparazione, salto, Ki e Punti Stregoneria.');
+console.log('Riposi verificati in Chromium con deroga, retry, dadi fisici, rientro, preparazione, salto, Ki, Punti Stregoneria e Ispirazione in eccedenza.');

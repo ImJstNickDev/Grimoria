@@ -67,6 +67,9 @@ pub(super) enum Choice {
         count: usize,
         source: EntryRef,
     },
+    GrantResourceful {
+        source: EntryRef,
+    },
     PrepareSpells {
         classes: Vec<preparation::PreparationPlan>,
     },
@@ -86,7 +89,8 @@ impl Choice {
             }
             Self::ConvertWildShape { conversions, .. } => {
                 conversions.retain(|conversion| {
-                    resources.contains(&conversion.from_resource_id) && resources.contains(&conversion.to_resource_id)
+                    resources.contains(&conversion.from_resource_id)
+                        && resources.contains(&conversion.to_resource_id)
                 });
                 !conversions.is_empty()
             }
@@ -117,6 +121,7 @@ impl Choice {
                 !conversions.is_empty()
             }
             Self::RecordPortent { source, .. }
+            | Self::GrantResourceful { source }
             | Self::RecoverSorceryPoints { source, .. }
             | Self::MeditateForKi { source, .. } => visible(source),
             Self::PrepareSpells { classes } => {
@@ -177,6 +182,7 @@ pub(super) enum Resolution {
     RecordPortent {
         results: Vec<u8>,
     },
+    GrantResourceful,
     PrepareSpells {
         changes: Vec<preparation::PreparedSpells>,
     },
@@ -409,6 +415,14 @@ pub(super) fn begin(
     let before = Snapshot::new(sheet, private, &pools)?;
     let mut pending = Vec::new();
 
+    if let Some((pool, source, amount)) = resources::legacy_ki(&sheet.report, references, &pools) {
+        pending.push(Choice::MeditateForKi {
+            resource_id: pool.id,
+            amount,
+            source: entry_reference(source),
+        });
+    }
+
     let conversions = active_capability(&sheet.report, references, WILD_RESURGENCE)
         .map(|source| resources::conversions(&pools, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
@@ -454,13 +468,16 @@ pub(super) fn begin(
                 });
             }
             private.portent.clear();
-            if let Some(source) = active_capability(&sheet.report, references, RESOURCEFUL)
-                && (private.inspiration.is_none() || private.excess_inspiration.is_none())
-            {
-                private.grant(InspirationGrant {
-                    origin: InspirationOrigin::Resourceful,
-                    reference: Some(entry_reference(source)),
-                })?;
+            if let Some(source) = active_capability(&sheet.report, references, RESOURCEFUL) {
+                let source = entry_reference(source);
+                if private.inspiration.is_some() && private.excess_inspiration.is_some() {
+                    pending.push(Choice::GrantResourceful { source });
+                } else {
+                    private.grant(InspirationGrant {
+                        origin: InspirationOrigin::Resourceful,
+                        reference: Some(source),
+                    })?;
+                }
             }
             if deferred.is_empty() {
                 finish_long_conversion(sheet, private);
@@ -597,13 +614,43 @@ pub(super) fn resolve(
             allocate_dice(sheet, &pools, dice, *limit, allocations)?;
         }
         (
-            Choice::RecoverSorceryPoints { resource_id, limit, .. },
+            Choice::MeditateForKi {
+                resource_id,
+                amount,
+                source,
+            },
+            Resolution::MeditateForKi,
+        ) => {
+            let (pool, feature, recoverable) =
+                resources::legacy_ki(&sheet.report, references, &pools)
+                    .ok_or_else(Problem::missing)?;
+            if *resource_id != pool.id || !same_reference(feature, source) {
+                return Err(Problem::missing());
+            }
+            recover(&mut sheet.state, &pools, pool, recoverable.min(*amount))?;
+        }
+        (
+            Choice::RecoverSorceryPoints {
+                resource_id, limit, ..
+            },
             Resolution::RecoverSorceryPoints { amount },
         ) if kind == RestKind::Short => {
-            sorcery::apply(sheet, private, references, &pools, *resource_id, *limit, amount)?;
+            sorcery::apply(
+                sheet,
+                private,
+                references,
+                &pools,
+                *resource_id,
+                *limit,
+                amount,
+            )?;
         }
-        (Choice::RecordPortent { count, .. }, Resolution::RecordPortent { results }) => {
-            if portent_count(sheet, references) != Some(*count)
+        (Choice::RecordPortent { count, source }, Resolution::RecordPortent { results }) => {
+            let qualified =
+                traits::portent(sheet, references).is_some_and(|(current_count, pin)| {
+                    current_count == *count && same_reference(pin, source)
+                });
+            if !qualified
                 || results.len() != *count
                 || !results.iter().all(|result| (1..=20).contains(result))
             {
@@ -612,6 +659,17 @@ pub(super) fn resolve(
                 ));
             }
             private.portent = results;
+        }
+        (Choice::GrantResourceful { source }, Resolution::GrantResourceful)
+            if kind == RestKind::Long =>
+        {
+            let pin = active_capability(&sheet.report, references, RESOURCEFUL)
+                .filter(|pin| same_reference(pin, source))
+                .ok_or_else(Problem::missing)?;
+            private.grant(InspirationGrant {
+                origin: InspirationOrigin::Resourceful,
+                reference: Some(entry_reference(pin)),
+            })?;
         }
         (Choice::PrepareSpells { classes }, Resolution::PrepareSpells { changes }) => {
             preparation::apply(sheet, classes, changes)?;

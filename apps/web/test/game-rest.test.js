@@ -82,3 +82,8 @@ test('meditation confirmation has no editable balance or die roll', async () => 
   const {choiceResolution} = await import('../src/game/rest/model.ts');
   assert.deepEqual(choiceResolution({kind:'meditateForKi',amount:3,resourceId:'ki'},{amount:'99'}),{kind:'meditateForKi'});
 });
+
+test('Resourceful requests only the authoritative rest grant', async () => {
+  const {choiceResolution} = await import('../src/game/rest/model.ts');
+  assert.deepEqual(choiceResolution({kind:'grantResourceful'},{}),{kind:'grantResourceful'});
+});

@@ -8,6 +8,8 @@ use sqlx::{ConnectOptions, PgPool};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "game_rest/class_recovery.rs"]
+mod class_recovery;
 #[path = "game_rest/qualified.rs"]
 mod qualified;
 

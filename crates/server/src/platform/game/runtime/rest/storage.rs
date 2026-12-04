@@ -174,7 +174,9 @@ impl Progress {
         let mut expired = Vec::new();
         self.pending_choices.retain(|entry| {
             let superseded = match entry.choice {
-                Choice::RecordPortent { .. } => next == RestKind::Long,
+                Choice::RecordPortent { .. } | Choice::GrantResourceful { .. } => {
+                    next == RestKind::Long
+                }
                 Choice::AcknowledgePreparation { .. } | Choice::PrepareSpells { .. } => {
                     next == RestKind::Long || self.kind == "short"
                 }

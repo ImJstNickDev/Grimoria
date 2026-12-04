@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { campaignDate } from '../../campaigns/api';
   import { latestRequest } from '../../campaigns/view';
   import type { EntryRef } from '../../builder/api';
@@ -10,8 +10,9 @@
   import ChoiceForm from './ChoiceForm.svelte';
   import { readRests, restError, restWriter } from './api';
   import { restName, type CharacterRests, type DeclaredRest, type Resolution } from './model';
-  let {campaignId, characterId, revision, resources, sourceLabel, onUpdate, view = $bindable(null)}: {
+  let {campaignId, characterId, revision, resources, sourceLabel, onUpdate, inspirationFull, onManageInspiration, view = $bindable(null)}: {
     campaignId:string; characterId:string; revision:number; resources:RuntimeResource[]; sourceLabel:(ref:EntryRef)=>string;
+    inspirationFull?:boolean; onManageInspiration?:(resume:()=>void)=>void;
     onUpdate:()=>void; view:CharacterRests|null;
   } = $props();
   const writer = restWriter();
@@ -39,6 +40,13 @@
     untrack(() => void load());
     return requests.cancel;
   });
+  async function manageInspiration() {
+    if (!active || !onManageInspiration) return;
+    const restId = active.restId;
+    selected = '';
+    await tick();
+    onManageInspiration(() => { selected = restId; });
+  }
   async function resolve(item: DeclaredRest, id: string, resolution: Resolution) {
     if (busy || loading || !view || !item.choices.some(c => c.id === id && (resolution.kind === 'skip' ? c.canSkip : c.canResolve))) return;
     busy = true; problem = ''; feedback = '';
@@ -89,6 +97,7 @@
         {/if}
       {:else}
         <ChoiceForm choice={pending.choice} {resources} {sourceLabel} canResolve={pending.canResolve} canSkip={pending.canSkip}
+          {inspirationFull} manageInspiration={onManageInspiration && (pending.canResolve || pending.canSkip) ? manageInspiration : undefined}
           busy={busy || loading} submit={result => active && resolve(active, pending.id, result)} />
       {/if}
     {/each}

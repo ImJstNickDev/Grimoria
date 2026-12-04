@@ -2,7 +2,23 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::hit_points::HitPoints;
+use crate::{builder::EntryRef, hit_points::HitPoints};
+
+/// Returns the Font of Inspiration that extends a qualified Bardic Inspiration pool.
+pub fn bardic_inspiration_font(inspiration: &EntryRef) -> Option<&'static str> {
+    if inspiration.pack_version != "1.3.0" || inspiration.revision != 3 {
+        return None;
+    }
+    match (inspiration.pack_id.as_str(), inspiration.entry_id.as_str()) {
+        ("official.phb-2014", "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration") => {
+            Some("feature.phb-2014.classfeature-bard-phb-5-font-of-inspiration")
+        }
+        ("official.phb-2024", "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration") => {
+            Some("feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration")
+        }
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -78,6 +78,7 @@
   let retry: { key: string; id: string; context: RuntimeView } | null = null;
   let vitals = $state<VitalsState>({view: null, ready: false, problem: ''});
   let dialog = $state<'hp' | 'death' | 'death-correction' | 'inspiration' | null>(null);
+  let resumeRest: (() => void) | undefined;
   let effectsOpen = $state(false);
   let statDetail = $state('');
   let resourceDetail = $state<string>();
@@ -375,7 +376,13 @@
 
   async function closeVitals() {
     const wasDeath = dialog === 'death' || dialog === 'death-correction';
+    const resume = dialog === 'inspiration' ? resumeRest : undefined;
+    resumeRest = undefined;
     dialog = null;
+    if (resume) {
+      await tick();
+      resume();
+    }
     if (!wasDeath) return;
     await tick();
     if (document.activeElement === document.body || !workspace?.contains(document.activeElement)) {
@@ -386,6 +393,7 @@
   }
 
   function closeOverlays() {
+    resumeRest = undefined;
     dialog = null;
     effectsOpen = false;
     statDetail = '';
@@ -564,6 +572,9 @@
         <div class="sheet-window">
           <div class="sheet-paper">
             <CharacterRestPanel {campaignId} {characterId} {revision} {onUpdate} bind:view={restView}
+              inspirationFull={runtime ? runtime.inspiration.available && runtime.inspiration.excess : undefined}
+              onManageInspiration={runtime?.capabilities.assignInspiration || runtime?.capabilities.spendInspiration
+                ? resume => {resumeRest = resume; dialog = 'inspiration';} : undefined}
               resources={runtime?.resources ?? []} sourceLabel={ref => referenceName(ref) ?? ref.entryId} />
             {#if runtimeProblem}<p class="campaign-problem" role="alert">{runtimeProblem}</p>
               <button type="button" class="shell-button" onclick={refreshRuntime}>Ricarica risorse</button>

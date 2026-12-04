@@ -347,3 +347,129 @@ async fn wizard_memorizes_one_spell_from_the_book_after_a_short_rest(db: PgPool)
         .await;
     assert_eq!(updated.0, StatusCode::OK, "{}", updated.1);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn resourceful_preserves_an_existing_excess_and_keeps_only_the_latest_opportunity(
+    db: PgPool,
+) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 24).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let resourceful = "trait.phb-2024.human-xphb-resourceful";
+    catalog
+        .entry(&db, resourceful, "trait", 1, json!({}), true)
+        .await;
+    catalog.pin(&db, &table, character, resourceful, 1).await;
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+        .bind(character)
+        .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference(resourceful,1)}}]}))
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO grimoria.character_runtime_state (campaign_id,character_id,state) VALUES ($1,$2,$3)")
+        .bind(table.campaign).bind(character).bind(json!({
+            "inspiration":{"origin":"dungeonMaster"}, "excessInspiration":{"origin":"assignment"}
+        })).execute(&db).await.unwrap();
+    let rests_path = format!("/characters/{character}/rests");
+    let runtime_path = format!("/characters/{character}/runtime");
+
+    let first_input = table.declaration(&[character], "long").await;
+    let first = table
+        .request(&table.dm, Method::POST, "/rests", Some(&first_input))
+        .await;
+    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+    assert_eq!(first.1["participants"][0]["pendingChoices"], 1);
+    let first_path = format!(
+        "{rests_path}/{}/choices",
+        first.1["restId"].as_str().unwrap()
+    );
+    let first_view = table
+        .request(&table.player, Method::GET, &rests_path, None)
+        .await
+        .1;
+    let first_offer = &first_view["pending"][0]["choices"][0];
+    assert_eq!(first_offer["choice"]["kind"], "grantResourceful");
+    let response = table
+        .request(
+            &table.player,
+            Method::POST,
+            &first_path,
+            Some(&resolution(
+                &first_view,
+                first_offer,
+                json!({"kind":"grantResourceful"}),
+            )),
+        )
+        .await;
+    assert_eq!(response.0, StatusCode::CONFLICT, "{}", response.1);
+
+    let next_input = table.declaration(&[character], "long").await;
+    let next = table
+        .request(&table.dm, Method::POST, "/rests", Some(&next_input))
+        .await;
+    assert_eq!(next.0, StatusCode::OK, "{}", next.1);
+    let view = table
+        .request(&table.player, Method::GET, &rests_path, None)
+        .await
+        .1;
+    let active: Vec<_> = view["pending"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|rest| rest["choices"].as_array().unwrap())
+        .collect();
+    assert_eq!(active.len(), 1);
+    assert_ne!(active[0]["id"], first_offer["id"]);
+    let runtime = table
+        .request(&table.player, Method::GET, &runtime_path, None)
+        .await
+        .1;
+    let discard = json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":runtime["sessionId"],
+        "expectedMembershipEpoch":runtime["membershipEpoch"],"expectedRevision":runtime["revision"],
+        "operation":{"kind":"discardInspirationExcess"},
+    });
+    let status = table
+        .request(&table.player, Method::POST, &runtime_path, Some(&discard))
+        .await;
+    assert_eq!(status.0, StatusCode::OK, "{}", status.1);
+    let view = table
+        .request(&table.player, Method::GET, &rests_path, None)
+        .await
+        .1;
+    let current = view["pending"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rest| rest["restId"] == next.1["restId"])
+        .unwrap();
+    let selection = resolution(
+        &view,
+        &current["choices"][0],
+        json!({"kind":"grantResourceful"}),
+    );
+    let path = format!(
+        "{rests_path}/{}/choices",
+        current["restId"].as_str().unwrap()
+    );
+    let response = table
+        .request(&table.player, Method::POST, &path, Some(&selection))
+        .await;
+    assert_eq!(response.0, StatusCode::OK, "{}", response.1);
+    assert_eq!(
+        table
+            .request(&table.player, Method::POST, &path, Some(&selection))
+            .await,
+        response
+    );
+    let state: Value = sqlx::query_scalar(
+        "SELECT state FROM grimoria.character_runtime_state WHERE character_id=$1",
+    )
+    .bind(character)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(state["inspiration"]["origin"], "dungeonMaster");
+    assert_eq!(state["excessInspiration"]["origin"], "resourceful");
+}

@@ -4,9 +4,9 @@
   import { resourceName } from '../runtime/pages-model';
   import type { RuntimeResource } from '../runtime-api';
   import {choiceName, choiceResolution, type Choice, type Resolution} from './model';
-  let {choice, resources, sourceLabel, submit, canResolve = false, canSkip = false, busy = false}: {
+  let {choice, resources, sourceLabel, submit, canResolve = false, canSkip = false, busy = false, inspirationFull, manageInspiration}: {
     choice:Choice; resources:RuntimeResource[]; sourceLabel:(ref:EntryRef)=>string;
-    submit?:(resolution:Resolution)=>void; canResolve?:boolean; canSkip?:boolean; busy?:boolean;
+    inspirationFull?:boolean; manageInspiration?:()=>void; submit?:(resolution:Resolution)=>void; canResolve?:boolean; canSkip?:boolean; busy?:boolean;
   } = $props();
   let fields = $state<Record<string,string>>({});
   let confirmed = $state(false);
@@ -55,6 +55,15 @@
     {#if canResolve && choice.conversions.some(c => c.fromResourceId === fields.from && c.id === 'slotToWildShape')}
       <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Confermo di poter convertire uno slot in questo turno</label>
     {/if}
+  {:else if choice.kind === 'grantResourceful'}
+    {#if inspirationFull === false}
+      <p>Puoi registrare la nuova concessione di Ispirazione eroica.</p>
+    {:else}
+      <p>Assegna o scarta l’Ispirazione in eccedenza, poi registra la nuova concessione.</p>
+      {#if manageInspiration}
+        <button type="button" class="shell-button" disabled={busy} onclick={manageInspiration}>Gestisci Ispirazione eroica</button>
+      {/if}
+    {/if}
   {:else if choice.kind === 'meditateForKi'}
     {@const kiPool = resources.find(resource => resource.id === choice.resourceId)}
     <p>{sourceLabel(choice.source)} · Recuperi {choice.amount} punti Ki se hai meditato per almeno 30 minuti durante questo riposo.</p>
@@ -83,9 +92,10 @@
   {#if submit}
     <div class="campaign-actions">
       {#if canResolve && choice.kind !== 'prepareSpells'}
-        <button type="button" class="campaign-primary" disabled={busy || !resolution} onclick={() => resolution && submit?.(resolution)}>
+        <button type="button" class="campaign-primary" disabled={busy || !resolution || (choice.kind === 'grantResourceful' && inspirationFull !== false)} onclick={() => resolution && submit?.(resolution)}>
           {choice.kind === 'acknowledgePreparation' ? 'Preparazione verificata'
-            : choice.kind === 'meditateForKi' ? 'Ho meditato almeno 30 minuti' : 'Conferma scelta'}
+            : choice.kind === 'meditateForKi' ? 'Ho meditato almeno 30 minuti'
+            : choice.kind === 'grantResourceful' ? 'Registra la concessione' : 'Conferma scelta'}
         </button>
       {/if}
       {#if canSkip}<button type="button" disabled={busy} onclick={() => submit?.({kind:'skip'})}>Salta</button>{/if}

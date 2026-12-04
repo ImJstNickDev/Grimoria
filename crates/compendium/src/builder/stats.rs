@@ -9,6 +9,7 @@ use super::{
     ModifierOperation,
 };
 
+mod class_recovery;
 pub(super) mod runtime;
 
 const ABILITIES: [&str; 6] = ["str", "dex", "con", "int", "wis", "cha"];
@@ -604,6 +605,12 @@ pub(super) fn derive_statistics(
         &mut stats.result.diagnostics,
     );
     add_resource_grants(catalog, &mut resources, grants);
+    class_recovery::add_bardic_inspiration(
+        catalog,
+        &mut resources,
+        grants,
+        stats.ability_modifier("cha"),
+    );
     add_hit_dice(&mut resources, classes);
     stats.add_resources(resources);
     let remaining_keys: Vec<_> = stats
@@ -1740,7 +1747,10 @@ mod tests {
                 source: entry.reference.clone(),
                 level: 1,
                 also_granted_by: Vec::new(),
-                benefit: Benefit::Entry { entry: entry.reference.clone(), quantity: 1 },
+                benefit: Benefit::Entry {
+                    entry: entry.reference.clone(),
+                    quantity: 1,
+                },
             };
             let rows = [entry];
             let catalog = Catalog::new(&rows);
@@ -1753,7 +1763,10 @@ mod tests {
                     &catalog,
                     &BuilderInput::default(),
                     Some(&abilities),
-                    ProgressionStatsInput { classes: &[], baseline: 0 },
+                    ProgressionStatsInput {
+                        classes: &[],
+                        baseline: 0,
+                    },
                     None,
                     grants,
                     &BTreeMap::new(),
