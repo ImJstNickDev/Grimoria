@@ -28,7 +28,7 @@ La pagina narrativa usa Marcellus per il titolo e Newsreader per il corpo. Le op
 
 Il server risolve la selezione globale in destinatari espliciti. Ogni concessione identifica campagna, iscrizione e account e, per la conoscenza personale, il personaggio. Il nuovo personaggio conserva i soli contenuti destinati esplicitamente all’account. Una nuova iscrizione non eredita la precedente. La stessa verifica protegge elenchi, ricerca, citazioni, riferimenti, metadati e download.
 
-I file passano per il servizio HTTP degli asset, con limite di 5 MiB e validazione del contenuto. I riferimenti al Compendium identificano voce, release e revisione. Il destinatario apre soltanto riferimenti per cui dispone già del permesso. La pubblicazione e le relative invalidazioni entrano nella stessa transazione PostgreSQL. L’outbox risveglia il trasporto Socket.IO al commit. Il client destinatario rilegge la proiezione autorizzata dopo un’invalidazione o una riconnessione. Il testo, gli allegati e la CD segreta restano fuori dagli eventi condivisi. [Platform Core](platform-core.md)
+I file passano per il servizio HTTP degli asset, con validazione dei piccoli allegati fino a 5 MiB e streaming autorizzato per i video. I riferimenti al Compendium identificano voce, release e revisione. Il destinatario apre soltanto riferimenti per cui dispone già del permesso. La pubblicazione e le relative invalidazioni entrano nella stessa transazione PostgreSQL. L’outbox risveglia il trasporto Socket.IO al commit. Il client destinatario rilegge la proiezione autorizzata dopo un’invalidazione o una riconnessione. Il testo, gli allegati e la CD segreta restano fuori dagli eventi condivisi. [Platform Core](platform-core.md)
 
 ## Notifiche e ricevute
 
@@ -57,6 +57,12 @@ Ogni giocatore condivide una sola conversazione con tutti i Dungeon Master della
 
 Il controllo **Fuori sessione**, nella Chat del Dungeon Master, regola i nuovi invii narrativi e le risposte fra sessioni. Per impostazione iniziale sono consentiti. La consultazione autorizzata e la preparazione delle bozze rimangono disponibili. Una richiesta strutturata di tiro si prepara in Interazioni.
 
+## Preparare una presentazione
+
+In Libreria, **Media della libreria** permette di caricare immagini e video privati. In Diretta scegliere **Sequenza multimediale**, aggiungere segmenti e impostare durate, inquadrature ed effetti. Il cursore della timeline permette di controllare un passaggio preciso. **Anteprima** riproduce la bozza sul dispositivo del Dungeon Master. Dopo **Pubblica**, i destinatari autorizzati possono preparare il contenuto. **Avvia** avvia la timeline condivisa.
+
+Il Dungeon Master può mettere in pausa, spostare la posizione o terminare la riproduzione. Un intervento su parte dei destinatari crea una timeline distinta per quel gruppo. La modalità cinematografica occupa la superficie di gioco fino alla conclusione. I riscontri dei dispositivi sono separati dalle ricevute di invio e lettura. [Tempi, controlli e compatibilità](synchronized-live.md)
+
 ## Estensioni successive
 
-Definizione, revisione, pubblicazione, destinatario e risposta sono entità separate. Un futuro runtime può riferirsi a queste identità per proseguire una sequenza. Votazioni, reveal interattivi, nodi, blocchi, conseguenze automatiche e media sincronizzati rimangono nel rispettivo ambito del ciclo. La Mappa resta riservata al VTT. [Contratto del ciclo](session-cycle-v05.md)
+Definizione, revisione, pubblicazione, destinatario e risposta sono entità separate. Un futuro runtime può riferirsi a queste identità per proseguire una sequenza. Votazioni, reveal interattivi, nodi, blocchi, conseguenze automatiche rimangono nel rispettivo ambito del ciclo. La Mappa resta riservata al VTT. [Contratto del ciclo](session-cycle-v05.md)

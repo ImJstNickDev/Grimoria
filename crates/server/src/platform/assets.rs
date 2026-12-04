@@ -1,7 +1,11 @@
+mod video;
+pub use video::MediaStore;
+pub(super) use video::UPLOAD_PATH;
+
 use std::{fmt::Write as _, io::Cursor, path::Path as FilePath, time::Duration};
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, FromRequest, Path, Request, State, rejection::JsonRejection},
     handler::Handler,
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -19,10 +23,11 @@ use super::{
     Problem, Result,
     auth::{authenticate, authenticate_in},
     campaigns,
-    events::{audit, invalidate, invalidate_for},
+    events::{PROJECTION_CHANGED, audit, changed, changed_for},
     options::{require_module, require_module_tx},
 };
 
+const ASSET_CREATED: &str = "assets.created";
 const MODULE: &str = "campaign-assets";
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 pub(super) const MAX_UPLOAD_BODY: usize = MAX_BYTES.div_ceil(3) * 4 + 4096;
@@ -32,6 +37,11 @@ pub(super) static UPLOAD_SLOTS: Semaphore = Semaphore::const_new(2);
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
+        .route(UPLOAD_PATH, put(video::upload))
+        .route(
+            "/api/v1/campaigns/{campaign}/assets/media-limits",
+            get(video::limits),
+        )
         .route(
             "/api/v1/campaigns/{campaign}/assets",
             get(list).post(upload.layer(DefaultBodyLimit::max(MAX_UPLOAD_BODY))),
@@ -61,6 +71,8 @@ struct Asset {
     audience: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     character_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -113,7 +125,7 @@ async fn list(
     let mut tx = db.begin().await?;
     let actor = authorize(&mut tx, &headers, campaign, false).await?;
     let assets = sqlx::query_as(
-        "SELECT id, name, media_type, size_bytes, audience, character_id
+        "SELECT id, name, media_type, size_bytes, audience, character_id, duration_ms
          FROM grimoria.readable_assets asset
          WHERE campaign_id = $1 AND account_id = $2
            AND NOT EXISTS (
@@ -132,12 +144,13 @@ async fn list(
 async fn content(
     State(db): State<PgPool>,
     Path((campaign, asset)): Path<(Uuid, Uuid)>,
+    store: Option<Extension<MediaStore>>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let mut tx = db.begin().await?;
     let actor = authorize(&mut tx, &headers, campaign, false).await?;
-    let (name, media_type, bytes): (String, String, Vec<u8>) = sqlx::query_as(
-        "SELECT name, media_type, content FROM grimoria.readable_assets
+    let (name, media_type, bytes, size): (String, String, Option<Vec<u8>>, i32) = sqlx::query_as(
+        "SELECT name, media_type, content, size_bytes FROM grimoria.readable_assets
          WHERE campaign_id = $1 AND account_id = $2 AND id = $3",
     )
     .bind(campaign)
@@ -148,16 +161,26 @@ async fn content(
     .ok_or_else(Problem::missing)?;
     tx.commit().await?;
 
-    file_response(&name, &media_type, bytes)
+    match bytes {
+        Some(bytes) => file_response(&name, &media_type, bytes),
+        None => video::content(store, asset, &name, &media_type, size as u64, &headers).await,
+    }
 }
 
 pub(super) fn file_response(name: &str, media_type: &str, bytes: Vec<u8>) -> Result<Response> {
+    Ok((file_headers(name, media_type)?, bytes).into_response())
+}
+
+fn file_headers(name: &str, media_type: &str) -> Result<[(header::HeaderName, HeaderValue); 7]> {
     let content_type = match media_type {
         "text/plain" => HeaderValue::from_static("text/plain; charset=utf-8"),
         _ => HeaderValue::from_str(media_type).map_err(|_| Problem::internal())?,
     };
-    let disposition = disposition(name, media_type.starts_with("image/"));
-    let headers = [
+    let disposition = disposition(
+        name,
+        media_type.starts_with("image/") || media_type.starts_with("video/"),
+    );
+    Ok([
         (header::CONTENT_TYPE, content_type),
         (header::CONTENT_DISPOSITION, disposition),
         (
@@ -180,8 +203,7 @@ pub(super) fn file_response(name: &str, media_type: &str, bytes: Vec<u8>) -> Res
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ),
-    ];
-    Ok((headers, bytes).into_response())
+    ])
 }
 
 async fn upload(
@@ -218,7 +240,7 @@ async fn upload(
         "INSERT INTO grimoria.assets
            (id, campaign_id, uploaded_by, name, media_type, content, audience, character_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING id, name, media_type, size_bytes, audience, character_id",
+         RETURNING id, name, media_type, size_bytes, audience, character_id, duration_ms",
     )
     .bind(id)
     .bind(campaign)
@@ -231,9 +253,10 @@ async fn upload(
     .fetch_one(&mut *tx)
     .await?;
     audit(&mut tx, actor, Some(campaign), "asset.upload", id).await?;
-    invalidate_change(
+    notify_change(
         &mut tx,
         campaign,
+        ASSET_CREATED,
         input.audience == Audience::Campaign,
         [character_account],
     )
@@ -260,6 +283,11 @@ async fn set_audience(
         tx.commit().await?;
         return Ok(Json(old));
     }
+    if old.duration_ms.is_some() && input.audience != Audience::Private {
+        return Err(Problem::conflict(
+            "Pubblica i video dalla Diretta per scegliere i destinatari.",
+        ));
+    }
     if old.audience.as_deref() == Some("private")
         && input.audience != Audience::Private
         && narrative_attachment(&mut tx, campaign, id).await?
@@ -272,7 +300,7 @@ async fn set_audience(
     let updated = sqlx::query_as(
         "UPDATE grimoria.assets SET audience = $1, character_id = $2
          WHERE campaign_id = $3 AND id = $4
-         RETURNING id, name, media_type, size_bytes, audience, character_id",
+         RETURNING id, name, media_type, size_bytes, audience, character_id, duration_ms",
     )
     .bind(input.audience.as_str())
     .bind(input.character_id)
@@ -281,9 +309,10 @@ async fn set_audience(
     .fetch_one(&mut *tx)
     .await?;
     audit(&mut tx, actor, Some(campaign), "asset.audience", id).await?;
-    invalidate_change(
+    notify_change(
         &mut tx,
         campaign,
+        PROJECTION_CHANGED,
         old.audience.as_deref() == Some("campaign") || input.audience == Audience::Campaign,
         [old_account, new_account],
     )
@@ -295,12 +324,17 @@ async fn set_audience(
 async fn remove(
     State(db): State<PgPool>,
     Path((campaign, id)): Path<(Uuid, Uuid)>,
+    store: Option<Extension<MediaStore>>,
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let mut tx = db.begin().await?;
     let actor = authorize(&mut tx, &headers, campaign, true).await?;
-    lock_asset(&mut tx, campaign, id).await?;
-    let mut recipients = narrative_asset_recipients(&mut tx, campaign, id).await?;
+    let asset = lock_asset(&mut tx, campaign, id).await?;
+    if narrative_attachment(&mut tx, campaign, id).await? {
+        return Err(Problem::conflict(
+            "L’allegato è utilizzato da contenuti narrativi.",
+        ));
+    }
     let old: (String, Option<Uuid>) = sqlx::query_as(
         "DELETE FROM grimoria.assets WHERE campaign_id = $1 AND id = $2
          RETURNING audience, character_id",
@@ -310,16 +344,22 @@ async fn remove(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(Problem::missing)?;
-    recipients.extend(asset_character_account(&mut tx, campaign, old.1).await?);
+    let recipient = asset_character_account(&mut tx, campaign, old.1).await?;
     audit(&mut tx, actor, Some(campaign), "asset.delete", id).await?;
-    invalidate_change(
+    notify_change(
         &mut tx,
         campaign,
+        PROJECTION_CHANGED,
         old.0 == "campaign",
-        recipients.into_iter().map(Some),
+        [recipient],
     )
     .await?;
     tx.commit().await?;
+    if asset.duration_ms.is_some()
+        && let Some(Extension(store)) = store
+    {
+        store.remove(id).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -336,31 +376,12 @@ async fn narrative_attachment(
              SELECT FROM grimoria.narrative_revisions r
              WHERE r.campaign_id = $1 AND (r.content -> 'assetIds') ? $2::uuid::text
          ) OR EXISTS (
-             SELECT FROM grimoria.narrative_chat_attachments c WHERE c.asset_id = $2 AND c.grant_access
+             SELECT FROM grimoria.narrative_chat_attachments c WHERE c.asset_id = $2
          )",
     )
     .bind(campaign)
     .bind(asset)
     .fetch_one(&mut **tx)
-    .await?)
-}
-
-async fn narrative_asset_recipients(
-    tx: &mut Transaction<'_, Postgres>,
-    campaign: Uuid,
-    asset: Uuid,
-) -> Result<Vec<Uuid>> {
-    if !super::options::module_available_tx(tx, campaign, "rtdungeon").await? {
-        return Ok(Vec::new());
-    }
-    Ok(sqlx::query_scalar(
-        "SELECT account_id FROM grimoria.narrative_asset_grants WHERE campaign_id = $1 AND asset_id = $2
-         UNION
-         SELECT account_id FROM grimoria.chat_asset_grants WHERE campaign_id = $1 AND asset_id = $2",
-    )
-    .bind(campaign)
-    .bind(asset)
-    .fetch_all(&mut **tx)
     .await?)
 }
 
@@ -381,7 +402,7 @@ async fn authorize(
 
 async fn lock_asset(tx: &mut Transaction<'_, Postgres>, campaign: Uuid, id: Uuid) -> Result<Asset> {
     sqlx::query_as(
-        "SELECT id, name, media_type, size_bytes, audience, character_id
+        "SELECT id, name, media_type, size_bytes, audience, character_id, duration_ms
          FROM grimoria.assets asset
          WHERE campaign_id = $1 AND id = $2
            AND NOT EXISTS (
@@ -447,14 +468,15 @@ async fn asset_character_account(
     .await?)
 }
 
-async fn invalidate_change(
+async fn notify_change(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
+    kind: &str,
     campaign_wide: bool,
     character_accounts: impl IntoIterator<Item = Option<Uuid>>,
 ) -> Result<()> {
     if campaign_wide {
-        return invalidate(tx, campaign).await;
+        return changed(tx, campaign, kind).await;
     }
     let mut recipients: Vec<Uuid> = sqlx::query_scalar(
         "SELECT m.account_id FROM grimoria.memberships m
@@ -468,7 +490,7 @@ async fn invalidate_change(
     recipients.sort_unstable();
     recipients.dedup();
     for account in recipients {
-        invalidate_for(tx, campaign, account).await?;
+        changed_for(tx, campaign, account, kind).await?;
     }
     Ok(())
 }
@@ -489,15 +511,7 @@ pub(super) fn validate_upload(
     media_type: String,
     encoded: String,
 ) -> Result<(String, String, Vec<u8>)> {
-    let name = name.trim();
-    if !(1..=150).contains(&name.chars().count())
-        || name.contains(['/', '\\', ':'])
-        || name.chars().any(|ch| {
-            ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-    {
-        return Err(Problem::bad("Nome file non valido."));
-    }
+    let name = upload_name(&name)?;
     let mime = media_type.as_str();
     let extension = FilePath::new(name)
         .extension()
@@ -532,6 +546,19 @@ pub(super) fn validate_upload(
         return Err(Problem::bad("Il file di testo deve usare UTF-8."));
     }
     Ok((name.to_owned(), media_type, bytes))
+}
+
+fn upload_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if !(1..=150).contains(&name.chars().count())
+        || name.contains(['/', '\\', ':'])
+        || name.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+    {
+        return Err(Problem::bad("Nome file non valido."));
+    }
+    Ok(name)
 }
 
 fn decode_image(bytes: &[u8], format: ImageFormat, orient: bool) -> Result<DynamicImage> {

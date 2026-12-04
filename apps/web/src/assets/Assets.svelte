@@ -2,16 +2,19 @@
   import { onMount, tick, untrack } from 'svelte';
   import { ApiError, api, errorMessage } from '../ui/api';
   import AudienceFields from './AudienceFields.svelte';
-  import { acceptedFiles, asBase64, maxBytes, mediaType, sizeLabel } from './assets';
-  import type { Asset, Audience, Character } from './assets';
+  import {
+    acceptedFiles, asBase64, durationLabel, maxBytes, mediaLimits, mediaType, sizeLabel, uploadVideo,
+  } from './assets';
+  import type { Asset, Audience, Character, MediaLimits } from './assets';
 
   type MutationTarget = 'upload' | 'audience' | 'delete';
 
-  let { campaignId, canManage, invalidation = 0, paused = false }: {
+  let { campaignId, canManage, invalidation = 0, paused = false, narrative = false }: {
     campaignId: string;
     canManage: boolean;
     invalidation?: number;
     paused?: boolean;
+    narrative?: boolean;
   } = $props();
 
   let projection = $state<{
@@ -20,6 +23,7 @@
     revision: number;
     assets: Asset[];
     characters: Character[];
+    limits?: MediaLimits;
   }>();
   let loading = $state(true);
   let loadError = $state('');
@@ -34,6 +38,11 @@
   let uploadAudience = $state<Audience>('private');
   let uploadCharacter = $state('');
   let previewId = $state('');
+  let query = $state('');
+  let filter = $state('all');
+  let sentBytes = $state<number>();
+  let transferSize = $state(0);
+  let uploadRequest: AbortController | undefined;
   let previewError = $state(false);
   let editingId = $state('');
   let audience = $state<Audience>('private');
@@ -51,6 +60,12 @@
       : undefined,
   );
   const characters = $derived(current?.characters ?? []);
+  const assets = $derived((current?.assets ?? []).filter(asset =>
+    (!narrative || asset.audience === 'private')
+    && (!query || asset.name.toLocaleLowerCase('it').includes(query.trim().toLocaleLowerCase('it')))
+    && (filter === 'all' || asset.mediaType.startsWith(filter)),
+  ));
+  const selectedVideo = $derived(uploads?.[0] && mediaType(uploads[0])?.startsWith('video/'));
   const previewAsset = $derived(current?.assets.find(asset => asset.id === previewId));
 
   function contentUrl(id: string) {
@@ -115,17 +130,18 @@
     request = controller;
     loading = true;
     try {
-      const [assetList, characterList] = await Promise.all([
+      const [assetList, characterList, limits] = await Promise.all([
         api<{ assets: Asset[] }>(path, { signal: controller.signal }),
-        scope.manage
+        scope.manage && !narrative
           ? api<{ characters: Character[] }>(`/campaigns/${encodeURIComponent(scope.campaign)}/characters`, {
             signal: controller.signal,
           })
           : undefined,
+        scope.manage ? mediaLimits(scope.campaign, controller.signal).catch(() => undefined) : undefined,
       ]);
       if (controller.signal.aborted || disposed) return;
       const activeCharacters = characterList?.characters.filter(character => character.status === 'active') ?? [];
-      projection = { ...scope, assets: assetList.assets, characters: activeCharacters };
+      projection = { ...scope, assets: assetList.assets, characters: activeCharacters, limits };
       if (!assetList.assets.some(asset => asset.id === previewId)) previewId = '';
       if (!assetList.assets.some(asset => asset.id === editingId)) editingId = '';
       if (!assetList.assets.some(asset => asset.id === deletingId)) deletingId = '';
@@ -147,7 +163,10 @@
     const { campaign, manage } = context;
     untrack(() => {
       if (draftCampaign !== campaign) pendingFocus = undefined;
-      if (draftCampaign !== campaign || !manage) clearDraft();
+      if (draftCampaign !== campaign || !manage) {
+        uploadRequest?.abort();
+        clearDraft();
+      }
       draftCampaign = campaign;
       void refresh();
     });
@@ -162,6 +181,7 @@
     const cleanup = () => {
       disposed = true;
       request?.abort();
+      uploadRequest?.abort();
       document.removeEventListener('focusin', focusMoved);
       document.removeEventListener('visibilitychange', refreshVisible);
       window.removeEventListener('online', refreshVisible);
@@ -196,7 +216,9 @@
       await refresh();
     } catch (error) {
       if (disposed || campaign !== campaignId || !canManage) return;
-      mutationError = errorMessage(error, fallback);
+      mutationError = error instanceof DOMException && error.name === 'AbortError'
+        ? 'Caricamento annullato.'
+        : errorMessage(error, error instanceof ApiError ? error.detail ?? fallback : fallback);
     } finally {
       writing = false;
     }
@@ -218,19 +240,40 @@
     mutationError = '';
     const file = uploads?.[0];
     const type = file && mediaType(file);
-    if (!file || !type || file.size < 1 || file.size > maxBytes) {
-      mutationError = 'Scegli un file in un formato supportato, fino a 5 MiB.';
+    const video = type?.startsWith('video/');
+    if (!file || !type || file.size < 1 || (!video && file.size > maxBytes)) {
+      mutationError = 'Scegli un file in un formato supportato. Il limite per immagini e documenti è 5 MiB.';
+      return;
+    }
+    const limits = current.limits;
+    if (video && (!limits || file.size > limits.maxVideoBytes || file.size > limits.availableBytes)) {
+      mutationError = limits
+        ? 'Il video supera la dimensione consentita o lo spazio disponibile.'
+        : 'Il caricamento dei video non è disponibile.';
       return;
     }
     const url = path;
     const visibility = audienceBody(uploadAudience, uploadCharacter);
     await mutate('upload', async () => {
-      const content = await asBase64(file);
-      if (disposed || url !== path || !canManage) return;
-      await api<Asset>(url, {
-        method: 'POST',
-        body: { name: file.name, mediaType: type, content, ...visibility },
-      });
+      if (video) {
+        const controller = new AbortController();
+        uploadRequest = controller;
+        transferSize = file.size;
+        sentBytes = 0;
+        try {
+          await uploadVideo(campaignId, file, controller.signal, sent => { sentBytes = sent; });
+        } finally {
+          uploadRequest = undefined;
+          sentBytes = undefined;
+        }
+      } else {
+        const content = await asBase64(file);
+        if (disposed || url !== path || !canManage) return;
+        await api<Asset>(url, {
+          method: 'POST',
+          body: { name: file.name, mediaType: type, content, ...visibility },
+        });
+      }
       if (disposed || url !== path || !canManage) return;
       if (uploadInput) uploadInput.value = '';
       uploads = undefined;
@@ -304,17 +347,29 @@
         <div>
           <h3>Carica un allegato</h3>
           <p>PNG, JPEG, WebP, PDF o TXT · fino a 5 MiB. Immagini fino a 4096 × 4096 px.</p>
+          {#if current.limits}
+            <p>MP4 con H.264/AAC o WebM con VP8/VP9 e Opus/Vorbis · {sizeLabel(current.limits.maxVideoBytes)} per video, {sizeLabel(current.limits.availableBytes)} disponibili su {sizeLabel(current.limits.quotaBytes)}. Fino a {durationLabel(current.limits.maxDurationMs)} e {current.limits.concurrentUploads} caricamenti simultanei.</p>
+          {/if}
         </div>
         <label class="shell-field">
           File
           <input type="file" data-asset-focus="upload-file" accept={acceptedFiles} bind:this={uploadInput} bind:files={uploads} disabled={writing} required={!uploads?.length} />
         </label>
-        <AudienceFields bind:audience={uploadAudience} bind:characterId={uploadCharacter} focusPrefix="upload" {characters} disabled={writing} />
+        {#if !narrative && !selectedVideo}
+          <AudienceFields bind:audience={uploadAudience} bind:characterId={uploadCharacter} focusPrefix="upload" {characters} disabled={writing} />
+        {/if}
+        {#if sentBytes !== undefined}
+          <progress aria-label="Trasferimento video" value={sentBytes} max={transferSize || 1}></progress>
+          <p role="status">{sentBytes >= transferSize ? 'Validazione del video in corso…' : 'Trasferimento del video in corso…'}</p>
+        {/if}
         {#if mutationError && mutationTarget === 'upload'}
           <p class="error" role="alert">{mutationError}</p>
         {/if}
         <div class="actions">
           <button type="submit" class="shell-button shell-primary" data-asset-focus="upload-submit" disabled={writing}>Carica</button>
+          {#if sentBytes !== undefined && sentBytes < transferSize}
+            <button type="button" class="shell-button" onclick={() => uploadRequest?.abort()}>Annulla caricamento</button>
+          {/if}
         </div>
       </form>
     {/if}
@@ -323,26 +378,42 @@
       <p class="feedback" role="status">{message}</p>
     {/if}
 
-    {#if current.assets.length === 0}
+    {#if narrative}
+      <div class="asset-filters">
+        <label class="shell-field">Cerca allegati <input type="search" bind:value={query} /></label>
+        <label class="shell-field">Formato
+          <select bind:value={filter}>
+            <option value="all">Tutti</option>
+            <option value="image/">Immagini</option>
+            <option value="video/">Video</option>
+            <option value="application/">PDF</option>
+            <option value="text/">Testo</option>
+          </select>
+        </label>
+      </div>
+    {/if}
+    {#if assets.length === 0}
       <p class="empty">Nessun allegato disponibile.</p>
     {:else}
       <ul class="asset-list" aria-label="Allegati disponibili">
-        {#each current.assets as asset (asset.id)}
+        {#each assets as asset (asset.id)}
           <li>
             <div class="asset-row">
               <div class="asset-details">
                 <strong>{asset.name}</strong>
-                <span>{sizeLabel(asset.sizeBytes)}{canManage && asset.audience ? ` · ${scopeLabel(asset)}` : ''}</span>
+                <span>{sizeLabel(asset.sizeBytes)}{asset.durationMs ? ` · ${durationLabel(asset.durationMs)} · ${asset.mediaType.slice(6).toUpperCase()}` : ''}{canManage && asset.audience ? ` · ${scopeLabel(asset)}` : ''}</span>
               </div>
               <div class="actions">
-                {#if asset.mediaType.startsWith('image/')}
+                {#if asset.mediaType.startsWith('image/') || asset.durationMs}
                   <button class="shell-button" type="button" data-asset-focus={asset.id + '-preview'} aria-expanded={previewAsset?.id === asset.id} aria-label={`${previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'} di ${asset.name}`} onclick={() => togglePreview(asset.id)}>
                     {previewAsset?.id === asset.id ? 'Chiudi anteprima' : 'Anteprima'}
                   </button>
                 {/if}
                 <a class="shell-button shell-plain" data-asset-focus={asset.id + '-download'} href={contentUrl(asset.id)} download={asset.name} aria-label={`Scarica ${asset.name}`}>Scarica</a>
                 {#if canManage}
+                  {#if !narrative && !asset.durationMs}
                   <button class="shell-button" type="button" data-asset-focus={asset.id + '-edit'} disabled={writing} aria-label={`Modifica visibilità di ${asset.name}`} onclick={() => edit(asset)}>Visibilità</button>
+                  {/if}
                   <button class="shell-button" type="button" data-asset-focus={asset.id + '-delete'} disabled={writing} aria-label={`Elimina ${asset.name}`} onclick={() => { deletingId = asset.id; editingId = ''; message = ''; mutationError = ''; }}>
                     Elimina
                   </button>
@@ -354,6 +425,9 @@
               <div class="preview">
                 {#if previewError}
                   <p role="alert">Anteprima non disponibile.</p>
+                {:else if asset.durationMs}
+                  <!-- svelte-ignore a11y_media_has_caption (The uploaded file supplies its own narrative content.) -->
+                  <video src={contentUrl(asset.id)} controls playsinline preload="metadata" onerror={() => { previewError = true; }}></video>
                 {:else}
                   <img src={contentUrl(asset.id)} alt={asset.name} onerror={() => { previewError = true; }} />
                 {/if}
@@ -513,7 +587,15 @@
     border-top: 1px solid var(--border);
   }
 
-  .preview img {
+  .asset-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+  }
+
+  .upload progress { width: min(100%, 22rem); }
+
+  .preview img, .preview video {
     display: block;
     max-width: 100%;
     max-height: 65vh;

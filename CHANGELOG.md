@@ -1,5 +1,13 @@
 # Note di versione
 
+## v0.5.4 · Synchronized Live
+
+- Il Dungeon Master può preparare immagini, testi, video e animazioni in una sequenza lineare, provarla in privato e pubblicarla al pubblico scelto.
+- Avvio, pausa, ripresa e seek seguono una timeline del server. I dispositivi rientrano alla posizione corrente e il monitor mostra riproduzione, buffering e blocchi audio.
+- La presentazione cinematografica accoda notifiche e richieste di tiro fino al termine. I video sono conservati nel volume persistente dei media, con streaming HTTP autorizzato e supporto Range.
+
+[Guida a Live](docs/synchronized-live.md) · [Storage, aggiornamento e backup](docs/media.md)
+
 ## v0.5.3 · Narrative Foundation
 
 - In Diretta il Dungeon Master prepara, pubblica e conclude un Program per i destinatari scelti. Live presenta lo stesso contenuto. Il giocatore ritrova i documenti nell’Inventario narrativo.

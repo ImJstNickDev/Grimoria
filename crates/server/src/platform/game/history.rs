@@ -48,6 +48,15 @@ pub(crate) async fn record_event(
     actor: &GameActor,
     event: GameEvent,
 ) -> Result<Uuid> {
+    record_event_as(tx, campaign, Some(actor.account_id), event).await
+}
+
+pub(crate) async fn record_event_as(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor_id: Option<Uuid>,
+    event: GameEvent,
+) -> Result<Uuid> {
     let (field, created_at, audience_character, audience_joined_at, value) = match event.disclosure
     {
         Some(disclosure) => {
@@ -81,7 +90,7 @@ pub(crate) async fn record_event(
     .bind(campaign)
     .bind(event.session_id)
     .bind(event.character_id)
-    .bind(actor.account_id)
+    .bind(actor_id)
     .bind(event.kind)
     .bind(event.command_id)
     .bind(event.command_id.unwrap_or(id))

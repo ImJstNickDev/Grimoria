@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "grimoria-compendium"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "hex",
  "image",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "grimoria-protocol"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -796,16 +796,18 @@ dependencies = [
 
 [[package]]
 name = "grimoria-server"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "argon2",
  "axum",
  "base64",
+ "futures-util",
  "grimoria-compendium",
  "grimoria-protocol",
  "grimoria-storage",
  "image",
  "rand 0.8.8",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -814,6 +816,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-util",
  "tower",
  "tower-http",
  "url",
@@ -823,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "grimoria-storage"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "sqlx",
  "thiserror",

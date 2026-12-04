@@ -66,3 +66,9 @@ node tests/runtime/narrative-browser.mjs
 ```
 
 La sottocartella `visual` contiene otto schermate e `esito.json`. Includono il telefono a 360×800, la Libreria popolata e una conversazione con due Dungeon Master. Le verifiche coprono pubblico e allegati, sostituzione per destinatario, CD segreta, ricezione e lettura distinte, risposta fisica, coda delle richieste, sostituzione di Forced Live e ritorno alla scheda dopo la riconnessione.
+
+## Qualifica delle sequenze Live
+
+Ripristinare su loopback una fixture v0.5.3 con le identità sintetiche del porto e la relativa scheda in `migration-v050.json`. Applicare le migrazioni e abilitare lo storage privato dei video. In `GRIMORIA_QA_OUT` conservare il JSON della fixture e un video sintetico MP4 H.264/AAC 1280 × 720, 25 fps e 90 secondi con timecode visibile, denominato `timecode.mp4`. È possibile indicare il file con `GRIMORIA_QA_VIDEO`.
+
+Eseguire in ordine `node tests/runtime/synchronized-live.mjs` e `node tests/runtime/live-recovery.mjs` con le variabili del banco Chromium. La prima prova prepara e pubblica la sequenza, confronta i frame restituiti dal browser con la timeline e salva screenshot e campioni. La seconda usa una decisione autoplay simulata e il throttling di rete CDP per verificare lo sblocco, il buffering reale, il recupero e la coda cinematografica.

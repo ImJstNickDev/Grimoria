@@ -8,6 +8,7 @@ pub mod events;
 mod game;
 pub mod live;
 mod narrative;
+pub use narrative::work_playback;
 mod narrative_chat;
 mod narrative_notices;
 mod narrative_rolls;
@@ -17,7 +18,7 @@ mod runtime_timing;
 
 use axum::{
     Json, Router,
-    extract::Request,
+    extract::{MatchedPath, Request},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -209,7 +210,23 @@ fn write_policy(method: &Method, headers: &HeaderMap) -> Result<()> {
 }
 
 async fn boundary(request: Request, next: Next) -> Response {
-    let mut response = match write_policy(request.method(), request.headers()) {
+    let video_upload = request.method() == Method::PUT
+        && request
+            .extensions()
+            .get::<MatchedPath>()
+            .is_some_and(|path| path.as_str() == assets::UPLOAD_PATH)
+        && request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|value| value == "application/octet-stream");
+    let policy = if video_upload {
+        origin_allowed(request.headers())
+            .then_some(())
+            .ok_or_else(Problem::forbidden)
+    } else {
+        write_policy(request.method(), request.headers())
+    };
+    let mut response = match policy {
         Ok(()) => next.run(request).await,
         Err(problem) => problem.into_response(),
     };

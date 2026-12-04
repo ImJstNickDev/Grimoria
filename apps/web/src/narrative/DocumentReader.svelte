@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LocalSequence from './LocalSequence.svelte';
   import { tick } from 'svelte';
   import DocumentReader from './DocumentReader.svelte';
   import { renderBackstory } from '../builder/profile-markdown';
@@ -96,11 +97,15 @@
     <span class="n-meta">{contentKinds[content.kind]}</span>
     <h2>{content.title || 'Senza titolo'}</h2>
   </header>
+  {#if content.kind === 'sequence' && content.sequence}<LocalSequence
+      {campaignId}
+      sequence={content.sequence}
+    />{/if}
   {#if content.markdown}
     {#if content.kind === 'text'}<div class="n-prose n-plain">{content.markdown}</div>
     {:else}<div class="n-prose">{@html renderBackstory(content.markdown)}</div>{/if}
   {/if}
-  {#if content.assets.length}
+  {#if content.kind !== 'sequence' && content.assets.length}
     <div class="n-media" class:n-gallery={content.kind === 'gallery'}>
       {#each content.assets as asset (asset.id)}
         {@const url = '/api/v1' + campaignPath(campaignId) + '/assets/' + encodeURIComponent(asset.id) + '/content'}

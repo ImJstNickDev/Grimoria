@@ -1,6 +1,8 @@
+import type { Playback, Sequence } from './timeline';
 import type { Asset } from '../assets/assets';
 
 export const contentKinds = {
+  sequence: 'Sequenza multimediale',
   text: 'Testo',
   markdown: 'Documento Markdown',
   image: 'Immagine',
@@ -14,6 +16,7 @@ export const noticeModes = {
   important: 'Importante persistente',
   interactive: 'Interattiva',
   forced_dialog: 'Dialogo forzato',
+  cinematic: 'Presentazione cinematografica',
   forced_live: 'Live forzata',
 } as const;
 export type Mode = keyof typeof noticeModes;
@@ -27,7 +30,14 @@ export const defaultNotice = (): NoticePolicy => ({
 export type Reference =
   | { type: 'compendium'; entryId: string; releaseId: string; revision: number; title?: string }
   | { type: 'publication'; publicationId: string; title?: string };
-export type Content = { title: string; kind: Kind; markdown: string; assets: Asset[]; references: Reference[] };
+export type Content = {
+  title: string;
+  kind: Kind;
+  sequence?: Sequence;
+  markdown: string;
+  assets: Asset[];
+  references: Reference[];
+};
 export const blankContent = (): Content => ({
   title: '',
   kind: 'markdown',
@@ -51,6 +61,7 @@ export type Receipt = {
 };
 export type Delivery = Person & { current: boolean; hidden: boolean; revoked: boolean; receipt: Receipt };
 export type Publication = {
+  playbacks?: Playback[];
   id: string;
   documentId: string;
   revisionId: string;
@@ -99,15 +110,25 @@ export function contentPayload(content: Content) {
   return {
     title: content.title.trim(),
     kind: content.kind,
-    markdown: content.markdown,
-    assetIds: content.assets.map((a) => a.id),
+    ...(content.kind === 'sequence' ? { sequence: content.sequence } : {}),
+    markdown: content.kind === 'sequence' ? '' : content.markdown,
+    assetIds:
+      content.kind === 'sequence'
+        ? [...new Set(content.sequence?.segments.flatMap((s) => (s.assetId ? [s.assetId] : [])))]
+        : content.assets.map((a) => a.id),
     references: content.references.map(({ title: _, ...ref }) => ref),
   };
 }
 export function forcedNotice(notices: Notice[]) {
   return notices
-    .filter((n) => !n.deferred && (n.mode === 'forced_dialog' || n.mode === 'forced_live'))
+    .filter(
+      (n) => !n.deferred && (n.mode === 'cinematic' || n.mode === 'forced_dialog' || n.mode === 'forced_live'),
+    )
     .sort(
-      (a, b) => b.priority - a.priority || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+      (a, b) =>
+        Number(b.mode === 'cinematic') - Number(a.mode === 'cinematic') ||
+        b.priority - a.priority ||
+        a.createdAt.localeCompare(b.createdAt) ||
+        a.id.localeCompare(b.id),
     )[0];
 }

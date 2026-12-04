@@ -2,6 +2,8 @@
 mod interactions;
 #[path = "narrative_program/permissions.rs"]
 mod permissions;
+#[path = "narrative_program/playback.rs"]
+mod playback;
 
 use axum::{
     Router,

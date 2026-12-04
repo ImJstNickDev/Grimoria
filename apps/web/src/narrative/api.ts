@@ -26,7 +26,12 @@ export function commandWriter() {
     epoch: string,
     fields: Record<string, unknown>,
   ) {
-    const { expectedRevision: _revision, expectedProgramRevision: _programRevision, ...intent } = fields;
+    const {
+      expectedRevision: _revision,
+      expectedProgramRevision: _programRevision,
+      expectedPlaybackRevision: _playbackRevision,
+      ...intent
+    } = fields;
     const key = JSON.stringify([campaignId, path, method, epoch, intent]);
     if (pending?.key !== key) pending = { key, id: newCommandId(), fields: JSON.parse(JSON.stringify(fields)) };
     const attempt = pending;

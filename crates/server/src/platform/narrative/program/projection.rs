@@ -60,6 +60,8 @@ pub(in crate::platform::narrative) struct Publication {
     created_at: OffsetDateTime,
     notice: narrative_notices::NoticePolicy,
     content: ContentView,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    playbacks: Vec<super::playback::Playback>,
     #[serde(skip_serializing_if = "Option::is_none")]
     receipt: Option<Receipt>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,24 +125,26 @@ pub(in crate::platform::narrative) async fn overview(
 ) -> Result<Json<Overview>> {
     let (mut tx, actor) = narrative_notices::begin(&pool, &headers, campaign).await?;
     let session_id = game::live_session(&mut tx, campaign).await?;
+    // Keep an overview on one Program revision. The player projection does
+    // not expose the campaign revision or changes to independent audiences.
+    let revision = sqlx::query_scalar(
+        "SELECT revision FROM grimoria.narrative_program_revisions
+         WHERE campaign_id = $1 FOR SHARE",
+    )
+    .bind(campaign)
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or(0);
     let mut result = Overview {
         membership_epoch: actor.membership_epoch,
         active_character_id: None,
         session_id,
-        program_revision: 0,
+        program_revision: if actor.is_dm { revision } else { 0 },
         current: None,
         recipients: Vec::new(),
         programs: Vec::new(),
     };
     if actor.is_dm {
-        result.program_revision = sqlx::query_scalar(
-            "SELECT revision FROM grimoria.narrative_program_revisions
-             WHERE campaign_id = $1 FOR SHARE",
-        )
-        .bind(campaign)
-        .fetch_optional(&mut *tx)
-        .await?
-        .unwrap_or(0);
         result.recipients = selectable_audience(&mut tx, campaign).await?;
         let ids: Vec<_> = result
             .recipients
@@ -274,7 +278,16 @@ async fn project(
         revealed_at: row.revealed_at,
         pinned,
     });
-    let content = row.content.0.project(tx, campaign, actor, details).await?;
+    let playbacks = if row.content.0.sequence.is_some() && (details || recipients.is_some()) {
+        super::playback::project(tx, campaign, row.id, actor).await?
+    } else {
+        Vec::new()
+    };
+    let content = row
+        .content
+        .0
+        .project(tx, campaign, actor, details || !playbacks.is_empty())
+        .await?;
     Ok(Publication {
         id: row.id,
         document_id: row.document_id,
@@ -283,6 +296,7 @@ async fn project(
         created_at: row.created_at,
         notice: row.notice.0,
         content,
+        playbacks,
         receipt,
         recipients,
     })

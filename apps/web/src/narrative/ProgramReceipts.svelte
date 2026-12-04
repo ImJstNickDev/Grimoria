@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LiveSequence from './LiveSequence.svelte';
   import { campaignDate } from '../campaigns/api';
   import { commandWriter, message } from './api';
   import { type Publication, type Target } from './model';
@@ -44,6 +45,9 @@
   <time class="n-meta" datetime={publication.createdAt}>
     {campaignDate.format(new Date(publication.createdAt))}
   </time>
+  {#if !administration}{#each publication.playbacks ?? [] as playback (playback.id)}
+      <LiveSequence {campaignId} {epoch} {publication} {playback} {programRevision} {onUpdate} controls />
+    {/each}{/if}
   <ul class="n-list">
     {#each (publication.recipients ?? []).filter((r) => administration || r.current) as person}
       <li>
