@@ -201,7 +201,7 @@
           {@const pickerId = `catalog-lock-${campaignId}-${packId}`}
           <li class="catalog-lock-row">
             <div class="shell-field">
-              <label for={pickerId}>{releases[0].name}</label>
+              <label for={pickerId}>{(candidate ?? active ?? releases[0]).name}</label>
               <select id={pickerId} value={candidate?.id ?? ''} disabled={loading || busy !== undefined} onchange={event => changeRelease(releases, event.currentTarget.value)}>
                 <option value="">Disattivato</option>
                 {#each releases as release (release.id)}
