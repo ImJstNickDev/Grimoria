@@ -166,3 +166,18 @@ fn an_outcome_window_requires_an_operational_effect_and_one_clock() {
     spell["castEffectWindow"]["on"] = json!("automaticAttack");
     assert!(!validate_data("spell", &spell, "/data").is_empty());
 }
+
+#[test]
+fn an_armor_floor_is_a_bounded_effect_contribution() {
+    let mut spell = json!({"level":2,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
+        "components":{"verbal":true},"duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed"]},"concentration":false,
+        "rules":{"version":1,"trigger":"effectApplied","contributions":[
+            {"stat":"armor.class","operation":"minimum","value":{"op":"constant","value":17}}]}});
+    let valid = validate_data("spell", &spell, "/data");
+    assert!(valid.is_empty(), "{valid:?}");
+    spell["rules"]["contributions"][0]["value"]["value"] = json!(31);
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+    spell["rules"]["contributions"][0]["value"]["value"] = json!(17);
+    spell["rules"]["contributions"][0]["stat"] = json!("movement.all");
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+}

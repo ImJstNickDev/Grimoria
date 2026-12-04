@@ -25,7 +25,8 @@
     ],
     "contribution": {
       "armor.class": [
-        "add"
+        "add",
+        "minimum"
       ],
       "movement.walk": [
         "add"

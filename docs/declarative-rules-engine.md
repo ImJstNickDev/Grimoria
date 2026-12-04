@@ -85,3 +85,5 @@ Per esempio un trucchetto Homebrew può dichiarare questi due campi accanto al p
   }
 }
 ```
+
+Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum` e un’espressione costante compresa tra 1 e 30. La soglia si applica dopo i contributi additivi. Per esempio CA 12, scudo +2 e minimo 16 producono 16. Con CA 18 e lo stesso scudo il risultato è 20.

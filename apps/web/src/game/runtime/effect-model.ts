@@ -14,7 +14,8 @@ export function describeEffectModifier(mod: EffectModifier) {
     dexteritySave: 'Svantaggio ai tiri salvezza su Destrezza',
     initiative: 'Svantaggio all’iniziativa',
   })[mod.scope];
-  if (mod.kind === 'speed') return `Velocità +${mod.amount} piedi`;
+  if (mod.kind === 'armorFloor') return `Classe Armatura minima · ${mod.amount}`;
+  if (mod.kind === 'speed') return `Velocità ${mod.amount > 0 ? '+' : ''}${mod.amount} piedi`;
   if (mod.kind === 'speedFactor') return `Velocità · ${mod.amount}%`;
   if (mod.kind === 'speedCap') return `Velocità massima · ${mod.amount} piedi`;
   if ('amount' in mod) {

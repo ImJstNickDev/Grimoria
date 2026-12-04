@@ -5088,6 +5088,16 @@
         {
           "type": "object",
           "properties": {
+            "stat": {"const": "armor.class"},
+            "operation": {"const": "minimum"},
+            "value": {"$ref": "#/$defs/ruleExpr"}
+          },
+          "required": ["stat", "operation", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "stat": {
               "enum": [
                 "armor.class",

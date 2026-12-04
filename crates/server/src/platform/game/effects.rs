@@ -60,6 +60,7 @@ pub(super) fn routes() -> Router<PgPool> {
 )]
 enum Modifier {
     ArmorClass { amount: i32 },
+    ArmorFloor { amount: i32 },
     Initiative { amount: i32 },
     Walk { amount: i32 },
     Speed { amount: i32 },
@@ -103,7 +104,8 @@ impl Modifier {
                 (-20..=20).contains(&amount) && amount != 0
             }
             Self::Walk { amount } => (-300..=300).contains(&amount) && amount != 0,
-            Self::Speed { .. }
+            Self::ArmorFloor { .. }
+            | Self::Speed { .. }
             | Self::SpeedCap { .. }
             | Self::SpeedFactor { .. }
             | Self::Disadvantage { .. }
@@ -131,6 +133,9 @@ impl Modifier {
         match self {
             Self::Disadvantage { scope } if scope.matches(key) => Some((Disadvantage, 0.0)),
             Self::Advantage { scope } if scope.matches(key) => Some((Advantage, 0.0)),
+            Self::ArmorFloor { amount } if key == "armor.class" => {
+                Some((ModifierOperation::Minimum, f64::from(amount)))
+            }
             Self::ArmorClass { amount } if key == "armor.class" => Some((Add, f64::from(amount))),
             Self::Initiative { amount } if key == "initiative" => Some((Add, f64::from(amount))),
             Self::Walk { amount } if key == "movement.walk" => Some((Add, f64::from(amount))),
@@ -694,6 +699,7 @@ pub(in crate::platform) fn apply_statistics(
     }
     for (key, value) in &mut statistics.values {
         let mut caps = Vec::new();
+        let mut floors = Vec::new();
         let mut factors = Vec::new();
         for (effect, (rule, rows)) in effects.iter().zip(&evaluated) {
             let pin = effect.visible_reference(pins);
@@ -730,6 +736,8 @@ pub(in crate::platform) fn apply_statistics(
                 if operation == ModifierOperation::Maximum {
                     // Speed caps apply after speed bonuses regardless of application order.
                     caps.push((change, pin.is_none() && effect.reference.is_some()));
+                } else if operation == ModifierOperation::Minimum {
+                    floors.push((change, pin.is_none() && effect.reference.is_some()));
                 } else if operation == ModifierOperation::Multiply {
                     factors.push((change, pin.is_none() && effect.reference.is_some()));
                 } else {
@@ -740,7 +748,7 @@ pub(in crate::platform) fn apply_statistics(
                 }
             }
         }
-        for (change, hidden) in factors.into_iter().chain(caps) {
+        for (change, hidden) in factors.into_iter().chain(floors).chain(caps) {
             value.apply_runtime_contribution(change);
             if hidden {
                 value.contributions.pop();

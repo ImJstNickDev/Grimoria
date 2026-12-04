@@ -7,7 +7,7 @@ export type DeclaredEffectModifier =
   | {kind: 'armorClass' | 'initiative' | 'walk'; amount: number}
   | {kind: DefenseKind; damageType: Exclude<DamageType, 'generic'> | null};
 export type EffectModifier = DeclaredEffectModifier
-  | {kind: 'speedCap' | 'speed' | 'speedFactor'; amount: number}
+  | {kind: 'armorFloor' | 'speedCap' | 'speed' | 'speedFactor'; amount: number}
   | {kind: 'advantage'; scope: 'initiative'}
   | {kind: 'disadvantage'; scope: 'abilityCheck' | 'attack' | 'dexteritySave' | 'initiative'};
 

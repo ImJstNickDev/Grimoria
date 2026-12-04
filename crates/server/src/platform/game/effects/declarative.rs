@@ -69,6 +69,9 @@ impl Effect {
             .filter_map(|row| {
                 let amount = row.value.as_ref()?.constant_value()?;
                 match row.stat {
+                    Stat::ArmorClass if row.operation == Operation::Minimum => {
+                        Some(Modifier::ArmorFloor { amount })
+                    }
                     Stat::ArmorClass => Some(Modifier::ArmorClass { amount }),
                     Stat::Walk => Some(Modifier::Walk { amount }),
                     Stat::AllSpeeds => Some(Modifier::Speed { amount }),
@@ -165,6 +168,7 @@ pub(super) fn evaluate(
                     scope: row.stat,
                     operation: match row.operation {
                         Operation::Add => ModifierOperation::Add,
+                        Operation::Minimum => ModifierOperation::Minimum,
                         Operation::Advantage => ModifierOperation::Advantage,
                     },
                     amount,
@@ -353,6 +357,28 @@ mod tests {
             unit: None,
             contributions: Vec::new(),
             override_value: None,
+        }
+    }
+
+    #[test]
+    fn armor_floor_applies_after_additions_in_both_orders_without_exposing_a_hidden_source() {
+        let effect = |name, op, n| {
+            json!({"id":Uuid::new_v4(),"operational":true,"reference":{
+            "entryId":format!("spell.atelier.{name}"),"packId":"homebrew.atelier","packVersion":"1.0.0","revision":1},
+            "definition":{"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":op,
+                "value":{"op":"constant","value":n}}]}})
+        };
+        let floor = effect("soft-ward", "minimum", 16);
+        let bonus = effect("shieldward", "add", 2);
+        for effects in [json!([floor, bonus]), json!([bonus, floor])] {
+            for (base, expected) in [(12., 16.), (18., 20.)] {
+                let mut stats = RuntimeStatistics::default();
+                stats.values.insert("armor.class".into(), value(base));
+                apply_statistics(&mut stats, &json!({"effects":effects}), &[]).unwrap();
+                let ac = &stats.values["armor.class"];
+                assert_eq!(ac.value, expected);
+                assert!(ac.contributions.is_empty());
+            }
         }
     }
 
