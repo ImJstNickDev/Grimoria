@@ -20,6 +20,7 @@
   const attackDice = $derived((spell.attackBonusDice ?? [])
     .map(die => `${die.sign === 'subtract' ? '−' : '+'}${die.count}d${die.sides}`).join(' '));
   const attackMode = $derived(spell.attackMode === 'advantage' ? 'Vantaggio' : spell.attackMode === 'disadvantage' ? 'Svantaggio' : '');
+  const consumedParts = $derived((preview.materialBreakdown ?? []).filter(part => part.consumed));
   function damageLabel(type: string) {
     return Object.hasOwn(damageTypes,type) ? damageTypes[type as DamageType] : type;
   }
@@ -34,6 +35,7 @@
     preview.metamagic ? `${magicPoints(preview.metamagic.points)} di metamagia` : '',
     spell.consumeItem ? 'Consuma l’oggetto' : '',
     preview.materialCost ? `Consuma ${preview.materialCost.quantity} ${preview.materialCost.quantity === 1 ? 'componente' : 'componenti'}` : '',
+    consumedParts.length ? `Consuma materiali di ${consumedParts.length} ${consumedParts.length === 1 ? 'tipo' : 'tipi'}` : '',
     preview.payment?.recorded ? 'Disponibilità del turno già registrata' :
       preview.payment?.available ? 'Disponibilità del turno' : '',
   ].filter(Boolean).join(' · '));
@@ -114,6 +116,14 @@
       {@const deferred = preview.deferredMaterial}
       <div><dt>Consumo differito</dt><dd>{deferred.quantity} {deferred.quantity === 1 ? 'componente' : 'componenti'} {materialTiming[deferred.timing]}
         {#if deferred.status === 'settled'} · Registrato{/if}</dd></div>
+    {/if}
+    {#if preview.materialBreakdown?.length}
+      <div class="cast-results"><dt>Componenti materiali</dt><dd>
+        <ul>{#each preview.materialBreakdown as part (part.index)}
+          <li>{part.description} <strong>× {part.quantity}</strong> · {part.fromInventory ? 'Inventario' : 'Al tavolo'}
+            {#if part.consumed} · A consumo{/if}</li>
+        {/each}</ul>
+      </dd></div>
     {/if}
 
     {#if (presentation === 'full' || presentation === 'ledger') && (costs || preview.payment)}

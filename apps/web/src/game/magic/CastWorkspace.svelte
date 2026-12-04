@@ -11,11 +11,12 @@
   import {
     castCommand, previewCast, readCastOptions, readMagicSheet, spellReference,
     type Attestations, type CastResultKind, type PhysicalDie, type PostRollOption, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
-    type CastSelection, type CastTarget,
+    type CastSelection, type CastTarget, type MaterialPartSelection,
   } from './api';
   import {
     castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, materialTiming, resultKinds, rollBounds, spellAbility,
   } from './presentation';
+  import CastMaterialParts from './CastMaterialParts.svelte';
   import CastSummary from './CastSummary.svelte';
   import MetamagicReroll from './MetamagicReroll.svelte';
   import PhysicalDice from './PhysicalDice.svelte';
@@ -50,6 +51,7 @@
   let exceptionReason = $state('');
   let component = $state('');
   let requiredFocusId = $state('');
+  let materialParts = $state<MaterialPartSelection[]>([]);
   let recordedAction = $state<string | undefined>();
   let turnPool = $state<string | undefined>();
   let consumeOptionalMaterial = $state(false);
@@ -81,6 +83,8 @@
   const meta = $derived(metamagicOptions.find(row => referenceKey(row.reference) === metamagic));
   const components = $derived((readingPreview ? chosen?.components : preview?.option.components) ?? chosen?.components);
   const material = $derived(components?.material);
+  const usesMaterialParts = $derived(Boolean(chosen?.components.material?.parts?.length));
+  const perRecipientMaterial = $derived(Boolean(chosen?.components.material?.perRecipientIncludingCaster));
   const activeOption = $derived((readingPreview ? chosen : preview?.option) ?? chosen);
   const requiredFocus = $derived(activeOption?.requiredFocus);
   const requiredFocuses = $derived(requiredFocus ? chosen?.focuses ?? [] : []);
@@ -88,9 +92,9 @@
   const exceptions = $derived(activeOption?.componentExceptions ?? []);
   const canWildShape = $derived(exceptions.some(kind => kind === 'beastCasting2014' || kind === 'beastCasting2024'));
   const occupiedHands = $derived(components?.somatic && !material && exceptions.includes('somaticWithOccupiedHands'));
-  const requiresMaterial = $derived(Boolean(material
+  const requiresMaterial = $derived(Boolean(material && !material.parts?.length
     && (!requiredFocus || material.cost || (material.consumed && (!material.optionalConsumption || consumeOptionalMaterial)))));
-  const compatibleFocuses = $derived(!requiredFocus && material && !material.cost && !(material.consumed && (!material.optionalConsumption || consumeOptionalMaterial))
+  const compatibleFocuses = $derived(!usesMaterialParts && !requiredFocus && material && !material.cost && !(material.consumed && (!material.optionalConsumption || consumeOptionalMaterial))
     ? chosen?.focuses ?? [] : []);
   const materials = $derived(requiresMaterial ? options?.materials ?? [] : []);
   const selectedMaterial = $derived(materials.find(row => component === 'material/' + row.id));
@@ -110,6 +114,8 @@
     const value = described.trim();
     return kind && value ? [...markedTargets, {kind, text: value}] : [...markedTargets];
   });
+  const materialRecipients = $derived(perRecipientMaterial
+    ? 1 + selectedTargets.filter(target => target.kind !== 'self' && target.kind !== 'area').length : 1);
   const targets = $derived(preview?.option.targetLimit ?? chosen?.targetLimit);
   const metaTargetLimit = $derived(meta?.kind === 'careful' ? chosen?.metaProfile?.charismaLimit ?? 0 : meta?.kind === 'heightened' ? 1 : 0);
   const metaTargetIndices = $derived(selectedTargets.flatMap((target,index) =>
@@ -151,7 +157,8 @@
         sequenceComplete: attestations.sequenceComplete || undefined,
       },
       focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
-      materialId: component.startsWith('material/') ? component.slice(9) : undefined,
+      materialId: !usesMaterialParts && component.startsWith('material/') ? component.slice(9) : undefined,
+      materialParts: usesMaterialParts && materialParts.length ? materialParts : undefined,
       consumeOptionalMaterial, metamagic: meta ? [meta.reference] : [], recordedAction, turnPool, reactionId,
       metaChoices: metaTargetLimit > 0 ? {targetIndices:metaTargetIndices} :
         meta?.kind === 'transmuted' ? {fromDamage:damageOrigin || undefined, toDamage:toDamage || undefined} : undefined,
@@ -168,6 +175,7 @@
     const first = available.find(row => row.available && row.mode !== 'ritual') ?? available.find(row => row.available) ?? available[0];
     option = first ? castOptionKey(first) : '';
     component = '';
+    materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
       occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false};
@@ -187,6 +195,7 @@
     chosenMetaTargets = [];
     fromDamage = ''; toDamage = '';
     component = '';
+    materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
       occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false};
@@ -215,6 +224,7 @@
     described = describedTarget && 'text' in describedTarget ? describedTarget.text : '';
     markedTargets = config.targets.filter(target => target !== describedTarget);
     consumeOptionalMaterial = Boolean(config.consumeOptionalMaterial);
+    materialParts = config.materialParts ?? [];
     attestations = {...config.attestations};
     recordedAction = config.recordedAction ?? undefined;
     turnPool = config.turnPool ?? undefined;
@@ -331,7 +341,7 @@
   function sameSelection(stored: CastSelection, chosen: CastSelection) {
     const normalize = (value: CastSelection) =>
       JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
-        Boolean(value.consumeOptionalMaterial),
+        Boolean(value.consumeOptionalMaterial), (value.materialParts ?? []).map(part => [part.index, part.itemId ?? null, Boolean(part.attested)]),
         (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork',
           'castingTime', 'armorTraining', 'sequenceComplete'] as const)
           .map(key => Boolean(value.attestations[key])),
@@ -575,6 +585,11 @@
     return row.available ? ` · ${row.remaining} ${row.remaining === 1 ? 'disponibile' : 'disponibili'}` : ' · Esaurito';
   }
 
+  function updateMaterialPart(choice: MaterialPartSelection) {
+    materialParts = [...materialParts.filter(row => row.index !== choice.index), choice]
+      .filter(row => row.itemId || row.attested).sort((a,b) => a.index - b.index);
+  }
+
   function focusMaterialChoice(event: Event) {
     component = (event.currentTarget as HTMLSelectElement).value;
     attestations.material = false;
@@ -589,6 +604,7 @@
   function chooseWildShape(event: Event) {
     attestations.wildShape = (event.currentTarget as HTMLInputElement).checked;
     component = '';
+    materialParts = [];
     requiredFocusId = '';
     consumeOptionalMaterial = false;
   }
@@ -716,17 +732,18 @@
             <input type="text" maxlength="300" bind:value={exceptionReason} />
           </label>
         {/if}
-        <label><span>Bersagli <span class="optional">(facoltativi)</span></span>
+        <label><span>{perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'} <span class="optional">(facoltativi)</span></span>
           <select aria-label="Bersagli" bind:this={targetControl} value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
             <option value="">Seleziona o descrivi</option>
-            <option value="self">Sé stesso</option>
+            {#if !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
             {#each targetRows as target (target.kind + target.id)}
               <option value={target.kind + '/' + target.id}>{target.name}</option>
             {/each}
             <option value="description">Descrivi un bersaglio</option>
-            <option value="area">Descrivi un punto o un’area</option>
+            {#if !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
           </select>
         </label>
+        {#if perRecipientMaterial}<p class="support">Il lanciatore è già incluso fra i destinatari.</p>{/if}
         {#if targetSelector === 'description' || targetSelector === 'area'}
           <label>{targetSelector === 'area' ? 'Punto o area' : 'Bersaglio descritto'}
             <input type="text" maxlength="500" bind:value={described} placeholder={targetSelector === 'area' ? 'Per esempio, davanti al portone' : 'Per esempio, l’alleata sulla soglia'} />
@@ -768,7 +785,7 @@
         {#if metamagicOptions.length}
           <label><span>Metamagia <span class="optional">facoltativo</span></span>
             <select aria-label="Metamagia" bind:value={metamagic} onchange={() => {
-              component = ''; recordedAction = undefined; turnPool = undefined;
+              component = ''; materialParts = []; recordedAction = undefined; turnPool = undefined;
               chosenMetaTargets = []; fromDamage = ''; toDamage = '';
             }}>
               <option value="">Nessuna</option>
@@ -847,7 +864,11 @@
                 <label class="check"><input type="checkbox" bind:checked={attestations.ownFocusWork} /> Confermo che l’oggetto proviene dalla mia capacità acquisita.</label>
               {/if}
             {/if}
-            {#if material && requiresMaterial}
+            {#if material?.parts?.length}
+              <CastMaterialParts parts={material.parts} items={options.materialPartItems ?? []} selected={materialParts}
+                breakdown={readingPreview ? [] : preview?.materialBreakdown ?? []} recipients={materialRecipients}
+                onchange={updateMaterialPart} />
+            {:else if material && requiresMaterial}
               {#if material.description}<p class="material-name">{material.description}</p>{/if}
               {#if material.cost}<p class="support">Valore richiesto · {formatCoins({[material.cost.currency]: material.cost.amount})}</p>{/if}
               {#if material.consumptionTiming}<p class="support">Consumo · {materialTiming[material.consumptionTiming]}</p>{/if}
@@ -873,7 +894,7 @@
             {/if}
             {#if material?.optionalConsumption}
               <label class="check"><input type="checkbox" bind:checked={consumeOptionalMaterial} onchange={() => { if (component.startsWith('focus/')) component = ''; }} />
-                Consuma la componente.</label>
+                {material.consumptionTiming === 'effectEnd' ? 'Consuma la componente quando termina l’effetto.' : 'Consuma la componente.'}</label>
             {/if}
             {#if material?.consumptionTiming === 'sequenceCompletion'}
               <label class="check"><input type="checkbox" bind:checked={attestations.sequenceComplete} /> Questo lancio conclude la sequenza e consuma il materiale.</label>

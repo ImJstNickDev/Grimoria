@@ -15,6 +15,14 @@ export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: stri
 type ResultTarget = {kind: CastTarget['kind']; id?: string; name: string};
 type Turn = {encounterId: string; participantId: string; actionRevision: number};
 export type MaterialTiming = 'effectEnd' | 'laterUse' | 'sequenceCompletion';
+export type CastMaterial = {id: string; name: string; quantity: number; meetsValue?: boolean | null};
+export type MaterialPart = {
+  description: string; cost?: {amount: number; currency: string}; item?: {target: string}; quantity?: number;
+};
+export type MaterialPartSelection = {index: number; itemId?: string; attested?: boolean};
+export type MaterialBreakdown = {
+  index: number; description: string; quantity: number; recipients: number; fromInventory: boolean; consumed: boolean;
+};
 type Component = {
   description?: string;
   cost?: {amount: number; currency: string};
@@ -22,6 +30,8 @@ type Component = {
   consumed?: boolean;
   optionalConsumption?: boolean;
   consumptionTiming?: MaterialTiming;
+  parts?: MaterialPart[];
+  perRecipientIncludingCaster?: boolean;
 };
 
 export type SpellComponents = {verbal?: boolean; somatic?: boolean; material?: Component | null};
@@ -68,6 +78,7 @@ export type CastSelection = {
   grantChoiceId?: string;
   metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
+  materialParts?: MaterialPartSelection[];
   attestations: Attestations; metamagic: EntryRef[]; turnPool?: string; recordedAction?: string; reactionId?: string; exceptionReason?: string;
 };
 
@@ -78,7 +89,8 @@ export type CastContext = HitPointContext & {
 
 export type CastOptions = CastContext & {
   canCast: boolean; options: CastOption[]; targets: VisibleTarget[];
-  materials: {id: string; name: string; quantity: number; meetsValue?: boolean | null}[]; metamagic: Metamagic[];
+  materials: CastMaterial[]; metamagic: Metamagic[];
+  materialPartItems?: CastMaterial[][];
   requiresInventoryMaterial?: boolean;
 };
 
@@ -96,6 +108,7 @@ export type CastPreview = {
   ready: boolean;
   payment: {pool?: string; available?: boolean; recorded?: string | null; recordedOptions?: {id: string; name?: string}[]} | null;
   materialCost: {id: string; quantity: number} | null;
+  materialBreakdown?: MaterialBreakdown[];
   deferredMaterial?: {status:'pending'|'settled'; timing: 'effectEnd' | 'laterUse'; quantity:number; fromInventory:boolean} | null;
   expectedTurn: Turn | null;
   concentrationId: string | null;
