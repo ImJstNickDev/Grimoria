@@ -165,6 +165,8 @@ struct Participant {
     revision: i32,
     edition: RestEdition,
     needs_exhaustion_recovery_confirmation: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    exhaustion_recovery_blocked: bool,
     short: Vec<Requirement>,
     long: Vec<Requirement>,
 }
@@ -213,12 +215,15 @@ async fn roster(
         .iter()
         .any(Progress::blocks_next_rest);
         let checks = ByKind::new(|kind| requirements(kind, edition, sheet, playable, has_pending));
+        let (needs_exhaustion_recovery_confirmation, exhaustion_recovery_blocked) =
+            exhaustion::rest_attestations(&sheet.state)?;
         participants.push(Participant {
             character_id: sheet.character_id,
             name: candidate.name,
             revision: sheet.revision,
             edition,
-            needs_exhaustion_recovery_confirmation: exhaustion::needs_sustenance(&sheet.state)?,
+            needs_exhaustion_recovery_confirmation,
+            exhaustion_recovery_blocked,
             short: checks.short,
             long: checks.long,
         });

@@ -483,6 +483,9 @@ impl Effect {
             view["exhaustionLevel"] = json!(exhaustion.level);
             view["edition"] = json!(exhaustion.edition);
             view["ruling"] = json!("automatic");
+            if let Some(causes) = exhaustion.view_causes() {
+                view["exhaustionCauses"] = causes;
+            }
         }
         view
     }
@@ -877,6 +880,7 @@ async fn view(
         "sessionId":session_id,
         "canManage":actor.is_dm && (sheet.playable || (sheet.active && exhaustion::level(&sheet.state)? == Some(6))),
         "canRequestConcentrationCheck":can_request_concentration_check,
+        "canResolveExhaustion":actor.is_dm && exhaustion::active(&effects).is_some_and(|value|value.has_locked_cause()),
         "concentration":concentration,
         "concentrationTargets":concentration_targets,
         "exhaustionSources":exhaustion_sources,
@@ -1004,6 +1008,16 @@ enum Operation {
     End {
         effect_id: Uuid,
     },
+    RecordExhaustionCause {
+        effect_id: Option<Uuid>,
+        reference: Option<EntryRef>,
+        exposure: exhaustion::Exposure,
+        total: Option<i32>,
+    },
+    ResolveExhaustionCause {
+        effect_id: Uuid,
+        cause: exhaustion::Cause,
+    },
     EndConcentration {
         concentration_id: Uuid,
     },
@@ -1126,9 +1140,6 @@ async fn command(
             input.operation,
             Operation::Correct { .. } | Operation::End { .. }
         );
-    if !sheet.playable && !correcting_fatal {
-        return Err(Problem::forbidden());
-    }
     let meta = CommandMeta {
         protocol_version: input.protocol_version,
         command_id: input.command_id,
@@ -1145,6 +1156,12 @@ async fn command(
     {
         tx.commit().await?;
         return Ok(Json(outcome));
+    }
+    if !sheet.playable
+        && !correcting_fatal
+        && !matches!(input.operation, Operation::ResolveExhaustionCause { .. })
+    {
+        return Err(Problem::forbidden());
     }
     let session_id = require_session(&mut tx, campaign, input.expected_session_id).await?;
     if input.expected_revision != sheet.revision {
@@ -1262,6 +1279,13 @@ async fn command(
         return Ok(Json(outcome));
     }
     let mut effects = decode_effects(sheet.state.get("effects"))?;
+    let attribution = match &input.operation {
+        Operation::RecordExhaustionCause {
+            exposure, total, ..
+        } => Some(json!({"exposure":exposure,"physicalTotal":total})),
+        Operation::ResolveExhaustionCause { cause, .. } => Some(json!({"resolvedCause":cause})),
+        _ => None,
+    };
     let (kind, previous, next) = match input.operation {
         Operation::Apply { effect } => {
             let mut effect = effect.effect(Uuid::new_v4())?;
@@ -1283,6 +1307,15 @@ async fn command(
             if effect.exhaustion.is_none() && effect.reference == current.reference {
                 effect.exhaustion = current.exhaustion;
             }
+            if let Some(previous) = current.exhaustion {
+                if let Some(value) = &mut effect.exhaustion {
+                    value.preserve_attribution(previous)?;
+                } else if previous.view_causes().is_some() {
+                    return Err(Problem::conflict(
+                        "La correzione deve conservare i livelli attribuiti e la loro edizione.",
+                    ));
+                }
+            }
             effect.concentration_id = effect.concentration_id.or(current.concentration_id);
             effect.concentration |= effect.concentration_id.is_some();
             effect.condition = effect.condition.or(current.condition);
@@ -1303,6 +1336,20 @@ async fn command(
                 .position(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
             ("character.effect_ended", Some(effects.remove(index)), None)
+        }
+        Operation::RecordExhaustionCause {
+            effect_id,
+            reference,
+            exposure,
+            total,
+        } => {
+            let (previous, next) =
+                exhaustion::record_cause(&mut effects, effect_id, reference, exposure, total)?;
+            ("character.exhaustion_exposure_recorded", previous, next)
+        }
+        Operation::ResolveExhaustionCause { effect_id, cause } => {
+            let (previous, next) = exhaustion::resolve_cause(&mut effects, effect_id, cause)?;
+            ("character.exhaustion_cause_resolved", Some(previous), next)
         }
         Operation::EndConcentration { .. }
         | Operation::ResumeConcentration { .. }
@@ -1424,6 +1471,21 @@ async fn command(
         )
         .await?;
     }
+    let snapshot = |effect: Option<&Effect>| {
+        json!(effect.map(|effect| {
+            let mut view = effect.event_snapshot();
+            if let Some(attribution) = &attribution {
+                view["exhaustionLevel"] = json!(effect.exhaustion.map(|value| value.level));
+                view["exhaustionCauses"] = json!(
+                    effect
+                        .exhaustion
+                        .and_then(exhaustion::Exhaustion::view_causes)
+                );
+                view["attribution"] = attribution.clone();
+            }
+            view
+        }))
+    };
     let event_id = record_event(
         &mut tx,
         campaign,
@@ -1433,12 +1495,21 @@ async fn command(
             session_id,
             character_id: Some(character),
             command_id: Some(meta.command_id),
-            before: json!(previous.as_ref().map(Effect::event_snapshot)),
-            after: json!(next.as_ref().map(Effect::event_snapshot)),
+            before: snapshot(previous.as_ref()),
+            after: if next.is_none() && attribution.is_some() {
+                json!({"attribution":attribution,"exhaustionLevel":level})
+            } else {
+                snapshot(next.as_ref())
+            },
             disclosure: None,
         },
     )
     .await?;
+    let mut details = json!({"before":previous,"after":next,
+        "endedEffectIds":ended.iter().map(|e|e.id).collect::<Vec<_>>(),"gameEventId":event_id});
+    if let Some(attribution) = attribution {
+        details["attribution"] = attribution;
+    }
     append_history(
         &mut tx,
         campaign,
@@ -1446,7 +1517,7 @@ async fn command(
         revision,
         actor.account_id,
         kind,
-        json!({"before": previous, "after": next, "endedEffectIds": ended.iter().map(|e|e.id).collect::<Vec<_>>(), "gameEventId": event_id}),
+        details,
     )
     .await?;
     let outcome = json!({"commandId":meta.command_id,"revision":revision,"eventId":event_id});

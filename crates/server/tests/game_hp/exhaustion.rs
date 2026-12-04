@@ -82,6 +82,284 @@ async fn rest(t: &Fixture, confirmed: bool) -> (Value, Value) {
     (t.post(&t.dm, "/rests", input.clone()).await, input)
 }
 
+fn exhaustion_effect(view: &Value) -> &Value {
+    view["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|effect| effect.get("exhaustionLevel").is_some())
+        .unwrap_or(&Value::Null)
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn revised_exhaustion_tracks_mixed_causes_and_recovers_only_eligible_levels(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":18,"maximum":22})).await;
+    let reference = source(&db, &t, "2024").await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let endpoint = format!("/characters/{}/effects", t.character);
+    let edit = async |operation| {
+        t.post(
+            &t.dm,
+            &endpoint,
+            command(&t.get(&t.dm, &endpoint).await, operation),
+        )
+        .await
+    };
+    edit(json!({"kind":"apply","effect":{"name":"Riparo sintetico","description":"","concentration":false,"modifiers":[]}})).await;
+    edit(json!({"kind":"apply","effect":{"name":"","description":"","concentration":false,"modifiers":[],
+        "reference":reference,"exhaustionLevel":1}})).await;
+    let id = exhaustion_effect(&t.get(&t.dm, &endpoint).await)["id"].clone();
+    let exposure = |kind| json!({"kind":"recordExhaustionCause","effectId":id,"exposure":kind});
+    let forbidden = t
+        .request(
+            &t.player,
+            Method::POST,
+            &endpoint,
+            command(&t.get(&t.player, &endpoint).await, exposure("dehydration")),
+        )
+        .await;
+    assert_eq!(forbidden.0, StatusCode::FORBIDDEN);
+    let wrong_edition = command(
+        &t.get(&t.dm, &endpoint).await,
+        json!({"kind":"recordExhaustionCause","effectId":id,"exposure":"halfWater","total":3}),
+    );
+    assert_eq!(
+        t.request(&t.dm, Method::POST, &endpoint, wrong_edition)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let attempt = command(&t.get(&t.dm, &endpoint).await, exposure("dehydration"));
+    let event = t.post(&t.dm, &endpoint, attempt.clone()).await;
+    assert_eq!(t.post(&t.dm, &endpoint, attempt).await, event);
+    edit(json!({"kind":"recordExhaustionCause","effectId":id,"exposure":"limitedFood","total":10}))
+        .await;
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &endpoint).await)["exhaustionLevel"],
+        2
+    );
+    edit(json!({"kind":"recordExhaustionCause","effectId":id,"exposure":"limitedFood","total":9}))
+        .await;
+    edit(exposure("suffocation")).await;
+    edit(exposure("suffocation")).await;
+    let mixed = t.get(&t.player, &endpoint).await;
+    assert_eq!(exhaustion_effect(&mixed)["exhaustionLevel"], 5);
+    assert_eq!(
+        exhaustion_effect(&mixed)["exhaustionCauses"],
+        json!({
+        "dehydration":{"levels":1,"locked":true},"malnutrition":{"levels":1,"locked":true},
+        "suffocation":{"levels":2,"locked":true}})
+    );
+    let (_, input) = rest(&t, false).await;
+    t.post(&t.dm, "/rests", input).await;
+    let level =
+        async || exhaustion_effect(&t.get(&t.player, &endpoint).await)["exhaustionLevel"].clone();
+    assert_eq!(level().await, 4);
+    rest(&t, false).await;
+    assert_eq!(level().await, 4);
+    let resolve = |cause| json!({"kind":"resolveExhaustionCause","effectId":id,"cause":cause});
+    edit(resolve("dehydration")).await;
+    assert_eq!(level().await, 4);
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &endpoint).await)["exhaustionCauses"]["dehydration"]["locked"],
+        false
+    );
+    edit(exposure("dehydration")).await;
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &endpoint).await)["exhaustionCauses"]["dehydration"],
+        json!({"levels":2,"locked":true,"lockedLevels":1})
+    );
+    rest(&t, false).await;
+    assert_eq!(level().await, 4);
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &endpoint).await)["exhaustionCauses"]["dehydration"],
+        json!({"levels":1,"locked":true})
+    );
+    edit(resolve("dehydration")).await;
+    rest(&t, false).await;
+    assert_eq!(level().await, 3);
+    edit(resolve("suffocation")).await;
+    assert_eq!(level().await, 1);
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &endpoint).await)["exhaustionCauses"],
+        json!({"malnutrition":{"levels":1,"locked":true}})
+    );
+    let correction = |level| {
+        json!({"kind":"correct","effectId":id,"effect":{
+      "name":"","description":"","concentration":false,"modifiers":[],"reference":reference,"exhaustionLevel":level}})
+    };
+    edit(correction(2)).await;
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &endpoint).await)["exhaustionCauses"],
+        json!({"malnutrition":{"levels":1,"locked":true}})
+    );
+    edit(correction(1)).await;
+    edit(resolve("malnutrition")).await;
+    rest(&t, false).await;
+    let remaining = t.get(&t.player, &endpoint).await;
+    assert!(exhaustion_effect(&remaining).is_null());
+    assert_eq!(remaining["effects"][0]["name"], "Riparo sintetico");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn classic_water_requires_a_confirmed_save_and_doubles_the_gain_when_already_exhausted(
+    db: PgPool,
+) {
+    let t = Fixture::new(&db, json!({"current":18,"maximum":22})).await;
+    let reference = source(&db, &t, "2014").await;
+    let endpoint = format!("/characters/{}/effects", t.character);
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let edit = async |operation| {
+        t.post(
+            &t.dm,
+            &endpoint,
+            command(&t.get(&t.dm, &endpoint).await, operation),
+        )
+        .await
+    };
+    edit(json!({"kind":"recordExhaustionCause","reference":reference,"exposure":"malnutrition"}))
+        .await;
+    let id = exhaustion_effect(&t.get(&t.dm, &endpoint).await)["id"].clone();
+    edit(json!({"kind":"recordExhaustionCause","effectId":id,"exposure":"halfWater","total":15}))
+        .await;
+    let profile = async || exhaustion_effect(&t.get(&t.player, &endpoint).await).clone();
+    assert_eq!(profile().await["exhaustionLevel"], 1);
+    edit(json!({"kind":"recordExhaustionCause","effectId":id,"exposure":"halfWater","total":14}))
+        .await;
+    assert_eq!(profile().await["exhaustionLevel"], 3);
+    assert_eq!(
+        profile().await["exhaustionCauses"]["dehydration"]["levels"],
+        2
+    );
+    rest(&t, true).await;
+    assert_eq!(profile().await["exhaustionLevel"], 3);
+    edit(json!({"kind":"resolveExhaustionCause","effectId":id,"cause":"dehydration"})).await;
+    let unlocked = profile().await;
+    assert_eq!(unlocked["exhaustionCauses"]["dehydration"]["locked"], false);
+    assert_eq!(
+        unlocked["exhaustionCauses"]["malnutrition"]["locked"],
+        false
+    );
+    rest(&t, false).await;
+    assert_eq!(profile().await["exhaustionLevel"], 3);
+    rest(&t, true).await;
+    assert_eq!(profile().await["exhaustionLevel"], 2);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn resurrection_preserves_attributions_and_rejects_a_still_fatal_total(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":18,"maximum":22})).await;
+    let reference = source(&db, &t, "2024").await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let effects = format!("/characters/{}/effects", t.character);
+    let death = format!("/characters/{}/death", t.character);
+    let revive = format!("{}/resurrection", t.hp());
+    let edit = async |operation| {
+        t.post(
+            &t.dm,
+            &effects,
+            command(&t.get(&t.dm, &effects).await, operation),
+        )
+        .await
+    };
+    edit(json!({"kind":"recordExhaustionCause","reference":reference,"exposure":"malnutrition"}))
+        .await;
+    let id = exhaustion_effect(&t.get(&t.dm, &effects).await)["id"].clone();
+    for _ in 1..5 {
+        edit(json!({"kind":"recordExhaustionCause","effectId":id,"exposure":"malnutrition"})).await;
+    }
+    let fatal = command(
+        &t.get(&t.dm, &effects).await,
+        json!({"kind":"recordExhaustionCause",
+         "effectId":id,"exposure":"malnutrition"}),
+    );
+    let first = t.post(&t.dm, &effects, fatal.clone()).await;
+    assert_eq!(t.post(&t.dm, &effects, fatal).await, first);
+    let pending = t.get(&t.dm, &t.hp()).await;
+    assert_eq!(pending["life"]["state"], "pending");
+    t.post(
+        &t.dm,
+        &death,
+        json!({"revision":pending["revision"],"action":"finalize"}),
+    )
+    .await;
+    let archived = t.get(&t.dm, &t.hp()).await;
+    assert_eq!(archived["resurrection"]["blockedByExhaustion"], true);
+    let resurrection = |view: &Value| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":view["revision"],
+        "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"],
+        "hitPoints":5,"circumstance":"Ritorno sintetico"})
+    };
+    assert_eq!(
+        t.request(&t.dm, Method::POST, &revive, resurrection(&archived))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(t.get(&t.dm, &t.hp()).await["life"]["state"], "finalized");
+    edit(json!({"kind":"resolveExhaustionCause","effectId":id,"cause":"malnutrition"})).await;
+    let receipt = t
+        .post(&t.dm, &revive, resurrection(&t.get(&t.dm, &t.hp()).await))
+        .await;
+    assert_eq!(receipt["exhaustionLevel"], 5);
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &effects).await)["exhaustionCauses"],
+        json!({"malnutrition":{"levels":5,"locked":false}})
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn resurrection_can_reactivate_a_character_with_nonfatal_protected_exhaustion(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":8,"maximum":20})).await;
+    let reference = source(&db, &t, "2024").await;
+    let effects = format!("/characters/{}/effects", t.character);
+    let death = format!("/characters/{}/death", t.character);
+    t.post(&t.dm, "/sessions", json!({})).await;
+    t.post(
+        &t.dm,
+        &effects,
+        command(
+            &t.get(&t.dm, &effects).await,
+            json!({"kind":"recordExhaustionCause","reference":reference,"exposure":"dehydration"}),
+        ),
+    )
+    .await;
+    let current = t.get(&t.dm, &t.hp()).await;
+    let pending = t
+        .post(
+            &t.dm,
+            &death,
+            json!({"revision":current["revision"],"action":"declare"}),
+        )
+        .await;
+    t.post(
+        &t.dm,
+        &death,
+        json!({"revision":pending["revision"],"action":"finalize"}),
+    )
+    .await;
+    let archived = t.get(&t.dm, &t.hp()).await;
+    assert!(
+        archived["resurrection"]
+            .get("blockedByExhaustion")
+            .is_none()
+    );
+    assert_eq!(archived["resurrection"]["exhaustionLevelAfter"], 1);
+    let revived=t.post(&t.dm,&format!("{}/resurrection",t.hp()),json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedRevision":archived["revision"],"expectedSessionId":archived["sessionId"],
+        "expectedMembershipEpoch":archived["membershipEpoch"],"hitPoints":4,"circumstance":"Ritorno sintetico"})).await;
+    assert_eq!(revived["exhaustionLevel"], 1);
+    assert_eq!(t.get(&t.player, &t.hp()).await["life"]["state"], "healthy");
+    assert_eq!(
+        exhaustion_effect(&t.get(&t.player, &effects).await)["exhaustionCauses"],
+        json!({"dehydration":{"levels":1,"locked":true}})
+    );
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn exhaustion_rest_and_physical_rolls_follow_the_condition_edition(db: PgPool) {

@@ -15,6 +15,8 @@ pub(super) fn routes() -> Router<PgPool> {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Capacity {
     maximum: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    blocked_by_exhaustion: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     exhaustion_level_after: Option<u8>,
 }
@@ -29,10 +31,12 @@ pub(super) fn capacity(context: &HpContext<'_>) -> Result<Option<Capacity>> {
     }
     let previous = exhaustion::level(&state)?;
     exhaustion::recover_at_resurrection(&mut state)?;
+    let exhaustion_after = exhaustion::level(&state)?;
     Ok(Some(Capacity {
         maximum: exhaustion::maximum(context.base_maximum, state.get("effects"))?,
+        blocked_by_exhaustion: exhaustion_after == Some(6),
         exhaustion_level_after: if previous.is_some() {
-            Some(exhaustion::level(&state)?.unwrap_or(0))
+            Some(exhaustion_after.unwrap_or(0))
         } else {
             None
         },
@@ -102,6 +106,11 @@ async fn command(
     .await?;
     let exhaustion_before = exhaustion::level(&state)?;
     exhaustion::recover_at_resurrection(&mut state)?;
+    if exhaustion::level(&state)? == Some(6) {
+        return Err(Problem::conflict(
+            "Attesta la risoluzione necessaria sul pannello Effetti per ridurre l’Esaurimento fatale.",
+        ));
+    }
     let maximum = exhaustion::maximum(context.base_maximum, state.get("effects"))?;
     if input.hit_points == 0 || input.hit_points > maximum {
         return Err(Problem::bad(&format!(
