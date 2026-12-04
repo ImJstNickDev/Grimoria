@@ -620,6 +620,9 @@
           "minLength": 1,
           "maxLength": 160
         },
+        "excludeOwned": {
+          "type": "boolean"
+        },
         "entry": {
           "$ref": "#/$defs/catalogRef"
         },
@@ -644,6 +647,7 @@
           "minItems": 1
         }
       },
+      "dependentRequired": {"excludeOwned": ["entry"]},
       "additionalProperties": false,
       "required": [
         "id"

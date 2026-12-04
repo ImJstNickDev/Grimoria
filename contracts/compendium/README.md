@@ -6,6 +6,8 @@ Un background 2024 senza aumenti di caratteristica dichiara `originAbilityIncrea
 
 Il documento canonico contiene `manifest` ed `entries`. Nell’archivio ZIP i valori delle due proprietà occupano rispettivamente `manifest.json` ed `entries.json`. Il manifest può dichiarare un elenco `assets` con percorsi relativi sotto `assets/` e digest SHA-256 esadecimali minuscoli. Ogni asset dichiarato deve essere presente e verificabile. Il percorso occupa al massimo 1024 byte UTF-8.
 
+Una scelta esplicita può dichiarare `excludeOwned: true` sull’opzione che contiene un riferimento `entry`. Il Builder rende indisponibile l’opzione già acquisita nelle scelte successive e conserva la selezione storica. La verifica si applica al riferimento acquisito nella scheda.
+
 ## Identità, provenienza e lingue
 
 La release di un pacchetto è la coppia `id`, `version`. La versione segue SemVer e le dipendenze fissano una release esatta. Ogni fonte ha una chiave, un nome editoriale, una famiglia e un’edizione. Gli identificativi indicizzati di pacchetto, fonte e voce e le versioni hanno un massimo di 256 caratteri ASCII, per consentire anche gli indici composti del catalogo. La famiglia accomuna le varianti dello stesso libro. Ogni voce dichiara la propria fonte, anche se il pacchetto contiene più manuali.
