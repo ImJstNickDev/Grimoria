@@ -8,6 +8,8 @@
     "grimoria:armor/light": {"source": "category", "kind": "armor", "category": "light"},
     "grimoria:armor/medium": {"source": "category", "kind": "armor", "category": "medium"},
     "grimoria:armor/heavy": {"source": "category", "kind": "armor", "category": "heavy"},
+    "grimoria:implement/wand": {"source": "declared"},
+    "grimoria:focus/thieves-tools": {"source": "declared"},
     "grimoria:focus/arcane": {"source": "declared"},
     "grimoria:focus/druidic": {"source": "declared"},
     "grimoria:focus/holy": {"source": "declared"},

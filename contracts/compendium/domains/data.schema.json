@@ -1556,6 +1556,22 @@
             }
           ]
         },
+        "supersedes": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^feature\\.[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$",
+              "x-target-kinds": [
+                "feature"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "additionalProperties": false
+        },
         "onNegated": {
           "enum": [
             "redirect",
@@ -1607,6 +1623,9 @@
           "items": {
             "$ref": "#/$defs/spellGrant"
           }
+        },
+        "castingException": {
+          "$ref": "#/$defs/castingException"
         }
       },
       "additionalProperties": false
@@ -1648,6 +1667,9 @@
           "items": {
             "$ref": "#/$defs/spellGrant"
           }
+        },
+        "castingException": {
+          "$ref": "#/$defs/castingException"
         }
       },
       "additionalProperties": false
@@ -1692,6 +1714,9 @@
           "items": {
             "$ref": "#/$defs/spellGrant"
           }
+        },
+        "castingException": {
+          "$ref": "#/$defs/castingException"
         }
       },
       "additionalProperties": false
@@ -2338,6 +2363,9 @@
           "items": {
             "$ref": "#/$defs/spellGrant"
           }
+        },
+        "castingException": {
+          "$ref": "#/$defs/castingException"
         }
       },
       "additionalProperties": false
@@ -4333,6 +4361,9 @@
     "condition": {
       "type": "object",
       "properties": {
+        "effectLifecycle": {
+          "$ref": "#/$defs/effectLifecycle"
+        },
         "effects": {
           "type": "array",
           "items": {
@@ -5153,11 +5184,54 @@
               "grimoria:focus/druidic",
               "grimoria:focus/holy",
               "grimoria:focus/instrument",
-              "grimoria:focus/artisan-tool"
+              "grimoria:focus/artisan-tool",
+              "grimoria:focus/thieves-tools"
             ]
           },
-          "maxItems": 5,
+          "maxItems": 6,
           "uniqueItems": true
+        },
+        "requiredFocus": {
+          "type": "object",
+          "properties": {
+            "proficientTool": {
+              "const": true
+            },
+            "alternative": {
+              "enum": [
+                "infusedItem",
+                "replicatedWandOrWeapon"
+              ]
+            },
+            "alternativeFeature": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^feature\\.",
+                  "x-target-kinds": [
+                    "feature"
+                  ]
+                }
+              },
+              "required": [
+                "target"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "proficientTool"
+          ],
+          "dependentRequired": {
+            "alternative": [
+              "alternativeFeature"
+            ],
+            "alternativeFeature": [
+              "alternative"
+            ]
+          }
         }
       },
       "required": [
@@ -5444,6 +5518,21 @@
             "normal",
             "none"
           ]
+        },
+        "focusTags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "grimoria:focus/arcane",
+              "grimoria:focus/druidic",
+              "grimoria:focus/holy",
+              "grimoria:focus/instrument",
+              "grimoria:focus/artisan-tool",
+              "grimoria:focus/thieves-tools"
+            ]
+          },
+          "maxItems": 6,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -5582,6 +5671,53 @@
         "version": {
           "const": 1
         },
+        "castingRestriction": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "verbalUnavailable",
+                "slowCast2014",
+                "slowCast2024"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "recoveryRestriction": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "noLongRestHealingOrExhaustion",
+                "exhaustionFloorOne"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "wholeTargetInside": {
+          "type": "object",
+          "properties": {
+            "thunderImmunity": {
+              "type": "boolean"
+            },
+            "deafened": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "thunderImmunity",
+            "deafened"
+          ],
+          "additionalProperties": false
+        },
         "armorClass": {
           "type": "object",
           "properties": {
@@ -5608,7 +5744,10 @@
           "type": "object",
           "properties": {
             "kind": {
-              "const": "restrictMovementAndActions"
+              "enum": [
+                "restrictMovementAndActions",
+                "incapacitatedAndZeroSpeed"
+              ]
             },
             "until": {
               "const": "endOfTargetNextTurn"
@@ -5670,6 +5809,65 @@
       ],
       "additionalProperties": false,
       "minProperties": 2
+    },
+    "castingException": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "enum": [
+            "somaticWithOccupiedHands",
+            "beastCasting2014",
+            "beastCasting2024",
+            "ignoreOrdinaryComponents"
+          ]
+        },
+        "class": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^class\\.",
+              "x-target-kinds": [
+                "class"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "kind"
+      ],
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "beastCasting2014",
+              "ignoreOrdinaryComponents"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "class"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "class"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   },
   "x-entry-kinds": [

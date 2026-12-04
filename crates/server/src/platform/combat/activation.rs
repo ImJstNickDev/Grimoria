@@ -133,6 +133,15 @@ impl AbilityCombat {
             .then_some((encounter.id, encounter.frontier))
     }
 
+    pub(in crate::platform) fn own_cast_round(&self) -> Option<(Uuid, i32)> {
+        let (encounter, _) = self.casting_boundary()?;
+        self.encounter
+            .enc
+            .turn_members
+            .contains(&self.turn().participant_id)
+            .then_some((encounter, self.encounter.enc.round))
+    }
+
     pub(in crate::platform) fn until_next_start(&self, character: Uuid) -> Duration {
         self.casting_boundary().map_or_else(
             || Duration::unanchored(character, 1),

@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::{Pack, ValidationError};
 
+pub const WEAPON: &str = "grimoria:equipment/weapon";
 pub const SHIELD: &str = "grimoria:equipment/shield";
 pub const ARMOR: &str = "grimoria:equipment/armor";
 

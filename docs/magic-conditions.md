@@ -20,6 +20,16 @@ Il giocatore può indicare sé stesso, un partecipante visibile o una descrizion
 
 Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel libro anche quando la preparazione ordinaria non lo comprende. Il giocatore attesta il tempo aggiuntivo trascorso al tavolo. Una bacchetta con cariche proprie indica i livelli autorizzati e i rispettivi costi. I materiali con valore minimo si verificano sul bene, senza addebitare quel valore al portamonete.
 
+## Scegliere una modalità e la metamagia
+
+Lo stesso incantesimo può comparire come preparato dalla classe e concesso da un privilegio. Nel dettaglio scegli la fonte. L’uso gratuito legge gli utilizzi della concessione, il lancio da oggetto usa le cariche o consuma l’esemplare secondo il pack. Un trucchetto può aumentare il numero di dadi al livello del personaggio. Gli slot ordinari e di patto usano il livello effettivamente speso. Il Dungeon Master può autorizzare un’eccezione motivata dalla scheda.
+
+Per una magia con più destinatari indica chi la riceve. Per più proiettili puoi assegnarne diversi alla stessa creatura. La conferma confronta l’assegnazione con il limite effettivo, anche dopo l’upcast. Se il tavolo usa miniature, puoi descrivere una zona o un bersaglio. Il riepilogo privato del Dungeon Master conserva insieme dichiarazione, risultati ed eventuali sostituzioni di dadi.
+
+Una scheda con metamagia acquisita vede le opzioni compatibili nella preparazione. Una trasmutazione richiede il tipo originale e il tipo sostitutivo. Per influire sui tiri salvezza scegli i destinatari pertinenti. La fonte determina durata, portata, componenti, punti e fase di utilizzo. Per ritirare dadi di danno o un attacco mancato comunica prima i dadi fisici originali, poi quelli sostitutivi. Entrambi i risultati restano associati allo stesso lancio. La conferma usa le riserve autorizzate per la metamagia.
+
+Quando è in corso il combattimento puoi associare un’azione già registrata al cast. Per il regolamento 2014 i vincoli del lancio con azione bonus considerano anche gli altri lanci del turno. Nel 2024 il controllo sullo slot riguarda gli slot effettivamente consumati durante quel turno. Il Dungeon Master e il giocatore possono continuare a risolvere al tavolo gli attacchi, le distanze e le circostanze non rappresentate digitalmente.
+
 ## Intervento prima della risoluzione
 
 Un lancio che richiede una finestra di intervento passa dalla bozza all’annuncio. L’annuncio impegna il lancio, il costo del turno e le risorse. Il Dungeon Master indica sulla scheda del possibile reagente l’evento osservato. Per un lancio digitale seleziona l’intenzione annunciata. Per un lancio avvenuto al tavolo indica il livello originario.

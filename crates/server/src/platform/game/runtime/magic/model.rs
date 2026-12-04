@@ -49,7 +49,17 @@ pub(super) struct Attestations {
     #[serde(default)]
     pub ritual_time: bool,
     #[serde(default)]
+    pub casting_time: bool,
+    #[serde(default)]
     pub table_turn: bool,
+    #[serde(default)]
+    pub wild_shape: bool,
+    #[serde(default)]
+    pub occupied_by_weapon_or_shield: bool,
+    #[serde(default)]
+    pub tool_proficiency: bool,
+    #[serde(default)]
+    pub own_focus_work: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -113,6 +123,8 @@ pub(super) struct OptionView {
     pub attack_mode: &'static str,
     pub formula: Option<Roll>,
     pub casting_time: Value,
+    pub additional_casting_minutes: u8,
+    pub requires_casting_time_attestation: bool,
     pub components: Value,
     pub range: Value,
     pub duration: Value,
@@ -121,6 +133,8 @@ pub(super) struct OptionView {
     pub meta_profile: grimoria_compendium::magic::SpellTraits,
     pub effective_level: u8,
     pub focuses: Vec<Value>,
+    pub required_focus: Option<grimoria_compendium::magic::RequiredFocus>,
+    pub component_exceptions: Vec<String>,
     pub target_limit: Option<Value>,
     pub compatible_metamagic: Vec<EntryRef>,
 }

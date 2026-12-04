@@ -98,6 +98,14 @@ docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
 
 Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
+### Aggiornamento dalla v0.5.9 per Magic & Conditions
+
+Prima dell’aggiornamento ferma le scritture e salva insieme database PostgreSQL, volume `media-data`, configurazione Compose e indici dei pack privati. Verifica che il dump sia leggibile con `pg_restore --list` e che i file del volume corrispondano al backup. Per provare l’aggiornamento, ripristina una copia su volumi separati. [Backup e ripristino](media.md#backup-e-ripristino)
+
+Dopo la pubblicazione, fissa `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.10` in `.env`. Esegui `docker compose pull` e `docker compose up -d --wait`. Controlla l’uscita di `migrate`, `/health/ready` e la versione su `/api/v1/status`. Riapri schede, risorse, inventari, vecchi effetti, incontri, asset ed esecuzioni narrative. Le concentrazioni annotate in precedenza conservano la loro annotazione. I nuovi lanci generano il collegamento operativo.
+
+Verifica i digest dei nuovi ZIP privati contro il loro indice. L’Owner importa insieme archivi e dipendenze. Il Dungeon Master aggiorna il lock della campagna, poi verifica l’anteprima sulle singole schede prima di autorizzarne la migrazione. Conserva gli archivi precedenti per i riferimenti ancora acquisiti. Per un ripristino usa la versione v0.5.9 insieme al backup congiunto su volumi separati. [Procedura di importazione](../contracts/compendium/import.md)
+
 ### Aggiornare alla v0.5.9
 
 Ferma il servizio applicativo. Conserva la configurazione Compose e un backup congiunto del database e di `media-data`. Verifica il dump con `pg_restore --list` e la leggibilità dei media. Conserva anche gli indici, i digest e gli ZIP distribuiti dei manuali privati. [Backup e ripristino](media.md#backup-e-ripristino)

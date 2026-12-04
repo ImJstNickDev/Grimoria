@@ -98,3 +98,24 @@ fn metamagic_eligibility_respects_scope_revisions_and_physical_dice() {
         .permits(A::Transmuted, E::Classic)
     );
 }
+
+#[test]
+fn registered_domain_adapters_point_to_existing_pack_contracts() {
+    let registry: serde_json::Value =
+        serde_json::from_str(include_str!("../../../contracts/rules/registry.v1.json")).unwrap();
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../contracts/compendium/domains/data.schema.json"
+    ))
+    .unwrap();
+    for (name, adapter) in registry["domainAdapters"].as_object().unwrap() {
+        if let Some(path) = adapter["schema"].as_str() {
+            let fragment = path
+                .strip_prefix("../compendium/domains/data.schema.json#")
+                .expect(name);
+            assert!(
+                schema.pointer(fragment).is_some(),
+                "{name} references an absent contract"
+            );
+        }
+    }
+}

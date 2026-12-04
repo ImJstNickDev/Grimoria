@@ -188,6 +188,14 @@ pub(super) async fn options(
         .map(serde_json::from_value)
         .transpose()
         .map_err(|_| Problem::conflict("La formula acquisita non è valida."))?;
+    let exceptions = components::acquired(tx, &pins, &sheet.report).await?;
+    let trained: BTreeSet<_> = rest_rules::rest_choice::permanent_training(&sheet.report)
+        .chain(rest_rules::rest_choice::temporary_training(
+            &sheet.state,
+            &sheet.report,
+            &pins,
+        ))
+        .collect();
     let mut rows = Vec::new();
     for row in policies {
         let src = sources
@@ -206,25 +214,24 @@ pub(super) async fn options(
             .as_ref()
             .and_then(|a| value(&format!("ability.{a}.modifier")));
         let bonus = modifier.zip(value("proficiency.bonus")).map(|(a, b)| a + b);
-        let focuses: Vec<_> = gear
-            .iter()
-            .filter(|i| {
-                i.visible
-                    && i.equipped
-                    && policy
-                        .focus_tags
-                        .iter()
-                        .map(String::as_str)
-                        .chain(["grimoria:equipment/component-pouch"])
-                        .any(|tag| {
-                            grimoria_compendium::semantic::equipment_has_tag(
-                                &i.definition["mechanics"],
-                                tag,
-                            )
-                        })
-            })
-            .map(|i| json!({"id":i.id,"name":i.name}))
-            .collect();
+        let mut required_focus = policy.required_focus;
+        if let Some(required) = &mut required_focus
+            && required.alternative_feature.is_some()
+        {
+            let allowed:Option<(Uuid,String)>=sqlx::query_as("SELECT target_release_id,target_entry_id FROM grimoria.catalog_relations WHERE release_id=$1 AND entry_id=$2 AND kind='/spellcasting/castPolicy/requiredFocus/alternativeFeature/target'")
+                .bind(src.release_id).bind(&src.entry_id).fetch_optional(&mut **tx).await?;
+            if !allowed.is_some_and(|(id, entry)| {
+                pins.iter().any(|p| {
+                    p.release_id == id
+                        && p.entry_id == entry
+                        && resources::acquired(p, &sheet.report).is_some()
+                })
+            }) {
+                required.alternative = None;
+            }
+        }
+        let focuses =
+            components::focuses(&gear, &policy.focus_tags, required_focus.as_ref(), &trained);
         let mut add = |mode: Mode, rank: u8, pool: Option<&Pool>| {
             let (duration, concentration) = grimoria_compendium::magic::duration_at(&data, rank);
             rows.push(OptionView {
@@ -244,6 +251,8 @@ pub(super) async fn options(
                 meta_profile: Default::default(),
                 effective_level: rank,
                 applies_effect: false,
+                additional_casting_minutes: 0,
+                requires_casting_time_attestation: false,
                 attack_mode: "normal",
                 attack_bonus_dice: vec![],
                 ability: src.casting_ability.clone(),
@@ -258,6 +267,8 @@ pub(super) async fn options(
                 duration: duration.clone(),
                 concentration,
                 focuses: focuses.clone(),
+                required_focus: required_focus.clone(),
+                component_exceptions: Vec::new(),
                 target_limit: None,
                 compatible_metamagic: Vec::new(),
             });
@@ -293,7 +304,15 @@ pub(super) async fn options(
         }
     }
     for origin in alternative.iter().filter(|a| &a.spell == spell) {
-        rows.extend(origin.options(level, &pools, &stats, &data, formula.as_ref(), char_level)?);
+        let mut granted =
+            origin.options(level, &pools, &stats, &data, formula.as_ref(), char_level)?;
+        if origin.item_id().is_none() {
+            let implements = components::focuses(&gear, &origin.focus_tags(), None, &trained);
+            for mode in &mut granted {
+                mode.focuses = implements.clone();
+            }
+        }
+        rows.extend(granted);
     }
     let metamagic = alternatives::metamagic(tx, sheet, &pins, &pools).await?;
     let attack = &stats.values["roll.attack"];
@@ -308,6 +327,25 @@ pub(super) async fn options(
         crate::platform::game::effects::CheckScope::Attack,
     )?;
     for option in &mut rows {
+        option.additional_casting_minutes = if option.mode == Mode::Ritual { 10 } else { 0 };
+        option.requires_casting_time_attestation = option.mode == Mode::Ritual
+            || matches!(
+                option.casting_time["unit"].as_str(),
+                Some("round" | "minute" | "hour" | "day" | "special")
+            )
+            || option.casting_time["amount"]
+                .as_u64()
+                .is_some_and(|n| n > 1);
+
+        if option.required_focus.is_some() && option.components.get("material").is_none() {
+            option.components["material"] =
+                json!({"description":"Strumento richiesto dalla fonte di lancio."});
+        }
+        option.component_exceptions = exceptions
+            .iter()
+            .filter(|(class, _)| class.as_ref().is_none_or(|r| r == &option.source))
+            .map(|(_, kind)| kind.clone())
+            .collect();
         option.meta_profile = grimoria_compendium::magic::SpellTraits::read(
             &data,
             option.level,
@@ -362,6 +400,7 @@ pub(super) async fn options(
         None
     };
     let mut materials = Vec::new();
+    let spell_release_id = release;
     if let Some((release, entry)) = &material {
         let wanted: EntryRef = {
             let (pack_id,pack_version,revision):(String,String,i32)=sqlx::query_as("SELECT pack_id,version,revision FROM grimoria.catalog_entry_details WHERE release_id=$1 AND entry_id=$2")
@@ -373,6 +412,18 @@ pub(super) async fn options(
                 entry_id: entry.clone(),
             }
         };
+        // A declared price is comparable only when both values use the same
+        // exact currency. PostgreSQL numeric preserves fractional coin amounts.
+        let meets_value:Option<bool>=sqlx::query_scalar("SELECT CASE
+            WHEN sp.entry#>'{data,components,material,cost}' IS NULL THEN true
+            WHEN (a.target_release_id,a.target_entry_id)=(b.target_release_id,b.target_entry_id)
+            THEN (mat.entry#>>'{data,cost,amount}')::numeric * COALESCE((sp.entry#>>'{data,components,material,quantity}')::integer,1)
+                >= (sp.entry#>>'{data,components,material,cost,amount}')::numeric END
+            FROM grimoria.catalog_entry_details sp JOIN grimoria.catalog_entry_details mat ON mat.release_id=$3 AND mat.entry_id=$4
+            LEFT JOIN grimoria.catalog_relations a ON a.release_id=sp.release_id AND a.entry_id=sp.entry_id AND a.kind='/components/material/cost/currency/target'
+            LEFT JOIN grimoria.catalog_relations b ON b.release_id=mat.release_id AND b.entry_id=mat.entry_id AND b.kind='/cost/currency/target'
+            WHERE sp.release_id=$1 AND sp.entry_id=$2").bind(spell_release_id).bind(&spell.entry_id).bind(release).bind(entry)
+            .fetch_one(&mut **tx).await?;
         use crate::platform::game::inventory::{self, Field};
         for item in inventory.owned() {
             if resources::read_reference(&item.definition["reference"]).as_ref() != Some(&wanted)
@@ -383,7 +434,15 @@ pub(super) async fn options(
                 continue;
             }
             let view = inventory::view_item(tx, campaign, actor, item).await?;
-            materials.push(json!({"id":item.id,"quantity":item.quantity,"name":view["name"]}));
+            let valuation =
+                if inventory::has_property_access(tx, campaign, actor, item, Field::Mechanics)
+                    .await?
+                {
+                    meets_value
+                } else {
+                    None
+                };
+            materials.push(json!({"id":item.id,"quantity":item.quantity,"name":view["name"],"meetsValue":valuation}));
         }
     }
     Ok(Options {

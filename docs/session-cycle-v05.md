@@ -145,16 +145,16 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | CHR | [#276](https://github.com/ImJstNickDev/Grimoria/issues/276) · Player · Collegare Scheda, Mappa, RTDungeon e Live alla sessione | Pool |
 | CHR | [#382](https://github.com/ImJstNickDev/Grimoria/issues/382) · Character · Ciclo di vita, morte definitiva e archiviazione | Pool |
 | RUL | [#98](https://github.com/ImJstNickDev/Grimoria/issues/98) · Rules · PF, danni tipizzati e generici, cure e PF temporanei | v0.5.0 |
-| RUL | [#99](https://github.com/ImJstNickDev/Grimoria/issues/99) · Magia · Comunicare al DM lancio, bersagli scelti e risultati | Pool |
-| RUL | [#100](https://github.com/ImJstNickDev/Grimoria/issues/100) · Magia · Lancio confermato, slot, upcast e modalità alternative | Pool |
+| RUL | [#99](https://github.com/ImJstNickDev/Grimoria/issues/99) · Magia · Comunicare al DM lancio, bersagli scelti e risultati | v0.5.10 |
+| RUL | [#100](https://github.com/ImJstNickDev/Grimoria/issues/100) · Magia · Lancio confermato, slot, upcast e modalità alternative | v0.5.10 |
 | RUL | [#101](https://github.com/ImJstNickDev/Grimoria/issues/101) · Rules · Motore risorse, consumi, recuperi e conversioni | Pool |
 | RUL | [#102](https://github.com/ImJstNickDev/Grimoria/issues/102) · Rules · Riposi dichiarati dal DM, recuperi e scelte contestuali | v0.5.2 |
-| RUL | [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Rules · Effetti e condizioni con modificatori effettivi | Pool |
+| RUL | [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Rules · Effetti e condizioni con modificatori effettivi | v0.5.10 |
 | RUL | [#104](https://github.com/ImJstNickDev/Grimoria/issues/104) · Rules · Scadenze degli effetti legate ai turni | v0.5.8 |
 | RUL | [#381](https://github.com/ImJstNickDev/Grimoria/issues/381) · Rules · Fondare il registro verificabile di copertura | v0.5.0 |
 | RUL | [#383](https://github.com/ImJstNickDev/Grimoria/issues/383) · Rules · Tiri salvezza contro morte e stabilizzazione | Pool |
-| RUL | [#384](https://github.com/ImJstNickDev/Grimoria/issues/384) · Magia · Componenti, focus, modalità di lancio e metamagia | Pool |
-| RUL | [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Rules · Concentrazione e richieste automatiche di tiro | Pool |
+| RUL | [#384](https://github.com/ImJstNickDev/Grimoria/issues/384) · Magia · Componenti, focus, modalità di lancio e metamagia | v0.5.10 |
+| RUL | [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Rules · Concentrazione e richieste automatiche di tiro | v0.5.10 |
 | RUL | [#386](https://github.com/ImJstNickDev/Grimoria/issues/386) · Rules · Consultazione armi e action economy dinamica | v0.5.8 |
 | RUL | [#387](https://github.com/ImJstNickDev/Grimoria/issues/387) · Rules · Completare e qualificare la copertura del corpus v0.5 | Pool |
 | INV | [#106](https://github.com/ImJstNickDev/Grimoria/issues/106) · Inventario · Assegnazioni DM di oggetti e valuta | v0.5.7 |
@@ -231,6 +231,6 @@ Il tavolo ha dato precedenza alle fondamenta dichiarative. La piattaforma interp
 
 Il perimetro del corpus comprende anche *Ravenloft: The Horrors Within* e *Van Richten’s Guide to Ravenloft*. Generazione, fonti ed evidenze puntuali vivono nel Git privato. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
 
-Il ciclo mantiene in pool Magia, Concentrazione, gli effetti generali, le primitive e le conseguenze narrative, la shell e la parità del corpus. Gli obblighi di recupero #420–#425 restano aperti fino alle prove dei relativi comportamenti. L’audit può aggiungere famiglie senza assegnare versioni future.
+Alla chiusura della v0.5.9 rimanevano in pool Magia, Concentrazione, gli effetti generali, le primitive e le conseguenze narrative, la shell e la parità del corpus. Gli obblighi di recupero #420–#425 restano aperti fino alle prove dei relativi comportamenti. L’audit può aggiungere famiglie senza assegnare versioni future.
 
 Il percorso successivo dipende dalle prove del corpus e da una nuova selezione del tavolo. Le reazioni prima del danno si possono raggruppare con le intenzioni differite e le richieste fisiche. Un secondo gruppo collega le risorse degli esemplari agli eventi di recupero. Le capacità che coinvolgono due partecipanti richiedono identità del beneficiario, privacy e consumo al tiro pertinente. L’impatto minimo dei riscontri è un obbligo per ciascuna delle prime tre famiglie censite e due obblighi distinti per gli oggetti con ricariche variabili o limite finale. Il tracker conserva l’estensione ancora da riesaminare. [Creature e azioni leggendarie](https://github.com/ImJstNickDev/Grimoria/issues/453) · [Riduzione prima del danno](https://github.com/ImJstNickDev/Grimoria/issues/454) · [Aiutare un altro partecipante](https://github.com/ImJstNickDev/Grimoria/issues/455) · [Ricariche degli esemplari](https://github.com/ImJstNickDev/Grimoria/issues/456)

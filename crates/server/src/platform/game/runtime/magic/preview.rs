@@ -172,12 +172,23 @@ pub(super) async fn evaluate(
         };
         targets.push(row);
     }
+    components::apply_exceptions(&mut option, selection, &mut missing);
+    if option.components["material"].is_null() {
+        option.required_focus = None;
+    }
     let attest = &selection.attestations;
     if option.components["verbal"] == true && !attest.voice {
         missing.push("Conferma la disponibilità della voce.");
     }
+    let occupied_ok = attest.occupied_by_weapon_or_shield
+        && option.components["material"].is_null()
+        && option
+            .component_exceptions
+            .iter()
+            .any(|e| e == "somaticWithOccupiedHands");
     if (option.components["somatic"] == true || !option.components["material"].is_null())
         && !attest.hands
+        && !occupied_ok
     {
         missing.push("Conferma l’uso delle mani per le componenti richieste.");
     }
@@ -197,6 +208,7 @@ pub(super) async fn evaluate(
         return Err(Problem::bad("Questa modalità non richiede un materiale."));
     }
     if selection.focus_id.is_some()
+        && option.required_focus.is_none()
         && (material.is_null()
             || material.get("cost").is_some()
             || consume
@@ -207,14 +219,22 @@ pub(super) async fn evaluate(
         ));
     }
     if let Some(id) = selection.focus_id {
-        if !option
+        let focus = option
             .focuses
             .iter()
-            .any(|focus| focus["id"] == id.to_string())
-        {
-            return Err(Problem::missing());
+            .find(|f| f["id"] == id.to_string())
+            .ok_or_else(Problem::missing)?;
+        if focus["proof"] == "toolProficiency" && !attest.tool_proficiency {
+            missing.push("Attesta la competenza con lo strumento impugnato.");
         }
-    } else if let Some(id) = selection.material_id {
+        if focus["proof"] == "ownFocusWork" && !attest.own_focus_work {
+            missing.push("Attesta che l’esemplare proviene dalla tua capacità acquisita.");
+        }
+    } else if option.required_focus.is_some() {
+        missing.push("Seleziona lo strumento richiesto da questa fonte.");
+    }
+    let substitutes = selection.focus_id.is_some() && material.get("cost").is_none() && !consume;
+    if let Some(id) = selection.material_id {
         let row = opts
             .materials
             .iter()
@@ -224,10 +244,24 @@ pub(super) async fn evaluate(
         if row["quantity"].as_i64().unwrap_or(0) < quantity {
             missing.push("Quantità della componente insufficiente.");
         }
+        if material.get("cost").is_some() {
+            match row["meetsValue"].as_bool() {
+                Some(false) => {
+                    missing.push("Il materiale non raggiunge il valore minimo richiesto.")
+                }
+                None if !attest.material => {
+                    missing.push("Attesta il valore del materiale secondo la fonte.")
+                }
+                _ => {}
+            }
+        }
         if consume {
             material_cost = Some((id, quantity));
         }
-    } else if !material.is_null() && (opts.materials_required.is_some() || !attest.material) {
+    } else if !material.is_null()
+        && !substitutes
+        && (opts.materials_required.is_some() || !attest.material)
+    {
         missing.push(if opts.materials_required.is_some() {
             "Seleziona il materiale richiesto nell’inventario."
         } else {
@@ -236,6 +270,11 @@ pub(super) async fn evaluate(
     }
     if option.mode == Mode::Ritual && !attest.ritual_time {
         missing.push("Attesta il tempo aggiuntivo del rituale.");
+    } else if option.mode != Mode::Ritual
+        && option.requires_casting_time_attestation
+        && !attest.casting_time
+    {
+        missing.push("Conferma di aver completato il tempo di lancio al tavolo.");
     }
     let mut payment = Value::Null;
     let mut turn = None;
@@ -291,8 +330,18 @@ pub(super) async fn evaluate(
         missing.push("Attesta l’evento e la disponibilità della reazione al tavolo.");
     }
     let concentration = concentration::current(tx, campaign, sheet.character_id).await?;
+    let restrictions = crate::platform::game::effects::casting_restrictions(&sheet.state)?;
+    if restrictions.verbal_unavailable && option.components["verbal"] == true {
+        missing.push("La voce non è disponibile per la componente richiesta.");
+    }
+    let check = checks::restriction(
+        restrictions.classic_slow,
+        restrictions.revised_slow,
+        &option,
+        concentration,
+    );
     let ready = missing.is_empty();
-    let view = json!({"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
+    let view = json!({"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
         "materialCost":material_cost.map(|(id,quantity)|json!({"id":id,"quantity":quantity})),
         "expectedTurn":combat.as_deref().map(AbilityCombat::turn),"concentrationId":concentration,
         "replacesConcentration":option.concentration && concentration.is_some(),

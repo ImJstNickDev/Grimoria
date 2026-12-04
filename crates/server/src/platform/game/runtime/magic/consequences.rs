@@ -1,6 +1,7 @@
 //! A confirmed cast can contribute an effect to several sheets. Il Dungeon
 //! Master resolves the declared targets before applying each consequence.
 use super::*;
+use crate::platform::combat;
 use crate::platform::game::{effects, membership_epoch, require_session};
 
 const PATH: &str = "/api/v1/campaigns/{campaign}/magic/{cast}/effects";
@@ -22,13 +23,16 @@ struct Cast {
     spell_release_id: Option<Uuid>,
     encounter_id: Option<Uuid>,
     turn_number: Option<i32>,
+    whole_target_inside: bool,
 }
 
 async fn read(tx: &mut Tx<'_>, campaign: Uuid, cast: Uuid, session: Uuid) -> Result<Cast> {
     let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
+            (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
             v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
             FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
+            LEFT JOIN grimoria.catalog_entry_details e ON e.release_id=v.spell_release_id AND e.entry_id=v.selection#>>'{spell,entryId}'
             WHERE v.campaign_id=$1 AND v.id=$2 AND v.session_id=$3 AND c.status='active' AND m.revoked_at IS NULL")
         .bind(campaign).bind(cast).bind(session).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?;
     if membership_epoch(campaign, row.owner, row.joined) != row.epoch {
@@ -65,6 +69,28 @@ impl Cast {
         Ok(linked.is_none()
             || concentration::current(tx, campaign, self.character_id).await? == linked)
     }
+    fn described(&self) -> bool {
+        self.selection.targets.is_empty()
+            || self
+                .selection
+                .targets
+                .iter()
+                .any(|t| matches!(t, Target::Description { .. } | Target::Area { .. }))
+    }
+    async fn creatures(
+        &self,
+        tx: &mut Tx<'_>,
+        actor: &GameActor,
+        campaign: Uuid,
+        cast: Uuid,
+    ) -> Result<Vec<Value>> {
+        let rows =
+            combat::cast_creature_effect_targets(tx, campaign, actor, self.character_id, cast)
+                .await?;
+        Ok(rows.into_iter().filter(|row| self.described() || self.selection.targets.iter().any(|t|
+            matches!(t,Target::Creature { id } if row["presentationId"] == id.to_string() || row["participantId"] == id.to_string())
+        )).collect())
+    }
     async fn recipients(
         &self,
         tx: &mut Tx<'_>,
@@ -79,16 +105,10 @@ impl Cast {
             JOIN grimoria.accounts a ON a.id=c.account_id
             WHERE c.campaign_id=$1 AND c.status='active' AND m.revoked_at IS NULL AND NOT a.suspended
             ORDER BY c.name,c.id").bind(campaign).bind(cast).fetch_all(&mut **tx).await?;
-        let described = self.selection.targets.is_empty()
-            || self
-                .selection
-                .targets
-                .iter()
-                .any(|t| matches!(t, Target::Description { .. } | Target::Area { .. }));
         Ok(rows
             .into_iter()
             .filter(|row| {
-                described
+                self.described()
                     || self.selection.targets.iter().any(|t| match t {
                         Target::Caster => row.character_id == self.character_id,
                         Target::Person { id } => row.token == *id,
@@ -118,10 +138,15 @@ async fn view(
     } else {
         Vec::new()
     };
+    let creatures = if available {
+        cast.creatures(&mut tx, &actor, campaign, id).await?
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
     Ok(Json(
         json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
-        "targets":targets,"available":available}),
+        "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,"available":available}),
     ))
 }
 
@@ -134,7 +159,11 @@ struct Apply {
     expected_session_id: Uuid,
     expected_revision: i32,
     cast_revision: i32,
-    character_id: Uuid,
+    character_id: Option<Uuid>,
+    encounter_id: Option<Uuid>,
+    participant_id: Option<Uuid>,
+    #[serde(default)]
+    whole_target_inside: bool,
 }
 
 async fn apply(
@@ -170,7 +199,6 @@ async fn apply(
     }
     let cast = read(&mut tx, campaign, id, session).await?;
     let combat = AbilityCombat::read(&mut tx, campaign, cast.character_id, &actor, true).await?;
-    let (sheet, _) = lock_sheets(&mut tx, campaign, input.character_id, &actor, None, true).await?;
     let revision: i32 =
         sqlx::query_scalar("SELECT revision FROM grimoria.magic_casts WHERE id=$1 FOR UPDATE")
             .bind(id)
@@ -178,24 +206,29 @@ async fn apply(
             .await?;
     if revision != input.cast_revision
         || revision != cast.revision
-        || sheet.revision != input.expected_revision
         || !cast.available(&mut tx, campaign).await?
     {
         return Err(stale());
     }
-    let targets = cast.recipients(&mut tx, campaign, id).await?;
-    if !targets
-        .iter()
-        .any(|t| t.character_id == input.character_id && !t.applied)
-    {
-        return Err(stale());
+    if input.whole_target_inside && !cast.whole_target_inside {
+        return Err(Problem::bad(
+            "Questa fonte non prevede una verifica di inclusione nell’area.",
+        ));
     }
-    let applied = targets.iter().filter(|t| t.applied).count();
+    let applied: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM grimoria.magic_cast_effects WHERE cast_id=$1) + (SELECT count(*) FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1)")
+        .bind(id).fetch_one(&mut *tx).await?;
     let max = cast
         .preview
         .pointer("/option/targetLimit/maximum")
         .and_then(Value::as_u64);
-    if max.is_some_and(|n| applied as u64 >= n) {
+    let declarations = &cast.selection.targets;
+    let bounded_list = !declarations.is_empty()
+        && !declarations
+            .iter()
+            .any(|t| matches!(t, Target::Area { .. }));
+    if max.is_some_and(|n| applied as u64 >= n)
+        || bounded_list && applied as usize >= declarations.len()
+    {
         return Err(Problem::conflict(
             "Tutti i destinatari consentiti hanno già ricevuto l’effetto.",
         ));
@@ -220,31 +253,76 @@ async fn apply(
     } else {
         None
     };
-    let revision = save(&mut tx, campaign, input.character_id, None, None).await?;
-    effects::apply_cast_effect(
-        &mut tx,
-        &actor,
-        effects::CastEffect {
-            campaign,
-            character: input.character_id,
-            source: &cast.selection.spell,
-            release: cast.spell_release_id.ok_or_else(stale)?,
-            session,
-            command: meta.command_id,
-            duration,
-            concentration,
-        },
-    )
-    .await?;
-    sqlx::query(
-        "INSERT INTO grimoria.magic_cast_effects(cast_id,character_id,effect_id) VALUES($1,$2,$3)",
-    )
-    .bind(id)
-    .bind(input.character_id)
-    .bind(meta.command_id)
-    .execute(&mut *tx)
-    .await?;
-    let receipt = json!({"effectId":meta.command_id,"revision":revision,"intentId":id});
+    let release = cast.spell_release_id.ok_or_else(stale)?;
+    let mut receipt = match (input.character_id, input.encounter_id, input.participant_id) {
+        (Some(character), None, None) => {
+            let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
+            if sheet.revision != input.expected_revision
+                || !cast
+                    .recipients(&mut tx, campaign, id)
+                    .await?
+                    .iter()
+                    .any(|row| row.character_id == character && !row.applied)
+            {
+                return Err(stale());
+            }
+            let revision = save(&mut tx, campaign, character, None, None).await?;
+            effects::apply_cast_effect(
+                &mut tx,
+                &actor,
+                effects::CastEffect {
+                    campaign,
+                    character,
+                    source: &cast.selection.spell,
+                    release,
+                    session,
+                    command: meta.command_id,
+                    duration,
+                    concentration,
+                    whole_target_inside: input.whole_target_inside,
+                },
+            )
+            .await?;
+            sqlx::query("INSERT INTO grimoria.magic_cast_effects(cast_id,character_id,effect_id) VALUES($1,$2,$3)")
+                .bind(id).bind(character).bind(meta.command_id).execute(&mut *tx).await?;
+            json!({"effectId":meta.command_id,"revision":revision})
+        }
+        (None, Some(encounter), Some(participant)) => {
+            let recipients = cast.creatures(&mut tx, &actor, campaign, id).await?;
+            if !recipients.iter().any(|r| {
+                r["encounterId"] == encounter.to_string()
+                    && r["participantId"] == participant.to_string()
+                    && r["applied"] == false
+            }) {
+                return Err(stale());
+            }
+            combat::apply_cast_creature_effect(
+                &mut tx,
+                &actor,
+                combat::CastCreatureEffect {
+                    campaign,
+                    encounter,
+                    participant,
+                    session,
+                    expected_revision: input.expected_revision,
+                    cast_id: id,
+                    command: meta.command_id,
+                    source: &cast.selection.spell,
+                    release,
+                    duration,
+                    concentration,
+                    whole_target_inside: input.whole_target_inside,
+                },
+            )
+            .await?
+        }
+        _ => {
+            return Err(Problem::bad(
+                "Seleziona un personaggio oppure un partecipante all’incontro.",
+            ));
+        }
+    };
+    receipt["intentId"] = json!(id);
     complete(&mut tx, campaign, &actor, &meta, &receipt).await?;
     tx.commit().await?;
     Ok(Json(receipt))

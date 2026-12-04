@@ -868,3 +868,127 @@ async fn homebrew_class_acquires_and_activates_a_rule_through_the_guided_builder
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn imported_homebrew_prism_is_a_casting_focus_only_after_equipping(db: PgPool) {
+    let (app, campaign_id, _, dm, player) = setup(&db).await;
+    let base = format!("/api/v1/campaigns/{campaign_id}");
+    let pack = serde_json::from_str(include_str!(
+        "../../../contracts/rules/fixtures/glasswork.json"
+    ))
+    .unwrap();
+    let (status, installed) = request(
+        &app,
+        &dm,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        pack,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    set_lock(&app, &dm, &base, vec![installed["releaseId"].clone()]).await;
+    let reference = |entry: &str| json!({"packId":"demo.prism-atelier","packVersion":"1.0.0","entryId":entry,"revision":1});
+    let class = reference("class.prismatelier.glassworker");
+    let spell = reference("spell.prismatelier.refraction");
+    let draft = format!("{base}/builder/drafts");
+    let (_, new) = request(
+        &app,
+        &player,
+        Method::POST,
+        &draft,
+        json!({"name":"Nilo","mode":"guided"}),
+    )
+    .await;
+    let draft = format!("{draft}/{}", new["id"].as_str().unwrap());
+    let mut build = json!({"species":reference("species.prismatelier.kiln-born"),"background":reference("background.prismatelier.glassblower"),
+      "classes":[class],"abilities":{"method":"standard-array","scores":{"str":10,"dex":14,"con":13,"int":15,"wis":12,"cha":8}},"choices":{}});
+    let (_, first) = request(
+        &app,
+        &player,
+        Method::PUT,
+        &draft,
+        json!({"revision":new["revision"],"name":"Nilo","build":build}),
+    )
+    .await;
+    if first["evaluation"]["complete"] != true {
+        for choice in first["evaluation"]["choices"].as_array().unwrap() {
+            let option = choice["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["entry"] == spell)
+                .unwrap();
+            build["choices"][choice["id"].as_str().unwrap()] = json!([option["id"]]);
+        }
+    }
+    let (_, saved) = request(
+        &app,
+        &player,
+        Method::PUT,
+        &draft,
+        json!({"revision":first["revision"],"name":"Nilo","build":build}),
+    )
+    .await;
+    assert_eq!(saved["evaluation"]["complete"], true, "{saved}");
+    let (status, activated) = request(
+        &app,
+        &player,
+        Method::POST,
+        &format!("{draft}/activate"),
+        json!({"revision":saved["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{activated}");
+    assert!(
+        request(
+            &app,
+            &dm,
+            Method::POST,
+            &format!("{base}/sessions"),
+            json!({})
+        )
+        .await
+        .0
+        .is_success()
+    );
+    let target = format!("{base}/characters/{}", activated["id"].as_str().unwrap());
+    let inv = format!("{target}/inventory");
+    let (_, items) = request(&app, &player, Method::GET, &inv, Value::Null).await;
+    let item = &items["items"][0]["id"];
+    assert!(item.is_string(), "{items}");
+    let opts = format!("{target}/magic/options");
+    let (_, before) = request(&app, &player, Method::POST, &opts, json!({"spell":spell})).await;
+    assert_eq!(before["options"][0]["focuses"], json!([]), "{before}");
+    let cmd = |view: &Value, op| json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"],"operation":op});
+    let (status, equipped) = request(
+        &app,
+        &player,
+        Method::POST,
+        &inv,
+        cmd(
+            &items,
+            json!({"kind":"equip","itemId":item,"equipped":true}),
+        ),
+    )
+    .await;
+    assert!(status.is_success(), "{equipped}");
+    let (_, now) = request(&app, &player, Method::POST, &opts, json!({"spell":spell})).await;
+    assert_eq!(&now["options"][0]["focuses"][0]["id"], item, "{now}");
+    let api = format!("{target}/magic/commands");
+    let config = json!({"spell":spell,"source":class,"mode":"cantrip","level":0,"focusId":item,"attestations":{"voice":true,"hands":true}});
+    let (status,draft)=request(&app,&player,Method::POST,&api,cmd(&now,json!({"kind":"prepare","selection":config,"expectedTurn":null,"expectedConcentrationId":null}))).await;
+    assert!(status.is_success(), "{draft}");
+    let (status, confirmed) = request(
+        &app,
+        &player,
+        Method::POST,
+        &api,
+        cmd(
+            &now,
+            json!({"kind":"confirm","intentId":draft["intentId"],"intentRevision":1}),
+        ),
+    )
+    .await;
+    assert!(status.is_success(), "{confirmed}");
+}

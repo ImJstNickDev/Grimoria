@@ -171,3 +171,7 @@ Per la v0.4.2 si verificano anche le scelte dichiarate nei pacchetti, comprese l
 ## Definizioni operative e censimento
 
 Il formato dei pack supporta definizioni versionate per l’attivazione volontaria, i contributi degli effetti e l’equipaggiamento. Il censimento usa il digest dello ZIP e l’identità della voce per collegare revisioni, obblighi e prove. I due manuali aggiunti al perimetro del tavolo sono *Van Richten’s Guide to Ravenloft* e *Ravenloft: The Horrors Within*. La dashboard privata registra la disponibilità e lo stato di revisione di ciascuna fonte. [Tag](semantic-tags.md) · [Regole](declarative-rules-engine.md) · [Copertura](rules-coverage.md)
+
+## Pack e compatibilità di Magia e condizioni
+
+Le nuove proprietà delle voci sono opzionali e versionate. La fonte acquisita stabilisce quali modalità sono utilizzabili. Gli archivi precedenti rimangono importabili. Per adottare una nuova definizione occorrono la release e le dipendenze fissate, il lock della campagna e, per un riferimento già acquisito, la migrazione della scheda. L’Owner può provare un nuovo focus e il relativo incantesimo con il pack sintetico Glasswork. [Pack](../contracts/rules/fixtures/glasswork.json) · [Adattatori dichiarativi](declarative-rules-engine.md#adattatori-della-magia)

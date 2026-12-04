@@ -27,6 +27,16 @@ pub struct CastPolicy {
     pub edition: Edition,
     pub ritual: Ritual,
     pub focus_tags: Vec<String>,
+    pub required_focus: Option<RequiredFocus>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RequiredFocus {
+    pub proficient_tool: bool,
+    pub alternative: Option<String>,
+    #[serde(skip_serializing)]
+    pub alternative_feature: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]

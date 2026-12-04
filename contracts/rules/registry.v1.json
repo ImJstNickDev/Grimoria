@@ -55,21 +55,6 @@
     "rounds": 1000
   },
   "unsupported": {
-    "spellCasting": [
-      99,
-      100,
-      384
-    ],
-    "concentrationResolution": [
-      385
-    ],
-    "generalConditionEffects": [
-      103
-    ],
-    "preDamageReaction": [
-      454,
-      387
-    ],
     "creatureRecharge": [
       453
     ],
@@ -102,6 +87,63 @@
     "equipment": {
       "registry": "semantic-tags.v1.json",
       "owner": "Inventory"
+    },
+    "castingSource": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castPolicy",
+      "owner": "Magic"
+    },
+    "physicalFormula": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castFormula",
+      "owner": "Magic"
+    },
+    "spellGrant": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellGrant",
+      "owner": "Character Runtime"
+    },
+    "itemCasting": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/itemSpellCast",
+      "owner": "Inventory"
+    },
+    "targetAllocation": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castTargetLimit",
+      "owner": "Magic"
+    },
+    "metamagic": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/metamagic",
+      "owner": "Magic"
+    },
+    "componentException": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castingException",
+      "owner": "Magic"
+    },
+    "observedReaction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castReaction",
+      "owner": "Magic"
+    },
+    "damageReaction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/damageReaction",
+      "owner": "Hit Points"
+    },
+    "effectLifecycle": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle",
+      "owner": "Effects"
+    },
+    "concentration": {
+      "version": 1,
+      "owner": "Effects",
+      "sourceProperty": "spell.concentration",
+      "physicalRequest": "concentration",
+      "documentation": "../../docs/magic-conditions.md"
     }
   }
 }

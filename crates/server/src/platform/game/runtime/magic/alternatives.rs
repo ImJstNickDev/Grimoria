@@ -200,7 +200,10 @@ pub(super) async fn available(
         .fetch_all(&mut **tx)
         .await?;
     let charges = equipment::pools_from(tx, campaign, actor, inventory.owned()).await?;
-    let character_level = resources::rows(&sheet.build["classes"]).count() as u64;
+    let character_level = sheet.state["level"]
+        .as_u64()
+        .filter(|n| (1..=20).contains(n))
+        .unwrap_or_else(|| resources::rows(&sheet.build["classes"]).count() as u64);
     let mut out = Vec::new();
     for edge in edges {
         let spell = EntryRef {
@@ -267,6 +270,14 @@ pub(super) async fn available(
 }
 
 impl Alternative {
+    pub(super) fn focus_tags(&self) -> Vec<String> {
+        self.detail["focusTags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect()
+    }
     pub(super) fn item_id(&self) -> Option<Uuid> {
         self.item
     }
@@ -386,6 +397,8 @@ impl Alternative {
                     meta_profile: Default::default(),
                     effective_level: level,
                     applies_effect: false,
+                    additional_casting_minutes: 0,
+                    requires_casting_time_attestation: false,
                     attack_mode: "normal",
                     attack_bonus_dice: vec![],
                     ability: ability.map(str::to_owned),
@@ -405,6 +418,8 @@ impl Alternative {
                     concentration: concentration
                         && !(free && self.detail["freeConcentration"] == "none"),
                     focuses: vec![],
+                    required_focus: None,
+                    component_exceptions: Vec::new(),
                     target_limit: None,
                     compatible_metamagic: Vec::new(),
                 }

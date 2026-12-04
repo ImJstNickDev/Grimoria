@@ -381,6 +381,7 @@ pub(super) async fn accept(
                 command,
                 duration: Some(duration),
                 concentration: None,
+                whole_target_inside: false,
             },
         )
         .await?;
@@ -627,4 +628,18 @@ pub(super) async fn notify_cast(
         .await?;
     }
     Ok(())
+}
+
+pub(super) async fn fail(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    sheet: &LockedSheet,
+    id: Uuid,
+) -> Result<()> {
+    let count=sqlx::query("UPDATE grimoria.spell_reactions SET status='resolved',revision=revision+1,result=$4 WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND status='pending'")
+        .bind(campaign).bind(sheet.character_id).bind(id).bind(json!({"castingFailed":true,"interrupted":false})).execute(&mut **tx).await?;
+    if count.rows_affected() != 1 {
+        return Err(stale());
+    }
+    notices::retire(tx, campaign, sheet.account_id, "spellReaction", id, false).await
 }

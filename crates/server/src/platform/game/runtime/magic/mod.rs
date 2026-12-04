@@ -1,5 +1,7 @@
 //! Casting coordinates existing domain commands. A draft holds no resource locks.
 mod alternatives;
+mod checks;
+mod components;
 mod consequences;
 mod metamagic;
 mod model;
@@ -84,7 +86,7 @@ async fn options(
     let current = concentration::current(&mut tx, campaign, character).await?;
     let view = json!({"revision":sheet.revision,"sessionId":rights.session_id,"membershipEpoch":actor.membership_epoch,
         "expectedTurn":combat.as_ref().map(AbilityCombat::turn),"concentrationId":current,
-        "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
+        "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"requiresInventoryMaterial":opts.materials_required.is_some(),"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
     tx.commit().await?;
     Ok(Json(view))
 }
@@ -146,12 +148,21 @@ enum CastCommand {
         intent_revision: i32,
         #[serde(default)]
         replace_concentration: bool,
+        casting_die: Option<u8>,
     },
     Confirm {
         intent_id: Uuid,
         intent_revision: i32,
         #[serde(default)]
         replace_concentration: bool,
+        casting_die: Option<u8>,
+    },
+    FinishDelayed {
+        intent_id: Uuid,
+        intent_revision: i32,
+        abandon: bool,
+        next_turn_attested: bool,
+        recorded_action: Option<Uuid>,
     },
     Report {
         target_index: Option<usize>,
@@ -181,6 +192,7 @@ impl CastCommand {
             Self::Announce { .. } => "magic.announced",
             Self::Cancel { .. } => "magic.cancelled",
             Self::Confirm { .. } => "magic.confirmed",
+            Self::FinishDelayed { .. } => "magic.delayed_cast_resolved",
             Self::Report { .. } => "magic.reported",
             Self::Reroll { .. } => "magic.rerolled",
         }
@@ -214,7 +226,9 @@ async fn command(
     };
     if matches!(
         input.operation,
-        CastCommand::Confirm { .. } | CastCommand::Announce { .. }
+        CastCommand::Confirm { .. }
+            | CastCommand::Announce { .. }
+            | CastCommand::FinishDelayed { .. }
     ) {
         concentration::lock(&mut tx, campaign).await?;
     }
@@ -225,7 +239,9 @@ async fn command(
         &actor,
         matches!(
             input.operation,
-            CastCommand::Confirm { .. } | CastCommand::Announce { .. }
+            CastCommand::Confirm { .. }
+                | CastCommand::Announce { .. }
+                | CastCommand::FinishDelayed { .. }
         ),
     )
     .await?;
@@ -268,7 +284,10 @@ async fn command(
                 selection,
             )
             .await?;
-            if plan.option.concentration && plan.concentration != *expected_concentration_id {
+            if (plan.option.concentration
+                || plan.view["castingCheck"]["mayReplaceConcentration"] == true)
+                && plan.concentration != *expected_concentration_id
+            {
                 return Err(stale());
             }
             let boundary = combat.as_ref().and_then(AbilityCombat::casting_boundary);
@@ -290,6 +309,11 @@ async fn command(
         | CastCommand::Cancel {
             intent_id,
             intent_revision,
+        }
+        | CastCommand::FinishDelayed {
+            intent_id,
+            intent_revision,
+            ..
         }
         | CastCommand::Reroll {
             intent_id,
@@ -320,10 +344,12 @@ async fn command(
                 }
                 CastCommand::Announce {
                     replace_concentration,
+                    casting_die,
                     ..
                 }
                 | CastCommand::Confirm {
                     replace_concentration,
+                    casting_die,
                     ..
                 } if row.status == "prepared" => {
                     if sheet.revision != input.expected_revision
@@ -360,7 +386,10 @@ async fn command(
                     if plan.view != updated {
                         return Err(stale());
                     }
-                    if plan.option.concentration
+                    let outcome = checks::resolve(&plan.view["castingCheck"], *casting_die)?;
+                    let delayed = outcome == checks::Outcome::Delayed;
+                    let starts_concentration = plan.option.concentration || delayed;
+                    if starts_concentration
                         && plan.concentration.is_some()
                         && !*replace_concentration
                     {
@@ -385,7 +414,7 @@ async fn command(
                     .await?;
                     sheet.revision =
                         save(&mut tx, campaign, character, Some(&sheet.state), None).await?;
-                    if plan.option.concentration {
+                    if starts_concentration {
                         concentration::replace(
                             &mut tx,
                             &actor,
@@ -399,19 +428,39 @@ async fn command(
                                 edition: plan.option.edition,
                                 expected: plan.concentration,
                                 save_advantage: plan.save_advantage,
-                                duration: concentration::rounds(&plan.option.duration).map(
-                                    |rounds| {
+                                duration: concentration::rounds(&plan.option.duration)
+                                    .filter(|_| !delayed)
+                                    .map(|rounds| {
                                         combat.as_ref().map_or_else(
                                             || Duration::unanchored(character, rounds),
                                             |state| state.duration(character, rounds),
                                         )
-                                    },
-                                ),
+                                    }),
                             },
                         )
                         .await?;
                     }
-                    if let Some(window) = choice.reaction_id {
+                    if outcome == checks::Outcome::Failed {
+                        if starts_concentration {
+                            concentration::finish(
+                                &mut tx,
+                                &actor,
+                                concentration::End {
+                                    campaign,
+                                    character,
+                                    id: meta.command_id,
+                                    session,
+                                    command: meta.command_id,
+                                    reason: "castingFailed",
+                                    bump_caster: false,
+                                },
+                            )
+                            .await?;
+                        }
+                        if let Some(window) = choice.reaction_id {
+                            reactions::fail(&mut tx, campaign, &sheet, window).await?;
+                        }
+                    } else if let Some(window) = choice.reaction_id {
                         reactions::accept(
                             &mut tx,
                             campaign,
@@ -433,8 +482,10 @@ async fn command(
                     updated = plan.view.clone();
                     updated["payments"] = paid;
                     updated["temporarySlot"] = json!(temporary);
-                    updated["concentrationAfter"] =
-                        json!(plan.option.concentration.then_some(meta.command_id));
+                    updated["concentrationAfter"] = json!(
+                        (starts_concentration && outcome != checks::Outcome::Failed)
+                            .then_some(meta.command_id)
+                    );
                     turn = plan.turn;
 
                     changed_for_character(
@@ -444,7 +495,56 @@ async fn command(
                         "character.sheet_changed",
                     )
                     .await?;
-                    if announcing { "announced" } else { "confirmed" }
+                    if let Some(die) = casting_die {
+                        updated["physicalCastingDie"] = json!(die);
+                    }
+                    if delayed {
+                        updated["delayedAt"] = json!(
+                            combat
+                                .as_ref()
+                                .and_then(AbilityCombat::own_cast_round)
+                                .map(|(id, round)| json!({"encounterId":id,"round":round}))
+                        );
+                        updated["openReactionAfterDelay"] = json!(announcing);
+                        "delayed"
+                    } else if outcome == checks::Outcome::Failed {
+                        "interrupted"
+                    } else if announcing {
+                        "announced"
+                    } else {
+                        "confirmed"
+                    }
+                }
+                CastCommand::FinishDelayed {
+                    abandon,
+                    next_turn_attested,
+                    recorded_action,
+                    ..
+                } if row.status == "delayed" => {
+                    if sheet.revision != input.expected_revision {
+                        return Err(stale());
+                    }
+                    let status = checks::finish(
+                        &mut tx,
+                        &actor,
+                        campaign,
+                        character,
+                        session,
+                        meta.command_id,
+                        &mut updated,
+                        combat.as_mut(),
+                        *abandon,
+                        *next_turn_attested,
+                        *recorded_action,
+                    )
+                    .await?;
+                    sheet.revision = sqlx::query_scalar(
+                        "SELECT revision FROM grimoria.character_sheets WHERE character_id=$1",
+                    )
+                    .bind(character)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    status
                 }
                 CastCommand::Report {
                     total,
@@ -520,11 +620,17 @@ async fn command(
         }
     };
     let receipt = json!({"commandId":meta.command_id,"intentId":id,"intentRevision":revision,"status":status,"revision":sheet.revision});
-    if matches!(status, "confirmed" | "announced") {
+    if matches!(
+        status,
+        "confirmed" | "announced" | "interrupted" | "delayed"
+    ) {
         reactions::notify_cast(&mut tx, campaign, session, &actor, character, id).await?;
     }
     changed_for_character(&mut tx, campaign, sheet.account_id, "magic.changed").await?;
-    if matches!(status, "confirmed" | "resolved" | "announced") {
+    if matches!(
+        status,
+        "confirmed" | "resolved" | "announced" | "delayed" | "interrupted"
+    ) {
         record_event(
             &mut tx,
             campaign,
@@ -592,7 +698,42 @@ async fn character_casts(
             }
         }
         let visible_items: BTreeSet<_> = additional.iter().filter_map(|a| a.item_id()).collect();
+        let visible_refs: BTreeSet<_> = pins.iter().map(resources::entry_reference).collect();
+        let owned_items: BTreeSet<_> = inventory.owned().iter().map(|item| item.id).collect();
         for cast in &mut records {
+            for (field, wrapped) in [
+                ("/preview/postRollOptions", true),
+                ("/preview/option/compatibleMetamagic", false),
+            ] {
+                if let Some(options) = cast.pointer_mut(field).and_then(Value::as_array_mut) {
+                    options.retain(|option| {
+                        resources::read_reference(if wrapped {
+                            &option["reference"]
+                        } else {
+                            option
+                        })
+                        .is_some_and(|r| visible_refs.contains(&r))
+                    });
+                }
+            }
+            if let Some(meta) = cast
+                .pointer_mut("/preview/metamagic")
+                .and_then(Value::as_object_mut)
+            {
+                meta.remove("balances");
+            }
+            for field in ["focusId", "materialId"] {
+                if cast["selection"][field]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_some_and(|id| !owned_items.contains(&id))
+                {
+                    cast["selection"][field] = Value::Null;
+                    if field == "materialId" {
+                        cast["preview"]["materialCost"] = Value::Null;
+                    }
+                }
+            }
             // An archived selection can outlive a reveal, transfer or encounter.
             for field in ["/selection/targets", "/preview/targets"] {
                 for target in cast

@@ -99,3 +99,7 @@ La [qualifica sintetica dei contratti dei manuali](manual-verification.md) elenc
 ## Categorie e meccaniche dichiarative
 
 Le proprietà opzionali dei domini permettono di definire categorie locali, composizioni di regole, risorse recuperabili e opportunità al riposo. Il validatore verifica il tipo della voce, i limiti delle formule, la coerenza delle classificazioni e i riferimenti nelle dipendenze fissate. [Schema dei domini](domains/data.schema.json) · [Tag semantici](../../docs/semantic-tags.md) · [Comandi e contributi](../../docs/declarative-rules-engine.md)
+
+## Estensioni per il lancio e gli effetti
+
+I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichiarano la propria versione nel campo della voce. Il resolver fissa i riferimenti meccanici alle release del pack importato. Il registro identifica il dominio che applica ciascun contratto. [Registro operativo](../rules/registry.v1.json) · [Guida alle definizioni](../../docs/declarative-rules-engine.md#adattatori-della-magia)
