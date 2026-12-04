@@ -704,18 +704,33 @@ async fn applied_pack_contribution_uses_pinned_definition_once_and_redacts_it(db
     let endpoint = format!("/characters/{}/effects", t.character);
     let sheet = format!("/characters/{}/sheet", t.character);
     t.post(&t.dm, "/sessions", json!({})).await;
-    let cmd = command(
-        &t.get(&t.dm, &endpoint).await,
-        apply(sourced(EMERGING_SHIELD, 3)),
-    );
+    let mut effect = sourced(EMERGING_SHIELD, 3);
+    effect["modifiers"] = json!([{"kind":"initiative","amount":2}]);
+    let cmd = command(&t.get(&t.dm, &endpoint).await, apply(effect));
     let first = t.post(&t.dm, &endpoint, cmd.clone()).await;
     assert_eq!(t.post(&t.dm, &endpoint, cmd).await, first);
     let public = t.get(&t.player, &endpoint).await;
     let concealed = &public["effects"][0];
     assert!(concealed["reference"].is_null());
     assert_eq!(concealed["modifiers"], json!([]));
+    let history = t
+        .get(&t.player, &format!("/history?characterId={}", t.character))
+        .await;
+    let event = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "character.effect_applied")
+        .unwrap();
+    assert_eq!(event["after"]["modifiers"], json!([]));
     let authorized = t.get(&t.dm, &endpoint).await;
-    assert_eq!(authorized["effects"][0]["modifiers"][0]["amount"], 7);
+    assert!(
+        authorized["effects"][0]["modifiers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["amount"] == 7)
+    );
     let player_sheet = t.get(&t.player, &sheet).await;
     assert_eq!(
         player_sheet["runtimeStatistics"]["values"]["armor.class"]["value"].as_f64(),

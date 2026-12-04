@@ -312,9 +312,10 @@ impl Effect {
             "id": self.id,
             "name": self.reference.is_none().then_some(&self.name),
             "concentration": self.concentration,
-            "modifiers": self.declared_modifiers.iter().copied()
-                .chain(self.rule().into_iter().flat_map(QualifiedRule::modifiers).copied())
-                .collect::<Vec<_>>(),
+            "modifiers": if self.reference.is_none() {
+                self.declared_modifiers.iter().copied()
+                    .chain(self.rule().into_iter().flat_map(QualifiedRule::modifiers).copied()).collect::<Vec<_>>()
+            } else { Vec::new() },
             "duration":self.duration.as_ref().map(|duration| duration.view(false)),
         })
     }

@@ -1,6 +1,6 @@
 # Categorie semantiche degli oggetti
 
-Un predicato di equipaggiamento riceve gli esemplari equipaggiati della scheda e ne consulta il profilo fissato da Inventory. Due scudi possono soddisfare lo stesso requisito e dare bonus alla CA differenti. La competenza viene dal personaggio. Le cariche, la sintonia e l’identificazione appartengono all’esemplare.
+Un predicato di equipaggiamento riceve gli esemplari equipaggiati della scheda e ne consulta il profilo fissato da Inventory. Due scudi possono soddisfare lo stesso requisito e dare bonus alla CA differenti. La competenza viene dal personaggio. Le cariche, la sintonia e l’identificazione appartengono all’esemplare. Il registro versionato è condiviso dall’importatore e dal resolver di Inventory. [Registro semantico v1](../contracts/rules/semantic-tags.v1.json)
 
 | Identificatore v1 | Origine autorevole |
 | --- | --- |

@@ -665,3 +665,82 @@ async fn guided_migration_keeps_nested_selections_and_requires_applied_dependenc
     );
     assert_eq!(migrated["state"]["items"][0]["name"], "Silver Bell");
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn applied_effect_changes_formula_only_after_an_authorized_sheet_migration(db: PgPool) {
+    const SOURCE: &str = "feature.migration.ward";
+    let (app, campaign_id, _, dm, player) = setup(&db).await;
+    let campaign = format!("/api/v1/campaigns/{campaign_id}");
+    let entries = |revision, bonus| {
+        vec![
+            item(ITEM, "Wind Chime", 1),
+            item(RETIRED, "Blue Vial", 1),
+            item(BADGE, "Copper Badge", 1),
+            guide_entry(
+                SOURCE,
+                "Ward",
+                revision,
+                json!({"rules":{"version":1,"trigger":"effectApplied",
+          "contributions":[{"stat":"armor.class","operation":"add","value":{"op":"constant","value":bonus}}]}}),
+            ),
+        ]
+    };
+    let first = install(&app, &dm, "1.0.0", entries(1, 3)).await;
+    let second = install(&app, &dm, "1.1.0", entries(2, 7)).await;
+    set_lock(&app, &dm, &campaign, vec![first]).await;
+    let sheet = create_sheet(&app, &player, &campaign).await;
+    let character = format!("{campaign}/characters/{}", sheet["id"].as_str().unwrap());
+    let endpoint = format!("{character}/effects");
+    let (status, body) = request(
+        &app,
+        &dm,
+        Method::POST,
+        &format!("{campaign}/sessions"),
+        json!({}),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
+    let (status, state) = request(&app, &dm, Method::GET, &endpoint, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    let source = reference(SOURCE, "1.0.0", 1);
+    let command = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":state["revision"],
+      "expectedSessionId":state["sessionId"],"expectedMembershipEpoch":state["membershipEpoch"],
+      "operation":{"kind":"apply","effect":{"name":"","description":"","reference":source,"concentration":false,"modifiers":[]}}});
+    let (status, body) = request(&app, &dm, Method::POST, &endpoint, command).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    set_lock(&app, &dm, &campaign, vec![second]).await;
+    let (_, old) = request(&app, &player, Method::GET, &endpoint, Value::Null).await;
+    assert_eq!(old["effects"][0]["reference"], source);
+    assert_eq!(old["effects"][0]["modifiers"][0]["amount"], 3);
+    let mut select = json!({"packId":PACK,"fromVersion":"1.0.0","toVersion":"1.1.0"});
+    let (status, preview) = request(
+        &app,
+        &dm,
+        Method::POST,
+        &format!("{character}/migration/preview"),
+        select.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    select["expectedSheetRevision"] = preview["sheetRevision"].clone();
+    select["expectedLockRevision"] = preview["lockRevision"].clone();
+    select["selectedRefs"] = json!([source]);
+    let (status, body) = request(
+        &app,
+        &dm,
+        Method::POST,
+        &format!("{character}/migration/apply"),
+        select,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, new) = request(&app, &player, Method::GET, &endpoint, Value::Null).await;
+    assert_eq!(new["effects"].as_array().unwrap().len(), 1);
+    assert_eq!(new["effects"][0]["id"], old["effects"][0]["id"]);
+    assert_eq!(
+        new["effects"][0]["reference"],
+        reference(SOURCE, "1.1.0", 2)
+    );
+    assert_eq!(new["effects"][0]["modifiers"][0]["amount"], 7);
+}
