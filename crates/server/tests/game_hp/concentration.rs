@@ -190,6 +190,59 @@ async fn environmental_concentration_is_dm_declared_private_and_tied_to_one_inst
         t.get(&t.dm, "/narrative/rolls?pending=true").await["items"],
         json!([])
     );
+
+    let another = start(&db, &t, release, "2014").await;
+    let dm = t.get(&t.dm, &endpoint).await;
+    let receipt = t
+        .post(
+            &t.dm,
+            &endpoint,
+            command(
+                &dm,
+                json!({
+                    "kind":"requestConcentrationCheck", "concentrationId":another,
+                    "dc":16, "circumstance":"Prova del rinnovo sessione"
+                }),
+            ),
+        )
+        .await;
+    let has_notice = async || {
+        t.get(&t.player, "/narrative/notices").await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["targetId"] == receipt["rollId"])
+    };
+    assert!(has_notice().await);
+    let end = format!("/sessions/{}/end", dm["sessionId"].as_str().unwrap());
+    assert_eq!(
+        t.request(&t.dm, Method::POST, &end, json!({})).await.0,
+        StatusCode::NO_CONTENT
+    );
+    t.post(&t.dm, "/sessions", json!({})).await;
+    assert!(!has_notice().await);
+    let roll = format!("/narrative/rolls/{}", receipt["rollId"].as_str().unwrap());
+    assert_eq!(
+        t.get(&t.player, &roll).await["recipients"][0]["status"],
+        "expired"
+    );
+    let response_path = format!("{roll}/{}", t.character);
+    assert_eq!(
+        t.request(
+            &t.player,
+            Method::PUT,
+            &response_path,
+            json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+                   "expectedRevision":1,"action":"answer","total":1}),
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        t.get(&t.player, &endpoint).await["concentration"]["id"],
+        json!(another)
+    );
 }
 
 #[sqlx::test(migrations = false)]

@@ -17,8 +17,15 @@
     ))
     AND (n.target_kind<>'roll' OR NOT EXISTS (
         SELECT FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
-        WHERE (t.roll_id,t.character_id)=(n.target_id,n.character_id) AND t.effect_save IS NOT NULL
-          AND NOT grimoria.effect_save_active(t.campaign_id,t.character_id,r.session_id,t.effect_save)
+        LEFT JOIN grimoria.concentration_checks q USING(roll_id,character_id)
+        LEFT JOIN grimoria.character_concentrations focus
+          ON (focus.campaign_id,focus.character_id,focus.id)=(q.campaign_id,q.character_id,q.concentration_id)
+        WHERE (t.roll_id,t.character_id)=(n.target_id,n.character_id)
+          AND ((t.effect_save IS NOT NULL
+                AND NOT grimoria.effect_save_active(t.campaign_id,t.character_id,r.session_id,t.effect_save))
+            OR (q.roll_id IS NOT NULL AND (focus.ended_at IS NOT NULL OR r.session_id IS DISTINCT FROM (
+                SELECT id FROM grimoria.game_sessions
+                WHERE campaign_id=n.campaign_id AND ended_at IS NULL))))
     ))
     AND (($4 AND n.target_kind NOT IN ('inventoryOffer','magicCast','spellReaction','damageReaction'))
         OR ($5 AND n.target_kind IN ('inventoryOffer','magicCast','spellReaction','damageReaction')))
