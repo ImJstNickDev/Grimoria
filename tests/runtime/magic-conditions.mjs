@@ -92,11 +92,25 @@ try {
   await level.selectOption({label:(await level.getByRole('option',{name:/Slot.*2° livello/u}).textContent()).trim()});
   await dialog.getByText('2d6',{exact:true}).waitFor();
   assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  const castControlsInView = async () => {
+    for (const control of [dialog.getByRole('button',{name:'Conferma lancio'}), dialog.getByText('2d6',{exact:true})]) {
+      assert.equal(await control.evaluate(element => {
+        const {left, top, right, bottom, width, height} = element.getBoundingClientRect();
+        return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight
+          && element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      }),true);
+    }
+  };
   await page.setViewportSize({width:1280,height:800});
+  await castControlsInView();
   await page.screenshot({path:join(out, 'tablet-shadowfell-upcast.png'), animations:'disabled'});
   await page.setViewportSize({width:390,height:844});
   await page.evaluate(() => { localStorage.setItem('grimoria.theme','light'); document.documentElement.dataset.theme = 'light'; });
   assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1),true);
+  await castControlsInView();
+  await dialog.getByLabel('Posso usare la voce.').focus();
+  await page.keyboard.press('Tab');
+  await castControlsInView();
   await page.screenshot({path:join(out, 'phone-celestia-upcast.png'), animations:'disabled'});
   await page.setViewportSize({width:1280,height:800});
   await dialog.getByRole('button', {name:'Salva bozza'}).click();

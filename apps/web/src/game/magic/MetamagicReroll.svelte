@@ -1,6 +1,6 @@
 <script lang="ts">
   import { referenceKey } from '../../builder/api';
-  import { resultKinds } from './presentation';
+  import { magicPoints, resultKinds } from './presentation';
   import type { CastResultEntry, PostRollOption } from './api';
 
   let {entries, options, busy, onApply}: {
@@ -50,11 +50,11 @@
         <select aria-label="Metamagia dopo il tiro" value={referenceKey(option.reference)} disabled={busy}
           onchange={event => { optionKey = event.currentTarget.value; replacements = {}; }}>
           {#each current.choices as choice (referenceKey(choice.reference))}
-            <option value={referenceKey(choice.reference)}>{choice.name} · {choice.points} punti</option>
+            <option value={referenceKey(choice.reference)}>{choice.name} · {magicPoints(choice.points)}</option>
           {/each}
         </select>
       </label>
-    {:else}<p><strong>{option.name}</strong> · {option.points} punti</p>{/if}
+    {:else}<p><strong>{option.name}</strong> · {magicPoints(option.points)}</p>{/if}
     <p>Ritira fisicamente fino a {limit} {limit === 1 ? 'dado' : 'dadi'} e registra {limit === 1 ? 'il nuovo valore' : 'i nuovi valori'}.</p>
     <div class="faces">
       {#each dice as {die,index} (index)}

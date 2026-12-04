@@ -14,7 +14,7 @@
     type CastSelection, type CastTarget,
   } from './api';
   import {
-    castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, resultKinds, rollBounds,
+    castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, resultKinds, rollBounds,
   } from './presentation';
   import CastSummary from './CastSummary.svelte';
   import MetamagicReroll from './MetamagicReroll.svelte';
@@ -610,7 +610,8 @@
   </div>
 {:else}
   <div class="cast-workspace" aria-busy={busy || loading}>
-    <h3 tabindex="-1" bind:this={focusedHeading}>Prepara il lancio</h3>
+    <div class="cast-body">
+      <h3 tabindex="-1" bind:this={focusedHeading}>Prepara il lancio</h3>
     {#if loading && !options}
       <p class="support" role="status">Lettura delle fonti di lancio…</p>
     {:else if options && chosen}
@@ -695,7 +696,7 @@
             }}>
               <option value="">Nessuna</option>
               {#each metamagicOptions as row (referenceKey(row.reference))}
-                <option value={referenceKey(row.reference)} disabled={row.points > row.current}>{row.name} · {row.points} punti</option>
+                <option value={referenceKey(row.reference)} disabled={row.points > row.current}>{row.name} · {magicPoints(row.points)}</option>
               {/each}
             </select>
           </label>
@@ -824,7 +825,7 @@
       </fieldset>
       {#if readingPreview}<p class="support preview-state" role="status">Aggiornamento dell’anteprima…</p>{/if}
       {#if preview}
-        <div class:updating={readingPreview} aria-busy={readingPreview}><CastSummary {preview} compact /></div>
+        <div class:updating={readingPreview} aria-busy={readingPreview}><CastSummary {preview} presentation="details" /></div>
         {#if castingCheck}
           <label>Tiro fisico per il lancio · d{castingCheck.sides}
             <input type="number" step="1" min="1" max={castingCheck.sides} inputmode="numeric" bind:value={castingDie} />
@@ -855,16 +856,6 @@
             || (preview.replacesConcentration && !replaceConcentration)} onclick={() => store('announce')}>Annuncia il lancio</button>
         </details>
       {/if}
-      <div class="actions">
-        <button type="button" class="shell-button" disabled={busy} onclick={cancel}>Annulla</button>
-        {#if !reactionId}
-          <button type="button" class="shell-button shell-plain" disabled={busy || readingPreview || !preview || !options.canCast}
-            onclick={() => store('prepare')}>Salva bozza</button>
-        {/if}
-        <button type="button" class="shell-button shell-primary"
-          disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration)}
-          onclick={() => store('confirm')}>Conferma lancio</button>
-      </div>
     {:else if options}
       <p class="support">Nessuna modalità di lancio disponibile dalle fonti acquisite.</p>
       <button type="button" class="shell-button" onclick={onExit}>Torna alla descrizione</button>
@@ -873,10 +864,31 @@
       <p class="campaign-problem" role="alert">{error}</p>
       {#if !options}<button type="button" class="shell-button" onclick={() => { error = ''; reload += 1; }}>Riprova</button>{/if}
     {/if}
+    </div>
+    {#if options && chosen}
+      <footer class="cast-footer">
+        {#if preview}
+          <div class:updating={readingPreview} aria-busy={readingPreview}><CastSummary {preview} presentation="cost" /></div>
+        {/if}
+        <div class="actions">
+          <button type="button" class="shell-button" disabled={busy} onclick={cancel}>Annulla</button>
+          {#if !reactionId}
+            <button type="button" class="shell-button shell-plain" disabled={busy || readingPreview || !preview || !options.canCast}
+              onclick={() => store('prepare')}>Salva bozza</button>
+          {/if}
+          <button type="button" class="shell-button shell-primary"
+            disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration)}
+            onclick={() => store('confirm')}>Conferma lancio</button>
+        </div>
+      </footer>
+    {/if}
   </div>
 {/if}
 <style>
-  .cast-workspace,.resolution{display:grid;gap:.9rem}
+  .cast-workspace{display:flex;flex-direction:column;min-block-size:0}
+  .cast-body,.resolution{display:grid;align-content:start;gap:.9rem;min-block-size:0;overflow:auto;overscroll-behavior:contain}
+  .cast-body{flex:1 1 auto;padding:.15rem .25rem .55rem;scroll-padding-block:.4rem}
+  .cast-footer{display:grid;gap:.55rem;padding-block-start:.6rem;border-block-start:1px solid var(--border);flex:none}
   h3{margin:0;font:1.26rem/1.16 var(--heading)}
   h3:focus{outline:none}
   fieldset{margin:0;padding:0;border:0;min-inline-size:0;display:grid;gap:.75rem}
@@ -905,5 +917,9 @@
   .result-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));gap:.5rem}
   .target-add{justify-self:start}
   .actions button,.cast-result button{min-block-size:var(--control-min)}
-  @media(max-width:25rem){.actions{display:grid;grid-template-columns:1fr 1fr}.actions .shell-primary{grid-column:1/-1}}
+  @media(max-width:27rem){
+    .cast-body,.resolution{gap:.65rem}
+    .cast-footer .actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,auto));gap:.3rem;justify-content:stretch}
+    .cast-footer .actions button{padding-inline:.4rem;font-size:var(--caption-size)}
+  }
 </style>

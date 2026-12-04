@@ -39,6 +39,10 @@ export function castingTerms(components: SpellComponents) {
   return [components.verbal && 'V', components.somatic && 'S', components.material && 'M'].filter(Boolean).join(', ');
 }
 
+export function magicPoints(amount: number) {
+  return `${amount} ${amount === 1 ? 'punto' : 'punti'}`;
+}
+
 const timeWords: Record<string, [string, string]> = {
   action: ['azione', 'azioni'], 'bonus-action': ['azione bonus', 'azioni bonus'],
   reaction: ['reazione', 'reazioni'], round: ['round', 'round'], turn: ['turno', 'turni'],

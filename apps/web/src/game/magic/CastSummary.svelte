@@ -1,9 +1,11 @@
 <script lang="ts">
   import { damageTypes, type DamageType } from '../hp-model';
   import type { CastPreview, CastRecord } from './api';
-  import { castMode, castRank, castRoll, castStatus, castTime, reactionTriggers, resultKinds, signed, spellAbility } from './presentation';
+  import { castMode, castRank, castRoll, castStatus, castTime, magicPoints, reactionTriggers, resultKinds, signed, spellAbility } from './presentation';
 
-  let {preview, record, compact = false}: {preview: CastPreview; record?: CastRecord; compact?: boolean} = $props();
+  let {preview, record, presentation = 'full'}: {
+    preview: CastPreview; record?: CastRecord; presentation?: 'full' | 'cost' | 'details';
+  } = $props();
   const spell = $derived(preview.option);
   const alteration = $derived(preview.metamagicEffect);
   const formula = $derived(spell.formula);
@@ -63,7 +65,7 @@
     {/if}
     {#if spell.range?.feet != null}<div><dt>Portata</dt><dd>{spell.range.feet} piedi</dd></div>{/if}
     {#if preview.metamagic}
-      <div><dt>Metamagia</dt><dd>{preview.metamagic.name} · {preview.metamagic.points} punti</dd></div>
+      <div><dt>Metamagia</dt><dd>{preview.metamagic.name} · {magicPoints(preview.metamagic.points)}</dd></div>
     {/if}
     {#if alteration?.targets?.length}
       <div><dt>Bersagli della metamagia</dt><dd>{alteration.targets.flatMap(index =>
@@ -84,7 +86,7 @@
       <div><dt>Livello effettivo</dt><dd>{castRank(alteration.effectiveLevel)}</dd></div>
     {/if}
 
-    {#if !compact && (costs || preview.payment)}
+    {#if presentation === 'full' && (costs || preview.payment)}
       <div><dt>Costi</dt><dd>{costs || 'Disponibilità del turno da verificare'}</dd></div>
     {/if}
     {#if results.length}
@@ -109,8 +111,9 @@
   </dl>
 {/snippet}
 
-<section class="cast-summary" aria-label="Riepilogo del lancio">
-  {#if formula || compact}
+<section class="cast-summary" class:cost-only={presentation === 'cost'} class:details-only={presentation === 'details'}
+  aria-label={presentation === 'cost' ? 'Formula e costo' : 'Riepilogo del lancio'}>
+  {#if presentation === 'cost' || (presentation === 'full' && formula)}
     <div class="cast-roll">
       {#if formula}
         <div>
@@ -118,7 +121,7 @@
           <strong>{castRoll(formula)}</strong>
         </div>
       {/if}
-      {#if compact}
+      {#if presentation === 'cost'}
         <div class="quick-cost">
           <span>Costo{balance != null ? ' e saldo' : ''}</span>
           <strong>{costs || (preview.payment ? 'Disponibilità del turno da verificare' : 'Nessuna risorsa consumata')}</strong>
@@ -127,7 +130,7 @@
       {/if}
     </div>
   {/if}
-  {#if compact}
+  {#if presentation === 'details'}
     <details class="cast-details">
       <summary>Dettagli del lancio
         {#if spell.saveDc != null || preview.metamagic}
@@ -136,18 +139,20 @@
       </summary>
       {@render details()}
     </details>
-  {:else}
+  {:else if presentation === 'full'}
     {@render details()}
   {/if}
 </section>
 
 <style>
   .cast-summary{display:grid;gap:.55rem;border-block:1px solid var(--border);padding:.75rem 0}
+  .cast-summary.cost-only,.cast-summary.details-only{border:0;padding:0}
   .cast-roll{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:start;gap:.45rem .8rem;background:var(--raised);border-inline-start:2px solid var(--magic);padding:.55rem .72rem}
   .cast-roll div{display:grid;min-width:0;gap:.13rem}
   .cast-roll span,.cast-roll small{color:var(--muted);font-size:var(--caption-size)}
   .cast-roll strong{font:650 1.15rem/1.22 var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
   .quick-cost strong{font-size:var(--label-size);overflow-wrap:anywhere}
+  .cost-only .cast-roll{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr))}
   .cast-details{font-size:var(--label-size)}
   .cast-details summary{cursor:pointer;color:var(--accent);min-height:1.75rem}
   .cast-details summary span{color:var(--muted);margin-inline-start:.35rem}

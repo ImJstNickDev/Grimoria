@@ -693,7 +693,7 @@
 {#if selected}
   {@const entry = selected.entry}
   {@const favorite = entry.favorite}
-  <CompanionDialog title={entry.name} onclose={closeDetail} busy={writing || castingBusy} wide={casting}>
+  <CompanionDialog title={entry.name} onclose={closeDetail} busy={writing || castingBusy} wide={casting} contained={casting}>
     {#if casting && entry.pin}
       {#await import('./magic/CastWorkspace.svelte')}
         <p class="support" role="status">Apertura del lancio…</p>
@@ -853,7 +853,7 @@
     {/if}
   </CompanionDialog>
 {:else if magicArchive}
-  <CompanionDialog title={magicArchive.preview.option.spellName} onclose={closeCast} busy={castingBusy} wide>
+  <CompanionDialog title={magicArchive.preview.option.spellName} onclose={closeCast} busy={castingBusy} wide contained>
     {#await import('./magic/CastWorkspace.svelte')}
       <p class="support" role="status">Apertura del lancio…</p>
     {:then {default:Workspace}}
