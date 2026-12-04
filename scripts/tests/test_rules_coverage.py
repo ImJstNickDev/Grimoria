@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import rules_coverage as coverage
+from rules_coverage_evidence import migrated_runtime_matches
 
 FIXTURE = Path(__file__).resolve().parents[2] / "contracts/rules/coverage-framework.fixture.json"
 
@@ -82,6 +83,33 @@ class RulesCoverageTests(unittest.TestCase):
         by_id = coverage.by_id(report["obligations"])
         self.assertEqual(by_id["foundry.other"]["level"], "L1")
         self.assertEqual(by_id["foundry.sentinel"]["level"], "L3")
+
+    def test_a_qualification_that_requires_a_real_archive_run_cannot_inherit_synthetic_evidence(self):
+        case = self.configuration["obligations"][0]
+        case["qualification"]["runtimeCases"] = [{"edition": "2024", "slug": "shield", "stat": "armor.class", "bonus": 5, "unit": None}]
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+
+    def test_migration_receipt_requires_both_evidence_and_exact_archive(self):
+        pack = "official.phb-2024"
+        entry = "spell.phb-2024.n-1-shield"
+        scenario = {"edition": "2024", "slug": "shield", "stat": "armor.class", "bonus": 5, "unit": None}
+        original = {f"{pack}@1.3.0": "a" * 64}
+        current = {f"{pack}@1.4.0": "b" * 64}
+        scope = {"runtimeCases": [scenario], "legacyArchives": original}
+        receipt = {"schemaVersion": 1, "runner": "grimoria-effects-http", "binarySha256": "1" * 64,
+                   "archives": [{"id": pack, "version": "1.3.0", "sha256": "a" * 64},
+                                {"id": pack, "version": "1.4.0", "sha256": "b" * 64}],
+                   "cases": [{**scenario, "baseline": 13,
+                              "legacy": {"packId": pack, "packVersion": "1.3.0", "entryId": entry, "revision": 3},
+                              "declared": {"packId": pack, "packVersion": "1.4.0", "entryId": entry, "revision": 4},
+                              **dict.fromkeys(("legacyApplied", "duplicateSuppressed", "survivingSourceVerified", "retry",
+                                               "restart", "removed", "otherPlayerDenied"), True)}]}
+        refs = {(pack, "1.4.0", entry, 4)}
+        artifact = self.artifact("runtime.json", receipt)
+        self.assertTrue(migrated_runtime_matches(artifact, scope, current, refs, self.artifacts))
+        self.assertFalse(migrated_runtime_matches(artifact, scope, {f"{pack}@1.4.0": "c" * 64}, refs, self.artifacts))
+        receipt["cases"][0]["removed"] = False
+        self.assertFalse(migrated_runtime_matches(self.artifact("runtime.json", receipt), scope, current, refs, self.artifacts))
 
     def test_qualification_rejects_an_unrelated_run_even_with_a_valid_artifact_digest(self):
         path = self.artifacts / "qualification.json"

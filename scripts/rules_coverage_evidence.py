@@ -68,6 +68,43 @@ def source_review_matches(artifact, scope, entries, fingerprints):
                for row in artifact["facts"])
 
 
+def migrated_runtime_matches(location, scope, archives, references, root):
+    expected_cases = scope.get("runtimeCases", [])
+    if not expected_cases:
+        return True
+    report = attestation(location, root)
+    if not report or report.get("runner") != "grimoria-effects-http" or report.get("schemaVersion") != 1:
+        return False
+    binary = report.get("binarySha256", "")
+    if len(binary) != 64 or any(character not in "0123456789abcdef" for character in binary):
+        return False
+    declared_archives = {f"{row['id']}@{row['version']}": row["sha256"] for row in report["archives"]}
+    legacy_archives = scope.get("legacyArchives", {})
+    if not legacy_archives or len(declared_archives) != len(report["archives"]) or declared_archives != {**legacy_archives, **archives}:
+        return False
+    actual_cases = {(row["edition"], row["slug"]): row for row in report["cases"]}
+    if len(actual_cases) != len(report["cases"]):
+        return False
+    checks = ("legacyApplied", "duplicateSuppressed", "survivingSourceVerified", "retry", "restart", "removed", "otherPlayerDenied")
+    for query in expected_cases:
+        row = actual_cases[(query["edition"], query["slug"])]
+        if any(row[key] != value for key, value in query.items()):
+            return False
+        candidate = row["declared"]
+        legacy = row["legacy"]
+        if (candidate["packId"] != f"official.phb-{query['edition']}"
+                or candidate["entryId"] != f"spell.phb-{query['edition']}.n-1-{query['slug']}"
+                or (candidate["packId"], candidate["packVersion"], candidate["entryId"], candidate["revision"]) not in references):
+            return False
+        if (legacy["packId"], legacy["packVersion"], legacy["entryId"], legacy["revision"]) != (
+            candidate["packId"], "1.3.0", candidate["entryId"], 3,
+        ):
+            return False
+        if not all(row[check] is True for check in checks) or type(row["baseline"]) not in (int, float):
+            return False
+    return True
+
+
 def qualification(proof, obligation, entries, fingerprints, archives, root):
     artifact = attestation(proof.get("artifact"), root)
     if not artifact:
@@ -79,7 +116,8 @@ def qualification(proof, obligation, entries, fingerprints, archives, root):
             return None
         kind = artifact["kind"]
         scope = obligation.get("qualification", {})
-        if kind == "qualification-run" and test_run_matches(artifact["run"], scope):
+        if (kind == "qualification-run" and test_run_matches(artifact["run"], scope)
+                and migrated_runtime_matches(artifact.get("runtime"), scope, archives, refs(obligation), root)):
             return kind
         if kind == "source-review" and source_review_matches(artifact, scope, entries, fingerprints):
             return kind
