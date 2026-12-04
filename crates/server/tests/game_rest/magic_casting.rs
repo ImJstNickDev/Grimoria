@@ -371,16 +371,23 @@ async fn exercise_interruption(db: PgPool, resolver: &str, prolonged: bool, comp
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn a_dm_applies_one_linked_effect_per_recipient_of_a_confirmed_cast(db: PgPool) {
-    applied_cast_fixture(db, true).await;
+    applied_cast_fixture(db, None).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn a_confirmed_hit_anchors_the_effect_separately_from_spell_duration(db: PgPool) {
-    applied_cast_fixture(db, false).await;
+    applied_cast_fixture(db, Some(json!({"until":"startOfCasterNextTurn"}))).await;
 }
 
-async fn applied_cast_fixture(db: PgPool, concentrated: bool) {
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn an_instantaneous_spell_can_leave_a_ten_round_condition(db: PgPool) {
+    applied_cast_fixture(db, Some(json!({"rounds":10}))).await;
+}
+
+async fn applied_cast_fixture(db: PgPool, window: Option<Value>) {
+    let concentrated = window.is_none();
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
     let caster = table.character(&db, &table.player, 15).await;
@@ -401,7 +408,10 @@ async fn applied_cast_fixture(db: PgPool, concentrated: bool) {
     data["castEffectWindow"] = json!({"version":1,"on":trigger});
     if !concentrated {
         data["duration"] = json!({"kind":"instantaneous"});
-        data["castEffectWindow"]["until"] = json!("startOfCasterNextTurn");
+        data["castEffectWindow"]
+            .as_object_mut()
+            .unwrap()
+            .extend(window.as_ref().unwrap().as_object().unwrap().clone());
     }
     catalog.entry(&db, spell, "spell", 1, data, true).await;
     for pin in [class, spell] {
@@ -501,7 +511,12 @@ async fn applied_cast_fixture(db: PgPool, concentrated: bool) {
         if concentrated {
             assert!(values[0]["concentrationId"].is_string());
         } else {
-            assert_eq!(values[0]["duration"]["anchor"], "turnStart");
+            if window.as_ref().unwrap()["rounds"] == 10 {
+                assert_eq!(values[0]["duration"]["roundsRemaining"], 10);
+                assert_eq!(values[0]["duration"]["anchor"], "activatorReturn");
+            } else {
+                assert_eq!(values[0]["duration"]["anchor"], "turnStart");
+            }
             assert_eq!(
                 values[0]["duration"]["anchorCharacterId"],
                 caster.to_string()

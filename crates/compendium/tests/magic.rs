@@ -163,6 +163,21 @@ fn an_outcome_window_requires_an_operational_effect_and_one_clock() {
         .unwrap()
         .remove("until");
     assert!(validate_data("spell", &spell, "/data").is_empty());
+    spell["castEffectWindow"]["rounds"] = json!(10);
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+    spell["concentration"] = json!(false);
+    assert!(validate_data("spell", &spell, "/data").is_empty());
+    spell["castEffectWindow"]["until"] = json!("startOfCasterNextTurn");
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+    spell["castEffectWindow"]
+        .as_object_mut()
+        .unwrap()
+        .remove("until");
+    for invalid in [0, 1001] {
+        spell["castEffectWindow"]["rounds"] = json!(invalid);
+        assert!(!validate_data("spell", &spell, "/data").is_empty());
+    }
+    spell["castEffectWindow"]["rounds"] = json!(10);
     spell["castEffectWindow"]["on"] = json!("automaticAttack");
     assert!(!validate_data("spell", &spell, "/data").is_empty());
 }

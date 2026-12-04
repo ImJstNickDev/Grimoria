@@ -72,7 +72,7 @@ Una concessione in `spellGrants` può fissare `ability` oppure riferirsi con `ab
 
 ### Esito fisico e finestra individuale
 
-`castEffectWindow.on` accetta `attackHit` e `failedSave`. Il Dungeon Master conferma il fatto osservato per il singolo destinatario prima di applicare i contributi di `rules.trigger = effectApplied` o il profilo `effectLifecycle`. La semplice dichiarazione del danno non conferma il colpo. L’eventuale `until` consente di ancorare la conseguenza all’inizio o alla fine del prossimo turno del lanciatore. Nel secondo caso la fine del turno in cui ha lanciato non consuma il residuo. Fuori incontro rimane disponibile la sospensione gestita dal servizio Effetti.
+`castEffectWindow.on` accetta `attackHit` e `failedSave`. Il Dungeon Master conferma il fatto osservato per il singolo destinatario prima di applicare i contributi di `rules.trigger = effectApplied` o il profilo `effectLifecycle`. La semplice dichiarazione del danno non conferma il colpo. L’eventuale `until` consente di ancorare la conseguenza all’inizio o alla fine del prossimo turno del lanciatore. Nel secondo caso la fine del turno in cui ha lanciato non consuma il residuo. Per un esito che dura un numero preciso di round, anche dopo un lancio istantaneo, il pack può indicare `rounds` da 1 a 1000. Il validatore ammette un solo orologio fra `until`, `rounds` e concentrazione. Fuori incontro rimane disponibile la sospensione gestita dal servizio Effetti.
 
 Per esempio un trucchetto Homebrew può dichiarare questi due campi accanto al proprio tempo, portata, durata e componenti. Il beneficio dura oltre la risoluzione istantanea del danno.
 

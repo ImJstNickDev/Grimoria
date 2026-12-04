@@ -104,7 +104,8 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             || data["castDurationSteps"]
                 .as_array()
                 .is_some_and(|steps| steps.iter().any(|step| step["concentration"] == true));
-        if !applied || window.get("until").is_some() && concentrated {
+        let independent_clock = window.get("until").is_some() || window.get("rounds").is_some();
+        if !applied || independent_clock && concentrated {
             return vec![ValidationError::new(
                 format!("{path}/castEffectWindow"),
                 "invalid_effect_window",

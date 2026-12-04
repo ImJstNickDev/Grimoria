@@ -5701,8 +5701,10 @@
       "properties": {
         "version": {"const": 1},
         "on": {"enum": ["attackHit", "failedSave"]},
-        "until": {"enum": ["startOfCasterNextTurn", "endOfCasterNextTurn"]}
+        "until": {"enum": ["startOfCasterNextTurn", "endOfCasterNextTurn"]},
+        "rounds": {"type": "integer", "minimum": 1, "maximum": 1000}
       },
+      "not": {"required": ["until", "rounds"]},
       "required": ["version", "on"],
       "additionalProperties": false
     },

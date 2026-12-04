@@ -49,6 +49,7 @@ struct Cast {
     whole_target_inside: bool,
     outcome: Option<DbJson<Outcome>>,
     effect_boundary: Option<DbJson<EffectBoundary>>,
+    effect_rounds: Option<DbJson<u32>>,
 }
 
 async fn read(tx: &mut Tx<'_>, campaign: Uuid, cast: Uuid, session: Uuid) -> Result<Cast> {
@@ -56,6 +57,7 @@ async fn read(tx: &mut Tx<'_>, campaign: Uuid, cast: Uuid, session: Uuid) -> Res
             (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
             e.entry#>'{data,castEffectWindow,on}' AS outcome,
             e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
+            e.entry#>'{data,castEffectWindow,rounds}' AS effect_rounds,
             v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
             FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
@@ -274,6 +276,8 @@ async fn apply(
     // timed effects start at the actual cast boundary, even after a retry.
     let rounds = if cast.effect_boundary.is_some() {
         Some(1)
+    } else if let Some(rounds) = &cast.effect_rounds {
+        Some(rounds.0)
     } else {
         concentration::rounds(&cast.preview["option"]["duration"])
     };
