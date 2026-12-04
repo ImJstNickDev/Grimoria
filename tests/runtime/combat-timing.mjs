@@ -12,6 +12,7 @@ assert.ok(output && ['localhost','127.0.0.1'].includes(new URL(origin).hostname)
 const base = '/api/v1/campaigns/' + fixtures.dm.campaign;
 const timings = [];
 let inventoryInstances = 0;
+const selectedCharacterReads = [];
 let size;
 let view;
 let peer;
@@ -123,6 +124,10 @@ try {
     player = await openBrowserSession(browser,'a',false);
     await peer.locator('.cb-encounter').waitFor();
     await player.locator('.combat-player').waitFor();
+    await Promise.all([
+      peer.waitForResponse(response => new URL(response.url()).pathname.endsWith('/characters/' + fixtures.b.character + '/inventory') && response.ok()),
+      peer.locator('.cb-order-pick').filter({hasText:fixtures.b.name}).click(),
+    ]);
     for (let i=0;i<5;i++) {
       await command('condition',{participantId:captain.id,operation:'apply',
         effect:{name:'Protection '+i,description:'Collaudo',concentration:false,modifiers:[]}},'applyEffect');
@@ -131,6 +136,14 @@ try {
     const effect = view.active.participants.find(p=>p.id===captain.id).effects[0];
     await command('anchorEffect',{participantId:captain.id,effectId:effect.id,rounds:1,
       anchor:'turnEnd',anchorParticipantId:captain.id},'anchorEffect');
+    const reads = {size, runtime:0, inventory:0, initiativeRequest:0};
+    const trackRead = request => {
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith('/runtime')) reads.runtime++;
+      if (path.endsWith('/inventory')) reads.inventory++;
+      if (path.includes('/narrative/rolls/')) reads.initiativeRequest++;
+    };
+    peer.on('request',trackRead);
     for (let i=0;i<16;i++) {
       const start = now();
       await command('nextTurn',{},i===0?'turnWithExpiry':'nextTurn');
@@ -146,6 +159,9 @@ try {
         operation:'spend',amount:1,confirm:true},'spendAction');
       await command('creatureHp',{participantId:captain.id,operation:{kind:'setCurrent',current:i%2?25:24}},'creatureHp');
     }
+    peer.off('request',trackRead);
+    assert.deepEqual(reads,{size,runtime:0,inventory:0,initiativeRequest:0},'La consultazione deve restare stabile durante i turni');
+    selectedCharacterReads.push(reads);
     await command('reinforce',{creatures:[seed('Rinforzo',2,'Pattuglia')]},'reinforce');
     await player.context().setOffline(true);
     await command('setMode',{mode:'public'});
@@ -195,5 +211,5 @@ try {
       }
     }
   }
-  await writeFile(output,JSON.stringify({browser:browser.version(),inventoryInstances,metrics},null,2)+'\n');
+  await writeFile(output,JSON.stringify({browser:browser.version(),inventoryInstances,selectedCharacterReads,metrics},null,2)+'\n');
 } finally { await browser.close(); }

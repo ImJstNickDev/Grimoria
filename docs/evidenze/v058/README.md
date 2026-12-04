@@ -15,6 +15,8 @@ Due Dungeon Master hanno condotto un incontro sintetico con due giocatori inclus
 
 Il passaggio da 36 a 24 PF ha reso visibile «Ferito» al giocatore autorizzato. Il test server copre anche 25, 13, 12 e zero PF e verifica che la proiezione ometta i valori numerici. Il turno della civetta ha attivato l’avviso del suo controllore. Durante la presentazione cinematografica la barra ha ceduto il posto a Live. Alla chiusura è riapparso l’avviso ancora valido.
 
+Due contesti Chromium dello stesso giocatore hanno visto il medesimo turno e la spesa della stessa reazione. Uno è rimasto offline durante l’avanzamento. Al rientro ha ricevuto il turno corrente, quindi entrambi hanno osservato il ripristino della reazione all’inizio della successiva attivazione del personaggio.
+
 La revisione visiva ha portato a correggere i comandi che andavano a capo a 320 e 360 px, la distinzione tra selezione e turno e la posizione della conferma del tiro con il tastierino aperto. Chromium ha esercitato sette viewport da 320 × 680 a 1920 × 1080 nei temi Shadowfell e Celestia. Sul Lenovo TB-8505F fisico il giocatore ha aperto l’ordine, usato la tastiera Android e registrato 1,5 m su 9 per il famiglio. Il server ha restituito 7,5 m. Le dimensioni iPad sono state emulate. La prova WebKitGTK 2.54.3 è stata eseguita su Linux. [Configurazioni e verifiche per dispositivo](interfaccia.json)
 
 ## Persistenza, regole e privacy
@@ -43,9 +45,11 @@ I percentili usano il rango intero superiore. Ogni dimensione comprende 15 avanz
 
 | Partecipanti | Avanzamento HTTP p50 / p95 | Commit p95 | Secondo Dungeon Master p50 / p95 | Avviso giocatore, limite superiore p95 |
 | ---: | ---: | ---: | ---: | ---: |
-| 6 | 17,3 / 28,9 ms | 6,4 ms | 66,4 / 82,9 ms | 108,2 ms |
-| 24 | 18,3 / 28,4 ms | 6,5 ms | 67,2 / 84,1 ms | 98,7 ms |
-| 90 | 28,2 / 30,5 ms | 7,0 ms | 99,4 / 116,1 ms | 156,0 ms |
+| 6 | 19,6 / 23,2 ms | 5,8 ms | 66,2 / 82,6 ms | 115,1 ms |
+| 24 | 20,9 / 26,7 ms | 9,8 ms | 82,0 / 83,0 ms | 108,5 ms |
+| 90 | 30,3 / 35,5 ms | 7,1 ms | 99,4 / 99,9 ms | 140,2 ms |
+
+Con un personaggio selezionato, la prima misura di sei cambi turno aveva prodotto sei richieste HTTP al runtime e sei all’Inventario. Dopo la correzione il medesimo percorso ha richiesto sei proiezioni Combat e zero letture di runtime e Inventario. La prova automatica sulle tre dimensioni ha verificato anche zero riletture della richiesta di iniziativa conclusa. Una modifica reale dei PF dalla scheda ha aggiornato il dettaglio aperto, e una correzione effettuata nel workspace è stata riletta sulla scheda.
 
 ## Confronto di Character Runtime
 

@@ -57,6 +57,7 @@
   let revision = $state(0);
   let narrativeRevision = $state(0);
   let combatRevision = $state(0);
+  let combatRollRevision = $state(0);
   let combatLibraryRevision = $state(0);
   let loadedCombatLibraryRevision = -1;
   let narrativeDisplaying = $state(false);
@@ -353,6 +354,7 @@
         return;
       }
       if (invalidation.kinds.some(kind => kind.startsWith('narrative.'))) untrack(() => narrativeRevision++);
+      if (invalidation.kinds.includes('narrative.rolls')) untrack(() => combatRollRevision++);
       if (invalidation.kinds.includes('combat.library')) untrack(() => combatLibraryRevision++);
       const combatChanges = invalidation.kinds.some(kind => kind.startsWith('combat.'));
       const sheetChanges = invalidation.kinds.includes('character.sheet_changed');
@@ -549,7 +551,7 @@
           onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
       {:else if currentPage === 'combat' && campaign.role === 'dm' && people}
         {#if CombatPanel}
-          <CombatPanel {campaignId} session={combat} people={people.people} {compendiumAvailable} revision={revision} rollsRevision={combatRevision} />
+          <CombatPanel {campaignId} session={combat} people={people.people} {compendiumAvailable} revision={revision} rollsRevision={combatRollRevision} />
         {:else if combatImportError}
           <p role="alert" class="campaign-problem">Impossibile aprire il combattimento.</p>
           <button type="button" class="campaign-retry" onclick={loadCombatPanel}>Riprova</button>
@@ -585,7 +587,7 @@
   {#if campaign?.role === 'player' && navigation && !dedicatedBuilder}
     <footer class="campaign-player-footer" class:in-flow={playerFooterInFlow} bind:this={playerFooter}>
       {#key combatScope}
-        <CombatPlayer {campaignId} session={combat} revision={combatRevision} suppressed={narrativeDisplaying} />
+        <CombatPlayer {campaignId} session={combat} revision={combatRollRevision} suppressed={narrativeDisplaying} />
       {/key}
       <HorizontalNavigation class="campaign-navigation campaign-player-navigation" label="Navigazione campagna"
         placement="bottom" destinations={navigation.primary} current={currentPage} controls="campaign-page" onNavigate={navigate}

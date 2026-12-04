@@ -41,14 +41,17 @@
   let selectedAbility = $state.raw<CatalogLink>();
   let abilityDetail = $state.raw<CatalogDetail>();
   let abilityError = $state('');
-  const reference = $derived(participant.reference);
+  const characterId = $derived(participant.characterId);
+  const releaseId = $derived(participant.reference?.releaseId);
+  const entryId = $derived(participant.reference?.entryId);
+  const entryRevision = $derived(participant.reference?.revision);
   const stats = $derived(participant.statBlock ?? detail?.data.statBlock as Record<string, unknown> | undefined);
   const abilityScores = $derived(stats?.abilities as Record<keyof typeof abilityLabels, number> | undefined);
   const rates = $derived(Array.isArray(stats?.movement) ? stats.movement as { mode: string; feet: number }[] : []);
   const subtype = $derived([stats?.type, typeof stats?.size === 'string' ? sizes[stats.size] : undefined].filter(Boolean).join(' · '));
 
   $effect(() => {
-    const character = participant.characterId;
+    const character = characterId;
     void revision;
     if (!character) return;
     const controller = new AbortController();
@@ -62,10 +65,10 @@
   });
 
   $effect(() => {
-    const target = reference;
-    if (!target) return;
+    void revision;
+    if (!releaseId || !entryId || entryRevision === undefined) return;
     const controller = new AbortController();
-    void readEntry(campaignId, { ...target, includeLinks: true }, undefined, controller.signal).then(result => {
+    void readEntry(campaignId, { releaseId, entryId, revision: entryRevision, includeLinks: true }, undefined, controller.signal).then(result => {
       if (!controller.signal.aborted) detail = result;
     }).catch(() => { if (!controller.signal.aborted) detail = undefined; });
     return () => controller.abort();

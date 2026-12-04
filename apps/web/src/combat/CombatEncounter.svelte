@@ -70,6 +70,7 @@
   const gatheredCreatures = $derived(returning?.participants.filter(participant => participant.kind !== 'character'
     && !participants.has(participant.id)) ?? []);
   const running = $derived(encounter.phase === 'running');
+  const rollId = $derived(encounter.rollId);
   const writing = $derived(session.busy || session.uncertain);
   const missing = $derived(encounter.rows.filter(candidate => candidate.total === null || candidate.total === undefined).length);
   const availableCharacters = $derived(people.filter(person => person.role === 'player' && person.activeCharacterId
@@ -232,11 +233,11 @@
           </li>
         {/each}
       </ol>
-      {#if encounter.rollId && session.view}
+      {#if rollId && session.view}
         <details class="cb-rolls">
           <summary>Risposte all’iniziativa</summary>
-          {#key encounter.rollId}
-            <CombatRolls {campaignId} rollId={encounter.rollId} epoch={session.view.membershipEpoch}
+          {#key rollId}
+            <CombatRolls {campaignId} {rollId} epoch={session.view.membershipEpoch}
               revision={rollsRevision} onUpdate={() => session.refresh(true)} />
           {/key}
         </details>
