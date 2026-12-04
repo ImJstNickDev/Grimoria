@@ -12,12 +12,14 @@ export type CastTarget =
 export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: string};
 type ResultTarget = {kind: CastTarget['kind']; id?: string; name: string};
 type Turn = {encounterId: string; participantId: string; actionRevision: number};
+export type MaterialTiming = 'effectEnd' | 'laterUse' | 'sequenceCompletion';
 type Component = {
   description?: string;
   cost?: {amount: number; currency: string};
   quantity?: number;
   consumed?: boolean;
   optionalConsumption?: boolean;
+  consumptionTiming?: MaterialTiming;
 };
 
 export type SpellComponents = {verbal?: boolean; somatic?: boolean; material?: Component | null};
@@ -27,6 +29,7 @@ export type MagicTime = {amount?: number; unit?: string; kind?: string};
 export type CastOption = {
   spell: EntryRef; spellName: string; source: EntryRef; sourceName: string; mode: CastMode; level: number;
   edition: '2014' | '2024'; resourceId: string | null; itemId: string | null;
+  grantChoiceId?: string;
   cost: number; consumeItem: boolean; remaining: number | null; available: boolean;
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
   attackBonusDice?: {count: number; sides: number; sign: 'add' | 'subtract'}[];
@@ -54,12 +57,13 @@ export type Metamagic = {
 export type Attestations = {
   voice: boolean; hands: boolean; material: boolean; ritualTime: boolean; tableTurn: boolean;
   wildShape?: boolean; occupiedByWeaponOrShield?: boolean; toolProficiency?: boolean; ownFocusWork?: boolean;
-  castingTime?: boolean; armorTraining?: boolean;
+  castingTime?: boolean; armorTraining?: boolean; sequenceComplete?: boolean;
 };
 
 export type CastSelection = {
   spell: EntryRef; source: EntryRef; mode: CastMode; level: number;
   resourceId: string | null; itemId: string | null;
+  grantChoiceId?: string;
   metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
   attestations: Attestations; metamagic: EntryRef[]; turnPool?: string; recordedAction?: string; reactionId?: string; exceptionReason?: string;
@@ -90,6 +94,7 @@ export type CastPreview = {
   ready: boolean;
   payment: {pool?: string; available?: boolean; recorded?: string | null; recordedOptions?: {id: string; name?: string}[]} | null;
   materialCost: {id: string; quantity: number} | null;
+  deferredMaterial?: {status:'pending'|'settled'; timing: 'effectEnd' | 'laterUse'; quantity:number; fromInventory:boolean} | null;
   expectedTurn: Turn | null;
   concentrationId: string | null;
   replacesConcentration: boolean;
@@ -134,6 +139,7 @@ export type CastOperation =
   | {kind: 'confirm' | 'announce'; intentId: string; intentRevision: number; replaceConcentration: boolean; castingDie?:number}
   | {kind: 'beginLongCast'; intentId: string; intentRevision: number; replaceConcentration: boolean}
   | {kind: 'finishLongCast'; intentId: string; intentRevision: number; elapsedAttested: boolean; abandon: boolean; recordedAction?: string}
+  | {kind: 'settleMaterial'; intentId: string; intentRevision: number; eventAttested: true}
   | {kind: 'finishDelayed'; intentId: string; intentRevision: number; abandon: boolean;
     nextTurnAttested: boolean; recordedAction?: string}
   | {kind: 'cancel'; intentId: string; intentRevision: number}

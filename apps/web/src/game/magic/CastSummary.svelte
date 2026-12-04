@@ -1,7 +1,7 @@
 <script lang="ts">
   import { damageTypes, type DamageType } from '../hp-model';
   import type { CastPreview, CastRecord } from './api';
-  import { castMode, castRank, castRoll, castStatus, castTime, magicPoints, reactionTriggers, resultKinds, signed, spellAbility } from './presentation';
+  import { castMode, castRank, castRoll, castStatus, castTime, magicPoints, materialTiming, reactionTriggers, resultKinds, signed, spellAbility } from './presentation';
 
   let {preview, record, presentation = 'full'}: {
     preview: CastPreview; record?: CastRecord; presentation?: 'full' | 'cost' | 'details';
@@ -88,6 +88,11 @@
     {#if alteration?.effectiveLevel != null}
       <div><dt>Livello effettivo</dt><dd>{castRank(alteration.effectiveLevel)}</dd></div>
     {/if}
+    {#if preview.deferredMaterial}
+      {@const deferred = preview.deferredMaterial}
+      <div><dt>Consumo differito</dt><dd>{deferred.quantity} {deferred.quantity === 1 ? 'componente' : 'componenti'} {materialTiming[deferred.timing]}
+        {#if deferred.status === 'settled'} · Registrato{/if}</dd></div>
+    {/if}
 
     {#if presentation === 'full' && (costs || preview.payment)}
       <div><dt>Costi</dt><dd>{costs || 'Disponibilità del turno da verificare'}</dd></div>
@@ -127,8 +132,12 @@
       {#if presentation === 'cost'}
         <div class="quick-cost">
           <span>Costo{balance != null ? ' e saldo' : ''}</span>
-          <strong>{costs || (preview.payment ? 'Disponibilità del turno da verificare' : 'Nessuna risorsa consumata')}</strong>
+          <strong>{costs || (preview.payment ? 'Disponibilità del turno da verificare' : preview.deferredMaterial ? 'Nessun consumo immediato' : 'Nessuna risorsa consumata')}</strong>
           {#if balance != null}<small>{balance} {resourceName(balance)} dopo il lancio</small>{/if}
+          {#if preview.deferredMaterial}
+            {@const deferred = preview.deferredMaterial}
+            <small>{deferred.quantity} {deferred.quantity === 1 ? 'componente' : 'componenti'} {materialTiming[deferred.timing]}</small>
+          {/if}
         </div>
       {/if}
     </div>

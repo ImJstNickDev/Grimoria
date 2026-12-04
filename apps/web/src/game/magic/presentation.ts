@@ -1,5 +1,5 @@
 import { referenceKey } from '../../builder/api';
-import type { CastMode, CastOption, CastRecord, CastResultKind, MagicRoll, MagicTime, SpellComponents, SpellReactionTrigger } from './api';
+import type { CastMode, CastOption, CastRecord, CastResultKind, MagicRoll, MagicTime, MaterialTiming, SpellComponents, SpellReactionTrigger } from './api';
 
 const modes: Record<CastMode, string> = {
   cantrip: 'Trucchetto', ritual: 'Rituale', slot: 'Slot', pact: 'Magia del Patto', resource: 'Capacità', item: 'Oggetto', dmException: 'Eccezione del Dungeon Master',
@@ -15,12 +15,12 @@ export const castStatus = (status: CastRecord['status']) => statuses[status];
 export const castRank = (rank: number) => rank > 0 ? `${rank}° livello` : 'Trucchetto';
 export const signed = (number: number) => number < 0 ? `−${-number}` : `+${number}`;
 
-export function castOptionKey(choice: Pick<CastOption, 'source' | 'mode' | 'level' | 'resourceId' | 'itemId'>) {
-  return JSON.stringify([referenceKey(choice.source), choice.mode, choice.level, choice.resourceId, choice.itemId]);
+export function castOptionKey(choice: Pick<CastOption, 'source' | 'mode' | 'level' | 'resourceId' | 'itemId' | 'grantChoiceId'>) {
+  return JSON.stringify([referenceKey(choice.source), choice.mode, choice.level, choice.resourceId, choice.itemId, choice.grantChoiceId ?? null]);
 }
 
-export function castSourceKey(choice: Pick<CastOption, 'source' | 'itemId'>) {
-  return JSON.stringify([referenceKey(choice.source), choice.itemId]);
+export function castSourceKey(choice: Pick<CastOption, 'source' | 'itemId' | 'grantChoiceId'>) {
+  return JSON.stringify([referenceKey(choice.source), choice.itemId, choice.grantChoiceId ?? null]);
 }
 
 export function castOptionLabel(option: CastOption) {
@@ -42,6 +42,12 @@ export function castingTerms(components: SpellComponents) {
 export function magicPoints(amount: number) {
   return `${amount} ${amount === 1 ? 'punto' : 'punti'}`;
 }
+
+export const materialTiming = {
+  effectEnd: 'al termine dell’effetto',
+  laterUse: 'al successivo utilizzo',
+  sequenceCompletion: 'all’ultimo lancio della sequenza',
+} satisfies Record<MaterialTiming,string>;
 
 const timeWords: Record<string, [string, string]> = {
   action: ['azione', 'azioni'], 'bonus-action': ['azione bonus', 'azioni bonus'],

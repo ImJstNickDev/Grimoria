@@ -198,10 +198,17 @@
     return () => controller.abort();
   });
 
-  function spellTriggers(data: Record<string, unknown> | undefined): SpellReactionTrigger[] {
+  function spellReaction(data: Record<string, unknown> | undefined): {
+    triggers: SpellReactionTrigger[]; requiresObservableComponent: boolean;
+  } {
     const definition = data?.castReaction;
-    if (!definition || typeof definition !== 'object' || !('on' in definition) || !Array.isArray(definition.on)) return [];
-    return definition.on.filter((event): event is SpellReactionTrigger => typeof event === 'string' && Object.hasOwn(reactionTriggers, event));
+    if (!definition || typeof definition !== 'object' || !('on' in definition) || !Array.isArray(definition.on)) {
+      return {triggers:[], requiresObservableComponent:false};
+    }
+    return {
+      triggers: definition.on.filter((event): event is SpellReactionTrigger => typeof event === 'string' && Object.hasOwn(reactionTriggers, event)),
+      requiresObservableComponent: 'requiresObservableComponent' in definition && definition.requiresObservableComponent === true,
+    };
   }
 
   function openCastRecord(record: CastRecord) {
@@ -835,8 +842,8 @@
         </button>
       {/if}
       {#if page === 'magic' && detail && entry.pin?.kind === 'spell' && isDm && runtime}
-        <OpenSpellReaction {campaignId} {characterId} spell={entry.pin} triggers={spellTriggers(detail.data)}
-          context={runtime} onUpdate={castChanged} />
+        <OpenSpellReaction {campaignId} {characterId} spell={entry.pin} {...spellReaction(detail.data)}
+          context={runtime} {revision} onUpdate={castChanged} />
       {/if}
       {#if favorite && canFavorite}
         {@const marked = favoriteIds.has(favorite.id)}

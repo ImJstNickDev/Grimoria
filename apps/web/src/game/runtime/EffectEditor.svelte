@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { builderError, readBuilderCatalog, referenceKey, type CatalogOption, type EntryRef } from '../../builder/api';
   import { latestRequest } from '../../campaigns/view';
+  import { readEntry } from '../../catalog/api';
   import type { ConcentrationTarget, DeclaredEffectModifier, EffectInput, ExhaustionSource, RuntimeEffect } from '../effects-api';
   import { damageTypeKeys, damageTypes, type DamageType } from '../hp-model';
   import { describeEffectModifier, effectModifierLabels } from './effect-model';
@@ -21,6 +22,11 @@
   let modifiers = $state<DeclaredEffectModifier[]>([...(original?.declaredModifiers ?? [])]);
   let sourceMode = $state<'custom' | 'catalog'>(original?.reference ? 'catalog' : 'custom');
   let reference = $state<EntryRef | undefined>(original?.reference ?? undefined);
+  let areaSourceKey = $state('');
+  let wholeTargetInside = $state(original?.wholeTargetInside ?? false);
+  const supportsAreaAttestation = $derived(sourceMode === 'catalog' && reference != null
+    && (areaSourceKey === referenceKey(reference) || (original?.wholeTargetInside !== undefined && original.reference
+      && referenceKey(original.reference) === referenceKey(reference))));
   const exhaustionEdition = $derived.by(() => {
     if (sourceMode !== 'catalog' || !reference) return undefined;
     const id = referenceKey(reference);
@@ -83,9 +89,24 @@
     return () => { clearTimeout(timer); sourceRequests.cancel(); };
   });
 
+  $effect(() => {
+    const ref = reference;
+    if (sourceMode !== 'catalog' || !ref || (original?.wholeTargetInside !== undefined
+      && original.reference && referenceKey(original.reference) === referenceKey(ref))) return;
+    const ctl = new AbortController();
+    void readEntry(campaignId, ref, undefined, ctl.signal).then(result => {
+      if (ctl.signal.aborted) return;
+      const lifecycle = result.data.effectLifecycle;
+      areaSourceKey = lifecycle && typeof lifecycle === 'object' && Object.hasOwn(lifecycle, 'wholeTargetInside') ? referenceKey(ref) : '';
+    }).catch(() => { /* Keep optional source-specific controls hidden if the source cannot be read. */ });
+    return () => ctl.abort();
+  });
+
   function select(entry: CatalogOption) {
     reference = entry.reference;
     sourceLabel = entry.name;
+    wholeTargetInside = Boolean(original?.reference && referenceKey(original.reference) === referenceKey(entry.reference)
+      && original.wholeTargetInside);
     if (!name.trim()) name = entry.name;
   }
 
@@ -103,6 +124,7 @@
     onapply({name: name.trim(), description: description.trim(), concentration: !exhaustionEdition && (concentration || Boolean(link)),
       modifiers: exhaustionEdition ? [] : [...modifiers], ...(sourceMode === 'catalog' ? {reference} : {}),
       ...(!exhaustionEdition && link ? {concentrationId: link} : {}),
+      ...(supportsAreaAttestation ? {wholeTargetInside} : {}),
       ...(exhaustionEdition ? {exhaustionLevel} : {})});
   }
 </script>
@@ -110,7 +132,9 @@
 <form class="effect-editor" data-pwa-update-blocked onsubmit={(e) => { e.preventDefault(); submit(); }}>
   {#if showHeading}<h3 tabindex="-1" bind:this={heading}>{initial ? 'Correggi effetto' : 'Applica effetto'}</h3>{/if}
   <fieldset disabled={busy}>
-    <label>Fonte <select bind:value={sourceMode}><option value="custom">Personalizzato</option><option value="catalog">Compendium</option></select></label>
+    <label>Fonte <select aria-label="Fonte dell’effetto" bind:value={sourceMode}>
+      <option value="custom">Personalizzato</option><option value="catalog">Compendium</option>
+    </select></label>
     {#if sourceMode === 'catalog'}
       {#if reference}
         <p>{sourceLabel} · {reference.entryId} · {reference.packVersion} · rev. {reference.revision}</p>
@@ -132,6 +156,9 @@
     {/if}
     <label>Nome dell’effetto <input required maxlength="160" bind:value={name} oninput={() => { editedName = true; }} /></label>
     <label>Descrizione e regole da risolvere al tavolo <textarea rows="3" maxlength="8000" bind:value={description}></textarea></label>
+    {#if supportsAreaAttestation}
+      <label class="inline"><input type="checkbox" bind:checked={wholeTargetInside} /> Il bersaglio è interamente nell’area.</label>
+    {/if}
     {#if exhaustionEdition}
       <label>Livello di Esaurimento · {exhaustionEdition}
         <input type="number" step="1" min="1" max="6" required bind:value={exhaustionLevel} />

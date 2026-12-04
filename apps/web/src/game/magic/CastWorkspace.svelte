@@ -2,9 +2,9 @@
   import { onMount, tick } from 'svelte';
   import { referenceKey, type EntryRef } from '../../builder/api';
   import { formatCoins } from '../../catalog/money';
-  import type { RuntimeView } from '../runtime-api';
+  import { readRuntime, type RuntimeView } from '../runtime-api';
   import { readEffects } from '../effects-api';
-  import { damageTypes, type DamageType } from '../hp-model';
+  import { damageTypes, type DamageType, type HitPointContext } from '../hp-model';
   import { ApiError, errorMessage } from '../../ui/api';
   import Icon from '../../ui/Icon.svelte';
   import { newCommandId } from '../command';
@@ -14,7 +14,7 @@
     type CastSelection, type CastTarget,
   } from './api';
   import {
-    castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, resultKinds, rollBounds,
+    castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, materialTiming, resultKinds, rollBounds, spellAbility,
   } from './presentation';
   import CastSummary from './CastSummary.svelte';
   import MetamagicReroll from './MetamagicReroll.svelte';
@@ -136,7 +136,7 @@
     if (!chosen) return null;
     return {
       spell: spellReference(spell), source: chosen.source, mode: chosen.mode, level: chosen.level,
-      resourceId: chosen.resourceId, itemId: chosen.itemId, targets: selectedTargets,
+      resourceId: chosen.resourceId, itemId: chosen.itemId, grantChoiceId: chosen.grantChoiceId ?? undefined, targets: selectedTargets,
       allocations: distribute && targets?.kind === 'projectiles' && !missingAllocation
         ? selectedTargets.map(target => allocations[targetIdentity(target)]!) : undefined,
       attestations: {
@@ -148,6 +148,7 @@
         ownFocusWork: attestations.ownFocusWork || undefined,
         castingTime: attestations.castingTime || undefined,
         armorTraining: attestations.armorTraining || undefined,
+        sequenceComplete: attestations.sequenceComplete || undefined,
       },
       focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
       materialId: component.startsWith('material/') ? component.slice(9) : undefined,
@@ -168,7 +169,8 @@
     option = first ? castOptionKey(first) : '';
     component = '';
     requiredFocusId = '';
-    attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false, occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false};
+    attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -186,7 +188,8 @@
     fromDamage = ''; toDamage = '';
     component = '';
     requiredFocusId = '';
-    attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false, occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false};
+    attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -329,7 +332,8 @@
     const normalize = (value: CastSelection) =>
       JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
         Boolean(value.consumeOptionalMaterial),
-        (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork', 'castingTime', 'armorTraining'] as const)
+        (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork',
+          'castingTime', 'armorTraining', 'sequenceComplete'] as const)
           .map(key => Boolean(value.attestations[key])),
         value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
         value.metaChoices?.fromDamage ?? null, value.metaChoices?.toDamage ?? null,
@@ -337,8 +341,7 @@
     return normalize(stored) === normalize(chosen);
   }
 
-  async function send(operation: CastOperation, revision: number) {
-    const current = options ?? runtime;
+  async function send(operation: CastOperation, revision: number, current: HitPointContext | null = options ?? runtime) {
     if (!current) throw new Error('Missing casting context');
     const context = {...current, revision};
     const identity = JSON.stringify([revision, context.sessionId, context.membershipEpoch, operation]);
@@ -537,6 +540,30 @@
     }
   }
 
+  async function settleMaterial() {
+    const current = record;
+    if (busy || !current || current.preview.deferredMaterial?.status !== 'pending') return;
+    busy = true;
+    error = '';
+    try {
+      const context = await readRuntime(campaignId, characterId, new AbortController().signal);
+      const receipt = await send({kind:'settleMaterial', intentId:current.id, intentRevision:current.intentRevision, eventAttested:true},
+        context.revision, context);
+      record = {...current, intentRevision:receipt.intentRevision, status:receipt.status,
+        preview:{...current.preview, deferredMaterial:{...current.preview.deferredMaterial, status:'settled'}}};
+      onCommitted();
+    } catch (cause) {
+      error = detail(cause,'Impossibile registrare il consumo della componente.');
+      if (cause instanceof ApiError && cause.status === 409) {
+        const latest = await readMagicSheet(campaignId, characterId).then(view => view.casts.find(cast => cast.id === current.id))
+          .catch(() => undefined);
+        if (latest) record = latest;
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
   function validResult(total: number | undefined, current: CastPreview): total is number {
     const formula = current.option.formula;
     const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null);
@@ -645,6 +672,16 @@
     {#if record.result?.entries?.length && postRollOptions.length}
       <MetamagicReroll entries={record.result.entries} options={postRollOptions} {busy} onApply={reroll} />
     {/if}
+    {#if (record.status === 'confirmed' || record.status === 'resolved') && record.preview.deferredMaterial?.status === 'pending'}
+      {@const deferred = record.preview.deferredMaterial}
+      <details class="cast-window">
+        <summary>Registra il consumo differito</summary>
+        <p>La componente si consuma {materialTiming[deferred.timing]}. Registra il consumo quando si verifica l’evento al tavolo.</p>
+        <button type="button" class="shell-button" disabled={busy} onclick={settleMaterial}>
+          {deferred.timing === 'effectEnd' ? 'Conferma la fine dell’effetto' : 'Conferma l’utilizzo della componente'}
+        </button>
+      </details>
+    {/if}
     {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
     <div class="actions"><button type="button" class="shell-button" disabled={busy} onclick={onExit}>Torna alla scheda</button></div>
   </div>
@@ -660,7 +697,7 @@
           <label>Fonte
             <select aria-label="Fonte di lancio" value={source} onchange={event => selectSource(event.currentTarget.value)}>
               {#each sourceRows as row (castSourceKey(row))}
-                <option value={castSourceKey(row)}>{row.sourceName}</option>
+                <option value={castSourceKey(row)}>{[row.sourceName, row.grantChoiceId && row.ability ? spellAbility(row.ability) : ''].filter(Boolean).join(' · ')}</option>
               {/each}
             </select>
           </label>
@@ -813,6 +850,7 @@
             {#if material && requiresMaterial}
               {#if material.description}<p class="material-name">{material.description}</p>{/if}
               {#if material.cost}<p class="support">Valore richiesto · {formatCoins({[material.cost.currency]: material.cost.amount})}</p>{/if}
+              {#if material.consumptionTiming}<p class="support">Consumo · {materialTiming[material.consumptionTiming]}</p>{/if}
               {#if compatibleFocuses.length || materials.length}
                 <label>{requiredFocus ? 'Componente materiale' : 'Componente o focus'}
                   <select value={component} onchange={focusMaterialChoice}>
@@ -836,6 +874,9 @@
             {#if material?.optionalConsumption}
               <label class="check"><input type="checkbox" bind:checked={consumeOptionalMaterial} onchange={() => { if (component.startsWith('focus/')) component = ''; }} />
                 Consuma la componente.</label>
+            {/if}
+            {#if material?.consumptionTiming === 'sequenceCompletion'}
+              <label class="check"><input type="checkbox" bind:checked={attestations.sequenceComplete} /> Questo lancio conclude la sequenza e consuma il materiale.</label>
             {/if}
             {#if chosen.mode === 'ritual'}
               <p class="support">Tempo di lancio · {castingTimeLabel}</p>

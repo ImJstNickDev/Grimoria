@@ -7,11 +7,11 @@
   import {
     readDungeonMasterCasts, spellReactionCommand, spellReference, type CastRecord, type SpellReactionTrigger,
   } from './api';
-  import { castRank, reactionTriggers } from './presentation';
+  import { castRank, castStatus, castingTerms, reactionTriggers } from './presentation';
 
-  let {campaignId, characterId, spell, triggers, context, onUpdate}: {
+  let {campaignId, characterId, spell, triggers, context, revision, requiresObservableComponent, onUpdate}: {
     campaignId: string; characterId: string; spell: EntryRef; triggers: SpellReactionTrigger[]; context: HitPointContext;
-    onUpdate: () => void;
+    revision: number; requiresObservableComponent: boolean; onUpdate: () => void;
   } = $props();
 
   let expanded = $state(false);
@@ -30,11 +30,16 @@
   $effect(() => {
     const campaign = campaignId;
     const target = characterId;
+    const observable = requiresObservableComponent;
+    void revision;
     if (!expanded || trigger !== 'observedCast') return;
     const ctl = new AbortController();
     loading = true;
     void readDungeonMasterCasts(campaign, ctl.signal).then(result => {
-      if (!ctl.signal.aborted) proposed = result.casts.filter(row => row.status === 'announced' && row.characterId !== target);
+      if (ctl.signal.aborted) return;
+      proposed = result.casts.filter(row => (row.status === 'announced' || row.status === 'casting')
+        && row.characterId !== target && (!observable || castingTerms(row.preview.option.components ?? {})));
+      if (!proposed.some(row => row.id === origin)) origin = '';
     }).catch(() => {
       if (!ctl.signal.aborted) proposed = [];
     }).finally(() => { if (!ctl.signal.aborted) loading = false; });
@@ -83,15 +88,16 @@
     {#if trigger === 'observedCast'}
       {#if proposed.length}
         <label>Lancio osservato
-          <select bind:value={origin}>
+          <select aria-label="Lancio osservato" bind:value={origin}>
             <option value="">Lancio dichiarato al tavolo</option>
             {#each proposed as row (row.id)}
-              <option value={row.id}>{row.characterName} · {row.preview.option.spellName} · {castRank(row.preview.option.level)}</option>
+              <option value={row.id}>{row.characterName} · {row.preview.option.spellName} · {castRank(row.preview.option.level)} · {castStatus(row.status)}</option>
             {/each}
           </select>
         </label>
-      {:else if loading}<p role="status">Lettura dei lanci annunciati…</p>{/if}
+      {:else if loading}<p role="status">Lettura dei lanci annunciati e in corso…</p>{/if}
       {#if !origin}
+        {#if requiresObservableComponent}<p>Per un lancio dichiarato al tavolo, verifica di averne osservato almeno una componente.</p>{/if}
         <label>Livello del lancio osservato
           <input type="number" step="1" min="0" max="9" bind:value={level} />
         </label>
