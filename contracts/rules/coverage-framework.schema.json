@@ -1,0 +1,440 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Grimoria Rules Coverage Framework v1",
+  "$ref": "#/$defs/configuration",
+  "$defs": {
+    "nonempty": {
+      "type": "string",
+      "minLength": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]*$"
+    },
+    "ids": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "uniqueItems": true
+    },
+    "proofLevel": {
+      "enum": [
+        "L2",
+        "L3",
+        "L4"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "automatic",
+        "interactive",
+        "assisted",
+        "manual-uncovered",
+        "not-applicable"
+      ]
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "version",
+        "entry",
+        "revision"
+      ],
+      "properties": {
+        "pack": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "entry": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requiredPaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/data/"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "obligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "domain",
+        "family",
+        "mode",
+        "references",
+        "primitives",
+        "interactions",
+        "issues",
+        "requirements"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "domain": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "family": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "mode": {
+          "$ref": "#/$defs/mode"
+        },
+        "reason": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "references": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/reference"
+          }
+        },
+        "primitives": {
+          "$ref": "#/$defs/ids"
+        },
+        "interactions": {
+          "$ref": "#/$defs/ids"
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "uniqueItems": true
+        },
+        "requirements": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "L2": {
+              "$ref": "#/$defs/ids"
+            },
+            "L3": {
+              "$ref": "#/$defs/ids"
+            },
+            "L4": {
+              "$ref": "#/$defs/ids"
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "not-applicable"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    "sourceGap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "status": {
+          "enum": [
+            "uncensused",
+            "unverified"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/nonempty"
+        }
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "label",
+        "mechanicalDenominatorKnown",
+        "sourceGaps",
+        "obligations"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "label": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "mechanicalDenominatorKnown": {
+          "type": "boolean"
+        },
+        "sourceGaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sourceGap"
+          }
+        },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/obligation"
+          }
+        },
+        "sourceReviews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sourceReview"
+          }
+        },
+        "entityReviews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entityReview"
+          }
+        },
+        "legacyRegister": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/legacyReview"
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "date": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40,64}$"
+            },
+            "dirty": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "mechanicalDenominatorKnown": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sourceGaps": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    "proofs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "obligation",
+          "references",
+          "level",
+          "result",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "obligation": {
+            "$ref": "#/$defs/id"
+          },
+          "references": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/reference"
+            }
+          },
+          "level": {
+            "$ref": "#/$defs/proofLevel"
+          },
+          "result": {
+            "enum": [
+              "passed",
+              "failed"
+            ]
+          },
+          "description": {
+            "$ref": "#/$defs/nonempty"
+          },
+          "command": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/nonempty"
+            }
+          }
+        }
+      }
+    },
+    "sourceReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "version",
+        "sha256",
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "pack": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "status": {
+          "enum": [
+            "inventory-only",
+            "reviewed"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/nonempty"
+        }
+      }
+    },
+    "entityReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "version",
+        "entry",
+        "revision",
+        "digest",
+        "status",
+        "reason",
+        "obligations"
+      ],
+      "properties": {
+        "pack": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "entry": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "status": {
+          "enum": [
+            "reviewed",
+            "consultative"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "obligations": {
+          "$ref": "#/$defs/ids"
+        }
+      }
+    },
+    "legacyReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "mode",
+        "status",
+        "linkedObligations",
+        "sources",
+        "tests",
+        "integrationTests"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "mode": {
+          "$ref": "#/$defs/mode"
+        },
+        "status": {
+          "enum": [
+            "reviewed",
+            "partly-linked",
+            "unreconciled",
+            "out-of-scope"
+          ]
+        },
+        "linkedObligations": {
+          "$ref": "#/$defs/ids"
+        },
+        "reason": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonempty"
+          }
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonempty"
+          }
+        },
+        "integrationTests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonempty"
+          }
+        }
+      }
+    }
+  }
+}

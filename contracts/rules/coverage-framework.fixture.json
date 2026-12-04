@@ -1,0 +1,141 @@
+{
+  "pack": {
+    "manifest": {
+      "id": "test.foundry",
+      "version": "1.1.0",
+      "dependencies": [],
+      "schemaVersion": 1,
+      "name": "Synthetic Foundry",
+      "sources": [
+        {
+          "id": "test",
+          "name": "Synthetic Foundry",
+          "edition": "system",
+          "family": "fixture"
+        }
+      ],
+      "languages": [
+        "en"
+      ]
+    },
+    "entries": [
+      {
+        "id": "rule.test.sentinel",
+        "revision": 1,
+        "kind": "rule",
+        "data": {
+          "variant": true
+        },
+        "relations": [],
+        "source": "test",
+        "visibility": "dm",
+        "translations": {
+          "en": {
+            "name": "Synthetic variant",
+            "description": "The fixture marks a variant."
+          }
+        }
+      }
+    ]
+  },
+  "configuration": {
+    "schemaVersion": 1,
+    "label": "SENTINEL SECRET",
+    "mechanicalDenominatorKnown": false,
+    "sourceGaps": [
+      {
+        "source": "test.appendix",
+        "status": "uncensused",
+        "reason": "A copy is present and awaits inventory"
+      },
+      {
+        "source": "test.volume",
+        "status": "unverified",
+        "reason": "Awaiting an exact source"
+      }
+    ],
+    "obligations": [
+      {
+        "id": "foundry.sentinel",
+        "title": "SENTINEL SECRET",
+        "domain": "foundry",
+        "family": "variant",
+        "mode": "interactive",
+        "references": [
+          {
+            "pack": "test.foundry",
+            "version": "1.1.0",
+            "entry": "rule.test.sentinel",
+            "revision": 1,
+            "requiredPaths": [
+              "/data/variant"
+            ]
+          }
+        ],
+        "primitives": [
+          "rule.variant"
+        ],
+        "interactions": [],
+        "issues": [],
+        "requirements": {
+          "L2": [
+            "sentinel-integrated"
+          ],
+          "L3": [
+            "sentinel-executable"
+          ],
+          "L4": [
+            "sentinel-qualification"
+          ]
+        }
+      }
+    ]
+  },
+  "proofs": [
+    {
+      "id": "sentinel-integrated",
+      "level": "L2",
+      "result": "passed",
+      "description": "The synthetic command reads the variant flag",
+      "obligation": "foundry.sentinel",
+      "references": [
+        {
+          "pack": "test.foundry",
+          "version": "1.1.0",
+          "entry": "rule.test.sentinel",
+          "revision": 1
+        }
+      ]
+    },
+    {
+      "id": "sentinel-executable",
+      "level": "L3",
+      "result": "passed",
+      "description": "The synthetic test exercises a known variant",
+      "obligation": "foundry.sentinel",
+      "references": [
+        {
+          "pack": "test.foundry",
+          "version": "1.1.0",
+          "entry": "rule.test.sentinel",
+          "revision": 1
+        }
+      ]
+    },
+    {
+      "id": "sentinel-qualification",
+      "level": "L4",
+      "result": "passed",
+      "description": "The synthetic qualification checks retry and denial",
+      "obligation": "foundry.sentinel",
+      "references": [
+        {
+          "pack": "test.foundry",
+          "version": "1.1.0",
+          "entry": "rule.test.sentinel",
+          "revision": 1
+        }
+      ]
+    }
+  ]
+}

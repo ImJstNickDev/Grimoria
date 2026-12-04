@@ -1,0 +1,40 @@
+# Corpus dei manuali e copertura delle regole
+
+Il censimento della v0.5.9 usa gli archivi esatti selezionabili in una campagna. Ogni fotografia registra pacchetto, versione, SHA-256, dipendenze, conteggi per categoria e collegamenti di variante o revisione. Il validatore canonico controlla anche i riferimenti dentro i dati strutturati. La selezione richiede una sola versione per pacchetto e identificatori di voce univoci. [Coverage Framework #442](https://github.com/ImJstNickDev/Grimoria/issues/442)
+
+## Livello e modalità
+
+Ogni obbligo ha un identificatore stabile, un dominio, una famiglia e almeno un riferimento alla revisione esatta di una voce. La scheda privata registra le primitive da cui dipende e gli altri obblighi pertinenti. La ricerca locale può mostrare tutti gli obblighi interessati da una primitiva e confrontarne i livelli fra due fotografie. [Schema v1](../contracts/rules/coverage-framework.schema.json) · [Fixture sintetica](../contracts/rules/coverage-framework.fixture.json)
+
+| Livello | Riscontro richiesto |
+| --- | --- |
+| L0 · Consultabile | La voce è presente nella release e alla revisione dichiarate. |
+| L1 · Strutturato | I campi meccanici rilevanti e dichiarati esistono nei dati della voce. |
+| L2 · Integrato | Una prova collega i dati o il riferimento al comportamento del prodotto. |
+| L3 · Eseguibile | Una prova è stata eseguita sul percorso operativo, con esito positivo. |
+| L4 · Qualificato | Le prove di qualifica confermano il comportamento per l’ambito, le revisioni e le interazioni dichiarate. |
+
+Il livello richiede ciascun riscontro precedente. Ogni prova vale per un obbligo e un livello espliciti. La prova deve inoltre indicare le stesse revisioni di fonte richieste dall’obbligo. Un’interazione aiuta a trovare i casi da riesaminare e conserva i riscontri di ciascun obbligo. Se manca una prova richiesta, il rapporto mostra il livello dimostrabile e il riferimento alla prova mancante. Per verificare la regressione con e senza la prova finale, eseguire `python -m unittest discover -s scripts/tests -p test_rules_coverage.py`. [Audit v1](../scripts/rules_coverage.py)
+
+La modalità indica come il tavolo gestisce l’obbligo. `automatic` applica la regola sul server. `interactive` richiede una scelta o un valore alla persona autorizzata. `assisted` presenta un esito che richiede conferma. Con `manual-uncovered` il tavolo determina l’esito. `not-applicable` richiede una motivazione ed è esclusa dal conteggio degli obblighi censiti applicabili. [Registro delle regole in gioco](../contracts/rules/README.md)
+
+## Perimetro e lacune
+
+Gli archivi contengono voci di consultazione, dati meccanici e relazioni. L’inventario riporta i conteggi delle voci. Il censimento indica quanti obblighi sono stati identificati e quanti sono applicabili. Lo screening di tutte le voci registra i segnali strutturati o testuali nelle famiglie di attivazione, risorse, condizioni, movimento, tiri, modificatori, durate e acquisizioni. Una voce può comparire in più famiglie. Se i confini sono ancora aperti, il denominatore meccanico è `null` e il rapporto evita una percentuale complessiva. Una fonte `uncensused` è disponibile per l’inventario futuro. Una fonte `unverified` richiede un riscontro sulla disponibilità o provenienza. Le citazioni testuali senza collegamento restano nei riscontri privati dell’importatore. Per dichiarare un denominatore, occorre riesaminare ogni fonte registrata, ricondurre le voci alle revisioni e ai digest esatti e raccordare il registro precedente. Le voci di consultazione richiedono un riscontro esplicito. Una voce nuova o cambiata riapre il censimento finché la revisione corrispondente è stata esaminata.
+
+La ricognizione comprende due pack candidati distinti, **Ravenloft: The Horrors Within** e **Van Richten’s Guide to Ravenloft**. La prima importazione usa il testo inglese e i dati strutturati della fotografia privata, con dipendenze fissate alla selezione di prova. Le illustrazioni e le traduzioni richiedono un passaggio di acquisizione dedicato. L’inventario dei manuali e la qualifica del comportamento al tavolo hanno riscontri distinti. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
+
+| Famiglia | Lacuna da qualificare |
+| --- | --- |
+| Condizioni e riposo | Livelli di Esaurimento e recupero secondo l’edizione. [#420](https://github.com/ImJstNickDev/Grimoria/issues/420) |
+| Slot | Scelta di slot e budget con il Recupero Arcano e Naturale. [#421](https://github.com/ImJstNickDev/Grimoria/issues/421) |
+| Recupero tra partecipanti | Beneficiari e dado fisico di Canto del Riposo. [#422](https://github.com/ImJstNickDev/Grimoria/issues/422) |
+| Durate e modificatori | Termine delle riduzioni temporanee a PF massimi e caratteristiche. [#423](https://github.com/ImJstNickDev/Grimoria/issues/423) |
+| Conversioni | Costo e beneficio atomici per la Fonte di Ispirazione 2024. [#424](https://github.com/ImJstNickDev/Grimoria/issues/424) |
+| Riarmi | Disponibilità della capacità e saldo dei dadi psionici di Tasha. [#425](https://github.com/ImJstNickDev/Grimoria/issues/425) |
+
+## Riprodurre l’audit
+
+Serve Python 3.11 o successivo e la CLI `grimoria-compendium` compilata con `cargo build --locked -p grimoria-compendium --bin grimoria-compendium`. Lo script pubblico accetta gli indici con i percorsi relativi alla radice degli archivi, la configurazione secondo lo schema v1 e le prove secondo `#/$defs/proofs`. Accetta `--index` più volte per indici complementari nello stesso lock. `--history` aggiunge una fotografia precedente alla dashboard; si può ripetere per più fotografie. Gli input con la stessa fotografia, configurazione, evidenza e storico producono gli stessi file. [Audit v1](../scripts/rules_coverage.py)
+
+Nel repository locale dei manuali, `python mapping/coverage_v059.py --product /percorso/Grimoria --cli /percorso/grimoria-compendium` prepara le prove e rigenera l’audit e la dashboard HTML. Le prove di integrazione usano `DATABASE_URL` con un PostgreSQL di test. La dashboard funziona come un file locale. Si può cercare una voce e filtrare per dominio, manuale, edizione, primitiva, issue o stato della revisione. Il confronto storico mostra cambiamenti alle voci e ai livelli di copertura fra le fotografie. L’aggregato pubblico è una proiezione a campi fissi di conteggi. Archivi, testi, traduzioni, revisioni per voce, attestazioni e dashboard appartengono al repository locale dei manuali.
