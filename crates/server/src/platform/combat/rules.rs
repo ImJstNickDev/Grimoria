@@ -405,6 +405,10 @@ async fn creature_effects(
     Effects::read(participant.get("ruleEffects"))
 }
 
+pub(super) fn immune_to_condition(participant: &Value, condition: &str) -> bool {
+    health::condition_immunity(participant, condition)
+}
+
 async fn edit_effect(
     tx: &mut Tx<'_>,
     context: &Context<'_>,

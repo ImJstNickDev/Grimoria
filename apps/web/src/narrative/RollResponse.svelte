@@ -73,7 +73,7 @@
     cancelled: 'Annullata',
     expired: 'Scaduta',
   };
-  async function submit(action: 'answer' | 'correct' | 'cancel' | 'confirmFailure', r: RollPerson,
+  async function submit(action: 'answer' | 'correct' | 'cancel' | 'confirmFailure' | 'resolveEffectSave', r: RollPerson,
       concentrationOutcome?: 'retained' | 'lost') {
     const total = concentrationOutcome && active !== r.characterId ? r.total : value;
     const needsTotal = action === 'answer' || action === 'correct';
@@ -91,7 +91,8 @@
       });
       clear();
       status = action === 'cancel' ? 'Richiesta annullata.'
-        : action === 'confirmFailure' ? 'Fallimento automatico registrato.' : 'Totale registrato.';
+        : action === 'confirmFailure' ? 'Fallimento automatico registrato.'
+        : action === 'resolveEffectSave' ? 'Esito del tiro salvezza confermato.' : 'Totale registrato.';
       onUpdate();
     } catch (e) {
       error = message(e);
@@ -122,6 +123,14 @@
       {#if roll.recipients.some(person => person.mode)}<small>{advantages[r.mode ?? roll.mode]}</small>{/if}
       {#if r.concentrationOutcome}<small>{r.concentrationOutcome === 'retained'
         ? 'Concentrazione mantenuta' : 'Concentrazione interrotta'}</small>{/if}
+      {#if r.effectSaveOutcome}<small>{r.effectSaveOutcome === 'ended'
+        ? 'Effetto terminato' : 'Effetto ancora attivo'}</small>{/if}
+      {#if r.canResolveEffectSave && active !== r.characterId}
+        <div class="n-actions">
+          <button type="button" class="n-primary" disabled={busy}
+            onclick={() => submit('resolveEffectSave', r)}>Conferma esito del tiro salvezza</button>
+        </div>
+      {/if}
       {#if r.automaticFailure && (r.status === 'pending' || r.status === 'answered')}
         <small>{r.canConfirmAutomaticFailure || (r.status === 'answered' && r.total === null)
           ? 'Fallimento automatico'
@@ -170,7 +179,7 @@
         </div>
       {:else}
         <div class="n-actions">
-          {#if (!isDm && r.status === 'pending' && !r.canConfirmAutomaticFailure) || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.canConfirmAutomaticFailure))))}<button
+          {#if (!isDm && r.status === 'pending' && !r.canConfirmAutomaticFailure) || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.canConfirmAutomaticFailure || r.effectSave))))}<button
               type="button"
               onclick={() => edit(r)}
             >

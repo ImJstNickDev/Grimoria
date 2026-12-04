@@ -9,6 +9,7 @@ use axum::{
 use grimoria_compendium::{
     builder::{Contribution, EntryRef, ModifierOperation, RuntimeStatistics},
     hit_points::{Applicability, DamageType, Defense, DefenseKind},
+    magic::Edition,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -161,6 +162,17 @@ enum QualifiedRule {
 }
 
 impl QualifiedRule {
+    fn declared_condition(condition: Condition, edition: Edition) -> Self {
+        match (condition, edition) {
+            (Condition::Stunned, Edition::Classic) => Self::Stunned2014,
+            (Condition::Invisible, Edition::Revised) => Self::Invisible2024,
+            (condition, Edition::Revised) if condition.prevents_actions() => {
+                Self::Incapacitated2024(condition)
+            }
+            _ => Self::Condition(condition),
+        }
+    }
+
     fn for_reference(reference: &EntryRef) -> Option<Self> {
         let revision = reference.legacy_revision()?;
         let edition = match reference.pack_id.as_str() {
@@ -335,7 +347,16 @@ impl Effect {
         if self.operational && self.forced_incapacitation {
             return Some(QualifiedRule::Incapacitated2024(Condition::Incapacitated));
         }
-        if !self.operational || self.definition.is_some() || self.restrict_movement_and_actions {
+        if !self.operational || self.restrict_movement_and_actions {
+            return None;
+        }
+        if let Some(condition) = self.lifecycle.as_ref().and_then(|rule| rule.condition) {
+            return Some(QualifiedRule::declared_condition(
+                condition.kind,
+                condition.edition,
+            ));
+        }
+        if self.definition.is_some() {
             return None;
         }
         if self.area_consequences().is_some_and(|area| area.deafened) {
@@ -830,6 +851,9 @@ async fn view(
                 && effect.lifecycle.as_ref().and_then(lifecycle::Lifecycle::area_consequences).is_some()
             {
                 view["wholeTargetInside"] = json!(effect.whole_target_inside);
+            }
+            if actor.is_dm && let Some(save) = effect.lifecycle.as_ref().and_then(|rule| rule.end_on_save) {
+                view["endOnSave"] = json!(save);
             }
             if let Some(id) = effect.concentration_id {
                 view["dependsOnConcentration"] = json!(true);
@@ -1560,6 +1584,24 @@ pub(in crate::platform) async fn apply_cast_effect(
     .bind(DbJson(&state))
     .execute(&mut **tx)
     .await?;
+    if concentration_incapacitated(&state)?
+        && let Some(id) = concentration::current(tx, cast.campaign, cast.character).await?
+    {
+        concentration::finish(
+            tx,
+            actor,
+            concentration::End {
+                campaign: cast.campaign,
+                character: cast.character,
+                id,
+                session: Some(cast.session),
+                command: cast.command,
+                reason: "incapacitated",
+                bump_caster: false,
+            },
+        )
+        .await?;
+    }
     let event_id = record_event(
         tx,
         cast.campaign,

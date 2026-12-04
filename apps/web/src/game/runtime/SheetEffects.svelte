@@ -2,8 +2,9 @@
   import { onDestroy, tick, untrack } from 'svelte';
   import { latestRequest } from '../../campaigns/view';
   import { builderError } from '../../builder/api';
+  import { abilityLabels } from '../../builder/labels';
   import { newCommandId } from '../command';
-  import { changeEffects, readEffects, type EffectOperation, type EffectView, type RuntimeEffect } from '../effects-api';
+  import { changeEffects, readEffects, requestEffectSave, type EffectOperation, type EffectView, type RuntimeEffect } from '../effects-api';
   import { lostHitPointAccess, uncertainHitPointResult } from '../hp-api';
   import { ApiError } from '../../ui/api';
   import EffectEditor from './EffectEditor.svelte';
@@ -21,9 +22,11 @@
   let loading = $state(true);
   let busy = $state(false);
   let problem = $state('');
+  let feedback = $state('');
   let loadProblem = $state('');
+  let saveDc = $state<number | undefined>();
   type EditAction = {
-    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration'; context: EffectView; effect?: RuntimeEffect;
+    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave'; context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
   };
   let action = $state.raw<EditAction | null>(null);
@@ -61,7 +64,7 @@
     return () => reads.cancel();
   });
   $effect(() => {
-    if (!open) { action = null; problem = ''; opener = null; }
+    if (!open) { action = null; problem = ''; feedback = ''; opener = null; }
   });
   onDestroy(() => writes.cancel());
 
@@ -69,6 +72,8 @@
     if (!view || loading || busy || !(kind === 'endConcentration' ? view.concentration?.canEnd : view.canManage)) return;
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     problem = '';
+    feedback = '';
+    saveDc = undefined;
     action = {kind, context: view, effect: view.effects.find(effect => effect.id === id)};
     if (kind === 'end' || kind === 'endConcentration') { await tick(); confirmEnd?.focus(); }
     else if (kind === 'resumeConcentration' && view.concentration) {
@@ -89,7 +94,7 @@
     }
   }
 
-  async function commit(operation: EffectOperation) {
+  async function commit(operation: EffectOperation | {kind: 'requestSave'; effect: RuntimeEffect; dc: number}) {
     if (!view || !action || busy || loading
       || !(operation.kind === 'endConcentration' ? view.concentration?.canEnd : view.canManage)) return;
     const key = JSON.stringify(operation);
@@ -99,8 +104,13 @@
     problem = '';
     busy = true;
     try {
-      await changeEffects(campaignId, characterId, edit.context, operation, attempt.id, req.signal);
+      if (operation.kind === 'requestSave') {
+        await requestEffectSave(campaignId, characterId, edit.context, operation.effect, operation.dc, attempt.id, req.signal);
+      } else {
+        await changeEffects(campaignId, characterId, edit.context, operation, attempt.id, req.signal);
+      }
       if (!req.current()) return;
+      if (operation.kind === 'requestSave') feedback = 'Tiro salvezza inviato su RTDungeon.';
       onUpdate();
       await refresh();
       await finish();
@@ -149,11 +159,15 @@
   activeConcentration={view?.concentration ? concentrationHeader : undefined}>
   {#snippet actions(id: string)}
     {@const reference = sources.get(id)}
+    {@const effect = view?.effects.find(row => row.id === id)}
     {#if reference}<EffectSource {campaignId} {reference} {revision} />{/if}
     {#if view?.canManage}
       <div class="effect-actions">
         <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
         <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
+        {#if effect?.endOnSave && view.sessionId}
+          <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('requestSave', id)}>Richiedi tiro salvezza</button>
+        {/if}
       </div>
     {/if}
   {/snippet}
@@ -163,6 +177,7 @@
       <button type="button" class="shell-button" onclick={() => refresh(!!action?.retry)}>Ricarica effetti</button>
     {:else if loading && !view}<p role="status">Caricamento effetti…</p>{/if}
     {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+    {#if feedback}<p role="status">{feedback}</p>{/if}
     {#if action?.kind === 'endConcentration' && action.context.concentration}
       {@const concentration = action.context.concentration}
       <h3>Terminare {concentration.title}?</h3>
@@ -180,6 +195,22 @@
           <button type="button" class="shell-button" bind:this={confirmEnd} disabled={busy || loading} onclick={() => commit({kind: 'end', effectId})}>Conferma termine</button>
           <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
         </div>
+      {:else if action?.kind === 'requestSave' && action.effect?.endOnSave}
+        {@const effect = action.effect}
+        <form onsubmit={(e) => {
+          e.preventDefault();
+          if (saveDc !== undefined && Number.isInteger(saveDc)) void commit({kind: 'requestSave', effect, dc: saveDc});
+        }}>
+          <h3>{effect.name}</h3>
+          <p>Richiedi il tiro di {abilityLabels[action.effect.endOnSave.ability]} alla fine del turno del bersaglio.</p>
+          <label>Classe Difficoltà
+            <input type="number" step="1" min="0" max="2147483647" required bind:value={saveDc} />
+          </label>
+          <div class="effect-actions">
+            <button type="submit" class="shell-button shell-primary" disabled={busy || loading}>Invia tiro di fine turno</button>
+            <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
+          </div>
+        </form>
       {:else if action && action.kind !== 'resumeConcentration'}
         <EffectEditor {campaignId} initial={action.effect} busy={busy || loading} oncancel={finish}
           concentrationTargets={view.concentrationTargets} exhaustionSources={view.exhaustionSources}

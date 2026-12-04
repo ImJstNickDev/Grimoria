@@ -23,6 +23,9 @@ export type RollPerson = {
   bonusDice?: PhysicalDie[];
   automaticFailure?: boolean;
   canConfirmAutomaticFailure?: boolean;
+  effectSave?: boolean;
+  effectSaveOutcome?: 'ended' | 'retained' | null;
+  canResolveEffectSave?: boolean;
   concentrationOutcome?: 'retained' | 'lost' | null;
   concentrationActive?: boolean;
 };

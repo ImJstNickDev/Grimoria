@@ -8,6 +8,7 @@ export type DeclaredEffectModifier =
   | {kind: DefenseKind; damageType: Exclude<DamageType, 'generic'> | null};
 export type EffectModifier = DeclaredEffectModifier
   | {kind: 'speedCap' | 'speed' | 'speedFactor'; amount: number}
+  | {kind: 'advantage'; scope: 'initiative'}
   | {kind: 'disadvantage'; scope: 'abilityCheck' | 'attack' | 'dexteritySave' | 'initiative'};
 
 export type EffectDuration = {
@@ -23,6 +24,7 @@ export type EffectInput = {
   concentration: boolean;
   concentrationId?: string;
   exhaustionLevel?: number;
+  wholeTargetInside?: boolean;
   modifiers: DeclaredEffectModifier[];
 };
 export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
@@ -37,6 +39,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   dependsOnConcentration?: boolean;
   edition?: '2014' | '2024';
   condition?: string | null;
+  endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'};
   physicalRollBonus?: {scopes: ('attack' | 'save')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
 export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
@@ -64,6 +67,18 @@ export function changeEffects(campaignId: string, characterId: string, context: 
     method: 'POST', signal, body: {
       protocolVersion: 1, commandId, expectedRevision: context.revision,
       expectedSessionId: context.sessionId, expectedMembershipEpoch: context.membershipEpoch, operation,
+    },
+  });
+}
+
+export function requestEffectSave(campaignId: string, characterId: string, context: HitPointContext,
+    effect: RuntimeEffect, dc: number, commandId: string, signal: AbortSignal) {
+  return api<{id: string}>(`${campaignPath(campaignId)}/narrative/rolls`, {
+    method: 'POST', signal, body: {
+      protocolVersion: 1, commandId, expectedSessionId: context.sessionId,
+      expectedMembershipEpoch: context.membershipEpoch, recipients: [characterId],
+      kind: 'save', stat: effect.endOnSave?.ability, label: 'Tiro salvezza per terminare un effetto',
+      mode: 'normal', dc, endEffectId: effect.id,
     },
   });
 }

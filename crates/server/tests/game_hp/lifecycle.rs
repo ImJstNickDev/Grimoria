@@ -234,7 +234,7 @@ async fn a_creature_keeps_its_own_cast_effect_consequence_after_concentration_en
         &db,
         release,
         "cessazione-creatura",
-        json!({"version":1,"onEnd":{
+        json!({"version":1,"condition":{"kind":"invisible","edition":"2024"},"onEnd":{
         "kind":"incapacitatedAndZeroSpeed","until":"endOfTargetNextTurn"}}),
     )
     .await;
@@ -268,6 +268,14 @@ async fn a_creature_keeps_its_own_cast_effect_consequence_after_concentration_en
     let receipt = t.post(&t.dm, &path, apply.clone()).await;
     assert_eq!(t.post(&t.dm, &path, apply).await, receipt);
     assert_eq!(t.get(&t.dm, &path).await["creatures"][0]["applied"], true);
+    let active = t.get(&t.dm, "/combat").await;
+    let target_view = active["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == creature["participantId"])
+        .unwrap();
+    assert_eq!(target_view["effects"][0]["condition"], "invisible");
     let sheet = format!("/characters/{}/effects", t.character);
     let end = command(
         &t.get(&t.player, &sheet).await,
@@ -655,4 +663,162 @@ async fn revised_initiative_conditions_cancel_each_other_on_the_same_request(db:
             .await;
         }
     }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_cast_relation_applies_a_condition_and_a_confirmed_save_ends_only_its_instance(
+    db: PgPool,
+) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let sheet = format!("/characters/{}/effects", t.character);
+    let dm = t.get(&t.dm, &sheet).await;
+    let player = t.get(&t.player, &sheet).await;
+    let hidden = enter(
+        &db,
+        release,
+        "invisibilita-sintetica",
+        json!({
+            "version":1,"condition":{"kind":"invisible","edition":"2024"}
+        }),
+    )
+    .await;
+    let immobilized = enter(
+        &db,
+        release,
+        "blocco-sintetico",
+        json!({
+            "version":1,"condition":{"kind":"paralyzed","edition":"2024"},
+            "endOnSave":{"ability":"wis","when":"endOfTargetTurn"}
+        }),
+    )
+    .await;
+    let mut ids = Vec::new();
+    for (source, condition) in [(hidden, "invisible"), (immobilized, "paralyzed")] {
+        let cast = Uuid::new_v4();
+        sqlx::query("INSERT INTO grimoria.magic_casts
+            (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+            VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8)")
+            .bind(cast).bind(t.campaign).bind(t.character)
+            .bind(serde_json::from_value::<Uuid>(player["membershipEpoch"].clone()).unwrap())
+            .bind(serde_json::from_value::<Uuid>(dm["sessionId"].clone()).unwrap())
+            .bind(json!({"spell":source,"source":source,"mode":"slot","level":1,"targets":[{"kind":"self"}]}))
+            .bind(json!({"option":{"appliesEffect":true}})).bind(release).execute(&db).await.unwrap();
+        let path = format!("/magic/{cast}/effects");
+        let view = t.get(&t.dm, &path).await;
+        let target = &view["targets"][0];
+        let receipt = t.post(&t.dm, &path, json!({
+            "commandId":Uuid::new_v4(),"protocolVersion":1,"expectedSessionId":view["sessionId"],
+            "expectedMembershipEpoch":view["membershipEpoch"],"castRevision":view["castRevision"],
+            "expectedRevision":target["revision"],"characterId":t.character
+        })).await;
+        let id = receipt["effectId"].clone();
+        let after = t.get(&t.player, &sheet).await;
+        let effect = after["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        assert_eq!(effect["condition"], condition);
+        assert_eq!(effect["reference"], source);
+        assert!(effect.get("endOnSave").is_none());
+        ids.push(id);
+    }
+    let dm_effects = t.get(&t.dm, &sheet).await;
+    assert!(dm_effects["effects"][0].get("endOnSave").is_none());
+    assert_eq!(dm_effects["effects"][1]["endOnSave"]["ability"], "wis");
+    let request = |target: &Value, ability: &str| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedSessionId":dm["sessionId"],"expectedMembershipEpoch":dm["membershipEpoch"],
+            "recipients":[t.character],"label":"Tiro sintetico","kind":"save","stat":ability,
+            "mode":"normal","dc":15,"endEffectId":target
+        })
+    };
+    assert_eq!(
+        t.request(
+            &t.dm,
+            Method::POST,
+            "/narrative/rolls",
+            request(&ids[0], "wis")
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        t.request(
+            &t.dm,
+            Method::POST,
+            "/narrative/rolls",
+            request(&ids[1], "con")
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let retained = t
+        .post(&t.dm, "/narrative/rolls", request(&ids[1], "wis"))
+        .await;
+    let ended = t
+        .post(&t.dm, "/narrative/rolls", request(&ids[1], "wis"))
+        .await;
+    let obsolete = t
+        .post(&t.dm, "/narrative/rolls", request(&ids[1], "wis"))
+        .await;
+    for (roll, total, expected) in [(retained, 14, "retained"), (ended, 15, "ended")] {
+        let path = format!("/narrative/rolls/{}", roll["id"].as_str().unwrap());
+        let read = t.get(&t.player, &path).await;
+        assert!(read.get("dc").is_none());
+        assert!(read["recipients"][0].get("endEffectId").is_none());
+        let target = format!("{path}/{}", t.character);
+        assert_eq!(t.request(&t.player, Method::PUT, &target, json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+            "expectedRevision":read["recipients"][0]["revision"],"action":"answer","total":total
+        })).await.0, StatusCode::OK);
+        assert_eq!(
+            t.get(&t.player, &sheet).await["effects"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let read = t.get(&t.dm, &path).await;
+        assert_eq!(read["recipients"][0]["canResolveEffectSave"], true);
+        let confirmation = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedMembershipEpoch":dm["membershipEpoch"],"expectedRevision":read["recipients"][0]["revision"],
+            "action":"resolveEffectSave"});
+        let mut forbidden = confirmation.clone();
+        forbidden["commandId"] = json!(Uuid::new_v4());
+        forbidden["expectedMembershipEpoch"] = player["membershipEpoch"].clone();
+        assert_eq!(
+            t.request(&t.player, Method::PUT, &target, forbidden)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        let result = t
+            .request(&t.dm, Method::PUT, &target, confirmation.clone())
+            .await;
+        assert_eq!(result.0, StatusCode::OK, "{}", result.1);
+        assert_eq!(result.1["effectSaveOutcome"], expected);
+        assert_eq!(
+            t.request(&t.dm, Method::PUT, &target, confirmation).await,
+            result
+        );
+    }
+    let remaining = t.get(&t.player, &sheet).await;
+    assert_eq!(remaining["effects"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["effects"][0]["id"], ids[0]);
+    let obsolete = format!("/narrative/rolls/{}", obsolete["id"].as_str().unwrap());
+    assert_eq!(
+        t.get(&t.player, &obsolete).await["recipients"][0]["status"],
+        "expired"
+    );
+    assert_eq!(t.request(&t.player, Method::PUT, &format!("{obsolete}/{}", t.character), json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+        "expectedRevision":1,"action":"answer","total":20
+    })).await.0, StatusCode::CONFLICT);
 }

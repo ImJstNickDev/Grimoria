@@ -7,6 +7,7 @@ export const effectModifierLabels = {
 };
 
 export function describeEffectModifier(mod: EffectModifier) {
+  if (mod.kind === 'advantage') return 'Vantaggio all’iniziativa';
   if (mod.kind === 'disadvantage') return ({
     abilityCheck: 'Svantaggio alle prove di caratteristica',
     attack: 'Svantaggio ai tiri per colpire',

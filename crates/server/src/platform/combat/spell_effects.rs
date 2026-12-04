@@ -123,6 +123,15 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
             },
         )
         .await?;
+    if effects
+        .condition_code(effect.command)
+        .as_deref()
+        .is_some_and(|code| rules::immune_to_condition(target, code))
+    {
+        return Err(Problem::conflict(
+            "La creatura è immune a questa condizione.",
+        ));
+    }
     let potential = effects.cast_consequence(
         effect.command,
         Duration::unanchored_participant(effect.participant, Anchor::TurnEnd, 1),

@@ -15,11 +15,16 @@
     AND (n.target_kind<>'experience' OR EXISTS (
         SELECT FROM grimoria.narrative_run_audience p WHERE (p.run_id,p.account_id)=(n.target_id,n.recipient_id) AND p.prompt IS NOT NULL
     ))
+    AND (n.target_kind<>'roll' OR NOT EXISTS (
+        SELECT FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
+        WHERE (t.roll_id,t.character_id)=(n.target_id,n.character_id) AND t.effect_save IS NOT NULL
+          AND NOT grimoria.effect_save_active(t.campaign_id,t.character_id,r.session_id,t.effect_save)
+    ))
     AND (($4 AND n.target_kind NOT IN ('inventoryOffer','magicCast','spellReaction','damageReaction'))
         OR ($5 AND n.target_kind IN ('inventoryOffer','magicCast','spellReaction','damageReaction')))
     AND (n.target_kind<>'magicCast' OR (m.role='dm' AND EXISTS (
         SELECT FROM grimoria.magic_casts c WHERE c.id=n.target_id AND c.campaign_id=n.campaign_id
-        AND c.status IN ('announced','confirmed','resolved','interrupted')
+        AND c.status IN ('announced','casting','delayed','confirmed','resolved','interrupted')
         AND c.session_id IS NOT DISTINCT FROM (SELECT id FROM grimoria.game_sessions WHERE campaign_id=n.campaign_id AND ended_at IS NULL))))
     AND (n.target_kind<>'spellReaction' OR EXISTS (
         SELECT FROM grimoria.spell_reactions r
@@ -27,7 +32,7 @@
         JOIN grimoria.character_sheets sheet ON (sheet.campaign_id,sheet.character_id)=(r.campaign_id,r.character_id)
         WHERE (r.campaign_id,r.id,r.character_id)=(n.campaign_id,n.target_id,n.character_id)
         AND r.status='pending' AND sheet.revision=r.sheet_revision AND r.expires_at>now()
-        AND (r.origin_cast_id IS NULL OR EXISTS (SELECT FROM grimoria.magic_casts c WHERE c.id=r.origin_cast_id AND c.revision=r.origin_revision AND c.status='announced'))
+        AND (r.origin_cast_id IS NULL OR EXISTS (SELECT FROM grimoria.magic_casts c WHERE c.id=r.origin_cast_id AND c.revision=r.origin_revision AND c.status IN ('announced','casting')))
         AND (r.turn_context->'turn'='null'::jsonb AND NOT EXISTS (
             SELECT FROM grimoria.combat_encounters e CROSS JOIN LATERAL jsonb_array_elements(e.state->'participants') AS participant
             WHERE e.campaign_id=r.campaign_id AND e.ended_at IS NULL AND participant->>'characterId'=r.character_id::text)

@@ -49,6 +49,16 @@ impl Effects {
         json!(self.0)
     }
 
+    pub(in crate::platform) fn condition_code(&self, id: Uuid) -> Option<String> {
+        let condition = self
+            .0
+            .iter()
+            .find(|effect| effect.id == id)?
+            .rule()?
+            .condition()?;
+        json!(condition).as_str().map(str::to_owned)
+    }
+
     pub(crate) fn duration(&self, effect: Uuid) -> Option<&Duration> {
         self.0
             .iter()
@@ -481,6 +491,119 @@ impl Effects {
     }
 }
 
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform) struct EffectSave {
+    effect_id: Uuid,
+    reference: EntryRef,
+    release: Option<Uuid>,
+    pub(in crate::platform) ability: grimoria_compendium::builder::Ability,
+}
+
+impl Effects {
+    fn save_for(&self, id: Uuid) -> Option<EffectSave> {
+        let effect = self.0.iter().find(|effect| effect.id == id)?;
+        Some(EffectSave {
+            effect_id: id,
+            reference: effect.reference.clone()?,
+            release: effect.source_release_id,
+            ability: effect.lifecycle.as_ref()?.end_on_save?.ability,
+        })
+    }
+}
+
+pub(in crate::platform) async fn prepare_effect_save(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    id: Uuid,
+) -> Result<EffectSave> {
+    let target = sheets(tx, campaign, &[character], false, None)
+        .await?
+        .pop()
+        .filter(|target| target.playable)
+        .ok_or_else(Problem::missing)?;
+    target.effects.save_for(id).ok_or_else(stale_effect_save)
+}
+
+pub(in crate::platform) fn stale_effect_save() -> Problem {
+    Problem::conflict("L’effetto o la sessione del tiro salvezza è cambiato.")
+}
+
+pub(in crate::platform) struct EffectSaveResult<'a> {
+    pub campaign: Uuid,
+    pub character: Uuid,
+    pub session: Uuid,
+    pub command: Uuid,
+    pub linked: &'a EffectSave,
+    pub success: bool,
+}
+
+pub(in crate::platform) async fn resolve_effect_save(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    result: EffectSaveResult<'_>,
+) -> Result<()> {
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    // The roll update already holds the character row FOR SHARE.
+    let mut target = sheets_with_lock(
+        tx,
+        result.campaign,
+        &[result.character],
+        None,
+        "FOR UPDATE OF s",
+    )
+    .await?
+    .pop()
+    .filter(|target| target.playable)
+    .ok_or_else(stale_effect_save)?;
+    if target.effects.save_for(result.linked.effect_id).as_ref() != Some(result.linked) {
+        return Err(stale_effect_save());
+    }
+    if result.success {
+        let change = target
+            .effects
+            .apply_edit(
+                tx,
+                result.campaign,
+                Some(result.character),
+                Edit::End(result.linked.effect_id),
+            )
+            .await?;
+        target
+            .persist(
+                tx,
+                result.campaign,
+                result.session,
+                actor,
+                Some(result.command),
+                &change,
+            )
+            .await?;
+        if target.effects.breaks_concentration()
+            && let Some(id) = concentration::current(tx, result.campaign, result.character).await?
+        {
+            concentration::finish(
+                tx,
+                actor,
+                concentration::End {
+                    campaign: result.campaign,
+                    character: result.character,
+                    id,
+                    session: Some(result.session),
+                    command: result.command,
+                    reason: "incapacitated",
+                    bump_caster: false,
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 fn declared(mut input: Value, id: Uuid) -> Result<Effect> {
     let fields = input
         .as_object_mut()
@@ -514,14 +637,24 @@ pub(crate) async fn sheets(
     write: bool,
     encounter_filter: Option<Uuid>,
 ) -> Result<Vec<SheetEffects>> {
-    if characters.is_empty() {
-        return Ok(Vec::new());
-    }
     let lock = if write {
         "FOR UPDATE OF c, s"
     } else {
         "FOR SHARE OF c, s"
     };
+    sheets_with_lock(tx, campaign, characters, encounter_filter, lock).await
+}
+
+async fn sheets_with_lock(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    characters: &[Uuid],
+    encounter_filter: Option<Uuid>,
+    lock: &'static str,
+) -> Result<Vec<SheetEffects>> {
+    if characters.is_empty() {
+        return Ok(Vec::new());
+    }
     let rows: Vec<(Uuid, Uuid, i32, bool, Option<Value>)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT s.character_id,s.account_id,s.revision,

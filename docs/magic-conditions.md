@@ -58,6 +58,8 @@ Gli effetti operativi possono contribuire alle statistiche, vincolare azioni e m
 
 Il Dungeon Master può confermare il fallimento automatico di un tiro salvezza ordinario su Forza o Destrezza quando la condizione registrata lo richiede. La richiesta conserva l’esito e il giocatore vede la risoluzione. Le esperienze con diramazioni da un totale fisico conservano il loro percorso. Il vantaggio o lo svantaggio all’iniziativa si compone con gli altri contributi della richiesta. Il Dungeon Master gestisce le condizioni che dipendono dalla percezione di un bersaglio, dalla distanza o da un altro fatto al tavolo.
 
+Il riepilogo del lancio applica al bersaglio la condizione dichiarata dalla fonte nella stessa istanza dell’effetto. Il Dungeon Master attesta il tiro iniziale e l’idoneità del bersaglio. Quando la fonte prevede un tiro salvezza alla fine del turno di un personaggio, il pannello Effetti permette di inviarlo su RTDungeon indicando la CD. Il giocatore registra il totale fisico. Il Dungeon Master conferma l’esito e, al successo, il server termina quell’istanza. Una richiesta rimasta in attesa scade se l’istanza termina prima della risposta o cambia la sessione. Per le creature Il Dungeon Master registra al tavolo il tiro di fine turno e può terminare l’effetto dal combattimento.
+
 ## Esaurimento e riposo
 
 L’Esaurimento opera dalla fonte di condizione qualificata e da un livello esplicito da 1 a 6. Il profilo 2014 applica progressivamente svantaggio, riduzione delle velocità e dimezzamento dei PF massimi. Il profilo 2024 riduce i modificatori dei tiri d20 e la velocità. Il livello 6 apre il percorso di morte della scheda. Il Dungeon Master corregge i livelli dalla scheda, anche durante la verifica della morte.

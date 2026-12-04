@@ -1,10 +1,10 @@
-use grimoria_compendium::builder::Ability;
+use grimoria_compendium::{builder::Ability, magic::Edition};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Effect, Problem, Result, Tx, decode_effects,
+    Condition, Effect, Problem, Result, Tx, decode_effects,
     timing::{Anchor, Duration},
 };
 
@@ -18,10 +18,31 @@ pub(super) struct Lifecycle {
     casting_restriction: Option<CastingRestriction>,
     recovery_restriction: Option<RecoveryRestriction>,
     whole_target_inside: Option<AreaConsequences>,
+    pub(super) condition: Option<GrantedCondition>,
+    pub(super) end_on_save: Option<SaveEnd>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) end_on_damage: bool,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct GrantedCondition {
+    pub(super) kind: Condition,
+    pub(super) edition: Edition,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct SaveEnd {
+    pub(super) ability: Ability,
+    when: SaveBoundary,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SaveBoundary {
+    EndOfTargetTurn,
+}
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CastingRestriction {
@@ -173,6 +194,8 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && definition.casting_restriction.is_none()
             && definition.recovery_restriction.is_none()
             && definition.whole_target_inside.is_none()
+            && definition.condition.is_none()
+            && definition.end_on_save.is_none()
             && !definition.end_on_damage)
         || definition
             .armor_class
