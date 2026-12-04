@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +10,8 @@ const temporary = mkdtempSync(join(tmpdir(), 'grimoria-coverage-'));
 const root = new URL('../../', import.meta.url);
 const fixture = join(temporary, 'coverage.html');
 execFileSync('python', [fileURLToPath(new URL('scripts/tests/rules_coverage_dashboard_fixture.py', root)), fixture]);
-const browser = await chromium.launch({executablePath: process.env.CHROMIUM || '/usr/bin/chromium'});
+const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+const browser = await chromium.launch({executablePath});
 try {
   const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 900}});
   page.setDefaultTimeout(5000);

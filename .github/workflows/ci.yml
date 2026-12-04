@@ -91,6 +91,7 @@ jobs:
       - run: npm run build
       - run: npm ci --prefix tests/builder
       - run: npm exec --prefix tests/builder -- playwright-core install --with-deps --only-shell chromium
+      - run: node tests/builder/rules-coverage-dashboard.mjs
       - name: Collauda il Character Builder in Chromium con PostgreSQL
         timeout-minutes: 5
         env:

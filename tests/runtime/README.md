@@ -26,6 +26,8 @@ Ripristinare una copia della baseline, applicare `grimoria-server migrate` e avv
 
 Il percorso dei comandi modifica account, sessioni e personaggi sintetici. Eseguirlo su un clone dedicato e ripetibile. La qualifica Studio Linux usa un profilo effimero e Xvfb. La prova Windows nativa segue il workflow `desktop.yml`. I test dei viewport touch in browser documentano l'emulazione e sono distinti dalla verifica su dispositivi fisici.
 
+Da v0.5.10 la qualifica del consumo degli slot si svolge nel percorso [Lancio, risultati fisici e concentrazione](#lancio-risultati-fisici-e-concentrazione). Il comando `checkpoint-spells.mjs` riproduce il dialogo storico fino a v0.5.9.
+
 ## Qualifica integrata di Rest & Recovery
 
 Avviare il server dal tag `v0.5.1` su un database sintetico vuoto. Con le stesse variabili descritte per la baseline, eseguire `GRIMORIA_QA_BASELINE_RELEASE=0.5.1 node tests/runtime/checkpoint-fixture.mjs seed`. La scheda trascritta parte con PF, slot e riserve di Dadi Vita parzialmente consumati. Esportare il database e ripristinarlo in una copia dedicata prima di migrare alla candidata.
