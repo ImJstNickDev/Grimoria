@@ -49,12 +49,13 @@ Su un clone di prova con i dodici pack del Builder già installati, l’Owner ha
 
 | Famiglia | Percorso verificato con fixture sintetiche | Casi ancora al tavolo |
 | --- | --- | --- |
-| Concentrazione | Evento di danno, CD per edizione, PF temporanei, scadenza durante turni effettivi, sospensione e rimozione selettiva | Fenomeni ambientali e durate senza conversione qualificata |
+| Concentrazione | Evento di danno, CD per edizione, PF temporanei, tiro fisico su circostanza ambientale dichiarata, scadenza durante turni effettivi, sospensione e rimozione selettiva | Scelta della CD ambientale e durate senza conversione qualificata |
 | Reazione prima dei PF | Attesa persistente, dado fisico o dimezzamento dichiarato, costo di reazione e danno residuo atomici | Eventuali rilanci o effetti successivi che richiedono altre risorse o un bersaglio |
-| Effetti | Modificatori numerici, modi di tiro per destinatario, dadi fisici additivi e sottrattivi, condizione legata a un’istanza di lancio, fine al danno o al tiro confermato a fine turno, fallimento automatico su una richiesta ordinaria | Attacchi e prove che dipendono da distanza o percezione, trascinamento, presa e inneschi non registrati dal tavolo |
-| Esaurimento | Livelli, PF massimi effettivi 2014, penalità 2024, conferma di cibo e acqua 2014, recupero idempotente e vincoli di riposo da fonte di malattia qualificata | Tiri di cura, contagio e riduzione da resurrezione |
+| Effetti | Modificatori numerici, dadi fisici, condizione legata a un’istanza di lancio, fine al danno o al tiro confermato a fine turno, fallimento automatico su una richiesta ordinaria | Prove sensoriali, trascinamento, inizio e cessazione della presa e altri inneschi da dichiarare al tavolo |
+| Attacco fisico | Condizioni dell’attaccante e del bersaglio, visibilità nei due sensi, distanza per Prono, relazione con l’afferrante 2024 e critico condizionale dopo conferma del colpo | Geometria, osservatori, identità dell’afferrante, CA, colpo e totale di danno dichiarati al tavolo |
+| Esaurimento | Livelli, PF massimi effettivi 2014, penalità 2024, riposo e resurrezione nelle due edizioni, attribuzione a privazione o soffocamento e recupero selettivo | Tempi, quantità necessarie, turni senza respiro, tiri di cura e contagio |
 
-Le prove di runtime sintetiche verificano il comportamento attraverso scheda, combattimento, riposo e RTDungeon. Il rapporto del corpus associa a ogni obbligo il livello dimostrabile per le revisioni e i digest verificati. [Magia e condizioni](magic-conditions.md) · [Test PF e runtime](../crates/server/tests/game_hp.rs)
+Le prove di runtime sintetiche verificano il comportamento attraverso scheda, combattimento, riposo e RTDungeon. Il rapporto del corpus associa a ogni obbligo il livello dimostrabile per le revisioni e i digest verificati. [Magia e condizioni](magic-conditions.md) · [Test PF e runtime](../crates/server/tests/game_hp.rs) · [Test del tiro fisico](../crates/server/tests/narrative_program/physical_attack.rs)
 
 ## Riprodurre l’audit
 

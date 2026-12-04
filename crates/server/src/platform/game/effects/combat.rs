@@ -49,6 +49,10 @@ impl Effects {
         json!(self.0)
     }
 
+    pub(in crate::platform) fn attack_conditions(&self) -> attacks::Conditions {
+        attacks::Conditions::from_effects(&self.0)
+    }
+
     pub(in crate::platform) fn condition_code(&self, id: Uuid) -> Option<String> {
         let condition = self
             .0

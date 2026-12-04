@@ -26,6 +26,7 @@ use crate::platform::{
     options::require_module_tx,
 };
 
+pub(in crate::platform) mod attacks;
 pub(in crate::platform) mod combat;
 mod conditions;
 mod declarative;
@@ -161,6 +162,7 @@ enum QualifiedRule {
     Slow,
     Stunned2014,
     Incapacitated2024(Condition),
+    Grappled2024,
     Invisible2024,
     Surprised2024,
     Condition(Condition),
@@ -170,6 +172,7 @@ impl QualifiedRule {
     fn declared_condition(condition: Condition, edition: Edition) -> Self {
         match (condition, edition) {
             (Condition::Stunned, Edition::Classic) => Self::Stunned2014,
+            (Condition::Grappled, Edition::Revised) => Self::Grappled2024,
             (Condition::Invisible, Edition::Revised) => Self::Invisible2024,
             (condition, Edition::Revised) if condition.prevents_actions() => {
                 Self::Incapacitated2024(condition)
@@ -212,15 +215,13 @@ impl QualifiedRule {
                 if edition == "phb-2014" && code == "grappled" {
                     return None;
                 }
-                serde_json::from_value::<Condition>(json!(code))
-                    .ok()
-                    .map(|condition| {
-                        if edition == "phb-2024" && condition.prevents_actions() {
-                            Self::Incapacitated2024(condition)
-                        } else {
-                            Self::Condition(condition)
-                        }
-                    })
+                let condition = serde_json::from_value::<Condition>(json!(code)).ok()?;
+                let edition = if edition == "phb-2024" {
+                    Edition::Revised
+                } else {
+                    Edition::Classic
+                };
+                Some(Self::declared_condition(condition, edition))
             }
             _ => None,
         }
@@ -231,6 +232,7 @@ impl QualifiedRule {
             Self::Condition(condition) => Some(condition),
             Self::Stunned2014 => Some(Condition::Stunned),
             Self::Incapacitated2024(condition) => Some(condition),
+            Self::Grappled2024 => Some(Condition::Grappled),
             Self::Invisible2024 => Some(Condition::Invisible),
             _ => None,
         }
@@ -255,7 +257,7 @@ impl QualifiedRule {
                 Modifier::ArmorClass { amount: -2 },
                 Modifier::SpeedFactor { amount: 50 },
             ],
-            Self::Stunned2014 => &[Modifier::SpeedCap { amount: 0 }],
+            Self::Stunned2014 | Self::Grappled2024 => &[Modifier::SpeedCap { amount: 0 }],
             Self::Incapacitated2024(Condition::Petrified) => &[
                 Modifier::Disadvantage {
                     scope: RollScope::Initiative,

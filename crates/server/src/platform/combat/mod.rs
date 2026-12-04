@@ -179,6 +179,26 @@ async fn load(
     }
     Ok(stored)
 }
+
+pub(super) async fn attack_conditions(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    encounter: Uuid,
+    participant: Uuid,
+) -> Result<(String, game::effects::attacks::Conditions)> {
+    let active = load(tx, campaign, Some(encounter), true)
+        .await?
+        .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
+        .ok_or_else(Problem::missing)?;
+    let target = active.enc.participant(participant)?;
+    if target["kind"] == "character" {
+        return Err(Problem::bad("Per un personaggio usa la scheda come bersaglio."));
+    }
+    let effects = game::effects::combat::Effects::read(target.get("ruleEffects"))?;
+    let name = target["name"].as_str().ok_or_else(Problem::internal)?;
+    Ok((name.to_owned(), effects.attack_conditions()))
+}
 fn check_revision(current: i32, expected: i32) -> Result<()> {
     if current != expected {
         Err(Problem::conflict(

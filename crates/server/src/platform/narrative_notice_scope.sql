@@ -23,6 +23,9 @@
         WHERE (t.roll_id,t.character_id)=(n.target_id,n.character_id)
           AND ((t.effect_save IS NOT NULL
                 AND NOT grimoria.effect_save_active(t.campaign_id,t.character_id,r.session_id,t.effect_save))
+            OR (r.attack_context IS NOT NULL AND r.session_id IS DISTINCT FROM (
+                SELECT id FROM grimoria.game_sessions
+                WHERE campaign_id=n.campaign_id AND ended_at IS NULL))
             OR (q.roll_id IS NOT NULL AND (focus.ended_at IS NOT NULL OR r.session_id IS DISTINCT FROM (
                 SELECT id FROM grimoria.game_sessions
                 WHERE campaign_id=n.campaign_id AND ended_at IS NULL))))
