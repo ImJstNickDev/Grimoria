@@ -1090,14 +1090,21 @@ impl<'a> Evaluation<'a> {
         }
         let mut previous = [0.0; 6];
         if let Some(selected) = self.retained.get(path).and_then(|values| values.first())
-            && let Some(group) = self.choices.iter().find(|choice| choice.id == path && choice.rule.max == 1)
+            && let Some(group) = self
+                .choices
+                .iter()
+                .find(|choice| choice.id == path && choice.rule.max == 1)
             && let Some(old) = group.rule.options.iter().find(|row| row.id == *selected)
         {
             for (index, amount) in old.grants.iter().filter_map(origin::grant_increase) {
                 previous[index] += amount;
             }
         }
-        for (index, amount) in increases.into_iter().enumerate().filter(|(_, amount)| *amount > 0.0) {
+        for (index, amount) in increases
+            .into_iter()
+            .enumerate()
+            .filter(|(_, amount)| *amount > 0.0)
+        {
             if let Some(&score) = scores.get(origin::ABILITIES[index]) {
                 if f64::from(score) - previous[index] + amount > f64::from(cap) {
                     return Some(issue(
@@ -1161,9 +1168,16 @@ impl<'a> Evaluation<'a> {
                     "Questa Maestria richiede la competenza corrispondente.",
                 ));
             }
-            if (option.exclude_owned && !proficiencies::direct(&row.kind)
-                || row.kind == "feat" && row.data["repeatable"] != true)
-                && self.acquired.contains(&row.reference)
+            let same_feat_owned = row.kind == "feat"
+                && row.data["repeatable"] != true
+                && self.acquired.iter().any(|reference| {
+                    reference.pack_id == row.reference.pack_id
+                        && reference.entry_id == row.reference.entry_id
+                });
+            if same_feat_owned
+                || (option.exclude_owned
+                    && !proficiencies::direct(&row.kind)
+                    && self.acquired.contains(&row.reference))
             {
                 problems.push(issue(
                     path,
