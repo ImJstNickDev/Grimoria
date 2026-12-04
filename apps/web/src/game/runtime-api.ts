@@ -22,7 +22,8 @@ export type RuntimeResource = {
 export type RuntimeFavorite = {
   id: string;
   kind: 'weapon' | 'cantrip' | 'trait';
-  reference: EntryRef;
+  itemId?: string;
+  reference?: EntryRef;
   name: string;
   attackBonus?: number;
   saveDc?: number;

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "release": "0.5.2",
+  "release": "0.5.7",
   "sources": {
     "core-2024": {
       "revision": "SRD 5.2.1",
@@ -30,6 +30,11 @@
       "revision": "Builder 1.3.0 con edizione e revisione della singola voce",
       "reference": "../compendium/manual-verification.md",
       "privateEvidence": "verifiche/rest-recovery-v0.5.2.json"
+    },
+    "inventory-table-packs": {
+      "revision": "Builder 1.3.0, riferimento alla revisione della singola voce",
+      "reference": "../compendium/manual-verification.md",
+      "privateEvidence": "inventory-v0.5.7.private.json"
     }
   },
   "mechanics": [
@@ -206,10 +211,10 @@
     {
       "id": "character.resource-item-charges",
       "state": "interactive",
-      "sources": ["character-runtime-resource-packs"],
-      "behavior": "Un singolo oggetto posseduto senza sintonia, con capienza dichiarata, espone un saldo persistente. Una carica dichiarata non ricaricabile richiede una correzione autorizzata per aumentare il saldo. Un recupero al riposo mostra la quantità se dichiarata.",
-      "integrationTests": ["runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources"],
-      "limit": "Le pile, la sintonia e l'applicazione automatica delle ricariche dipendono dalle relative operazioni di inventario o di riposo."
+      "sources": ["character-runtime-resource-packs", "inventory-table-packs"],
+      "behavior": "La capienza e il saldo seguono l'istanza. Una pila storica con cariche conserva i saldi registrati e richiede la riconciliazione delle quantità iniziali ambigue. La sintonia governa l'accesso alla risorsa. Il riposo applica i recuperi a quantità fissa dichiarati per quel tipo di riposo.",
+      "integrationTests": ["runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources", "legacy_charged_stack_needs_a_declared_balance_for_each_ambiguous_instance", "rest_recovers_instance_charges_and_attunes_once_per_short_rest"],
+      "limit": "Alba, ricariche con dadi fisici ed esiti speciali a saldo zero richiedono l'intervento del tavolo."
     },
     {
       "id": "character.resource-wild-resurgence",
@@ -333,7 +338,41 @@
       "id": "rest.unqualified-effects-and-contextual-recovery",
       "state": "manual-uncovered",
       "sources": ["rest-recovery-table-packs"],
-      "limit": "Recupero Arcano, Recupero Naturale e Canto del Riposo richiedono registri della cadenza, scelte di slot o applicazione di dadi e condizioni di gruppo. Il ripristino di riduzioni dei massimi, delle caratteristiche, dell'Esaurimento e degli effetti dipendenti dal riposo richiede stati tipizzati attualmente assenti. Ricariche a dado, sintonia e oggetti in pila richiedono la relativa qualifica. [Esaurimento #420](https://github.com/ImJstNickDev/Grimoria/issues/420) · [Recupero degli slot #421](https://github.com/ImJstNickDev/Grimoria/issues/421) · [Canto del Riposo #422](https://github.com/ImJstNickDev/Grimoria/issues/422) · [Copertura #387](https://github.com/ImJstNickDev/Grimoria/issues/387)"
+      "limit": "Recupero Arcano, Recupero Naturale e Canto del Riposo richiedono registri della cadenza, scelte di slot o applicazione di dadi e condizioni di gruppo. Il ripristino di riduzioni dei massimi, delle caratteristiche, dell'Esaurimento e degli effetti dipendenti dal riposo richiede stati tipizzati attualmente assenti. Il tavolo registra le ricariche dipendenti da dadi e dall’ora del mondo di gioco. [Esaurimento #420](https://github.com/ImJstNickDev/Grimoria/issues/420) · [Recupero degli slot #421](https://github.com/ImJstNickDev/Grimoria/issues/421) · [Canto del Riposo #422](https://github.com/ImJstNickDev/Grimoria/issues/422) · [Copertura #387](https://github.com/ImJstNickDev/Grimoria/issues/387)"
+    },
+    {
+      "id": "inventory.equipment-and-offensive-favorites",
+      "state": "automatic",
+      "sources": ["inventory-table-packs"],
+      "behavior": "Armatura e scudo operativi aggiornano la CA. I dati qualificati determinano Destrezza, soglia di Forza, Furtività e addestramento. Gli oggetti qualificati applicano i bonus tipizzati a CA, tiri salvezza, attacco e danno. I preferiti offensivi usano l'istanza equipaggiata. Le fonti riservate concorrono ai totali e il server filtra nomi e contributi riservati.",
+      "tests": ["official_shield_training_is_optional_when_the_sheet_lacks_qualified_records", "finesse_versatile_and_style_damage_use_the_selected_ability_and_grip"],
+      "integrationTests": ["equipped_private_mechanic_changes_armor_without_disclosing_the_source", "non_favorite_weapon_has_operational_details_and_equipping_updates_favorites", "legacy_blank_caption_recovers_the_exact_pin_only_for_authorized_readers", "assigned_weapon_uses_owned_versioned_properties_without_a_builder_pin"],
+      "limit": "Il tavolo risolve le attivazioni di maestria, le formule speciali, le conseguenze sul lancio di incantesimi e i modificatori da contesto."
+    },
+    {
+      "id": "inventory.rest-attunement",
+      "state": "interactive",
+      "sources": ["inventory-table-packs", "rest-recovery-table-packs"],
+      "behavior": "La sintonia usa un riposo breve disponibile del personaggio. Il limite base è tre. Le acquisizioni qualificate dell'Artefice estendono la capienza a quattro, cinque o sei secondo la revisione. Requisiti testuali si attestano al tavolo. Il Dungeon Master può motivare una deroga.",
+      "tests": ["artificer_attunement_capacity_uses_qualified_acquired_revisions"],
+      "integrationTests": ["rest_recovers_instance_charges_and_attunes_once_per_short_rest"],
+      "limit": "Distanza, durata in gioco, maledizioni e cessazioni narrative richiedono l'intervento del tavolo."
+    },
+    {
+      "id": "inventory.physical-consumables-and-slot-recovery",
+      "state": "interactive",
+      "sources": ["inventory-table-packs"],
+      "behavior": "Le quattro pozioni di guarigione qualificate verificano il totale dei dadi fisici e delegano il recupero dei PF al motore esistente. La Perla del Potere delega il recupero di uno slot speso di livello 1–3 al motore delle risorse. Quantità, saldi ed effetti qualificati avanzano nella stessa transazione.",
+      "tests": ["finished_physical_healing_roll_must_be_within_the_pinned_dice_formula"],
+      "integrationTests": ["healing_potion_checks_physical_roll_and_commits_hp_and_quantity_together", "pearl_spends_one_instance_charge_for_one_eligible_spell_slot"],
+      "limit": "I consumabili la cui conseguenza dipende da testo, bersagli o contesto si risolvono al tavolo."
+    },
+    {
+      "id": "inventory.legacy-equipment-migration",
+      "state": "automatic",
+      "sources": [],
+      "behavior": "La conversione dà un'identità operativa ai beni guidati e trascritti conservando gli originali come provenienza. Un avanzamento aggiunge soltanto le nuove quantità. Una migrazione Compendium esplicita aggiorna la definizione dei beni originari ancora in possesso del personaggio e conserva i saldi esistenti.",
+      "integrationTests": ["inventory_seed_keeps_existing_charges_and_does_not_restore_spent_items", "migration_updates_only_the_selected_sheet_and_preserves_retired_details", "advancement_unlock_preserves_spent_slots_and_cannot_be_applied_twice"]
     }
   ]
 }

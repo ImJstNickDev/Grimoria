@@ -4,10 +4,11 @@ import type { WizardStep } from './step-types';
 import type { Transcription } from './transcription';
 
 export type DraftBuffer = DraftChanges & {draftId: string; dirty: boolean; mechanicsDirty: boolean};
+export type SheetTab = 'general' | 'resources' | 'magic' | 'inventory' | 'profile';
 export type BuilderView =
   | {type: 'opening-guided'; legacyCharacterId?: string}
   | {type: 'draft'; id: string; mode: DraftMode}
-  | {type: 'sheet'; id: string};
+  | {type: 'sheet'; id: string; tab?: SheetTab};
 
 export function isGuidedBuilder(view: BuilderView | null): boolean {
   return view?.type === 'opening-guided' || (view?.type === 'draft' && view.mode === 'guided');

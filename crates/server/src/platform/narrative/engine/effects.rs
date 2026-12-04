@@ -66,7 +66,16 @@ pub(super) async fn simulate(tx: &mut Tx<'_>, run: &Run, effect: &Effect) -> Res
             "publish"
         }
         EffectKind::Roll { .. } => "roll",
-        EffectKind::GameAction { .. } => "gameAction",
+        EffectKind::GameAction { operation, reward } => {
+            detail["operation"] = json!(operation);
+            if let Some(reward) = reward {
+                let actor = run.delegated(tx).await?;
+                detail["allocations"] = reward
+                    .staff_allocations(tx, run.campaign_id, &actor, &effect.recipients)
+                    .await?;
+            }
+            "gameAction"
+        }
         EffectKind::EndProgram => "endProgram",
     };
     detail["kind"] = json!(kind);
@@ -188,7 +197,10 @@ pub(super) async fn execute(tx: &mut Tx<'_>, run: &Run, effect: &Effect) -> Resu
             let result = narrative_rolls::create_tx(tx, campaign, &actor, roll).await?;
             ("roll", Some(request(result["id"].clone())?), true)
         }
-        EffectKind::GameAction { operation } if operation == "grantHeroicInspiration" => {
+        EffectKind::GameAction {
+            operation,
+            reward: None,
+        } if operation == "grantHeroicInspiration" => {
             for (character, _, _, _) in &members {
                 game::grant_narrative_inspiration(
                     tx,
@@ -199,6 +211,21 @@ pub(super) async fn execute(tx: &mut Tx<'_>, run: &Run, effect: &Effect) -> Resu
                 )
                 .await?;
             }
+            ("gameAction", None, false)
+        }
+        EffectKind::GameAction {
+            reward: Some(reward),
+            ..
+        } => {
+            game::inventory::grant_narrative_reward(
+                tx,
+                campaign,
+                &actor,
+                id,
+                &effect.recipients,
+                reward,
+            )
+            .await?;
             ("gameAction", None, false)
         }
         EffectKind::GameAction { .. } => {
@@ -226,9 +253,17 @@ pub(super) async fn execute(tx: &mut Tx<'_>, run: &Run, effect: &Effect) -> Resu
             ("endProgram", None, false)
         }
     };
-    sqlx::query("INSERT INTO grimoria.narrative_run_effects(run_id,effect_id,activation_id,character_id,kind,output_id,waiting)
-        SELECT $1,$2,$3,recipient,$5,$6,$7 FROM unnest($4::uuid[]) recipient")
-        .bind(run.id).bind(&effect.id).bind(&effect.activation_id).bind(&effect.recipients).bind(kind).bind(output).bind(waiting).execute(&mut **tx).await?;
+    let detail = match &effect.kind {
+        EffectKind::GameAction { operation, reward } => json!({
+            "operation":operation,
+            "allocations": match reward { Some(reward)=>reward.staff_allocations(tx,campaign,&actor,&effect.recipients).await?,None=>Value::Null }
+        }),
+        _ => Value::Null,
+    };
+    sqlx::query("INSERT INTO grimoria.narrative_run_effects(run_id,effect_id,activation_id,character_id,kind,output_id,waiting,staff_detail)
+        SELECT $1,$2,$3,recipient,$5,$6,$7,CASE WHEN n=1 THEN $8::jsonb END
+        FROM unnest($4::uuid[]) WITH ORDINALITY AS targets(recipient,n)")
+        .bind(run.id).bind(&effect.id).bind(&effect.activation_id).bind(&effect.recipients).bind(kind).bind(output).bind(waiting).bind(detail).execute(&mut **tx).await?;
     Ok(output)
 }
 

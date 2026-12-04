@@ -78,6 +78,16 @@ pub(super) async fn validated(
             issues.push(json!({"nodeId":node_id,"field":"characters","severity":"error","code":"invalid_audience","message":"Uno dei personaggi scelti non è più disponibile in campagna."}));
         }
     }
+    for (node_id, reward) in graph.material_rewards() {
+        if let Err(problem) =
+            game::inventory::validate_reward_references(tx, campaign, actor, reward).await
+        {
+            if problem.status.is_server_error() {
+                return Err(problem);
+            }
+            issues.push(json!({"nodeId":node_id,"field":"reward","severity":"error","code":"invalid_reward","message":problem.message}));
+        }
+    }
     for reference in graph.references() {
         let result = match reference.kind {
             ReferenceKind::Document {

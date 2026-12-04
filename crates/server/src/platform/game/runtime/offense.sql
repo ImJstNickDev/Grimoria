@@ -2,6 +2,9 @@
 WITH pins AS (
     SELECT * FROM unnest($4::uuid[], $5::text[]) AS p(release_id, entry_id)
 )
+, inventory_pins AS (
+    SELECT * FROM unnest($6::uuid[], $7::text[]) AS p(release_id, entry_id)
+)
 SELECT e.release_id, e.entry_id, e.entry->'data' AS data,
     COALESCE((
         SELECT jsonb_object_agg(d.entry_id, tr.summary->>'name')
@@ -11,7 +14,8 @@ SELECT e.release_id, e.entry_id, e.entry->'data' AS data,
             COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) tr
         WHERE (rel.release_id,rel.entry_id)=(e.release_id,e.entry_id) AND d.kind='damage-type'
           AND grimoria.catalog_entry_visible($1,$2,$3,d.release_id,d.entry_id,d.visibility)
-          AND (EXISTS (SELECT FROM pins dep WHERE (dep.release_id,dep.entry_id)=(d.release_id,d.entry_id))
+          AND (EXISTS (SELECT FROM inventory_pins owned WHERE (owned.release_id,owned.entry_id)=(e.release_id,e.entry_id))
+               OR EXISTS (SELECT FROM pins dep WHERE (dep.release_id,dep.entry_id)=(d.release_id,d.entry_id))
                OR EXISTS (SELECT FROM grimoria.campaign_catalog_entries cur
                    WHERE (cur.campaign_id,cur.release_id,cur.entry_id)=($1,d.release_id,d.entry_id)))
           AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries cur

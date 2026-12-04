@@ -353,7 +353,7 @@ pub(super) async fn views(
          CASE WHEN r.simulation_graph IS NOT NULL THEN
              ARRAY(SELECT detail FROM grimoria.narrative_simulation_effects WHERE run_id=r.id ORDER BY position DESC LIMIT 100)
          ELSE ARRAY(SELECT jsonb_build_object('activationId',activation_id,'kind',kind,'outputId',output_id,
-                    'recipients',jsonb_agg(character_id ORDER BY character_id)) FROM grimoria.narrative_run_effects
+                    'recipients',jsonb_agg(character_id ORDER BY character_id)) || coalesce((jsonb_agg(staff_detail) FILTER (WHERE staff_detail IS NOT NULL AND staff_detail <> 'null'::jsonb))->0,'{}'::jsonb) FROM grimoria.narrative_run_effects
               WHERE run_id=r.id GROUP BY effect_id,activation_id,kind,output_id ORDER BY max(applied_at) DESC LIMIT 100)
          END AS effects,
          CASE WHEN $2 IS NOT NULL THEN coalesce(r.simulation_graph,v.content->'experience') END AS graph
@@ -454,6 +454,7 @@ pub(super) async fn lock_real_program(tx: &mut Tx<'_>, campaign: Uuid, id: Uuid)
         .bind(campaign).bind(id).fetch_one(&mut **tx).await?;
     if real {
         begin_command(tx, campaign).await?;
+        game::inventory::lock_campaign(tx, campaign, true).await?;
     }
     Ok(real)
 }

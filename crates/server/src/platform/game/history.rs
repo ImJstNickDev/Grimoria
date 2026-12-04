@@ -208,6 +208,7 @@ pub(super) async fn list(
             FROM grimoria.game_events e
             LEFT JOIN grimoria.characters c ON c.campaign_id = e.campaign_id AND c.id = e.character_id
             WHERE e.campaign_id = $1 AND ($4::uuid IS NULL OR e.character_id = $4)
+              AND ($3 OR NOT (e.after_state ? '_dmDetails'))
         ), visible AS NOT MATERIALIZED (
             SELECT e.* FROM eligible e
             WHERE e.full_view OR (
@@ -271,6 +272,14 @@ pub(super) async fn list(
         }
         let redacted = RestHistoryVisibility::default();
         for row in &mut rows {
+            if row.kind.starts_with("inventory.") {
+                for payload in row.before.iter_mut().chain(std::iter::once(&mut row.after)) {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove("_dmDetails");
+                        fields.remove("_dmReason");
+                    }
+                }
+            }
             if row.kind.starts_with("rest.") {
                 let scope = row
                     .character_id

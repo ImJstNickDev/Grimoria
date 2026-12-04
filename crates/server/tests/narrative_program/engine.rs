@@ -1,3 +1,5 @@
+#[path = "material_rewards.rs"]
+mod material_rewards;
 use super::*;
 
 #[sqlx::test(migrations = false)]

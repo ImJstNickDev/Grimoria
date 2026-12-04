@@ -14,7 +14,7 @@ Nella Libreria di RTDungeon, scegli **Nuova esperienza** oppure **Apri editor** 
 | Porta magica | Imposta la CD della prova di Arcano. Prova un totale sopra e uno sotto la soglia e osserva i due percorsi. |
 | Visione cinematografica | Seleziona una sequenza e la sua revisione dalla Libreria. Prepara cosa succede alla fine e in caso di interruzione. Il modello richiede questa scelta prima della pubblicazione. |
 | Scelte individuali | Fai prendere strade diverse ai due partecipanti. Il ricongiungimento aspetta entrambi prima del documento finale. |
-| Ricompensa narrativa | Scegli quale risposta al giuramento concede Ispirazione Eroica. Nella simulazione la conseguenza compare nel monitor. In Diretta passa dal comando di Character Runtime. |
+| Ricompensa narrativa | Prepara il forziere con prova fisica di Investigazione. Al successo assegna un anello e 50 MO, al fallimento mostra l’indizio. I modelli già istanziati conservano le proprie conseguenze. |
 
 Per aggiungere un solo passaggio scegli **Operazioni** o **Preset** nella libreria laterale. Un preset imposta i normali controlli della primitiva. Ad esempio, **Prova di Percezione** prepara un tiro fisico di abilità con CD 15. Il Dungeon Master può cambiare abilità, soglia e visibilità. Le scelte di un modello e di un preset rimangono modificabili nella bozza.
 

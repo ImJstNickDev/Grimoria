@@ -615,6 +615,8 @@ async fn apply(
         storage::pin(&mut tx, campaign, sheet.account_id, character, entry).await?;
     }
 
+    crate::platform::game::equipment::migrate_seeded(&mut tx, campaign, character, &sheet.state)
+        .await?;
     let revision: i32 = sqlx::query_scalar(
         "UPDATE grimoria.character_sheets SET revision=revision+1,build=$4,state=$5,evaluation=$6,updated_at=now()
          WHERE campaign_id=$1 AND character_id=$2 AND revision=$3 RETURNING revision",

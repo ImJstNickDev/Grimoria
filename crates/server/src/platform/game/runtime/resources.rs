@@ -78,6 +78,14 @@ impl Pool {
                 .is_some_and(|entry| same_reference(source, entry))
     }
 
+    pub(super) fn is_recoverable_spell_slot(&self, highest_level: u8) -> bool {
+        self.slot()
+            && self
+                .slot_level
+                .is_some_and(|level| (1..=highest_level).contains(&level))
+            && self.recoverable > 0
+    }
+
     fn slot(&self) -> bool {
         matches!(self.kind.as_str(), "spellSlot" | "pactSlot") && self.slot_level.is_some()
     }
@@ -365,7 +373,59 @@ fn item_charge_pool(
     })
 }
 
-fn charge_id(item: Uuid) -> Uuid {
+pub(super) fn inventory_charge_pool(
+    item_id: Uuid,
+    name: &str,
+    reference: Option<EntryRef>,
+    charge: &Value,
+    balance: &Value,
+) -> Option<Pool> {
+    let maximum = balance["maximum"].as_u64()?;
+    let current = balance["current"].as_u64()?;
+    if current > maximum {
+        return None;
+    }
+    let recovery = charge["recharge"].as_str().map(str::to_owned);
+    let rest = match recovery.as_deref() {
+        Some("short-rest") => Some(RestKind::Short),
+        Some("long-rest") => Some(RestKind::Long),
+        _ => None,
+    };
+    let recoveries = rest
+        .zip(
+            charge["amount"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok()),
+        )
+        .filter(|&(_, amount)| amount > 0)
+        .map(|(rest, amount)| Recovery {
+            rest,
+            kind: RecoveryKind::Fixed { amount },
+        })
+        .into_iter()
+        .collect();
+    Some(Pool {
+        id: charge_id(item_id),
+        key: Some(format!("item-charge.{item_id}")),
+        kind: "custom".into(),
+        name: name.into(),
+        slot_level: None,
+        current,
+        maximum,
+        recoverable: if recovery.as_deref() == Some("none") {
+            0
+        } else {
+            maximum.saturating_sub(current)
+        },
+        sources: reference.iter().cloned().collect(),
+        reference,
+        recovery,
+        recoveries,
+        charge_item: Some(item_id),
+    })
+}
+
+pub(super) fn charge_id(item: Uuid) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(b"grimoria.item-charge.v1\0");
     hash.update(item.as_bytes());
@@ -501,6 +561,7 @@ pub(super) fn settle_created_slots(state: &mut Value) -> Vec<(Value, Value)> {
     }).collect()
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum BalanceChange {
     Spend(u32),
     Recover(u32),

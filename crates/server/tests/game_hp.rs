@@ -1497,3 +1497,6 @@ mod offense;
 
 #[path = "game_hp/effects.rs"]
 mod effects;
+
+#[path = "game_hp/equipment.rs"]
+mod equipment;

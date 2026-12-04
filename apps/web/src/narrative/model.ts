@@ -102,7 +102,7 @@ export type DocumentView = {
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type Notice = NoticePolicy & {
   id: string;
-  kind: 'roll' | 'publication' | 'chat' | 'experience';
+  kind: 'roll' | 'publication' | 'chat' | 'experience' | 'inventoryOffer';
   targetId: string;
   createdAt: string;
   deferred?: boolean;

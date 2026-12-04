@@ -680,6 +680,7 @@ async fn save_definition(
     if !viewer.is_dm {
         return Err(Problem::forbidden());
     }
+    game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     let DbJson(items): DbJson<Vec<OwnedItem>> = sqlx::query_scalar(
         "SELECT coalesce(s.state->'items', '[]'::jsonb)
          FROM grimoria.characters c JOIN grimoria.character_sheets s
@@ -691,25 +692,38 @@ async fn save_definition(
     .bind(character)
     .fetch_one(&mut *tx)
     .await?;
-    let item = items
+    let legacy = items
         .iter()
         .find(|row| row.id == item)
         .ok_or_else(Problem::missing)?;
-    if item.reference.is_some() {
+    if legacy.reference.is_some() {
         return Err(Problem::conflict(
             "L’oggetto ha già una definizione del Compendium.",
         ));
     }
-    let definition = publish_definition(
+    let definition = match game::inventory::publish_transcribed_possession(
         &mut tx,
         campaign,
-        viewer.account,
         character,
-        item.id,
-        &item.name,
-        &item.description,
+        item,
+        viewer.account,
     )
-    .await?;
+    .await?
+    {
+        Some(publication) => publication,
+        None => {
+            publish_definition(
+                &mut tx,
+                campaign,
+                viewer.account,
+                character,
+                item,
+                &legacy.name,
+                &legacy.description,
+            )
+            .await?
+        }
+    };
     tx.commit().await?;
     Ok(Json(definition))
 }

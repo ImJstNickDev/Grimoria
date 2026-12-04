@@ -98,6 +98,18 @@ docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
 
 Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
+### Aggiornare alla v0.5.7
+
+Ferma il server applicativo e conserva dump PostgreSQL, volume `media-data` e configurazione Compose nello stesso backup. Imposta `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.7` nel file `.env`. [Procedura di backup e ripristino](media.md#backup-e-ripristino)
+
+```sh
+docker compose pull
+docker compose up -d --wait
+docker compose ps -a
+```
+
+Verifica l’uscita 0 di `migrate`, la versione in `/api/v1/status` e l’apertura di una scheda in Inventario. Controlla borsa e cariche delle istanze precedenti. Il migratore mantiene i volumi esistenti. Per ripristinare la v0.5.6 usa il suo tag e ripristina il backup congiunto su volumi separati.
+
 ### Aggiornare alla v0.5.6
 
 Fermare il servizio e conservare insieme il dump di PostgreSQL, il volume `media-data` e la configurazione Compose seguendo la [procedura di backup e ripristino](media.md#backup-e-ripristino). Impostare `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.6` nel file `.env` del progetto.

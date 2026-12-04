@@ -1,5 +1,13 @@
 # Note di versione
 
+## v0.5.7 · Inventory & Economy
+
+- L’Inventario conserva esemplari, quantità, equipaggiamento, sintonia e cariche. L’uso di una pozione qualificata registra consumo e cura dal totale fisico.
+- La Borsa gestisce pagamenti, resto, cambi e trasferimenti. I beni passano fra personaggi tramite un’offerta o un deposito accessibile al gruppo scelto.
+- Il Dungeon Master può nascondere singole proprietà e assegnare oggetti e valuta da Blocchi e Nodi. Il simulatore mostra l’esito sui partecipanti virtuali.
+
+[Guida a Inventario ed economia](docs/inventory-economy.md) · [Aggiornamento dalla v0.5.6](docs/deploy.md#aggiornare-alla-v057)
+
 ## v0.5.6 · Narrative Studio
 
 - La Libreria offre due viste sulla stessa esperienza. In Nodi il Dungeon Master collega i passaggi, organizza il canvas e annota i rami. In Blocchi ritrova i percorsi rappresentabili con le stesse proprietà.

@@ -922,3 +922,46 @@ fn rule_problem(error: Error) -> Problem {
         }
     }
 }
+
+/// The inventory transaction owns the sheet lock and commits its revision.
+/// Apply the same healing rules and update death saves in that transaction.
+pub(super) async fn apply_item_healing(
+    tx: &mut super::Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    state: &mut Value,
+    amount: u32,
+) -> Result<(Value, Value)> {
+    let before: HitPoints =
+        serde_json::from_value(state["hitPoints"].clone()).map_err(|_| Problem::internal())?;
+    let rules: Option<DbJson<Rules>> = sqlx::query_scalar(
+        "SELECT configuration FROM grimoria.character_hp_rules WHERE campaign_id=$1 AND character_id=$2",
+    ).bind(campaign).bind(character).fetch_optional(&mut **tx).await?;
+    let result = resolve(
+        before,
+        &Action::Heal { amount },
+        rules.map(|DbJson(rules)| rules.mode).unwrap_or_default(),
+        &[],
+    )
+    .map_err(rule_problem)?;
+    if before.current == 0 && result.after.current > 0 {
+        sqlx::query(
+            "UPDATE grimoria.character_sheet_lifecycle
+                     SET stable=false, death_save_successes=0, death_save_failures=0
+                     WHERE character_id=$1 AND death_state='alive'",
+        )
+        .bind(character)
+        .execute(&mut **tx)
+        .await?;
+    }
+    let points = state["hitPoints"]
+        .as_object_mut()
+        .ok_or_else(Problem::internal)?;
+    points.extend(
+        json!(result.after)
+            .as_object()
+            .ok_or_else(Problem::internal)?
+            .clone(),
+    );
+    Ok((json!(before), json!(result.after)))
+}

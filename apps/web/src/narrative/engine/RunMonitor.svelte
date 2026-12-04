@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {rewardLabel} from '../../game/inventory/api';
   import { tick } from 'svelte';
   import Icon from '../../ui/Icon.svelte';
   import { commandWriter } from '../api';
@@ -156,7 +157,9 @@
           {#if actors.length > 1}<label>Punto di vista<select aria-label="Punto di vista" value={activeActor.participantId} onchange={(event) => participant = event.currentTarget.value}>{#each actors as actor (actor.participantId)}<option value={actor.participantId}>{name(actor.participantId)}</option>{/each}</select></label>{/if}
           {#key activeActor.participantId}<EnginePlayer {campaignId} {epoch} {run} view={preview} participantId={activeActor.participantId} {onUpdate} />{/key}
           {#if simulatedProgram?.content && !preview.reveals.some((reveal) => reveal.activationId === simulatedProgram.activationId)}<div class="ne-simulated-program"><p class="ne-kicker">In Diretta per {name(activeActor.participantId)}</p><DocumentReader {campaignId} content={simulatedProgram.content} /></div>{/if}
-          {#if run.effects?.some((effect) => effect.kind === 'gameAction')}<p class="ne-interaction-info"><Icon name="check" size={17} />Conseguenza di gioco simulata.</p>{/if}
+          {#each run.effects?.filter(e=>e.kind === 'gameAction' && e.recipients.includes(activeActor.participantId)) ?? [] as effect}
+            {#each effect.allocations ?? [] as [recipient,reward]}{#if recipient===activeActor.participantId}<p class="ne-interaction-info"><Icon name="check" size={17} />{rewardLabel(reward)} · simulazione</p>{/if}{:else}<p class="ne-interaction-info">Ispirazione Eroica · simulazione</p>{/each}
+          {/each}
         {:else if actors.length}
           <div class="ne-run-actors"><h4>Partecipanti</h4>
             <ul>{#each actors as actor (actor.participantId)}<li>
@@ -171,7 +174,7 @@
             </li>{/each}</ul>
           </div>
         {/if}
-        {#if !simulation && run.effects?.some((effect) => effect.kind === 'gameAction')}<details class="n-tools ne-run-effects"><summary>Conseguenze applicate</summary><ul>{#each run.effects.filter((effect) => effect.kind === 'gameAction') as effect}<li>Ispirazione Eroica · {effect.recipients.map(name).join(' · ')}</li>{/each}</ul></details>{/if}
+        {#if !simulation && run.effects?.some((effect) => effect.kind === 'gameAction')}<details class="n-tools ne-run-effects"><summary>Conseguenze applicate</summary><ul>{#each run.effects.filter((effect) => effect.kind === 'gameAction') as effect}{#each effect.allocations ?? [] as [recipient,reward]}<li>{rewardLabel(reward)} · {name(recipient)}</li>{:else}<li>Ispirazione Eroica · {effect.recipients.map(name).join(' · ')}</li>{/each}{/each}</ul></details>{/if}
         {#if failure}<p class="campaign-problem" role="alert">{failure}</p>{/if}
       </div>
     {/if}

@@ -222,6 +222,23 @@ pub(super) async fn sheet(
         }
     }
     let profile = super::profile::take_from_build(&mut build);
+    let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
+    let inventory = crate::platform::game::equipment::sheet_items(tx, campaign, character).await?;
+    let (inventory_active, gear) = crate::platform::game::equipment::combat_items(
+        tx,
+        campaign,
+        &viewer,
+        character,
+        &state,
+        &build,
+        &references,
+        &inventory,
+    )
+    .await?;
+    crate::platform::game::equipment::project_owned_items(
+        tx, campaign, &viewer, character, &mut state, &inventory,
+    )
+    .await?;
     let projection = projection::visible(
         tx,
         campaign,
@@ -235,8 +252,23 @@ pub(super) async fn sheet(
         &references,
     )
     .await?;
-    let mut runtime_statistics =
-        super::runtime_statistics::project(&mode, &build, &state, evaluation.as_ref(), &references);
+    let operational_build =
+        inventory_active.then(|| crate::platform::game::equipment::effective_build(&build, &gear));
+    let mut runtime_statistics = super::runtime_statistics::project(
+        &mode,
+        operational_build.as_ref().unwrap_or(&build),
+        &state,
+        evaluation.as_ref(),
+        &references,
+    );
+    if inventory_active {
+        crate::platform::game::equipment::apply_statistics(
+            &mut runtime_statistics,
+            &gear,
+            evaluation.as_ref(),
+            &build,
+        );
+    }
     crate::platform::game::effects::apply_statistics(&mut runtime_statistics, &state, &references)?;
     if let Some(applied) = evaluation
         .as_mut()
@@ -328,6 +360,9 @@ pub(super) async fn project_state(
     character: Uuid,
     state: &mut Value,
 ) -> Result<()> {
+    let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
+    crate::platform::game::equipment::project_sheet_items(tx, campaign, &viewer, character, state)
+        .await?;
     let references = sheet_references(tx, campaign, account, is_dm, character).await?;
     projection::visible(
         tx,

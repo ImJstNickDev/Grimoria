@@ -81,6 +81,32 @@ impl RuntimeAction {
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) enum InventoryAction {
+    Wallet,
+    TransferCoins,
+    Offer,
+    Drop,
+    Pickup,
+    Equip,
+    Attune,
+    Use,
+}
+
+impl InventoryAction {
+    const ALL: [Self; 8] = [
+        Self::Wallet,
+        Self::TransferCoins,
+        Self::Offer,
+        Self::Drop,
+        Self::Pickup,
+        Self::Equip,
+        Self::Attune,
+        Self::Use,
+    ];
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) enum HitPointAction {
     SetCurrent,
     Heal,
@@ -136,12 +162,17 @@ struct Details {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     runtime: BTreeMap<RuntimeAction, bool>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inventory: BTreeMap<InventoryAction, bool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     profile_fields: ProfilePermissions,
 }
 
 impl Details {
     fn is_empty(&self) -> bool {
-        self.hit_points.is_empty() && self.runtime.is_empty() && self.profile_fields.is_empty()
+        self.hit_points.is_empty()
+            && self.runtime.is_empty()
+            && self.inventory.is_empty()
+            && self.profile_fields.is_empty()
     }
 }
 
@@ -264,6 +295,7 @@ pub(super) struct Effective {
     pub session_id: Option<Uuid>,
     pub hit_points: HitPointPermissions,
     pub runtime: BTreeMap<RuntimeAction, bool>,
+    pub inventory: BTreeMap<InventoryAction, bool>,
     profile_fields: ProfilePermissions,
     profile_blocked: Option<BlockedReason>,
 }
@@ -353,6 +385,10 @@ async fn effective_in_session(
                     )
                 })
                 .collect(),
+            inventory: InventoryAction::ALL
+                .into_iter()
+                .map(|action| (action, playable))
+                .collect(),
             hit_points: HitPointPermissions {
                 set_current: playable,
                 heal: playable,
@@ -432,6 +468,21 @@ async fn effective_in_session(
                         action,
                     );
                 (action, allowed)
+            })
+            .collect(),
+        inventory: InventoryAction::ALL
+            .into_iter()
+            .map(|action| {
+                (
+                    action,
+                    playable
+                        && !outside
+                        && inherits(
+                            &defaults.details.inventory,
+                            &overrides.details.inventory,
+                            action,
+                        ),
+                )
             })
             .collect(),
         hit_points: HitPointPermissions {

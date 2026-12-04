@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InventoryPage from './inventory/InventoryPage.svelte';
   import Star from '@lucide/svelte/icons/star';
   import { onDestroy } from 'svelte';
   import { builderError, referenceKey, type Sheet } from '../builder/api';
@@ -401,6 +402,8 @@
       <p class="support">Nessun incantesimo collegato alla scheda.</p>
     {/if}
   </section>
+{:else if page === 'inventory' && sheet.status === 'active'}
+  <InventoryPage {campaignId} {characterId} {revision} {runtime} {onUpdate} onRuntime={onCommand} restId={restView?.pending.find(r=>r.kind==='short')?.restId}/>
 {:else if page === 'inventory'}
   <section class="sheet-domain inventory-domain" aria-labelledby={uid + '-inventory'}>
     <div class="chapter-opening"><h2 class="chapter-title" id={uid + '-inventory'}>Inventario</h2></div>

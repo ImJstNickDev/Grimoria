@@ -48,7 +48,7 @@ export function sourceName(reference: EntryRef | null | undefined, pins: Map<str
 }
 
 function favoriteIndex(favorites: RuntimeFavorite[]) {
-  return new Map(favorites.map(favorite => [referenceKey(favorite.reference), favorite]));
+  return new Map(favorites.flatMap(favorite => favorite.reference ? [[referenceKey(favorite.reference), favorite] as const] : []));
 }
 
 export function iconFor(kind?: string): IconName {
