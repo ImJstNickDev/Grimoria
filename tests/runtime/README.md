@@ -38,3 +38,18 @@ GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/rest-recovery.mjs
 ```
 
 Il test apre quattro sessioni Chromium indipendenti a 1280 × 800, 820 × 1180, 1180 × 820 e 390 × 844. Verifica navigazione, riposi e riapertura delle scelte, effetti con ricalcolo e aggiornamento realtime, modifica e revoca delle illustrazioni. I PNG e il risultato JSON vengono salvati in `rest-recovery-web`.
+
+## Qualifica realtime di Narrative Foundation
+
+Preparare e ripristinare in PostgreSQL una copia sintetica della v0.5.2 con due giocatori, due Dungeon Master e almeno una scheda guidata. Si può usare il file `migration-v050.json` prodotto da `checkpoint-fixture.mjs seed` sul server v0.5.2. Applicare le migrazioni della candidata alla copia e avviarla su loopback.
+
+```sh
+export GRIMORIA_PUBLIC_ORIGIN=http://127.0.0.1:18553
+export GRIMORIA_QA_OUT=/percorso/locale/evidenze
+export GRIMORIA_NARRATIVE_FIXTURE="$GRIMORIA_QA_OUT/migration-v050.json"
+node tests/runtime/narrative-realtime.mjs
+```
+
+La prova aggiunge un osservatore escluso, pubblica documenti, gestisce ricevute e richieste di tiro e crea messaggi in una conversazione privata. Usa Socket.IO reale e rilegge soltanto le proiezioni autorizzate. Il rapporto `narrative-realtime.json` separa l'arrivo dell'invalidazione dalla disponibilità della vista HTTP. Include riconnessione e paginazione su 144 elementi sintetici per lista. Il valore predefinito è 30 misure dopo due riscaldamenti. Usare una copia ripristinata a ogni esecuzione.
+
+Per confrontare i percorsi PF e slot eseguire `run-realtime-qualification.sh` (con l'argomento `slot` per gli slot) sia con il binario e il client OCI v0.5.2 sia con la candidata. Usare la stessa macchina, browser, configurazione di rete e un database vuoto distinto per ogni misura.

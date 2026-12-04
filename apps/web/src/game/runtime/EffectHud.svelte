@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
   import Icon from '../../ui/Icon.svelte';
-  import { createBackdropDismissal } from '../../ui/overlay-session';
+  import { createBackdropDismissal, campaignOverlays } from '../../ui/overlay-session';
   import type { CompanionEffect } from './model';
 
   let {
@@ -33,10 +33,12 @@
 
     const opener = document.activeElement;
     backdropTap = false;
+    const unregister = campaignOverlays.register(onclose);
     surface.showModal();
     dismiss.focus({ preventScroll: true });
 
     return () => {
+      unregister();
       surface.close();
       if (!untrack(restoreFocus)) return;
       if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected && !opener.closest('[inert]')) {

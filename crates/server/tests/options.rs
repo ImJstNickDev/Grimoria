@@ -321,19 +321,41 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = json_body(response).await;
-    assert_eq!(body["modules"][0]["page"], Value::Null);
-    assert_eq!(body["modules"][0]["available"], false);
+    let asset_module = |body: &Value| {
+        body["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == "campaign-assets")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(asset_module(&body)["page"], Value::Null);
+    assert_eq!(asset_module(&body)["available"], false);
 
     let response = call(&app, Method::GET, &active, Some(&player), None).await;
-    assert_eq!(json_body(response).await["modules"][0]["page"], "assets");
+    assert_eq!(asset_module(&json_body(response).await)["page"], "assets");
     let response = call(&app, Method::GET, &inactive, Some(&player), None).await;
-    let modules = json_body(response).await;
-    let modules = modules["modules"].as_array().unwrap();
-    assert_eq!(modules.len(), 2);
-    assert_eq!(modules[1]["id"], "character-builder");
-    assert_eq!(modules[1]["dependencies"], json!(["compendium"]));
-    assert_eq!(modules[0]["id"], "compendium");
-    assert_eq!(modules[0]["available"], true);
+    let check_visible =
+        |body: &Value| {
+            let modules = body["modules"].as_array().unwrap();
+            assert_eq!(modules.len(), 3);
+            assert!(
+                modules
+                    .iter()
+                    .any(|m| m["id"] == "compendium" && m["available"] == true)
+            );
+            assert!(
+                modules.iter().any(|m| m["id"] == "character-builder"
+                    && m["dependencies"] == json!(["compendium"]))
+            );
+            assert!(
+                modules
+                    .iter()
+                    .any(|m| m["id"] == "rtdungeon" && m["available"] == true)
+            );
+        };
+    check_visible(&json_body(response).await);
     let response = call(&app, Method::GET, &assets(allowed), Some(&player), None).await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = call(&app, Method::GET, &assets(disabled), Some(&player), None).await;
@@ -378,7 +400,7 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = call(&app, Method::GET, &active, Some(&owner), None).await;
-    assert_eq!(json_body(response).await["modules"][0]["available"], false);
+    assert_eq!(asset_module(&json_body(response).await)["available"], false);
     let response = call(&app, Method::GET, &content, Some(&owner), None).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = call(
@@ -402,13 +424,7 @@ async fn campaign_module_override_controls_both_navigation_and_commands(database
     let response = call(&app, Method::GET, &content, Some(&owner), None).await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = call(&app, Method::GET, &inactive, Some(&player), None).await;
-    let modules = json_body(response).await;
-    let modules = modules["modules"].as_array().unwrap();
-    assert_eq!(modules.len(), 2);
-    assert_eq!(modules[1]["id"], "character-builder");
-    assert_eq!(modules[1]["dependencies"], json!(["compendium"]));
-    assert_eq!(modules[0]["id"], "compendium");
-    assert_eq!(modules[0]["available"], true);
+    check_visible(&json_body(response).await);
 }
 
 async fn install(database: &PgPool) {

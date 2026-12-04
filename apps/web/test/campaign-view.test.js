@@ -66,3 +66,12 @@ test('a refresh invalidates older pending reads even when fetch ignores abort', 
   assert.equal(authorized.signal.aborted, true);
   assert.equal(authorized.current(), false);
 });
+
+test('RTDungeon and Live share the enabled narrative module while Sessione stays independently reachable', () => {
+  const narrative = {page:'rtdungeon', available:true};
+  const {primary,secondary} = campaignNavigation(player,[narrative]);
+  assert.deepEqual(primary.map(p=>p.id),['characters',null,'rtdungeon','program']);
+  assert.ok(secondary.some(p=>p.label==='Sessione'));
+  assert.ok(campaignNavigation(dm,[narrative]).primary.some(p=>p.id==='rtdungeon'));
+  assert.ok(!campaignPages(dm,[narrative]).some(p=>p.id==='program'));
+});

@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{Problem, Result, auth::Actor, campaigns};
 
-pub use registry::{require_module, require_module_tx};
+pub use registry::{module_available_tx, require_module, require_module_tx};
 
 pub fn routes() -> Router<PgPool> {
     Router::new()

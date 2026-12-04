@@ -7,6 +7,10 @@ pub mod catalog;
 pub mod events;
 mod game;
 pub mod live;
+mod narrative;
+mod narrative_chat;
+mod narrative_notices;
+mod narrative_rolls;
 pub mod options;
 pub mod people;
 mod runtime_timing;
@@ -251,6 +255,10 @@ pub fn router(db: PgPool) -> Router {
         .merge(people::routes())
         .merge(events::routes())
         .merge(game::routes())
+        .merge(narrative::routes())
+        .merge(narrative_notices::routes())
+        .merge(narrative_rolls::routes())
+        .merge(narrative_chat::routes())
         .merge(assets::routes())
         .merge(options::routes())
         .layer(middleware::from_fn(boundary));

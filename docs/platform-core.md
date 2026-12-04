@@ -31,3 +31,7 @@ Il server mantiene lo stato ufficiale. I moduli di gioco riusano autenticazione,
 - Il Web, la PWA e Studio seguono il [design system Arcane Editorial](design-system.md). Nel client il tema si salva localmente per origine nel browser. Il launcher di Studio conserva la propria scelta nel profilo desktop e la applica anche offline. [Profili Studio](studio.md#profili)
 - Organizzare gli elenchi come righe. Lasciare andare a capo nomi, alias e nomi di file separatamente dalla colonna delle azioni. Dare accesso ai moduli che seguono elenchi lunghi anche da tastiera e con una sola colonna. La densità compatta riduce lo spazio fra dati e sezioni mantenendo le aree di attivazione dei comandi.
 - Verificare le modifiche con campagne popolate, almeno un nome lungo senza spazi, un account Owner e un giocatore. A 320 px e con il browser al 200% controllare lettura, percorsi da tastiera, posizione del focus e accessibilità delle azioni. Il normale scorrimento verticale permette di leggere messaggi e contenuti completi.
+
+## RTDungeon
+
+La Diretta, le richieste e la chat condividono outbox e trasporto di campagna. Le proiezioni narrative verificano iscrizione e personaggio anche al download e al rientro. [Autorizzazioni e ricevute di RTDungeon](rtdungeon.md)

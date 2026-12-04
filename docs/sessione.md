@@ -20,7 +20,7 @@ Il Dungeon Master invia una richiesta di prova o tiro salvezza ai destinatari sc
 
 ## RTDungeon e rivelazioni
 
-Diretta, Inventario narrativo e Chat privata condividono il runtime e le proiezioni. La tab **Live** mostra la stessa Diretta. Quando entra Forced Live, la navigazione applica la chiusura condivisa delle superfici transitorie e conserva la destinazione e il punto di ritorno. Il prototipo approvato simula questo passaggio. Quando un giocatore condivide il nome del proprio personaggio con un destinatario, quel destinatario può vedere «Dorian Thalanor» mentre un altro vede l’alias «Lo straniero». Le superfici disponibili riusano la proiezione d’identità. [RTDungeon e Live](session-cycle-v05.md#rtdungeon-e-live-intero-ciclo-v05x) · [Identità e pubblico](architettura.md#identità-pubblico-e-anti-spoiler)
+Diretta, Inventario narrativo e Chat privata condividono il runtime e le proiezioni. La tab **Live** mostra la stessa Diretta. Quando entra Forced Live, la navigazione applica la chiusura condivisa delle superfici transitorie e conserva la destinazione e il punto di ritorno. La v0.5.3 applica questo passaggio al Program pubblicato. [Diretta e inventario narrativo](rtdungeon.md) Quando un giocatore condivide il nome del proprio personaggio con un destinatario, quel destinatario può vedere «Dorian Thalanor» mentre un altro vede l’alias «Lo straniero». Le superfici disponibili riusano la proiezione d’identità. [RTDungeon e Live](session-cycle-v05.md#rtdungeon-e-live-intero-ciclo-v05x) · [Identità e pubblico](architettura.md#identità-pubblico-e-anti-spoiler)
 
 ## Character durante il gioco
 

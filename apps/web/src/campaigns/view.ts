@@ -1,7 +1,7 @@
 import type { Campaign, Person } from './api';
 import type { NavigationDestination } from '../ui/HorizontalNavigation.svelte';
 
-export type CampaignPage = 'live' | 'characters' | 'people' | 'invites' | 'assets' | 'compendium' | 'settings' | 'audit';
+export type CampaignPage = 'live' | 'rtdungeon' | 'program' | 'characters' | 'people' | 'invites' | 'assets' | 'compendium' | 'settings' | 'audit';
 
 type Page = { id: CampaignPage; label: string };
 type CampaignContext = Pick<Campaign, 'role' | 'capabilities'>;
@@ -13,6 +13,10 @@ export function campaignPages(campaign: CampaignContext, modules: readonly Modul
     {id: 'characters', label: campaign.role === 'player' ? 'Scheda' : 'Personaggi'},
     {id: 'people', label: 'Partecipanti'},
   ];
+  if (modules.some(module => module.available && module.page === 'rtdungeon')) {
+    pages.splice(1, 0, {id: 'rtdungeon', label: 'RTDungeon'});
+    if (campaign.role === 'player') pages.push({id: 'program', label: 'Live'});
+  }
   const {invitePlayers, inviteDungeonMasters} = campaign.capabilities;
   if (invitePlayers || inviteDungeonMasters) pages.push({id: 'invites', label: 'Inviti'});
   if (modules.some(module => module.available && module.page === 'assets')) pages.push({id: 'assets', label: 'Allegati'});
@@ -28,15 +32,16 @@ export function campaignNavigation(campaign: CampaignContext, modules: readonly 
 } {
   const pages = campaignPages(campaign, modules);
   if (campaign.role === 'player') {
+    const narrative = pages.some(p => p.id === 'rtdungeon');
     return {
       pages,
       primary: [
         {id: 'characters', label: 'Scheda', icon: 'book-open'},
         {id: null, label: 'Mappa', icon: 'map', unavailable: 'Non disponibile'},
-        {id: null, label: 'RTDungeon', icon: 'radio', unavailable: 'Non disponibile'},
-        {id: null, label: 'Live', icon: 'clapperboard', unavailable: 'Non disponibile'},
+        narrative ? {id: 'rtdungeon', label: 'RTDungeon', icon: 'radio'} : {id: null, label: 'RTDungeon', icon: 'radio', unavailable: 'Non disponibile'},
+        narrative ? {id: 'program', label: 'Live', icon: 'clapperboard'} : {id: null, label: 'Live', icon: 'clapperboard', unavailable: 'Non disponibile'},
       ],
-      secondary: pages.filter(({id}) => id !== 'characters'),
+      secondary: pages.filter(({id}) => id !== 'characters' && id !== 'rtdungeon' && id !== 'program'),
     };
   }
   const secondary = pages.filter(({id}) => id === 'invites' || id === 'settings' || id === 'audit');

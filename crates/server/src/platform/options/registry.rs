@@ -30,6 +30,13 @@ struct Module {
 
 const MODULES: &[Module] = &[
     Module {
+        id: "rtdungeon",
+        label: "RTDungeon",
+        page: "rtdungeon",
+        default_enabled: Some(true),
+        dependencies: &[],
+    },
+    Module {
         id: "campaign-assets",
         label: "Allegati",
         page: "assets",
@@ -250,6 +257,19 @@ pub async fn require_module_tx(
 ) -> Result<()> {
     lock_reads(tx).await?;
     check_available(&load(tx, Some(campaign)).await?, id)
+}
+
+pub async fn module_available_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    id: &str,
+) -> Result<bool> {
+    lock_reads(tx).await?;
+    Ok(available(
+        MODULES,
+        &load(tx, Some(campaign)).await?,
+        lookup(MODULES, id)?,
+    ))
 }
 
 pub(super) async fn get_instance(
