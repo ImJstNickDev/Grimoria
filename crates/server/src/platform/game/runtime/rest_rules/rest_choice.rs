@@ -22,12 +22,19 @@ const STATE_FIELD: &str = "restChoices";
 #[serde(rename_all = "camelCase")]
 struct Definition {
     version: u8,
-    trigger: String,
+    #[serde(rename = "trigger")]
+    _trigger: Trigger,
     feature: Target,
     initial_choice: String,
     minimum_level: Option<u8>,
     options: Vec<DeclaredOption>,
     temporary_proficiencies: Option<Training>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Trigger {
+    TranceCompleted,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +84,16 @@ pub(in crate::platform::game) struct Plan {
     pub options: Vec<OptionView>,
     pub proficiency_count: usize,
     pub candidates: Vec<ProficiencyView>,
+}
+
+impl Plan {
+    fn option_at_level(&self, level: u64) -> Option<&OptionView> {
+        let current = self
+            .current
+            .as_deref()
+            .filter(|_| level >= u64::from(self.minimum_level))?;
+        self.options.iter().find(|row| row.key == current)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -276,7 +293,7 @@ async fn qualified(
         let Ok(definition) = serde_json::from_value::<Definition>(declaration) else {
             continue;
         };
-        if definition.version != 1 || definition.trigger != "tranceCompleted" {
+        if definition.version != 1 {
             continue;
         }
         let targets = related(tx, campaign, sheet.account_id, release, &id, training).await?;
@@ -425,18 +442,12 @@ pub(in crate::platform::game) async fn current_for_feature(
     refs: &[SheetReference],
     feature: &EntryRef,
 ) -> Result<Option<OptionView>> {
+    let level = sheet.state["level"].as_u64().unwrap_or_default();
     Ok(qualified(tx, campaign, sheet, refs, false)
         .await?
         .into_iter()
-        .find_map(|qualified| {
-            let plan = qualified.plan;
-            (plan.feature == *feature
-                && sheet.state["level"].as_u64().unwrap_or_default()
-                    >= u64::from(plan.minimum_level))
-            .then_some(())?;
-            let key = plan.current?;
-            plan.options.into_iter().find(|option| option.key == key)
-        }))
+        .filter(|qualified| qualified.plan.feature == *feature)
+        .find_map(|qualified| qualified.plan.option_at_level(level).cloned()))
 }
 
 pub(in super::super) async fn prepare(
@@ -558,7 +569,17 @@ pub(in super::super) async fn apply(
         )
         .await?;
     }
-    let mut previous = saved(&sheet.state).collect::<Vec<_>>();
+    record_selection(&mut sheet.state, plan, selected, proficiencies);
+    Ok(true)
+}
+
+fn record_selection(
+    state: &mut Value,
+    plan: &Plan,
+    selected: Option<EntryRef>,
+    proficiencies: &[EntryRef],
+) {
+    let mut previous = saved(state).collect::<Vec<_>>();
     let option = selected.or_else(|| {
         previous
             .iter()
@@ -571,10 +592,9 @@ pub(in super::super) async fn apply(
         source: plan.source.clone(),
         feature: plan.feature.clone(),
         option,
-        proficiencies: proficiencies.clone(),
+        proficiencies: proficiencies.to_vec(),
     });
-    sheet.state[STATE_FIELD] = json!(previous);
-    Ok(true)
+    state[STATE_FIELD] = json!(previous);
 }
 
 #[cfg(test)]
@@ -588,6 +608,93 @@ mod tests {
             pack_version: "1.0.0".into(),
             revision: 1,
         }
+    }
+
+    fn sample_plan() -> Plan {
+        let options: Vec<_> = ["north", "south"]
+            .into_iter()
+            .map(|key| OptionView {
+                key: key.into(),
+                reference: reference(&format!("option.demo.{key}"), "demo.core"),
+                name: key.into(),
+                description: "Synthetic option".into(),
+                icon: None,
+            })
+            .collect();
+        Plan {
+            source: reference("trait.demo.practice", "demo.core"),
+            feature: reference("feature.demo.practice", "demo.core"),
+            name: "Synthetic".into(),
+            current: Some("north".into()),
+            minimum_level: 3,
+            options,
+            proficiency_count: 2,
+            candidates: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_declared_trance_trigger_is_understood() {
+        let mut data = json!({
+            "version":1,"trigger":"tranceCompleted","feature":{"target":"feature.demo.practice"},
+            "initialChoice":"direction","options":[]
+        });
+        assert!(serde_json::from_value::<Definition>(data.clone()).is_ok());
+        data["trigger"] = json!("restStarted");
+        assert!(serde_json::from_value::<Definition>(data).is_err());
+    }
+
+    #[test]
+    fn a_saved_option_applies_to_the_feature_only_after_its_minimum_level() {
+        let plan = sample_plan();
+        assert!(plan.option_at_level(2).is_none());
+        assert_eq!(plan.option_at_level(3).unwrap().key, "north");
+    }
+
+    #[test]
+    fn changing_the_option_replaces_only_that_sources_temporary_training() {
+        let plan = sample_plan();
+        let mut unrelated = plan.clone();
+        unrelated.source.revision += 1;
+        let old_tool = reference("equipment.demo.first-tool", "demo.core");
+        let new_tool = reference("equipment.demo.second-tool", "demo.core");
+        let north = plan.options[0].reference.clone();
+        let south = plan.options[1].reference.clone();
+        let mut state = json!({"proficiencies":[{"entry":old_tool}]});
+
+        record_selection(
+            &mut state,
+            &unrelated,
+            Some(north.clone()),
+            std::slice::from_ref(&old_tool),
+        );
+        record_selection(
+            &mut state,
+            &plan,
+            Some(north.clone()),
+            std::slice::from_ref(&old_tool),
+        );
+        record_selection(
+            &mut state,
+            &plan,
+            Some(south.clone()),
+            std::slice::from_ref(&new_tool),
+        );
+
+        let our_choice = saved(&state).find(|row| row.source == plan.source).unwrap();
+        assert_eq!(our_choice.option, Some(south.clone()));
+        assert_eq!(our_choice.proficiencies, vec![new_tool]);
+        let other_choice = saved(&state)
+            .find(|row| row.source == unrelated.source)
+            .unwrap();
+        assert_eq!(other_choice.option, Some(north));
+        assert_eq!(other_choice.proficiencies, vec![old_tool.clone()]);
+        assert_eq!(state["proficiencies"][0]["entry"], json!(old_tool));
+
+        record_selection(&mut state, &plan, None, &[]);
+        let kept = saved(&state).find(|row| row.source == plan.source).unwrap();
+        assert_eq!(kept.option, Some(south));
+        assert!(kept.proficiencies.is_empty());
     }
 
     #[test]
@@ -641,7 +748,14 @@ mod tests {
         };
 
         assert_eq!(validate(&plan, false, None, &[]), None);
+        assert_eq!(validate(&plan, true, Some("forged"), &[]), None);
         assert_eq!(validate(&plan, true, None, &[older.clone(), modern]), None);
+        let mut wrong_revision = other.clone();
+        wrong_revision.revision += 1;
+        assert_eq!(
+            validate(&plan, true, None, &[older.clone(), wrong_revision]),
+            None
+        );
         assert_eq!(
             validate(&plan, true, None, &[older, other]),
             Some(Some(option))
