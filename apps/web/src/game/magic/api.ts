@@ -48,7 +48,7 @@ export type CastOption = {
   attackBonusDice?: {count: number; sides: number; sign: 'add' | 'subtract'}[];
   attackMode?: 'normal' | 'advantage' | 'disadvantage';
   metaProfile?: {requiresSave: boolean; damageDice: boolean; attackRoll: boolean; singleCreature: boolean;
-    damageTypes: string[]; charismaLimit: number; upcastTarget: boolean};
+    damageTypes: string[]; charismaLimit: number; upcastTarget: boolean; automaticProjectiles?: boolean};
   castingTime: MagicTime; duration: MagicTime; range: {kind?: string; feet?: number};
   additionalCastingMinutes?: number; requiresCastingTimeAttestation?: boolean;
   compatibleMetamagic?: EntryRef[];
@@ -138,6 +138,7 @@ export type CastRecord = {
   intentRevision: number;
   characterId: string;
   characterName: string;
+  castAt?: string | null;
   status: 'prepared' | 'casting' | 'delayed' | 'announced' | 'confirmed' | 'resolved' | 'cancelled' | 'interrupted';
   selection: CastSelection;
   preview: CastPreview;
@@ -211,6 +212,10 @@ export type SpellReaction = {
   resolution?: {dc?: number; roll?: 'targetConstitutionSave' | 'casterAbilityCheck'} | null;
 };
 
+export function readProjectileReactionOrigins(campaign: string, character: string, signal?: AbortSignal) {
+  return api<{projectileOrigins?: string[]}>(`${magicPath(campaign, character)}/reactions`, {signal});
+}
+
 type OpenReaction = {kind: 'open'; trigger: SpellReactionTrigger; spell: EntryRef; originalLevel?: number; originCastId?: string};
 type AnswerReaction = {kind: 'decline' | 'withdraw'; revision: number} | {kind: 'resolve'; revision: number; total: number};
 
@@ -255,6 +260,7 @@ export function applyCastEffect(campaign: string, cast: string, options: CastEff
 export type CastHealthTarget = {
   id: string; name: string; revision: number;
   settled?: {amount: number; commandId: string; effectiveAmount?: number} | null;
+  damageProtection?: 'pending' | 'prevented' | null;
 } & ({kind: 'character'} | {kind: 'creature'; encounterId: string});
 export type CastHealthResult = {
   resultIndex: number; kind: 'damage' | 'healing'; reportedTotal: number; targets: CastHealthTarget[];

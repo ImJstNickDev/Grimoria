@@ -25,9 +25,11 @@
   let feedback = $state('');
   let reload = $state(0);
 
-  const actionable = $derived((view?.results ?? []).filter(row => row.targets.some(target => !target.settled)));
-  const result = $derived(actionable.find(row => row.resultIndex === pickedResult) ?? actionable[0]);
-  const recipients = $derived(result?.targets.filter(target => !target.settled) ?? []);
+  const openResults = $derived((view?.results ?? []).filter(row => row.targets.some(recipient => !recipient.settled)));
+  const result = $derived(openResults.find(row => row.resultIndex === pickedResult) ?? openResults[0]);
+  const recipients = $derived(result?.targets.filter(recipient => !recipient.settled && !recipient.damageProtection) ?? []);
+  const protectedRecipients = $derived(result?.targets.filter(recipient => !recipient.settled && recipient.damageProtection) ?? []);
+  const hasApplicableResult = $derived(openResults.some(row => row.targets.some(recipient => !recipient.settled && !recipient.damageProtection)));
   const target = $derived(recipients.length === 1 ? recipients[0] : recipients.find(row => targetKey(row) === pickedTarget));
   const editKey = $derived(result && target ? `${result.resultIndex}/${result.reportedTotal}/${targetKey(target)}` : '');
   const amount = $derived(edit?.key === editKey ? edit.amount : result?.reportedTotal);
@@ -109,20 +111,31 @@
 {#if result || completed.length || pending}
   <details class="cast-health">
     <summary>
-      <span>{result || pending ? 'Applica danni e cure' : 'Danni e cure registrati'}</span>
+      <span>{hasApplicableResult || pending ? 'Applica danni e cure' : result ? 'Protezione dai danni' : 'Danni e cure registrati'}</span>
       {#if completed.length}<small>{completed.length} {completed.length === 1 ? 'decisione' : 'decisioni'}</small>{/if}
     </summary>
     {#if result && !pending}
       <form class="decision" onsubmit={event => {event.preventDefault(); void submit();}}>
-        {#if actionable.length > 1}
+        {#if openResults.length > 1}
           <label>Risultato fisico
             <select value={result.resultIndex} disabled={busy}
               onchange={event => {pickedResult = Number(event.currentTarget.value); pickedTarget = ''; edit = null;}}>
-              {#each actionable as row (row.resultIndex)}
+              {#each openResults as row (row.resultIndex)}
                 <option value={row.resultIndex}>{row.resultIndex + 1} · {row.kind === 'damage' ? 'Danni' : 'Cura'} · {row.reportedTotal}</option>
               {/each}
             </select>
           </label>
+        {/if}
+        {#if protectedRecipients.length}
+          <ul class="protected" aria-label="Protezione dai danni" aria-live="polite">
+            {#each protectedRecipients as recipient (targetKey(recipient))}
+              <li><strong>{recipient.name}</strong>
+                <small>{recipient.damageProtection === 'pending'
+                  ? 'Danni sospesi in attesa della reazione'
+                  : 'Danni impediti dalla reazione'}</small>
+              </li>
+            {/each}
+          </ul>
         {/if}
         {#if recipients.length > 1}
           <label>Destinatario
@@ -135,17 +148,19 @@
         {:else if target}
           <p>Destinatario · <strong>{target.name}</strong></p>
         {/if}
-        <div class="amounts">
-          <div class="reported"><span>{result.kind === 'damage' ? 'Danni comunicati' : 'Cura comunicata'}</span><strong>{result.reportedTotal}</strong></div>
-          <label>{result.kind === 'damage' ? 'Danni finali' : 'Cura decisa'}
-            <input type="number" value={amount ?? ''} min="0" max={maxHitPoints} step="1" inputmode="numeric" required disabled={busy || !target}
-              oninput={event => edit = {key: editKey, amount: event.currentTarget.valueAsNumber}} />
-          </label>
-        </div>
-        {#if result.kind === 'damage'}<p>Inserisci il totale dopo difese e reazioni risolte al tavolo.</p>{/if}
-        <button type="submit" class="shell-button shell-primary" disabled={busy || refreshing || !target || !hpInteger(amount)}>
-          {result.kind === 'damage' ? 'Conferma danni finali' : 'Conferma cura'}
-        </button>
+        {#if recipients.length}
+          <div class="amounts">
+            <div class="reported"><span>{result.kind === 'damage' ? 'Danni comunicati' : 'Cura comunicata'}</span><strong>{result.reportedTotal}</strong></div>
+            <label>{result.kind === 'damage' ? 'Danni finali' : 'Cura decisa'}
+              <input type="number" value={amount ?? ''} min="0" max={maxHitPoints} step="1" inputmode="numeric" required disabled={busy || !target}
+                oninput={event => edit = {key: editKey, amount: event.currentTarget.valueAsNumber}} />
+            </label>
+          </div>
+          {#if result.kind === 'damage'}<p>Inserisci il totale dopo difese e reazioni risolte al tavolo.</p>{/if}
+          <button type="submit" class="shell-button shell-primary" disabled={busy || refreshing || !target || !hpInteger(amount)}>
+            {result.kind === 'damage' ? 'Conferma danni finali' : 'Conferma cura'}
+          </button>
+        {/if}
       </form>
     {:else if pending}
       <div class="decision">
@@ -182,6 +197,9 @@
   input,select{width:100%;min-width:0;font-variant-numeric:tabular-nums}
   p{margin:0;color:var(--muted)}
   button{justify-self:start}
+  .protected{display:grid;gap:.35rem;list-style:none;padding:0;margin:0}
+  .protected li{padding:.32rem .62rem;border-inline-start:2px solid var(--accent);font-size:var(--label-size)}
+  .protected small{display:block;color:var(--muted)}
   .receipts{display:grid;gap:.35rem;list-style:none;padding:.55rem 0 .7rem;margin:0;border-top:1px solid var(--border)}
   .receipts li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.2rem .5rem;font-size:var(--label-size)}
   .effective{display:block;color:var(--muted);font:inherit}
