@@ -87,6 +87,8 @@ struct CommandInput {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     expected_session_id: Option<Uuid>,
     expected_membership_epoch: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cast_result: Option<super::CastResultLink>,
     operation: Operation,
 }
 
@@ -680,6 +682,9 @@ async fn command(
         return Ok(Json(result));
     }
     context.require_revision(input.expected_revision)?;
+    if input.cast_result.is_some() && !context.actor.is_dm {
+        return Err(Problem::forbidden());
+    }
     let result = apply(
         &mut context,
         &input.operation,
@@ -688,6 +693,22 @@ async fn command(
         None,
     )
     .await?;
+    if let Some(link) = &input.cast_result {
+        link.register(
+            &mut context.tx,
+            campaign,
+            session_id,
+            &context.actor,
+            super::HealthRecipient::Character(character),
+            input.operation.cast_decision(
+                &result["resolution"]["before"],
+                &result["resolution"]["after"],
+                &result["resolution"]["totalDamage"],
+            )?,
+            meta.command_id,
+        )
+        .await?;
+    }
     complete(&mut context.tx, campaign, &context.actor, &meta, &result).await?;
     super::super::runtime_timing::command(
         "outbox_started",
@@ -793,6 +814,47 @@ async fn apply(
 }
 
 impl Operation {
+    pub(in crate::platform) fn cast_decision(
+        &self,
+        before: &Value,
+        after: &Value,
+        damage: &Value,
+    ) -> Result<super::HealthDecision> {
+        let amount_of = |value: &Value| {
+            value
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(Problem::internal)
+        };
+        match self {
+            Self::Heal { amount } => Ok(super::HealthDecision {
+                kind: "healing",
+                amount: *amount,
+                effective: amount_of(&after["current"])?
+                    .saturating_sub(amount_of(&before["current"])?),
+            }),
+            Self::Damage {
+                basis: DamageBasis::Final,
+                parts,
+                override_final: None,
+                ..
+            } => {
+                let amount = parts
+                    .iter()
+                    .try_fold(0_u32, |sum, part| sum.checked_add(part.amount))
+                    .ok_or_else(|| Problem::bad("Totale del danno non valido."))?;
+                Ok(super::HealthDecision {
+                    kind: "damage",
+                    amount,
+                    effective: amount_of(damage)?,
+                })
+            }
+            _ => Err(Problem::bad(
+                "Conferma una cura o un danno finale deciso al tavolo.",
+            )),
+        }
+    }
+
     pub(in crate::platform) fn kind(&self) -> &'static str {
         match self {
             Self::SetCurrent { .. } => "hp.current_corrected",

@@ -81,6 +81,7 @@ pub(super) fn condition_names(participant: &Value) -> Vec<String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HealthInput {
+    cast_result: Option<crate::platform::game::CastResultLink>,
     participant_id: Uuid,
     operation: Value,
 }
@@ -194,7 +195,30 @@ pub(super) async fn command(
             let input: HealthInput = decode(payload)?;
             let participant =
                 &mut participants[participant_index(participants, input.participant_id)?];
-            let mut outcome = health::apply(participant, &health::decode(input.operation)?)?;
+            let operation = health::decode(input.operation)?;
+            let mut outcome = health::apply(participant, &operation)?;
+            if let Some(link) = &input.cast_result {
+                let recipient = crate::platform::game::HealthRecipient::Creature {
+                    participant: input.participant_id,
+                    presentation: uid(participant, "presentationId")
+                        .unwrap_or(input.participant_id),
+                };
+                link.register(
+                    tx,
+                    context.campaign,
+                    Some(context.session),
+                    context.actor,
+                    recipient,
+                    operation.cast_decision(
+                        &outcome["before"]["hitPoints"],
+                        &outcome["after"]["hitPoints"],
+                        &outcome["after"]["totalDamage"],
+                    )?,
+                    context.command_id.ok_or_else(Problem::internal)?,
+                )
+                .await?;
+            }
+
             if outcome["after"]["totalDamage"]
                 .as_u64()
                 .is_some_and(|total| total > 0)

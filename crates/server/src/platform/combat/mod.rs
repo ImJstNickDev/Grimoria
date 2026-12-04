@@ -344,7 +344,7 @@ async fn command(
             },
         )
         .await?;
-        projection::dm_changed(&mut tx, campaign, "combat.library").await?;
+        events::changed_for_dms(&mut tx, campaign, "combat.library").await?;
         result
     } else if new {
         let session = session

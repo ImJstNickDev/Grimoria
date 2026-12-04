@@ -24,6 +24,18 @@ pub(crate) use outbox::{PROJECTION_CHANGED, WAKE_CHANNEL};
 #[cfg(test)]
 use commands::command_in;
 
+pub(in crate::platform) async fn changed_for_dms(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    kind: &str,
+) -> Result<()> {
+    let dms:Vec<Uuid>=sqlx::query_scalar("SELECT m.account_id FROM grimoria.memberships m JOIN grimoria.accounts a ON a.id=m.account_id WHERE m.campaign_id=$1 AND m.role='dm' AND m.revoked_at IS NULL AND NOT a.suspended ORDER BY m.account_id").bind(campaign).fetch_all(&mut **tx).await?;
+    for dm in dms {
+        changed_for(tx, campaign, dm, kind).await?;
+    }
+    Ok(())
+}
+
 pub fn routes() -> Router<PgPool> {
     Router::new()
         .route("/api/v1/instance/audit", get(audit::instance_audit))

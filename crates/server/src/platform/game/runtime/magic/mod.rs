@@ -3,6 +3,8 @@ mod alternatives;
 mod checks;
 mod components;
 mod consequences;
+mod health;
+pub(in crate::platform) use health::{CastResultLink, HealthDecision, HealthRecipient};
 mod long_cast;
 mod metamagic;
 pub(in crate::platform::game) use long_cast::interrupt_casting_for_focus;
@@ -41,6 +43,7 @@ pub(super) fn routes() -> Router<PgPool> {
         )
         .merge(reactions::routes())
         .merge(consequences::routes())
+        .merge(health::routes())
         .route("/api/v1/campaigns/{campaign}/magic", get(dm_casts))
 }
 
@@ -775,6 +778,7 @@ async fn command(
                     if sheet.revision != input.expected_revision {
                         return Err(stale());
                     }
+                    health::require_unapplied(&mut tx, *intent_id, *result_index).await?;
                     result = reports::reroll(
                         &mut tx,
                         campaign,

@@ -2,7 +2,7 @@
 
 ## Aggiornamento dalla distribuzione ufficiale
 
-Il collaudo ha avviato la v0.5.9 ufficiale e salvato database PostgreSQL, volume media e risposte HTTP di una campagna popolata. L’immagine di partenza aveva digest `sha256:48ffbed1ceacfd4d703c56c8e7d07a847dc323238f878e0c6b89edf9c800bd5f`. Due ripristini indipendenti hanno applicato le migrazioni fino ai candidati `ce6e3cd` e `b539653`. Il secondo ha esercitato anche la migrazione 0064.
+Il collaudo ha avviato la v0.5.9 ufficiale e salvato database PostgreSQL, volume media e risposte HTTP di una campagna popolata. L’immagine di partenza aveva digest `sha256:48ffbed1ceacfd4d703c56c8e7d07a847dc323238f878e0c6b89edf9c800bd5f`. Tre ripristini indipendenti hanno raggiunto i candidati `ce6e3cd`, `b539653` e `6ea6cbd`. Il terzo ha incluso la migrazione 0065 con le opportunità di tiro associate alla fine del turno.
 
 Dopo l’aggiornamento il confronto di tutte le colonne originarie delle 92 tabelle ha restituito le medesime impronte. Undici letture HTTP hanno conservato il risultato precedente. Comprendono scheda, PF, inventario e runtime per due personaggi, più storico, archivio narrativo e media. La lettura parziale del file via HTTP e il digest del volume hanno verificato il contenuto. Questa prova riguarda il database popolato usato per il collaudo. [Procedura di aggiornamento](../../deploy.md)
 
@@ -12,11 +12,13 @@ Due Dungeon Master e tre giocatori hanno esercitato la consultazione e il lancio
 
 Il pack sintetico Glasswork passa dall’import del catalogo, dal lock di campagna e dal Builder guidato. Il lancio usa la stessa build sia per il focus creato dal pack sia per gli incantesimi con formule fisiche. Le prove PostgreSQL verificano inoltre il rifiuto di un identificatore di concessione contraffatto, la distinzione tra due acquisizioni ripetute e la spesa differita del materiale perfino nella sessione successiva. [Pack sintetico](../../../contracts/rules/fixtures/glasswork.json) · [Test di lancio](../../../crates/server/tests/game_rest/magic_casting.rs)
 
-Nel corpus privato K2, sedici casi HTTP hanno esercitato il catalogo effettivo e la rilettura dopo il riavvio. Comprendono le due capacità di preparazione 2014 di Mago e Chierico, la riserva di patto, il lancio da oggetto, il rituale dal libro, il materiale con valore, le reazioni e il lancio con componenti non osservabili. Le evidenze identificano i digest degli archivi e del binario per ogni esecuzione. Il rapporto dettagliato rimane nel workspace privato.
+Nel corpus privato K2, sedici casi HTTP hanno esercitato il catalogo effettivo e la rilettura dopo il riavvio. Comprendono le due capacità di preparazione 2014 di Mago e Chierico, la riserva di patto, il lancio da oggetto, il rituale dal libro, il materiale con valore, le reazioni e il lancio con componenti non osservabili. Le evidenze identificano i digest degli archivi e del binario per ogni esecuzione. Sul candidato M hanno superato la verifica 18 casi di lancio, inclusa la scelta fra concessioni ripetute. Le suite private hanno verificato sulle nuove revisioni ASI nelle due edizioni, Bladesong, Fey Step e Trance. Sul candidato O sono passati 22 casi, compreso il blocco temporaneo delle cure e il confine del turno differente fra le due edizioni. Il rapporto dettagliato rimane nel workspace privato.
 
 ## Interfacce
 
 Sul Lenovo TB-8505F fisico in landscape a 1280 × 800, con Chrome 156, il controllo di lancio è rimasto raggiungibile anche dopo l’apertura della tastiera virtuale. L’interazione ha verificato consultazione, attestazione e annullamento senza spesa. Sul telefono emulato il riepilogo e la conferma restano visibili mentre scorrono le opzioni. Le verifiche alle dimensioni iPad usano viewport emulati.
+
+Un browser già collegato come secondo Dungeon Master ha ricevuto il frame WebSocket 114,2 ms dopo la conferma del lancio e mostrato il relativo avviso a 236,9 ms. È un singolo campione locale. Dal pannello Combat il tiro di una creatura è rimasto disponibile dopo un ricaricamento. Un fallimento ha lasciato entrambi gli effetti attivi, mentre il successo nella finestra successiva ha rimosso soltanto Paralizzato.
 
 La dashboard locale K2 confronta tre fotografie. Quattro aperture in contesti Chromium distinti, a 1440 × 900 e offline, hanno dato una mediana di 432,5 ms all’apertura, 284,1 ms alla prima ricerca comprensiva di debounce e 102,5 ms al confronto. Il file misura 27.404.975 byte. Il browser ha mantenuto 50 righe nella tabella e una mediana di 50,65 MB di heap JavaScript dopo garbage collection. Nessuna richiesta remota osservata. [Metriche, navigazione e matrice di conservazione](../../rules-coverage.md)
 
@@ -32,3 +34,6 @@ Stesso test su due checkout separati, due giri di riscaldamento e 50 campioni pe
 | Coda RTDungeon vuota | 2,54 | 1,78 | 7,13 | 6,70 |
 
 In un’esecuzione isolata, su 30 interventi fisici, la proposta di reazione ha richiesto una mediana di 14,11 ms e un p95 di 24,98 ms. La risposta con aggiornamento dei PF e creazione del tiro di concentrazione ha richiesto rispettivamente 18,01 e 31,59 ms. La risoluzione del tiro con cessazione della concentrazione ha richiesto 12,20 e 18,79 ms. [Scenari di concentrazione](../../../crates/server/tests/game_hp/concentration.rs) · [Scenari di reazione](../../../crates/server/tests/game_hp/reaction.rs)
+
+
+Due esecuzioni alternate sul candidato con le opportunità a fine turno e il blocco delle cure hanno dato i seguenti intervalli di p95. Cambio turno 21,88–23,17 ms, danno semplice 15,86–15,91 ms, lettura della coda vuota 9,16–10,47 ms, offerta di reazione 24,95–30,21 ms e risposta con PF e tiro salvezza 35,31–40,03 ms. Nella stessa sessione il candidato precedente aveva registrato 18,15–21,84 ms per il cambio turno e 7,74–7,96 ms per la coda vuota.

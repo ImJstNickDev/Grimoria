@@ -34,14 +34,15 @@ impl EffectBoundary {
 }
 
 #[derive(sqlx::FromRow)]
-struct Cast {
+pub(super) struct Cast {
     owner: Uuid,
     epoch: Uuid,
     joined: time::OffsetDateTime,
-    character_id: Uuid,
+    pub(super) character_id: Uuid,
     revision: i32,
-    status: String,
-    selection: DbJson<Selection>,
+    pub(super) status: String,
+    pub(super) result: Option<Value>,
+    pub(super) selection: DbJson<Selection>,
     preview: Value,
     spell_release_id: Option<Uuid>,
     encounter_id: Option<Uuid>,
@@ -52,8 +53,13 @@ struct Cast {
     effect_rounds: Option<DbJson<u32>>,
 }
 
-async fn read(tx: &mut Tx<'_>, campaign: Uuid, cast: Uuid, session: Uuid) -> Result<Cast> {
-    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
+pub(super) async fn read(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    cast: Uuid,
+    session: Uuid,
+) -> Result<Cast> {
+    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.result,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
             (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
             e.entry#>'{data,castEffectWindow,on}' AS outcome,
             e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
@@ -72,13 +78,13 @@ async fn read(tx: &mut Tx<'_>, campaign: Uuid, cast: Uuid, session: Uuid) -> Res
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
-struct RecipientRow {
-    character_id: Uuid,
-    name: String,
-    revision: i32,
+pub(super) struct RecipientRow {
+    pub(super) character_id: Uuid,
+    pub(super) name: String,
+    pub(super) revision: i32,
     applied: bool,
     #[serde(skip)]
-    token: Uuid,
+    pub(super) token: Uuid,
 }
 
 impl Cast {
@@ -109,7 +115,7 @@ impl Cast {
                 .iter()
                 .any(|t| matches!(t, Target::Description { .. } | Target::Area { .. }))
     }
-    async fn creatures(
+    pub(super) async fn creatures(
         &self,
         tx: &mut Tx<'_>,
         actor: &GameActor,
@@ -123,7 +129,7 @@ impl Cast {
             matches!(t,Target::Creature { id } if row["presentationId"] == id.to_string() || row["participantId"] == id.to_string())
         )).collect())
     }
-    async fn recipients(
+    pub(super) async fn recipients(
         &self,
         tx: &mut Tx<'_>,
         campaign: Uuid,

@@ -126,6 +126,69 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
             .0,
         403
     );
+    let cast_id = next["intentId"].as_str().unwrap();
+    let settlement_path = format!("/magic/{cast_id}/health");
+    assert_eq!(
+        table
+            .request(&table.player, Method::GET, &settlement_path, None)
+            .await
+            .0,
+        403
+    );
+    let (status, panel) = table
+        .request(&table.dm, Method::GET, &settlement_path, None)
+        .await;
+    assert_eq!(status, 200, "{panel}");
+    let target = &panel["results"][0]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == character.to_string())
+        .unwrap();
+    assert_eq!(panel["results"][0]["reportedTotal"], 9);
+    assert!(target["settled"].is_null());
+    let hp = format!("/characters/{character}/hp");
+    let mut settle = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":target["revision"],"expectedSessionId":table.session,
+        "expectedMembershipEpoch":panel["membershipEpoch"],"castResult":{"castId":cast_id,"resultIndex":0,"reportedTotal":8},"operation":{"kind":"heal","amount":6}});
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &hp, Some(&settle))
+            .await
+            .0,
+        409
+    );
+    settle["castResult"]["reportedTotal"] = json!(9);
+    let (status, receipt) = table
+        .request(&table.dm, Method::POST, &hp, Some(&settle))
+        .await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &hp, Some(&settle))
+            .await
+            .1,
+        receipt
+    );
+    settle["commandId"] = json!(Uuid::new_v4());
+    settle["expectedRevision"] = receipt["revision"].clone();
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &hp, Some(&settle))
+            .await
+            .0,
+        409
+    );
+    let (_, after) = table
+        .request(&table.dm, Method::GET, &settlement_path, None)
+        .await;
+    let settled = &after["results"][0]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == character.to_string())
+        .unwrap()["settled"];
+    assert_eq!(settled["amount"], 6);
+    assert_eq!(settled["commandId"], receipt["commandId"]);
 }
 
 #[sqlx::test(migrations = false)]

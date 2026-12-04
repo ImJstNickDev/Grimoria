@@ -159,7 +159,7 @@ pub(super) async fn notify(
     after: Option<&Stored>,
 ) -> Result<()> {
     let closed = before.is_some() && after.is_none_or(|s| s.enc.phase == Phase::Concluded);
-    dm_changed(
+    events::changed_for_dms(
         tx,
         campaign,
         if closed {
@@ -176,13 +176,6 @@ pub(super) async fn notify(
         if a != b {
             events::changed_for(tx, campaign, v.account, "combat.changed").await?;
         }
-    }
-    Ok(())
-}
-pub(super) async fn dm_changed(tx: &mut Tx<'_>, campaign: Uuid, kind: &str) -> Result<()> {
-    let dms:Vec<Uuid>=sqlx::query_scalar("SELECT m.account_id FROM grimoria.memberships m JOIN grimoria.accounts a ON a.id=m.account_id WHERE m.campaign_id=$1 AND m.role='dm' AND m.revoked_at IS NULL AND NOT a.suspended ORDER BY m.account_id").bind(campaign).fetch_all(&mut **tx).await?;
-    for dm in dms {
-        events::changed_for(tx, campaign, dm, kind).await?;
     }
     Ok(())
 }

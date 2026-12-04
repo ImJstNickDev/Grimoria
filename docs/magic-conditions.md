@@ -40,6 +40,12 @@ Una scheda con metamagia acquisita vede le opzioni compatibili nella preparazion
 
 Quando è in corso il combattimento puoi associare un’azione già registrata al cast. Per il regolamento 2014 i vincoli del lancio con azione bonus considerano anche gli altri lanci del turno. Nel 2024 il controllo sullo slot riguarda gli slot effettivamente consumati durante quel turno. Il Dungeon Master e il giocatore possono continuare a risolvere al tavolo gli attacchi, le distanze e le circostanze non rappresentate digitalmente.
 
+## Dal risultato fisico ai PF
+
+Il giocatore comunica il risultato. Nel riepilogo privato Il Dungeon Master può aprire il risultato di danno o cura, scegliere il destinatario e confermare la quantità decisa al tavolo. Per esempio, un tiro di cura pari a 9 può portare al recupero di soli 2 PF per un personaggio quasi al massimo. Il riepilogo conserva il totale fisico, la decisione e la quantità effettiva. Se il gruppo ha già applicato al tavolo difese e riduzioni, il comando registra il danno finale.
+
+Gli aggiornamenti passano dai comandi PF della scheda e di Combat. Una ricevuta collega quel comando all’indice del risultato e al singolo destinatario. Anche se due Dungeon Master intervengono contemporaneamente, il medesimo risultato può essere applicato una sola volta a quel destinatario. Una successiva correzione utilizza lo storico e i comandi ordinari del dominio.
+
 ## Intervento prima della risoluzione
 
 Un lancio che richiede una finestra di intervento passa dalla bozza all’annuncio. L’annuncio impegna il lancio, il costo del turno e le risorse. Il Dungeon Master indica sulla scheda del possibile reagente l’evento osservato. Per un lancio digitale seleziona l’intenzione annunciata. Per un lancio avvenuto al tavolo indica il livello originario.
