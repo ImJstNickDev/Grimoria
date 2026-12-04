@@ -12,7 +12,7 @@ use super::{
 
 pub(super) const ORIGIN_FEAT_CHOICE: &str = "origin-feat";
 
-const ABILITIES: [&str; 6] = ["str", "dex", "con", "int", "wis", "cha"];
+pub(super) const ABILITIES: [&str; 6] = ["str", "dex", "con", "int", "wis", "cha"];
 const ABILITY_LABELS: [&str; 6] = ["FOR", "DES", "COS", "INT", "SAG", "CAR"];
 
 type Allocation = [u8; 6];

@@ -2,7 +2,7 @@
   import AbilityScores from '../AbilityScores.svelte';
   import { catalogName } from '../api';
   import type { ChoiceView } from '../api';
-  import { abilityChoiceLabel, diagnosticLabel } from '../labels';
+  import { abilityChoiceLabel, abilityGroupLabel, diagnosticLabel } from '../labels';
   import { allocationGroups, allocationState, canAllocate, withAllocation } from '../origin-abilities';
   import { sameEntry } from '../origin-progression';
   import type { StepProps } from '../step-types';
@@ -15,7 +15,7 @@
   const managedGroups = $derived(allocationGroups(plan));
   const choices = $derived((evaluation?.choices ?? []).filter(choice => choice.step === 'abilities' && !managedGroups.has(choice.id)).map(choice => ({
     ...choice,
-    label: /^ability(?:[- ]|$)/i.test(choice.label) ? 'Aumenti di caratteristica' : choice.label,
+    label: abilityGroupLabel(choice.label),
     options: choice.options.map(option => ({...option, name: abilityChoiceLabel(option)})),
   })));
 

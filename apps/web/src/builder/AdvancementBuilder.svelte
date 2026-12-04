@@ -7,7 +7,7 @@
   import type { BuildInput, CatalogOption, ChoiceReplacement, ChoiceView, EntryRef, Grant, Sheet } from './api';
   import { completeAdvancement, dmError, previewAdvancement } from './dm-api';
   import type { AdvancementInput, AdvancementPreview } from './dm-api';
-  import { diagnosticLabel } from './labels';
+  import { abilityChoiceLabel, abilityGroupLabel, abilityIncreaseLabel, diagnosticLabel } from './labels';
   import './dm-controls.css';
 
   let {campaignId, sheet, catalog, isOwner, onUpdate}: {
@@ -189,6 +189,11 @@
 
   function benefitName(grant: Grant) {
     const benefit = grant.benefit;
+    const increase = abilityIncreaseLabel(benefit.modifier);
+    if (increase && benefit.modifier) {
+      const score = preview?.evaluation.stats?.values[benefit.modifier.stat]?.value;
+      return score === undefined ? increase : `${increase} · ${score}`;
+    }
     return benefit.entry ? name(benefit.entry) : benefit.description ??
       ({resource: 'Risorsa', proficiency: 'Competenza', expertise: 'Maestria', weaponMastery: 'Maestria delle armi',
         modifier: 'Modificatore', rule: 'Regola', entry: 'Voce'})[benefit.kind];
@@ -259,14 +264,14 @@
           {#each newChoices as group (group.id)}
             {@const selected = choices[group.id] ?? sheet.build.choices[group.id] ?? []}
             <fieldset class="dm-choices" disabled={writing}>
-              <legend>{group.label}</legend>
+              <legend>{group.step === 'abilities' ? abilityGroupLabel(group.label) : group.label}</legend>
               <p class="campaign-muted">{group.min === group.max ? `Scelte richieste: ${group.min}` : `Scelte da ${group.min} a ${group.max}`}</p>
               {#each group.options as option (option.id)}
                 {@const checked = selected.includes(option.id)}
                 <label class="dm-check">
                   <input type="checkbox" {checked} disabled={!checked && (!option.available || group.max === 0 || (group.max > 1 && selected.length >= group.max))}
                     onchange={(event) => selectChoice(group, option.id, event.currentTarget.checked)} />
-                  <span>{option.name}{#if option.issues.length}<small>{diagnosticLabel(option.issues[0])}</small>{/if}</span>
+                  <span>{group.step === 'abilities' ? abilityChoiceLabel(option) : option.name}{#if option.issues.length}<small>{diagnosticLabel(option.issues[0])}</small>{/if}</span>
                 </label>
               {/each}
             </fieldset>

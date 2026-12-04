@@ -286,6 +286,26 @@ async fn guided_resolution_loads_only_lore_linked_to_mechanics(db: PgPool) {
     assert!(guided.find_active(&link).is_none());
     link.entry_id = "lore.test.hidden".into();
     assert!(guided.find_active(&link).is_none());
+
+    sqlx::query("DELETE FROM grimoria.campaign_catalog_packs WHERE campaign_id=$1")
+        .bind(CAMPAIGN)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let historical = with_pins(&mut tx, CAMPAIGN, ACCOUNT, false, CHARACTER)
+        .await
+        .unwrap();
+    link.entry_id = "lore.test.origin".into();
+    assert!(historical.find(&link).is_some());
+    assert!(historical.find_active(&link).is_none());
+    link.entry_id = "lore.test.transitive".into();
+    assert!(historical.find(&link).is_some());
+    assert!(historical.find_active(&link).is_none());
+    link.entry_id = "lore.test.annotation".into();
+    assert!(historical.find(&link).is_none());
+    link.entry_id = "lore.test.hidden".into();
+    assert!(historical.find(&link).is_none());
+
 }
 
 #[sqlx::test(migrations = false)]

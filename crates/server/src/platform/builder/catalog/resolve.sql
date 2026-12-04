@@ -57,9 +57,38 @@ WITH RECURSIVE visible AS MATERIALIZED (
     JOIN links_to_unselected rel USING(release_id,entry_id)
     WHERE rel.kind IN ('grants','prerequisite')
        OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements)/'
+), historical AS (
+    SELECT release_id, entry_id FROM roots WHERE NOT selectable
+    UNION
+    -- A pinned class or trait still needs the exact mechanics of its own release.
+    -- Resolve those dependencies for that sheet without adding them to the live catalog.
+    SELECT rel.target_release_id, rel.target_entry_id
+    FROM historical source
+    JOIN grimoria.catalog_relations rel USING(release_id,entry_id)
+    JOIN grimoria.catalog_entries target
+      ON (target.release_id,target.entry_id)=(rel.target_release_id,rel.target_entry_id)
+    JOIN grimoria.catalog_releases r ON r.id=target.release_id
+    WHERE (rel.kind IN ('grants','prerequisite')
+           OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements|features|subclasses|resources|resource|spellcasting)/')
+      AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+      AND grimoria.catalog_entry_visible($1,$2,$3,target.release_id,target.entry_id,target.visibility)
+      AND NOT EXISTS (
+          SELECT FROM grimoria.campaign_catalog_entries current
+          WHERE current.campaign_id=$1 AND current.entry_id=target.entry_id
+            AND NOT EXISTS (SELECT FROM visible active
+                            WHERE (active.release_id,active.entry_id)=(current.release_id,current.entry_id))
+      )
+), resolved AS (
+    SELECT * FROM selected
+    UNION ALL
+    SELECT h.release_id, h.entry_id, false
+    FROM historical h
+    WHERE NOT EXISTS (
+        SELECT FROM selected s WHERE (s.release_id,s.entry_id)=(h.release_id,h.entry_id)
+    )
 ), dependency_tree(root, dependency) AS (
     SELECT s.release_id, d.dependency_release_id
-    FROM (SELECT DISTINCT release_id FROM selected) s
+    FROM (SELECT DISTINCT release_id FROM resolved) s
     JOIN grimoria.catalog_dependencies d USING(release_id)
     UNION
     SELECT t.root, d.dependency_release_id FROM dependency_tree t
@@ -103,7 +132,7 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.nam
            ORDER BY rel.kind,rel.target_entry_id
        )) AS relations,
        (SELECT CASE WHEN $7 THEN grimoria.builder_catalog_fingerprint($1,$2) END) AS fingerprint
-FROM selected s
+FROM resolved s
 JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
 JOIN grimoria.catalog_releases r ON r.id=s.release_id
 LEFT JOIN dependencies d ON d.root=s.release_id

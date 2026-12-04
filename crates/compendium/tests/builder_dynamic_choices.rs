@@ -1110,3 +1110,78 @@ fn casting_fixture() -> Value {
         "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
     }})
 }
+
+#[test]
+fn repeatable_feat_enforces_each_allocation_against_the_current_score() {
+    let class = entry(
+        "class.demo.guard",
+        "demo.core",
+        json!({
+            "hitDie": "d10",
+            "levels": [{"level": 1}, {"level": 2, "featChoices": [
+                {"id": "training", "anyEligible": true}
+            ]}, {"level": 3, "featChoices": [{"id": "training", "anyEligible": true}]}]
+        }),
+    );
+    let bonus = |ability: &str, value: u8| {
+        json!({"kind": "modifier", "modifier": {
+            "stat": format!("ability.{ability}"), "operation": "add", "value": value
+        }})
+    };
+    let feat = entry(
+        "feat.demo.training",
+        "demo.core",
+        json!({"repeatable": true, "choices": [{
+            "id": "scores", "min": 1, "max": 1, "abilityIncreaseCap": 20,
+            "options": [
+                {"id": "twice-strength", "grants": [bonus("str", 2)]},
+                {"id": "split", "grants": [bonus("str", 1), bonus("dex", 1)]},
+                {"id": "twice-dexterity", "grants": [bonus("dex", 2)]}
+            ]
+        }]}),
+    );
+    let alternative = entry("feat.demo.other", "demo.core", json!({}));
+    let catalog = [class.clone(), feat.clone(), alternative.clone()];
+    let mut build = BuilderInput {
+        classes: vec![class.reference; 3],
+        abilities: Some(AbilityAssignment {
+            method: AbilityMethod::PhysicalRolls,
+            scores: ["str", "dex", "con", "int", "wis", "cha"]
+                .into_iter()
+                .zip([18, 12, 12, 12, 12, 12])
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        }),
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(&catalog, &build);
+    for slot in initial.choices.iter().filter(|row| row.label == "Talento") {
+        assert!(slot.options.iter().any(|option| {
+            option.entry.as_ref() == Some(&alternative.reference) && option.available
+        }));
+        build.choices.insert(slot.id.clone(), vec![feat.reference.key()]);
+    }
+    let acquisition_ids: Vec<_> = evaluate(&catalog, &build)
+        .choices
+        .into_iter()
+        .filter(|row| row.label == "scores")
+        .map(|choice| choice.id)
+        .collect();
+    assert_eq!(acquisition_ids.len(), 2);
+    build.choices.insert(acquisition_ids[0].clone(), vec!["twice-strength".into()]);
+    build.choices.insert(acquisition_ids[1].clone(), vec!["split".into()]);
+    let rejected = evaluate(&catalog, &build);
+    assert_eq!(rejected.stats.values["ability.str"].value, 20.0);
+    assert_eq!(rejected.stats.values["ability.dex"].value, 12.0);
+    assert!(rejected.issues.iter().any(|issue| {
+        issue.path == acquisition_ids[1] && issue.code == "ability_increase_cap"
+    }));
+    let first = rejected.choices.iter().find(|row| row.id == acquisition_ids[0]).unwrap();
+    assert!(first.options.iter().any(|option| option.id == "split" && option.available));
+
+    build.choices.insert(acquisition_ids[1].clone(), vec!["twice-dexterity".into()]);
+    let accepted = evaluate(&catalog, &build);
+    assert_eq!(accepted.stats.values["ability.str"].value, 20.0);
+    assert_eq!(accepted.stats.values["ability.dex"].value, 14.0);
+    assert_eq!(accepted.retained_choices, build.choices);
+}
