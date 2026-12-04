@@ -10,6 +10,7 @@
   import Icon from '../ui/Icon.svelte';
   import ContentAttachments from './ContentAttachments.svelte';
   import DocumentReader from './DocumentReader.svelte';
+  import { observeReading } from './reading';
   import { commandWriter, message, narrativePath, read } from './api';
   import { blankContent, contentPayload, type Content, type Publication, type Reference } from './model';
   import { day, hour, type ChatLine, type ChatPage, type Thread } from './chat-api';
@@ -59,9 +60,9 @@
     attached = $state(blankContent());
   let buffers = new Map<string, { text: string; attachments: Content; quote?: ChatLine; edit?: ChatLine }>();
   let scope = '',
-    viewed = new Set<string>(),
-    pendingReads = new Set<string>(),
-    readTimer: ReturnType<typeof setTimeout>;
+    pendingReads = new Set<string>();
+  let sendingReads: Promise<void> | undefined;
+  let citedPublication = $state<Publication>();
   const resumedText = getNarrativeDrafts().chatText;
   const write = commandWriter();
   let person = $derived(threads.find((t) => t.id === selected));
@@ -89,8 +90,8 @@
         session = '';
         pinned = false;
         rows = [];
-        viewed = new Set();
-        pendingReads.clear();
+        pendingReads = new Set();
+        sendingReads = undefined;
       });
   });
   $effect(() => {
@@ -188,43 +189,25 @@
     };
   });
   function visibility(el: HTMLElement, line: ChatLine) {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          active &&
-          el.checkVisibility() &&
-          document.visibilityState === 'visible' &&
-          entries[0].isIntersecting &&
-          line.authorId !== accountId &&
-          !viewed.has(line.id)
-        ) {
-          pendingReads.add(line.id);
-          clearTimeout(readTimer);
-          const id = campaignId,
-            path = base,
-            scopeAtRead = scope;
-          readTimer = setTimeout(async () => {
-            if (scope !== scopeAtRead || !active || document.visibilityState !== 'visible') return;
-            const ids = [...pendingReads];
-            pendingReads.clear();
-            if (!ids.length) return;
-            try {
-              await api(narrativePath(id) + path + '/read', { method: 'PUT', body: { ids } });
-              if (scope === scopeAtRead) ids.forEach((x) => viewed.add(x));
-            } catch (e) {
-              if (scope === scopeAtRead) error = message(e);
-            }
-          }, 100);
-        }
-      },
-      { root: scrollbox, threshold: 0.1 },
-    );
-    observer.observe(el);
-    return {
-      destroy() {
-        observer.disconnect();
-      },
-    };
+    if (line.authorId === accountId) return;
+    const queue = pendingReads,
+      path = narrativePath(campaignId) + base + '/read';
+    function markRead() {
+      queue.add(line.id);
+      if (!sendingReads) {
+        // The visibility observers for a page share one acknowledgement.
+        sendingReads = new Promise<void>((ready) => setTimeout(ready, 50)).then(async () => {
+          const ids = [...queue];
+          queue.clear();
+          if (queue !== pendingReads) return;
+          sendingReads = undefined;
+          await api(path, { method: 'PUT', body: { ids } });
+        });
+      }
+      return sendingReads;
+    }
+    const destroy = observeReading(el, markRead, (err) => (error = message(err)));
+    return { destroy };
   }
   async function send() {
     if (!selected || !canSend || busy) return;
@@ -314,12 +297,16 @@
   }
   $effect(() => {
     const ref = inspected;
+    citedPublication = undefined;
     void revision;
     if (!ref || !active) return;
     const ctrl = new AbortController();
     const job =
       ref.type === 'publication'
-        ? read<Publication>(campaignId, '/inventory/' + ref.publicationId, ctrl.signal).then((p) => p.content)
+        ? read<Publication>(campaignId, '/inventory/' + ref.publicationId, ctrl.signal).then((p) => {
+            if (!ctrl.signal.aborted) citedPublication = p;
+            return p.content;
+          })
         : readEntry(campaignId, ref, undefined, ctrl.signal).then((entry) => ({
             ...blankContent(),
             title: entry.name,
@@ -525,7 +512,7 @@
   <button type="button" class="n-link" onclick={() => dialog?.close()}><Icon name="x" />Chiudi</button>
   {#if detail}<h2>{detail.authorName}</h2>
     <p>{detail.body}</p>{/if}
-  {#if refDetail}<DocumentReader {campaignId} content={refDetail} {revision} />{/if}
+  {#if refDetail}<DocumentReader {campaignId} content={refDetail} {citedPublication} {revision} />{/if}
 </dialog>
 
 <style>

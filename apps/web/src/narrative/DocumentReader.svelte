@@ -5,9 +5,34 @@
   import { campaignPath } from '../campaigns/api';
   import { readEntry, type CatalogDetail } from '../catalog/api';
   import Icon from '../ui/Icon.svelte';
-  import { read, message } from './api';
+  import { read, message, updateReceipt } from './api';
+  import { observeReading } from './reading';
   import { contentKinds, type Content, type Reference, type Publication } from './model';
-  let { campaignId, content, revision = 0 }: { campaignId: string; content: Content; revision?: number } = $props();
+  let {
+    campaignId,
+    content,
+    revision = 0,
+    citedPublication,
+  }: {
+    campaignId: string;
+    content: Content;
+    revision?: number;
+    citedPublication?: Publication;
+  } = $props();
+  let article = $state<HTMLElement>();
+  let receiptError = $state('');
+  $effect(() => {
+    const node = article,
+      cited = citedPublication,
+      id = campaignId;
+    receiptError = '';
+    if (!node || !cited?.receipt || cited.receipt.readAt) return;
+    return observeReading(
+      node,
+      () => updateReceipt(id, cited.id, { state: 'read' }),
+      (err) => (receiptError = message(err)),
+    );
+  });
   let selected = $state<Reference>();
   let catalog = $state<CatalogDetail>();
   let publication = $state<Publication>();
@@ -66,7 +91,7 @@
   }
 </script>
 
-<article class="n-document" aria-label={content.title || 'Anteprima del documento'}>
+<article class="n-document" bind:this={article} aria-label={content.title || 'Anteprima del documento'}>
   <header>
     <span class="n-meta">{contentKinds[content.kind]}</span>
     <h2>{content.title || 'Senza titolo'}</h2>
@@ -109,9 +134,15 @@
       </button>
       {#if catalog}<h3>{catalog.name}</h3>
         <div class="n-prose">{@html renderBackstory(catalog.description)}</div>
-      {:else if publication}<DocumentReader {campaignId} content={publication.content} {revision} />
+      {:else if publication}<DocumentReader
+          {campaignId}
+          content={publication.content}
+          citedPublication={publication}
+          {revision}
+        />
       {:else if failure}<p class="campaign-problem" role="alert">{failure}</p>
       {:else}<p role="status">Apertura del riferimento…</p>{/if}
     </section>
   {/if}
+  {#if receiptError}<p class="campaign-problem" role="alert">{receiptError}</p>{/if}
 </article>

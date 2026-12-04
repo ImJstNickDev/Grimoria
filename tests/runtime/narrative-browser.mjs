@@ -401,6 +401,36 @@ try {
   checks.push(
     'La libreria presenta almeno tre bozze. Entrambi i Dungeon Master scrivono nello stesso thread privato, con il rispettivo nome visibile.',
   );
+  // A chat reference can open an archived document without making it the Program.
+  await b(pg, 'RTDungeon').click();
+  await b(pg, 'Chat').click();
+  const title = 'Lettera citata ' + run;
+  const cited = await publish(await save(title), [targets[0]], 'silent');
+  await stop(cited);
+  async function sendPrivate(body, references = []) {
+    return request(dm.api, '/chat/' + playerThread.id, 'POST', {
+      commandId: randomUUID(), protocolVersion: 1, expectedMembershipEpoch: epoch,
+      recipientJoinedAt: playerThread.recipientJoinedAt, characterId: playerA.characterId,
+      body, references, assetIds: [],
+    });
+  }
+  await sendPrivate('Riapri la lettera della guardiana.', [{ type: 'publication', publicationId: cited.id }]);
+  const citation = pg.locator('.chronicle').getByRole('button', { name: title, exact: true });
+  await citation.waitFor();
+  const readAt = async () => (await request(first.api, '/inventory/' + cited.id)).receipt.readAt;
+  assert.equal(await readAt(), null);
+  await citation.click();
+  const citedDialog = pg.getByRole('dialog').filter({ has: heading(pg, title) });
+  await citedDialog.waitFor();
+  await wait(readAt, 'Apertura del documento citato');
+  const behind = 'Messaggio dietro la lettera ' + run;
+  await sendPrivate(behind);
+  await pg.locator('.chronicle').getByText(behind, { exact: true }).waitFor({ state: 'attached' });
+  assert.ok((await request(first.api, '/chat')).items[0].unread >= 1);
+  await b(citedDialog, 'Chiudi').click();
+  await pg.locator('.chronicle').getByText(behind, { exact: true }).scrollIntoViewIfNeeded();
+  await wait(async () => (await request(first.api, '/chat')).items[0].unread === 0, 'Lettura dopo chiusura');
+  checks.push('Aprire la lettera citata dalla chat registra la lettura. Il messaggio arrivato sotto il dialogo rimane da leggere fino alla sua chiusura.');
   assert.deepEqual(errors, []);
   await writeFile(folder + '/esito.json', JSON.stringify({ run, checks, errors }, null, 2));
   console.log(checks.join('\n'));
