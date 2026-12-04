@@ -47,13 +47,15 @@ export type ConcentrationTarget = {id: string; title: string; characterId: strin
 export type ExhaustionSource = {reference: EntryRef; title: string; edition: '2014' | '2024'};
 export type EffectView = HitPointContext & {
   canManage: boolean; effects: RuntimeEffect[]; concentration?: Concentration | null;
+  canRequestConcentrationCheck?: boolean;
   concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
 };
 export type EffectOperation =
   | {kind: 'apply'; effect: EffectInput}
   | {kind: 'correct'; effectId: string; effect: EffectInput}
   | {kind: 'end'; effectId: string}
-  | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string};
+  | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string}
+  | {kind: 'requestConcentrationCheck'; concentrationId: string; dc: number; circumstance: string};
 
 const path = (campaignId: string, characterId: string) =>
   `${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/effects`;

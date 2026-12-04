@@ -123,6 +123,7 @@
       {#if roll.recipients.some(person => person.mode)}<small>{advantages[r.mode ?? roll.mode]}</small>{/if}
       {#if r.concentrationOutcome}<small>{r.concentrationOutcome === 'retained'
         ? 'Concentrazione mantenuta' : 'Concentrazione interrotta'}</small>{/if}
+      {#if isDm && r.concentrationTrigger === 'environment'}<small>Evento ambientale</small>{/if}
       {#if r.effectSaveOutcome}<small>{r.effectSaveOutcome === 'ended'
         ? 'Effetto terminato' : 'Effetto ancora attivo'}</small>{/if}
       {#if r.canResolveEffectSave && active !== r.characterId}

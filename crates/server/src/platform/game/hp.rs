@@ -25,6 +25,7 @@ use super::{
 use crate::platform::{Problem, Result, options::require_module_tx};
 
 mod reaction;
+mod resurrection;
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -37,6 +38,7 @@ pub(super) fn routes() -> Router<PgPool> {
             post(preview),
         )
         .merge(reaction::routes())
+        .merge(resurrection::routes())
 }
 
 #[derive(Serialize)]
@@ -66,6 +68,8 @@ struct View {
     capabilities: Capabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
     defenses: Option<Vec<DefenseInput>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resurrection: Option<resurrection::Capacity>,
 }
 
 #[derive(Deserialize)]
@@ -600,6 +604,7 @@ async fn view(
     .await?;
     let permission = effective.hit_points;
     let manage_hp = permission.set_current && context.actor.is_dm;
+    let resurrection = resurrection::capacity(&context)?;
     let view = View {
         revision: context.revision,
         membership_epoch: context.actor.membership_epoch,
@@ -621,6 +626,7 @@ async fn view(
                 && matches!(context.life.state, life::State::Dying | life::State::Stable),
         },
         defenses: context.actor.is_dm.then_some(context.rules.defenses),
+        resurrection,
     };
     context.tx.commit().await?;
     Ok(Json(view))

@@ -866,12 +866,17 @@ async fn view(
     } else {
         Value::Null
     };
+    let can_request_concentration_check = actor.is_dm
+        && sheet.playable
+        && concentration_id.is_some()
+        && crate::platform::options::module_available_tx(&mut tx, campaign, "rtdungeon").await?;
     let mut active_rules = BTreeSet::new();
     let response = json!({
         "revision":sheet.revision,
         "membershipEpoch":actor.membership_epoch,
         "sessionId":session_id,
         "canManage":actor.is_dm && (sheet.playable || (sheet.active && exhaustion::level(&sheet.state)? == Some(6))),
+        "canRequestConcentrationCheck":can_request_concentration_check,
         "concentration":concentration,
         "concentrationTargets":concentration_targets,
         "exhaustionSources":exhaustion_sources,
@@ -1004,6 +1009,11 @@ enum Operation {
     },
     ResumeConcentration {
         concentration_id: Uuid,
+    },
+    RequestConcentrationCheck {
+        concentration_id: Uuid,
+        dc: i32,
+        circumstance: String,
     },
 }
 
@@ -1144,6 +1154,44 @@ async fn command(
             "La scheda è cambiata. Aggiorna gli effetti e riprova.",
         ));
     }
+    if let Operation::RequestConcentrationCheck {
+        concentration_id,
+        dc,
+        ref circumstance,
+    } = input.operation
+    {
+        require_module_tx(&mut tx, campaign, "rtdungeon").await?;
+        let circumstance = circumstance.trim();
+        if circumstance.is_empty() || circumstance.chars().count() > 400 {
+            return Err(Problem::bad(
+                "Descrivi la circostanza ambientale in massimo 400 caratteri.",
+            ));
+        }
+        let roll = concentration::request_environment(
+            &mut tx,
+            &actor,
+            concentration::Environment {
+                campaign,
+                character,
+                session: session_id,
+                command: meta.command_id,
+                concentration: concentration_id,
+                difficulty: dc,
+            },
+        )
+        .await?;
+        let event_id = record_event(&mut tx, campaign, &actor, GameEvent {
+            kind: "narrative.roll.concentration_environment",
+            session_id, character_id: Some(character), command_id: Some(meta.command_id),
+            before: Value::Null,
+            after: json!({"rollId":roll,"concentrationId":concentration_id,"dc":dc,"circumstance":circumstance}),
+            disclosure: None,
+        }).await?;
+        let result = json!({"commandId":meta.command_id,"revision":sheet.revision,"eventId":event_id,"rollId":roll});
+        complete(&mut tx, campaign, &actor, &meta, &result).await?;
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
     if let Operation::ResumeConcentration {
         concentration_id: id,
     } = input.operation
@@ -1256,7 +1304,9 @@ async fn command(
                 .ok_or_else(Problem::missing)?;
             ("character.effect_ended", Some(effects.remove(index)), None)
         }
-        Operation::EndConcentration { .. } | Operation::ResumeConcentration { .. } => {
+        Operation::EndConcentration { .. }
+        | Operation::ResumeConcentration { .. }
+        | Operation::RequestConcentrationCheck { .. } => {
             unreachable!()
         }
     };

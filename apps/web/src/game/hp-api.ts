@@ -1,13 +1,23 @@
 import { campaignPath } from '../campaigns/api';
 import { ApiError, api, errorMessage } from '../ui/api';
 import { newCommandId } from './command';
-import type { CastResultLink, HitPointPreview, HitPointResult, HitPointView, PreparedOperation } from './hp-model';
+import type { CastResultLink, HitPointContext, HitPointPreview, HitPointResult, HitPointValues, HitPointView, PreparedOperation } from './hp-model';
 
 const hpPath = (campaignId: string, characterId: string) =>
   `${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/hp`;
 
 export function readHitPoints(campaignId: string, characterId: string, signal: AbortSignal) {
   return api<HitPointView>(hpPath(campaignId, characterId), {signal});
+}
+
+export type Resurrection = {hitPoints: number; circumstance: string; correctedExhaustionLevel?: number};
+
+export function recordResurrection(campaignId: string, characterId: string, context: HitPointContext,
+    result: Resurrection, commandId: string) {
+  return api<{revision: number; hitPoints: HitPointValues}>(`${hpPath(campaignId, characterId)}/resurrection`, {
+    method: 'POST', body: {protocolVersion: 1, commandId, ...result, expectedRevision: context.revision,
+      expectedSessionId: context.sessionId, expectedMembershipEpoch: context.membershipEpoch},
+  });
 }
 
 function commandBody({revision, sessionId, membershipEpoch, operation}: PreparedOperation) {

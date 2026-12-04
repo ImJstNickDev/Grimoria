@@ -28,6 +28,7 @@ export type RollPerson = {
   canResolveEffectSave?: boolean;
   concentrationOutcome?: 'retained' | 'lost' | null;
   concentrationActive?: boolean;
+  concentrationTrigger?: 'environment';
 };
 export type Roll = {
   id: string;

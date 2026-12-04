@@ -152,6 +152,76 @@ pub(in crate::platform) fn recover(state: &mut Value, sustenance_confirmed: bool
     Ok(())
 }
 
+pub(in crate::platform) fn recover_at_resurrection(
+    state: &mut Value,
+    corrected_level: Option<u8>,
+) -> Result<()> {
+    let mut effects = decode_effects(state.get("effects"))?;
+    let existing = effects
+        .iter()
+        .enumerate()
+        .find_map(|(index, effect)| effect.exhaustion.map(|value| (index, value)));
+    let (index, old) = match (existing, corrected_level) {
+        (
+            Some(
+                existing @ (
+                    _,
+                    Exhaustion {
+                        edition: RestEdition::Legacy,
+                        ..
+                    },
+                ),
+            ),
+            None,
+        ) => existing,
+        (
+            Some(
+                existing @ (
+                    _,
+                    Exhaustion {
+                        edition: RestEdition::Revised,
+                        level: 6,
+                    },
+                ),
+            ),
+            Some(0..=5),
+        ) => existing,
+        (
+            Some((
+                _,
+                Exhaustion {
+                    edition: RestEdition::Revised,
+                    level: 6,
+                },
+            )),
+            _,
+        ) => {
+            return Err(Problem::conflict(
+                "Indica il livello di Esaurimento 2024 dopo la correzione dichiarata al tavolo.",
+            ));
+        }
+        (_, Some(_)) => {
+            return Err(Problem::bad(
+                "La correzione contestuale si applica al livello fatale 2024.",
+            ));
+        }
+        _ => return Ok(()),
+    };
+    let next = corrected_level.unwrap_or_else(|| old.level.saturating_sub(1));
+    if next == 0 {
+        effects.remove(index);
+    } else {
+        effects[index].exhaustion = Some(Exhaustion { level: next, ..old });
+    }
+    state["effects"] = json!(effects);
+    Ok(())
+}
+
+pub(in crate::platform) fn fatal_revised(effects: Option<&Value>) -> Result<bool> {
+    Ok(active(&decode_effects(effects)?)
+        .is_some_and(|value| value.level == 6 && value.edition == RestEdition::Revised))
+}
+
 pub(in crate::platform) fn maximum(base: u32, effects: Option<&Value>) -> Result<u32> {
     let halved = active(&decode_effects(effects)?).is_some_and(Exhaustion::halves_maximum);
     Ok(if halved { (base / 2).max(1) } else { base })

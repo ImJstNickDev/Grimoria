@@ -69,6 +69,7 @@
   const activePart = $derived(parts.find(part => part.id === activeId));
   const incompleteCount = $derived(parts.filter(part => !hpInteger(part.amount)).length);
   const basis = $derived((finalDamage ?? (snapshot.mode === 'manual' && !override)) ? 'final' : 'original');
+  const canRecordCritical = $derived(current === 0 || snapshot.capabilities.overrideDamage);
 
   // Defense and rounding apply once to the subtotal for each type.
   const groups = $derived.by(() => {
@@ -87,7 +88,7 @@
   const requested = $derived.by((): HitPointOperation | null => {
     if (operation === 'damage') {
       const draft = damageDraft(basis, groups, basis === 'original' && override && snapshot.capabilities.overrideDamage);
-      return draft && { ...draft, ...(current === 0 && critical ? { critical } : {}) };
+      return draft && { ...draft, ...(canRecordCritical && critical ? { critical } : {}) };
     }
     if (operation === 'heal' && hpInteger(healAmount, 1)) return { kind: 'heal', amount: healAmount };
     if (operation === 'temporary' && hpInteger(temporaryAmount, 1) && (temporary === 0 || replace !== undefined)) {
@@ -297,7 +298,7 @@
             {/if}
             {#if tab.value === 'damage'}
               <div class="damage-options">
-                {#if current === 0}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico</label>{/if}
+                {#if canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
                 {#if reactionOptions.length && basis === 'original' && !override}
                   <details>
                     <summary>Reazione prima del danno</summary>

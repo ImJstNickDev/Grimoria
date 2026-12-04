@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::{End, GameActor, Result, Tx, current, finish, lock};
 use crate::platform::{
-    builder,
+    Problem, builder,
     game::{
         effects::{BonusDie, CheckScope, bonus_dice},
         live_session,
@@ -50,6 +50,77 @@ pub(in crate::platform) struct Damage {
     pub total: u64,
     pub incapacitated: bool,
     pub mode: Mode,
+}
+
+#[derive(Clone, Copy)]
+enum Trigger {
+    Damage,
+    Environment,
+}
+
+pub(in crate::platform) struct Environment {
+    pub campaign: Uuid,
+    pub character: Uuid,
+    pub session: Option<Uuid>,
+    pub command: Uuid,
+    pub concentration: Uuid,
+    pub difficulty: i32,
+}
+
+struct Check {
+    campaign: Uuid,
+    character: Uuid,
+    session: Option<Uuid>,
+    command: Uuid,
+    concentration: Uuid,
+    difficulty: i32,
+    mode: Mode,
+    source_advantage: bool,
+    trigger: Trigger,
+}
+
+pub(in crate::platform) async fn request_environment(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    input: Environment,
+) -> Result<Uuid> {
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    if input.difficulty <= 0 {
+        return Err(Problem::bad(
+            "Indica una CD positiva per il tiro ambientale.",
+        ));
+    }
+    let (source_advantage, mode): (bool, Option<sqlx::types::Json<super::super::hp::Rules>>) =
+        sqlx::query_as(
+            "SELECT c.save_advantage,r.configuration FROM grimoria.character_concentrations c
+         LEFT JOIN grimoria.character_hp_rules r USING(campaign_id,character_id)
+         WHERE (c.campaign_id,c.character_id,c.id)=($1,$2,$3) AND c.ended_at IS NULL",
+        )
+        .bind(input.campaign)
+        .bind(input.character)
+        .bind(input.concentration)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(super::stale)?;
+    request(
+        tx,
+        actor,
+        Check {
+            campaign: input.campaign,
+            character: input.character,
+            session: input.session,
+            command: input.command,
+            concentration: input.concentration,
+            difficulty: input.difficulty,
+            mode: mode.map(|value| value.0.mode).unwrap_or_default(),
+            source_advantage,
+            trigger: Trigger::Environment,
+        },
+    )
+    .await?
+    .ok_or_else(|| Problem::conflict("Il destinatario del tiro deve appartenere alla campagna."))
 }
 
 pub(in crate::platform) async fn after_hit_points(
@@ -88,15 +159,42 @@ pub(in crate::platform) async fn after_hit_points(
         .await?;
         return Ok(());
     }
-    let facts = facts(tx, damage.campaign, damage.character, save_advantage).await?;
+    request(
+        tx,
+        actor,
+        Check {
+            campaign: damage.campaign,
+            character: damage.character,
+            session: damage.session,
+            command: damage.command,
+            concentration: id,
+            difficulty: dc(&edition, damage.total),
+            mode: damage.mode,
+            source_advantage: save_advantage,
+            trigger: Trigger::Damage,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn request(tx: &mut Tx<'_>, actor: &GameActor, check: Check) -> Result<Option<Uuid>> {
+    let facts = facts(
+        tx,
+        check.campaign,
+        check.character,
+        check.source_advantage,
+        check.trigger,
+    )
+    .await?;
     let Some(roll) = narrative_rolls::request_concentration(
         tx,
         actor,
         narrative_rolls::ConcentrationRoll {
-            campaign: damage.campaign,
-            character: damage.character,
-            session: damage.session,
-            dc: dc(&edition, damage.total),
+            campaign: check.campaign,
+            character: check.character,
+            session: check.session,
+            dc: check.difficulty,
             modifier: facts.modifier,
             mode: facts.mode,
             bonus_dice: facts.bonus_dice,
@@ -104,26 +202,27 @@ pub(in crate::platform) async fn after_hit_points(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     sqlx::query(
         "INSERT INTO grimoria.concentration_checks
-         (campaign_id,character_id,concentration_id,roll_id,damage_command_id,resolution_mode)
-         VALUES($1,$2,$3,$4,$5,$6)",
+         (campaign_id,character_id,concentration_id,roll_id,trigger_command_id,resolution_mode,trigger)
+         VALUES($1,$2,$3,$4,$5,$6,$7)",
     )
-    .bind(damage.campaign)
-    .bind(damage.character)
-    .bind(id)
+    .bind(check.campaign)
+    .bind(check.character)
+    .bind(check.concentration)
     .bind(roll)
-    .bind(damage.command)
-    .bind(match damage.mode {
+    .bind(check.command)
+    .bind(match check.mode {
         Mode::Automatic => "automatic",
         Mode::Assisted => "assisted",
         Mode::Manual => "manual",
     })
+    .bind(match check.trigger { Trigger::Damage => "damage", Trigger::Environment => "environment" })
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(Some(roll))
 }
 
 pub(in crate::platform) use Damage as ConcentrationDamage;
@@ -139,6 +238,7 @@ async fn facts(
     campaign: Uuid,
     character: Uuid,
     mut advantage: bool,
+    trigger: Trigger,
 ) -> Result<SaveFacts> {
     let (owner, mode, build, state, report): (Uuid, String, Value, Value, Option<Value>) =
         sqlx::query_as(
@@ -163,13 +263,14 @@ async fn facts(
                 };
                 grant["benefit"]["kind"] == "entry"
                     && entry.revision == 1
-                    && matches!(
+                    && (matches!(
                         (entry.pack_id.as_str(), entry.entry_id.as_str()),
-                        ("official.phb-2014", "feat.phb-2014.war-caster")
-                            | ("official.phb-2024", "feat.phb-2024.war-caster")
+                        ("official.phb-2024", "feat.phb-2024.war-caster")
                             | ("official.phb-2024", "option.phb-2024.eldritch-mind")
                             | ("official.tasha", "option.tasha.eldritch-mind")
-                    )
+                    ) || (matches!(trigger, Trigger::Damage)
+                        && entry.pack_id == "official.phb-2014"
+                        && entry.entry_id == "feat.phb-2014.war-caster"))
                     && pins.iter().any(|pin| {
                         pin.pack_id == entry.pack_id
                             && pin.pack_version == entry.pack_version
@@ -183,7 +284,9 @@ async fn facts(
     super::super::effects::apply_statistics(&mut stats, &state, &pins)?;
     let base = stats.values.get("saving-throw.con");
     let situational = stats.values.get("save.concentration");
-    let mut disadvantage = false;
+    let (effects_advantage, mut disadvantage) =
+        super::super::effects::roll_condition_modes(&state, "saving-throw.con")?;
+    advantage |= effects_advantage;
     for change in base
         .into_iter()
         .chain(situational)

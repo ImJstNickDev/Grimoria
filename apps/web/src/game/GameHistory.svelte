@@ -29,6 +29,9 @@
     natural?: number;
     total?: number;
     critical?: boolean;
+    circumstance?: string;
+    dc?: number;
+    exhaustionLevel?: number | null;
     resourceId?: string;
     current?: number;
     maximum?: number;
@@ -72,6 +75,8 @@
     'character.death.declare': 'Morte in attesa di conferma',
     'character.death.reverse': 'Dichiarazione di morte revocata',
     'character.death.finalize': 'Morte confermata e personaggio archiviato',
+    'character.resurrected': 'Resurrezione registrata',
+    'narrative.roll.concentration_environment': 'Tiro ambientale di concentrazione',
     'character.hit_dice.transcribed': 'Dadi vita trascritti',
     'hp.temporary_granted': 'PF temporanei concessi',
     'hp.rules_configured': 'Calcolo dei danni aggiornato',
@@ -224,6 +229,15 @@
                 {#if after.absorbedTemporary}<p>{after.absorbedTemporary} danni assorbiti dai PF temporanei</p>{/if}
                 {#if after.excessDamage}<p>{after.excessDamage} danni eccedenti</p>{/if}
               {/if}
+            {:else if entry.schemaVersion === 1 && entry.kind === 'character.resurrected' && entry.after?.hitPoints}
+              <p>PF al ritorno {entry.after.hitPoints.current} / {entry.after.hitPoints.maximum}.</p>
+              {#if entry.before?.exhaustionLevel !== entry.after.exhaustionLevel}
+                <p>Esaurimento {entry.before?.exhaustionLevel ?? 0} → {entry.after.exhaustionLevel ?? 0}</p>
+              {/if}
+              {#if entry.after.circumstance}<p>{entry.after.circumstance}</p>{/if}
+            {:else if entry.schemaVersion === 1 && entry.kind === 'narrative.roll.concentration_environment' && entry.after?.dc}
+              <p>CD {entry.after.dc}</p>
+              {#if entry.after.circumstance}<p>{entry.after.circumstance}</p>{/if}
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('rest.') && entry.after?.restKind}
               {@const after = entry.after}
               <p>{restName[entry.after.restKind]}{#if after.pendingChoices !== undefined} · {after.pendingChoices ? 'Scelte in sospeso: ' + after.pendingChoices : 'Completato'}{/if}</p>

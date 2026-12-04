@@ -143,3 +143,160 @@ async fn exhaustion_rest_and_physical_rolls_follow_the_condition_edition(db: PgP
         assert_eq!(t.get(&t.player, &t.hp()).await["hitPoints"]["current"], 25);
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn resurrection_recovers_one_legacy_exhaustion_level_only_after_finalized_death(db: PgPool) {
+    for (profile, initial, returned, restored) in [("2014", 4, 3, 25), ("2024", 6, 4, 25)] {
+        let t = Fixture::new(&db, json!({"current":25,"maximum":25,"temporary":3})).await;
+        let reference = source(&db, &t, profile).await;
+        let effects = format!("/characters/{}/effects", t.character);
+        let endpoint = format!("{}/resurrection", t.hp());
+        let death = format!("/characters/{}/death", t.character);
+        let sheet = format!("/characters/{}/sheet", t.character);
+        t.post(&t.dm, "/sessions", json!({})).await;
+        let view = t.get(&t.dm, &effects).await;
+        t.post(
+            &t.dm,
+            &effects,
+            command(
+                &view,
+                json!({"kind":"apply","effect":{
+            "name":"","description":"","concentration":false,"modifiers":[],
+            "reference":reference,"exhaustionLevel":initial}}),
+            ),
+        )
+        .await;
+        if profile == "2014" {
+            let current = t.get(&t.dm, &t.hp()).await;
+            let declared = t
+                .post(
+                    &t.dm,
+                    &death,
+                    json!({"revision":current["revision"],"action":"declare"}),
+                )
+                .await;
+            let reversed = t
+                .post(
+                    &t.dm,
+                    &death,
+                    json!({"revision":declared["revision"],"action":"reverse"}),
+                )
+                .await;
+            assert_eq!(reversed["lifecycle"]["deathState"], "alive");
+            assert_eq!(
+                t.get(&t.player, &effects).await["effects"][0]["exhaustionLevel"],
+                4
+            );
+            t.post(
+                &t.dm,
+                &death,
+                json!({"revision":reversed["revision"],"action":"declare"}),
+            )
+            .await;
+        }
+        let pending = t.get(&t.dm, &t.hp()).await;
+        assert_eq!(pending["life"]["state"], "pending");
+        assert!(pending.get("resurrection").is_none());
+        let resurrection = |view: &Value| {
+            json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+            "expectedMembershipEpoch":view["membershipEpoch"],"hitPoints":restored,
+            "circumstance":"Ritorno sintetico"})
+        };
+        assert_eq!(
+            t.request(&t.dm, Method::POST, &endpoint, resurrection(&pending))
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        let archived = t
+            .post(
+                &t.dm,
+                &death,
+                json!({"revision":pending["revision"],"action":"finalize"}),
+            )
+            .await;
+        assert_eq!(archived["status"], "archived");
+        let owner = t.get(&t.player, &t.hp()).await;
+        assert!(owner.get("resurrection").is_none());
+        assert_eq!(
+            t.request(&t.player, Method::POST, &endpoint, resurrection(&owner))
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        let view = t.get(&t.dm, &t.hp()).await;
+        assert_eq!(view["resurrection"]["maximum"], restored);
+        assert_eq!(
+            view["resurrection"]["requiresExhaustionCorrection"],
+            profile == "2024"
+        );
+        let mut input = resurrection(&view);
+        if profile == "2024" {
+            assert_eq!(
+                t.request(&t.dm, Method::POST, &endpoint, input.clone())
+                    .await
+                    .0,
+                StatusCode::CONFLICT
+            );
+            input["correctedExhaustionLevel"] = json!(returned);
+        } else {
+            let other = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO grimoria.characters(id,campaign_id,account_id,name,status)
+                 VALUES($1,$2,$3,'Secondo PG sintetico','active')",
+            )
+            .bind(other)
+            .bind(t.campaign)
+            .bind(t.player.id)
+            .execute(&db)
+            .await
+            .unwrap();
+            assert_eq!(
+                t.request(&t.dm, Method::POST, &endpoint, input.clone())
+                    .await
+                    .0,
+                StatusCode::CONFLICT
+            );
+            sqlx::query("UPDATE grimoria.characters SET status='archived' WHERE id=$1")
+                .bind(other)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let receipt = t.post(&t.dm, &endpoint, input.clone()).await;
+        assert_eq!(t.post(&t.dm, &endpoint, input).await, receipt);
+        assert_eq!(receipt["exhaustionLevel"], returned);
+        assert_eq!(receipt["hitPoints"]["temporary"], 0);
+        assert_eq!(receipt["hitPoints"]["current"], restored);
+        let living = t.get(&t.player, &sheet).await;
+        assert_eq!(living["status"], "active");
+        assert_eq!(living["lifecycle"]["deathState"], "alive");
+        assert_eq!(living["state"]["hitPoints"]["maximum"], restored);
+        assert_eq!(
+            t.get(&t.player, &effects).await["effects"][0]["exhaustionLevel"],
+            returned
+        );
+        let history: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM grimoria.game_events
+               WHERE character_id=$1 AND kind='character.resurrected'",
+        )
+        .bind(t.character)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(history, 1);
+        assert_eq!(
+            t.request(
+                &t.dm,
+                Method::POST,
+                &endpoint,
+                resurrection(&t.get(&t.dm, &t.hp()).await)
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+    }
+}

@@ -25,8 +25,9 @@
   let feedback = $state('');
   let loadProblem = $state('');
   let saveDc = $state<number | undefined>();
+  let circumstance = $state('');
   type EditAction = {
-    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave'; context: EffectView; effect?: RuntimeEffect;
+    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'; context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
   };
   let action = $state.raw<EditAction | null>(null);
@@ -75,6 +76,7 @@
     problem = '';
     feedback = '';
     saveDc = undefined;
+    circumstance = '';
     action = {kind, context: view, effect: view.effects.find(effect => effect.id === id)};
     if (kind === 'end' || kind === 'endConcentration') { await tick(); confirmEnd?.focus(); }
     else if (kind === 'resumeConcentration' && view.concentration) {
@@ -112,6 +114,7 @@
       }
       if (!req.current()) return;
       if (operation.kind === 'requestSave') feedback = 'Tiro salvezza inviato su RTDungeon.';
+      if (operation.kind === 'requestConcentrationCheck') feedback = 'Tiro ambientale inviato su RTDungeon.';
       onUpdate();
       await refresh();
       await finish();
@@ -153,6 +156,10 @@
         <button type="button" class="shell-button" disabled={busy || loading}
           onclick={() => begin('resumeConcentration')}>Riprendi conteggio</button>
       {/if}
+      {#if view.canRequestConcentrationCheck}
+        <button type="button" class="shell-button" disabled={busy || loading}
+          onclick={() => begin('requestConcentrationCheck')}>Richiedi tiro ambientale</button>
+      {/if}
     </section>
   {/if}
 {/snippet}
@@ -188,6 +195,26 @@
           onclick={() => commit({kind: 'endConcentration', concentrationId: concentration.id})}>Conferma termine</button>
         <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
       </div>
+    {:else if action?.kind === 'requestConcentrationCheck' && action.context.concentration && view?.canRequestConcentrationCheck}
+      {@const id = action.context.concentration.id}
+      <form onsubmit={(e) => {
+        e.preventDefault();
+        if (saveDc !== undefined && Number.isInteger(saveDc) && saveDc > 0 && circumstance.trim()) {
+          void commit({kind: 'requestConcentrationCheck', concentrationId: id, dc: saveDc, circumstance: circumstance.trim()});
+        }
+      }}>
+        <h3>Tiro di concentrazione</h3>
+        <label class="shell-field">Circostanza ambientale
+          <textarea required maxlength="400" bind:value={circumstance}></textarea>
+        </label>
+        <label class="shell-field">Classe Difficoltà
+          <input type="number" step="1" min="1" max="2147483647" required bind:value={saveDc} />
+        </label>
+        <div class="effect-actions">
+          <button type="submit" class="shell-button shell-primary" disabled={busy || loading}>Invia tiro ambientale</button>
+          <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
+        </div>
+      </form>
     {:else if view?.canManage}
       {#if action?.kind === 'end' && action.effect}
         {@const effectId = action.effect.id}

@@ -140,6 +140,7 @@
     'character.death.declare': 'Esito di morte registrato',
     'character.death.reverse': 'Esito di morte revocato',
     'character.death.finalize': 'Morte confermata, scheda archiviata',
+    'character.resurrected': 'Resurrezione registrata',
     'character.advancement.unlock': 'Avanzamento sbloccato',
     'character.advancement.complete': 'Avanzamento completato',
     packMigrated: 'Riferimenti al Compendium aggiornati',

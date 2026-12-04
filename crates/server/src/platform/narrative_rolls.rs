@@ -492,7 +492,8 @@ async fn projected(
     let limit = query.limit.unwrap_or(35).clamp(1, 80);
     let mut items:Vec<Value>=sqlx::query_scalar(
         r#"WITH visible AS NOT MATERIALIZED (
-        SELECT t.*,n.delivered_at,n.opened_at,q.outcome concentration_outcome,q.roll_id IS NOT NULL concentration,
+        SELECT t.*,n.delivered_at,n.opened_at,q.outcome concentration_outcome,q.trigger concentration_trigger,
+          q.roll_id IS NOT NULL concentration,
           q.roll_id IS NOT NULL AND source.ended_at IS NULL AND r.session_id IS NOT DISTINCT FROM
             (SELECT id FROM grimoria.game_sessions WHERE campaign_id=$1 AND ended_at IS NULL) concentration_active,
           CASE WHEN t.automatic_failure THEN NOT EXISTS (
@@ -536,6 +537,7 @@ async fn projected(
               'canResolveEffectSave', $3 AND t.status='answered' AND t.effect_save_success IS NULL
                 AND grimoria.effect_save_active(t.campaign_id,t.character_id,r.session_id,t.effect_save)) ELSE '{}'::jsonb END
             || CASE WHEN t.concentration THEN jsonb_build_object('concentrationOutcome',t.concentration_outcome,'concentrationActive',t.concentration_active) ELSE '{}'::jsonb END ||
+            CASE WHEN $3 AND t.concentration_trigger='environment' THEN jsonb_build_object('concentrationTrigger','environment') ELSE '{}'::jsonb END ||
             CASE WHEN $3 AND t.status='answered' AND t.can_confirm_automatic_failure THEN jsonb_build_object('suggestedSuccess',false)
             WHEN $3
               AND t.total IS NOT NULL

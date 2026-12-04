@@ -22,6 +22,178 @@ pub(super) async fn start(db: &PgPool, t: &Fixture, release: Uuid, edition: &str
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn environmental_concentration_is_dm_declared_private_and_tied_to_one_instance(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    let legacy = Uuid::new_v4();
+    let pack = Uuid::new_v4();
+    let feat = "feat.phb-2014.war-caster";
+    sqlx::query("INSERT INTO grimoria.catalog_packs(id,pack_id) VALUES($1,'official.phb-2014')")
+        .bind(pack)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_releases(id,pack_key,pack_id,version,name,manifest,digest)
+        VALUES($1,$2,'official.phb-2014','1.3.0','Sintetico','{}',repeat('0',64))",
+    )
+    .bind(legacy)
+    .bind(pack)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources(release_id,source_id,name,edition,family)
+        VALUES($1,'synthetic','Fonte sintetica','2014','phb')",
+    )
+    .bind(legacy)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+        VALUES($1,$2,1,'synthetic')",
+    )
+    .bind(pack)
+    .bind(feat)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entries
+        (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+        VALUES($1,$2,$3,'synthetic','feat',1,'synthetic','public','{\"data\":{}}')",
+    )
+    .bind(legacy)
+    .bind(pack)
+    .bind(feat)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+         VALUES($1,$2,'en','Talento sintetico','Fixture','{}')",
+    )
+    .bind(legacy)
+    .bind(feat)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_references
+        (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+        VALUES(gen_random_uuid(),$1,$2,$3,'test',$4,$5,1)",
+    )
+    .bind(t.campaign)
+    .bind(t.player.id)
+    .bind(t.character)
+    .bind(legacy)
+    .bind(feat)
+    .execute(&db)
+    .await
+    .unwrap();
+    let reference =
+        json!({"packId":"official.phb-2014","packVersion":"1.3.0","entryId":feat,"revision":1});
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+        .bind(t.character)
+        .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference}}]}))
+        .execute(&db)
+        .await
+        .unwrap();
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let concentration = start(&db, &t, release, "2014").await;
+    let endpoint = format!("/characters/{}/effects", t.character);
+    let operation = json!({"kind":"requestConcentrationCheck","concentrationId":concentration,
+        "dc":16,"circumstance":"Tempesta sintetica riservata"});
+    let player = t.get(&t.player, &endpoint).await;
+    assert_eq!(player["canRequestConcentrationCheck"], false);
+    let (status, _) = t
+        .request(
+            &t.player,
+            Method::POST,
+            &endpoint,
+            command(&player, operation.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let dm = t.get(&t.dm, &endpoint).await;
+    assert_eq!(dm["canRequestConcentrationCheck"], true);
+    let request = command(&dm, operation);
+    let receipt = t.post(&t.dm, &endpoint, request.clone()).await;
+    assert_eq!(t.post(&t.dm, &endpoint, request).await, receipt);
+    assert_eq!(t.get(&t.player, &t.hp()).await["hitPoints"]["current"], 30);
+
+    let dm_rolls = t.get(&t.dm, "/narrative/rolls?pending=true").await;
+    assert_eq!(dm_rolls["items"].as_array().unwrap().len(), 1);
+    assert_eq!(dm_rolls["items"][0]["id"], receipt["rollId"]);
+    assert_eq!(dm_rolls["items"][0]["dc"], 16);
+    assert_eq!(
+        dm_rolls["items"][0]["recipients"][0]["concentrationTrigger"],
+        "environment"
+    );
+    assert_eq!(dm_rolls["items"][0]["mode"], "normal");
+    let own = t.get(&t.player, "/narrative/rolls?pending=true").await;
+    assert!(own["items"][0].get("dc").is_none());
+    assert!(
+        own["items"][0]["recipients"][0]
+            .get("concentrationTrigger")
+            .is_none()
+    );
+    assert!(!own.to_string().contains("Tempesta"));
+    let history = format!("/history?characterId={}", t.character);
+    assert!(
+        t.get(&t.dm, &history)
+            .await
+            .to_string()
+            .contains("Tempesta")
+    );
+    assert!(
+        !t.get(&t.player, &history)
+            .await
+            .to_string()
+            .contains("Tempesta")
+    );
+    assert_eq!(
+        t.get(&t.other, "/narrative/rolls?pending=true").await["items"],
+        json!([])
+    );
+
+    t.post(
+        &t.dm,
+        &t.hp(),
+        command(
+            &t.get(&t.dm, &t.hp()).await,
+            json!({"kind":"damage","basis":"final","parts":[{"type":"generic","amount":1}]}),
+        ),
+    )
+    .await;
+    let dm_rolls = t.get(&t.dm, "/narrative/rolls?pending=true").await;
+    let damage = dm_rolls["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] != receipt["rollId"])
+        .unwrap();
+    assert_eq!(damage["mode"], "advantage");
+    let path = format!(
+        "/narrative/rolls/{}/{}",
+        receipt["rollId"].as_str().unwrap(),
+        t.character
+    );
+    let (status, result) = t.request(&t.player, Method::PUT, &path, json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+        "expectedRevision":1,"action":"answer","total":15,
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(t.get(&t.player, &endpoint).await["concentration"].is_null());
+    assert_eq!(
+        t.get(&t.dm, "/narrative/rolls?pending=true").await["items"],
+        json!([])
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn concentration_checks_count_final_damage_once_and_remove_only_dependent_effects(
     db: PgPool,
 ) {

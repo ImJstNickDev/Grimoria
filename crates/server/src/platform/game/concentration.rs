@@ -17,7 +17,8 @@ use crate::platform::{
 
 mod checks;
 pub(in crate::platform) use checks::{
-    ConcentrationDamage, Decision, RollResult, after_hit_points, apply_roll, lock_roll,
+    ConcentrationDamage, Decision, Environment, RollResult, after_hit_points, apply_roll,
+    lock_roll, request_environment,
 };
 
 /// Lock before taking encounter, sheet or concentration-roll locks. Ending
