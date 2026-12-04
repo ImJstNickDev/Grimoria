@@ -20,7 +20,10 @@ pub(super) async fn apply(
         );
     }
     for &(id, amount) in &plan.extra_cost {
-        *costs.entry(id).or_default() += amount;
+        let cost = costs.entry(id).or_default();
+        *cost = cost.checked_add(amount).ok_or_else(|| {
+            Problem::conflict("Il costo complessivo supera il limite della riserva.")
+        })?;
     }
     let mut ledger = spend(tx, campaign, actor, sheet, &permissions, &costs).await?;
     let mut quantities = BTreeMap::new();

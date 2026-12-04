@@ -106,6 +106,14 @@ Le proprietà opzionali dei domini permettono di definire categorie locali, comp
 
 I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichiarano la propria versione nel campo della voce. Il resolver fissa i riferimenti meccanici alle release del pack importato. Il registro identifica il dominio che applica ciascun contratto. [Registro operativo](../rules/registry.v1.json) · [Guida alle definizioni](../../docs/declarative-rules-engine.md#adattatori-della-magia)
 
+### Concessioni che usano una riserva
+
+In `spellGrants` versione 1, `resource.target` identifica la riserva della fonte. `resource.amount` indica la spesa base, con valore predefinito 1. `class.target` rende `minLevel` relativo ai livelli effettivamente acquisiti nella classe collegata. La classe e la riserva devono risolversi ai riferimenti fissati nel catalogo. In assenza di `class`, `minLevel` usa il livello complessivo del personaggio.
+
+`scaling` richiede sia `class` sia `resource`. `costPerLevel` indica il costo di ogni cerchia aggiuntiva. `limits` contiene gradini `{ "classLevel": 5, "maximumCost": 3 }` con livelli e spesa massima crescenti. Il massimo comprende la spesa base, si applica al primo livello dichiarato del gradino e resta valido fino al successivo. Sotto il primo gradino si usa la cerchia base. Il pack dichiara i gradini sulle concessioni con un beneficio effettivo a livello superiore. La disponibilità dipende dal saldo attuale della riserva comune e la conferma verifica nuovamente quel saldo.
+
+`targetScope: "self"` limita il lancio via concessione al solo lanciatore. Le modalità con slot continuano ad applicare il targeting proprio dell’incantesimo. `freeComponents: "without-material"` conserva le altre componenti.
+
 
 ### Componenti composte
 

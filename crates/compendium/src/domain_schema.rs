@@ -119,6 +119,16 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         .flatten()
         .enumerate()
     {
+        if let Some(scaling) = grant.get("scaling")
+            && !serde_json::from_value::<crate::magic::GrantScaling>(scaling.clone())
+                .is_ok_and(|limits| limits.valid())
+        {
+            return vec![ValidationError::new(
+                format!("{path}/spellGrants/{index}/scaling"),
+                "invalid_spell_grant_scaling",
+                "I livelli della classe e i massimi di spesa devono crescere a ogni gradino.",
+            )];
+        }
         if let Some(id) = grant["targetChoice"].as_str() {
             let mut groups = data["choices"]
                 .as_array()

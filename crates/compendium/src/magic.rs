@@ -3,6 +3,34 @@ use serde::{Deserialize, Serialize};
 mod metamagic;
 pub use metamagic::{PhysicalDie, SpellTraits, elemental, target_max};
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GrantScaling {
+    pub cost_per_level: u32,
+    pub limits: Vec<GrantLimit>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GrantLimit {
+    pub class_level: u8,
+    pub maximum_cost: u32,
+}
+
+impl GrantScaling {
+    pub fn valid(&self) -> bool {
+        self.cost_per_level > 0
+            && !self.limits.is_empty()
+            && self
+                .limits
+                .iter()
+                .all(|step| (1..=20).contains(&step.class_level) && step.maximum_cost > 0)
+            && self.limits.windows(2).all(|pair| {
+                pair[0].class_level < pair[1].class_level
+                    && pair[0].maximum_cost < pair[1].maximum_cost
+            })
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Edition {
     #[serde(rename = "2014")]

@@ -2,7 +2,7 @@ use super::*;
 use crate::platform::game::inventory::Field;
 use grimoria_compendium::{
     builder::RuntimeStatistics,
-    magic::{Alteration, Edition, Formula},
+    magic::{Alteration, Edition, Formula, GrantScaling},
 };
 
 #[derive(Clone, Serialize)]
@@ -109,6 +109,8 @@ struct Edge {
     base_level: i32,
     cost_release: Option<Uuid>,
     cost_entry: Option<String>,
+    class_release: Option<Uuid>,
+    class_entry: Option<String>,
 }
 
 #[derive(Clone)]
@@ -124,6 +126,8 @@ pub(super) struct Alternative {
     grant_choice: Option<Uuid>,
     pool: Option<(Uuid, u64)>,
     uses_item: bool,
+    point_cost: u32,
+    rank_cost_limit: Option<(u32, u32)>,
 }
 
 fn grant_choice_id(character: Uuid, group: &str) -> Uuid {
@@ -300,6 +304,14 @@ pub(super) async fn available(
         .as_u64()
         .filter(|n| (1..=20).contains(n))
         .unwrap_or_else(|| resources::rows(&sheet.build["classes"]).count() as u64);
+    let mut class_levels = BTreeMap::<EntryRef, u8>::new();
+    if edges.iter().any(|edge| edge.class_release.is_some()) {
+        for class in resources::rows(&sheet.build["classes"]).filter_map(resources::read_reference)
+        {
+            let level = class_levels.entry(class).or_default();
+            *level = level.saturating_add(1);
+        }
+    }
     let mut out = Vec::new();
     for edge in edges {
         let spell = EntryRef {
@@ -337,18 +349,72 @@ pub(super) async fn available(
                     grant_choice: None,
                     pool,
                     uses_item: edge.definition["consumeItem"] == true,
+                    point_cost: 0,
+                    rank_cost_limit: None,
                 });
             }
-        } else if character_level >= edge.definition["minLevel"].as_u64().unwrap_or(u64::MAX)
-            && let Some(src) = acquired
-                .iter()
-                .find(|p| p.release_id == edge.release_id && p.entry_id == edge.entry_id)
+        } else if let Some(src) = acquired
+            .iter()
+            .find(|p| p.release_id == edge.release_id && p.entry_id == edge.entry_id)
         {
+            let class_level = if edge.definition.get("class").is_some() {
+                let expected_entry = edge
+                    .definition
+                    .pointer("/class/target")
+                    .and_then(Value::as_str);
+                let Some(class) = pins.iter().find(|pin| {
+                    pin.kind == "class"
+                        && Some(pin.release_id) == edge.class_release
+                        && Some(pin.entry_id.as_str()) == edge.class_entry.as_deref()
+                        && expected_entry == Some(pin.entry_id.as_str())
+                }) else {
+                    continue;
+                };
+                let Some(&level) = class_levels
+                    .get(&resources::entry_reference(class))
+                    .filter(|n| **n <= 20)
+                else {
+                    continue;
+                };
+                Some(level)
+            } else {
+                None
+            };
+            let required_level = edge.definition["minLevel"].as_u64().unwrap_or(u64::MAX);
+            if class_level.map_or(character_level, u64::from) < required_level {
+                continue;
+            }
             let pool = edge
                 .cost_release
                 .zip(edge.cost_entry)
                 .and_then(|(id, entry)| find_resource(pins, pools, id, &entry))
                 .map(|p| (p.id, p.current));
+            let point_cost = match edge.definition.pointer("/resource/amount") {
+                None => u32::from(pool.is_some()),
+                Some(amount) => match amount.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                    Some(n @ 1..) => n,
+                    _ => continue,
+                },
+            };
+            let rank_cost_limit = if let Some(declared) = edge.definition.get("scaling") {
+                let (Some(level), Ok(scaling)) = (
+                    class_level,
+                    serde_json::from_value::<GrantScaling>(declared.clone()),
+                ) else {
+                    continue;
+                };
+                if !scaling.valid() || edge.definition.get("resource").is_none() {
+                    continue;
+                }
+                scaling
+                    .limits
+                    .iter()
+                    .rev()
+                    .find(|step| step.class_level <= level)
+                    .map(|step| (scaling.cost_per_level, step.maximum_cost))
+            } else {
+                None
+            };
             let source = resources::entry_reference(src);
             let choices = if let Some(group) = edge.definition["abilityChoice"].as_str() {
                 selected_abilities(
@@ -386,6 +452,8 @@ pub(super) async fn available(
                     grant_choice,
                     pool,
                     uses_item: false,
+                    point_cost,
+                    rank_cost_limit,
                 });
             }
         }
@@ -449,18 +517,24 @@ impl Alternative {
             || self.detail.get("resource").is_none()
                 && (base == 0 || self.detail.get("freeLevel").is_some())
         {
-            let rank = number("freeLevel").unwrap_or(base);
-            if rank >= base {
-                out.push((
-                    if base == 0 {
-                        Mode::Cantrip
-                    } else {
-                        Mode::Resource
-                    },
-                    rank,
-                    self.pool,
-                    u32::from(self.pool.is_some()),
-                ));
+            let start = number("freeLevel").unwrap_or(base);
+            if start >= base {
+                let (step, cap) = self.rank_cost_limit.unwrap_or((1, self.point_cost));
+                let mode = if base == 0 {
+                    Mode::Cantrip
+                } else {
+                    Mode::Resource
+                };
+                for rank in start..=9 {
+                    let Some(cost) = u32::from(rank - start)
+                        .checked_mul(step)
+                        .and_then(|extra| self.point_cost.checked_add(extra))
+                        .filter(|cost| *cost <= cap)
+                    else {
+                        break;
+                    };
+                    out.push((mode, rank, self.pool, cost));
+                }
             }
         }
         if self.detail["castWithSlots"] == true && base > 0 {
@@ -574,7 +648,7 @@ impl Alternative {
                     component_exceptions: Vec::new(),
                     target_limit: None,
                     requires_no_casting_ability_attestation: false,
-                    target_scope: (self.detail["targetScope"] == "self").then_some("self"),
+                    target_scope: (free && self.detail["targetScope"] == "self").then_some("self"),
                     compatible_metamagic: Vec::new(),
                 }
             })

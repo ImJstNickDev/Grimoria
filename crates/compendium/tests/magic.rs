@@ -2,6 +2,40 @@ use grimoria_compendium::domain_schema::validate_data;
 use serde_json::json;
 
 #[test]
+fn spell_grant_cost_and_class_limits_are_checked_at_import() {
+    let grant = json!({"version":1,"target":"spell.phb-2014.fixture-lift","minLevel":3,"edition":"2014","ability":"wis",
+        "castWithSlots":false,"freeComponents":"without-material","freeConcentration":"normal","targetScope":"self",
+        "resource":{"target":"resource.phb-2014.fixture-points","amount":2},"class":{"target":"class.phb-2014.fixture-monk"},
+        "scaling":{"costPerLevel":1,"limits":[{"classLevel":5,"maximumCost":3},{"classLevel":9,"maximumCost":4}]}});
+    let validate = |grant| validate_data("option", &json!({"spellGrants":[grant]}), "/data");
+    assert!(validate(grant.clone()).is_empty());
+    let references =
+        grimoria_compendium::domain_schema::references(&json!({"spellGrants":[grant]}));
+    assert!(references.contains(&(
+        "/spellGrants/0/class/target".into(),
+        "class.phb-2014.fixture-monk".into(),
+    )));
+    for (pointer, value) in [
+        ("/resource/amount", json!(0)),
+        ("/resource/amount", json!(2.5)),
+        ("/scaling/costPerLevel", json!(0)),
+        ("/scaling/limits/1/classLevel", json!(4)),
+        ("/scaling/limits/1/maximumCost", json!(2)),
+        ("/class/target", json!("option.phb-2014.fixture-monk")),
+        ("/targetScope", json!("others")),
+    ] {
+        let mut malformed = grant.clone();
+        *malformed.pointer_mut(pointer).unwrap() = value;
+        assert!(!validate(malformed).is_empty(), "{pointer}");
+    }
+    for field in ["class", "resource"] {
+        let mut incomplete = grant.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(!validate(incomplete).is_empty(), "{field}");
+    }
+}
+
+#[test]
 fn attunement_accepts_a_typed_casting_or_class_gate_alongside_a_description() {
     let mut item = json!({"attunement":true,"attunementRequirement":"Requisito sintetico",
         "attunementGate":{"version":1,"kind":"class","classIds":["class.phb-2014.wizard","class.phb-2024.wizard"]}});
