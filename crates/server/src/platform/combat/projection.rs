@@ -55,7 +55,7 @@ fn health(p: &Value) -> Option<&'static str> {
 }
 // This compact projection also decides whether a recipient needs an outbox event.
 // Private counters and encounter revisions must never reveal omitted turns.
-fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> Value {
+pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> Value {
     if !enrolled(s, v) || s.enc.phase == Phase::Concluded {
         return Value::Null;
     }

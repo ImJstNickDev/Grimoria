@@ -575,3 +575,24 @@ impl<'a> Mutation<'a> {
         Value::Object(self.extra)
     }
 }
+
+/// Called inside a spell transaction after locking the owner sheet and validating
+/// the material's pinned reference, quantity and the actor's inventory policy.
+pub(in crate::platform::game) async fn consume_for_cast(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    id: Uuid,
+    count: i64,
+) -> Result<(i64, i64)> {
+    quantity(count)?;
+    let entry = item::load(tx, campaign, id).await?;
+    if entry.character_id != Some(character) || entry.quantity < count {
+        return Err(Problem::conflict(
+            "Il materiale selezionato non è più disponibile.",
+        ));
+    }
+    let remaining = entry.quantity - count;
+    item::set_quantity(tx, campaign, &entry, remaining).await?;
+    Ok((entry.quantity, remaining))
+}

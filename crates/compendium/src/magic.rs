@@ -1,5 +1,7 @@
 //! Release-pinned spellcasting policy and tables for physical dice.
 use serde::{Deserialize, Serialize};
+mod metamagic;
+pub use metamagic::{PhysicalDie, SpellTraits, elemental, target_max};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Edition {
@@ -117,6 +119,20 @@ impl Formula {
     }
 }
 
+/// The pack declares only the thresholds at which duration changes.
+pub fn duration_at(data: &serde_json::Value, level: u8) -> (&serde_json::Value, bool) {
+    let source = data["castDurationSteps"]
+        .as_array()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .rev()
+                .find(|step| step["at"].as_u64().is_some_and(|at| at <= u64::from(level)))
+        })
+        .unwrap_or(data);
+    (&source["duration"], source["concentration"] == true)
+}
+
 /// Records only the facts relevant to the edition's limit on a single turn.
 /// Reactions taken on someone else's turn use that turn's separate history.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -152,6 +168,18 @@ pub enum Alteration {
     Quickened,
     Extended,
     Distant,
+    Careful,
+    Heightened,
+    Transmuted,
+    Twinned,
+    Empowered,
+    Seeking,
+}
+
+impl Alteration {
+    pub fn after_roll(self) -> bool {
+        matches!(self, Self::Empowered | Self::Seeking)
+    }
 }
 
 /// The altered fields are returned to the domain for costing and enforcement.
@@ -165,6 +193,14 @@ pub fn alter(
 ) -> Result<(), &'static str> {
     use serde_json::json;
     match kind {
+        Alteration::Careful
+        | Alteration::Heightened
+        | Alteration::Transmuted
+        | Alteration::Twinned
+        | Alteration::Empowered
+        | Alteration::Seeking => {
+            return Err("Questa opzione richiede i dati del bersaglio o del tiro.");
+        }
         Alteration::Subtle => {
             let Some(fields) = components.as_object_mut() else {
                 return Err("Componenti non disponibili.");

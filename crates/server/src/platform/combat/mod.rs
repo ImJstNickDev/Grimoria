@@ -105,6 +105,7 @@ impl Stored {
             command_id: s.cmd,
             running: self.enc.phase == Phase::Running && self.enc.frontier == self.enc.cursor,
             turn_members: self.enc.turn_members.clone(),
+            frontier: self.enc.frontier,
         }
     }
     async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
@@ -259,6 +260,12 @@ async fn command(
         protocol_version: c.protocol_version,
         command_id: c.command_id,
     };
+    if matches!(
+        c.kind.as_str(),
+        "startTurns" | "nextTurn" | "skipTurn" | "condition" | "remove" | "conclude"
+    ) {
+        game::concentration::lock(&mut tx, campaign).await?;
+    }
     let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
     let new = c.kind == "startEncounter";
     if new {

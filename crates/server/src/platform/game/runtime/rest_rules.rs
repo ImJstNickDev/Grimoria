@@ -21,6 +21,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::{runtime_statistics, storage::SheetReference},
+    game::effects::exhaustion,
 };
 
 pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
@@ -30,7 +31,8 @@ pub(in crate::platform::game) mod rest_choice;
 mod sorcery;
 mod traits;
 pub(super) use preparation::{
-    PreparedSpells, prepared_spells, refresh_preparation_choice, validate_preparation,
+    PreparedSpells, prepared_spells, refresh_preparation_choice, tracked_spells,
+    validate_preparation,
 };
 pub(super) use traits::portent_count;
 
@@ -258,7 +260,7 @@ pub(super) fn edition_for_sheet(configured: Option<&str>, sheet: &LockedSheet) -
 }
 
 fn hit_points(state: &Value) -> Result<HitPoints> {
-    serde_json::from_value(state["hitPoints"].clone())
+    exhaustion::hit_points(state)
         .map_err(|_| Problem::conflict("I punti ferita della scheda richiedono una verifica."))
 }
 
@@ -368,6 +370,7 @@ struct Balance {
 
 struct Snapshot {
     points: HitPoints,
+    exhaustion: Option<u8>,
     balances: BTreeMap<Uuid, (u64, u64)>,
     converted: bool,
     inspiration: Value,
@@ -379,6 +382,7 @@ impl Snapshot {
     fn new(sheet: &LockedSheet, private: &PrivateState, pools: &[Pool]) -> Result<Self> {
         Ok(Self {
             points: hit_points(&sheet.state)?,
+            exhaustion: exhaustion::level(&sheet.state)?,
             balances: pools
                 .iter()
                 .map(|pool| (pool.id, (pool.current, pool.maximum)))
@@ -404,6 +408,9 @@ impl Snapshot {
         let mut summary = json!({"resources": resources});
         if self.points != other.points {
             summary["hitPoints"] = json!(self.points);
+        }
+        if self.exhaustion != other.exhaustion {
+            summary["exhaustionLevel"] = json!(self.exhaustion.unwrap_or_default());
         }
         if self.converted != other.converted {
             summary["wildShapeToSlotUsed"] = json!(self.converted);
@@ -435,6 +442,17 @@ pub(super) fn begin(
     sheet: &mut LockedSheet,
     private: &mut PrivateState,
     references: &[SheetReference],
+) -> Result<Outcome> {
+    begin_attested(kind, edition, sheet, private, references, false)
+}
+
+pub(super) fn begin_attested(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &mut LockedSheet,
+    private: &mut PrivateState,
+    references: &[SheetReference],
+    sustenance_confirmed: bool,
 ) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
@@ -483,7 +501,10 @@ pub(super) fn begin(
         RestKind::Long => {
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
-            sheet.state["hitPoints"] = json!(long_rest_hit_points(before.points));
+            exhaustion::recover(&mut sheet.state, sustenance_confirmed)?;
+            let recovered = long_rest_hit_points(hit_points(&sheet.state)?);
+            sheet.state["hitPoints"]["current"] = json!(recovered.current);
+            sheet.state["hitPoints"]["temporary"] = json!(recovered.temporary);
             if let Some(choice) = long_rest_dice(edition, sheet, &pools)? {
                 pending.push(choice);
             }
@@ -763,7 +784,7 @@ fn spend_dice(
             BalanceChange::Spend(amount),
         )?;
     }
-    sheet.state["hitPoints"] = json!(points);
+    sheet.state["hitPoints"]["current"] = json!(points.current);
     Ok(())
 }
 

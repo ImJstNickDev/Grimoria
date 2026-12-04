@@ -27,6 +27,7 @@ use crate::platform::{
 
 pub(in crate::platform::game) mod activation;
 mod combat;
+mod magic;
 pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
 mod offense;
 mod resources;
@@ -43,6 +44,7 @@ pub(super) fn routes() -> Router<PgPool> {
             get(view).post(command),
         )
         .merge(rest::routes())
+        .merge(magic::routes())
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

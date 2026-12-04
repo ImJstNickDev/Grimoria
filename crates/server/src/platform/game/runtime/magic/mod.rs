@@ -1,0 +1,670 @@
+//! Casting coordinates existing domain commands. A draft holds no resource locks.
+mod alternatives;
+mod consequences;
+mod metamagic;
+mod model;
+mod payment;
+mod preview;
+mod reactions;
+mod reports;
+mod sources;
+
+use super::*;
+use crate::platform::{
+    combat::{AbilityCombat, AbilityTurn},
+    game::{concentration, effects::timing::Duration, inventory, live_session},
+};
+use axum::routing::post;
+use model::*;
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new()
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/magic",
+            get(character_casts),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/magic/options",
+            post(options),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/magic/preview",
+            post(preview),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/magic/commands",
+            post(command),
+        )
+        .merge(reactions::routes())
+        .merge(consequences::routes())
+        .route("/api/v1/campaigns/{campaign}/magic", get(dm_casts))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpellInput {
+    spell: EntryRef,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewInput {
+    selection: Selection,
+}
+
+async fn context<'a>(
+    pool: &'a PgPool,
+    headers: &HeaderMap,
+    campaign: Uuid,
+) -> Result<(Tx<'a>, GameActor)> {
+    let (mut tx, actor) = begin_mechanics(pool, headers, campaign).await?;
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    Ok((tx, actor))
+}
+
+async fn options(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<SpellInput>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    let combat = AbilityCombat::read(&mut tx, campaign, character, &actor, false).await?;
+    let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
+    let access = sheet.playable(&mut tx).await?;
+    let rights = policy::effective(&mut tx, campaign, &actor, &access).await?;
+    let opts = sources::options(
+        &mut tx,
+        campaign,
+        &actor,
+        &sheet,
+        &input.spell,
+        combat.as_ref(),
+    )
+    .await?;
+    let current = concentration::current(&mut tx, campaign, character).await?;
+    let view = json!({"revision":sheet.revision,"sessionId":rights.session_id,"membershipEpoch":actor.membership_epoch,
+        "expectedTurn":combat.as_ref().map(AbilityCombat::turn),"concentrationId":current,
+        "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
+    tx.commit().await?;
+    Ok(Json(view))
+}
+
+async fn preview(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<PreviewInput>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    let mut combat = AbilityCombat::read(&mut tx, campaign, character, &actor, false).await?;
+    let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
+    let outcome = preview::evaluate(
+        &mut tx,
+        campaign,
+        &actor,
+        &sheet,
+        combat.as_mut(),
+        &input.selection,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(outcome.view))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Command {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_revision: i32,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_session_id: Option<Uuid>,
+    expected_membership_epoch: Uuid,
+    operation: CastCommand,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum CastCommand {
+    Prepare {
+        selection: Box<Selection>,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        expected_turn: Option<AbilityTurn>,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        expected_concentration_id: Option<Uuid>,
+    },
+    Cancel {
+        intent_id: Uuid,
+        intent_revision: i32,
+    },
+    Announce {
+        intent_id: Uuid,
+        intent_revision: i32,
+        #[serde(default)]
+        replace_concentration: bool,
+    },
+    Confirm {
+        intent_id: Uuid,
+        intent_revision: i32,
+        #[serde(default)]
+        replace_concentration: bool,
+    },
+    Report {
+        target_index: Option<usize>,
+        result_kind: Option<String>,
+        final_result: Option<bool>,
+        intent_id: Uuid,
+        intent_revision: i32,
+        total: i32,
+        #[serde(default)]
+        dice: Vec<grimoria_compendium::magic::PhysicalDie>,
+        #[serde(default)]
+        missed: bool,
+    },
+    Reroll {
+        intent_id: Uuid,
+        intent_revision: i32,
+        result_index: usize,
+        metamagic: EntryRef,
+        replacements: Vec<reports::Replacement>,
+        final_result: Option<bool>,
+    },
+}
+impl CastCommand {
+    fn event(&self) -> &'static str {
+        match self {
+            Self::Prepare { .. } => "magic.prepared",
+            Self::Announce { .. } => "magic.announced",
+            Self::Cancel { .. } => "magic.cancelled",
+            Self::Confirm { .. } => "magic.confirmed",
+            Self::Report { .. } => "magic.reported",
+            Self::Reroll { .. } => "magic.rerolled",
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Draft {
+    status: String,
+    revision: i32,
+    selection: DbJson<Selection>,
+    preview: Value,
+    session_id: Option<Uuid>,
+    membership_epoch: Uuid,
+    result: Option<Value>,
+    encounter_id: Option<Uuid>,
+    turn_number: Option<i32>,
+}
+
+async fn command(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<Command>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    let kind = input.operation.event();
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    if matches!(
+        input.operation,
+        CastCommand::Confirm { .. } | CastCommand::Announce { .. }
+    ) {
+        concentration::lock(&mut tx, campaign).await?;
+    }
+    let mut combat = AbilityCombat::read(
+        &mut tx,
+        campaign,
+        character,
+        &actor,
+        matches!(
+            input.operation,
+            CastCommand::Confirm { .. } | CastCommand::Announce { .. }
+        ),
+    )
+    .await?;
+    let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    let access = sheet.playable(&mut tx).await?;
+    let session = policy::authorize(
+        &mut tx,
+        campaign,
+        &actor,
+        &access,
+        policy::Action::Runtime(RuntimeAction::ActivateAbility),
+        input.expected_session_id,
+    )
+    .await?;
+    if let Some(receipt) =
+        reserve(&mut tx, campaign, &actor, &meta, kind, &(character, &input)).await?
+    {
+        tx.commit().await?;
+        return Ok(Json(receipt));
+    }
+    let epoch = owner_epoch(&mut tx, campaign, &sheet).await?;
+    let (id, revision, status) = match &input.operation {
+        CastCommand::Prepare {
+            selection,
+            expected_turn,
+            expected_concentration_id,
+        } => {
+            if sheet.revision != input.expected_revision
+                || combat.as_ref().map(AbilityCombat::turn) != *expected_turn
+            {
+                return Err(stale());
+            }
+            let plan = preview::evaluate(
+                &mut tx,
+                campaign,
+                &actor,
+                &sheet,
+                combat.as_mut(),
+                selection,
+            )
+            .await?;
+            if plan.option.concentration && plan.concentration != *expected_concentration_id {
+                return Err(stale());
+            }
+            let boundary = combat.as_ref().and_then(AbilityCombat::casting_boundary);
+            let id = Uuid::new_v4();
+            sqlx::query("INSERT INTO grimoria.magic_casts(id,campaign_id,character_id,session_id,membership_epoch,status,selection,preview,encounter_id,turn_number) VALUES($1,$2,$3,$4,$5,'prepared',$6,$7,$8,$9)")
+                .bind(id).bind(campaign).bind(character).bind(session).bind(epoch).bind(DbJson(selection)).bind(plan.view).bind(boundary.map(|t|t.0)).bind(boundary.map(|t|t.1)).execute(&mut *tx).await?;
+            (id, 1, "prepared")
+        }
+        CastCommand::Confirm {
+            intent_id,
+            intent_revision,
+            ..
+        }
+        | CastCommand::Announce {
+            intent_id,
+            intent_revision,
+            ..
+        }
+        | CastCommand::Cancel {
+            intent_id,
+            intent_revision,
+        }
+        | CastCommand::Reroll {
+            intent_id,
+            intent_revision,
+            ..
+        }
+        | CastCommand::Report {
+            intent_id,
+            intent_revision,
+            ..
+        } => {
+            let row:Draft=sqlx::query_as("SELECT status,revision,selection,preview,session_id,membership_epoch,result,encounter_id,turn_number FROM grimoria.magic_casts WHERE campaign_id=$1 AND character_id=$2 AND id=$3 FOR UPDATE")
+                .bind(campaign).bind(character).bind(intent_id).fetch_optional(&mut *tx).await?.ok_or_else(Problem::missing)?;
+            if row.session_id != session
+                || row.revision != *intent_revision
+                || row.membership_epoch != epoch
+            {
+                return Err(stale());
+            }
+            let mut result = Value::Null;
+            let mut updated = row.preview;
+            let mut turn = None;
+            let status = match &input.operation {
+                CastCommand::Cancel { .. } if row.status == "prepared" => "cancelled",
+                CastCommand::Confirm { .. } if row.status == "announced" => {
+                    reactions::allow_completion(&mut tx, *intent_id).await?;
+                    "confirmed"
+                }
+                CastCommand::Announce {
+                    replace_concentration,
+                    ..
+                }
+                | CastCommand::Confirm {
+                    replace_concentration,
+                    ..
+                } if row.status == "prepared" => {
+                    if sheet.revision != input.expected_revision
+                        || updated["revision"] != input.expected_revision
+                    {
+                        return Err(stale());
+                    }
+                    if row.encounter_id.zip(row.turn_number)
+                        != combat.as_ref().and_then(AbilityCombat::casting_boundary)
+                    {
+                        return Err(stale());
+                    }
+                    let announcing = matches!(input.operation, CastCommand::Announce { .. });
+                    let choice = &row.selection.0;
+                    if announcing && (session.is_none() || choice.reaction_id.is_some()) {
+                        return Err(Problem::bad(
+                            "Il lancio richiede una sessione e una finestra di intervento distinta.",
+                        ));
+                    }
+                    let plan = preview::evaluate(
+                        &mut tx,
+                        campaign,
+                        &actor,
+                        &sheet,
+                        combat.as_mut(),
+                        choice,
+                    )
+                    .await?;
+                    if !plan.ready {
+                        return Err(Problem::conflict(
+                            "Completa i requisiti dell’anteprima prima del lancio.",
+                        ));
+                    }
+                    if plan.view != updated {
+                        return Err(stale());
+                    }
+                    if plan.option.concentration
+                        && plan.concentration.is_some()
+                        && !*replace_concentration
+                    {
+                        return Err(Problem::conflict(
+                            "Conferma la sostituzione della concentrazione.",
+                        ));
+                    }
+                    let temporary = choice.resource_id.is_some_and(|id| {
+                        resources::rows(&sheet.state["resources"]).any(|r| {
+                            r["id"] == id.to_string() && r["extraUnspent"].as_u64().unwrap_or(0) > 0
+                        })
+                    });
+                    let paid = payment::apply(
+                        &mut tx,
+                        campaign,
+                        &actor,
+                        &mut sheet,
+                        combat.as_mut(),
+                        choice,
+                        &plan,
+                    )
+                    .await?;
+                    sheet.revision =
+                        save(&mut tx, campaign, character, Some(&sheet.state), None).await?;
+                    if plan.option.concentration {
+                        concentration::replace(
+                            &mut tx,
+                            &actor,
+                            concentration::Cast {
+                                campaign,
+                                character,
+                                session,
+                                command: meta.command_id,
+                                source: &choice.spell,
+                                release: plan.release,
+                                edition: plan.option.edition,
+                                expected: plan.concentration,
+                                save_advantage: plan.save_advantage,
+                                duration: concentration::rounds(&plan.option.duration).map(
+                                    |rounds| {
+                                        combat.as_ref().map_or_else(
+                                            || Duration::unanchored(character, rounds),
+                                            |state| state.duration(character, rounds),
+                                        )
+                                    },
+                                ),
+                            },
+                        )
+                        .await?;
+                    }
+                    if let Some(window) = choice.reaction_id {
+                        reactions::accept(
+                            &mut tx,
+                            campaign,
+                            &actor,
+                            &sheet,
+                            window,
+                            choice,
+                            &plan,
+                            combat.as_ref(),
+                            meta.command_id,
+                        )
+                        .await?;
+                    }
+                    sqlx::query("UPDATE grimoria.magic_casts SET spell_release_id=$2 WHERE id=$1")
+                        .bind(intent_id)
+                        .bind(plan.release)
+                        .execute(&mut *tx)
+                        .await?;
+                    updated = plan.view.clone();
+                    updated["payments"] = paid;
+                    updated["temporarySlot"] = json!(temporary);
+                    updated["concentrationAfter"] =
+                        json!(plan.option.concentration.then_some(meta.command_id));
+                    turn = plan.turn;
+
+                    changed_for_character(
+                        &mut tx,
+                        campaign,
+                        sheet.account_id,
+                        "character.sheet_changed",
+                    )
+                    .await?;
+                    if announcing { "announced" } else { "confirmed" }
+                }
+                CastCommand::Report {
+                    total,
+                    target_index,
+                    result_kind,
+                    final_result,
+                    dice,
+                    missed,
+                    ..
+                } if row.status == "confirmed" => {
+                    result = reports::record(
+                        &updated,
+                        row.selection.targets.len(),
+                        row.result.as_ref(),
+                        &reports::PhysicalResult {
+                            total: *total,
+                            target_index: *target_index,
+                            result_kind: result_kind.clone(),
+                            dice: dice.clone(),
+                            missed: *missed,
+                        },
+                    )?;
+                    if final_result.unwrap_or(true) {
+                        "resolved"
+                    } else {
+                        "confirmed"
+                    }
+                }
+                CastCommand::Reroll {
+                    result_index,
+                    metamagic,
+                    replacements,
+                    final_result,
+                    ..
+                } if matches!(row.status.as_str(), "confirmed" | "resolved") => {
+                    if sheet.revision != input.expected_revision {
+                        return Err(stale());
+                    }
+                    result = reports::reroll(
+                        &mut tx,
+                        campaign,
+                        &actor,
+                        &mut sheet,
+                        &updated,
+                        row.result.as_ref(),
+                        *result_index,
+                        metamagic,
+                        replacements,
+                    )
+                    .await?;
+                    sheet.revision =
+                        save(&mut tx, campaign, character, Some(&sheet.state), None).await?;
+                    changed_for_character(
+                        &mut tx,
+                        campaign,
+                        sheet.account_id,
+                        "character.sheet_changed",
+                    )
+                    .await?;
+                    if row.status == "resolved" || final_result.unwrap_or(false) {
+                        "resolved"
+                    } else {
+                        "confirmed"
+                    }
+                }
+                _ => return Err(stale()),
+            };
+            let next:i32=sqlx::query_scalar("UPDATE grimoria.magic_casts SET status=$2,revision=revision+1,updated_at=clock_timestamp(),preview=$3,result=COALESCE($4,result),
+                encounter_id=COALESCE($5,encounter_id),turn_number=COALESCE($6,turn_number),turn_cast=COALESCE($7,turn_cast) WHERE id=$1 RETURNING revision")
+                .bind(intent_id).bind(status).bind(updated).bind((!result.is_null()).then_some(result))
+                .bind(turn.map(|v|v.0)).bind(turn.map(|v|v.1)).bind(turn.map(|v|DbJson(v.2))).fetch_one(&mut *tx).await?;
+            (*intent_id, next, status)
+        }
+    };
+    let receipt = json!({"commandId":meta.command_id,"intentId":id,"intentRevision":revision,"status":status,"revision":sheet.revision});
+    if matches!(status, "confirmed" | "announced") {
+        reactions::notify_cast(&mut tx, campaign, session, &actor, character, id).await?;
+    }
+    changed_for_character(&mut tx, campaign, sheet.account_id, "magic.changed").await?;
+    if matches!(status, "confirmed" | "resolved" | "announced") {
+        record_event(
+            &mut tx,
+            campaign,
+            &actor,
+            GameEvent {
+                kind,
+                session_id: session,
+                character_id: Some(character),
+                command_id: Some(meta.command_id),
+                before: Value::Null,
+                after: json!({"intentId":id,"status":status}),
+                disclosure: None,
+            },
+        )
+        .await?;
+    }
+    complete(&mut tx, campaign, &actor, &meta, &receipt).await?;
+    tx.commit().await?;
+    Ok(Json(receipt))
+}
+
+async fn owner_epoch(tx: &mut Tx<'_>, campaign: Uuid, sheet: &LockedSheet) -> Result<Uuid> {
+    let joined=sqlx::query_scalar("SELECT joined_at FROM grimoria.memberships WHERE campaign_id=$1 AND account_id=$2 AND revoked_at IS NULL")
+        .bind(campaign).bind(sheet.account_id).fetch_one(&mut **tx).await?;
+    Ok(crate::platform::game::membership_epoch(
+        campaign,
+        sheet.account_id,
+        joined,
+    ))
+}
+fn stale() -> Problem {
+    Problem::conflict("La risoluzione è cambiata. Riapri l’anteprima corrente.")
+}
+
+async fn character_casts(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
+    let epoch = owner_epoch(&mut tx, campaign, &sheet).await?;
+    let session = live_session(&mut tx, campaign).await?;
+    let mut records =
+        cast_list(&mut tx, campaign, session, Some((character, epoch)), &actor).await?;
+    let pins =
+        sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?;
+    let inventory = equipment::sheet_items(&mut tx, campaign, character).await?;
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, &pins);
+    let additional =
+        alternatives::available(&mut tx, campaign, &actor, &sheet, &pins, &inventory, &pools)
+            .await?;
+    if !actor.is_dm && !records.is_empty() {
+        let combat = AbilityCombat::read(&mut tx, campaign, character, &actor, false).await?;
+        let mut allowed: BTreeMap<_, _> = recipients(&mut tx, campaign, &actor, sheet.account_id)
+            .await?
+            .into_iter()
+            .map(|r| (("person".to_string(), r.id.to_string()), r.name))
+            .collect();
+        if let Some(window) = combat.as_ref() {
+            for row in window.casting_targets(&actor, character) {
+                if let (Some(id), Some(name)) = (row["id"].as_str(), row["name"].as_str()) {
+                    allowed.insert(("creature".to_string(), id.to_owned()), name.to_owned());
+                }
+            }
+        }
+        let visible_items: BTreeSet<_> = additional.iter().filter_map(|a| a.item_id()).collect();
+        for cast in &mut records {
+            // An archived selection can outlive a reveal, transfer or encounter.
+            for field in ["/selection/targets", "/preview/targets"] {
+                for target in cast
+                    .pointer_mut(field)
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let (Some(kind), Some(id)) = (target["kind"].as_str(), target["id"].as_str())
+                    {
+                        if let Some(name) = allowed.get(&(kind.to_owned(), id.to_owned())) {
+                            if target.get("name").is_some() {
+                                target["name"] = json!(name);
+                            }
+                        } else {
+                            *target = json!({"kind":"description","text":"Bersaglio al tavolo","name":"Bersaglio al tavolo"});
+                        }
+                    }
+                }
+            }
+            if let Some(item) = cast.pointer("/selection/itemId").and_then(Value::as_str)
+                && Uuid::parse_str(item).is_ok_and(|id| !visible_items.contains(&id))
+            {
+                cast["selection"]["itemId"] = Value::Null;
+                cast["preview"]["option"]["itemId"] = Value::Null;
+                cast["preview"]["option"]["sourceName"] = json!("Oggetto");
+            }
+        }
+    }
+    let mut additional_spells = BTreeMap::new();
+    for origin in additional {
+        additional_spells
+            .entry((origin.spell.clone(), origin.source.clone()))
+            .or_insert_with(|| {
+                json!({"spell":origin.spell,"releaseId":origin.release,"name":origin.spell_name,
+                "level":origin.base_level,"sourceName":origin.name})
+            });
+    }
+    let reactions = reactions::visible(&mut tx, campaign, &actor, &sheet, epoch, session).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"casts":records,"reactions":reactions,"additionalSpells":additional_spells.into_values().collect::<Vec<_>>()}),
+    ))
+}
+async fn dm_casts(
+    State(pool): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let session = live_session(&mut tx, campaign).await?;
+    let records = cast_list(&mut tx, campaign, session, None, &actor).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"casts":records})))
+}
+async fn cast_list(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Option<Uuid>,
+    scope: Option<(Uuid, Uuid)>,
+    actor: &GameActor,
+) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar(include_str!("casts.sql"))
+        .bind(campaign)
+        .bind(session)
+        .bind(scope.map(|s| s.0))
+        .bind(scope.map(|s| s.1))
+        .bind(actor.account_id)
+        .bind(actor.is_dm)
+        .fetch_all(&mut **tx)
+        .await?)
+}

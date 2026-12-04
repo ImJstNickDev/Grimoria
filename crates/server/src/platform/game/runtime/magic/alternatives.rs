@@ -1,0 +1,414 @@
+use super::*;
+use crate::platform::game::inventory::Field;
+use grimoria_compendium::{
+    builder::RuntimeStatistics,
+    magic::{Alteration, Edition, Formula},
+};
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Meta {
+    pub reference: EntryRef,
+    pub name: String,
+    pub kind: Alteration,
+    pub edition: Edition,
+    pub resource_id: Uuid,
+    pub points: u32,
+    pub current: u64,
+    pub balances: Vec<(Uuid, u64)>,
+}
+
+pub(super) async fn metamagic(
+    tx: &mut Tx<'_>,
+    sheet: &LockedSheet,
+    pins: &[SheetReference],
+    pools: &[Pool],
+) -> Result<Vec<Meta>> {
+    let acquired: Vec<_> = pins
+        .iter()
+        .filter(|pin| {
+            matches!(pin.kind.as_str(), "feature" | "option")
+                && resources::acquired(pin, &sheet.report).is_some()
+        })
+        .collect();
+    let resources: Vec<_> = pins.iter().filter(|p| p.kind == "resource").collect();
+    let dedicated:Vec<(Uuid,String)>=sqlx::query_as("SELECT e.release_id,e.entry_id FROM unnest($1::uuid[],$2::text[]) p(release_id,entry_id)
+        JOIN grimoria.catalog_entry_details e USING(release_id,entry_id) WHERE e.entry #>> '{data,spendPurpose}'='metamagic' ORDER BY e.release_id,e.entry_id")
+        .bind(resources.iter().map(|p|p.release_id).collect::<Vec<_>>()).bind(resources.iter().map(|p|&p.entry_id).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
+    let rows: Vec<(Uuid,String,Value,Uuid,String)>=sqlx::query_as("SELECT e.release_id,e.entry_id,e.entry #> '{data,metamagic}',r.target_release_id,r.target_entry_id
+        FROM unnest($1::uuid[],$2::text[]) p(release_id,entry_id) JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
+        JOIN grimoria.catalog_relations r ON (r.release_id,r.entry_id)=(e.release_id,e.entry_id)
+        WHERE r.kind='/metamagic/resource/target' ORDER BY e.release_id,e.entry_id")
+        .bind(acquired.iter().map(|p|p.release_id).collect::<Vec<_>>()).bind(acquired.iter().map(|p|p.entry_id.as_str()).collect::<Vec<_>>())
+        .fetch_all(&mut **tx).await?;
+    let mut result = Vec::new();
+    for (release, entry, definition, cost_release, cost_entry) in rows {
+        let src = acquired
+            .iter()
+            .find(|p| p.release_id == release && p.entry_id == entry)
+            .ok_or_else(Problem::internal)?;
+        let mut balances = Vec::new();
+        // Spend restricted feat points before points that also serve other abilities.
+        for pool in dedicated
+            .iter()
+            .filter_map(|(id, entry)| find_resource(pins, pools, *id, entry))
+            .chain(find_resource(pins, pools, cost_release, &cost_entry))
+        {
+            if !balances.iter().any(|(id, _)| *id == pool.id) {
+                balances.push((pool.id, pool.current));
+            }
+        }
+        let Some(&(resource_id, _)) = balances.first() else {
+            continue;
+        };
+        let kind =
+            serde_json::from_value(definition["kind"].clone()).map_err(|_| Problem::internal())?;
+        let edition = serde_json::from_value(definition["edition"].clone())
+            .map_err(|_| Problem::internal())?;
+        let points = definition["points"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(Problem::internal)?;
+        result.push(Meta {
+            reference: resources::entry_reference(src),
+            name: src.name.clone(),
+            kind,
+            edition,
+            resource_id,
+            points,
+            current: balances.iter().map(|(_, n)| *n).sum(),
+            balances,
+        });
+    }
+    Ok(result)
+}
+fn find_resource<'a>(
+    pins: &[SheetReference],
+    pools: &'a [Pool],
+    release: Uuid,
+    entry: &str,
+) -> Option<&'a Pool> {
+    let source = pins
+        .iter()
+        .find(|p| p.release_id == release && p.entry_id == entry)?;
+    pools.iter().find(|p| p.derives_from(source))
+}
+
+#[derive(sqlx::FromRow)]
+struct Edge {
+    release_id: Uuid,
+    entry_id: String,
+    target_release_id: Uuid,
+    target_entry_id: String,
+    definition: Value,
+    pack_id: String,
+    version: String,
+    revision: i32,
+    spell_name: String,
+    base_level: i32,
+    cost_release: Option<Uuid>,
+    cost_entry: Option<String>,
+}
+
+pub(super) struct Alternative {
+    pub source: EntryRef,
+    pub name: String,
+    pub spell: EntryRef,
+    pub release: Uuid,
+    pub spell_name: String,
+    pub base_level: i32,
+    detail: Value,
+    item: Option<Uuid>,
+    pool: Option<(Uuid, u64)>,
+    uses_item: bool,
+}
+
+/// Resolve the exact edge published by the granting release, including cross-pack
+/// dependencies. Merely knowing the target reference never grants a cast.
+pub(super) async fn available(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &LockedSheet,
+    pins: &[SheetReference],
+    inventory: &equipment::SheetItems,
+    pools: &[Pool],
+) -> Result<Vec<Alternative>> {
+    let acquired: Vec<_> = pins
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.kind.as_str(),
+                "feat" | "feature" | "option" | "trait" | "species" | "lineage" | "background"
+            ) && (resources::acquired(p, &sheet.report).is_some()
+                || ["species", "background", "lineage"].iter().any(|key| {
+                    resources::read_reference(&sheet.build[key]).as_ref()
+                        == Some(&resources::entry_reference(p))
+                }))
+        })
+        .collect();
+    let mut releases = acquired.iter().map(|p| p.release_id).collect::<Vec<_>>();
+    let mut entries = acquired
+        .iter()
+        .map(|p| p.entry_id.clone())
+        .collect::<Vec<_>>();
+    let mut objects = Vec::new();
+    for item in inventory.owned() {
+        let Some(id) = item
+            .definition
+            .pointer("/mechanics/releaseId")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            continue;
+        };
+        if item
+            .definition
+            .pointer("/mechanics/data/itemCasting")
+            .is_none()
+        {
+            continue;
+        }
+        let Some(r) = resources::read_reference(&item.definition["reference"]) else {
+            continue;
+        };
+        if !inventory::definition_visible(tx, campaign, actor, item).await?
+            || !inventory::has_property_access(tx, campaign, actor, item, Field::Mechanics).await?
+            || !inventory::has_property_access(tx, campaign, actor, item, Field::Reference).await?
+        {
+            continue;
+        }
+        let view = inventory::view_item(tx, campaign, actor, item).await?;
+        releases.push(id);
+        entries.push(r.entry_id.clone());
+        objects.push((
+            id,
+            r,
+            item,
+            view["name"].as_str().unwrap_or("Oggetto").to_owned(),
+        ));
+    }
+    if releases.is_empty() {
+        return Ok(Vec::new());
+    }
+    let edges: Vec<Edge> = sqlx::query_as(include_str!("alternatives.sql"))
+        .bind(releases)
+        .bind(entries)
+        .bind(campaign)
+        .bind(actor.account_id)
+        .bind(actor.is_dm)
+        .fetch_all(&mut **tx)
+        .await?;
+    let charges = equipment::pools_from(tx, campaign, actor, inventory.owned()).await?;
+    let character_level = resources::rows(&sheet.build["classes"]).count() as u64;
+    let mut out = Vec::new();
+    for edge in edges {
+        let spell = EntryRef {
+            entry_id: edge.target_entry_id,
+            pack_id: edge.pack_id,
+            pack_version: edge.version,
+            revision: edge.revision,
+        };
+        if edge.definition.get("baseCharges").is_some() {
+            for (id, r, item, name) in &objects {
+                if *id != edge.release_id
+                    || r.entry_id != edge.entry_id
+                    || edge.definition["requiresEquipped"] == true
+                        && item.runtime["equipped"] != true
+                    || edge.definition["requiresAttuned"] == true && item.runtime["attuned"] != true
+                {
+                    continue;
+                }
+                let pool = charges
+                    .iter()
+                    .find(|p| p.charge_item == Some(item.id))
+                    .map(|p| (p.id, p.current));
+                if edge.definition["baseCharges"].as_u64().unwrap_or(1) > 0 && pool.is_none() {
+                    continue;
+                }
+                out.push(Alternative {
+                    source: r.clone(),
+                    name: name.clone(),
+                    spell: spell.clone(),
+                    release: edge.target_release_id,
+                    base_level: edge.base_level,
+                    spell_name: edge.spell_name.clone(),
+                    detail: edge.definition.clone(),
+                    item: Some(item.id),
+                    pool,
+                    uses_item: edge.definition["consumeItem"] == true,
+                });
+            }
+        } else if character_level >= edge.definition["minLevel"].as_u64().unwrap_or(u64::MAX)
+            && let Some(src) = acquired
+                .iter()
+                .find(|p| p.release_id == edge.release_id && p.entry_id == edge.entry_id)
+        {
+            let pool = edge
+                .cost_release
+                .zip(edge.cost_entry)
+                .and_then(|(id, entry)| find_resource(pins, pools, id, &entry))
+                .map(|p| (p.id, p.current));
+            out.push(Alternative {
+                source: resources::entry_reference(src),
+                name: src.name.clone(),
+                spell,
+                release: edge.target_release_id,
+                base_level: edge.base_level,
+                spell_name: edge.spell_name,
+                detail: edge.definition,
+                item: None,
+                pool,
+                uses_item: false,
+            });
+        }
+    }
+    Ok(out)
+}
+
+impl Alternative {
+    pub(super) fn item_id(&self) -> Option<Uuid> {
+        self.item
+    }
+    pub(super) fn modes(
+        &self,
+        base: u8,
+        pools: &[Pool],
+    ) -> Vec<(Mode, u8, Option<(Uuid, u64)>, u32)> {
+        let number = |key: &str| self.detail[key].as_u64().and_then(|v| u8::try_from(v).ok());
+        if self.item.is_some() {
+            let lo = number("baseLevel").unwrap_or(base);
+            let hi = number("maxLevel").unwrap_or(lo);
+            if lo < base {
+                return vec![];
+            }
+            return (lo..=hi)
+                .map(|level| {
+                    let charge = self.detail["baseCharges"].as_u64().unwrap_or(0)
+                        + (level - lo) as u64
+                            * self.detail["chargesPerLevel"].as_u64().unwrap_or(0);
+                    (Mode::Item, level, self.pool, charge as u32)
+                })
+                .collect();
+        }
+        let mut out = Vec::new();
+        if self.pool.is_some()
+            || self.detail.get("resource").is_none()
+                && (base == 0 || self.detail.get("freeLevel").is_some())
+        {
+            let rank = number("freeLevel").unwrap_or(base);
+            if rank >= base {
+                out.push((
+                    if base == 0 {
+                        Mode::Cantrip
+                    } else {
+                        Mode::Resource
+                    },
+                    rank,
+                    self.pool,
+                    u32::from(self.pool.is_some()),
+                ));
+            }
+        }
+        if self.detail["castWithSlots"] == true && base > 0 {
+            for p in pools {
+                if let Some(level) = p.slot_level.filter(|n| *n >= base) {
+                    let mode = match p.kind.as_str() {
+                        "spellSlot" => Mode::Slot,
+                        "pactSlot" => Mode::Pact,
+                        _ => continue,
+                    };
+                    out.push((mode, level, Some((p.id, p.current)), 1));
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn options(
+        &self,
+        base: u8,
+        pools: &[Pool],
+        stats: &RuntimeStatistics,
+        data: &Value,
+        formula: Option<&Formula>,
+        char_level: u8,
+    ) -> Result<Vec<OptionView>> {
+        let ability = self.detail["ability"].as_str();
+        let value = |key: &str| {
+            stats
+                .values
+                .get(key)
+                .map(|v| v.value)
+                .filter(|n| n.is_finite() && n.fract() == 0.0 && n.abs() < 10000.0)
+                .map(|n| n as i32)
+        };
+        let modifier = ability.and_then(|a| value(&format!("ability.{a}.modifier")));
+        let bonus = modifier.zip(value("proficiency.bonus")).map(|(a, b)| a + b);
+        let edition = serde_json::from_value(self.detail["edition"].clone())
+            .map_err(|_| Problem::internal())?;
+        Ok(self
+            .modes(base, pools)
+            .into_iter()
+            .map(|(mode, level, pool, cost)| {
+                let (duration, concentration) =
+                    grimoria_compendium::magic::duration_at(data, level);
+                let free = !matches!(mode, Mode::Slot | Mode::Pact);
+                let mut components = data["components"].clone();
+                let component_mode = if self.item.is_some() {
+                    &self.detail["components"]
+                } else {
+                    &self.detail["freeComponents"]
+                };
+                if free && component_mode == "none" {
+                    components = json!({});
+                }
+                if free
+                    && component_mode == "without-material"
+                    && let Some(fields) = components.as_object_mut()
+                {
+                    fields.remove("material");
+                }
+                OptionView {
+                    spell: self.spell.clone(),
+                    spell_name: self.spell_name.clone(),
+                    source: self.source.clone(),
+                    source_name: self.name.clone(),
+                    mode,
+                    level,
+                    edition,
+                    resource_id: pool.map(|p| p.0),
+                    item_id: self.item,
+                    cost,
+                    remaining: pool.map(|p| p.1),
+                    available: pool.is_none_or(|p| p.1 >= u64::from(cost)),
+                    consume_item: self.uses_item,
+                    meta_profile: Default::default(),
+                    effective_level: level,
+                    applies_effect: false,
+                    attack_mode: "normal",
+                    attack_bonus_dice: vec![],
+                    ability: ability.map(str::to_owned),
+                    save_dc: self.detail["fixedDc"]
+                        .as_i64()
+                        .map(|n| n as i32)
+                        .or(bonus.map(|b| 8 + b)),
+                    attack_bonus: self.detail["fixedAttack"]
+                        .as_i64()
+                        .map(|n| n as i32)
+                        .or(bonus),
+                    formula: formula.and_then(|f| f.resolve(level, char_level, modifier)),
+                    casting_time: data["castingTime"].clone(),
+                    range: data["range"].clone(),
+                    duration: duration.clone(),
+                    components,
+                    concentration: concentration
+                        && !(free && self.detail["freeConcentration"] == "none"),
+                    focuses: vec![],
+                    target_limit: None,
+                    compatible_metamagic: Vec::new(),
+                }
+            })
+            .collect())
+    }
+}

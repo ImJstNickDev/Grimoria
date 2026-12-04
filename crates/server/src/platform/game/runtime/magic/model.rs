@@ -1,0 +1,149 @@
+use grimoria_compendium::{
+    builder::EntryRef,
+    magic::{Edition, Roll},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Mode {
+    Cantrip,
+    Ritual,
+    Slot,
+    Pact,
+    Resource,
+    Item,
+    DmException,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum Target {
+    #[serde(rename = "self")]
+    Caster,
+    Person {
+        id: Uuid,
+    },
+    Creature {
+        id: Uuid,
+    },
+    Description {
+        text: String,
+    },
+    Area {
+        text: String,
+    },
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Attestations {
+    #[serde(default)]
+    pub voice: bool,
+    #[serde(default)]
+    pub hands: bool,
+    #[serde(default)]
+    pub material: bool,
+    #[serde(default)]
+    pub ritual_time: bool,
+    #[serde(default)]
+    pub table_turn: bool,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct MetaChoices {
+    #[serde(default)]
+    pub target_indices: Vec<usize>,
+    pub from_damage: Option<grimoria_compendium::hit_points::DamageType>,
+    pub to_damage: Option<grimoria_compendium::hit_points::DamageType>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Selection {
+    pub spell: EntryRef,
+    pub source: EntryRef,
+    pub mode: Mode,
+    pub level: u8,
+    pub resource_id: Option<Uuid>,
+    pub item_id: Option<Uuid>,
+    #[serde(default)]
+    pub targets: Vec<Target>,
+    #[serde(default)]
+    pub allocations: Vec<u16>,
+    pub focus_id: Option<Uuid>,
+    pub material_id: Option<Uuid>,
+    #[serde(default)]
+    pub consume_optional_material: bool,
+    #[serde(default)]
+    pub attestations: Attestations,
+    #[serde(default)]
+    pub metamagic: Vec<EntryRef>,
+    #[serde(default)]
+    pub meta_choices: MetaChoices,
+    pub turn_pool: Option<String>,
+    pub recorded_action: Option<Uuid>,
+    pub reaction_id: Option<Uuid>,
+    pub exception_reason: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OptionView {
+    pub spell: EntryRef,
+    pub spell_name: String,
+    pub source: EntryRef,
+    pub source_name: String,
+    pub mode: Mode,
+    pub level: u8,
+    pub edition: Edition,
+    pub resource_id: Option<Uuid>,
+    pub item_id: Option<Uuid>,
+    pub cost: u32,
+    pub consume_item: bool,
+    pub remaining: Option<u64>,
+    pub available: bool,
+    pub ability: Option<String>,
+    pub save_dc: Option<i32>,
+    pub attack_bonus: Option<i32>,
+    pub attack_bonus_dice: Vec<crate::platform::game::effects::BonusDie>,
+    pub attack_mode: &'static str,
+    pub formula: Option<Roll>,
+    pub casting_time: Value,
+    pub components: Value,
+    pub range: Value,
+    pub duration: Value,
+    pub concentration: bool,
+    pub applies_effect: bool,
+    pub meta_profile: grimoria_compendium::magic::SpellTraits,
+    pub effective_level: u8,
+    pub focuses: Vec<Value>,
+    pub target_limit: Option<Value>,
+    pub compatible_metamagic: Vec<EntryRef>,
+}
+
+impl OptionView {
+    pub fn matches(&self, chosen: &Selection) -> bool {
+        self.source == chosen.source
+            && self.spell == chosen.spell
+            && self.level == chosen.level
+            && self.mode == chosen.mode
+            && self.resource_id == chosen.resource_id
+            && self.item_id == chosen.item_id
+    }
+
+    pub fn turn_pool(&self) -> Option<&'static str> {
+        if self.mode == Mode::Ritual {
+            return None;
+        }
+        match self.casting_time["unit"].as_str()? {
+            "action" => Some("action"),
+            "bonus-action" => Some("bonusAction"),
+            "reaction" => Some("reaction"),
+            _ => None,
+        }
+    }
+}

@@ -80,6 +80,16 @@ pub fn equipment_has_tag(mechanics: &Value, tag: &str) -> bool {
     }
 }
 
+pub fn casting_implement(mechanics: &Value) -> bool {
+    COMMON
+        .keys()
+        .filter(|tag| {
+            tag.starts_with("grimoria:focus/")
+                || tag.as_str() == "grimoria:equipment/component-pouch"
+        })
+        .any(|tag| equipment_has_tag(mechanics, tag))
+}
+
 fn compatible(membership: &Membership, kind: &str, data: &Value) -> bool {
     matches!(membership, Membership::Declared) || membership.matches(kind, data)
 }

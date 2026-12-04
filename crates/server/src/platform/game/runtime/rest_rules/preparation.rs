@@ -28,8 +28,8 @@ struct Spell {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in super::super) struct PreparedSpells {
-    class: EntryRef,
-    prepared: Vec<EntryRef>,
+    pub(in super::super) class: EntryRef,
+    pub(in super::super) prepared: Vec<EntryRef>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -39,7 +39,11 @@ struct SavedPreparation {
     baseline: BTreeSet<EntryRef>,
 }
 
-fn tracked_spells(report: &Value, class: &EntryRef, key: &str) -> Option<BTreeSet<EntryRef>> {
+pub(in super::super) fn tracked_spells(
+    report: &Value,
+    class: &EntryRef,
+    key: &str,
+) -> Option<BTreeSet<EntryRef>> {
     let track = format!("{}/{}", class.key(), key);
     if let Some(selected) = report["spellSelectionTracks"].get(&track) {
         return serde_json::from_value(selected.clone()).ok();

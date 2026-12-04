@@ -249,6 +249,8 @@ pub(super) struct Economy {
     pools: Vec<Pool>,
     used: BTreeMap<String, u32>,
     dash: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    recorded_payments: BTreeMap<String, (Uuid, i32)>,
 }
 
 #[derive(Default)]
@@ -296,6 +298,21 @@ impl Configuration {
 }
 
 impl Movement {
+    pub fn pool_id(&self) -> &str {
+        &self.pool_id
+    }
+
+    pub fn recordable_pool(&self) -> Option<&str> {
+        (matches!(self.operation, Operation::Spend)
+            && self.amount == 1
+            && self.choice.is_none()
+            && matches!(
+                self.pool_id.as_str(),
+                "action" | "actionSurge" | "bonusAction" | "reaction"
+            ))
+        .then_some(&self.pool_id)
+    }
+
     pub fn participant(&self) -> Uuid {
         self.participant_id
     }
@@ -449,6 +466,84 @@ impl Economy {
             && window.playable
             && (!requires_turn || window.own_turn)
             && used < pool.maximum
+    }
+
+    pub(super) fn record_payment(&mut self, pool: &str, command: Option<Uuid>, frontier: i32) {
+        self.recorded_payments.remove(pool);
+        if let Some(command) = command {
+            self.recorded_payments
+                .insert(pool.into(), (command, frontier));
+        }
+    }
+
+    pub(super) fn spell_payment(
+        &mut self,
+        participant_id: Uuid,
+        pool: &str,
+        recorded: Option<Uuid>,
+        frontier: i32,
+        window: &Window<'_>,
+        spend: bool,
+    ) -> Result<(Value, Option<u32>)> {
+        if !matches!(pool, "action" | "actionSurge" | "bonusAction" | "reaction")
+            || (pool == "actionSurge" && window.surge.is_none_or(|surge| surge.restrict_magic))
+        {
+            return Err(Problem::conflict(
+                "Questa disponibilità non consente il lancio.",
+            ));
+        }
+        let existing = self
+            .recorded_payments
+            .get(pool)
+            .filter(|(_, turn)| *turn == frontier)
+            .filter(|_| self.used.get(pool).copied().unwrap_or_default() > 0)
+            .map(|(id, _)| *id);
+        let pools = self.resolve(
+            self.speed(window),
+            window.tags,
+            window.surge,
+            !window.playable,
+        );
+        let definition = pools
+            .iter()
+            .find(|p| p.id == pool)
+            .ok_or_else(Problem::missing)?;
+        let current = window.running
+            && window.playable
+            && (pool == "reaction" || window.own_turn)
+            && definition.maximum > 0;
+        let available = self.can_spend(definition, window);
+        if !spend {
+            return Ok((
+                json!({"available":available,"recorded":existing.filter(|_| current)}),
+                None,
+            ));
+        }
+        if let Some(id) = recorded {
+            if existing != Some(id) || !current {
+                return Err(Problem::conflict(
+                    "L’azione registrata non può più essere associata al lancio.",
+                ));
+            }
+            self.recorded_payments.remove(pool);
+            self.changed();
+            return Ok((json!({"poolId":pool,"associatedCommandId":id}), None));
+        }
+        let result = self.apply(
+            Movement {
+                participant_id,
+                pool_id: pool.into(),
+                operation: Operation::Spend,
+                amount: 1,
+                reason: None,
+                confirm: true,
+                choice: None,
+            },
+            window,
+            false,
+        )?;
+        self.recorded_payments.remove(pool);
+        Ok(result)
     }
 
     pub(super) fn bonus_available(&self, window: &Window<'_>) -> bool {

@@ -32,6 +32,7 @@ pub(super) struct Context<'a> {
     pub actor: &'a GameActor,
     pub command_id: Option<Uuid>,
     pub running: bool,
+    pub frontier: i32,
     pub turn_members: Vec<Uuid>,
 }
 
@@ -303,6 +304,8 @@ async fn apply_economy(
 ) -> Result<Value> {
     let mechanics = Mechanics::load(tx, context, participant, true).await?;
     let mut economy = Economy::read(participant)?;
+    let recordable = input.recordable_pool().map(str::to_owned);
+    let pool_id = input.pool_id().to_owned();
     let (detail, resulting_surge) = economy.apply(
         input,
         &mechanics.window(context, participant),
@@ -312,8 +315,37 @@ async fn apply_economy(
         let character = uid(participant, "characterId").ok_or_else(Problem::internal)?;
         game::save_action_surge(tx, context.campaign, character, used).await?;
     }
+    economy.record_payment(
+        &pool_id,
+        recordable.and(context.command_id),
+        context.frontier,
+    );
     economy.store(participant);
     Ok(detail)
+}
+
+pub(super) async fn spell_payment(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &mut Value,
+    pool: &str,
+    recorded: Option<Uuid>,
+    spend: bool,
+) -> Result<Value> {
+    let mechanics = Mechanics::load(tx, context, participant, spend).await?;
+    let window = mechanics.window(context, participant);
+    let mut economy = Economy::read(participant)?;
+    let id = uid(participant, "id").ok_or_else(Problem::internal)?;
+    let (details, surge) =
+        economy.spell_payment(id, pool, recorded, context.frontier, &window, spend)?;
+    if spend {
+        if let Some(used) = surge {
+            let character = uid(participant, "characterId").ok_or_else(Problem::internal)?;
+            game::save_action_surge(tx, context.campaign, character, used).await?;
+        }
+        economy.store(participant);
+    }
+    Ok(details)
 }
 
 pub(super) async fn ability_bonus_available(
@@ -395,6 +427,25 @@ async fn edit_effect(
                 &changes,
             )
             .await?;
+        if sheet.effects.breaks_concentration()
+            && let Some(id) = game::concentration::current(tx, context.campaign, character).await?
+            && let Some(command) = context.command_id
+        {
+            game::concentration::finish(
+                tx,
+                context.actor,
+                game::concentration::End {
+                    campaign: context.campaign,
+                    character,
+                    id,
+                    session: Some(context.session),
+                    command,
+                    reason: "incapacitated",
+                    bump_caster: false,
+                },
+            )
+            .await?;
+        }
         changes
     } else {
         let mut effects = Effects::read(participant.get("ruleEffects"))?;
@@ -519,10 +570,30 @@ pub(super) async fn boundaries(
             economy.store(owner);
         }
     }
-    update_durations(tx, context, participants, |effects, _| {
-        effects.boundary(context.encounter, &members, boundary)
-    })
-    .await
+    update_durations(
+        tx,
+        context,
+        participants,
+        boundary == Boundary::Start,
+        |effects, _| effects.boundary(context.encounter, &members, boundary),
+    )
+    .await?;
+    if let Some(command) = context.command_id {
+        game::concentration::tick(
+            tx,
+            context.actor,
+            game::concentration::CombatDuration {
+                campaign: context.campaign,
+                encounter: context.encounter,
+                session: context.session,
+                command,
+                members: &members,
+                boundary,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn suspend(
@@ -531,16 +602,18 @@ pub(super) async fn suspend(
     participants: &mut [Value],
     removed: Option<Uuid>,
 ) -> Result<()> {
-    update_durations(tx, context, participants, |effects, id| {
+    update_durations(tx, context, participants, false, |effects, id| {
         effects.suspend(context.encounter, removed == Some(id), removed)
     })
-    .await
+    .await?;
+    game::concentration::suspend(tx, context.campaign, context.encounter, removed).await
 }
 
 async fn update_durations(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participants: &mut [Value],
+    at_start: bool,
     mut update: impl FnMut(&mut Effects, Uuid) -> Vec<game::effects::combat::Change>,
 ) -> Result<()> {
     let characters: Vec<_> = participants
@@ -565,6 +638,10 @@ async fn update_durations(
         let id = uid(participant, "id").ok_or_else(Problem::internal)?;
         let changes = update(&mut sheet.effects, id);
         if !changes.is_empty() {
+            sheet
+                .effects
+                .on_ended(tx, context.campaign, sheet.character, &changes, at_start)
+                .await?;
             sheet
                 .persist(
                     tx,

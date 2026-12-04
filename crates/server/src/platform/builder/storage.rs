@@ -303,6 +303,9 @@ pub(super) async fn sheet(
     if let Some(profile) = profile {
         build["profile"] = profile;
     }
+    if !mechanics_suspended {
+        crate::platform::game::effects::exhaustion::project_hit_points(&mut state)?;
+    }
     projection.redact(&mut state);
     crate::platform::game::effects::redact_turn_anchors(&mut state);
     if let Some(report) = &mut evaluation {
@@ -378,8 +381,11 @@ pub(in crate::platform) fn statistics_with_gear(
         evaluation,
         references,
     );
-    if inventory_active {
-        equipment::apply_statistics(&mut statistics, gear, evaluation, build);
+    if inventory_active
+        || (build["equipped"].as_array().is_none_or(Vec::is_empty)
+            && !crate::platform::game::effects::armor_formulas(state).is_empty())
+    {
+        equipment::apply_statistics(&mut statistics, gear, evaluation, build, state, references);
     }
     statistics
 }

@@ -57,3 +57,44 @@ fn scaling_uses_the_declared_axis_and_missing_modifiers_remain_unknown() {
     assert_eq!(spell.resolve(0, 4, Some(-2)).unwrap().bonus, -2);
     assert!(spell.resolve(0, 5, None).is_none());
 }
+
+#[test]
+fn upcast_duration_thresholds_replace_concentration_only_at_the_declared_level() {
+    use grimoria_compendium::magic::duration_at;
+    let mut spell = json!({"level":2,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
+        "components":{"verbal":true},"duration":{"kind":"timed","amount":1,"unit":"minute","endsOn":["elapsed","concentration-lost"]},"concentration":true,
+        "castDurationSteps":[{"at":4,"duration":{"kind":"timed","amount":8,"unit":"hour","endsOn":["elapsed"]},"concentration":false}]});
+    assert!(validate_data("spell", &spell, "/data").is_empty());
+    assert_eq!(duration_at(&spell, 3), (&spell["duration"], true));
+    assert_eq!(
+        duration_at(&spell, 5),
+        (&spell["castDurationSteps"][0]["duration"], false)
+    );
+    spell["castDurationSteps"][0]["at"] = json!(1);
+    assert!(!validate_data("spell", &spell, "/data").is_empty());
+}
+
+#[test]
+fn metamagic_eligibility_respects_scope_revisions_and_physical_dice() {
+    use grimoria_compendium::magic::{Alteration as A, Edition as E, SpellTraits};
+    let spell = json!({"range":{"kind":"distance","feet":30},"save":{"ability":"dex","success":"half"},
+        "castTargetLimit":{"kind":"recipients","scale":"castLevel","steps":[{"at":1,"maximum":1},{"at":2,"maximum":2}]},
+        "castTraits":{"version":1,"singleCreature":true,"damageTypes":["fire","force"]}});
+    let single = SpellTraits::read(&spell, 1, 1, Some(3));
+    assert!(single.permits(A::Twinned, E::Classic));
+    assert!(single.permits(A::Twinned, E::Revised));
+    assert!(single.permits(A::Transmuted, E::Revised));
+    assert!(single.permits(A::Careful, E::Revised));
+    assert!(!single.permits(A::Seeking, E::Revised));
+    let multiple = SpellTraits::read(&spell, 2, 1, Some(3));
+    assert!(!multiple.permits(A::Twinned, E::Classic));
+    assert!(
+        !SpellTraits::read(
+            &json!({"castTraits":{"version":1,"damageTypes":["force"]}}),
+            1,
+            1,
+            None
+        )
+        .permits(A::Transmuted, E::Classic)
+    );
+}

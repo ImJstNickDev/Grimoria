@@ -534,7 +534,8 @@ pub(in crate::platform::game) async fn end_on_equipment_change(
     actor: &GameActor,
     sheet: &mut super::super::inventory::Sheet,
 ) -> Result<usize> {
-    if effects::active_activations(&sheet.state)?.is_empty() {
+    let formulas = effects::armor_formulas(&sheet.state);
+    if formulas.is_empty() && effects::active_activations(&sheet.state)?.is_empty() {
         return Ok(0);
     }
     let inventory = equipment::sheet_items(tx, campaign, sheet.id).await?;
@@ -552,7 +553,19 @@ pub(in crate::platform::game) async fn end_on_equipment_change(
     )
     .await?;
     let incapacity = incapacitated(&sheet.state)?;
-    end_invalid(
+    let removed = if !formulas.is_empty()
+        && gear.iter().any(|i| {
+            i.equipped
+                && grimoria_compendium::semantic::equipment_has_tag(
+                    &i.definition["mechanics"],
+                    grimoria_compendium::semantic::ARMOR,
+                )
+        }) {
+        effects::remove_unarmored_formulas(&mut sheet.state)?.len()
+    } else {
+        0
+    };
+    let activations = end_invalid(
         &mut sheet.state,
         &Facts {
             gear: Some(&gear),
@@ -560,5 +573,6 @@ pub(in crate::platform::game) async fn end_on_equipment_change(
             incapacitated: incapacity,
             statistics: None,
         },
-    )
+    )?;
+    Ok(removed + activations)
 }

@@ -61,6 +61,72 @@ fn validator(kind: &str) -> Option<&'static Validator> {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    for (index, option) in data["itemCasting"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if option["baseLevel"].as_u64() > option["maxLevel"].as_u64() {
+            return vec![ValidationError::new(
+                format!("{path}/itemCasting/{index}/maxLevel"),
+                "invalid_cast_range",
+                "Il livello massimo è inferiore al livello iniziale.",
+            )];
+        }
+    }
+    if data.get("castReaction").is_some()
+        && (data.pointer("/castingTime/unit").and_then(Value::as_str) != Some("reaction")
+            || data.pointer("/castingTime/amount").and_then(Value::as_u64) != Some(1))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/castReaction"),
+            "invalid_reaction_time",
+            "La fonte richiede un tempo di lancio di una reazione.",
+        )];
+    }
+    if let Some(steps) = data
+        .pointer("/castTargetLimit/steps")
+        .and_then(Value::as_array)
+    {
+        let character = data
+            .pointer("/castTargetLimit/scale")
+            .is_some_and(|s| s == "characterLevel");
+        let (first, last) = if character {
+            (Some(1), 20)
+        } else {
+            (data["level"].as_u64(), 9)
+        };
+        if steps.first().and_then(|s| s["at"].as_u64()) != first
+            || steps
+                .windows(2)
+                .any(|s| s[1]["at"].as_u64() <= s[0]["at"].as_u64())
+            || steps
+                .last()
+                .and_then(|s| s["at"].as_u64())
+                .is_none_or(|n| n > last)
+        {
+            return vec![ValidationError::new(
+                format!("{path}/castTargetLimit"),
+                "invalid_cast_threshold",
+                "Controlla la soglia iniziale, l’ordinamento e il livello massimo dei bersagli.",
+            )];
+        }
+    }
+    if let Some(steps) = data["castDurationSteps"].as_array() {
+        let mut previous = data["level"].as_u64().unwrap_or(0);
+        for (index, step) in steps.iter().enumerate() {
+            let at = step["at"].as_u64().unwrap_or(0);
+            if at <= previous {
+                return vec![ValidationError::new(
+                    format!("{path}/castDurationSteps/{index}/at"),
+                    "invalid_cast_threshold",
+                    "Le soglie devono crescere a partire dal livello base.",
+                )];
+            }
+            previous = at;
+        }
+    }
     if let Some(formula) = data.get("castFormula") {
         let validated = serde_json::from_value::<crate::magic::Formula>(formula.clone())
             .map_err(|_| "Formula del tiro fisico non valida.")

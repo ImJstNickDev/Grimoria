@@ -52,10 +52,10 @@ pub(super) struct Pool {
     pub id: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     key: Option<String>,
-    kind: String,
+    pub(super) kind: String,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    slot_level: Option<u8>,
+    pub(super) slot_level: Option<u8>,
     pub current: u64,
     pub maximum: u64,
     recoverable: u64,
@@ -66,7 +66,7 @@ pub(super) struct Pool {
     recoveries: Vec<Recovery>,
     sources: Vec<EntryRef>,
     #[serde(skip)]
-    charge_item: Option<Uuid>,
+    pub(super) charge_item: Option<Uuid>,
 }
 
 impl Pool {
@@ -254,6 +254,7 @@ pub(super) fn visible_pools(
             {
                 recoveries = match localized.and_then(|pin| pin.resource_full_recovery.as_deref()) {
                     Some("short-rest") => &[FULL_SHORT],
+                    Some("short-or-long-rest") => &[FULL_SHORT, FULL_LONG],
                     Some("long-rest") => &[FULL_LONG],
                     _ => &[],
                 };
@@ -510,6 +511,30 @@ pub(super) fn update_balance(
         json!({"resourceId":pool.id,"current":pool.current,"maximum":pool.maximum}),
         json!({"resourceId":pool.id,"current":next.0,"maximum":next.1}),
     ))
+}
+
+/// A slot retained after an interrupted cast is the original payment, including
+/// a temporary slot. A full pool after an intervening recovery stays full.
+pub(super) fn retain_cast_slot(
+    pools: &[Pool],
+    state: &mut Value,
+    id: Uuid,
+    temporary: bool,
+) -> Result<()> {
+    let pool = pools
+        .iter()
+        .find(|p| p.id == id && matches!(p.kind.as_str(), "spellSlot" | "pactSlot"))
+        .ok_or_else(Problem::missing)?;
+    if pool.current < pool.maximum {
+        let row = resource_row(state, pool)?;
+        row["current"] = json!(pool.current + 1);
+        let capacity = row["extraCapacity"].as_u64().unwrap_or_default();
+        let unspent = row["extraUnspent"].as_u64().unwrap_or_default();
+        if temporary && unspent < capacity {
+            row["extraUnspent"] = json!(unspent + 1);
+        }
+    }
+    Ok(())
 }
 
 fn validate_hit_dice_limit(state: &Value, id: Uuid, replacement: u32) -> Result<()> {
