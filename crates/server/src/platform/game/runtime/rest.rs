@@ -6,6 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
+use grimoria_compendium::builder::EntryRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json as DbJson};
@@ -13,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, LockedSheet, RuntimeAction, Tx, begin,
+    CommandMeta, GameActor, GameEvent, LockedSheet, RuntimeAction, Tx, begin_mechanics,
     changed_for_character, complete, lock_sheets, policy, read_private, record_event,
     require_enrollment, reserve,
     resources::{self, WILD_RESURGENCE, active_capability},
@@ -181,7 +182,7 @@ async fn roster(
     Path(campaign): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Json<Roster>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
@@ -289,7 +290,7 @@ async fn declare(
     input: std::result::Result<Json<DeclareInput>, JsonRejection>,
 ) -> Result<Json<Value>> {
     let Json(input) = input.map_err(|_| Problem::bad("Controlla i dati del riposo."))?;
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
@@ -599,6 +600,7 @@ pub(in crate::platform::game) struct RestHistoryVisibility {
     resources: BTreeSet<Uuid>,
     portent: bool,
     conversion: bool,
+    visible_references: BTreeSet<EntryRef>,
 }
 
 impl RestHistoryVisibility {
@@ -610,6 +612,7 @@ impl RestHistoryVisibility {
                 .collect(),
             portent: rest_rules::portent_count(sheet, references).is_some(),
             conversion: active_capability(&sheet.report, references, WILD_RESURGENCE).is_some(),
+            visible_references: references.iter().map(resources::entry_reference).collect(),
         }
     }
 
@@ -626,6 +629,15 @@ impl RestHistoryVisibility {
         let Some(delta) = delta.as_object_mut() else {
             return;
         };
+        if let Some(choices) = delta.get_mut("restChoices").and_then(Value::as_array_mut) {
+            choices.retain(|row| {
+                resources::read_reference(&row["source"])
+                    .is_some_and(|reference| self.visible_references.contains(&reference))
+                    && (row["option"].is_null()
+                        || resources::read_reference(&row["option"])
+                            .is_some_and(|reference| self.visible_references.contains(&reference)))
+            });
+        }
         if !self.portent {
             delta.remove("portent");
         }
@@ -745,7 +757,7 @@ async fn character_view(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<CharacterView>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
     sheet.state = super::equipment::legacy_pool_state(&mut tx, character, &sheet.state).await?;
@@ -796,6 +808,15 @@ async fn character_view(
                 && choice.retain_resources(&visibility.resources)
                 && choice.retain_visible(&references)
                 && rest_rules::refresh_preparation_choice(
+                    &mut tx,
+                    campaign,
+                    kind,
+                    &sheet,
+                    &references,
+                    &mut choice,
+                )
+                .await?
+                && rest_rules::rest_choice::refresh(
                     &mut tx,
                     campaign,
                     kind,
@@ -900,7 +921,8 @@ fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
         // The Dungeon Master already declared the rest that granted this opportunity.
         Choice::AcknowledgePreparation { .. }
         | Choice::PrepareSpells { .. }
-        | Choice::GrantResourceful { .. } => true,
+        | Choice::GrantResourceful { .. }
+        | Choice::RestChoice { .. } => true,
     }
 }
 
@@ -925,7 +947,7 @@ async fn resolve(
 ) -> Result<Json<Value>> {
     let Json(input) =
         input.map_err(|_| Problem::bad("Controlla i dati della scelta di riposo."))?;
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
     let access = sheet.playable(&mut tx).await?;
@@ -1003,18 +1025,40 @@ async fn resolve(
         Resolution::PrepareSpells { changes } => json!({
             "kind":"prepareSpells", "classesChanged":changes.len(),
         }),
+        Resolution::RestChoice { proficiencies, .. } => json!({
+            "kind": "restChoice", "proficiencyCount": proficiencies.len(),
+        }),
         selection => serde_json::to_value(selection).map_err(|_| Problem::internal())?,
     };
     let mut private = read_private(&mut tx, character).await?;
-    let outcome = rest_rules::resolve(
+    let before = rest_rules::rest_choice::summarize(&sheet.state);
+    let outcome = if rest_rules::rest_choice::apply(
+        &mut tx,
+        campaign,
         kind,
-        row.edition.0,
         &mut sheet,
-        &mut private,
         &references,
         &choice,
-        input.resolution,
-    )?;
+        &input.resolution,
+    )
+    .await?
+    {
+        Outcome {
+            before: json!({"restChoices": before}),
+            after: json!({"restChoices": rest_rules::rest_choice::summarize(&sheet.state)}),
+            pending: Vec::new(),
+        }
+    } else {
+        rest_rules::resolve(
+            kind,
+            row.edition.0,
+            &mut sheet,
+            &mut private,
+            &references,
+            &choice,
+            input.resolution,
+        )?
+    };
     let change = Changes::from_outcome(&outcome);
     row.changes.extend(&change)?;
     let revision = save_outcome(&mut tx, campaign, &sheet, &private, &outcome).await?;

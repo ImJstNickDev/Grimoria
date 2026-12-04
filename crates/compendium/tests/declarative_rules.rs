@@ -1,0 +1,207 @@
+use grimoria_compendium::{parse_pack, validate_relations};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn fixture() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/fixtures/resonance.json"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn imports_a_pack_defined_ability_and_shield() {
+    let pack = parse_pack(&fixture()).unwrap();
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+}
+
+#[test]
+fn rejects_unknown_operations_versions_and_categories() {
+    for (pointer, value) in [
+        ("/entries/0/data/rules/version", json!(2)),
+        (
+            "/entries/0/data/rules/contributions/0/value/op",
+            json!("eval"),
+        ),
+        (
+            "/entries/0/data/rules/requires/term/tag",
+            json!("grimoria:equipment/unknown"),
+        ),
+        (
+            "/entries/1/data/semanticTags/0",
+            json!("demo.other:material/bronze"),
+        ),
+        (
+            "/entries/1/data/semanticTags/0",
+            json!("grimoria:armor/heavy"),
+        ),
+        (
+            "/entries/2/data/semanticCategory",
+            json!("grimoria:equipment/shield"),
+        ),
+    ] {
+        let mut input = fixture();
+        *input.pointer_mut(pointer).unwrap() = value;
+        assert!(parse_pack(&input).is_err(), "{pointer}");
+    }
+}
+
+#[test]
+fn three_values_preserve_undecided_facts_and_arithmetic_checks_overflow() {
+    use grimoria_compendium::{
+        builder::Ability,
+        rules::{Context, EvalError, Expr, Predicate, Truth},
+    };
+    struct Unobserved;
+    impl Context for Unobserved {
+        fn ability_modifier(&self, _: Ability) -> Option<i32> {
+            None
+        }
+        fn equipped_tag(&self, _: &str) -> Truth {
+            Truth::Unknown
+        }
+        fn incapacitated(&self) -> Truth {
+            Truth::False
+        }
+    }
+    let unknown = json!({"op":"equippedTag","tag":"grimoria:equipment/shield"});
+    let no = json!({"op":"incapacitated"});
+    let yes = json!({"op":"not","term":no});
+    for (definition, expected) in [
+        (json!({"op":"not","term":unknown}), Truth::Unknown),
+        (json!({"op":"all","terms":[unknown,no]}), Truth::False),
+        (json!({"op":"any","terms":[no,unknown]}), Truth::Unknown),
+        (json!({"op":"any","terms":[unknown,yes]}), Truth::True),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<Predicate>(definition)
+                .unwrap()
+                .evaluate(&Unobserved),
+            expected
+        );
+    }
+    let overflow = json!({"op":"add","left":{"op":"constant","value":i32::MAX},"right":{"op":"constant","value":1}});
+    assert_eq!(
+        serde_json::from_value::<Expr>(overflow.clone())
+            .unwrap()
+            .evaluate(&Unobserved),
+        Err(EvalError::Overflow)
+    );
+    let mut invalid = fixture();
+    invalid["entries"][0]["data"]["rules"]["contributions"][0]["value"] = overflow;
+    assert!(parse_pack(&invalid).is_err());
+    let mut deep = no;
+    for _ in 0..18 {
+        deep = json!({"op":"not","term":deep});
+    }
+    invalid["entries"][0]["data"]["rules"]["requires"] = deep;
+    assert!(
+        parse_pack(&invalid)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.code == "rule_complexity")
+    );
+}
+
+#[test]
+fn shields_share_classification_and_keep_their_own_numeric_profiles() {
+    use grimoria_compendium::semantic::{SHIELD, base_data, equipment_has_tag};
+    let pack = parse_pack(&fixture()).unwrap();
+    let bronze = json!({"kind":"shield","data":pack.entries[1].data});
+    let magic =
+        json!({"kind":"magic-item","baseKind":"shield","baseData":{"armorBonus":2},"data":{}});
+    assert!(equipment_has_tag(&bronze, SHIELD) && equipment_has_tag(&magic, SHIELD));
+    assert!(equipment_has_tag(&bronze, "demo.atelier:material/bronze"));
+    assert!(!equipment_has_tag(&magic, "demo.atelier:material/bronze"));
+    assert_eq!(base_data(&bronze)["armorBonus"], 3);
+    assert_eq!(base_data(&magic)["armorBonus"], 2);
+    assert!(!equipment_has_tag(&bronze, "grimoria:armor/heavy"));
+}
+
+#[test]
+fn acquired_pack_class_grants_the_ability_and_its_recoverable_pool() {
+    use grimoria_compendium::builder::{BuilderInput, CatalogEntry, EntryRef, evaluate};
+    let pack = parse_pack(&fixture()).unwrap();
+    let catalog: Vec<_> = pack
+        .entries
+        .iter()
+        .map(|e| CatalogEntry {
+            reference: EntryRef {
+                entry_id: e.id.clone(),
+                pack_id: pack.manifest.id.clone(),
+                pack_version: pack.manifest.version.clone(),
+                revision: e.revision,
+            },
+            kind: e.kind.clone(),
+            edition: "system".into(),
+            name: e.translations["en"].name.clone(),
+            data: e.data.clone(),
+            relations: e.relations.clone(),
+            dependencies: BTreeMap::new(),
+            homebrew: true,
+            selectable: true,
+        })
+        .collect();
+    let class = catalog
+        .iter()
+        .find(|e| e.kind == "class")
+        .unwrap()
+        .reference
+        .clone();
+    let input = BuilderInput {
+        classes: vec![class],
+        ..BuilderInput::default()
+    };
+    let result = serde_json::to_value(evaluate(&catalog, &input)).unwrap();
+    assert!(
+        result["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["benefit"]["entry"]["entryId"] == "feature.testatelier.resonance")
+    );
+    let pool = result["stats"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entry"]["entryId"] == "resource.testatelier.spark")
+        .unwrap();
+    assert_eq!(pool["maximum"], 2);
+    assert_eq!(pool["recovery"], "long-rest");
+}
+
+#[test]
+fn published_registry_and_import_grammar_agree() {
+    let registry: Value =
+        serde_json::from_str(include_str!("../../../contracts/rules/registry.v1.json")).unwrap();
+    let schema: Value =
+        serde_json::from_str(grimoria_compendium::domain_schema::DATA_SCHEMA).unwrap();
+    let defs = &schema["$defs"];
+    assert_eq!(
+        registry["version"],
+        defs["ruleDefinition"]["properties"]["version"]["const"]
+    );
+    assert_eq!(
+        registry["primitives"]["trigger"],
+        json!(["activate", "effectApplied"])
+    );
+    for (name, kind) in [("predicate", "rulePredicate"), ("expression", "ruleExpr")] {
+        let operations: std::collections::BTreeSet<_> = defs[kind]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|branch| branch["properties"]["op"]["const"].as_str().unwrap())
+            .collect();
+        let declared = registry["primitives"][name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        assert_eq!(operations, declared);
+    }
+    assert_eq!(
+        registry["limits"]["contributions"],
+        defs["ruleDefinition"]["properties"]["contributions"]["maxItems"]
+    );
+}

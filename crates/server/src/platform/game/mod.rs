@@ -60,6 +60,16 @@ pub(crate) async fn begin<'a>(
     Ok((tx, actor))
 }
 
+pub(in crate::platform) async fn begin_mechanics<'a>(
+    pool: &'a PgPool,
+    headers: &HeaderMap,
+    campaign: Uuid,
+) -> Result<(Tx<'a>, GameActor)> {
+    let (mut tx, actor) = begin(pool, headers, campaign).await?;
+    super::catalog::provenance::ensure_safe(&mut tx, campaign).await?;
+    Ok((tx, actor))
+}
+
 /// A campaign-wide settings write must take the exclusive lease up front.
 pub(crate) async fn begin_dm_write<'a>(
     pool: &'a PgPool,

@@ -1,4 +1,5 @@
 //! An encounter owns initiative and creature instances. Character state stays in its domain.
+mod activation;
 mod commands;
 mod initiative;
 mod library;
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
+pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -181,6 +183,12 @@ async fn encounter(
     let s = load(&mut tx, campaign, Some(id), false)
         .await?
         .ok_or_else(Problem::missing)?;
+    let suspended = !super::catalog::provenance::conflicts(&mut tx, campaign)
+        .await?
+        .is_empty();
+    if suspended && s.enc.phase != Phase::Concluded {
+        return Err(super::catalog::provenance::problem());
+    }
     let result = projection::read(
         &mut tx,
         &Scope {
@@ -189,6 +197,7 @@ async fn encounter(
             cmd: None,
         },
         &s,
+        !suspended,
     )
     .await?;
     tx.commit().await?;
@@ -201,6 +210,12 @@ async fn snapshot(
     h: HeaderMap,
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    let suspended = !super::catalog::provenance::conflicts(&mut tx, campaign)
+        .await?
+        .is_empty();
+    if suspended && !actor.is_dm {
+        return Err(super::catalog::provenance::problem());
+    }
     let scope = Scope {
         campaign,
         actor: &actor,
@@ -214,8 +229,10 @@ async fn snapshot(
              ORDER BY ended_at DESC,id DESC LIMIT 30").bind(campaign).fetch_all(&mut *tx).await?;
         out["concluded"] = json!(concluded);
     }
-    if let Some(s) = load(&mut tx, campaign, None, false).await? {
-        out["active"] = projection::read(&mut tx, &scope, &s).await?;
+    if suspended {
+        out["mechanicsSuspended"] = json!(true);
+    } else if let Some(s) = load(&mut tx, campaign, None, false).await? {
+        out["active"] = projection::read(&mut tx, &scope, &s, true).await?;
     }
     tx.commit().await?;
     Ok(Json(out))
@@ -227,7 +244,7 @@ async fn command(
     Json(c): Json<Command>,
 ) -> Result<Json<Value>> {
     runtime_timing::command("received", c.command_id, None);
-    let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    let (mut tx, actor) = game::begin_mechanics(&db, &h, campaign).await?;
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
     if !actor.is_dm && c.kind != "economy" {
         return Err(Problem::forbidden());
@@ -393,7 +410,7 @@ async fn preview(
     h: HeaderMap,
     Json(c): Json<Preview>,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    let (mut tx, actor) = game::begin_mechanics(&db, &h, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::missing());
     }

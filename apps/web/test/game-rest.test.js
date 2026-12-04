@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { declarationParticipants, physicalRolls } from '../src/game/rest/model.ts';
+import { choiceResolution, declarationParticipants, physicalRolls } from '../src/game/rest/model.ts';
 
 const row = (characterId, short = []) => ({characterId, name: characterId, revision: 3, short, long: []});
 const roster = [row('A'), row('B', [{message: 'Requisito mancante', canOverride: true}]), row('C', [{canOverride: false}])];
@@ -86,4 +86,23 @@ test('meditation confirmation has no editable balance or die roll', async () => 
 test('Resourceful requests only the authoritative rest grant', async () => {
   const {choiceResolution} = await import('../src/game/rest/model.ts');
   assert.deepEqual(choiceResolution({kind:'grantResourceful'},{}),{kind:'grantResourceful'});
+});
+
+
+test('a rest choice can keep its current option and requires distinct temporary training', () => {
+  const ref = entryId => ({packId:'demo.core',packVersion:'1.0.0',entryId,revision:1});
+  const first = ref('equipment.demo.first');
+  const second = ref('weapon.demo.second');
+  const firstKey = 'demo.core/1.0.0/equipment.demo.first/1';
+  const secondKey = 'demo.core/1.0.0/weapon.demo.second/1';
+  const choice = {kind:'restChoice',plan:{
+    current:'first',options:[{key:'first',reference:ref('option.demo.first')},{key:'second',reference:ref('option.demo.second')}],
+    candidates:[{reference:first},{reference:second}],proficiencyCount:2,
+  }};
+  assert.equal(choiceResolution(choice,{}),null);
+  assert.deepEqual(choiceResolution(choice,{},true),{kind:'restChoice',confirmed:true,option:'first',proficiencies:[]});
+  assert.equal(choiceResolution(choice,{'training-0':firstKey},true),null);
+  assert.equal(choiceResolution(choice,{'training-0':firstKey,'training-1':firstKey},true),null);
+  assert.deepEqual(choiceResolution(choice,{restOption:'second','training-0':firstKey,'training-1':secondKey},true),
+    {kind:'restChoice',confirmed:true,option:'second',proficiencies:[first,second]});
 });

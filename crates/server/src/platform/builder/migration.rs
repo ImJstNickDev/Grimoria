@@ -255,6 +255,21 @@ fn state_reference_paths(state: &Value) -> Vec<String> {
             paths.extend((0..rows.len()).map(|index| format!("/{field}/{index}{suffix}")));
         }
     }
+    for (index, choice) in state["restChoices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for field in ["source", "feature", "option"] {
+            paths.push(format!("/restChoices/{index}/{field}"));
+        }
+        if let Some(proficiencies) = choice["proficiencies"].as_array() {
+            paths.extend(
+                (0..proficiencies.len()).map(|i| format!("/restChoices/{index}/proficiencies/{i}")),
+            );
+        }
+    }
     for (index, preparation) in state["restPreparedSpells"]
         .as_array()
         .into_iter()
@@ -550,6 +565,33 @@ async fn apply(
         .any(|reference| targets.find_active(reference).is_none())
     {
         return Err(selection_conflict());
+    }
+    for effect in sheet.state["effects"].as_array_mut().into_iter().flatten() {
+        let Some(old) = effect.get("reference").filter(|r| !r.is_null()) else {
+            continue;
+        };
+        let Some(next) = mapping.get(&read_reference(old)?) else {
+            continue;
+        };
+        if effect["operational"] != true {
+            continue;
+        }
+        let entry = targets.find_active(next).ok_or_else(selection_conflict)?;
+        let definition = entry.engine.data.get("rules");
+        if effect["definition"]["trigger"] == "activate" {
+            if definition != effect.get("definition") {
+                return Err(Problem::conflict(
+                    "Termina la capacità prima di migrare una definizione di attivazione cambiata.",
+                ));
+            }
+        } else if let Some(definition) = definition {
+            if definition["trigger"] != "effectApplied" {
+                return Err(selection_conflict());
+            }
+            effect["definition"] = definition.clone();
+        } else if let Some(object) = effect.as_object_mut() {
+            object.remove("definition");
+        }
     }
     remap_build(&mut sheet.build.0, &mapping)?;
     remap_state(

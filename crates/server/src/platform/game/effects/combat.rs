@@ -179,6 +179,37 @@ impl Effects {
         })
     }
 
+    pub(crate) async fn apply_edit(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        character: Option<Uuid>,
+        edit: Edit,
+    ) -> Result<Vec<Change>> {
+        let changes_definition = matches!(edit, Edit::Apply(_) | Edit::Correct(..));
+        let mut primary = self.edit(edit)?;
+        if changes_definition && let Some(next) = primary.next.as_mut() {
+            declarative::hydrate(tx, campaign, character, primary.previous.as_ref(), next).await?;
+            let applied = self
+                .0
+                .iter_mut()
+                .find(|e| e.id == next.id)
+                .ok_or_else(Problem::internal)?;
+            applied.definition = next.definition.clone();
+        }
+        let mut changes = vec![primary];
+        changes.extend(
+            declarative::end_incompatible(&mut self.0)
+                .into_iter()
+                .map(|previous| Change {
+                    kind: "character.effect_ended",
+                    previous: Some(previous),
+                    next: None,
+                }),
+        );
+        Ok(changes)
+    }
+
     pub(crate) fn boundary(
         &mut self,
         encounter: Uuid,

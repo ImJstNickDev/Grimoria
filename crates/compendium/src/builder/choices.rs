@@ -33,6 +33,7 @@ struct Group {
     label: Option<String>,
     step: Option<ChoiceStep>,
     equipment: Option<bool>,
+    ability_increase_cap: Option<u8>,
     #[serde(default)]
     dynamic: bool,
 }
@@ -46,6 +47,8 @@ struct OptionRule {
     resolved_entry: Option<EntryRef>,
     #[serde(skip)]
     specialization: Option<proficiencies::Selection>,
+    #[serde(skip)]
+    ability_increase_cap: Option<u8>,
     exclude_track: Option<String>,
     requires_track: Option<String>,
     #[serde(default)]
@@ -1002,6 +1005,9 @@ impl<'a> Evaluation<'a> {
                         })
                         .collect();
                 }
+                for option in &mut rule.options {
+                    option.ability_increase_cap = rule.ability_increase_cap;
+                }
                 let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
                 if self.choice_keys.insert(id.clone()) {
                     let parent = self.choice_parents.get(scope);
@@ -1067,6 +1073,57 @@ impl<'a> Evaluation<'a> {
                 })
     }
 
+    fn ability_increase_issue(
+        &self,
+        option: &OptionRule,
+        path: &str,
+        scores: &BTreeMap<String, i32>,
+    ) -> Option<Diagnostic> {
+        let cap = option.ability_increase_cap?;
+        if self.input.abilities.is_none() && self.level <= self.baseline {
+            // A transcription records the score after past advances.
+            return None;
+        }
+        let mut increases = [0.0; 6];
+        for (index, amount) in option.grants.iter().filter_map(origin::grant_increase) {
+            increases[index] += amount;
+        }
+        let mut previous = [0.0; 6];
+        if let Some(selected) = self.retained.get(path).and_then(|values| values.first())
+            && let Some(group) = self
+                .choices
+                .iter()
+                .find(|choice| choice.id == path && choice.rule.max == 1)
+            && let Some(old) = group.rule.options.iter().find(|row| row.id == *selected)
+        {
+            for (index, amount) in old.grants.iter().filter_map(origin::grant_increase) {
+                previous[index] += amount;
+            }
+        }
+        for (index, amount) in increases
+            .into_iter()
+            .enumerate()
+            .filter(|(_, amount)| *amount > 0.0)
+        {
+            if let Some(&score) = scores.get(origin::ABILITIES[index]) {
+                if f64::from(score) - previous[index] + amount > f64::from(cap) {
+                    return Some(issue(
+                        path,
+                        "ability_increase_cap",
+                        format!("Questo aumento porterebbe una caratteristica oltre {cap}."),
+                    ));
+                }
+            } else if self.baseline > 0 {
+                return Some(issue(
+                    path,
+                    "ability_score_required",
+                    "Registra i punteggi attuali della scheda prima di applicare questo aumento.",
+                ));
+            }
+        }
+        None
+    }
+
     fn option_issues(
         &self,
         source: &CatalogEntry,
@@ -1111,9 +1168,16 @@ impl<'a> Evaluation<'a> {
                     "Questa Maestria richiede la competenza corrispondente.",
                 ));
             }
-            if (option.exclude_owned && !proficiencies::direct(&row.kind)
-                || row.kind == "feat" && row.data["repeatable"] != true)
-                && self.acquired.contains(&row.reference)
+            let same_feat_owned = row.kind == "feat"
+                && row.data["repeatable"] != true
+                && self.acquired.iter().any(|reference| {
+                    reference.pack_id == row.reference.pack_id
+                        && reference.entry_id == row.reference.entry_id
+                });
+            if same_feat_owned
+                || (option.exclude_owned
+                    && !proficiencies::direct(&row.kind)
+                    && self.acquired.contains(&row.reference))
             {
                 problems.push(issue(
                     path,
@@ -1159,6 +1223,7 @@ impl<'a> Evaluation<'a> {
             problems.extend(self.entry_issues(row, path));
         }
         let scores = self.scores();
+        problems.extend(self.ability_increase_issue(option, path, &scores));
         problems.extend(self.predicates(&scores).check_values(
             &source.reference,
             &option.prerequisites,

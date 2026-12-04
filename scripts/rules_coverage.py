@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Verify exact Compendium releases and report an explicitly scoped rules census."""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import file_digest
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+from rules_coverage_inventory import entity_digest, reconcile
+from rules_coverage_evidence import exact_entry, field, qualification
+
+LEVELS = ("L0", "L1", "L2", "L3", "L4")
+MODES = ("automatic", "interactive", "assisted", "manual-uncovered", "not-applicable")
+GAPS = ("uncensused", "unverified")
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def json_text(data):
+    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+def load_packs(root, index_paths):
+    packs = {}
+    for index_path in index_paths:
+        for pack_id, record in read(index_path).items():
+            key = pack_id, record["version"]
+            archive_path = root / record["path"]
+            if not archive_path.resolve().is_relative_to(root.resolve()):
+                raise ValueError(f"Archive outside corpus root: {key}")
+            archive_hash = digest(archive_path)
+            if archive_hash != record["sha256"]:
+                raise ValueError(f"Archive digest mismatch: {key}")
+            with ZipFile(archive_path) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+                entries = json.loads(archive.read("entries.json"))
+            if (manifest["id"], manifest["version"]) != key:
+                raise ValueError(f"Manifest identity mismatch: {key}")
+            if manifest["dependencies"] != record["dependencies"]:
+                raise ValueError(f"Manifest dependencies mismatch: {key}")
+            if len(entries) != record["counts"]["entries"]:
+                raise ValueError(f"Index entry count mismatch: {key}")
+            if key in packs and packs[key]["sha256"] != archive_hash:
+                raise ValueError(f"Conflicting archives for release: {key}")
+            packs[key] = {"manifest": manifest, "entries": entries, "sha256": archive_hash,
+                          "archive": archive_path}
+    if not packs:
+        raise ValueError("An exact pack index must contain at least one release")
+    for key in packs:
+        dependency_closure(key, packs)
+    return packs
+
+
+def dependency_closure(key, packs, trail=()):
+    if key in trail:
+        raise ValueError(f"Dependency cycle: {key}")
+    if key not in packs:
+        raise ValueError(f"Missing exact dependency: {key}")
+    closure = set()
+    for dependency in packs[key]["manifest"]["dependencies"]:
+        required = dependency["id"], dependency["version"]
+        closure.add(required)
+        closure.update(dependency_closure(required, packs, (*trail, key)))
+    return closure
+
+
+def validate_packs(cli, packs):
+    if len({key[0] for key in packs}) != len(packs):
+        raise ValueError("A campaign snapshot must select one release per pack")
+    entries = [row["id"] for pack in packs.values() for row in pack["entries"]]
+    if len(set(entries)) != len(entries):
+        raise ValueError("A campaign snapshot contains duplicate entry identifiers")
+
+    def validate(key):
+        arguments = [cli, "validate", packs[key]["archive"]]
+        closure = sorted(dependency_closure(key, packs))
+        with tempfile.TemporaryDirectory(prefix="grimoria-coverage-") as temporary:
+            if closure:
+                available = [{name: packs[dep][name] for name in ("manifest", "entries")} for dep in closure]
+                dependency_file = Path(temporary) / "dependencies.json"
+                dependency_file.write_text(json.dumps(available, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                arguments.append(dependency_file)
+            result = subprocess.run(arguments, check=False, capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError(f"Invalid archive or references {key}\n{result.stderr}{result.stdout}")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(validate, sorted(packs)))
+
+
+def by_id(items):
+    index = {item["id"]: item for item in items}
+    if len(index) != len(items):
+        raise ValueError("An identifier was declared more than once")
+    return index
+
+
+def has_field(value, pointer):
+    try:
+        return field(value, pointer) not in (None, {}, [], "")
+    except (KeyError, IndexError):
+        return False
+
+
+def exact_references(row):
+    return {(ref["pack"], ref["version"], ref["entry"], ref["revision"]) for ref in row["references"]}
+
+
+def reference_archives(references, packs):
+    return {f"{pack}@{version}": packs[(pack, version)]["sha256"] for pack, version, _, _ in references}
+
+
+def evaluate(obligation, entries, proofs, packs, artifact_root):
+    if obligation["mode"] not in MODES:
+        raise ValueError(f"Unknown operation mode: {obligation['mode']}")
+    if obligation["mode"] == "not-applicable" and not obligation.get("reason", "").strip():
+        raise ValueError(f"A reason is required for not-applicable: {obligation['id']}")
+    if not obligation["references"]:
+        raise ValueError(f"A censused obligation needs an exact source: {obligation['id']}")
+    field_checks = []
+    for ref in obligation["references"]:
+        row = entries.get((ref["pack"], ref["version"]), {}).get(ref["entry"])
+        if row is None or row["revision"] != ref["revision"]:
+            raise ValueError(f"Unknown entry or mismatched revision for {obligation['id']}: {ref}")
+        field_checks.extend(has_field(row, pointer) for pointer in ref.get("requiredPaths", []))
+    level = "L1" if field_checks and all(field_checks) else "L0"
+    requirements = obligation["requirements"]
+    if set(requirements) - set(LEVELS[2:]):
+        raise ValueError(f"Unknown evidence level for {obligation['id']}")
+    references = exact_references(obligation)
+    archives = reference_archives(references, packs)
+    missing = []
+    for previous, stage in zip(LEVELS[1:], LEVELS[2:]):
+        required = requirements.get(stage, [])
+        incomplete = [proof_id for proof_id in required
+                      if proofs.get(proof_id, {}).get("level") != stage
+                      or proofs[proof_id]["obligation"] != obligation["id"]
+                      or proofs[proof_id]["result"] != "passed"
+                      or exact_references(proofs[proof_id]) != references
+                      or proofs[proof_id].get("archives") != archives]
+        if stage == "L4" and level == previous and required and not incomplete:
+            fingerprints = {ref: entity_digest(exact_entry(entries, ref)) for ref in references}
+            kinds = {qualification(proofs[proof_id], obligation, entries, fingerprints, archives, artifact_root) for proof_id in required}
+            if kinds != {"source-review", "qualification-run"}:
+                incomplete = required
+        missing.extend(incomplete)
+        if level == previous and required and not incomplete:
+            level = stage
+    return {**obligation, "level": level, "missingProofs": sorted(set(missing))}
+
+
+def audit(packs, configuration, proofs, artifact_root=None):
+    if configuration["schemaVersion"] != 1:
+        raise ValueError("Unsupported coverage framework version")
+    entries = {key: by_id(pack["entries"]) for key, pack in packs.items()}
+    obligations = by_id(configuration["obligations"])
+    registry = by_id(proofs)
+    if any(row["level"] not in LEVELS[2:] or row["result"] not in ("passed", "failed")
+           or not row["description"].strip() for row in proofs):
+        raise ValueError("Invalid proof type, result or description")
+    for obligation in obligations.values():
+        for interaction in obligation["interactions"]:
+            if interaction == obligation["id"] or interaction not in obligations:
+                raise ValueError(f"Invalid interaction {interaction} in {obligation['id']}")
+    evaluated = [evaluate(row, entries, registry, packs, artifact_root) for _, row in sorted(obligations.items())]
+    gaps = sorted(configuration["sourceGaps"], key=lambda row: row["source"])
+    if any(row["status"] not in GAPS or not row["reason"].strip() for row in gaps):
+        raise ValueError("Each source gap needs a valid status and a reason")
+    if len({row["source"] for row in gaps}) != len(gaps):
+        raise ValueError("A source gap was declared more than once")
+    citations = configuration.get("textualCitations", {"selectedSource": 0, "externalSource": 0})
+    if set(citations) != {"selectedSource", "externalSource"} or any(type(count) is not int or count < 0 for count in citations.values()):
+        raise ValueError("Textual citation counts must be non-negative integers")
+    inventory = reconcile(packs, configuration, evaluated, artifact_root)
+    if configuration["mechanicalDenominatorKnown"] and not inventory["reconciled"]:
+        raise ValueError("An unreconciled scope cannot have a known denominator")
+    eligible = sum(row["mode"] != "not-applicable" for row in evaluated)
+    return {
+        "schemaVersion": 1,
+        "label": configuration["label"],
+        "provenance": configuration.get("provenance", {}),
+        "scope": {
+            "censusedObligations": len(evaluated),
+            "eligibleCensusedObligations": eligible,
+            "mechanicalDenominator": eligible if configuration["mechanicalDenominatorKnown"] else None,
+            "sourceGaps": gaps,
+            "textualCitations": citations,
+        },
+        "packs": [pack_summary(key, pack) for key, pack in sorted(packs.items())],
+        "obligations": evaluated,
+        "proofs": sorted(proofs, key=lambda row: row["id"]),
+        **inventory,
+    }
+
+
+def pack_summary(key, pack):
+    entries = pack["entries"]
+    relations = Counter(relation["kind"] for row in entries for relation in row["relations"])
+    return {
+        "id": key[0], "name": pack["manifest"].get("name", key[0]), "version": key[1], "sha256": pack["sha256"],
+        "dependencies": pack["manifest"]["dependencies"],
+        "entries": len(entries),
+        "kinds": dict(Counter(row["kind"] for row in entries)),
+        "structuredEntries": sum(bool(row["data"]) for row in entries),
+        "relations": dict(relations),
+        "variants": [{"entry": row["id"], "revision": row["revision"], "target": relation["target"]}
+                     for row in entries for relation in row["relations"] if relation["kind"] in ("variantOf", "revisionOf")],
+    }
+
+
+def public_summary(report):
+    scope, packs, obligations = (report[key] for key in ("scope", "packs", "obligations"))
+    return {
+        "schemaVersion": 1,
+        "inventory": {
+            "packs": len({pack["id"] for pack in packs}),
+            "releases": len(packs),
+            "entries": sum(pack["entries"] for pack in packs),
+            "structuredEntries": sum(pack["structuredEntries"] for pack in packs),
+            "variantLinks": sum(len(pack["variants"]) for pack in packs),
+            "dependencies": sum(len(pack["dependencies"]) for pack in packs),
+            "relations": sum(sum(pack["relations"].values()) for pack in packs),
+        },
+        "scope": {
+            "censusedObligations": scope["censusedObligations"],
+            "eligibleCensusedObligations": scope["eligibleCensusedObligations"],
+            "mechanicalDenominator": scope["mechanicalDenominator"],
+            **{status: sum(row["status"] == status for row in scope["sourceGaps"]) for status in GAPS},
+        },
+        "levels": {level: sum(row["level"] == level for row in obligations) for level in LEVELS},
+        "modes": {mode: sum(row["mode"] == mode for row in obligations) for mode in MODES},
+        "textualCitations": {location: scope["textualCitations"][location] for location in ("selectedSource", "externalSource")},
+        "missingProofObligations": sum(bool(row["missingProofs"]) for row in obligations),
+        "entityReviews": {status: sum(row["status"] == status for row in report["entities"])
+                          for status in ("reviewed", "consultative", "unreviewed", "stale")},
+        "legacyRegister": {status: sum(row["status"] == status for row in report["legacyRegister"])
+                           for status in ("reviewed", "partly-linked", "unreconciled", "out-of-scope")},
+        "backlog": report["backlog"],
+    }
+
+
+def dashboard(current, history):
+    template = Path(__file__).with_name("rules_coverage_dashboard.html").read_text(encoding="utf-8")
+    payload = json.dumps([current, *history], ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    return template.replace("{{REPORTS}}", payload)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--index", type=Path, action="append", required=True)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--configuration", type=Path, required=True)
+    parser.add_argument("--proofs", type=Path, required=True)
+    parser.add_argument("--artifact-root", type=Path)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--summary", type=Path, required=True)
+    parser.add_argument("--dashboard", type=Path)
+    parser.add_argument("--history", type=Path, action="append", default=[])
+    args = parser.parse_args()
+
+    packs = load_packs(args.root, args.index)
+    validate_packs(args.cli.resolve(), packs)
+    report = audit(packs, read(args.configuration), read(args.proofs), args.artifact_root)
+    args.report.write_text(json_text(report), encoding="utf-8")
+    args.summary.write_text(json_text(public_summary(report)), encoding="utf-8")
+    if args.dashboard:
+        args.dashboard.write_text(dashboard(report, [read(path) for path in args.history]), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

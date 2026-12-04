@@ -683,3 +683,72 @@ async fn combat_log_reuses_sheet_events_only_while_the_character_participates(db
         assert!(event(&archived["items"], id).is_empty());
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn applied_pack_contribution_uses_pinned_definition_once_and_redacts_it(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":12,"maximum":12})).await;
+    seed_effect_sources(&db, &t).await;
+    // A test-only installation has both an old adapter identity and a new declarative value.
+    // The value of 7 distinguishes the selected path from the previous +5 adapter.
+    let rule = json!({"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":"add","value":{"op":"constant","value":7}}]});
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,rules}',$2) WHERE entry_id=$1")
+        .bind(EMERGING_SHIELD).bind(rule).execute(&db).await.unwrap();
+    let stats = json!({"stats":{"values":{"armor.class":{"base":12,"value":12,"unit":null,"contributions":[]}}},"armorClassPolicy":{"appliedValue":12}});
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+        .bind(t.character)
+        .bind(stats)
+        .execute(&db)
+        .await
+        .unwrap();
+    let endpoint = format!("/characters/{}/effects", t.character);
+    let sheet = format!("/characters/{}/sheet", t.character);
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let mut effect = sourced(EMERGING_SHIELD, 3);
+    effect["modifiers"] = json!([{"kind":"initiative","amount":2}]);
+    let cmd = command(&t.get(&t.dm, &endpoint).await, apply(effect));
+    let first = t.post(&t.dm, &endpoint, cmd.clone()).await;
+    assert_eq!(t.post(&t.dm, &endpoint, cmd).await, first);
+    let public = t.get(&t.player, &endpoint).await;
+    let concealed = &public["effects"][0];
+    assert!(concealed["reference"].is_null());
+    assert_eq!(concealed["modifiers"], json!([]));
+    let history = t
+        .get(&t.player, &format!("/history?characterId={}", t.character))
+        .await;
+    let event = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "character.effect_applied")
+        .unwrap();
+    assert_eq!(event["after"]["modifiers"], json!([]));
+    let authorized = t.get(&t.dm, &endpoint).await;
+    assert!(
+        authorized["effects"][0]["modifiers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["amount"] == 7)
+    );
+    let player_sheet = t.get(&t.player, &sheet).await;
+    assert_eq!(
+        player_sheet["runtimeStatistics"]["values"]["armor.class"]["value"].as_f64(),
+        Some(19.0)
+    );
+    assert!(!player_sheet.to_string().contains("effectApplied"));
+    t.post(
+        &t.second_dm,
+        &endpoint,
+        command(
+            &t.get(&t.second_dm, &endpoint).await,
+            json!({"kind":"end","effectId":concealed["id"]}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        t.get(&t.player, &sheet).await["runtimeStatistics"]["values"]["armor.class"]["value"]
+            .as_f64(),
+        Some(12.0)
+    );
+}

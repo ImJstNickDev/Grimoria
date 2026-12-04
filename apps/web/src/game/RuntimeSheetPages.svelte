@@ -18,7 +18,7 @@
   import Balances from './rest/Balances.svelte';
   import ChoiceForm from './rest/ChoiceForm.svelte';
   import type { CharacterRests } from './rest/model';
-  import type { RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
+  import type { RuntimeActivation, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
   import FavoriteToggle from './runtime/FavoriteToggle.svelte';
   import PoolCounter from './runtime/PoolCounter.svelte';
@@ -62,6 +62,7 @@
   const favoriteIds = $derived(new Set(runtime?.favorites.map(favorite => favorite.id)));
   const canFavorite = $derived(Boolean(runtime?.capabilities.setFavorite));
   const resourceView = $derived(resourcesFor(sheet, resources, eligible));
+  const activations = $derived(new Map((runtime?.activations ?? []).map(row => [referenceKey(row.reference), row])));
   const spells = $derived(spellsFor(sheet, eligible, runtime?.preparedSpells));
   const ordinarySlots = $derived(resources.filter(item => item.kind === 'spellSlot'));
   const pactSlots = $derived(resources.filter(item => item.kind === 'pactSlot'));
@@ -93,6 +94,24 @@
   let selected = $state<{entry: PageEntry; resourceId?: string; slotId?: string} | null>(null);
   const selectedResource = $derived(resources.find(resource => resource.id === selected?.resourceId));
   const selectedSlot = $derived(resources.find(resource => resource.id === selected?.slotId));
+  const selectedActivation = $derived(selected && activations.get(selected.entry.id));
+  const activationCost = $derived(resources.find(resource => resource.id === selectedActivation?.cost?.resourceId));
+  let confirmBonusAction = $state(false);
+  let confirmRequirements = $state(false);
+  const activationStatistics: Record<RuntimeActivation['contributions'][number]['stat'], string> = {
+    'armor.class': 'Classe Armatura',
+    'movement.walk': 'Velocità sul terreno',
+    'movement.all': 'Velocità',
+    'check.acrobatics': 'Prove di Acrobazia',
+    'save.concentration': 'Tiri salvezza per mantenere la Concentrazione',
+  };
+  const blockedActivation: Record<NonNullable<RuntimeActivation['blockedReason']>, string> = {
+    permission: 'La policy della campagna limita l’uso della risorsa.',
+    requirements: 'I requisiti della capacità non sono soddisfatti.',
+    missingStatistic: 'Manca un valore della scheda richiesto dalla capacità.',
+    resource: 'La riserva richiesta non è disponibile.',
+    combatTurn: 'Serve un’azione bonus disponibile durante il tuo turno.',
+  };
   let detail = $state<CatalogDetail | null>(null);
   let detailError = $state('');
   let commandError = $state('');
@@ -152,6 +171,8 @@
   function openDetail(entry: PageEntry, opener: HTMLButtonElement, resource?: RuntimeResource, slot?: RuntimeResource) {
     opener.focus({preventScroll: true});
     commandError = '';
+    confirmBonusAction = false;
+    confirmRequirements = false;
     savedDefinition = '';
     correctionCurrent = resource?.current;
     correctionMaximum = resource?.maximum;
@@ -290,6 +311,14 @@
     {#if restView}
       <div class="rest-layout">
         <section class="rest-ledger"><h3>Recuperi previsti</h3>
+          {#if runtime?.temporaryProficiencies?.length}
+            <p><strong>Competenze fino al prossimo riposo lungo</strong></p>
+            <ul class="runtime-list">
+              {#each runtime.temporaryProficiencies as proficiency (referenceKey(proficiency.reference))}
+                <li>{proficiency.name}</li>
+              {/each}
+            </ul>
+          {/if}
           <Balances changes={restView[localRest].changes} {resources} />
           {#each resources as pool (pool.id)}
             {@const recovery = pool.recoveries?.find(item => item.rest === localRest)}
@@ -313,7 +342,7 @@
 {/snippet}
 
 {#if page === 'resources'}
-  <Resources tracked={resourceView.tracked} groups={resourceView.groups} {favoriteIds} {canFavorite}
+  <Resources tracked={resourceView.tracked} groups={resourceView.groups} {activations} {favoriteIds} {canFavorite}
     oninspect={openDetail} onrest={onRest} ontogglefavorite={favoriteClick} />
   {#if runtime?.portent?.length}
     <section class="rest-options"><h3>Portento</h3><p>Risultati registrati · {runtime.portent.join(' · ')}</p></section>
@@ -538,6 +567,59 @@
   {@const favorite = entry.favorite}
   <CompanionDialog title={entry.name} onclose={closeDetail} busy={writing}>
     <div class="detail-content" aria-busy={writing} data-pwa-update-blocked={writing ? '' : undefined}>
+      {#if selectedActivation}
+        {@const activation = selectedActivation}
+        <div class="detail-activation">
+          <dl class="detail-facts">
+            {#if activation.active}<div><dt>Stato</dt><dd>Attivo</dd></div>{/if}
+            {#if activation.currentOption}<div><dt>Scelta attuale</dt><dd>{activation.currentOption.name}</dd></div>{/if}
+            {#if activation.bonusAction}<div><dt>Attivazione</dt><dd>Azione bonus</dd></div>{/if}
+            {#if activation.durationRounds}<div><dt>Durata</dt><dd>{activation.durationRounds} round</dd></div>{/if}
+            {#if activationCost && activation.cost}
+              <div><dt>{resourceName(activationCost)}</dt><dd>{activationCost.current} / {activationCost.maximum} · Costo {activation.cost.amount}</dd></div>
+            {/if}
+            {#each activation.contributions as contribution (contribution.stat)}
+              <div>
+                <dt>{activationStatistics[contribution.stat]}</dt>
+                <dd>{contribution.operation === 'advantage' ? 'Vantaggio' : contribution.value == null ? '—' :
+                  signed(contribution.value) + (contribution.stat.startsWith('movement.') ? ' ft' : '')}</dd>
+              </div>
+            {/each}
+          </dl>
+          {#if activation.currentOption?.description}
+            <details class="option-detail">
+              <summary>Effetto della scelta attuale</summary>
+              <p class="reading-prose">{activation.currentOption.description}</p>
+            </details>
+          {/if}
+          {#if activation.blockedReason}
+            <p class="support" role="status">{blockedActivation[activation.blockedReason]}</p>
+          {/if}
+          {#if activation.canActivate}
+            {#if activation.confirmRequirements}
+              <label class="activation-confirm"><input type="checkbox" bind:checked={confirmRequirements} /> Confermo che i requisiti della capacità sono soddisfatti al tavolo.</label>
+            {/if}
+            {#if activation.confirmBonusAction}
+              <label class="activation-confirm"><input type="checkbox" bind:checked={confirmBonusAction} /> Confermo l’azione bonus al tavolo.</label>
+            {/if}
+            <button type="button" class="shell-button shell-primary"
+              disabled={writing || (activation.confirmRequirements && !confirmRequirements) || (activation.confirmBonusAction && !confirmBonusAction)}
+              onclick={() => command({kind: 'activateAbility', reference: activation.reference,
+                expectedTurn: activation.expectedTurn, confirmRequirements, confirmBonusAction})}>Attiva</button>
+          {:else if activation.canEnd}
+            <div class="detail-actions">
+              <button type="button" class="shell-button" disabled={writing}
+                onclick={() => command({kind: 'endAbility', reference: activation.reference})}>Termina</button>
+              {#if activation.endsOnTableEvent === 'twoHandedWeaponAttack'}
+                <button type="button" class="shell-button" disabled={writing}
+                  onclick={() => command({kind: 'endAbility', reference: activation.reference, event: 'twoHandedWeaponAttack'})}>
+                  Registra attacco a due mani e termina
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if entry.pin}
         {#if detailError}
           <p class="campaign-problem" role="alert">{detailError}</p>
@@ -644,6 +726,10 @@
   .currency dd { font-size: 1.4rem; }
 
   .support { color: var(--muted); font-size: var(--control-size); margin-block: var(--space-2) 0; }
+  .detail-activation { display: grid; justify-items: start; gap: var(--space-2); }
+  .detail-activation .detail-facts { width: 100%; }
+  .detail-activation .detail-facts dd { max-inline-size: 65%; flex-shrink: 0; text-align: end; }
+  .activation-confirm { display: flex; align-items: start; gap: var(--space-2); font-size: var(--control-size); }
   .level-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); min-height: 3.2rem; padding-block: var(--space-1); border-block-end: 1px solid var(--border-strong); }
   .level-bar .support { margin: 0; }
   .casting-sources {

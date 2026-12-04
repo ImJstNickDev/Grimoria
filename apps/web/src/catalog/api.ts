@@ -6,8 +6,15 @@ export type Language = 'it' | 'en';
 export type Source = { id: string; name: string; edition: '2014' | '2024' | 'system'; family: string };
 export type AvailableRelease = {
   id: string; packId: string; version: string; name: string; sources: Source[]; dependencies: string[];
+  selectable?: boolean;
 };
-export type CatalogLock = { ruleset: '2024'; releaseIds: string[]; available: AvailableRelease[] };
+export type CatalogLock = {
+  ruleset: '2024'; releaseIds: string[]; available: AvailableRelease[];
+  mechanicsConflicts?: {
+    kind: 'selected' | 'sheet' | 'inventory' | 'encounter'; releaseId: string;
+    characterId?: string; characterName?: string; encounterId?: string;
+  }[];
+};
 export type LockDiff = {
   baseReleaseIds: string[];
   added: string[];

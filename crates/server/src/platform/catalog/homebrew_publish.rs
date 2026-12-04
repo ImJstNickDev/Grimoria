@@ -162,6 +162,16 @@ async fn candidate(
         .iter()
         .all(|draft| draft.published_release_id.is_some());
     let mut plan = assets::Plan::new(campaign, scope, retry);
+    if !retry
+        && manifest["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("official."))
+    {
+        plan.errors.push(diagnostic(
+            "/manifest/id".into(),
+            "Il namespace official è riservato ai pack importati dall’Owner.",
+        ));
+    }
     if let Some(supplied) = manifest.get("assets")
         && !supplied.as_array().is_some_and(|files| files.is_empty())
     {

@@ -35,7 +35,7 @@
   import '../game/runtime/companion.css';
 
   import type {SheetTab} from './draft-session';
-  let {campaignId, characterId, accountId, isDm, revision, people, onUpdate, rememberedTab, onTab}: {
+  let {campaignId, characterId, accountId, isDm, revision, combatRevision = 0, people, onUpdate, rememberedTab, onTab}: {
     campaignId: string;
     characterId: string;
     rememberedTab?: SheetTab;
@@ -43,6 +43,7 @@
     accountId: string;
     isDm: boolean;
     revision: number;
+    combatRevision?: number;
     people: People;
     onUpdate: (clear?: boolean) => void;
   } = $props();
@@ -246,6 +247,7 @@
 
   $effect(() => {
     void revision;
+    void combatRevision;
     untrack(() => void refreshRuntime());
   });
 
@@ -576,15 +578,19 @@
       <div class="companion-sheet-content" bind:this={content}>
         <div class="sheet-window">
           <div class="sheet-paper">
-            <CharacterRestPanel {campaignId} {characterId} {revision} {onUpdate} bind:view={restView}
+            {#if sheet.mechanicsSuspended}
+              <p class="campaign-problem" role="status">Meccaniche sospese durante la verifica delle origini nel Compendium.</p>
+            {:else}
+              <CharacterRestPanel {campaignId} {characterId} {revision} {onUpdate} bind:view={restView}
               inspirationFull={runtime ? runtime.inspiration.available && runtime.inspiration.excess : undefined}
               onManageInspiration={runtime?.capabilities.assignInspiration || runtime?.capabilities.spendInspiration
                 ? resume => {resumeRest = resume; dialog = 'inspiration';} : undefined}
-              resources={runtime?.resources ?? []} sourceLabel={ref => referenceName(ref) ?? ref.entryId} />
-            {#if runtimeProblem}<p class="campaign-problem" role="alert">{runtimeProblem}</p>
-              <button type="button" class="shell-button" onclick={refreshRuntime}>Ricarica risorse</button>
+                resources={runtime?.resources ?? []} sourceLabel={ref => referenceName(ref) ?? ref.entryId} />
+              {#if runtimeProblem}<p class="campaign-problem" role="alert">{runtimeProblem}</p>
+                <button type="button" class="shell-button" onclick={refreshRuntime}>Ricarica risorse</button>
+              {/if}
+              {#if vitals.problem}<p class="campaign-problem" role="alert">{vitals.problem}</p>{/if}
             {/if}
-            {#if vitals.problem}<p class="campaign-problem" role="alert">{vitals.problem}</p>{/if}
             {#each tabs as tab (tab.id)}
               <div role="tabpanel" class="runtime-panel" id={uid + '-panel-' + tab.id} aria-labelledby={uid + '-tab-' + tab.id}
                 hidden={activeTab !== tab.id} tabindex="0">
@@ -598,8 +604,9 @@
                     <div class="runtime-sheet-management">
                       {#if lifecycle}
                         <LifecycleControls {campaignId} {characterId} revision={sheet.revision} deathState={lifecycle.deathState}
-                          advancement={lifecycle.advancement} status={sheet.status} {isDm} {isOwner} canAdvance={(level ?? 1) < 20} {onUpdate} />
-                        {#if isOwner && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive'}
+                          advancement={lifecycle.advancement} status={sheet.status} {isDm} {isOwner} canAdvance={(level ?? 1) < 20}
+                          mechanicsSuspended={sheet.mechanicsSuspended} canArchiveForCatalogReview={sheet.canArchiveForCatalogReview} {onUpdate} />
+                        {#if isOwner && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive' && !sheet.mechanicsSuspended}
                           {#if catalogFailure}
                             <p class="campaign-problem" role="alert">{catalogFailure}</p>
                             <div class="campaign-actions"><button type="button" onclick={loadCatalog}>Ricarica le classi</button></div>

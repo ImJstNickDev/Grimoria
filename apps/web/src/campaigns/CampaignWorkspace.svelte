@@ -539,7 +539,7 @@
     {#if campaign}
       {#if currentPage === 'characters' && people}
         <div bind:this={characterPanel}>
-          <Characters bind:this={charactersWorkspace} bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision}
+          <Characters bind:this={charactersWorkspace} bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision} {combatRevision}
             {builderAvailable} {compendiumAvailable} bind:preferActiveSheet onUpdate={updated} />
         </div>
       {:else if currentPage === 'people' && people}

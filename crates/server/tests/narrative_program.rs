@@ -1,3 +1,5 @@
+#[path = "narrative_program/ability_activation.rs"]
+mod ability_activation;
 #[path = "narrative_program/combat.rs"]
 mod combat;
 #[path = "narrative_program/combat_journeys.rs"]
@@ -12,6 +14,8 @@ mod interactions;
 mod permissions;
 #[path = "narrative_program/playback.rs"]
 mod playback;
+#[path = "narrative_program/rest_choice.rs"]
+mod rest_choice;
 
 use axum::{
     Router,

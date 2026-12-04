@@ -75,3 +75,7 @@ Gli effetti dei personaggi si conservano sulla scheda. Il Dungeon Master può ri
 ## Estensione del registro
 
 Per una nuova meccanica aggiungere un identificatore stabile, le fonti e revisioni, lo stato della meccanica e i casi sintetici eseguibili. Verificare anche la combinazione con le fonti già supportate, i limiti, la modalità assistita e l'override del Dungeon Master. Conservare l'esito sui pack reali nel repository locale e citare il nuovo rapporto dal registro. Se una fonte introduce una condizione che il server non sa valutare, registrare il caso e il percorso manuale. Un nuovo pack può estendere la copertura con dati e condizioni dichiarati.
+
+## Fondamenta della v0.5.9
+
+Il registro storico della v0.5.8 contiene 51 obblighi. Il nuovo inventario associa obblighi verificabili alle revisioni delle fonti, distingue maturità ed esecuzione e conserva l’esito delle revisioni private. Le definizioni operative e le famiglie ancora indisponibili sono elencate nel registro delle primitive. La parità del ciclo richiede un censimento completo e prove pertinenti per tutti gli obblighi applicabili. [Registro delle primitive](registry.v1.json) · [Formato del rapporto](coverage-framework.schema.json) · [Dashboard e riproduzione](../../docs/rules-coverage.md)

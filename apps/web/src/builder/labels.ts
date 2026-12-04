@@ -21,14 +21,20 @@ export const abilityMethods = {
   'point-buy': 'Point buy', 'standard-array': 'Serie standard', 'physical-rolls': 'Dadi fisici',
 } satisfies Record<AbilityMethod, string>;
 
+export function abilityIncreaseLabel(modifier: ChoiceOption['benefits'][number]['modifier']) {
+  if (!modifier || !modifier.stat.startsWith('ability.') || modifier.operation !== 'add' || modifier.value <= 0) return;
+  const ability = modifier.stat.slice('ability.'.length);
+  if (!Object.hasOwn(abilityLabels, ability)) return;
+  return `${abilityLabels[ability as Ability]} +${modifier.value}`;
+}
+
+export function abilityGroupLabel(label: string) {
+  return /^ability(?:[- ]|$)/i.test(label) ? 'Aumenti di caratteristica' : label;
+}
+
 export function abilityChoiceLabel(option: ChoiceOption) {
-  if (!/^ability(?:[- ]|$)/i.test(option.name)) return option.name;
-  const increases = (option.benefits ?? []).flatMap(({modifier}) => {
-    if (!modifier || !modifier.stat.startsWith('ability.') || modifier.operation !== 'add' || modifier.value <= 0) return [];
-    const ability = modifier.stat.slice('ability.'.length);
-    if (!Object.hasOwn(abilityLabels, ability)) return [];
-    return [`${abilityLabels[ability as Ability]} +${modifier.value}`];
-  });
+  if (option.entry || option.label || !/^(?:ability|allocation)(?:[- ]|$)/i.test(option.name)) return option.name;
+  const increases = (option.benefits ?? []).map(({modifier}) => abilityIncreaseLabel(modifier)).filter(Boolean);
   if (increases.length) return increases.join(', ');
   return option.pendingChoices?.length ? 'Distribuisci gli aumenti' : option.name;
 }

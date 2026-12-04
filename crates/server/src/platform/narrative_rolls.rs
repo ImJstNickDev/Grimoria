@@ -113,6 +113,7 @@ async fn modifier(
     let Some(key) = key else {
         return Ok((None, Some(f64::from(adjustment))));
     };
+    crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     // A missing sheet or an unavailable builder leaves the roll usable as a physical declaration.
     if let Err(e) = options::require_module_tx(tx, campaign, "character-builder").await {
         if e.status.as_u16() == 404 {

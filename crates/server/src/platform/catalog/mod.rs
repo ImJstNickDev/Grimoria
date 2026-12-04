@@ -3,6 +3,7 @@ mod batch;
 mod browse;
 mod homebrew;
 mod install;
+pub(super) mod provenance;
 mod store;
 pub(super) mod transcribed_item;
 

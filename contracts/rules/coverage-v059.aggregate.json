@@ -1,0 +1,68 @@
+{
+  "backlog": {
+    "content": {
+      "acquisition": 3539,
+      "activation": 1071,
+      "conditions": 1974,
+      "durations": 2383,
+      "modifiers": 3181,
+      "movement": 3954,
+      "resources": 2363,
+      "rolls": 3907
+    },
+    "dependency": 17,
+    "integration": 15,
+    "legacyUnreconciled": 51,
+    "platform": 4,
+    "qualification": 4,
+    "regression": 0
+  },
+  "entityReviews": {
+    "consultative": 6,
+    "reviewed": 0,
+    "stale": 0,
+    "unreviewed": 17609
+  },
+  "inventory": {
+    "dependencies": 45,
+    "entries": 17615,
+    "packs": 14,
+    "relations": 51631,
+    "releases": 14,
+    "structuredEntries": 8707,
+    "variantLinks": 126
+  },
+  "legacyRegister": {
+    "out-of-scope": 0,
+    "partly-linked": 6,
+    "reviewed": 0,
+    "unreconciled": 45
+  },
+  "levels": {
+    "L0": 10,
+    "L1": 5,
+    "L2": 0,
+    "L3": 5,
+    "L4": 2
+  },
+  "missingProofObligations": 0,
+  "modes": {
+    "assisted": 0,
+    "automatic": 2,
+    "interactive": 5,
+    "manual-uncovered": 14,
+    "not-applicable": 1
+  },
+  "schemaVersion": 1,
+  "scope": {
+    "censusedObligations": 22,
+    "eligibleCensusedObligations": 21,
+    "mechanicalDenominator": null,
+    "uncensused": 17,
+    "unverified": 0
+  },
+  "textualCitations": {
+    "externalSource": 1708,
+    "selectedSource": 276
+  }
+}

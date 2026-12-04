@@ -54,7 +54,7 @@ pub enum Ability {
 }
 
 impl Ability {
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Str => "str",
             Self::Dex => "dex",
@@ -349,10 +349,11 @@ fn legacy_class_feature_choice(row: &CatalogEntry) -> Option<Prerequisite> {
     if row.kind != "feat"
         || row.homebrew
         || reference.pack_id != "official.phb-2024"
-        || !matches!(
-            (reference.pack_version.as_str(), reference.revision),
-            ("1.0.0" | "1.1.0", 1) | ("1.2.0", 2) | ("1.3.0", 3)
-        )
+        || !(reference.legacy_revision() == Some(3)
+            || matches!(
+                (reference.pack_version.as_str(), reference.revision),
+                ("1.0.0" | "1.1.0", 1) | ("1.2.0", 2)
+            ))
     {
         return None;
     }

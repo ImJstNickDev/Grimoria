@@ -1,13 +1,14 @@
 <script lang="ts">
   import Icon from '../../ui/Icon.svelte';
   import { restNames, type PageEntry, type ResourceCard, type ResourceGroup } from './pages-model';
-  import type { RuntimeResource, RuntimeRest } from '../runtime-api';
+  import type { RuntimeActivation, RuntimeResource, RuntimeRest } from '../runtime-api';
   import FavoriteToggle from './FavoriteToggle.svelte';
   import PoolCounter from './PoolCounter.svelte';
 
-  let { tracked, groups, favoriteIds, canFavorite, oninspect, onrest, ontogglefavorite }: {
+  let { tracked, groups, activations, favoriteIds, canFavorite, oninspect, onrest, ontogglefavorite }: {
     tracked: ResourceCard[];
     groups: ResourceGroup[];
+    activations: ReadonlyMap<string, RuntimeActivation>;
     favoriteIds: Set<string>;
     canFavorite: boolean;
     oninspect: (entry: PageEntry, opener: HTMLButtonElement, resource?: RuntimeResource) => void;
@@ -65,11 +66,13 @@
           <ul>
             {#each group.entries as entry (entry.id)}
               {@const favorite = entry.favorite}
+              {@const activation = activations.get(entry.id)}
               <li class="entry">
                 <button type="button" aria-haspopup="dialog" class="entry-button" onclick={event => oninspect(entry, event.currentTarget)}>
                   <span class="entry-icon"><Icon name={entry.icon} size={18} /></span>
                   <span class="entry-content">
                     <span class="entry-name">{entry.name}</span>
+                    {#if activation?.active}<span class="activation-state">Attivo</span>{/if}
                     {#if entry.summary}<span class="entry-summary">{entry.summary}</span>{/if}
                     {#if entry.source}<small>{entry.source}</small>{/if}
                   </span>
@@ -152,6 +155,7 @@
   .card-heading, .entry-content { display: grid; min-width: 0; gap: .16rem; }
   .entry-name { font: var(--weight-regular) 1.12rem / 1.18 var(--heading); }
   .entry-summary { font-size: var(--control-size); }
+  .activation-state { color: var(--accent); font-size: var(--caption-size); }
   .card-button .entry-summary { grid-column: 1 / -1; color: var(--muted); }
   small, .chevron { color: var(--muted); font-size: var(--caption-size); }
   .entry-pool { grid-column: 1 / -1; padding-inline-end: 2.5rem; display: flex; padding-block-start: var(--space-1); }

@@ -1,0 +1,578 @@
+{
+  "realtime": {
+    "conditions": {
+      "browser": "159.0.8154.6",
+      "network": "loopback HTTP/WS",
+      "viewports": {
+        "tablet": {
+          "width": 820,
+          "height": 1180
+        },
+        "desktop": {
+          "width": 1440,
+          "height": 900
+        }
+      },
+      "host": {
+        "kernel": "7.3.6-zen1-2-zen",
+        "cpu": "Intel(R) Core(TM) Ultra 9 275HX",
+        "logicalCpus": 24,
+        "ramBytes": 33034809344
+      },
+      "warmup": 2,
+      "trials": 30
+    },
+    "runs": [
+      {
+        "pair": "pair",
+        "version": "0.5.8",
+        "operation": "setCurrent",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 5.771,
+            "p95": 16.481
+          },
+          "responseMs": {
+            "p50": 15.1,
+            "p95": 32.1
+          },
+          "localMs": {
+            "p50": 29.9,
+            "p95": 51.2
+          },
+          "peerMs": {
+            "p50": 84.7,
+            "p95": 169.1
+          },
+          "projectionHttpMs": {
+            "p50": 34.7,
+            "p95": 81.6
+          },
+          "peerRenderMs": {
+            "p50": 24.6,
+            "p95": 37.4
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      },
+      {
+        "pair": "pair",
+        "version": "0.5.9",
+        "operation": "setCurrent",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 6.066,
+            "p95": 23.983
+          },
+          "responseMs": {
+            "p50": 16.3,
+            "p95": 43.6
+          },
+          "localMs": {
+            "p50": 29.2,
+            "p95": 68.8
+          },
+          "peerMs": {
+            "p50": 87.8,
+            "p95": 194.7
+          },
+          "projectionHttpMs": {
+            "p50": 38.1,
+            "p95": 82.7
+          },
+          "peerRenderMs": {
+            "p50": 25.4,
+            "p95": 38.8
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      },
+      {
+        "pair": "pair",
+        "version": "0.5.8",
+        "operation": "spendResource",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 9.442,
+            "p95": 243.372
+          },
+          "responseMs": {
+            "p50": 21.2,
+            "p95": 710.1
+          },
+          "localMs": {
+            "p50": 95.2,
+            "p95": 1290.4
+          },
+          "peerMs": {
+            "p50": 87.7,
+            "p95": 1290.5
+          },
+          "projectionHttpMs": {
+            "p50": 42.3,
+            "p95": 391.5
+          },
+          "peerRenderMs": {
+            "p50": 16.2,
+            "p95": 39.3
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      },
+      {
+        "pair": "pair",
+        "version": "0.5.9",
+        "operation": "spendResource",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 11.769,
+            "p95": 28.949
+          },
+          "responseMs": {
+            "p50": 25.1,
+            "p95": 58.2
+          },
+          "localMs": {
+            "p50": 127.7,
+            "p95": 237.2
+          },
+          "peerMs": {
+            "p50": 113.8,
+            "p95": 253
+          },
+          "projectionHttpMs": {
+            "p50": 56,
+            "p95": 122.3
+          },
+          "peerRenderMs": {
+            "p50": 15,
+            "p95": 39.2
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      },
+      {
+        "pair": "repeat",
+        "version": "0.5.9",
+        "operation": "setCurrent",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 5.459,
+            "p95": 10.316
+          },
+          "responseMs": {
+            "p50": 16.6,
+            "p95": 23.4
+          },
+          "localMs": {
+            "p50": 30,
+            "p95": 40.8
+          },
+          "peerMs": {
+            "p50": 101.9,
+            "p95": 118.2
+          },
+          "projectionHttpMs": {
+            "p50": 45.1,
+            "p95": 54.3
+          },
+          "peerRenderMs": {
+            "p50": 30.3,
+            "p95": 45.3
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      },
+      {
+        "pair": "repeat",
+        "version": "0.5.8",
+        "operation": "setCurrent",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 6.837,
+            "p95": 13.965
+          },
+          "responseMs": {
+            "p50": 19.3,
+            "p95": 43.2
+          },
+          "localMs": {
+            "p50": 33.2,
+            "p95": 56
+          },
+          "peerMs": {
+            "p50": 106.9,
+            "p95": 243.9
+          },
+          "projectionHttpMs": {
+            "p50": 48.8,
+            "p95": 146.9
+          },
+          "peerRenderMs": {
+            "p50": 37.2,
+            "p95": 49.4
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      },
+      {
+        "pair": "repeat",
+        "version": "0.5.9",
+        "operation": "spendResource",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 7.576,
+            "p95": 13.251
+          },
+          "responseMs": {
+            "p50": 21.6,
+            "p95": 31.2
+          },
+          "localMs": {
+            "p50": 99.8,
+            "p95": 135.3
+          },
+          "peerMs": {
+            "p50": 92.9,
+            "p95": 130
+          },
+          "projectionHttpMs": {
+            "p50": 48.7,
+            "p95": 70.1
+          },
+          "peerRenderMs": {
+            "p50": 12.8,
+            "p95": 26.7
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      },
+      {
+        "pair": "repeat",
+        "version": "0.5.8",
+        "operation": "spendResource",
+        "metrics": {
+          "commandExecuteMs": {
+            "p50": 8.62,
+            "p95": 15.07
+          },
+          "responseMs": {
+            "p50": 22.1,
+            "p95": 30.6
+          },
+          "localMs": {
+            "p50": 109.7,
+            "p95": 139
+          },
+          "peerMs": {
+            "p50": 93.2,
+            "p95": 122.4
+          },
+          "projectionHttpMs": {
+            "p50": 48,
+            "p95": 74
+          },
+          "peerRenderMs": {
+            "p50": 15.5,
+            "p95": 27.5
+          }
+        },
+        "combatProjectionReads": 0,
+        "reconnectVerified": true
+      }
+    ]
+  },
+  "ruleEvaluation": {
+    "expression": {
+      "callsPerSample": 5000,
+      "p50": 4,
+      "p95": 4,
+      "samples": 31,
+      "unit": "ns/call"
+    },
+    "predicate32Items": {
+      "callsPerSample": 5000,
+      "p50": 1998,
+      "p95": 2313,
+      "samples": 31,
+      "unit": "ns/call"
+    },
+    "singleItemTag": {
+      "callsPerSample": 5000,
+      "p50": 44,
+      "p95": 47,
+      "samples": 31,
+      "unit": "ns/call"
+    }
+  },
+  "combat": {
+    "conditions": {
+      "browser": "Chromium 159.0.8154.6",
+      "network": "loopback HTTP/WS",
+      "build": "Rust debug",
+      "inventoryInstances": 60,
+      "characterPlayers": 2,
+      "selectedCharacterExtraReads": 0,
+      "unit": "ms",
+      "columns": [
+        "participants",
+        "samples",
+        "p50",
+        "p95"
+      ]
+    },
+    "runs": {
+      "0.5.8": {
+        "applyEffect-http": [
+          [
+            6,
+            5,
+            17.63,
+            22.04
+          ],
+          [
+            24,
+            5,
+            18.35,
+            19.16
+          ],
+          [
+            90,
+            5,
+            19.95,
+            24.54
+          ]
+        ],
+        "turnWithExpiry-http": [
+          [
+            6,
+            1,
+            20.64,
+            20.64
+          ],
+          [
+            24,
+            1,
+            18.43,
+            18.43
+          ],
+          [
+            90,
+            1,
+            25.87,
+            25.87
+          ]
+        ],
+        "dmProjection-http": [
+          [
+            6,
+            16,
+            20.63,
+            25.55
+          ],
+          [
+            24,
+            16,
+            23.51,
+            28.1
+          ],
+          [
+            90,
+            16,
+            46.97,
+            232.78
+          ]
+        ],
+        "nextTurn-http": [
+          [
+            6,
+            15,
+            20.22,
+            26.7
+          ],
+          [
+            24,
+            15,
+            20.45,
+            25.32
+          ],
+          [
+            90,
+            15,
+            39.63,
+            122.52
+          ]
+        ],
+        "nextTurn-secondDmFrame": [
+          [
+            6,
+            15,
+            66.36,
+            82.77
+          ],
+          [
+            24,
+            15,
+            66.31,
+            83.06
+          ],
+          [
+            90,
+            15,
+            115.97,
+            294.84
+          ]
+        ],
+        "reconnectPlayer-frameUpperBound": [
+          [
+            6,
+            1,
+            194.07,
+            194.07
+          ],
+          [
+            24,
+            1,
+            205.93,
+            205.93
+          ],
+          [
+            90,
+            1,
+            118.89,
+            118.89
+          ]
+        ]
+      },
+      "0.5.9": {
+        "applyEffect-http": [
+          [
+            6,
+            5,
+            25.34,
+            31.86
+          ],
+          [
+            24,
+            5,
+            15.15,
+            25.5
+          ],
+          [
+            90,
+            5,
+            20.71,
+            25.57
+          ]
+        ],
+        "turnWithExpiry-http": [
+          [
+            6,
+            1,
+            47.05,
+            47.05
+          ],
+          [
+            24,
+            1,
+            18.56,
+            18.56
+          ],
+          [
+            90,
+            1,
+            22.34,
+            22.34
+          ]
+        ],
+        "dmProjection-http": [
+          [
+            6,
+            16,
+            22.46,
+            31.75
+          ],
+          [
+            24,
+            16,
+            22.26,
+            33.9
+          ],
+          [
+            90,
+            16,
+            34.82,
+            41.89
+          ]
+        ],
+        "nextTurn-http": [
+          [
+            6,
+            15,
+            20.97,
+            28.77
+          ],
+          [
+            24,
+            15,
+            18.6,
+            33.24
+          ],
+          [
+            90,
+            15,
+            31.65,
+            41.37
+          ]
+        ],
+        "nextTurn-secondDmFrame": [
+          [
+            6,
+            15,
+            66.52,
+            83.24
+          ],
+          [
+            24,
+            15,
+            66.18,
+            83.05
+          ],
+          [
+            90,
+            15,
+            99.39,
+            116.08
+          ]
+        ],
+        "reconnectPlayer-frameUpperBound": [
+          [
+            6,
+            1,
+            114.4,
+            114.4
+          ],
+          [
+            24,
+            1,
+            106.38,
+            106.38
+          ],
+          [
+            90,
+            1,
+            103.93,
+            103.93
+          ]
+        ]
+      }
+    }
+  }
+}

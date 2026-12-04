@@ -16,8 +16,8 @@ use sqlx::{PgPool, types::Json as DbJson};
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, Tx, begin, changed_for_character, complete, live_session,
-    record_event, require_enrollment, require_session, reserve,
+    CommandMeta, GameActor, GameEvent, Tx, begin_mechanics, changed_for_character, complete,
+    live_session, record_event, require_enrollment, require_session, reserve,
 };
 use crate::platform::{
     Problem, Result,
@@ -27,6 +27,12 @@ use crate::platform::{
 
 pub(in crate::platform) mod combat;
 mod conditions;
+mod declarative;
+use declarative::StackKey;
+pub(in crate::platform) use declarative::{
+    activation_incapacitated, active_activations, attach_activation, end_activation,
+};
+use grimoria_compendium::rules::Definition;
 pub(in crate::platform) mod timing;
 use conditions::Condition;
 use timing::Duration;
@@ -115,9 +121,10 @@ enum QualifiedRule {
 
 impl QualifiedRule {
     fn for_reference(reference: &EntryRef) -> Option<Self> {
+        let revision = reference.legacy_revision()?;
         let edition = match reference.pack_id.as_str() {
-            "official.phb-2014" if reference.pack_version == "1.3.0" => "phb-2014",
-            "official.phb-2024" if reference.pack_version == "1.3.0" => "phb-2024",
+            "official.phb-2014" => "phb-2014",
+            "official.phb-2024" => "phb-2024",
             _ => return None,
         };
         let (kind, id) = reference.entry_id.split_once('.')?;
@@ -125,7 +132,7 @@ impl QualifiedRule {
         if namespace != edition {
             return None;
         }
-        match (kind, slug, reference.revision) {
+        match (kind, slug, revision) {
             ("spell", "n-1-shield", 3) => Some(Self::Shield),
             ("spell", "n-1-longstrider", 3) => Some(Self::Longstrider),
             ("spell", "n-3-haste", 3) => Some(Self::Haste),
@@ -211,11 +218,13 @@ struct Effect {
     condition: Option<Condition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duration: Option<Duration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    definition: Option<Definition>,
 }
 
 impl Effect {
     fn rule(&self) -> Option<QualifiedRule> {
-        if !self.operational {
+        if !self.operational || self.definition.is_some() {
             return None;
         }
         self.condition.map(QualifiedRule::Condition).or_else(|| {
@@ -257,20 +266,26 @@ impl Effect {
     fn view(
         &self,
         pins: &[SheetReference],
-        active_rules: &mut BTreeSet<QualifiedRule>,
+        active_rules: &mut BTreeSet<StackKey>,
         show_anchor: bool,
     ) -> Value {
         let pin = self.visible_reference(pins);
         let hidden = self.reference.is_some() && pin.is_none();
         let rule = self.rule();
-        let qualified = rule.filter(|rule| rule.applies_mechanics());
-        let counted = qualified.filter(|rule| active_rules.insert(*rule));
-        let modifiers = self.declared_modifiers.iter().copied().chain(
-            counted
-                .into_iter()
-                .flat_map(QualifiedRule::modifiers)
-                .copied(),
-        );
+        let key = self.stack_key();
+        let qualified = key.is_some();
+        let counted = key.is_some_and(|key| active_rules.insert(key));
+        let modifiers = self
+            .declared_modifiers
+            .iter()
+            .copied()
+            .chain(
+                rule.filter(|_| counted)
+                    .into_iter()
+                    .flat_map(QualifiedRule::modifiers)
+                    .copied(),
+            )
+            .chain(self.displayed_modifiers().filter(|_| counted));
         let mut view = json!({
             "id":self.id,
             "name":self.title(pin),
@@ -278,10 +293,10 @@ impl Effect {
             "reference":pin.and(self.reference.as_ref()),
             "source":pin.map(|pin| format!("{} · {}",pin.source_name,pin.pack_version)),
             "concentration":self.concentration,
-            "declaredModifiers":self.declared_modifiers,
-            "modifiers":modifiers.collect::<Vec<_>>(),
-            "qualified":qualified.is_some(),
-            "qualifiedContributionSuppressed":qualified.is_some() && counted.is_none(),
+            "declaredModifiers":if hidden {&[][..]} else {&self.declared_modifiers},
+            "modifiers":if hidden {vec![]} else {modifiers.collect::<Vec<_>>()},
+            "qualified":qualified && !hidden,
+            "qualifiedContributionSuppressed":qualified && !counted && !hidden,
             "condition":(!hidden).then_some(rule.and_then(QualifiedRule::condition)).flatten(),
         });
         if let Some(duration) = &self.duration {
@@ -297,9 +312,10 @@ impl Effect {
             "id": self.id,
             "name": self.reference.is_none().then_some(&self.name),
             "concentration": self.concentration,
-            "modifiers": self.declared_modifiers.iter().copied()
-                .chain(self.rule().into_iter().flat_map(QualifiedRule::modifiers).copied())
-                .collect::<Vec<_>>(),
+            "modifiers": if self.reference.is_none() {
+                self.declared_modifiers.iter().copied()
+                    .chain(self.rule().into_iter().flat_map(QualifiedRule::modifiers).copied()).collect::<Vec<_>>()
+            } else { Vec::new() },
             "duration":self.duration.as_ref().map(|duration| duration.view(false)),
         })
     }
@@ -313,6 +329,9 @@ fn decode_effects(effects: Option<&Value>) -> Result<Vec<Effect>> {
 }
 
 pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
+    if let Some(obj) = effect.as_object_mut() {
+        obj.remove("definition");
+    }
     if let Some(duration) = effect.get_mut("duration").and_then(Value::as_object_mut) {
         for field in ["anchorParticipantId", "anchorCharacterId", "encounterId"] {
             duration.remove(field);
@@ -354,41 +373,51 @@ pub(in crate::platform) fn apply_statistics(
         return Ok(());
     }
 
+    let evaluated = declarative::evaluate(&effects, statistics)?;
     for (key, value) in &mut statistics.values {
-        let mut rules = BTreeSet::new();
         let mut caps = Vec::new();
         let mut factors = Vec::new();
-        for effect in &effects {
-            let rule = effect.rule().filter(|rule| rules.insert(*rule));
+        for (effect, (rule, rows)) in effects.iter().zip(&evaluated) {
             let pin = effect.visible_reference(pins);
-            for modifier in effect
+            let adjustments = effect
                 .declared_modifiers
                 .iter()
                 .copied()
-                .chain(rule.into_iter().flat_map(QualifiedRule::modifiers).copied())
-            {
-                if let Some((operation, amount)) = modifier.stat_adjustment(key) {
-                    let change = Contribution {
-                        source: pin.and(effect.reference.as_ref()).cloned(),
-                        level: None,
-                        operation,
-                        amount,
-                        description: effect.title(pin),
-                        applied: true,
-                    };
-                    if operation == ModifierOperation::Maximum {
-                        // Speed caps apply after speed bonuses regardless of application order.
-                        caps.push(change);
-                    } else if operation == ModifierOperation::Multiply {
-                        factors.push(change);
-                    } else {
-                        value.apply_runtime_contribution(change);
+                .chain(
+                    rule.iter()
+                        .copied()
+                        .flat_map(QualifiedRule::modifiers)
+                        .copied(),
+                )
+                .filter_map(|m| m.stat_adjustment(key))
+                .chain(rows.iter().filter_map(|r| r.adjustment(key)));
+            for (operation, amount) in adjustments {
+                let change = Contribution {
+                    source: pin.and(effect.reference.as_ref()).cloned(),
+                    level: None,
+                    operation,
+                    amount,
+                    description: effect.title(pin),
+                    applied: true,
+                };
+                if operation == ModifierOperation::Maximum {
+                    // Speed caps apply after speed bonuses regardless of application order.
+                    caps.push((change, pin.is_none() && effect.reference.is_some()));
+                } else if operation == ModifierOperation::Multiply {
+                    factors.push((change, pin.is_none() && effect.reference.is_some()));
+                } else {
+                    value.apply_runtime_contribution(change);
+                    if pin.is_none() && effect.reference.is_some() {
+                        value.contributions.pop();
                     }
                 }
             }
         }
-        for change in factors.into_iter().chain(caps) {
+        for (change, hidden) in factors.into_iter().chain(caps) {
             value.apply_runtime_contribution(change);
+            if hidden {
+                value.contributions.pop();
+            }
         }
         if key.starts_with("movement.") && value.value < 0.0 && value.override_value.is_none() {
             value.apply_runtime_contribution(Contribution {
@@ -446,7 +475,7 @@ async fn view(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     let sheet = load(&mut tx, &actor, campaign, character, false).await?;
     let effects = decode_effects(sheet.state.get("effects"))?;
     let references = if effects.iter().any(|effect| effect.reference.is_some()) {
@@ -513,6 +542,7 @@ impl EffectInput {
             declared_modifiers: self.modifiers,
             condition: self.condition,
             duration: None,
+            definition: None,
         })
     }
 }
@@ -595,7 +625,7 @@ async fn command(
     headers: HeaderMap,
     input: std::result::Result<Json<Command>, JsonRejection>,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
@@ -633,7 +663,8 @@ async fn command(
     let mut effects = decode_effects(sheet.state.get("effects"))?;
     let (kind, previous, next) = match input.operation {
         Operation::Apply { effect } => {
-            let effect = effect.effect(Uuid::new_v4())?;
+            let mut effect = effect.effect(Uuid::new_v4())?;
+            declarative::hydrate(&mut tx, campaign, Some(character), None, &mut effect).await?;
             effects.push(effect.clone());
             ("character.effect_applied", None, Some(effect))
         }
@@ -645,6 +676,14 @@ async fn command(
             let mut effect = effect.effect(effect_id)?;
             effect.duration = current.duration.clone();
             effect.condition = effect.condition.or(current.condition);
+            declarative::hydrate(
+                &mut tx,
+                campaign,
+                Some(character),
+                Some(current),
+                &mut effect,
+            )
+            .await?;
             let previous = std::mem::replace(current, effect.clone());
             ("character.effect_corrected", Some(previous), Some(effect))
         }
@@ -667,6 +706,7 @@ async fn command(
         )
         .await?;
     }
+    let ended = declarative::end_incompatible(&mut effects);
     let revision: i32 = sqlx::query_scalar(
         "UPDATE grimoria.character_sheets
          SET state=jsonb_set(state,'{effects}',$3), revision=revision+1, updated_at=clock_timestamp()
@@ -695,7 +735,7 @@ async fn command(
         revision,
         actor.account_id,
         kind,
-        json!({"before": previous, "after": next, "gameEventId": event_id}),
+        json!({"before": previous, "after": next, "endedEffectIds": ended.iter().map(|e|e.id).collect::<Vec<_>>(), "gameEventId": event_id}),
     )
     .await?;
     let outcome = json!({"commandId":meta.command_id,"revision":revision,"eventId":event_id});

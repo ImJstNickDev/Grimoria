@@ -431,6 +431,7 @@ async fn unlock(
 ) -> Result<Json<Sheet>> {
     const ACTION: &str = "character.advancement.unlock";
     let mut command = Command::begin(&pool, &headers, campaign, character, true).await?;
+    crate::platform::catalog::provenance::ensure_safe(&mut command.tx, campaign).await?;
     if command.replay(input.revision, ACTION, None).await? {
         return command.response().await;
     }

@@ -39,17 +39,23 @@ async fn view(conn: &mut PgConnection, campaign: Uuid, viewer: &Viewer) -> Resul
     let available: Vec<Value> = if viewer.dm {
         sqlx::query_scalar(
             "SELECT jsonb_build_object('id',r.id,'packId',r.pack_id,'version',r.version,'name',r.name,
+                'selectable',NOT (r.homebrew AND r.pack_id LIKE 'official.%'),
                 'sources',r.manifest->'sources','dependencies',ARRAY(SELECT d.dependency_release_id
                     FROM grimoria.catalog_dependencies d WHERE d.release_id=r.id ORDER BY d.dependency_release_id))
              FROM grimoria.catalog_releases r WHERE r.campaign_id IS NULL OR r.campaign_id=$1
              ORDER BY lower(r.name),r.pack_id,r.installed_at DESC,r.id"
-        ).bind(campaign).fetch_all(conn).await?
+        ).bind(campaign).fetch_all(&mut *conn).await?
     } else {
         vec![]
     };
-    Ok(Json(
-        json!({"ruleset":"2024","releaseIds":release_ids,"available":available}),
-    ))
+    let mut result = json!({"ruleset":"2024","releaseIds":release_ids,"available":available});
+    if viewer.dm {
+        let conflicts = super::super::provenance::conflicts(conn, campaign).await?;
+        if !conflicts.is_empty() {
+            result["mechanicsConflicts"] = json!(conflicts);
+        }
+    }
+    Ok(Json(result))
 }
 
 pub(super) async fn get(
@@ -64,20 +70,29 @@ pub(super) async fn get(
 }
 
 async fn validate(conn: &mut PgConnection, campaign: Uuid, ids: &[Uuid]) -> Result<()> {
-    let (count, packs, missing_dependency): (i64, i64, bool) = sqlx::query_as(
-        "SELECT count(*), count(DISTINCT r.pack_id),
+    let (count, packs, missing_dependency, reserved_homebrew): (i64, i64, bool, bool) =
+        sqlx::query_as(
+            "SELECT count(*), count(DISTINCT r.pack_id),
             EXISTS (SELECT FROM grimoria.catalog_dependencies d WHERE d.release_id=ANY($2)
-              AND NOT d.dependency_release_id=ANY($2))
+              AND NOT d.dependency_release_id=ANY($2)),
+            count(*) FILTER (WHERE r.homebrew AND r.pack_id LIKE 'official.%') > 0
          FROM grimoria.catalog_releases r WHERE (r.campaign_id IS NULL OR r.campaign_id=$1)
            AND r.id=ANY($2)",
-    )
-    .bind(campaign)
-    .bind(ids)
-    .fetch_one(&mut *conn)
-    .await?;
+        )
+        .bind(campaign)
+        .bind(ids)
+        .fetch_one(&mut *conn)
+        .await?;
     if count != ids.len() as i64 || count != packs {
         return Err(Problem::bad(
             "Scegli una sola release disponibile per ciascun pacchetto.",
+        ));
+    }
+    if reserved_homebrew {
+        return Err(Problem::new(
+            StatusCode::CONFLICT,
+            "reserved_homebrew_namespace",
+            "Sostituisci o rimuovi le release Homebrew nel namespace riservato official.",
         ));
     }
     if missing_dependency {

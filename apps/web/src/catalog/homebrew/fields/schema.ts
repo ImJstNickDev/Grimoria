@@ -41,6 +41,9 @@ const kinds: Record<string, string> = {
 };
 
 const fields: Record<string, string> = {
+  rules: "Regole operative", semanticCategory: "Definizione di categoria", semanticTags: "Categorie semantiche",
+  contributions: "Contributi", requires: "Requisiti", durationRounds: "Durata in round",
+  maximumByProficiency: "Capienza pari al bonus di competenza", restRecovery: "Quantità recuperata al riposo",
   abilityOptions: 'Aumenti di caratteristica', alternateDamage: 'Danno alternativo',
   anyEligible: 'Tutti i talenti per cui si soddisfano i prerequisiti',
   armorBonus: 'Bonus alla classe armatura', attunement: 'Richiede sintonia', attunementRequirement: 'Requisito di sintonia',
@@ -70,6 +73,7 @@ const fields: Record<string, string> = {
   tokenAsset: 'Risorsa grafica del token', trigger: 'Innesco', variant: 'Variante', visual: 'Presenza sulla mappa',
   vulnerabilities: 'Vulnerabilità', weightLb: 'Peso in libbre', widthFeet: 'Larghezza in piedi',
   str: 'Forza', dex: 'Destrezza', con: 'Costituzione', int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma',
+  abilityIncreaseCap: 'Tetto dei punteggi per questo aumento',
   ability: 'Caratteristica', abilities: 'Caratteristiche', actions: 'Azioni',
   amount: 'Valore', area: 'Area', armorClass: 'Classe armatura', attackBonus: 'Bonus di attacco',
   castingTime: 'Tempo di lancio', challenge: 'Grado di sfida', choices: 'Gruppi di scelta',

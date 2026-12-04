@@ -117,3 +117,7 @@ La composizione A10 mantiene le cinque monete in riga e le liste Armi ed Equipag
 ## Workspace Combattimento
 
 Per il Dungeon Master la destinazione **Combattimento** apre Libreria e Incontro attivo. Ordine d’iniziativa e registro affiancano il dettaglio sui viewport larghi. La selezione della creatura rimane distinta dall’indicatore del turno. Sul tablet i pannelli contestuali lasciano visibile il controllo di avanzamento. Il giocatore ritrova il proprio turno e le creature controllate nella barra contestuale della shell. [Guida al tavolo](combat-encounters.md)
+
+## Capacità e scelte del Compendium
+
+Nel Builder la scelta di un incremento mostra le caratteristiche coinvolte, il valore risultante e il limite. Quando il beneficio proviene da un talento ripetibile, ciascuna acquisizione conserva la propria distribuzione. In Risorse una capacità volontaria espone disponibilità, costo, benefici e conferma. Il dettaglio delle statistiche attribuisce il contributo alle fonti visibili. Durante il riposo il giocatore può mantenere una scelta persistente o confermarne una nuova. Simboli e nomi devono restare leggibili in Shadowfell e Celestia. [Regole dichiarative](declarative-rules-engine.md)

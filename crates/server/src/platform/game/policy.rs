@@ -61,10 +61,12 @@ pub(super) enum RuntimeAction {
     SpendInspiration,
     AssignInspiration,
     SetFavorite,
+    ActivateAbility,
+    EndAbility,
 }
 
 impl RuntimeAction {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::SpendResource,
         Self::RecoverResource,
         Self::CorrectResource,
@@ -73,6 +75,8 @@ impl RuntimeAction {
         Self::SpendInspiration,
         Self::AssignInspiration,
         Self::SetFavorite,
+        Self::ActivateAbility,
+        Self::EndAbility,
     ];
 
     fn requires_dm(self) -> bool {

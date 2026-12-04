@@ -98,6 +98,25 @@ docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
 
 Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
+### Aggiornare alla v0.5.9
+
+Ferma il servizio applicativo. Conserva la configurazione Compose e un backup congiunto del database e di `media-data`. Verifica il dump con `pg_restore --list` e la leggibilità dei media. Conserva anche gli indici, i digest e gli ZIP distribuiti dei manuali privati. [Backup e ripristino](media.md#backup-e-ripristino)
+
+Imposta `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.9` nel file `.env` del deploy e avvia l’aggiornamento dalla directory di Compose.
+
+```sh
+docker compose pull
+docker compose up -d --wait
+docker compose ps -a
+docker compose logs migrate
+```
+
+Verifica l’uscita 0 di `migrate`, lo stato su `/health/ready` e la versione su `/api/v1/status`. Riapri una scheda con effetti e risorse esistenti, un incontro e un’esecuzione narrativa. Le schede mantengono le revisioni acquisite. Per ripristinare il sistema precedente, usa la v0.5.8 con il backup congiunto su volumi separati.
+
+Dopo l’aggiornamento del server, l’Owner può installare gli ZIP privati verificati in **Manuali**. Carica insieme gli archivi e le dipendenze esatte del nuovo indice. Il Dungeon Master sceglie le release disponibili nella campagna. Per aggiornare una scheda esistente apri l’anteprima di migrazione, confronta le revisioni e applica soltanto le sostituzioni autorizzate. Una capacità attiva con definizione incompatibile deve essere terminata prima della sostituzione. [Contratto di importazione](../contracts/compendium/import.md)
+
+Se il Compendium segnala vecchie release Homebrew nel namespace riservato `official.*`, verifica le origini nella singola campagna interessata. [Verifica delle origini Homebrew](semantic-tags.md#categorie-del-pack)
+
 ### Aggiornare alla v0.5.8
 
 Ferma il servizio applicativo e salva insieme dump PostgreSQL, volume `media-data` e configurazione Compose. Conserva una copia verificata del backup v0.5.7. [Procedura di backup e ripristino](media.md#backup-e-ripristino)

@@ -37,6 +37,15 @@
     { label: 'Rimosse', entries: preview.removed },
   ] : []);
   const changed = $derived(lock !== undefined && !sameSelection(selected, lock.releaseIds));
+  const reviewCharacters = $derived.by(() => {
+    const characters = new Map<string, string>();
+    for (const conflict of lock?.mechanicsConflicts ?? []) {
+      if (conflict.characterId && conflict.characterName) {
+        characters.set(conflict.characterId, conflict.characterName);
+      }
+    }
+    return [...characters];
+  });
   const groups = $derived.by(() => {
     const packs = new Map<string, AvailableRelease[]>();
     for (const release of lock?.available ?? []) {
@@ -165,6 +174,24 @@
     <p class="catalog-muted" role="status">Caricamento dei manuali…</p>
   {:else}
     <p class="catalog-muted">Regolamento {lock.ruleset} · {lock.releaseIds.length} {lock.releaseIds.length === 1 ? 'release attiva' : 'release attive'}</p>
+    {#if lock.mechanicsConflicts?.length}
+      <div class="catalog-stack">
+        <p class="shell-alert" role="status">Le meccaniche sono sospese per la presenza di origini Homebrew nel namespace riservato.</p>
+        {#if lock.mechanicsConflicts.some(conflict => conflict.kind === 'selected')}
+          <p>Rimuovi dalla selezione le release contrassegnate come «namespace riservato».</p>
+        {/if}
+        {#if lock.mechanicsConflicts.some(conflict => conflict.kind === 'encounter')}
+          <p>Chiudi la sessione per conservare l’incontro interessato nello storico.</p>
+        {/if}
+        {#if onOpenCharacter && reviewCharacters.length}
+          <ul class="catalog-list" aria-label="Schede da verificare">
+            {#each reviewCharacters as [id, name] (id)}
+              <li><button type="button" class="shell-button" onclick={() => onOpenCharacter?.(id)}>Apri scheda di {name}</button></li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
     {#if groups.length}
       <p class="catalog-muted">Scegli una release per pacchetto. Il Manuale del Giocatore 2024 esclude l’edizione 2014. I supplementi 2014 compatibili restano disponibili.</p>
       <ul class="catalog-list">
@@ -174,11 +201,13 @@
           {@const pickerId = `catalog-lock-${campaignId}-${packId}`}
           <li class="catalog-lock-row">
             <div class="shell-field">
-              <label for={pickerId}>{releases[0].name}</label>
+              <label for={pickerId}>{(candidate ?? active ?? releases[0]).name}</label>
               <select id={pickerId} value={candidate?.id ?? ''} disabled={loading || busy !== undefined} onchange={event => changeRelease(releases, event.currentTarget.value)}>
                 <option value="">Disattivato</option>
                 {#each releases as release (release.id)}
-                  <option value={release.id}>{release.version}{release.id === active?.id ? ' · attiva' : ''}</option>
+                  <option value={release.id} disabled={release.selectable === false}>
+                    {release.version}{release.id === active?.id ? ' · attiva' : ''}{release.selectable === false ? ' · namespace riservato' : ''}
+                  </option>
                 {/each}
               </select>
             </div>

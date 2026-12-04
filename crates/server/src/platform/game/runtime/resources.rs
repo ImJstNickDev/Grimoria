@@ -149,8 +149,12 @@ pub(super) fn pack_reference<'a>(
     references.iter().find(|reference| {
         reference.entry_id == entry
             && reference.pack_id == pack
-            && reference.pack_version == "1.3.0"
-            && reference.revision == revision
+            && grimoria_compendium::legacy::revision(
+                pack,
+                &reference.pack_version,
+                entry,
+                reference.revision,
+            ) == Some(revision)
     })
 }
 
@@ -241,8 +245,19 @@ pub(super) fn visible_pools(
                 .as_ref()
                 .and_then(|entry| references.iter().find(|known| same_reference(known, entry)));
             let declared_recovery = definition.and_then(|entry| entry.recovery.clone());
-            let recoveries =
+            let mut recoveries =
                 qualified_recoveries(key.as_deref(), kind, reference.as_ref(), report, references);
+            if recoveries.is_empty()
+                && definition.is_some_and(|definition| {
+                    definition.entry.is_some() && definition.entry == reference
+                })
+            {
+                recoveries = match localized.and_then(|pin| pin.resource_full_recovery.as_deref()) {
+                    Some("short-rest") => &[FULL_SHORT],
+                    Some("long-rest") => &[FULL_LONG],
+                    _ => &[],
+                };
+            }
             let current = row["current"].as_u64()?;
             let maximum = row["maximum"].as_u64()?;
             let extra_capacity = row["extraCapacity"].as_u64().unwrap_or_default();

@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verifica il gate e il flusso di pubblicazione con fixture
+      - name: Verifica pubblicazione e copertura con fixture
         run: python3 -B -m unittest discover -s scripts/tests -v
 
       - name: Installa Skopeo

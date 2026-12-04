@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "tags": {
+    "grimoria:equipment/shield": {"source": "kind", "kind": "shield"},
+    "grimoria:equipment/armor": {"source": "kind", "kind": "armor"},
+    "grimoria:equipment/weapon": {"source": "kind", "kind": "weapon"},
+    "grimoria:equipment/magical": {"source": "kind", "kind": "magic-item"},
+    "grimoria:armor/light": {"source": "category", "kind": "armor", "category": "light"},
+    "grimoria:armor/medium": {"source": "category", "kind": "armor", "category": "medium"},
+    "grimoria:armor/heavy": {"source": "category", "kind": "armor", "category": "heavy"},
+    "grimoria:material/silver": {"source": "declared"},
+    "grimoria:material/adamantine": {"source": "declared"}
+  }
+}

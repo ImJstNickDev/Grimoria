@@ -39,3 +39,7 @@ La Diretta, le richieste e la chat condividono outbox e trasporto di campagna. L
 ## Combattimento
 
 Il server serializza le mutazioni per istanza. Ogni giocatore riceve invalidazioni per le variazioni della sua proiezione autorizzata. La Libreria, lo storico completo e le revisioni globali sono privati al Dungeon Master. Il riferimento del partecipante collega personaggio, creatura controllata e futuro token VTT. [Contratti di integrazione](combat-encounters.md#contratti-di-integrazione)
+
+## Comandi delle regole dichiarative
+
+Un Content Pack fornisce dati. L’identità, la membership e il diritto di operare derivano dalla sessione dell’attore. Il server risolve la fonte acquisita nella revisione della scheda e rivaluta inventario, risorse e turno con i lock del comando. Effetti e disponibilità del turno partecipano alla stessa transazione del costo. Il ricevente di una notifica rilegge una proiezione autorizzata. La conferma di un evento osservato al tavolo entra come comando esplicito. [Contratto delle regole](declarative-rules-engine.md)

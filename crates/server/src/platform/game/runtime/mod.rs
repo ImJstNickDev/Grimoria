@@ -13,7 +13,7 @@ use sqlx::{AssertSqlSafe, PgPool, types::Json as DbJson};
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, Tx, begin, changed_for_character, complete,
+    CommandMeta, GameActor, GameEvent, Tx, begin, begin_mechanics, changed_for_character, complete,
     policy::{self, CharacterAccess, RuntimeAction},
     record_event, require_enrollment, reserve,
 };
@@ -25,6 +25,7 @@ use crate::platform::{
     runtime_timing,
 };
 
+pub(in crate::platform::game) mod activation;
 mod combat;
 pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
 mod offense;
@@ -268,11 +269,13 @@ struct View {
     inspiration: InspirationView,
     portent: Vec<u8>,
     prepared_spells: Vec<rest_rules::PreparedSpells>,
+    temporary_proficiencies: Vec<rest_rules::rest_choice::ProficiencyView>,
     favorites: Vec<Favorite>,
     eligible_favorites: Vec<Favorite>,
     conversions: Vec<Conversion>,
     can_reset_conversion: bool,
     can_grant_resourceful: bool,
+    activations: Vec<activation::View>,
     capabilities: BTreeMap<RuntimeAction, bool>,
 }
 
@@ -281,7 +284,7 @@ async fn view(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<View>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
     let access = sheet.playable(&mut tx).await?;
@@ -316,6 +319,17 @@ async fn view(
         .unwrap_or_default();
     let has_resourceful =
         active_capability(&sheet.report, &references, resources::RESOURCEFUL).is_some();
+    let activations = activation::view(
+        &mut tx,
+        campaign,
+        &actor,
+        &sheet,
+        &references,
+        &inventory,
+        &resources,
+        &permissions.runtime,
+    )
+    .await?;
     let view = View {
         revision: sheet.revision,
         membership_epoch: actor.membership_epoch,
@@ -342,6 +356,22 @@ async fn view(
             Vec::new()
         },
         prepared_spells: rest_rules::prepared_spells(&sheet, &references),
+        temporary_proficiencies: rest_rules::rest_choice::temporary_training(
+            &sheet.state,
+            &sheet.report,
+            &references,
+        )
+        .into_iter()
+        .filter_map(|reference| {
+            let pin = references
+                .iter()
+                .find(|pin| same_reference(pin, &reference))?;
+            Some(rest_rules::rest_choice::ProficiencyView {
+                reference,
+                name: pin.name.clone(),
+            })
+        })
+        .collect(),
         favorites,
         eligible_favorites,
         conversions,
@@ -352,6 +382,7 @@ async fn view(
         can_grant_resourceful: permissions.runtime[&RuntimeAction::GrantInspiration]
             && has_resourceful
             && !rest::has_recorded_long_rest(&mut tx, campaign, sheet.character_id).await?,
+        activations,
         capabilities: permissions.runtime,
     };
     tx.commit().await?;
@@ -411,6 +442,19 @@ enum Operation {
         favorite_id: String,
         selected: bool,
     },
+    ActivateAbility {
+        reference: EntryRef,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        expected_turn: Option<crate::platform::combat::AbilityTurn>,
+        #[serde(default)]
+        confirm_requirements: bool,
+        #[serde(default)]
+        confirm_bonus_action: bool,
+    },
+    EndAbility {
+        reference: EntryRef,
+        event: Option<grimoria_compendium::rules::TableEvent>,
+    },
 }
 
 impl Operation {
@@ -426,6 +470,8 @@ impl Operation {
                 RuntimeAction::AssignInspiration
             }
             Self::SetFavorite { .. } => RuntimeAction::SetFavorite,
+            Self::ActivateAbility { .. } => RuntimeAction::ActivateAbility,
+            Self::EndAbility { .. } => RuntimeAction::EndAbility,
         }
     }
 
@@ -441,6 +487,8 @@ impl Operation {
             Self::AssignInspiration { .. } => "character.inspiration_assigned",
             Self::DiscardInspirationExcess => "character.inspiration_discarded",
             Self::SetFavorite { .. } => "character.favorite_changed",
+            Self::ActivateAbility { .. } => "character.ability_activated",
+            Self::EndAbility { .. } => "character.ability_ended",
         }
     }
 }
@@ -506,7 +554,13 @@ async fn command_tx(
     actor: &GameActor,
     input: CommandInput,
 ) -> Result<Value> {
+    crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     require_module_tx(tx, campaign, "character-builder").await?;
+    let combat = if matches!(input.operation, Operation::ActivateAbility { .. }) {
+        crate::platform::combat::AbilityCombat::read(tx, campaign, character, actor, true).await?
+    } else {
+        None
+    };
     // Inventory commands also lock the owning sheet before moving or updating
     // item rows. The sheet lock alone serializes these single-sheet balances.
     let recipient_id = match &input.operation {
@@ -628,16 +682,44 @@ async fn command_tx(
 
     let references =
         sheet_references(tx, campaign, actor.account_id, actor.is_dm, character).await?;
-    let change = apply(
-        tx,
-        campaign,
-        actor,
-        &input.operation,
-        &mut sheet,
-        &mut private,
-        &references,
-    )
-    .await?;
+    let change = match &input.operation {
+        Operation::ActivateAbility {
+            reference,
+            expected_turn,
+            confirm_requirements,
+            confirm_bonus_action,
+        } => {
+            activation::activate(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                &access,
+                &references,
+                reference,
+                combat,
+                *expected_turn,
+                *confirm_requirements,
+                *confirm_bonus_action,
+            )
+            .await?
+        }
+        Operation::EndAbility { reference, event } => {
+            activation::end(&mut sheet, &references, reference, *event)?
+        }
+        _ => {
+            apply(
+                tx,
+                campaign,
+                actor,
+                &input.operation,
+                &mut sheet,
+                &mut private,
+                &references,
+            )
+            .await?
+        }
+    };
     let result = finish(
         tx, campaign, actor, &sheet, &meta, session_id, kind, change, &private,
     )
@@ -863,6 +945,8 @@ async fn apply(
             })
         }
         Operation::AssignInspiration { .. }
+        | Operation::ActivateAbility { .. }
+        | Operation::EndAbility { .. }
         | Operation::SpendResource { .. }
         | Operation::RecoverResource { .. }
         | Operation::CorrectResource { .. } => Err(Problem::internal()),

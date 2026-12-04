@@ -604,7 +604,12 @@ pub(super) fn derive_statistics(
         &mut stats.result.references,
         &mut stats.result.diagnostics,
     );
-    add_resource_grants(catalog, &mut resources, grants);
+    let proficiency = stats
+        .result
+        .values
+        .get("proficiency.bonus")
+        .map(|stat| stat.value);
+    add_resource_grants(catalog, &mut resources, grants, proficiency);
     class_recovery::add_bardic_inspiration(
         catalog,
         &mut resources,
@@ -1420,6 +1425,7 @@ fn add_resource_grants(
     catalog: &Catalog<'_>,
     resources: &mut BTreeMap<String, DerivedResource>,
     grants: &[AppliedGrant],
+    proficiency: Option<f64>,
 ) {
     for grant in grants {
         if let Benefit::Resource { entry, amount } = &grant.benefit
@@ -1437,7 +1443,15 @@ fn add_resource_grants(
                     vec![entry.clone()],
                 )
             });
-            value.maximum = value.maximum.saturating_add(*amount);
+            if resource.data["maximumByProficiency"] == true {
+                if let Some(bonus) = proficiency.filter(|bonus| {
+                    *bonus >= 0.0 && bonus.fract() == 0.0 && *bonus < u64::MAX as f64
+                }) {
+                    value.maximum = bonus as u64;
+                }
+            } else {
+                value.maximum = value.maximum.saturating_add(*amount);
+            }
             value.sources.push(grant.source.clone());
             value.sources.sort();
             value.sources.dedup();

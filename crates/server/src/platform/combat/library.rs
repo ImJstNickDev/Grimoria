@@ -269,6 +269,7 @@ pub(super) async fn return_creature(
     if creature["kind"] == "character" {
         return Err(Problem::bad("Aggiungi il personaggio dalla campagna."));
     }
+    crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &creature).await?;
     let claimed = sqlx::query("INSERT INTO grimoria.combat_creature_returns(source_encounter_id,participant_id,encounter_id)
         VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(source).bind(participant)
         .bind(current.enc.id).execute(&mut **tx).await?.rows_affected();

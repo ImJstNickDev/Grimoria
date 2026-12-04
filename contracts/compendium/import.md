@@ -37,3 +37,7 @@ grimoria-compendium audit unavailable-inventory.json - report.json
 ```
 
 Il secondo comando registra un esito riproducibile con `available: false`, anche prima di ottenere la fonte. Con fonte disponibile, l’audit confronta identificativi, categorie e lingue attese. Il rapporto riporta la release verificata, gli esiti per voce, i conteggi per categoria e i diagnostici di validazione, inclusi i riferimenti irrisolti. L’esito è `complete` (codice 0), `source_unavailable` o `incomplete` (codice 2). Una riga può indicare `unsupported_entry`, `manual_review`, `missing_entry`, `unexpected_entry` oppure `missing_translation` con le lingue mancanti. Gli errori di comando, inventario o scrittura escono con codice 1 e diagnostici JSON su stderr.
+
+## Importare una capacità composta
+
+Il pack sintetico Atelier include una classe, il privilegio acquisibile, la risorsa per attivarlo e uno scudo con un bonus proprio. Verifica l’intero documento prima dell’installazione. Una versione sconosciuta del contratto, un operatore non supportato e una categoria incoerente generano errori di importazione. La pubblicazione Homebrew e l’uso in campagna seguono le autorizzazioni ordinarie. [Fixture Atelier](../rules/fixtures/resonance.json) · [Esempio e comandi di verifica](../../docs/declarative-rules-engine.md#provare-una-nuova-capacità)

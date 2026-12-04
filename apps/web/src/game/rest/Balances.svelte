@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { referenceKey } from '../../builder/api';
   import type { Changes } from './model';
   import { resourceName } from '../runtime/pages-model';
   import type { RuntimeResource } from '../runtime-api';
@@ -24,6 +25,12 @@
       values.push({name:'Ispirazione Eroica',from:balance(before.inspiration),to:balance(after.inspiration)});
     }
     if (after.portent) values.push({name:'Portento',from:before.portent?.join(' · ') || '—',to:after.portent.join(' · ') || '—'});
+    for (const choice of after.restChoices ?? []) {
+      const was = before.restChoices?.find(row => referenceKey(row.source) === referenceKey(choice.source));
+      if ((was?.proficiencyCount ?? 0) !== choice.proficiencyCount) {
+        values.push({name:'Competenze temporanee', from:String(was?.proficiencyCount ?? 0), to:String(choice.proficiencyCount)});
+      }
+    }
     return values;
   });
 </script>

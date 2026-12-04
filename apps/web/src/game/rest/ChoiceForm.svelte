@@ -1,6 +1,11 @@
 <script lang="ts">
   import PrepareSpells from './PrepareSpells.svelte';
-  import type { EntryRef } from '../../builder/api';
+  import { referenceKey, type EntryRef } from '../../builder/api';
+  import Leaf from '@lucide/svelte/icons/leaf';
+  import Snowflake from '@lucide/svelte/icons/snowflake';
+  import Sprout from '@lucide/svelte/icons/sprout';
+  import Sun from '@lucide/svelte/icons/sun';
+  const restIcons = {leaf: Leaf, snowflake: Snowflake, sprout: Sprout, sun: Sun};
   import { resourceName } from '../runtime/pages-model';
   import type { RuntimeResource } from '../runtime-api';
   import {choiceName, choiceResolution, type Choice, type Resolution} from './model';
@@ -18,7 +23,7 @@
   }
 </script>
 <section class="choice" aria-labelledby={uid}>
-  <h4 id={uid}>{choiceName[choice.kind]}</h4>
+  <h4 id={uid}>{choice.kind === 'restChoice' ? choice.plan.name : choiceName[choice.kind]}</h4>
   {#if choice.kind === 'spendHitDice'}
     <p>Inserisci le facce dei dadi tirati al tavolo. La cura include il modificatore di Costituzione ({choice.constitutionModifier >= 0 ? '+' : ''}{choice.constitutionModifier}).</p>
     {#each choice.dice as die (die.resourceId)}
@@ -81,6 +86,52 @@
   {:else if choice.kind === 'recordPortent'}
     <p>{sourceLabel(choice.source)} · Tira {choice.count}d20 al tavolo e registra le facce.</p>
     {#if canResolve}<label>Risultati dei d20<input type="text" placeholder="Risultati separati da spazi" bind:value={fields.portent} disabled={busy} /></label>{/if}
+  {:else if choice.kind === 'restChoice'}
+    {@const active = choice.plan.options.find(option => option.key === choice.plan.current)}
+    {@const selected = choice.plan.options.find(option => option.key === (fields.restOption || choice.plan.current))}
+    {#if active}<p>Scelta attuale · <strong>{active.name}</strong></p>{/if}
+    {#if canResolve}
+      <fieldset class="rest-options" disabled={busy}>
+        <legend>Mantieni o cambia la scelta</legend>
+        {#each choice.plan.options as option (option.key)}
+          {@const Glyph = option.icon && restIcons[option.icon]}
+          <label>
+            <input type="radio" name={uid + '-rest-option'} value={option.key}
+              checked={(fields.restOption || choice.plan.current) === option.key}
+              onchange={() => fields.restOption = option.key} />
+            {#if Glyph}<Glyph size={16} aria-hidden="true" />{/if}
+            <span>{option.name}</span>
+          </label>
+        {/each}
+      </fieldset>
+    {/if}
+    {#if selected?.description}
+      <details class="rest-effect">
+        <summary>Effetto · {selected.name}</summary>
+        {#if choice.plan.minimumLevel > 1}<p>Dal livello {choice.plan.minimumLevel}</p>{/if}
+        <p>{selected.description}</p>
+      </details>
+    {/if}
+    {#if canResolve}
+      {#if choice.plan.proficiencyCount > 0 && choice.plan.candidates.length >= choice.plan.proficiencyCount}
+        <fieldset class="rest-training" disabled={busy}>
+          <legend>Competenze fino al prossimo riposo lungo</legend>
+          {#each Array.from({length: choice.plan.proficiencyCount}, (_, index) => `training-${index}`) as field, index (field)}
+            <label>
+              <span>Competenza {index + 1}</span>
+              <select bind:value={fields[field]}>
+                <option value="">Nessuna</option>
+                {#each choice.plan.candidates as candidate (referenceKey(candidate.reference))}
+                  {@const key = referenceKey(candidate.reference)}
+                  <option value={key} disabled={key !== fields[field] && Object.values(fields).includes(key)}>{candidate.name}</option>
+                {/each}
+              </select>
+            </label>
+          {/each}
+        </fieldset>
+      {/if}
+      <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Ho completato la Trance</label>
+    {/if}
   {:else if choice.kind === 'prepareSpells'}
     <PrepareSpells classes={choice.classes} {canResolve} {busy} onResolve={submit} />
   {:else if choice.kind === 'acknowledgePreparation'}
@@ -110,5 +161,11 @@
   label {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);min-height:var(--control-min)}
   input[type='text'],input[type='number'] {min-width:0;width:min(100%,14rem);margin-inline-start:auto;border:1px solid var(--border-strong);padding:.5rem;color:var(--ink);background:var(--bg);border-radius:var(--radius-control)}
   input[type='number'] {width:4rem}
+    .rest-options,.rest-training {margin:.75rem 0;padding:0;border:0;min-width:0}
+  .rest-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.25rem .75rem}
+  .rest-options label {justify-content:start}
+  .rest-effect {margin:.75rem 0}
+  .rest-effect p {white-space:pre-line}
+  .rest-training select {max-width:100%;margin-inline-start:auto}
   .campaign-actions {margin-top:var(--space-2)}
 </style>

@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, InventoryReward, Mutation, Problem, Result, Sheet, Tx, begin,
+    CommandMeta, GameActor, InventoryReward, Mutation, Problem, Result, Sheet, Tx, begin_mechanics,
     check_revision, complete, deposit, equipment, item, lock_campaign, lock_sheets, offer, people,
     policy::{self, InventoryAction},
     require_enrollment, require_module_tx, require_recipients, reserve, resolve, reward, secret,
@@ -306,7 +306,7 @@ async fn execute(
     if !preview {
         crate::platform::runtime_timing::command("received", input.command_id, None);
     }
-    let (mut tx, actor) = begin(pool, headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(pool, headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let anchor = sheet(&mut tx, campaign, character, &actor).await?;
     require_enrollment(&actor, input.expected_membership_epoch)?;

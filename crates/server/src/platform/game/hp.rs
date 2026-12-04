@@ -18,7 +18,7 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, begin, changed_for_character, complete,
+    CommandMeta, GameActor, GameEvent, begin_mechanics, changed_for_character, complete,
     policy::{self, CharacterAccess, HitPointAction},
     record_event, require_enrollment, reserve,
 };
@@ -276,7 +276,7 @@ impl<'a> HpContext<'a> {
         character: Uuid,
         write: bool,
     ) -> Result<Self> {
-        let (mut tx, actor) = begin(pool, headers, campaign).await?;
+        let (mut tx, actor) = begin_mechanics(pool, headers, campaign).await?;
         require_module_tx(&mut tx, campaign, "character-builder").await?;
         let lock = if write {
             "FOR UPDATE OF c, s"
@@ -446,7 +446,7 @@ impl<'a> HpContext<'a> {
         operation: &Operation,
         resolution: Option<&Resolution>,
         life: Life,
-    ) -> Result<i32> {
+    ) -> Result<(i32, usize)> {
         let previous_stable = self.life.state == life::State::Stable;
         let stable = life.state == life::State::Stable;
         let pending = life.state == life::State::Pending;
@@ -486,10 +486,28 @@ impl<'a> HpContext<'a> {
             .execute(&mut *self.tx)
             .await?;
         }
-        Ok(sqlx::query_scalar(
+        let (effects, ended) = if self.life.state == life::State::Healthy
+            && matches!(life.state, life::State::Dying | life::State::Pending)
+        {
+            let mut state: Value = sqlx::query_scalar(
+                "SELECT state FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+            )
+            .bind(self.campaign)
+            .bind(self.character.id)
+            .fetch_one(&mut *self.tx)
+            .await?;
+            let ended = super::runtime::activation::end_on_incapacitation(&mut state)?;
+            ((ended > 0).then(|| state["effects"].clone()), ended)
+        } else {
+            (None, 0)
+        };
+        let revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets
-             SET state = CASE WHEN $3::jsonb IS NULL THEN state
-                     ELSE jsonb_set(state, '{hitPoints}', (state -> 'hitPoints') || $3, false) END,
+             SET state = state
+                 || CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb
+                    ELSE jsonb_build_object('hitPoints', (state -> 'hitPoints') || $3) END
+                 || CASE WHEN $4::jsonb IS NULL THEN '{}'::jsonb
+                    ELSE jsonb_build_object('effects', $4) END,
                  revision = revision + 1, updated_at = clock_timestamp()
              WHERE campaign_id = $1 AND character_id = $2
              RETURNING revision",
@@ -497,8 +515,10 @@ impl<'a> HpContext<'a> {
         .bind(self.campaign)
         .bind(self.character.id)
         .bind(resolution.map(|value| DbJson(&value.after)))
+        .bind(effects)
         .fetch_one(&mut *self.tx)
-        .await?)
+        .await?;
+        Ok((revision, ended))
     }
 }
 
@@ -606,7 +626,7 @@ async fn command(
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
-    let revision = context
+    let (revision, abilities_ended) = context
         .save(&input.operation, resolution.as_ref(), life)
         .await?;
     let (mut before, mut after) = input
@@ -615,6 +635,9 @@ async fn command(
     if resolution.is_some() || !matches!(input.operation, Operation::ConfigureRules { .. }) {
         before["life"] = json!(context.life);
         after["life"] = json!(life);
+    }
+    if abilities_ended > 0 {
+        after["abilitiesEnded"] = json!(abilities_ended);
     }
     let event_id = record_event(
         &mut context.tx,

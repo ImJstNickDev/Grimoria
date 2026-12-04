@@ -130,6 +130,279 @@ fn publication(drafts: &[&Value], scope: &str) -> Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn official_namespace_requires_owner_import_and_preserves_retired_homebrew(db: PgPool) {
+    let app = app(&db).await;
+    let owner = Client::new(&app, &db, "owner").await;
+    let (campaign, base) = owner.campaign().await;
+    let authored = entry("item", "ledger", "public", json!({}));
+    let draft = owner
+        .expect(
+            "POST",
+            &format!("{base}/drafts"),
+            json!({"entry":authored}),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert!(draft["id"].is_string());
+    for scope in ["instance", "campaign"] {
+        let mut request = publication(&[&draft], scope);
+        request["manifest"]["id"] = json!("official.synthetic-fixture");
+        let reviewed = owner
+            .expect(
+                "POST",
+                &format!("{base}/review"),
+                request.clone(),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(reviewed["valid"], false, "{reviewed}");
+        assert_eq!(reviewed["diagnostics"][0]["path"], "/manifest/id");
+        let (status, _) = owner
+            .call("POST", &format!("{base}/publish"), request)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let mut import = publication(&[&draft], "instance");
+    import["manifest"]["id"] = json!("official.synthetic-fixture");
+    let accepted = owner
+        .expect(
+            "POST",
+            "/api/v1/admin/catalog/install",
+            json!({"manifest":import["manifest"],"entries":[draft["entry"]]}),
+            StatusCode::OK,
+        )
+        .await;
+    let id: Uuid = serde_json::from_value(accepted["releaseId"].clone()).unwrap();
+    let lock = format!("{base}/lock");
+    let selection = json!({"ruleset":"2024","releaseIds":[id]});
+    owner
+        .expect("PUT", &lock, selection.clone(), StatusCode::OK)
+        .await;
+
+    // Fixture for an immutable Homebrew publication from before the namespace
+    // policy. Keep its existing selection and rows available for consultation.
+    sqlx::query("UPDATE grimoria.catalog_releases SET homebrew=true WHERE id=$1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let before = owner
+        .expect("GET", &lock, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(before["releaseIds"], json!([id]));
+    let release = before["available"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .unwrap();
+    assert_eq!(release["selectable"], false);
+    owner
+        .expect("PUT", &lock, selection.clone(), StatusCode::CONFLICT)
+        .await;
+    owner
+        .expect(
+            "PUT",
+            &lock,
+            json!({"ruleset":"2024","releaseIds":[],"expectedReleaseIds":[id]}),
+            StatusCode::OK,
+        )
+        .await;
+    owner
+        .expect("PUT", &lock, selection, StatusCode::CONFLICT)
+        .await;
+    let stored: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.catalog_entries WHERE release_id=$1) AND
+         EXISTS(SELECT FROM grimoria.memberships WHERE campaign_id=$2 AND role='dm')",
+    )
+    .bind(id)
+    .bind(campaign)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(stored);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn official_origin_collision_suspends_only_affected_campaign_mechanics(db: PgPool) {
+    let app = app(&db).await;
+    let owner = Client::new(&app, &db, "owner").await;
+    let player = Client::new(&app, &db, "member").await;
+    let (campaign, catalog) = owner.campaign().await;
+    membership(&db, campaign, player.account, "player").await;
+    let (_, healthy_catalog) = owner.campaign().await;
+    let healthy_game = healthy_catalog.trim_end_matches("/catalog");
+    let game = catalog.trim_end_matches("/catalog");
+    let feature = "spell.phb-2024.n-1-shield";
+    let origin = json!({"id":feature,"kind":"spell","source":"phb-2024","revision":4,
+        "visibility":"public","translations":{"en":{"name":"Fixture ward","description":"Synthetic example."}},
+        "relations":[],"data":{"level":1,"school":"abjuration","castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"self"},"components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false}});
+    let manifest = json!({"id":"official.phb-2024","version":"1.4.0","name":"Rules fixture","schemaVersion":1,
+        "sources":[{"id":"phb-2024","name":"Synthetic handbook","edition":"2024","family":"phb"}],
+        "languages":["en"],"dependencies":[]});
+    let imported = owner
+        .expect(
+            "POST",
+            "/api/v1/admin/catalog/install",
+            json!({"manifest":manifest,"entries":[origin]}),
+            StatusCode::OK,
+        )
+        .await;
+    let trusted: Uuid = serde_json::from_value(imported["releaseId"].clone()).unwrap();
+
+    // Historical Homebrew with the same serialized reference as the trusted
+    // import. The campaign-scoped release and its provenance remain distinct.
+    let pack = Uuid::new_v4();
+    let release = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.catalog_packs(id,pack_id,campaign_id) VALUES ($1,'official.phb-2024',$2)")
+        .bind(pack).bind(campaign).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_releases(id,pack_key,pack_id,version,name,campaign_id,manifest,digest,homebrew)
+                 VALUES ($1,$2,'official.phb-2024','1.4.0','Homebrew fixture',$3,$4,repeat('0',64),true)")
+        .bind(release).bind(pack).bind(campaign).bind(&manifest).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources(release_id,source_id,name,edition,family)
+                 VALUES ($1,'phb-2024','Homebrew fixture','2024','phb')",
+    )
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+                 VALUES ($1,$2,4,'homebrew-fixture')",
+    )
+    .bind(pack)
+    .bind(feature)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+                 VALUES ($1,$2,$3,'phb-2024','spell',4,'homebrew-fixture','public',$4)")
+        .bind(release).bind(pack).bind(feature).bind(&origin).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+                 VALUES ($1,$2,'en','Homebrew fixture','Synthetic example.','{}')")
+        .bind(release).bind(feature).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.campaign_catalog_locks(campaign_id,ruleset) VALUES ($1,'2024')",
+    )
+    .bind(campaign)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.campaign_catalog_packs(campaign_id,pack_id,release_id)
+                 VALUES ($1,'official.phb-2024',$2)",
+    )
+    .bind(campaign)
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    let character = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.characters(id,campaign_id,account_id,name,status)
+                 VALUES ($1,$2,$3,'Witness','active')",
+    )
+    .bind(character)
+    .bind(campaign)
+    .bind(player.account)
+    .execute(&db)
+    .await
+    .unwrap();
+    let reference =
+        json!({"packId":"official.phb-2024","packVersion":"1.4.0","entryId":feature,"revision":4});
+    let state = json!({"hitPoints":{"current":10,"maximum":10,"temporary":0},"effects":[
+        {"id":Uuid::new_v4(),"reference":reference,"operational":true,"concentration":false,"declaredModifiers":[]}
+    ]});
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,revision,build,state)
+                 VALUES ($1,$2,$3,'transcription',1,'{}',$4)")
+        .bind(character).bind(campaign).bind(player.account).bind(&state).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_references(id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+                 VALUES ($1,$2,$3,$4,'fixture',$5,$6,4)")
+        .bind(Uuid::new_v4()).bind(campaign).bind(player.account).bind(character).bind(release)
+        .bind(feature).execute(&db).await.unwrap();
+    let runtime = format!("{game}/characters/{character}/runtime");
+    let sheet = format!("{game}/characters/{character}/sheet");
+    let lock = format!("{catalog}/lock");
+    owner
+        .expect(
+            "GET",
+            &format!("{healthy_game}/combat"),
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await;
+    let denied = player
+        .expect("GET", &runtime, Value::Null, StatusCode::CONFLICT)
+        .await;
+    assert_eq!(denied["error"]["code"], "catalog_provenance_conflict");
+    assert!(!denied.to_string().contains(&release.to_string()));
+    assert!(!denied.to_string().contains(feature));
+    let raw = player
+        .expect("GET", &sheet, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(raw["mechanicsSuspended"], true);
+    assert_eq!(raw["runtimeStatistics"]["values"], json!({}));
+    let status = owner
+        .expect("GET", &lock, Value::Null, StatusCode::OK)
+        .await;
+    let conflicts = status["mechanicsConflicts"].as_array().unwrap();
+    assert!(
+        conflicts
+            .iter()
+            .any(|row| row["kind"] == "selected" && row["releaseId"] == json!(release))
+    );
+    assert!(conflicts.iter().any(|row| row["kind"] == "sheet"
+        && row["characterId"] == json!(character)
+        && row["characterName"] == "Witness"));
+    let public_lock = player
+        .expect("GET", &lock, Value::Null, StatusCode::OK)
+        .await;
+    assert!(public_lock.get("mechanicsConflicts").is_none());
+    let combat = format!("{game}/combat");
+    let consultation = owner
+        .expect("GET", &combat, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(consultation["mechanicsSuspended"], true);
+    assert!(consultation["concluded"].is_array());
+    player
+        .expect("GET", &combat, Value::Null, StatusCode::CONFLICT)
+        .await;
+
+    owner
+        .expect(
+            "PUT",
+            &lock,
+            json!({"ruleset":"2024","releaseIds":[trusted],"expectedReleaseIds":[release]}),
+            StatusCode::OK,
+        )
+        .await;
+    player
+        .expect("GET", &runtime, Value::Null, StatusCode::CONFLICT)
+        .await;
+    let archive = format!("{game}/characters/{character}/archive");
+    player
+        .expect("POST", &archive, json!({}), StatusCode::CONFLICT)
+        .await;
+    owner
+        .expect("POST", &archive, json!({}), StatusCode::OK)
+        .await;
+    let restored = owner
+        .expect("GET", &combat, Value::Null, StatusCode::OK)
+        .await;
+    assert!(restored.get("mechanicsSuspended").is_none());
+    let history = player
+        .expect("GET", &sheet, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(history["status"], "archived");
+    assert_eq!(history["state"]["effects"][0]["reference"], reference);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn publishing_cannot_change_the_provenance_of_an_imported_release(db: PgPool) {
     let app = app(&db).await;
     let owner = Client::new(&app, &db, "owner").await;

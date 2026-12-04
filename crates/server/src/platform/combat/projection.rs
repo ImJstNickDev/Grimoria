@@ -200,12 +200,21 @@ pub(super) async fn history(
         .fetch_all(&mut **tx)
         .await?)
 }
-pub(super) async fn read(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored) -> Result<Value> {
+pub(super) async fn read(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &Stored,
+    include_mechanics: bool,
+) -> Result<Value> {
     let ctx = s.context(scope);
     if scope.actor.is_dm {
         let mut ps = s.enc.participants.clone();
         for p in &mut ps {
-            let fields = rules::project(tx, &ctx, p, true).await?;
+            let fields = if include_mechanics {
+                rules::project(tx, &ctx, p, true).await?
+            } else {
+                Value::Null
+            };
             for key in ["epoch", "account", "ruleEconomy", "ruleEffects"] {
                 p.as_object_mut().unwrap().remove(key);
             }

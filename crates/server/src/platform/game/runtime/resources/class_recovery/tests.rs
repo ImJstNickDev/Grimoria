@@ -28,6 +28,7 @@ fn reference(pack: &str, entry: &str, revision: i32) -> SheetReference {
         species_sizes: None,
         class_saves: None,
         unattuned_item_charges: None,
+        resource_full_recovery: None,
     }
 }
 

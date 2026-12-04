@@ -650,6 +650,11 @@
             "known"
           ]
         },
+        "abilityIncreaseCap": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
         "equipment": {
           "type": "boolean"
         },
@@ -1346,6 +1351,12 @@
           "type": "integer",
           "minimum": 0
         },
+        "maximumByProficiency": {
+          "const": true
+        },
+        "restRecovery": {
+          "const": "full"
+        },
         "recovery": {
           "type": "string",
           "enum": [
@@ -1360,6 +1371,15 @@
         "unit": {
           "type": "string",
           "minLength": 1
+        }
+      },
+      "not": {
+        "required": ["maximum", "maximumByProficiency"]
+      },
+      "dependentSchemas": {
+        "restRecovery": {
+          "required": ["recovery"],
+          "properties": {"recovery": {"enum": ["short-rest", "long-rest"]}}
         }
       },
       "additionalProperties": false
@@ -1390,6 +1410,9 @@
           "items": {
             "$ref": "#/$defs/choice"
           }
+        },
+        "rules": {
+          "$ref": "#/$defs/ruleDefinition"
         }
       },
       "additionalProperties": false
@@ -1450,8 +1473,90 @@
           "items": {
             "$ref": "#/$defs/choice"
           }
+        },
+        "restChoice": {
+          "$ref": "#/$defs/restChoice"
+        },
+        "rules": {
+          "$ref": "#/$defs/ruleDefinition"
         }
       },
+      "additionalProperties": false
+    },
+    "restChoice": {
+      "type": "object",
+      "properties": {
+        "version": { "const": 1 },
+        "trigger": { "const": "tranceCompleted" },
+        "feature": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(trait|feature)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": ["trait", "feature"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "initialChoice": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "minimumLevel": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+              "entry": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^option\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": ["option"]
+                  }
+                },
+                "required": ["target"],
+                "additionalProperties": false
+              },
+              "icon": { "enum": ["leaf", "snowflake", "sprout", "sun"] }
+            },
+            "required": ["id", "entry"],
+            "additionalProperties": false
+          }
+        },
+        "temporaryProficiencies": {
+          "type": "object",
+          "properties": {
+            "count": { "type": "integer", "minimum": 1, "maximum": 8 },
+            "candidates": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^(weapon|equipment)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": ["weapon", "equipment"]
+                  }
+                },
+                "required": ["target"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["count", "candidates"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["version", "trigger", "feature", "initialChoice", "options"],
       "additionalProperties": false
     },
     "movementRate": {
@@ -1934,6 +2039,9 @@
           "items": {
             "$ref": "#/$defs/abilityOption"
           }
+        },
+        "rules": {
+          "$ref": "#/$defs/ruleDefinition"
         }
       },
       "additionalProperties": false
@@ -2761,6 +2869,9 @@
             ]
           },
           "minItems": 1
+        },
+        "rules": {
+          "$ref": "#/$defs/ruleDefinition"
         }
       },
       "additionalProperties": false,
@@ -2867,6 +2978,15 @@
             ]
           },
           "uniqueItems": true
+        },
+        "semanticTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/semanticId"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
         }
       },
       "additionalProperties": false
@@ -2874,7 +2994,11 @@
     "equipment": {
       "type": "object",
       "properties": {
-        "category": { "enum": ["gaming-set"] },
+        "category": {
+          "enum": [
+            "gaming-set"
+          ]
+        },
         "cost": {
           "$ref": "#/$defs/cost"
         },
@@ -2923,6 +3047,15 @@
               "target"
             ]
           },
+          "uniqueItems": true
+        },
+        "semanticTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/semanticId"
+          },
+          "minItems": 0,
+          "maxItems": 32,
           "uniqueItems": true
         }
       },
@@ -3022,6 +3155,15 @@
             "$ref": "#/$defs/damage"
           },
           "minItems": 1
+        },
+        "semanticTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/semanticId"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
         }
       },
       "additionalProperties": false
@@ -3098,6 +3240,15 @@
         },
         "stealthDisadvantage": {
           "type": "boolean"
+        },
+        "semanticTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/semanticId"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
         }
       },
       "additionalProperties": false
@@ -3158,6 +3309,15 @@
         "armorBonus": {
           "type": "integer",
           "minimum": 0
+        },
+        "semanticTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/semanticId"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
         }
       },
       "additionalProperties": false
@@ -3257,6 +3417,15 @@
         "attunementRequirement": {
           "type": "string",
           "minLength": 1
+        },
+        "semanticTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/semanticId"
+          },
+          "minItems": 0,
+          "maxItems": 32,
+          "uniqueItems": true
         }
       },
       "additionalProperties": false
@@ -3801,6 +3970,9 @@
             ]
           },
           "uniqueItems": true
+        },
+        "rules": {
+          "$ref": "#/$defs/ruleDefinition"
         }
       },
       "additionalProperties": false
@@ -3946,6 +4118,9 @@
           "items": {
             "$ref": "#/$defs/grant"
           }
+        },
+        "semanticCategory": {
+          "$ref": "#/$defs/semanticId"
         }
       },
       "additionalProperties": false
@@ -4215,6 +4390,300 @@
           "uniqueItems": true
         }
       },
+      "additionalProperties": false
+    },
+    "semanticId": {
+      "type": "string",
+      "maxLength": 180,
+      "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)+$"
+    },
+    "ruleExpr": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "constant"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "abilityModifier"
+            },
+            "ability": {
+              "$ref": "#/$defs/ability"
+            }
+          },
+          "required": [
+            "op",
+            "ability"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "add"
+            },
+            "left": {
+              "$ref": "#/$defs/ruleExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/ruleExpr"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "maximum"
+            },
+            "left": {
+              "$ref": "#/$defs/ruleExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/ruleExpr"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "rulePredicate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "incapacitated"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "equippedTag"
+            },
+            "tag": {
+              "$ref": "#/$defs/semanticId"
+            }
+          },
+          "required": [
+            "op",
+            "tag"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "not"
+            },
+            "term": {
+              "$ref": "#/$defs/rulePredicate"
+            }
+          },
+          "required": [
+            "op",
+            "term"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "all"
+            },
+            "terms": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rulePredicate"
+              },
+              "minItems": 1,
+              "maxItems": 16
+            }
+          },
+          "required": [
+            "op",
+            "terms"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "any"
+            },
+            "terms": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rulePredicate"
+              },
+              "minItems": 1,
+              "maxItems": 16
+            }
+          },
+          "required": [
+            "op",
+            "terms"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ruleContribution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "stat": {
+              "enum": [
+                "armor.class",
+                "movement.walk",
+                "movement.all",
+                "save.concentration"
+              ]
+            },
+            "operation": {
+              "const": "add"
+            },
+            "value": {
+              "$ref": "#/$defs/ruleExpr"
+            }
+          },
+          "required": [
+            "stat",
+            "operation",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "stat": {
+              "const": "check.acrobatics"
+            },
+            "operation": {
+              "const": "advantage"
+            }
+          },
+          "required": [
+            "stat",
+            "operation"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ruleCost": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^resource\\.[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$",
+              "x-target-kinds": [
+                "resource"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "action": {
+          "const": "bonusAction"
+        }
+      },
+      "required": [
+        "resource",
+        "amount"
+      ],
+      "additionalProperties": false
+    },
+    "ruleDefinition": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "trigger": {
+          "enum": [
+            "effectApplied",
+            "activate"
+          ]
+        },
+        "cost": {
+          "$ref": "#/$defs/ruleCost"
+        },
+        "requires": {
+          "$ref": "#/$defs/rulePredicate"
+        },
+        "durationRounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "endsOnTableEvent": {
+          "const": "twoHandedWeaponAttack"
+        },
+        "contributions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ruleContribution"
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "version",
+        "trigger",
+        "contributions"
+      ],
       "additionalProperties": false
     }
   },
