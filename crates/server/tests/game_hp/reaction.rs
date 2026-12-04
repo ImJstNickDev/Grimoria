@@ -345,3 +345,98 @@ async fn measure_damage_concentration_and_turn_journeys(db: PgPool) {
         println!("{name}: n={n}, mediana={median:.2} ms, p95={p95:.2} ms");
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn acquired_reaction_extension_supersedes_base_and_covers_the_new_damage_type(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    seed_reaction(&db, &t).await;
+    let upgrade = "feature.synthetic.react-extension";
+    let release: Uuid = sqlx::query_scalar(
+        "SELECT release_id FROM grimoria.campaign_catalog_packs WHERE campaign_id=$1",
+    )
+    .bind(t.campaign)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+        SELECT pack_key,$2,1,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+    )
+    .bind(release)
+    .bind(upgrade)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entries
+        (release_id,pack_key,entry_id,revision,fingerprint,visibility,source_id,kind,entry)
+        SELECT id,pack_key,$2,1,'synthetic','public','synthetic','feature',$3
+        FROM grimoria.catalog_releases WHERE id=$1",
+    )
+    .bind(release)
+    .bind(upgrade)
+    .bind(
+        json!({"data":{"damageReaction":{"version":1,"trigger":"hit",
+            "supersedes":{"target":FEATURE},"onNegated":"redirect",
+            "reduction":{"kind":"physicalDiePlusAbilityAndClassLevel","sides":10,
+                "ability":"dex","classId":"monk"}}}}),
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id)
+        VALUES($1,$2,'/damageReaction/supersedes/target',$1,$3)")
+        .bind(release).bind(upgrade).bind(FEATURE).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+        VALUES($1,$2,'en','Estensione sintetica','Dado sintetico','{}')")
+        .bind(release).bind(upgrade).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_references
+        (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+        VALUES(gen_random_uuid(),$1,$2,$3,'test', $4,$5,1)",
+    )
+    .bind(t.campaign)
+    .bind(t.player.id)
+    .bind(t.character)
+    .bind(release)
+    .bind(upgrade)
+    .execute(&db)
+    .await
+    .unwrap();
+    let reference =
+        json!({"packId":"official.phb-2024","packVersion":"1.3.0","entryId":upgrade,"revision":1});
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET evaluation=jsonb_set(evaluation,'{grants}',
+        (evaluation->'grants')||$2) WHERE character_id=$1",
+    )
+    .bind(t.character)
+    .bind(json!([{"benefit":{"kind":"entry","entry":reference}}]))
+    .execute(&db)
+    .await
+    .unwrap();
+    start(&t).await;
+    let path = format!("{}/reactions", t.hp());
+    let available = t.get(&t.dm, &path).await;
+    assert_eq!(available["options"].as_array().unwrap().len(), 1);
+    assert_eq!(available["options"][0]["source"], reference);
+    let hp = t.get(&t.dm, &t.hp()).await;
+    let mut offer = command(
+        &hp,
+        json!({"kind":"damage","basis":"original",
+        "parts":[{"type":"fire","amount":7}]}),
+    );
+    offer["source"] = reference;
+    offer["context"] = json!({"attackHit":true,"attackerVisible":true,"rangedWeapon":false});
+    let pending = t.post(&t.dm, &path, offer).await;
+    let owner = t.get(&t.player, &t.hp()).await;
+    let answer = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":owner["membershipEpoch"],"expectedRevision":1,
+        "action":"accept","physicalRoll":1});
+    let path = format!("{path}/{}", pending["id"].as_str().unwrap());
+    let (status, result) = t.request(&t.player, Method::PUT, &path, answer).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["reaction"]["followUp"], "redirect");
+    assert_eq!(result["damage"]["resolution"]["totalDamage"], 0);
+    assert_eq!(t.get(&t.player, &t.hp()).await["hitPoints"]["current"], 30);
+}

@@ -85,7 +85,7 @@ pub(in crate::platform) async fn replace(
     tx: &mut Tx<'_>,
     actor: &GameActor,
     cast: Cast<'_>,
-) -> Result<()> {
+) -> Result<bool> {
     let owner: Uuid = sqlx::query_scalar(
         "SELECT account_id FROM grimoria.character_sheets
          WHERE campaign_id=$1 AND character_id=$2",
@@ -112,6 +112,18 @@ pub(in crate::platform) async fn replace(
             },
         )
         .await?;
+        // A consequence of ending the previous effect can make the caster
+        // incapacitated before the replacement concentration starts.
+        let state: Value = sqlx::query_scalar(
+            "SELECT state FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+        )
+        .bind(cast.campaign)
+        .bind(cast.character)
+        .fetch_one(&mut **tx)
+        .await?;
+        if super::effects::concentration_incapacitated(&state)? {
+            return Ok(false);
+        }
     }
     pin_reference(
         tx,
@@ -156,7 +168,7 @@ pub(in crate::platform) async fn replace(
         },
     )
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn stale() -> Problem {

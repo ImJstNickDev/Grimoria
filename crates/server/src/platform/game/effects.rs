@@ -488,6 +488,14 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
         .collect())
 }
 
+pub(super) fn concentration_incapacitated(state: &Value) -> Result<bool> {
+    Ok(decode_effects(state.get("effects"))?
+        .iter()
+        .filter_map(Effect::rule)
+        .filter_map(QualifiedRule::condition)
+        .any(Condition::prevents_actions))
+}
+
 /// Ability modifiers feed other calculations. Use a separate check key
 /// when applying penalties that modify the roll and leave the ability intact.
 pub(in crate::platform) fn ability_check_effects(state: &Value, key: &str) -> Result<(f64, bool)> {
