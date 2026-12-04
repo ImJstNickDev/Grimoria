@@ -120,8 +120,13 @@ async fn modifier(
         }
         return Err(e);
     }
-    let row:Option<(i32,String,Value,Value,Option<Value>)>=sqlx::query_as("SELECT revision,mode,build,state,evaluation FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2 FOR SHARE")
-        .bind(campaign).bind(character).fetch_optional(&mut **tx).await?;
+    let row: Option<(i32, String, Value, Value, Option<Value>)> = sqlx::query_as(
+        "SELECT revision,mode,build,state,evaluation FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2 FOR SHARE",
+    )
+        .bind(campaign)
+        .bind(character)
+        .fetch_optional(&mut **tx)
+        .await?;
     let Some((revision, mode, build, state, evaluation)) = row else {
         return Ok((None, None));
     };
@@ -192,12 +197,39 @@ async fn create(
     }
     let session = game::live_session(&mut tx, campaign).await?;
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO grimoria.narrative_rolls(id,campaign_id,session_id,author_id,kind,stat,label,instructions,mode,dc,public_dc,adjustment,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)")
-        .bind(id).bind(campaign).bind(session).bind(actor.account_id).bind(&input.kind).bind(&key).bind(input.label.trim()).bind(input.instructions.trim()).bind(&input.mode).bind(input.dc).bind(input.public_dc).bind(input.adjustment).bind(input.deadline).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO grimoria.narrative_rolls(id,campaign_id,session_id,author_id,kind,stat,label,instructions,mode,dc,public_dc,adjustment,deadline)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+    )
+        .bind(id)
+        .bind(campaign)
+        .bind(session)
+        .bind(actor.account_id)
+        .bind(&input.kind)
+        .bind(&key)
+        .bind(input.label.trim())
+        .bind(input.instructions.trim())
+        .bind(&input.mode)
+        .bind(input.dc)
+        .bind(input.public_dc)
+        .bind(input.adjustment)
+        .bind(input.deadline)
+        .execute(&mut *tx)
+        .await?;
     let mut recipients = Vec::new();
     for character in ids {
-        let (owner,name,joined):(Uuid,String,OffsetDateTime)=sqlx::query_as("SELECT c.account_id,c.name,m.joined_at FROM grimoria.characters c JOIN grimoria.memberships m ON m.account_id=c.account_id AND m.campaign_id=c.campaign_id JOIN grimoria.accounts a ON a.id=m.account_id WHERE c.id=$1 AND c.campaign_id=$2 AND c.status='active' AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended FOR SHARE OF c,m,a")
-            .bind(character).bind(campaign).fetch_one(&mut *tx).await?;
+        let (owner,name,joined):(Uuid,String,OffsetDateTime)=sqlx::query_as(
+        "SELECT c.account_id,c.name,m.joined_at
+        FROM grimoria.characters c
+        JOIN grimoria.memberships m ON m.account_id=c.account_id AND m.campaign_id=c.campaign_id
+        JOIN grimoria.accounts a ON a.id=m.account_id
+        WHERE c.id=$1 AND c.campaign_id=$2 AND c.status='active' AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended
+        FOR SHARE OF c,m,a",
+    )
+            .bind(character)
+            .bind(campaign)
+            .fetch_one(&mut *tx)
+            .await?;
         let (revision, modifier) = modifier(
             &mut tx,
             campaign,
@@ -207,8 +239,20 @@ async fn create(
             input.adjustment,
         )
         .await?;
-        sqlx::query("INSERT INTO grimoria.narrative_roll_targets(campaign_id,roll_id,character_id,account_id,joined_at,name,sheet_revision,modifier) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
-            .bind(campaign).bind(id).bind(character).bind(owner).bind(joined).bind(name).bind(revision).bind(modifier).execute(&mut *tx).await?;
+        sqlx::query(
+        "INSERT INTO grimoria.narrative_roll_targets(campaign_id,roll_id,character_id,account_id,joined_at,name,sheet_revision,modifier)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+    )
+            .bind(campaign)
+            .bind(id)
+            .bind(character)
+            .bind(owner)
+            .bind(joined)
+            .bind(name)
+            .bind(revision)
+            .bind(modifier)
+            .execute(&mut *tx)
+            .await?;
         notices::enqueue(
             &mut tx,
             campaign,
@@ -224,7 +268,14 @@ async fn create(
         recipients.push(owner);
     }
     if let Some(deadline) = input.deadline {
-        sqlx::query("UPDATE grimoria.notifications SET deadline=$3 WHERE campaign_id=$1 AND target_kind='roll' AND target_id=$2").bind(campaign).bind(id).bind(deadline).execute(&mut *tx).await?;
+        sqlx::query(
+        "UPDATE grimoria.notifications SET deadline=$3 WHERE campaign_id=$1 AND target_kind='roll' AND target_id=$2",
+    )
+        .bind(campaign)
+        .bind(id)
+        .bind(deadline)
+        .execute(&mut *tx)
+        .await?;
     }
     game::record_event(
         &mut tx,
@@ -264,10 +315,15 @@ async fn projected(
     query: &Page,
 ) -> Result<Value> {
     let limit = query.limit.unwrap_or(35).clamp(1, 80);
-    let mut items:Vec<Value>=sqlx::query_scalar(r#"WITH visible AS NOT MATERIALIZED (
+    let mut items:Vec<Value>=sqlx::query_scalar(
+        r#"WITH visible AS NOT MATERIALIZED (
         SELECT t.*,n.delivered_at,n.opened_at,CASE WHEN t.status='pending' AND r.deadline<=now() THEN 'expired' ELSE t.status END effective_status
         FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
-        LEFT JOIN grimoria.notifications n ON n.campaign_id=t.campaign_id AND n.recipient_id=t.account_id AND n.target_kind='roll' AND n.target_id=t.roll_id AND n.character_id=t.character_id
+        LEFT JOIN grimoria.notifications n ON n.campaign_id=t.campaign_id
+          AND n.recipient_id=t.account_id
+          AND n.target_kind='roll'
+          AND n.target_id=t.roll_id
+          AND n.character_id=t.character_id
         WHERE t.campaign_id=$1 AND ($3 OR (t.account_id=$2 AND t.joined_at=$4 AND EXISTS(
           SELECT 1 FROM grimoria.characters c WHERE c.id=t.character_id AND c.account_id=$2 AND c.status='active')))
     ) SELECT jsonb_build_object('id',r.id,'kind',r.kind,'stat',r.stat,'label',r.label,'instructions',r.instructions,'mode',r.mode,
@@ -276,12 +332,34 @@ async fn projected(
       FROM grimoria.narrative_rolls r CROSS JOIN LATERAL (
         SELECT jsonb_agg(jsonb_build_object('characterId',t.character_id,'name',t.name,'revision',t.revision,'modifier',t.modifier,
             'deliveredAt',t.delivered_at,'readAt',t.opened_at,'sheetRevision',t.sheet_revision,'status',t.effective_status,'total',t.total) ||
-            CASE WHEN $3 AND t.total IS NOT NULL AND t.status='answered' AND r.dc IS NOT NULL THEN jsonb_build_object('suggestedSuccess',t.total>=r.dc) ELSE '{}'::jsonb END ORDER BY t.name,t.character_id) rows,
-            bool_or(t.effective_status='pending') pending, bool_or(t.effective_status='answered') answered FROM visible t WHERE t.roll_id=r.id
+            CASE WHEN $3
+              AND t.total IS NOT NULL
+              AND t.status='answered'
+              AND r.dc IS NOT NULL THEN jsonb_build_object('suggestedSuccess',t.total>=r.dc) ELSE '{}'::jsonb END
+            ORDER BY t.name,t.character_id) rows,
+            bool_or(t.effective_status='pending') pending, bool_or(t.effective_status='answered') answered
+            FROM visible t
+            WHERE t.roll_id=r.id
       ) targets
-      WHERE r.campaign_id=$1 AND targets.rows IS NOT NULL AND ($5::uuid IS NULL OR r.id=$5) AND (NOT $7 OR targets.pending) AND (NOT $9 OR targets.answered)
-        AND ($6::uuid IS NULL OR (r.created_at,r.id)<(SELECT b.created_at,b.id FROM grimoria.narrative_rolls b WHERE b.id=$6 AND EXISTS(SELECT 1 FROM visible t WHERE t.roll_id=b.id)))
-      ORDER BY r.created_at DESC,r.id DESC LIMIT $8"#).bind(campaign).bind(actor.account_id).bind(actor.is_dm).bind(actor.joined_at).bind(id).bind(query.before).bind(query.pending.unwrap_or(false)).bind(limit+1).bind(query.answered.unwrap_or(false)).fetch_all(&mut **tx).await?;
+        WHERE r.campaign_id=$1 AND targets.rows IS NOT NULL AND ($5::uuid IS NULL OR r.id=$5) AND (NOT $7 OR targets.pending) AND (NOT $9 OR targets.answered)
+        AND ($6::uuid IS NULL OR (r.created_at,r.id)<(SELECT b.created_at,b.id
+        FROM grimoria.narrative_rolls b
+        WHERE b.id=$6 AND EXISTS(SELECT 1
+        FROM visible t
+        WHERE t.roll_id=b.id)))
+      ORDER BY r.created_at DESC,r.id DESC LIMIT $8"#,
+    )
+        .bind(campaign)
+        .bind(actor.account_id)
+        .bind(actor.is_dm)
+        .bind(actor.joined_at)
+        .bind(id)
+        .bind(query.before)
+        .bind(query.pending.unwrap_or(false))
+        .bind(limit+1)
+        .bind(query.answered.unwrap_or(false))
+        .fetch_all(&mut **tx)
+        .await?;
     let next = if items.len() > limit as usize {
         items.pop();
         items.last().map(|r| r["id"].clone())
@@ -338,7 +416,15 @@ async fn change(
         "SELECT t.account_id,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false)
         FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id JOIN grimoria.characters c ON c.id=t.character_id
         WHERE t.campaign_id=$1 AND t.roll_id=$2 AND t.character_id=$3 AND ($4 OR (t.account_id=$5 AND t.joined_at=$6 AND c.status='active' AND c.account_id=$5))
-        FOR UPDATE OF t FOR SHARE OF c").bind(campaign).bind(id).bind(character).bind(actor.is_dm).bind(actor.account_id).bind(actor.joined_at).fetch_one(&mut *tx).await?;
+        FOR UPDATE OF t FOR SHARE OF c")
+            .bind(campaign)
+            .bind(id)
+            .bind(character)
+            .bind(actor.is_dm)
+            .bind(actor.account_id)
+            .bind(actor.joined_at)
+            .fetch_one(&mut *tx)
+            .await?;
     match input.action.as_str() {
         "answer" if !actor.is_dm && input.total.is_some() => (),
         "correct" if actor.is_dm && input.total.is_some() => (),
@@ -377,8 +463,15 @@ async fn change(
     } else {
         "answered"
     };
-    sqlx::query("UPDATE grimoria.narrative_roll_targets SET total=$3,status=$4,revision=revision+1 WHERE roll_id=$1 AND character_id=$2")
-        .bind(id).bind(character).bind(input.total).bind(next).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE grimoria.narrative_roll_targets SET total=$3,status=$4,revision=revision+1 WHERE roll_id=$1 AND character_id=$2",
+    )
+        .bind(id)
+        .bind(character)
+        .bind(input.total)
+        .bind(next)
+        .execute(&mut *tx)
+        .await?;
     notices::retire(&mut tx, campaign, owner, "roll", id, false).await?;
     let session = game::live_session(&mut tx, campaign).await?;
     let kind = match input.action.as_str() {
@@ -419,10 +512,17 @@ async fn read_receipt(
     }
     let actual = projected(&mut tx, campaign, &actor, Some(id), &Page::default()).await?;
     if actual["recipients"][0]["readAt"].is_null() {
-        let result=sqlx::query("UPDATE grimoria.notifications SET delivered_at=coalesce(delivered_at,clock_timestamp()),opened_at=clock_timestamp(),
+        let result = sqlx::query(
+        "UPDATE grimoria.notifications SET delivered_at=coalesce(delivered_at,clock_timestamp()),opened_at=clock_timestamp(),
             dismissed_at=CASE WHEN mode IN ('forced_live','forced_dialog') THEN dismissed_at ELSE coalesce(dismissed_at,clock_timestamp()) END
-            WHERE campaign_id=$1 AND recipient_id=$2 AND recipient_joined_at=$3 AND target_kind='roll' AND target_id=$4 AND opened_at IS NULL")
-            .bind(campaign).bind(actor.account_id).bind(actor.joined_at).bind(id).execute(&mut *tx).await?;
+            WHERE campaign_id=$1 AND recipient_id=$2 AND recipient_joined_at=$3 AND target_kind='roll' AND target_id=$4 AND opened_at IS NULL",
+    )
+            .bind(campaign)
+            .bind(actor.account_id)
+            .bind(actor.joined_at)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         if result.rows_affected() > 0 {
             super::narrative::changed(&mut tx, campaign, &[actor.account_id], "narrative.rolls")
                 .await?;

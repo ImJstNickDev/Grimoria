@@ -53,3 +53,16 @@ node tests/runtime/narrative-realtime.mjs
 La prova aggiunge un osservatore escluso, pubblica documenti, gestisce ricevute e richieste di tiro e crea messaggi in una conversazione privata. Usa Socket.IO reale e rilegge soltanto le proiezioni autorizzate. Il rapporto `narrative-realtime.json` separa l'arrivo dell'invalidazione dalla disponibilità della vista HTTP. Include riconnessione e paginazione su 144 elementi sintetici per lista. Il valore predefinito è 30 misure dopo due riscaldamenti. Usare una copia ripristinata a ogni esecuzione.
 
 Per confrontare i percorsi PF e slot eseguire `run-realtime-qualification.sh` (con l'argomento `slot` per gli slot) sia con il binario e il client OCI v0.5.2 sia con la candidata. Usare la stessa macchina, browser, configurazione di rete e un database vuoto distinto per ogni misura.
+
+### Percorso narrativo A–E in Chromium
+
+Il test usa una copia locale dedicata della fixture di migrazione con due Dungeon Master e i tre giocatori sintetici del porto. Crea documenti e richieste nel database di prova, carica la carta e conserva la pubblicazione di Ada per le verifiche di riconnessione. Eseguire contro la build Web compilata e il trasporto Socket.IO avviato sulla stessa origine.
+
+```sh
+GRIMORIA_PUBLIC_ORIGIN=http://127.0.0.1:18551 \
+GRIMORIA_QA_OUT=/percorso/evidenze-con-migration-v050.json \
+GRIMORIA_QA_CHROMIUM=/usr/bin/chromium \
+node tests/runtime/narrative-browser.mjs
+```
+
+La sottocartella `visual` contiene otto schermate e `esito.json`. Includono il telefono a 360×800, la Libreria popolata e una conversazione con due Dungeon Master. Le verifiche coprono pubblico e allegati, sostituzione per destinatario, CD segreta, ricezione e lettura distinte, risposta fisica, coda delle richieste, sostituzione di Forced Live e ritorno alla scheda dopo la riconnessione.

@@ -21,7 +21,7 @@ test('only eligible forced notices interrupt, ordered by priority then original 
 test('the draft buffer survives a reconnect only within the same authorized membership and character', () => {
   const session = createNarrativeSession();
   const first = session.select('table:alice:epoch-1:character-a');
-  first.totals.set('roll', {active:'character-a',value:-3});
+  first.totals.set('roll', { active: 'character-a', value: -3 });
   first.chatText.set('thread', 'Una risposta in preparazione');
   assert.equal(session.select('table:alice:epoch-1:character-a'), first);
   assert.equal(session.select('table:alice:epoch-1:character-b').totals.size, 0);
@@ -30,12 +30,19 @@ test('the draft buffer survives a reconnect only within the same authorized memb
 
 test('publishing sends content identifiers, excluding private filenames and projected reference titles', () => {
   const content = {
-    ...blankContent(), title:' La missiva ', markdown:'Un appunto',
-    assets:[{id:'map',name:'Titolo privato'}],
-    references:[{type:'compendium',entryId:'spell',releaseId:'v1',revision:2,title:'Nome consultabile'}],
+    ...blankContent(),
+    title: ' La missiva ',
+    markdown: 'Un appunto',
+    assets: [{ id: 'map', name: 'Titolo privato' }],
+    references: [
+      { type: 'compendium', entryId: 'spell', releaseId: 'v1', revision: 2, title: 'Nome consultabile' },
+    ],
   };
   assert.deepEqual(contentPayload(content), {
-    title:'La missiva',kind:'markdown',markdown:'Un appunto',assetIds:['map'],
-    references:[{type:'compendium',entryId:'spell',releaseId:'v1',revision:2}],
+    title: 'La missiva',
+    kind: 'markdown',
+    markdown: 'Un appunto',
+    assetIds: ['map'],
+    references: [{ type: 'compendium', entryId: 'spell', releaseId: 'v1', revision: 2 }],
   });
 });

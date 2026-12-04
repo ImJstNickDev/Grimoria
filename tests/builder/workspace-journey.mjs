@@ -62,16 +62,19 @@ export async function campaignNavigationJourney({ dm, player }) {
     await enterCampaign(playerPage);
     await heading(playerPage, 'I tuoi personaggi').waitFor();
     assert.equal(await button(primary(playerPage), 'Scheda').getAttribute('aria-current'), 'page');
-    for (const name of ['Mappa', 'RTDungeon', 'Live']) {
-      const unavailable = button(primary(playerPage), name);
-      assert.ok(await unavailable.isDisabled(), name);
-      const description = await unavailable.evaluate(control => {
-        const ids = control.getAttribute('aria-describedby')?.split(/\s+/u) ?? [];
-        return ids.map(id => document.getElementById(id)?.textContent?.trim()).join(' ');
-      });
-      assert.equal(description, 'Non disponibile', name);
-      await unavailable.dispatchEvent('click');
-      assert.equal(await button(primary(playerPage), 'Scheda').getAttribute('aria-current'), 'page');
+    const map = button(primary(playerPage), 'Mappa');
+    assert.ok(await map.isDisabled());
+    const description = await map.evaluate(control => {
+      const ids = control.getAttribute('aria-describedby')?.split(/\s+/u) ?? [];
+      return ids.map(id => document.getElementById(id)?.textContent?.trim()).join(' ');
+    });
+    assert.equal(description, 'Non disponibile');
+    await map.dispatchEvent('click');
+    assert.equal(await button(primary(playerPage), 'Scheda').getAttribute('aria-current'), 'page');
+    for (const name of ['RTDungeon', 'Live', 'Scheda']) {
+      const target = button(primary(playerPage), name);
+      await target.press('Enter');
+      await target.and(playerPage.locator('[aria-current="page"]')).waitFor();
     }
     for (const name of ['Avvia sessione', 'Admin', 'Amministrazione', 'Impostazioni', 'Registro', 'Personaggi']) {
       assert.equal(await button(playerPage, name).count(), 0, name);
@@ -113,7 +116,9 @@ export async function campaignNavigationJourney({ dm, player }) {
     await enterCampaign(dmPage);
     assert.equal(await button(primary(dmPage), 'Sessione').getAttribute('aria-current'), 'page');
     await button(dmPage, 'Avvia sessione').waitFor();
-    for (const name of ['Scheda', 'Mappa', 'RTDungeon', 'Live']) assert.equal(await button(primary(dmPage), name).count(), 0, name);
+    await button(primary(dmPage), 'RTDungeon').press('Enter');
+    await navigation(dmPage, 'Sezioni RTDungeon').waitFor();
+    for (const name of ['Scheda', 'Mappa', 'Live']) assert.equal(await button(primary(dmPage), name).count(), 0, name);
     await button(primary(dmPage), 'Personaggi').press('Enter');
     await focused(heading(dmPage, 'Personaggi'));
     await disclosure(dmPage).press('Enter');

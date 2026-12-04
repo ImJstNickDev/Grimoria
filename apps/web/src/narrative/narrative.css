@@ -65,7 +65,7 @@
   color: var(--ink);
   font: 600 0.88rem/1.3 var(--sans);
 }
-.narrative button:enabled:hover {
+.narrative button:enabled:hover:not([aria-current]) {
   border-color: var(--gold);
   background: var(--raised);
 }

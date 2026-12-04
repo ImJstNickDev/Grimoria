@@ -74,13 +74,30 @@ pub(super) async fn enqueue(
         "chat" => "Nuovo messaggio privato.",
         _ => return Err(Problem::internal()),
     };
-    let inserted=sqlx::query("INSERT INTO grimoria.notifications
+    let inserted = sqlx::query(
+        "INSERT INTO grimoria.notifications
         (id,campaign_id,session_id,recipient_id,recipient_joined_at,sender_id,sender_name,message,target_kind,target_id,character_id,mode,priority,dismissible,may_defer,recipient_role)
         SELECT gen_random_uuid(),m.campaign_id,$2,m.account_id,m.joined_at,$3,s.name,$8,$6,$7,$5,$9,$10,$11,$12,m.role
         FROM grimoria.memberships m JOIN grimoria.accounts a ON a.id=m.account_id AND NOT a.suspended
         JOIN grimoria.accounts s ON s.id=$3 WHERE m.campaign_id=$1 AND m.account_id=$4 AND m.revoked_at IS NULL
-        AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM grimoria.characters c WHERE c.id=$5 AND c.campaign_id=m.campaign_id AND c.status='active' AND (m.role='dm' OR c.account_id=m.account_id)))")
-        .bind(campaign).bind(session).bind(sender).bind(recipient).bind(character).bind(kind).bind(target).bind(message).bind(&policy.mode).bind(policy.priority).bind(policy.dismissible).bind(policy.deferrable).execute(&mut **tx).await?;
+        AND ($5::uuid IS NULL OR EXISTS (SELECT 1
+        FROM grimoria.characters c
+        WHERE c.id=$5 AND c.campaign_id=m.campaign_id AND c.status='active' AND (m.role='dm' OR c.account_id=m.account_id)))",
+    )
+        .bind(campaign)
+        .bind(session)
+        .bind(sender)
+        .bind(recipient)
+        .bind(character)
+        .bind(kind)
+        .bind(target)
+        .bind(message)
+        .bind(&policy.mode)
+        .bind(policy.priority)
+        .bind(policy.dismissible)
+        .bind(policy.deferrable)
+        .execute(&mut **tx)
+        .await?;
     if inserted.rows_affected() != 1 {
         return Err(Problem::missing());
     }
@@ -95,10 +112,18 @@ pub(super) async fn retire(
     target: Uuid,
     forced_only: bool,
 ) -> Result<()> {
-    sqlx::query("UPDATE grimoria.notifications SET dismissed_at=clock_timestamp()
+    sqlx::query(
+        "UPDATE grimoria.notifications SET dismissed_at=clock_timestamp()
         WHERE campaign_id=$1 AND recipient_id=$2 AND target_kind=$3 AND target_id=$4 AND dismissed_at IS NULL
-        AND (NOT $5 OR mode IN ('forced_live','forced_dialog'))")
-        .bind(campaign).bind(recipient).bind(kind).bind(target).bind(forced_only).execute(&mut **tx).await?;
+        AND (NOT $5 OR mode IN ('forced_live','forced_dialog'))",
+    )
+        .bind(campaign)
+        .bind(recipient)
+        .bind(kind)
+        .bind(target)
+        .bind(forced_only)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -203,16 +228,27 @@ pub(super) async fn mark_target_read(
     kind: &str,
     target: Uuid,
 ) -> Result<()> {
-    sqlx::query("UPDATE grimoria.notifications SET delivered_at=coalesce(delivered_at,clock_timestamp()),opened_at=coalesce(opened_at,clock_timestamp()),
+    sqlx::query(
+        "UPDATE grimoria.notifications SET delivered_at=coalesce(delivered_at,clock_timestamp()),opened_at=coalesce(opened_at,clock_timestamp()),
         dismissed_at=CASE WHEN mode='forced_live' THEN dismissed_at ELSE clock_timestamp() END
-        WHERE campaign_id=$1 AND recipient_id=$2 AND target_kind=$3 AND target_id=$4 AND dismissed_at IS NULL AND opened_at IS NULL")
-        .bind(campaign).bind(recipient).bind(kind).bind(target).execute(&mut **tx).await?;
+        WHERE campaign_id=$1 AND recipient_id=$2 AND target_kind=$3 AND target_id=$4 AND dismissed_at IS NULL AND opened_at IS NULL",
+    )
+        .bind(campaign)
+        .bind(recipient)
+        .bind(kind)
+        .bind(target)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 pub(super) async fn allow_communication(tx: &mut Tx<'_>, campaign: Uuid) -> Result<()> {
-    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM grimoria.game_sessions WHERE campaign_id=$1 AND ended_at IS NULL)
-        OR COALESCE((SELECT narrative_between_sessions FROM grimoria.campaign_settings WHERE campaign_id=$1),true)")
-        .bind(campaign).fetch_one(&mut **tx).await?;
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM grimoria.game_sessions WHERE campaign_id=$1 AND ended_at IS NULL)
+        OR COALESCE((SELECT narrative_between_sessions FROM grimoria.campaign_settings WHERE campaign_id=$1),true)",
+    )
+        .bind(campaign)
+        .fetch_one(&mut **tx)
+        .await?;
     if allowed {
         Ok(())
     } else {
