@@ -11,13 +11,13 @@ function pageIds(campaign, modules = []) {
 }
 
 test('changing from a Dungeon Master campaign to a player campaign removes administration pages', () => {
-  assert.deepEqual(pageIds(dm, [assets]), ['live', 'characters', 'people', 'invites', 'assets', 'settings', 'audit']);
+  assert.deepEqual(pageIds(dm, [assets]), ['live', 'combat', 'characters', 'people', 'invites', 'assets', 'settings', 'audit']);
   assert.deepEqual(pageIds(player, [assets]), ['live', 'characters', 'people', 'assets']);
 });
 
 test('assets navigation follows module availability and invites follow campaign capabilities', () => {
   const restrictedDm = {...dm, capabilities: player.capabilities};
-  assert.deepEqual(pageIds(restrictedDm, [{...assets, available: false}]), ['live', 'characters', 'people', 'settings', 'audit']);
+  assert.deepEqual(pageIds(restrictedDm, [{...assets, available: false}]), ['live', 'combat', 'characters', 'people', 'settings', 'audit']);
   assert.equal(pageIds(dm, [{...assets, page: null}]).includes('assets'), false);
 });
 
@@ -41,7 +41,7 @@ test('player campaign bar offers the authorized sheet without routing upcoming f
 test('Dungeon Master campaign bar lists operational modules and keeps administration in secondary navigation', () => {
   const enabled = [assets, {page: 'compendium', available: true}];
   const {primary, secondary} = campaignNavigation(dm, enabled);
-  assert.deepEqual(primary.map(({id}) => id), ['live', 'characters', 'people', 'assets', 'compendium']);
+  assert.deepEqual(primary.map(({id}) => id), ['live', 'combat', 'characters', 'people', 'assets', 'compendium']);
   assert.deepEqual(secondary.map(({id}) => id), ['invites', 'settings', 'audit']);
   const restricted = {...dm, capabilities: player.capabilities};
   assert.deepEqual(campaignNavigation(restricted, []).secondary.map(({id}) => id), ['settings', 'audit']);

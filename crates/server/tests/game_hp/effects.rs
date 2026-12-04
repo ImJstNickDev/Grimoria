@@ -333,3 +333,353 @@ async fn effects_recalculate_sheets_and_damage_with_private_revisioned_commands(
     assert!(recipients.contains(&t.second_dm.id));
     assert!(!recipients.contains(&t.other.id));
 }
+
+fn encounter_member<'a>(view: &'a Value, key: &str, value: &Value) -> &'a Value {
+    view["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row[key] == *value)
+        .unwrap()
+}
+
+fn combat_command(view: &Value, kind: &str, payload: Value) -> Value {
+    json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":view["membershipEpoch"],
+        "expectedSessionId":view["sessionId"],"expectedRevision":view["active"]["revision"].as_i64().unwrap_or(0),
+        "encounterId":view["active"]["id"],"kind":kind,"payload":payload})
+}
+
+async fn combat(f: &Fixture, kind: &str, payload: Value) -> Value {
+    let view = f.get(&f.dm, "/combat").await;
+    f.post(
+        &f.dm,
+        "/combat/commands",
+        combat_command(&view, kind, payload),
+    )
+    .await
+}
+
+async fn start_fixture_encounter(f: &Fixture, definition: &Value) -> Value {
+    combat(f,"startEncounter",json!({"definitionId":definition["id"],"definitionRevision":definition["revision"],"characters":[f.character]})).await;
+    let view = f.get(&f.dm, "/combat").await;
+    let pc = encounter_member(&view, "characterId", &json!(f.character));
+    let enemy = encounter_member(&view, "name", &json!("Eco"));
+    combat(f, "initiative", json!({"rowId":pc["rowId"],"total":20})).await;
+    combat(f, "initiative", json!({"rowId":enemy["rowId"],"total":10})).await;
+    combat(f, "startTurns", json!({})).await;
+    f.get(&f.dm, "/combat").await
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn combat_effects_share_the_sheet_and_suspend_without_replaying_boundaries(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":20,"maximum":20})).await;
+    let endpoint = format!("/characters/{}/effects", f.character);
+    let custom = |name| json!({"name":name,"description":"","concentration":false,"modifiers":[]});
+    f.post(&f.dm, "/sessions", json!({})).await;
+    let def = combat(
+        &f,
+        "saveDefinition",
+        json!({"title":"Prova round","mode":"hidden",
+        "creatures":[{"name":"Eco","kind":"enemy","quantity":1,"maxHp":24}]}),
+    )
+    .await;
+    let view = start_fixture_encounter(&f, &def).await;
+    let pc = encounter_member(&view, "characterId", &json!(f.character))["id"].clone();
+    let enemy = encounter_member(&view, "name", &json!("Eco"))["id"].clone();
+    for name in ["Sorgente A", "Sorgente B"] {
+        f.post(
+            &f.dm,
+            &endpoint,
+            command(&f.get(&f.dm, &endpoint).await, apply(custom(name))),
+        )
+        .await;
+    }
+    let sheet = f.get(&f.player, &endpoint).await;
+    let a = sheet["effects"][0]["id"].clone();
+    let b = sheet["effects"][1]["id"].clone();
+    let stale_revision = sheet["revision"].clone();
+    combat(
+        &f,
+        "anchorEffect",
+        json!({"participantId":pc,"effectId":a,"anchor":"activatorReturn",
+        "anchorParticipantId":pc,"rounds":2,"expectedSheetRevision":stale_revision}),
+    )
+    .await;
+    let view = f.get(&f.dm, "/combat").await;
+    let stale = combat_command(
+        &view,
+        "condition",
+        json!({"participantId":pc,"effectId":b,"operation":"correct",
+        "effect":custom("Nome obsoleto"),"expectedSheetRevision":stale_revision}),
+    );
+    assert_eq!(
+        f.request(&f.second_dm, Method::POST, "/combat/commands", {
+            let other = f.get(&f.second_dm, "/combat").await;
+            let mut stale = stale;
+            stale["expectedMembershipEpoch"] = other["membershipEpoch"].clone();
+            stale
+        })
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    combat(
+        &f,
+        "anchorEffect",
+        json!({"participantId":pc,"effectId":b,"anchor":"turnEnd","anchorParticipantId":enemy,
+        "rounds":4,"expectedSheetRevision":encounter_member(&view,"id",&pc)["sheetRevision"]}),
+    )
+    .await;
+    let snapshot = f.get(&f.player, &endpoint).await;
+    let sheet_projection = f
+        .get(&f.player, &format!("/characters/{}/sheet", f.character))
+        .await;
+    for private_id in [
+        pc.as_str().unwrap(),
+        enemy.as_str().unwrap(),
+        view["active"]["id"].as_str().unwrap(),
+    ] {
+        assert!(!sheet_projection.to_string().contains(private_id));
+    }
+    assert!(
+        snapshot["effects"][1]["duration"]
+            .get("anchorParticipantId")
+            .is_none()
+    );
+    assert_eq!(snapshot["effects"][0]["duration"]["roundsRemaining"], 2);
+    combat(&f, "nextTurn", json!({})).await;
+    assert_eq!(
+        f.get(&f.player, &endpoint).await["effects"][1]["duration"]["roundsRemaining"],
+        4
+    );
+    combat(&f, "nextTurn", json!({})).await;
+    for kind in ["previousTurn", "nextTurn"] {
+        combat(&f, kind, json!({})).await;
+    }
+    let sheet = f.get(&f.player, &endpoint).await;
+    assert_eq!(sheet["effects"][0]["duration"]["roundsRemaining"], 1);
+    assert_eq!(sheet["effects"][1]["duration"]["roundsRemaining"], 3);
+    combat(&f, "conclude", json!({})).await;
+    let sheet = f.get(&f.player, &endpoint).await;
+    assert_eq!(sheet["effects"][0]["duration"]["status"], "suspended");
+    assert_eq!(sheet["effects"][1]["duration"]["roundsRemaining"], 3);
+    let view = start_fixture_encounter(&f, &def).await;
+    let next_pc = encounter_member(&view, "characterId", &json!(f.character));
+    assert_ne!(next_pc["id"], pc);
+    combat(
+        &f,
+        "resumeEffect",
+        json!({"participantId":next_pc["id"],"effectId":a,
+        "expectedSheetRevision":next_pc["sheetRevision"]}),
+    )
+    .await;
+    combat(&f, "nextTurn", json!({})).await;
+    combat(&f, "nextTurn", json!({})).await;
+    let sheet = f.get(&f.player, &endpoint).await;
+    let active = sheet["effects"].as_array().unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["id"], b);
+    assert_eq!(active[0]["duration"]["status"], "suspended");
+    assert_eq!(active[0]["duration"]["roundsRemaining"], 3);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn combat_action_surge_spans_encounters_and_recovers_on_a_real_short_rest(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":20,"maximum":20})).await;
+    let reference = reference(
+        "feature.phb-2024.classfeature-fighter-xphb-2-action-surge",
+        3,
+    );
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+        .bind(f.character)
+        .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference}}]}))
+        .execute(&db)
+        .await
+        .unwrap();
+    f.post(&f.dm, "/sessions", json!({})).await;
+    let def = combat(
+        &f,
+        "saveDefinition",
+        json!({"title":"Prova risorse","mode":"hidden",
+        "creatures":[{"name":"Eco","kind":"enemy","quantity":1,"maxHp":24}]}),
+    )
+    .await;
+    start_fixture_encounter(&f, &def).await;
+    let player = f.get(&f.player, "/combat").await;
+    let pc = encounter_member(&player, "characterId", &json!(f.character));
+    let surge_remaining = |pc: &Value| {
+        pc["economy"]["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["id"] == "actionSurge")
+            .unwrap()["remaining"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(surge_remaining(pc), 1);
+    let mut spend = combat_command(
+        &player,
+        "economy",
+        json!({"participantId":pc["id"],"poolId":"actionSurge",
+        "operation":"spend","amount":1,"confirm":true}),
+    );
+    spend["expectedRevision"] = pc["economy"]["revision"].clone();
+    let receipt = f.post(&f.player, "/combat/commands", spend.clone()).await;
+    assert_eq!(f.post(&f.player, "/combat/commands", spend).await, receipt);
+    combat(&f, "nextTurn", json!({})).await;
+    combat(&f, "nextTurn", json!({})).await;
+    let view = f.get(&f.dm, "/combat").await;
+    assert_eq!(
+        surge_remaining(encounter_member(&view, "characterId", &json!(f.character))),
+        0
+    );
+    combat(&f, "conclude", json!({})).await;
+    let view = start_fixture_encounter(&f, &def).await;
+    assert_eq!(
+        surge_remaining(encounter_member(&view, "characterId", &json!(f.character))),
+        0
+    );
+    combat(&f, "conclude", json!({})).await;
+    let roster = f.get(&f.dm, "/rests").await;
+    let character = roster["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["characterId"] == json!(f.character))
+        .unwrap();
+    f.post(
+        &f.dm,
+        "/rests",
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":roster["membershipEpoch"],"expectedSessionId":roster["sessionId"],
+        "kind":"short","requirementsConfirmed":true,
+        "participants":[{"characterId":f.character,"expectedRevision":character["revision"]}]}),
+    )
+    .await;
+    let view = start_fixture_encounter(&f, &def).await;
+    assert_eq!(
+        surge_remaining(encounter_member(&view, "characterId", &json!(f.character))),
+        1
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn combat_log_reuses_sheet_events_only_while_the_character_participates(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":20,"maximum":20})).await;
+    let slot = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET state = state || $2 WHERE character_id=$1")
+        .bind(f.character).bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":3,"maximum":3}]}))
+        .execute(&db).await.unwrap();
+    f.post(&f.dm, "/sessions", json!({})).await;
+    let hp = f.hp();
+    let runtime = format!("/characters/{}/runtime", f.character);
+    let set_hp = async |value| {
+        f.post(
+            &f.player,
+            &hp,
+            command(
+                &f.get(&f.player, &hp).await,
+                json!({"kind":"setCurrent","current":value}),
+            ),
+        )
+        .await
+    };
+    let before_join = set_hp(19).await;
+    let definition = combat(
+        &f,
+        "saveDefinition",
+        json!({"title":"Prova cronologia","mode":"hidden",
+        "creatures":[{"name":"Eco","kind":"enemy","quantity":1,"maxHp":24}]}),
+    )
+    .await;
+    let first = start_fixture_encounter(&f, &definition).await;
+    let pc = encounter_member(&first, "characterId", &json!(f.character));
+    let encounter = first["active"]["id"].as_str().unwrap();
+    let first_participation = pc["id"].clone();
+    let damage = f
+        .post(
+            &f.player,
+            &hp,
+            command(
+                &f.get(&f.player, &hp).await,
+                json!({
+        "kind":"damage","basis":"final","parts":[{"type":"fire","amount":4}]}),
+            ),
+        )
+        .await;
+    let spend = command(
+        &f.get(&f.player, &runtime).await,
+        json!({"kind":"spendResource","resourceId":slot,"amount":1}),
+    );
+    let used = f.post(&f.player, &runtime, spend.clone()).await;
+    assert_eq!(f.post(&f.player, &runtime, spend).await, used);
+    let running = f.get(&f.second_dm, "/combat").await;
+    let event = |log: &Value, id: &Value| {
+        log.as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["id"] == *id)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let damage_row = event(&running["active"]["log"], &damage["eventId"]);
+    assert_eq!(damage_row.len(), 1);
+    assert_eq!(damage_row[0]["kind"], "hp.damaged");
+    assert_eq!(
+        damage_row[0]["detail"]["participantId"],
+        first_participation
+    );
+    assert_eq!(
+        damage_row[0]["detail"]["before"]["hitPoints"]["current"],
+        19
+    );
+    assert_eq!(damage_row[0]["detail"]["after"]["hitPoints"]["current"], 15);
+    let resource_row = event(&running["active"]["log"], &used["eventId"]);
+    assert_eq!(resource_row.len(), 1);
+    assert_eq!(resource_row[0]["detail"]["before"]["current"], 3);
+    assert_eq!(resource_row[0]["detail"]["after"]["current"], 2);
+    assert!(
+        f.get(&f.player, "/combat").await["active"]
+            .get("log")
+            .is_none()
+    );
+
+    combat(&f, "nextTurn", json!({})).await;
+    combat(&f, "remove", json!({"participantId":first_participation})).await;
+    let between = set_hp(18).await;
+    combat(&f, "reinforce", json!({"characters":[f.character]})).await;
+    let rejoined = f.get(&f.dm, "/combat").await;
+    let second_participation =
+        encounter_member(&rejoined, "characterId", &json!(f.character))["id"].clone();
+    assert_ne!(first_participation, second_participation);
+    let rejoined_change = set_hp(17).await;
+    combat(&f, "conclude", json!({})).await;
+    let after_conclude = set_hp(16).await;
+    let path = format!("/combat/{encounter}/history?offset=0");
+    assert_eq!(
+        f.request(&f.player, Method::GET, &path, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let archived = f.get(&f.dm, &path).await;
+    assert_eq!(event(&archived["items"], &damage["eventId"]).len(), 1);
+    assert_eq!(event(&archived["items"], &used["eventId"]).len(), 1);
+    let returned_change = event(&archived["items"], &rejoined_change["eventId"]);
+    assert_eq!(returned_change.len(), 1);
+    assert_eq!(
+        returned_change[0]["detail"]["participantId"],
+        second_participation
+    );
+    for id in [
+        &before_join["eventId"],
+        &between["eventId"],
+        &after_conclude["eventId"],
+    ] {
+        assert!(event(&archived["items"], id).is_empty());
+    }
+}

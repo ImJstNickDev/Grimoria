@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount, setContext, tick, untrack } from 'svelte';
+  import CombatPlayer from '../combat/CombatPlayer.svelte';
+  import { createCombatSession } from '../combat/session.svelte';
+  import type CombatWorkspace from '../combat/CombatWorkspace.svelte';
   import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
   import RulePolicy from '../builder/RulePolicy.svelte';
   import { hasUnsavedWizardStep, newBuilderSession } from '../builder/draft-session';
@@ -47,11 +50,22 @@
   let assetsManagement = $state<boolean | null>(null);
   let density = $state<'comfortable' | 'compact'>('comfortable');
   let currentPage = $state<CampaignPage>();
+  let narrowCombat = $state(false);
   let charactersWorkspace = $state<ReturnType<typeof Characters>>();
   const returnToCharacters = $derived(currentPage === 'characters' ? charactersWorkspace?.sheetReturnAction() : undefined);
   let preferActiveSheet = $state(true);
   let revision = $state(0);
   let narrativeRevision = $state(0);
+  let combatRevision = $state(0);
+  let combatLibraryRevision = $state(0);
+  let loadedCombatLibraryRevision = -1;
+  let narrativeDisplaying = $state(false);
+  let CombatPanel = $state<typeof CombatWorkspace>();
+  let combatImportError = $state(false);
+  const combat = createCombatSession(() => campaignId);
+  let combatScope = $derived(campaign && people && (campaign.role === 'dm' ? currentPage === 'combat' : !!campaign.liveSession)
+    ? [campaignId, campaign.role, campaign.liveSession?.id, people.viewerAccountId, people.activeCharacterId].join('/')
+    : undefined);
   let loadError = $state('');
   let problem = $state('');
   let writing = $state(false);
@@ -92,7 +106,7 @@
   const builderDirty = $derived(builderSession.buffer?.dirty || hasUnsavedWizardStep(builderSession.wizard) || builderSession.provisional !== null);
   const dirty = $derived(writing || identityDraft.dirty || identityDraft.writing || characterDraftPending(characterDraft) || inviteDraftPending(inviteDraft) || builderDirty);
   const builderAvailable = $derived(modules.some(module => module.id === 'character-builder' && module.available));
-  const navigation = $derived(campaign ? campaignNavigation(campaign, modules) : undefined);
+  const navigation = $derived(campaign ? campaignNavigation(campaign, modules, narrowCombat && currentPage === 'combat') : undefined);
   const sectionName = $derived(navigation?.pages.find(page => page.id === currentPage)?.label);
   const compendiumAvailable = $derived(Boolean(navigation?.pages.some(page => page.id === 'compendium')));
   const dedicatedBuilder = $derived(currentPage === 'characters' && (!campaign || builderAvailable)
@@ -110,8 +124,34 @@
     if (campaign && !builderAvailable) builderSession = newBuilderSession();
   });
 
+  $effect(() => {
+    const scope = combatScope;
+    void combatRevision;
+    const loadLibrary = combatLibraryRevision !== loadedCombatLibraryRevision;
+    loadedCombatLibraryRevision = combatLibraryRevision;
+    untrack(() => {
+      combat.restrict(scope);
+      if (scope) void combat.refresh(!loadLibrary);
+    });
+  });
+
+  async function loadCombatPanel() {
+    combatImportError = false;
+    try {
+      CombatPanel = (await import('../combat/CombatWorkspace.svelte')).default;
+    } catch {
+      combatImportError = true;
+    }
+  }
+
+  $effect(() => {
+    if (currentPage === 'combat' && !CombatPanel) untrack(() => void loadCombatPanel());
+  });
+
   function clearProjection(preserveProfileDraft = false) {
     requests.cancel();
+    combat.restrict();
+    narrativeDisplaying = false;
     if (!preserveProfileDraft) profileDrafts.clear();
     openingCheckpoint = undefined;
     campaign = null;
@@ -243,7 +283,7 @@
   }
 
   function beforeUnload(event: BeforeUnloadEvent) {
-    if (builderDirty || characterPanel?.querySelector('[data-builder-writing], [data-builder-dirty]') || workspace?.querySelector('.n-workspace [data-pwa-update-blocked]')) {
+    if (builderDirty || characterPanel?.querySelector('[data-builder-writing], [data-builder-dirty]') || workspace?.querySelector(':is(.n-workspace, .combat-dm) [data-pwa-update-blocked]')) {
       event.preventDefault();
       event.returnValue = true;
     }
@@ -313,7 +353,13 @@
         return;
       }
       if (invalidation.kinds.some(kind => kind.startsWith('narrative.'))) untrack(() => narrativeRevision++);
-      if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed' && !kind.startsWith('narrative.'))) {
+      if (invalidation.kinds.includes('combat.library')) untrack(() => combatLibraryRevision++);
+      const combatChanges = invalidation.kinds.some(kind => kind.startsWith('combat.'));
+      const sheetChanges = invalidation.kinds.includes('character.sheet_changed');
+      if (combatChanges || (sheetChanges && untrack(() => Boolean(combat.view?.active)))) {
+        untrack(() => combatRevision++);
+      }
+      if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed' && !kind.startsWith('narrative.') && !kind.startsWith('combat.'))) {
         untrack(() => {
           const concealed = invalidation.kinds.includes('catalog.concealed');
           const membershipRevoked = invalidation.kinds.includes('membership.revoked');
@@ -357,7 +403,7 @@
       const visibleHeight = viewport?.height ?? window.innerHeight;
       const keyboardInset = window.innerHeight - visibleHeight * (viewport?.scale ?? 1);
       playerFooterHeight = height;
-      playerFooterInFlow = keyboardInset >= 80 || visibleHeight < height * 3;
+      playerFooterInFlow = keyboardInset >= 80 || visibleHeight < Math.max(300, height + 80);
     }
     const observer = new ResizeObserver(measure);
     observer.observe(footer);
@@ -372,6 +418,10 @@
   });
 
   onMount(() => {
+    const narrow = window.matchMedia('(max-width: 560px)');
+    const updateNarrow = () => narrowCombat = narrow.matches;
+    updateNarrow();
+    narrow.addEventListener('change', updateNarrow);
     function foreground() {
       if (!document.hidden) updated();
     }
@@ -384,6 +434,8 @@
       profileDrafts.clear();
       builderFocused = false;
       requests.cancel();
+      combat.restrict();
+      narrow.removeEventListener('change', updateNarrow);
       document.removeEventListener('visibilitychange', foreground);
       window.removeEventListener('online', foreground);
     };
@@ -436,7 +488,7 @@
     {/if}
     <NotificationInbox state={matchedLiveState} {live} />
   {/if}
-  <section class="campaign-page campaign-stack" id="campaign-page" bind:this={pageOutlet}
+  <section class="campaign-page campaign-stack" id="campaign-page" class:combat-page={currentPage === 'combat'} bind:this={pageOutlet}
     aria-labelledby={campaign && !dedicatedBuilder ? 'campaign-page-title' : undefined}>
     {#if campaign && !dedicatedBuilder}
       <h2 tabindex="-1" id="campaign-page-title" bind:this={pageTitle}>{sectionName}</h2>
@@ -474,7 +526,7 @@
     {/if}
     {#if campaign && people && navigation?.pages.some(p => p.id === 'rtdungeon')}
       {#key [campaignId,campaign.role,people.viewerAccountId,people.activeCharacterId].join('/')}
-        <NarrativeWorkspace {campaignId} isDm={campaign.role === 'dm'} accountId={people.viewerAccountId} revision={revision + narrativeRevision} page={currentPage} onNavigate={navigate}/>
+        <NarrativeWorkspace bind:displaying={narrativeDisplaying} {campaignId} isDm={campaign.role === 'dm'} accountId={people.viewerAccountId} revision={revision + narrativeRevision} page={currentPage} onNavigate={navigate}/>
       {/key}
     {/if}
     {#if matchedLiveState}
@@ -495,6 +547,15 @@
       {:else if currentPage === 'compendium'}
         <CampaignCatalog {campaignId} canManage={campaign.role === 'dm'} {canPublishInstance} {revision}
           onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
+      {:else if currentPage === 'combat' && campaign.role === 'dm' && people}
+        {#if CombatPanel}
+          <CombatPanel {campaignId} session={combat} people={people.people} {compendiumAvailable} revision={revision} rollsRevision={combatRevision} />
+        {:else if combatImportError}
+          <p role="alert" class="campaign-problem">Impossibile aprire il combattimento.</p>
+          <button type="button" class="campaign-retry" onclick={loadCombatPanel}>Riprova</button>
+        {:else}
+          <p class="campaign-muted" role="status">Apertura del combattimento…</p>
+        {/if}
       {:else if currentPage === 'settings' && campaign.role === 'dm'}
         <Settings scope="campaign" {campaignId} onUpdate={updated} />
         <GameplayPolicyForm {campaignId} {revision} onUpdate={updated} />
@@ -522,8 +583,13 @@
     {/if}
   </section>
   {#if campaign?.role === 'player' && navigation && !dedicatedBuilder}
-    <HorizontalNavigation class="campaign-navigation campaign-player-navigation" label="Navigazione campagna"
-      placement="bottom" destinations={navigation.primary} current={currentPage} controls="campaign-page" onNavigate={navigate}
-      inFlow={playerFooterInFlow} bind:element={playerFooter} />
+    <footer class="campaign-player-footer" class:in-flow={playerFooterInFlow} bind:this={playerFooter}>
+      {#key combatScope}
+        <CombatPlayer {campaignId} session={combat} revision={combatRevision} suppressed={narrativeDisplaying} />
+      {/key}
+      <HorizontalNavigation class="campaign-navigation campaign-player-navigation" label="Navigazione campagna"
+        placement="bottom" destinations={navigation.primary} current={currentPage} controls="campaign-page" onNavigate={navigate}
+        inFlow />
+    </footer>
   {/if}
 </section>

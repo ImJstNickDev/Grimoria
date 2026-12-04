@@ -484,6 +484,7 @@ pub(super) fn begin(
             }
         }
     }
+    private.action_surge_used = 0;
     let sources = traits::preparation_sources(kind, sheet, references);
     if !sources.is_empty() {
         pending.push(Choice::AcknowledgePreparation { sources });
@@ -522,6 +523,7 @@ pub(super) fn preview(
         sorcerous_restoration_used: private.sorcerous_restoration_used,
         portent: private.portent.clone(),
         favorites: Default::default(),
+        action_surge_used: private.action_surge_used,
     };
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;

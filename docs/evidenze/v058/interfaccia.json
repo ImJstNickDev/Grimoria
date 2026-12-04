@@ -1,0 +1,101 @@
+{
+  "chromium": {
+    "versione": "158.0.8127.107",
+    "campioniTempi": 1,
+    "misureIndicativeMs": {
+      "avvioTurniVisibile": 127.8,
+      "avvisoDopoChiusuraLive": 93.9
+    },
+    "viewportCss": [
+      [
+        1920,
+        1080
+      ],
+      [
+        1440,
+        900
+      ],
+      [
+        1280,
+        800
+      ],
+      [
+        1180,
+        820
+      ],
+      [
+        820,
+        1180
+      ],
+      [
+        360,
+        800
+      ],
+      [
+        320,
+        680
+      ]
+    ],
+    "temi": [
+      "Shadowfell",
+      "Celestia"
+    ],
+    "densita": [
+      "Comfortable",
+      "Compact"
+    ],
+    "ruoli": [
+      "Due Dungeon Master",
+      "Due giocatori inclusi",
+      "Un giocatore escluso"
+    ],
+    "verifiche": [
+      "Incontro e creatura Homebrew versionata selezionata dal Compendium",
+      "Risultato di iniziativa fisico e bozza durante un aggiornamento",
+      "Gruppo e famiglio indipendente",
+      "Public, Discover e Hidden",
+      "Priorità di Live e avviso valido al rientro",
+      "Tracciamento di un’azione e del movimento",
+      "Danno da 36 a 24 PF",
+      "Condizione e durata di tre round",
+      "Richiamo nella nuova istanza con 24 PF e tre round sospesi",
+      "Ripresa esplicita e decremento a due round",
+      "Riconnessione, leggibilità dei controlli, assenza di overflow"
+    ],
+    "privacy": {
+      "excludedFrames": 2,
+      "excludedPayloadLeaks": 0,
+      "apiCacheEntries": 0,
+      "shellCacheEntries": 30
+    }
+  },
+  "android": {
+    "dispositivo": "Lenovo TB-8505F",
+    "sistema": "Android 14",
+    "webViewChromium": "156.0.8078.47",
+    "viewportCss": [
+      1280,
+      669
+    ],
+    "tastieraNativa": true,
+    "movimentoResiduo": "7,5 m",
+    "verifiche": [
+      "Avviso di turno del famiglio",
+      "Navigazione presente con l’ordine espanso",
+      "Tap fisici",
+      "Tastiera numerica Android",
+      "Registrazione di 1,5 m e aggiornamento dal server"
+    ]
+  },
+  "webkitGtk": {
+    "applicazione": "MiniBrowser",
+    "versione": "2.54.3",
+    "verifiche": [
+      "Hidden",
+      "Avviso di turno",
+      "Ordine espandibile",
+      "Dialogo nativo",
+      "Registrazione di un’azione"
+    ]
+  }
+}

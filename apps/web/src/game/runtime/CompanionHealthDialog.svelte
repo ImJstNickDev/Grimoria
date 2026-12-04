@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { latestRequest } from '../../campaigns/view';
   import { hitPointError } from '../hp-api';
   import { damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches } from '../hp-model';
@@ -10,8 +10,11 @@
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
 
-  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit }: {
+  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery }: {
     snapshot: HitPointView;
+    initial?: Operation;
+    subject?: string;
+    recovery?: Snippet;
     busy: boolean;
     checking: boolean;
     problem: string;
@@ -31,7 +34,7 @@
   const previews = latestRequest();
 
   let dialog: HTMLDialogElement;
-  let selection = $state<Operation>('damage');
+  let selection = $state<Operation>(untrack(() => initial));
   let healAmount = $state<number>();
   let temporaryAmount = $state<number>();
   let parts = $state<DamagePart[]>([{ id: 0, type: 'generic' }]);
@@ -171,9 +174,11 @@
     void submit(prepareHitPointOperation(snapshot, command));
   }
 </script>
-<dialog class="health-dialog" bind:this={dialog} aria-label="Punti ferita" aria-busy={checking || busy} onclose={onclose} data-pwa-update-blocked
+<dialog class="health-dialog" bind:this={dialog} aria-label={subject ? "Punti ferita · " + subject : "Punti ferita"} aria-busy={checking || busy} onclose={onclose} data-pwa-update-blocked
   oncancel={(event) => { if (busy) event.preventDefault(); }}>
   <form onsubmit={apply}>
+    {#if subject}<p class="subject">{subject}</p>{/if}
+    {#if recovery}{@render recovery()}{/if}
     <header class="dialog-bar">
       <div class="operation-tabs" role="tablist" aria-label="Operazioni sui punti ferita">
         {#each visibleTabs as tab, index (tab.value)}
@@ -347,6 +352,7 @@
 </dialog>
 
 <style>
+  .subject { margin: 0; padding: 1rem 1rem 0; font: 1.3rem/1.2 var(--heading); }
   .health-dialog {
     --safe-top: max(var(--space-2), env(safe-area-inset-top, 0px));
     --safe-right: max(var(--space-2), env(safe-area-inset-right, 0px));

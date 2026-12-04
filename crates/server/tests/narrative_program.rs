@@ -1,3 +1,9 @@
+#[path = "narrative_program/combat.rs"]
+mod combat;
+#[path = "narrative_program/combat_journeys.rs"]
+mod combat_journeys;
+#[path = "narrative_program/combat_visibility.rs"]
+mod combat_visibility;
 #[path = "narrative_program/engine.rs"]
 mod engine;
 #[path = "narrative_program/interactions.rs"]

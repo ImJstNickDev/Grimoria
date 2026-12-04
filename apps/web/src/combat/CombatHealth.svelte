@@ -1,0 +1,165 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { newCommandId } from '../game/command';
+  import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
+  import CompanionHealthDialog from '../game/runtime/CompanionHealthDialog.svelte';
+  import HitPointForm from '../game/HitPointForm.svelte';
+  import { applyHitPoints, hitPointError, previewHitPoints, readHitPoints, uncertainHitPointResult } from '../game/hp-api';
+  import type { HitPointView, PreparedOperation } from '../game/hp-model';
+  import Icon from '../ui/Icon.svelte';
+  import { previewCreatureHp } from './api';
+  import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import type { CombatParticipant } from './model';
+  import type { CombatSession } from './session.svelte';
+
+  type HealthOperation = 'damage' | 'heal' | 'admin' | 'life';
+  let { campaignId, participant, session, revision }: {
+    campaignId: string; participant: CombatParticipant; session: CombatSession; revision: number;
+  } = $props();
+
+  let dialog = $state<HealthOperation>();
+  let sheet = $state.raw<HitPointView>();
+  let problem = $state('');
+  let busy = $state(false);
+  let reading = $state(false);
+  let reason = $state('');
+  let attempt = $state(0);
+  let pending = $state.raw<{ operation: PreparedOperation; commandId: string }>();
+  const characterId = $derived(participant.characterId);
+  const encounter = $derived(session.view?.active);
+  const snapshot = $derived.by((): HitPointView | undefined => {
+    if (characterId) return sheet;
+    if (!session.view || !encounter || encounter.revision === undefined || participant.hp === undefined || !participant.maxHp) return;
+    return {
+      revision: encounter.revision, sessionId: session.view.sessionId, membershipEpoch: session.view.membershipEpoch,
+      mode: participant.hpRules?.mode ?? 'automatic', defenses: participant.hpRules?.defenses,
+      hitPoints: { current: participant.hp, maximum: participant.maxHp, temporary: participant.temporaryHp ?? 0 },
+      life: { state: participant.dead ? 'finalized' : 'healthy', successes: 0, failures: 0 },
+      capabilities: {
+        editCurrent: true, editMaximum: true, editTemporary: true, configureRules: true, overrideDamage: true,
+        applyDamage: !participant.dead, applyHealing: !participant.dead, grantTemporary: !participant.dead,
+        recordDeathSave: false, correctDeathSaves: false,
+      },
+    };
+  });
+
+  $effect(() => {
+    const character = characterId;
+    void revision;
+    void attempt;
+    if (!character) return;
+    const controller = new AbortController();
+    reading = true;
+    void readHitPoints(campaignId, character, controller.signal).then(result => {
+      if (!controller.signal.aborted) {
+        sheet = result;
+        if (!pending) problem = '';
+      }
+    }).catch(error => {
+      if (!controller.signal.aborted) {
+        sheet = undefined;
+        problem = hitPointError(error, 'Punti ferita della scheda non disponibili.');
+      }
+    }).finally(() => { if (!controller.signal.aborted) reading = false; });
+    return () => controller.abort();
+  });
+
+  function preview(prepared: PreparedOperation, signal: AbortSignal) {
+    if (characterId) return previewHitPoints(campaignId, characterId, prepared, signal);
+    return previewCreatureHp(campaignId, encounter!.id, participant.id, prepared, signal);
+  }
+
+  async function submit(prepared: PreparedOperation) {
+    if (busy) return;
+    if (characterId) {
+      if (pending) return;
+      await applySheet(prepared, newCommandId());
+      return;
+    }
+    const applied = await session.command('creatureHp', { participantId: participant.id, operation: prepared.operation }, prepared.revision);
+    if (applied) close();
+  }
+
+  async function applySheet(prepared: PreparedOperation, commandId: string) {
+    if (!characterId || busy) return;
+    busy = true;
+    problem = '';
+    try {
+      await applyHitPoints(campaignId, characterId, prepared, new AbortController().signal, commandId);
+      pending = undefined;
+      close();
+    } catch (error) {
+      pending = uncertainHitPointResult(error) ? { operation: prepared, commandId } : undefined;
+      problem = pending ? 'L’esito va verificato. Puoi inviare di nuovo lo stesso comando.' : hitPointError(error, 'Operazione sui punti ferita non riuscita.');
+    } finally {
+      busy = false;
+      attempt++;
+    }
+  }
+
+  function close() { dialog = undefined; }
+  async function switchToAdministration() { close(); await tick(); dialog = 'admin'; }
+</script>
+
+<div class="cb-health">
+  <dl aria-label="Dati vitali">
+    <div><dt>Punti ferita</dt><dd>{snapshot?.hitPoints.current ?? participant.hp ?? '—'} <span>/ {snapshot?.hitPoints.maximum ?? participant.maxHp ?? '—'}</span></dd></div>
+    {#if (snapshot?.hitPoints.temporary ?? participant.temporaryHp ?? 0) > 0}
+      <div><dt>Temporanei</dt><dd>{snapshot?.hitPoints.temporary ?? participant.temporaryHp}</dd></div>
+    {/if}
+    {#if participant.armorClass != null}<div><dt>Classe Armatura</dt><dd>{participant.armorClass}</dd></div>{/if}
+  </dl>
+  <div class="cb-actions">
+    {#if snapshot?.capabilities.applyDamage}
+      <button type="button" class="shell-button" disabled={reading || session.busy} onclick={() => dialog = 'damage'}><Icon name="damage-generic" size={18} /> Registra danno</button>
+    {/if}
+    {#if snapshot?.capabilities.applyHealing}
+      <button type="button" class="shell-button" disabled={reading || session.busy} onclick={() => dialog = 'heal'}><Icon name="heart" size={16} /> Registra cura</button>
+    {/if}
+    {#if snapshot}<button type="button" class="shell-button" disabled={reading || session.busy} onclick={() => dialog = 'admin'}>Correggi PF</button>{/if}
+    {#if !characterId}<button type="button" class="shell-button" disabled={session.busy}
+      onclick={() => { reason = ''; dialog = 'life'; }}>{participant.dead ? 'Correggi stato vitale' : 'Stato vitale'}</button>{/if}
+  </div>
+  {#if participant.dead}<small class="shell-hint">Morto</small>{/if}
+  {#if !dialog && problem}<p class="shell-alert" role="alert">{problem}</p>{/if}
+</div>
+
+{#snippet recovery()}
+  {#if !characterId}<CombatCommandStatus {session} onresolved={close} />{/if}
+  {#if pending}
+    <button class="shell-button" type="button" disabled={busy} onclick={() => pending && applySheet(pending.operation, pending.commandId)}>Verifica l’operazione</button>
+  {/if}
+{/snippet}
+
+{#if snapshot && (dialog === 'damage' || dialog === 'heal')}
+  <CompanionHealthDialog {snapshot} initial={dialog} subject={participant.name} busy={busy || session.busy}
+    checking={reading} {problem} {recovery} onclose={close} onadmin={switchToAdministration} {preview} {submit} />
+{:else if snapshot && dialog === 'admin'}
+  <CompanionDialog title="Correggi punti ferita" busy={busy || session.busy} onclose={close}>
+    <p class="cb-dialog-context">{participant.name}</p>
+    {@render recovery()}
+    <HitPointForm {snapshot} administrativeOnly disabled={busy || reading || session.busy || session.uncertain || !!pending} {problem} {preview} {submit} />
+  </CompanionDialog>
+{:else if dialog === 'life'}
+  <CompanionDialog title="Stato vitale" busy={session.busy} onclose={close}>
+    <CombatCommandStatus {session} onresolved={close} />
+    <form class="cb-form" onsubmit={async event => {
+      event.preventDefault();
+      if (await session.command('creatureLife', {participantId: participant.id, dead: !participant.dead, reason: reason.trim()})) close();
+    }}>
+      <p class="cb-dialog-context">{participant.name}</p>
+      <label class="shell-field">Motivazione <input required maxlength="200" bind:value={reason} /></label>
+      <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || !reason.trim()}>
+        {participant.dead ? 'Revoca lo stato di morte' : 'Registra la morte'}
+      </button>
+    </form>
+  </CompanionDialog>
+{/if}
+
+<style>
+  .cb-health { border-block: 1px solid var(--border); padding-block: .75rem; }
+  dl { display: flex; flex-wrap: wrap; column-gap: clamp(1.25rem, 3vw, 2rem); row-gap: .6rem; margin: 0 0 .45rem; }
+  dt { color: var(--muted); font-size: .79rem; }
+  dd { margin: 0; font: 600 1.65rem/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+  dd span { color: var(--muted); font-size: .92rem; }
+</style>

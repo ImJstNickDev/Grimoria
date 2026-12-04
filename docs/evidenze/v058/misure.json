@@ -1,0 +1,1481 @@
+{
+  "browser": "159.0.8154.6",
+  "inventoryInstances": 60,
+  "metrics": [
+    {
+      "size": 6,
+      "label": "library",
+      "field": "http",
+      "count": 1,
+      "p50": 13.68,
+      "p95": 13.68
+    },
+    {
+      "size": 6,
+      "label": "saveDefinition",
+      "field": "http",
+      "count": 1,
+      "p50": 22.82,
+      "p95": 22.82
+    },
+    {
+      "size": 6,
+      "label": "saveDefinition",
+      "field": "authorization",
+      "count": 1,
+      "p50": 7.09,
+      "p95": 7.09
+    },
+    {
+      "size": 6,
+      "label": "saveDefinition",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 6.39,
+      "p95": 6.39
+    },
+    {
+      "size": 6,
+      "label": "saveDefinition",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.11,
+      "p95": 6.11
+    },
+    {
+      "size": 6,
+      "label": "startEncounter",
+      "field": "http",
+      "count": 1,
+      "p50": 19.92,
+      "p95": 19.92
+    },
+    {
+      "size": 6,
+      "label": "startEncounter",
+      "field": "authorization",
+      "count": 1,
+      "p50": 3.98,
+      "p95": 3.98
+    },
+    {
+      "size": 6,
+      "label": "startEncounter",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 9.41,
+      "p95": 9.41
+    },
+    {
+      "size": 6,
+      "label": "startEncounter",
+      "field": "commit",
+      "count": 1,
+      "p50": 4.72,
+      "p95": 4.72
+    },
+    {
+      "size": 6,
+      "label": "requestInitiative",
+      "field": "http",
+      "count": 1,
+      "p50": 30.28,
+      "p95": 30.28
+    },
+    {
+      "size": 6,
+      "label": "requestInitiative",
+      "field": "authorization",
+      "count": 1,
+      "p50": 3.19,
+      "p95": 3.19
+    },
+    {
+      "size": 6,
+      "label": "requestInitiative",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 20.25,
+      "p95": 20.25
+    },
+    {
+      "size": 6,
+      "label": "requestInitiative",
+      "field": "commit",
+      "count": 1,
+      "p50": 4.8,
+      "p95": 4.8
+    },
+    {
+      "size": 6,
+      "label": "physicalAnswer",
+      "field": "http",
+      "count": 2,
+      "p50": 19.52,
+      "p95": 31.89
+    },
+    {
+      "size": 6,
+      "label": "startTurns",
+      "field": "http",
+      "count": 1,
+      "p50": 12.77,
+      "p95": 12.77
+    },
+    {
+      "size": 6,
+      "label": "startTurns",
+      "field": "authorization",
+      "count": 1,
+      "p50": 1.54,
+      "p95": 1.54
+    },
+    {
+      "size": 6,
+      "label": "startTurns",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 4.81,
+      "p95": 4.81
+    },
+    {
+      "size": 6,
+      "label": "startTurns",
+      "field": "commit",
+      "count": 1,
+      "p50": 5.17,
+      "p95": 5.17
+    },
+    {
+      "size": 6,
+      "label": "applyEffect",
+      "field": "http",
+      "count": 5,
+      "p50": 13.36,
+      "p95": 21.93
+    },
+    {
+      "size": 6,
+      "label": "applyEffect",
+      "field": "authorization",
+      "count": 5,
+      "p50": 3.51,
+      "p95": 7.13
+    },
+    {
+      "size": 6,
+      "label": "applyEffect",
+      "field": "executeAndOutbox",
+      "count": 5,
+      "p50": 3.35,
+      "p95": 6.88
+    },
+    {
+      "size": 6,
+      "label": "applyEffect",
+      "field": "commit",
+      "count": 5,
+      "p50": 4.93,
+      "p95": 6.26
+    },
+    {
+      "size": 6,
+      "label": "applyEffect",
+      "field": "secondDmFrame",
+      "count": 5,
+      "p50": 65.83,
+      "p95": 66
+    },
+    {
+      "size": 6,
+      "label": "anchorEffect",
+      "field": "http",
+      "count": 1,
+      "p50": 13.9,
+      "p95": 13.9
+    },
+    {
+      "size": 6,
+      "label": "anchorEffect",
+      "field": "authorization",
+      "count": 1,
+      "p50": 2.2,
+      "p95": 2.2
+    },
+    {
+      "size": 6,
+      "label": "anchorEffect",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 3.98,
+      "p95": 3.98
+    },
+    {
+      "size": 6,
+      "label": "anchorEffect",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.23,
+      "p95": 6.23
+    },
+    {
+      "size": 6,
+      "label": "anchorEffect",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 76.16,
+      "p95": 76.16
+    },
+    {
+      "size": 6,
+      "label": "turnWithExpiry",
+      "field": "http",
+      "count": 1,
+      "p50": 24.3,
+      "p95": 24.3
+    },
+    {
+      "size": 6,
+      "label": "turnWithExpiry",
+      "field": "authorization",
+      "count": 1,
+      "p50": 4.81,
+      "p95": 4.81
+    },
+    {
+      "size": 6,
+      "label": "turnWithExpiry",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 11.88,
+      "p95": 11.88
+    },
+    {
+      "size": 6,
+      "label": "turnWithExpiry",
+      "field": "commit",
+      "count": 1,
+      "p50": 5.91,
+      "p95": 5.91
+    },
+    {
+      "size": 6,
+      "label": "turnWithExpiry",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 83.21,
+      "p95": 83.21
+    },
+    {
+      "size": 6,
+      "label": "dmProjection",
+      "field": "http",
+      "count": 16,
+      "p50": 19.41,
+      "p95": 32.26
+    },
+    {
+      "size": 6,
+      "label": "yourTurnObserved",
+      "field": "frameUpperBound",
+      "count": 4,
+      "p50": 107.41,
+      "p95": 108.15
+    },
+    {
+      "size": 6,
+      "label": "playerProjection",
+      "field": "http",
+      "count": 16,
+      "p50": 11.16,
+      "p95": 27.26
+    },
+    {
+      "size": 6,
+      "label": "creatureHp",
+      "field": "http",
+      "count": 16,
+      "p50": 13.84,
+      "p95": 22.33
+    },
+    {
+      "size": 6,
+      "label": "creatureHp",
+      "field": "authorization",
+      "count": 16,
+      "p50": 2.78,
+      "p95": 6.72
+    },
+    {
+      "size": 6,
+      "label": "creatureHp",
+      "field": "executeAndOutbox",
+      "count": 16,
+      "p50": 3.9,
+      "p95": 8.86
+    },
+    {
+      "size": 6,
+      "label": "creatureHp",
+      "field": "commit",
+      "count": 16,
+      "p50": 5.17,
+      "p95": 8.06
+    },
+    {
+      "size": 6,
+      "label": "creatureHp",
+      "field": "secondDmFrame",
+      "count": 16,
+      "p50": 65.48,
+      "p95": 76.49
+    },
+    {
+      "size": 6,
+      "label": "nextTurn",
+      "field": "http",
+      "count": 15,
+      "p50": 17.27,
+      "p95": 28.93
+    },
+    {
+      "size": 6,
+      "label": "nextTurn",
+      "field": "authorization",
+      "count": 15,
+      "p50": 2.89,
+      "p95": 5.31
+    },
+    {
+      "size": 6,
+      "label": "nextTurn",
+      "field": "executeAndOutbox",
+      "count": 15,
+      "p50": 7.22,
+      "p95": 15.66
+    },
+    {
+      "size": 6,
+      "label": "nextTurn",
+      "field": "commit",
+      "count": 15,
+      "p50": 5.7,
+      "p95": 6.4
+    },
+    {
+      "size": 6,
+      "label": "nextTurn",
+      "field": "secondDmFrame",
+      "count": 15,
+      "p50": 66.41,
+      "p95": 82.94
+    },
+    {
+      "size": 6,
+      "label": "spendAction",
+      "field": "http",
+      "count": 4,
+      "p50": 14.81,
+      "p95": 16.4
+    },
+    {
+      "size": 6,
+      "label": "spendAction",
+      "field": "authorization",
+      "count": 4,
+      "p50": 2.02,
+      "p95": 4.68
+    },
+    {
+      "size": 6,
+      "label": "spendAction",
+      "field": "executeAndOutbox",
+      "count": 4,
+      "p50": 4.01,
+      "p95": 5.95
+    },
+    {
+      "size": 6,
+      "label": "spendAction",
+      "field": "commit",
+      "count": 4,
+      "p50": 4.97,
+      "p95": 5.5
+    },
+    {
+      "size": 6,
+      "label": "spendAction",
+      "field": "secondDmFrame",
+      "count": 4,
+      "p50": 69.52,
+      "p95": 82.24
+    },
+    {
+      "size": 6,
+      "label": "reinforce",
+      "field": "http",
+      "count": 1,
+      "p50": 16.44,
+      "p95": 16.44
+    },
+    {
+      "size": 6,
+      "label": "reinforce",
+      "field": "authorization",
+      "count": 1,
+      "p50": 3.52,
+      "p95": 3.52
+    },
+    {
+      "size": 6,
+      "label": "reinforce",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 5.17,
+      "p95": 5.17
+    },
+    {
+      "size": 6,
+      "label": "reinforce",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.24,
+      "p95": 6.24
+    },
+    {
+      "size": 6,
+      "label": "reinforce",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 65.89,
+      "p95": 65.89
+    },
+    {
+      "size": 6,
+      "label": "reconnectPlayer",
+      "field": "frameUpperBound",
+      "count": 1,
+      "p50": 207.52,
+      "p95": 207.52
+    },
+    {
+      "size": 6,
+      "label": "conclude",
+      "field": "http",
+      "count": 1,
+      "p50": 21.7,
+      "p95": 21.7
+    },
+    {
+      "size": 6,
+      "label": "conclude",
+      "field": "authorization",
+      "count": 1,
+      "p50": 3.55,
+      "p95": 3.55
+    },
+    {
+      "size": 6,
+      "label": "conclude",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 9.53,
+      "p95": 9.53
+    },
+    {
+      "size": 6,
+      "label": "conclude",
+      "field": "commit",
+      "count": 1,
+      "p50": 7.65,
+      "p95": 7.65
+    },
+    {
+      "size": 24,
+      "label": "library",
+      "field": "http",
+      "count": 1,
+      "p50": 13.85,
+      "p95": 13.85
+    },
+    {
+      "size": 24,
+      "label": "saveDefinition",
+      "field": "http",
+      "count": 1,
+      "p50": 11.41,
+      "p95": 11.41
+    },
+    {
+      "size": 24,
+      "label": "saveDefinition",
+      "field": "authorization",
+      "count": 1,
+      "p50": 1.66,
+      "p95": 1.66
+    },
+    {
+      "size": 24,
+      "label": "saveDefinition",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 2.64,
+      "p95": 2.64
+    },
+    {
+      "size": 24,
+      "label": "saveDefinition",
+      "field": "commit",
+      "count": 1,
+      "p50": 5.79,
+      "p95": 5.79
+    },
+    {
+      "size": 24,
+      "label": "startEncounter",
+      "field": "http",
+      "count": 1,
+      "p50": 12.03,
+      "p95": 12.03
+    },
+    {
+      "size": 24,
+      "label": "startEncounter",
+      "field": "authorization",
+      "count": 1,
+      "p50": 1.12,
+      "p95": 1.12
+    },
+    {
+      "size": 24,
+      "label": "startEncounter",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 5.22,
+      "p95": 5.22
+    },
+    {
+      "size": 24,
+      "label": "startEncounter",
+      "field": "commit",
+      "count": 1,
+      "p50": 4.63,
+      "p95": 4.63
+    },
+    {
+      "size": 24,
+      "label": "requestInitiative",
+      "field": "http",
+      "count": 1,
+      "p50": 44.01,
+      "p95": 44.01
+    },
+    {
+      "size": 24,
+      "label": "requestInitiative",
+      "field": "authorization",
+      "count": 1,
+      "p50": 10.89,
+      "p95": 10.89
+    },
+    {
+      "size": 24,
+      "label": "requestInitiative",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 26.64,
+      "p95": 26.64
+    },
+    {
+      "size": 24,
+      "label": "requestInitiative",
+      "field": "commit",
+      "count": 1,
+      "p50": 4.94,
+      "p95": 4.94
+    },
+    {
+      "size": 24,
+      "label": "physicalAnswer",
+      "field": "http",
+      "count": 2,
+      "p50": 16.23,
+      "p95": 23.17
+    },
+    {
+      "size": 24,
+      "label": "startTurns",
+      "field": "http",
+      "count": 1,
+      "p50": 15.04,
+      "p95": 15.04
+    },
+    {
+      "size": 24,
+      "label": "startTurns",
+      "field": "authorization",
+      "count": 1,
+      "p50": 1.4,
+      "p95": 1.4
+    },
+    {
+      "size": 24,
+      "label": "startTurns",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 3.95,
+      "p95": 3.95
+    },
+    {
+      "size": 24,
+      "label": "startTurns",
+      "field": "commit",
+      "count": 1,
+      "p50": 8.56,
+      "p95": 8.56
+    },
+    {
+      "size": 24,
+      "label": "applyEffect",
+      "field": "http",
+      "count": 5,
+      "p50": 14.79,
+      "p95": 17.29
+    },
+    {
+      "size": 24,
+      "label": "applyEffect",
+      "field": "authorization",
+      "count": 5,
+      "p50": 3.12,
+      "p95": 3.55
+    },
+    {
+      "size": 24,
+      "label": "applyEffect",
+      "field": "executeAndOutbox",
+      "count": 5,
+      "p50": 4.97,
+      "p95": 6.19
+    },
+    {
+      "size": 24,
+      "label": "applyEffect",
+      "field": "commit",
+      "count": 5,
+      "p50": 5.54,
+      "p95": 6.92
+    },
+    {
+      "size": 24,
+      "label": "applyEffect",
+      "field": "secondDmFrame",
+      "count": 5,
+      "p50": 66.15,
+      "p95": 68.43
+    },
+    {
+      "size": 24,
+      "label": "anchorEffect",
+      "field": "http",
+      "count": 1,
+      "p50": 12.09,
+      "p95": 12.09
+    },
+    {
+      "size": 24,
+      "label": "anchorEffect",
+      "field": "authorization",
+      "count": 1,
+      "p50": 1.63,
+      "p95": 1.63
+    },
+    {
+      "size": 24,
+      "label": "anchorEffect",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 4.22,
+      "p95": 4.22
+    },
+    {
+      "size": 24,
+      "label": "anchorEffect",
+      "field": "commit",
+      "count": 1,
+      "p50": 4.97,
+      "p95": 4.97
+    },
+    {
+      "size": 24,
+      "label": "anchorEffect",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 77.94,
+      "p95": 77.94
+    },
+    {
+      "size": 24,
+      "label": "turnWithExpiry",
+      "field": "http",
+      "count": 1,
+      "p50": 19.08,
+      "p95": 19.08
+    },
+    {
+      "size": 24,
+      "label": "turnWithExpiry",
+      "field": "authorization",
+      "count": 1,
+      "p50": 3.59,
+      "p95": 3.59
+    },
+    {
+      "size": 24,
+      "label": "turnWithExpiry",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 7.46,
+      "p95": 7.46
+    },
+    {
+      "size": 24,
+      "label": "turnWithExpiry",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.41,
+      "p95": 6.41
+    },
+    {
+      "size": 24,
+      "label": "turnWithExpiry",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 66.52,
+      "p95": 66.52
+    },
+    {
+      "size": 24,
+      "label": "dmProjection",
+      "field": "http",
+      "count": 16,
+      "p50": 20.33,
+      "p95": 32.75
+    },
+    {
+      "size": 24,
+      "label": "yourTurnObserved",
+      "field": "frameUpperBound",
+      "count": 4,
+      "p50": 92.47,
+      "p95": 98.73
+    },
+    {
+      "size": 24,
+      "label": "playerProjection",
+      "field": "http",
+      "count": 16,
+      "p50": 11.64,
+      "p95": 24.53
+    },
+    {
+      "size": 24,
+      "label": "creatureHp",
+      "field": "http",
+      "count": 16,
+      "p50": 14.46,
+      "p95": 22.16
+    },
+    {
+      "size": 24,
+      "label": "creatureHp",
+      "field": "authorization",
+      "count": 16,
+      "p50": 2.45,
+      "p95": 5.04
+    },
+    {
+      "size": 24,
+      "label": "creatureHp",
+      "field": "executeAndOutbox",
+      "count": 16,
+      "p50": 4.58,
+      "p95": 9.91
+    },
+    {
+      "size": 24,
+      "label": "creatureHp",
+      "field": "commit",
+      "count": 16,
+      "p50": 5.43,
+      "p95": 7.13
+    },
+    {
+      "size": 24,
+      "label": "creatureHp",
+      "field": "secondDmFrame",
+      "count": 16,
+      "p50": 70.1,
+      "p95": 79.55
+    },
+    {
+      "size": 24,
+      "label": "nextTurn",
+      "field": "http",
+      "count": 15,
+      "p50": 18.29,
+      "p95": 28.35
+    },
+    {
+      "size": 24,
+      "label": "nextTurn",
+      "field": "authorization",
+      "count": 15,
+      "p50": 3.25,
+      "p95": 6.77
+    },
+    {
+      "size": 24,
+      "label": "nextTurn",
+      "field": "executeAndOutbox",
+      "count": 15,
+      "p50": 8.77,
+      "p95": 13.73
+    },
+    {
+      "size": 24,
+      "label": "nextTurn",
+      "field": "commit",
+      "count": 15,
+      "p50": 5.86,
+      "p95": 6.45
+    },
+    {
+      "size": 24,
+      "label": "nextTurn",
+      "field": "secondDmFrame",
+      "count": 15,
+      "p50": 67.25,
+      "p95": 84.14
+    },
+    {
+      "size": 24,
+      "label": "spendAction",
+      "field": "http",
+      "count": 4,
+      "p50": 15.2,
+      "p95": 21.77
+    },
+    {
+      "size": 24,
+      "label": "spendAction",
+      "field": "authorization",
+      "count": 4,
+      "p50": 2.12,
+      "p95": 6.37
+    },
+    {
+      "size": 24,
+      "label": "spendAction",
+      "field": "executeAndOutbox",
+      "count": 4,
+      "p50": 5.85,
+      "p95": 7.86
+    },
+    {
+      "size": 24,
+      "label": "spendAction",
+      "field": "commit",
+      "count": 4,
+      "p50": 5.46,
+      "p95": 6.35
+    },
+    {
+      "size": 24,
+      "label": "spendAction",
+      "field": "secondDmFrame",
+      "count": 4,
+      "p50": 66.47,
+      "p95": 70.67
+    },
+    {
+      "size": 24,
+      "label": "reinforce",
+      "field": "http",
+      "count": 1,
+      "p50": 15.21,
+      "p95": 15.21
+    },
+    {
+      "size": 24,
+      "label": "reinforce",
+      "field": "authorization",
+      "count": 1,
+      "p50": 2.87,
+      "p95": 2.87
+    },
+    {
+      "size": 24,
+      "label": "reinforce",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 4.62,
+      "p95": 4.62
+    },
+    {
+      "size": 24,
+      "label": "reinforce",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.36,
+      "p95": 6.36
+    },
+    {
+      "size": 24,
+      "label": "reinforce",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 65.67,
+      "p95": 65.67
+    },
+    {
+      "size": 24,
+      "label": "reconnectPlayer",
+      "field": "frameUpperBound",
+      "count": 1,
+      "p50": 211.31,
+      "p95": 211.31
+    },
+    {
+      "size": 24,
+      "label": "conclude",
+      "field": "http",
+      "count": 1,
+      "p50": 15.27,
+      "p95": 15.27
+    },
+    {
+      "size": 24,
+      "label": "conclude",
+      "field": "authorization",
+      "count": 1,
+      "p50": 2.3,
+      "p95": 2.3
+    },
+    {
+      "size": 24,
+      "label": "conclude",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 4.98,
+      "p95": 4.98
+    },
+    {
+      "size": 24,
+      "label": "conclude",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.86,
+      "p95": 6.86
+    },
+    {
+      "size": 90,
+      "label": "library",
+      "field": "http",
+      "count": 1,
+      "p50": 12.9,
+      "p95": 12.9
+    },
+    {
+      "size": 90,
+      "label": "saveDefinition",
+      "field": "http",
+      "count": 1,
+      "p50": 10.08,
+      "p95": 10.08
+    },
+    {
+      "size": 90,
+      "label": "saveDefinition",
+      "field": "authorization",
+      "count": 1,
+      "p50": 1.52,
+      "p95": 1.52
+    },
+    {
+      "size": 90,
+      "label": "saveDefinition",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 2.07,
+      "p95": 2.07
+    },
+    {
+      "size": 90,
+      "label": "saveDefinition",
+      "field": "commit",
+      "count": 1,
+      "p50": 5.12,
+      "p95": 5.12
+    },
+    {
+      "size": 90,
+      "label": "startEncounter",
+      "field": "http",
+      "count": 1,
+      "p50": 21.49,
+      "p95": 21.49
+    },
+    {
+      "size": 90,
+      "label": "startEncounter",
+      "field": "authorization",
+      "count": 1,
+      "p50": 2.65,
+      "p95": 2.65
+    },
+    {
+      "size": 90,
+      "label": "startEncounter",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 11.43,
+      "p95": 11.43
+    },
+    {
+      "size": 90,
+      "label": "startEncounter",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.09,
+      "p95": 6.09
+    },
+    {
+      "size": 90,
+      "label": "requestInitiative",
+      "field": "http",
+      "count": 1,
+      "p50": 29.7,
+      "p95": 29.7
+    },
+    {
+      "size": 90,
+      "label": "requestInitiative",
+      "field": "authorization",
+      "count": 1,
+      "p50": 7.37,
+      "p95": 7.37
+    },
+    {
+      "size": 90,
+      "label": "requestInitiative",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 14.99,
+      "p95": 14.99
+    },
+    {
+      "size": 90,
+      "label": "requestInitiative",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.11,
+      "p95": 6.11
+    },
+    {
+      "size": 90,
+      "label": "physicalAnswer",
+      "field": "http",
+      "count": 2,
+      "p50": 19.22,
+      "p95": 33.77
+    },
+    {
+      "size": 90,
+      "label": "startTurns",
+      "field": "http",
+      "count": 1,
+      "p50": 22.15,
+      "p95": 22.15
+    },
+    {
+      "size": 90,
+      "label": "startTurns",
+      "field": "authorization",
+      "count": 1,
+      "p50": 4.27,
+      "p95": 4.27
+    },
+    {
+      "size": 90,
+      "label": "startTurns",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 11.5,
+      "p95": 11.5
+    },
+    {
+      "size": 90,
+      "label": "startTurns",
+      "field": "commit",
+      "count": 1,
+      "p50": 4.83,
+      "p95": 4.83
+    },
+    {
+      "size": 90,
+      "label": "applyEffect",
+      "field": "http",
+      "count": 5,
+      "p50": 21.7,
+      "p95": 25.23
+    },
+    {
+      "size": 90,
+      "label": "applyEffect",
+      "field": "authorization",
+      "count": 5,
+      "p50": 5.88,
+      "p95": 7.57
+    },
+    {
+      "size": 90,
+      "label": "applyEffect",
+      "field": "executeAndOutbox",
+      "count": 5,
+      "p50": 8.56,
+      "p95": 9.6
+    },
+    {
+      "size": 90,
+      "label": "applyEffect",
+      "field": "commit",
+      "count": 5,
+      "p50": 6.29,
+      "p95": 6.49
+    },
+    {
+      "size": 90,
+      "label": "applyEffect",
+      "field": "secondDmFrame",
+      "count": 5,
+      "p50": 84.71,
+      "p95": 99.79
+    },
+    {
+      "size": 90,
+      "label": "anchorEffect",
+      "field": "http",
+      "count": 1,
+      "p50": 16.33,
+      "p95": 16.33
+    },
+    {
+      "size": 90,
+      "label": "anchorEffect",
+      "field": "authorization",
+      "count": 1,
+      "p50": 3.23,
+      "p95": 3.23
+    },
+    {
+      "size": 90,
+      "label": "anchorEffect",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 5.47,
+      "p95": 5.47
+    },
+    {
+      "size": 90,
+      "label": "anchorEffect",
+      "field": "commit",
+      "count": 1,
+      "p50": 6.25,
+      "p95": 6.25
+    },
+    {
+      "size": 90,
+      "label": "anchorEffect",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 85.32,
+      "p95": 85.32
+    },
+    {
+      "size": 90,
+      "label": "turnWithExpiry",
+      "field": "http",
+      "count": 1,
+      "p50": 28.61,
+      "p95": 28.61
+    },
+    {
+      "size": 90,
+      "label": "turnWithExpiry",
+      "field": "authorization",
+      "count": 1,
+      "p50": 9.3,
+      "p95": 9.3
+    },
+    {
+      "size": 90,
+      "label": "turnWithExpiry",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 12.38,
+      "p95": 12.38
+    },
+    {
+      "size": 90,
+      "label": "turnWithExpiry",
+      "field": "commit",
+      "count": 1,
+      "p50": 4.97,
+      "p95": 4.97
+    },
+    {
+      "size": 90,
+      "label": "turnWithExpiry",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 99.28,
+      "p95": 99.28
+    },
+    {
+      "size": 90,
+      "label": "dmProjection",
+      "field": "http",
+      "count": 16,
+      "p50": 33.7,
+      "p95": 37.29
+    },
+    {
+      "size": 90,
+      "label": "yourTurnObserved",
+      "field": "frameUpperBound",
+      "count": 4,
+      "p50": 123.61,
+      "p95": 156
+    },
+    {
+      "size": 90,
+      "label": "playerProjection",
+      "field": "http",
+      "count": 16,
+      "p50": 14.64,
+      "p95": 25.96
+    },
+    {
+      "size": 90,
+      "label": "creatureHp",
+      "field": "http",
+      "count": 16,
+      "p50": 22.95,
+      "p95": 32.77
+    },
+    {
+      "size": 90,
+      "label": "creatureHp",
+      "field": "authorization",
+      "count": 16,
+      "p50": 4.81,
+      "p95": 8.4
+    },
+    {
+      "size": 90,
+      "label": "creatureHp",
+      "field": "executeAndOutbox",
+      "count": 16,
+      "p50": 10.83,
+      "p95": 14.77
+    },
+    {
+      "size": 90,
+      "label": "creatureHp",
+      "field": "commit",
+      "count": 16,
+      "p50": 6.03,
+      "p95": 11.85
+    },
+    {
+      "size": 90,
+      "label": "creatureHp",
+      "field": "secondDmFrame",
+      "count": 16,
+      "p50": 95.67,
+      "p95": 107.36
+    },
+    {
+      "size": 90,
+      "label": "nextTurn",
+      "field": "http",
+      "count": 15,
+      "p50": 28.23,
+      "p95": 30.48
+    },
+    {
+      "size": 90,
+      "label": "nextTurn",
+      "field": "authorization",
+      "count": 15,
+      "p50": 4.77,
+      "p95": 7.67
+    },
+    {
+      "size": 90,
+      "label": "nextTurn",
+      "field": "executeAndOutbox",
+      "count": 15,
+      "p50": 13.91,
+      "p95": 17.4
+    },
+    {
+      "size": 90,
+      "label": "nextTurn",
+      "field": "commit",
+      "count": 15,
+      "p50": 5.23,
+      "p95": 7.05
+    },
+    {
+      "size": 90,
+      "label": "nextTurn",
+      "field": "secondDmFrame",
+      "count": 15,
+      "p50": 99.41,
+      "p95": 116.09
+    },
+    {
+      "size": 90,
+      "label": "spendAction",
+      "field": "http",
+      "count": 4,
+      "p50": 20.98,
+      "p95": 25.13
+    },
+    {
+      "size": 90,
+      "label": "spendAction",
+      "field": "authorization",
+      "count": 4,
+      "p50": 4.7,
+      "p95": 5.37
+    },
+    {
+      "size": 90,
+      "label": "spendAction",
+      "field": "executeAndOutbox",
+      "count": 4,
+      "p50": 9.26,
+      "p95": 11.28
+    },
+    {
+      "size": 90,
+      "label": "spendAction",
+      "field": "commit",
+      "count": 4,
+      "p50": 5.79,
+      "p95": 6.91
+    },
+    {
+      "size": 90,
+      "label": "spendAction",
+      "field": "secondDmFrame",
+      "count": 4,
+      "p50": 85.32,
+      "p95": 88.3
+    },
+    {
+      "size": 90,
+      "label": "reinforce",
+      "field": "http",
+      "count": 1,
+      "p50": 29.05,
+      "p95": 29.05
+    },
+    {
+      "size": 90,
+      "label": "reinforce",
+      "field": "authorization",
+      "count": 1,
+      "p50": 7.14,
+      "p95": 7.14
+    },
+    {
+      "size": 90,
+      "label": "reinforce",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 14.2,
+      "p95": 14.2
+    },
+    {
+      "size": 90,
+      "label": "reinforce",
+      "field": "commit",
+      "count": 1,
+      "p50": 5.84,
+      "p95": 5.84
+    },
+    {
+      "size": 90,
+      "label": "reinforce",
+      "field": "secondDmFrame",
+      "count": 1,
+      "p50": 99.18,
+      "p95": 99.18
+    },
+    {
+      "size": 90,
+      "label": "reconnectPlayer",
+      "field": "frameUpperBound",
+      "count": 1,
+      "p50": 119.76,
+      "p95": 119.76
+    },
+    {
+      "size": 90,
+      "label": "conclude",
+      "field": "http",
+      "count": 1,
+      "p50": 29.24,
+      "p95": 29.24
+    },
+    {
+      "size": 90,
+      "label": "conclude",
+      "field": "authorization",
+      "count": 1,
+      "p50": 4.47,
+      "p95": 4.47
+    },
+    {
+      "size": 90,
+      "label": "conclude",
+      "field": "executeAndOutbox",
+      "count": 1,
+      "p50": 12.38,
+      "p95": 12.38
+    },
+    {
+      "size": 90,
+      "label": "conclude",
+      "field": "commit",
+      "count": 1,
+      "p50": 11.11,
+      "p95": 11.11
+    }
+  ],
+  "method": {
+    "server": "Rust debug",
+    "database": "PostgreSQL 18",
+    "transport": "loopback HTTP e Socket.IO",
+    "participants": [
+      6,
+      24,
+      90
+    ],
+    "percentile": "nearest rank"
+  }
+}

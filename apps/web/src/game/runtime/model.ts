@@ -1,5 +1,6 @@
 import type { EntryRef } from '../../builder/api';
 import type { IconName } from '../../ui/Icon.svelte';
+import type { EffectDuration } from '../effects-api';
 
 export type AbilityCode = 'FOR' | 'COS' | 'DES' | 'INT' | 'SAG' | 'CAR';
 export type Proficiency = 'none' | 'half' | 'full' | 'double' | 'unknown';
@@ -9,7 +10,7 @@ export type HeaderMetric = { icon: IconName; label: string; title: string; value
 export type HitDie = { id: string; name: string; faces: string; current: number; maximum: number };
 export type CompanionEffect = {
   id: string; name: string; source: string; description: string; icon: IconName; modifiers: string[];
-  concentration?: boolean; rounds?: number; ruling?: string;
+  concentration?: boolean; duration?: EffectDuration; ruling?: string;
 };
 export type AttackFavorite = {
   id: string; kind: 'weapon' | 'cantrip' | 'trait'; name: string; reference?: EntryRef;

@@ -159,8 +159,17 @@ try {
   assert.ok(await page.getByRole('dialog').isVisible());
   await page.mouse.click(20, 200);
   await page.getByRole('dialog').waitFor({state: 'detached'});
+  view.effects[0] = {...view.effects[0], duration: {status:'counting', roundsRemaining:1, anchor:'turnEnd'}};
+  view.effects[1] = {...view.effects[1], duration: {status:'suspended', roundsRemaining:3, anchor:'activatorReturn'}};
+  await trigger.click();
+  const imminent = page.locator('[data-effect-id=independent] .effect-state');
+  assert.equal(await imminent.textContent(), 'Ultimo round');
+  assert.equal(await imminent.evaluate(el => el.classList.contains('expiring')), true);
+  assert.equal(await page.locator('[data-effect-id]').nth(1).locator('.effect-state').textContent(), 'Attivo');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({state: 'detached'});
   assert.deepEqual(errors, []);
-  console.log('Effetti · applicazione con fonte, retry idempotente, correzione, conflitto, termine indipendente, player, gesture e focus verificati in Chromium.');
+  console.log('Effetti · applicazione con fonte, retry idempotente, correzione, conflitto, termine indipendente, ultimo round, sospensione, player, gesture e focus verificati in Chromium.');
 } finally {
   await browser?.close();
   await vite.close();

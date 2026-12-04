@@ -113,7 +113,7 @@ struct CommandOutput {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum Operation {
+pub(in crate::platform) enum Operation {
     SetCurrent {
         current: u32,
     },
@@ -157,7 +157,7 @@ enum Operation {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct PartInput {
+pub(in crate::platform) struct PartInput {
     #[serde(rename = "type")]
     damage_type: PartType,
     amount: u32,
@@ -187,14 +187,14 @@ impl PartType {
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Rules {
-    mode: Mode,
-    defenses: Vec<DefenseInput>,
+pub(in crate::platform) struct Rules {
+    pub(in crate::platform) mode: Mode,
+    pub(in crate::platform) defenses: Vec<DefenseInput>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct DefenseInput {
+pub(in crate::platform) struct DefenseInput {
     #[serde(rename = "type")]
     damage_type: DefenseType,
     kind: DefenseKind,
@@ -219,6 +219,24 @@ enum AllDamage {
 enum DefenseApplicability {
     Always,
     Table,
+}
+
+impl DefenseInput {
+    pub(in crate::platform) fn typed(
+        kind: DefenseKind,
+        damage_type: DamageType,
+        conditional: bool,
+    ) -> Self {
+        Self {
+            kind,
+            damage_type: DefenseType::Typed(damage_type),
+            applicability: if conditional {
+                DefenseApplicability::Table
+            } else {
+                DefenseApplicability::Always
+            },
+        }
+    }
 }
 
 impl From<DefenseInput> for Defense {
@@ -637,7 +655,7 @@ async fn command(
 }
 
 impl Operation {
-    fn kind(&self) -> &'static str {
+    pub(in crate::platform) fn kind(&self) -> &'static str {
         match self {
             Self::SetCurrent { .. } => "hp.current_corrected",
             Self::SetMaximum { .. } => "hp.maximum_corrected",
@@ -679,7 +697,7 @@ impl Operation {
         matches!(self, Self::Damage { critical: true, .. })
     }
 
-    fn needs_confirmation(&self, mode: Mode) -> bool {
+    pub(in crate::platform) fn needs_confirmation(&self, mode: Mode) -> bool {
         mode == Mode::Assisted
             && matches!(
                 self,
@@ -691,7 +709,7 @@ impl Operation {
             )
     }
 
-    fn confirmed(&self) -> bool {
+    pub(in crate::platform) fn confirmed(&self) -> bool {
         matches!(
             self,
             Self::Damage {
@@ -701,7 +719,7 @@ impl Operation {
         )
     }
 
-    fn resolve(
+    pub(in crate::platform) fn resolve(
         &self,
         before: HitPoints,
         rules: &Rules,
@@ -749,7 +767,11 @@ impl Operation {
             .map_err(rule_problem)
     }
 
-    fn history(&self, previous_mode: Mode, resolution: Option<&Resolution>) -> (Value, Value) {
+    pub(in crate::platform) fn history(
+        &self,
+        previous_mode: Mode,
+        resolution: Option<&Resolution>,
+    ) -> (Value, Value) {
         if let Self::ConfigureRules { mode, .. } = self {
             // Configured defenses are returned only to an authorized Dungeon Master.
             return (json!({"mode": previous_mode}), json!({"mode": mode}));

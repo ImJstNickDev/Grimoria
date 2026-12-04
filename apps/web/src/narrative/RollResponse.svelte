@@ -97,7 +97,7 @@
   }
 </script>
 
-<article class="n-roll" bind:this={article}>
+<article class="n-roll" class:n-initiative={roll.kind === 'initiative'} bind:this={article}>
   <header>
     <span class="n-meta n-roll-type">
       <Icon name="hit-die-d12" size={22} />{rollTypes[roll.kind]}{statName ? ' · ' + statName : ''}

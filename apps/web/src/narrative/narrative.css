@@ -770,3 +770,12 @@
 .sequence-bars [data-type='animation'] {
   border-top: 3px dashed var(--muted);
 }
+
+@media (max-width: 440px), (max-height: 650px) {
+  .n-dialog .n-initiative {
+    --keypad-key-height: max(2.75rem, var(--control-min));
+    --keypad-value-size: 1.65rem;
+  }
+  .n-dialog:has(.n-initiative) .n-dialog-heading { margin-block-end: .5rem; }
+  .n-dialog .n-initiative .n-answer { gap: .35rem; padding-block-start: .35rem; }
+}

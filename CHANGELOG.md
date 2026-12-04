@@ -1,5 +1,13 @@
 # Note di versione
 
+## v0.5.8 · Combat & Encounters
+
+- Il Dungeon Master può preparare incontri, raccogliere i totali dei tiri fisici e condurre turni individuali o di gruppo. Il registro conserva avanzamenti e correzioni.
+- La barra del giocatore mostra l’ordine autorizzato, il turno del personaggio o del famiglio e le disponibilità che il tavolo desidera tracciare.
+- Gli effetti possono scadere all’inizio o alla fine di un turno preciso. Alla conclusione il residuo resta sospeso fino alla ripresa scelta dal Dungeon Master.
+
+[Guida al combattimento](docs/combat-encounters.md) · [Aggiornamento dalla v0.5.7](docs/deploy.md#aggiornare-alla-v058)
+
 ## v0.5.7 · Inventory & Economy
 
 - L’Inventario conserva esemplari, quantità, equipaggiamento, sintonia e cariche. L’uso di una pozione qualificata registra consumo e cura dal totale fisico.

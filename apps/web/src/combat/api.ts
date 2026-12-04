@@ -1,0 +1,58 @@
+import { campaignPath } from '../campaigns/api';
+import { ApiError, api, errorMessage } from '../ui/api';
+import type { CombatView, Encounter, LogEvent } from './model';
+import type { HitPointPreview, PreparedOperation } from '../game/hp-model';
+
+const combatPath = (campaignId: string) => `${campaignPath(campaignId)}/combat`;
+export type Command = {
+  protocolVersion: 1;
+  commandId: string;
+  expectedMembershipEpoch: string;
+  expectedSessionId: string | null;
+  expectedRevision: number;
+  encounterId?: string;
+  kind: string;
+  payload: object;
+};
+
+export function readCombat(campaignId: string, signal: AbortSignal, activeOnly: boolean) {
+  return api<CombatView>(combatPath(campaignId) + (activeOnly ? '?scope=active' : ''), { signal });
+}
+
+export function readEncounter(campaignId: string, encounterId: string, signal: AbortSignal) {
+  return api<Encounter>(combatPath(campaignId) + '/' + encodeURIComponent(encounterId), { signal });
+}
+
+export function postCombat(campaignId: string, command: Command) {
+  return api<{ id: string; revision: number }>(`${combatPath(campaignId)}/commands`, { method: 'POST', body: command });
+}
+
+export function readEncounterLog(campaignId: string, encounterId: string, offset: number, signal: AbortSignal) {
+  return api<{ items: LogEvent[]; nextOffset?: number | null }>(
+    `${combatPath(campaignId)}/${encodeURIComponent(encounterId)}/history?offset=${offset}`, { signal },
+  );
+}
+
+export function previewCreatureHp(campaignId: string, encounterId: string, participantId: string, prepared: PreparedOperation, signal: AbortSignal) {
+  return api<HitPointPreview>(`${combatPath(campaignId)}/preview`, {
+    method: 'POST', signal, body: {
+      protocolVersion: 1,
+      expectedMembershipEpoch: prepared.membershipEpoch,
+      expectedSessionId: prepared.sessionId,
+      expectedRevision: prepared.revision,
+      encounterId, kind: 'creatureHp',
+      payload: { participantId, operation: prepared.operation },
+    },
+  });
+}
+
+export function combatError(error: unknown, fallback: string) {
+  if (error instanceof ApiError) {
+    if (error.status === 409 && !error.detail) return 'L’incontro è cambiato. Controlla lo stato prima di confermare.';
+    if ([400, 409, 422].includes(error.status) && error.detail) return error.detail;
+  }
+  return errorMessage(error, fallback);
+}
+
+export const uncertainCombatResult = (error: unknown) =>
+  !(error instanceof ApiError) || error.status >= 500 || error.code === 'invalid_response';

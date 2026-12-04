@@ -417,6 +417,7 @@ async fn change(
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = begin(&db, &headers, campaign).await?;
     game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    let encounter = super::combat::lock_roll(&mut tx, campaign, id).await?;
     let source = super::narrative::lock_roll_run(&mut tx, campaign, id, character).await?;
     let (owner,status,total,revision,expired,observed_ms):(Uuid,String,Option<i32>,i32,bool,i64)=sqlx::query_as(
         "SELECT t.account_id,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false),floor(extract(epoch FROM clock_timestamp())*1000)::bigint
@@ -479,16 +480,7 @@ async fn change(
     } else {
         "answered"
     };
-    sqlx::query(
-        "UPDATE grimoria.narrative_roll_targets SET total=$3,status=$4,revision=revision+1 WHERE roll_id=$1 AND character_id=$2",
-    )
-        .bind(id)
-        .bind(character)
-        .bind(input.total)
-        .bind(next)
-        .execute(&mut *tx)
-        .await?;
-    notices::retire(&mut tx, campaign, owner, "roll", id, false).await?;
+    store_result(&mut tx, campaign, id, character, owner, input.total, next).await?;
     let session = game::live_session(&mut tx, campaign).await?;
     let kind = match input.action.as_str() {
         "answer" => "narrative.roll.answered",
@@ -510,6 +502,17 @@ async fn change(
         },
     )
     .await?;
+    if let Some(encounter) = encounter {
+        super::combat::roll_result(
+            &mut tx,
+            campaign,
+            &actor,
+            (encounter, id, character),
+            input.total,
+            meta.command_id,
+        )
+        .await?;
+    }
     if let Some(source) = source {
         super::narrative::apply_physical_result(
             &mut tx,
@@ -531,6 +534,67 @@ async fn change(
     super::narrative::changed(&mut tx, campaign, &[owner], "narrative.rolls").await?;
     tx.commit().await?;
     Ok(Json(done))
+}
+
+async fn store_result(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Uuid,
+    character: Uuid,
+    owner: Uuid,
+    total: Option<i32>,
+    next: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE grimoria.narrative_roll_targets SET total=$3,status=$4,revision=revision+1 WHERE roll_id=$1 AND character_id=$2")
+        .bind(id).bind(character).bind(total).bind(next).execute(&mut **tx).await?;
+    notices::retire(tx, campaign, owner, "roll", id, false).await
+}
+
+/// A DM total entered in the initiative list also resolves the existing physical request.
+pub(super) async fn correct_initiative(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    cmd: Uuid,
+    link: (Uuid, Uuid),
+    total: i32,
+) -> Result<()> {
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let (roll, character) = link;
+    let target:Option<(Uuid,Option<i32>)>=sqlx::query_as("SELECT account_id,total FROM grimoria.narrative_roll_targets WHERE campaign_id=$1 AND roll_id=$2 AND character_id=$3 AND status<>'cancelled' FOR UPDATE")
+        .bind(campaign).bind(roll).bind(character).fetch_optional(&mut **tx).await?;
+    if let Some((owner, old)) = target {
+        store_result(
+            tx,
+            campaign,
+            roll,
+            character,
+            owner,
+            Some(total),
+            "answered",
+        )
+        .await?;
+        let session = game::live_session(tx, campaign).await?;
+        game::record_event(
+            tx,
+            campaign,
+            actor,
+            game::GameEvent {
+                kind: "narrative.roll.corrected",
+                session_id: session,
+                character_id: Some(character),
+                command_id: Some(cmd),
+                before: json!({"total":old}),
+                after: json!({"rollId":roll,"total":total,"status":"answered"}),
+                disclosure: None,
+            },
+        )
+        .await?;
+        super::narrative::changed(tx, campaign, &[owner], "narrative.rolls").await?;
+    }
+    Ok(())
 }
 
 async fn read_receipt(

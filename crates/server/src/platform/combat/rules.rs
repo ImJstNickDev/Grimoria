@@ -1,0 +1,749 @@
+//! Transactional combat rules and per-participant projections.
+
+use std::collections::BTreeSet;
+
+use grimoria_compendium::{builder::RuntimeStatistics, hit_points::HitPoints};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::Tx;
+use crate::platform::{
+    Problem, Result,
+    builder::storage::{CombatRuntime, combat_runtime},
+    game::{
+        self, GameActor,
+        effects::{
+            combat::{Edit, Effects, Tags, sheets},
+            timing::{Anchor, Duration},
+        },
+    },
+};
+
+mod economy;
+mod health;
+pub(super) use crate::platform::game::effects::timing::Boundary;
+use economy::{Configuration, Economy, Movement, Surge, Window, checked_reason};
+
+pub(super) struct Context<'a> {
+    pub campaign: Uuid,
+    pub encounter: Uuid,
+    pub session: Uuid,
+    pub actor: &'a GameActor,
+    pub command_id: Option<Uuid>,
+    pub running: bool,
+    pub turn_members: Vec<Uuid>,
+}
+
+fn uid(participant: &Value, key: &str) -> Option<Uuid> {
+    Uuid::parse_str(participant.get(key)?.as_str()?).ok()
+}
+
+fn number(participant: &Value, key: &str) -> Option<u32> {
+    participant.get(key)?.as_u64()?.try_into().ok()
+}
+
+fn decode<T: serde::de::DeserializeOwned>(payload: Value) -> Result<T> {
+    serde_json::from_value(payload).map_err(|_| Problem::bad("Comando delle regole non valido."))
+}
+
+fn participant_index(participants: &[Value], id: Uuid) -> Result<usize> {
+    participants
+        .iter()
+        .position(|row| uid(row, "id") == Some(id))
+        .ok_or_else(Problem::missing)
+}
+
+pub(super) fn action_revision(participant: &Value) -> i32 {
+    Economy::read(participant).map_or(0, |economy| economy.revision())
+}
+
+pub(super) fn new_encounter(participant: &mut Value) -> Result<()> {
+    let mut economy = Economy::read(participant)?;
+    economy.reset_encounter();
+    economy.store(participant);
+    Ok(())
+}
+
+fn advance_action_revision(participant: &mut Value) -> Result<()> {
+    let mut economy = Economy::read(participant)?;
+    economy.changed();
+    economy.store(participant);
+    Ok(())
+}
+
+pub(super) fn condition_names(participant: &Value) -> Vec<String> {
+    Effects::read(participant.get("ruleEffects"))
+        .map_or_else(|_| Vec::new(), |effects| effects.names())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HealthInput {
+    participant_id: Uuid,
+    operation: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LifeInput {
+    participant_id: Uuid,
+    dead: bool,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConditionInput {
+    participant_id: Uuid,
+    operation: ConditionOperation,
+    effect_id: Option<Uuid>,
+    effect: Option<Value>,
+    expected_sheet_revision: Option<i32>,
+    #[serde(default)]
+    override_immunity: bool,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ConditionOperation {
+    Apply,
+    Correct,
+    End,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AnchorInput {
+    participant_id: Uuid,
+    effect_id: Uuid,
+    rounds: u32,
+    anchor: Anchor,
+    anchor_participant_id: Option<Uuid>,
+    expected_sheet_revision: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResumeInput {
+    participant_id: Uuid,
+    effect_id: Uuid,
+    anchor_participant_id: Option<Uuid>,
+    expected_sheet_revision: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EndInput {
+    participant_id: Uuid,
+    effect_id: Uuid,
+    expected_sheet_revision: Option<i32>,
+}
+
+pub(super) fn preview(participants: &[Value], payload: Value, revision: i32) -> Result<Value> {
+    let input: HealthInput = decode(payload)?;
+    let index = participant_index(participants, input.participant_id)?;
+    health::preview(
+        &participants[index],
+        &health::decode(input.operation)?,
+        revision,
+    )
+}
+
+pub(super) async fn command(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &mut [Value],
+    kind: &str,
+    payload: Value,
+) -> Result<Value> {
+    if kind != "economy" && !context.actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    match kind {
+        "economy" => {
+            let input: Movement = decode(payload)?;
+            if input.restores_or_corrects() && !context.actor.is_dm {
+                return Err(Problem::forbidden());
+            }
+            let participant =
+                &mut participants[participant_index(participants, input.participant())?];
+            apply_economy(tx, context, participant, input).await
+        }
+        "configureEconomy" => {
+            let input: Configuration = decode(payload)?;
+            let participant =
+                &mut participants[participant_index(participants, input.participant())?];
+            let mut economy = Economy::read(participant)?;
+            let detail = economy.configure(input)?;
+            economy.store(participant);
+            Ok(detail)
+        }
+        "creatureHp" => {
+            let input: HealthInput = decode(payload)?;
+            let participant =
+                &mut participants[participant_index(participants, input.participant_id)?];
+            health::apply(participant, &health::decode(input.operation)?)
+        }
+        "creatureLife" => {
+            let input: LifeInput = decode(payload)?;
+            let participant =
+                &mut participants[participant_index(participants, input.participant_id)?];
+            let reason = checked_reason(&input.reason)?;
+            let before = health::points(participant)?;
+            let was_dead = is_dead(participant);
+            if input.dead {
+                participant["hp"] = json!(0);
+                participant["temporaryHp"] = json!(0);
+            }
+            participant["dead"] = json!(input.dead);
+            advance_action_revision(participant)?;
+            Ok(json!({"before":{"dead":was_dead,"hitPoints":before},
+                "after":{"dead":input.dead,"hitPoints":health::points(participant)?},"reason":reason}))
+        }
+        "condition" => {
+            let input: ConditionInput = decode(payload)?;
+            let index = participant_index(participants, input.participant_id)?;
+            let missing = || Problem::bad("Seleziona un effetto e indica l’operazione.");
+            let edit = match input.operation {
+                ConditionOperation::Apply => Edit::Apply(input.effect.ok_or_else(missing)?),
+                ConditionOperation::Correct => Edit::Correct(
+                    input.effect_id.ok_or_else(missing)?,
+                    input.effect.ok_or_else(missing)?,
+                ),
+                ConditionOperation::End => Edit::End(input.effect_id.ok_or_else(missing)?),
+            };
+            let reason = if input.override_immunity {
+                Some(checked_reason(input.reason.as_deref().unwrap_or_default())?)
+            } else {
+                None
+            };
+            check_creature_effect_source(
+                tx,
+                context,
+                &participants[index],
+                &edit,
+                input.override_immunity,
+            )
+            .await?;
+            let mut detail = edit_effect(
+                tx,
+                context,
+                &mut participants[index],
+                edit,
+                input.expected_sheet_revision,
+            )
+            .await?;
+            if let Some(reason) = reason {
+                detail["reason"] = json!(reason);
+            }
+            Ok(detail)
+        }
+        "anchorEffect" => {
+            let input: AnchorInput = decode(payload)?;
+            let index = participant_index(participants, input.participant_id)?;
+            let anchor = input.anchor_participant_id.unwrap_or(input.participant_id);
+            let anchor_subject = &participants[participant_index(participants, anchor)?];
+            if !context.running || !(1..=99_999).contains(&input.rounds) {
+                return Err(Problem::bad(
+                    "Indica i round residui durante un combattimento in corso.",
+                ));
+            }
+            let duration = Duration::new(
+                context.encounter,
+                anchor,
+                uid(anchor_subject, "characterId"),
+                input.anchor,
+                input.rounds,
+            );
+            edit_effect(
+                tx,
+                context,
+                &mut participants[index],
+                Edit::Anchor(input.effect_id, duration),
+                input.expected_sheet_revision,
+            )
+            .await
+        }
+        "resumeEffect" => {
+            let input: ResumeInput = decode(payload)?;
+            if !context.running {
+                return Err(Problem::conflict(
+                    "Avvia il combattimento per riprendere il conteggio.",
+                ));
+            }
+            resume(tx, context, participants, input).await
+        }
+        "endEffect" => {
+            let input: EndInput = decode(payload)?;
+            let index = participant_index(participants, input.participant_id)?;
+            edit_effect(
+                tx,
+                context,
+                &mut participants[index],
+                Edit::End(input.effect_id),
+                input.expected_sheet_revision,
+            )
+            .await
+        }
+        _ => Err(Problem::bad("Comando delle regole non valido.")),
+    }
+}
+
+fn is_dead(participant: &Value) -> bool {
+    participant["dead"] == true || participant["life"] == "dead"
+}
+
+async fn apply_economy(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &mut Value,
+    input: Movement,
+) -> Result<Value> {
+    let mechanics = Mechanics::load(tx, context, participant, true).await?;
+    let mut economy = Economy::read(participant)?;
+    let (detail, resulting_surge) = economy.apply(
+        input,
+        &mechanics.window(context, participant),
+        context.actor.is_dm,
+    )?;
+    if let Some(used) = resulting_surge {
+        let character = uid(participant, "characterId").ok_or_else(Problem::internal)?;
+        game::save_action_surge(tx, context.campaign, character, used).await?;
+    }
+    economy.store(participant);
+    Ok(detail)
+}
+
+async fn creature_effects(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &Value,
+) -> Result<Effects> {
+    if let Some(character) = uid(participant, "characterId") {
+        let Some(sheet) = sheets(tx, context.campaign, &[character], false, None)
+            .await?
+            .pop()
+        else {
+            return Err(Problem::missing());
+        };
+        return Ok(sheet.effects);
+    }
+    Effects::read(participant.get("ruleEffects"))
+}
+
+async fn edit_effect(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &mut Value,
+    edit: Edit,
+    expected_revision: Option<i32>,
+) -> Result<Value> {
+    let change = if let Some(character) = uid(participant, "characterId") {
+        let Some(mut sheet) = sheets(tx, context.campaign, &[character], true, None)
+            .await?
+            .pop()
+        else {
+            return Err(Problem::missing());
+        };
+        let permits_unspecified = matches!(edit, Edit::Apply(_)) && expected_revision.is_none();
+        if !permits_unspecified && expected_revision != Some(sheet.revision) {
+            return Err(Problem::new(
+                axum::http::StatusCode::CONFLICT,
+                "revision_conflict",
+                "La scheda è cambiata. Controlla gli effetti aggiornati e riprova.",
+            ));
+        }
+        if !sheet.playable && !matches!(edit, Edit::End(_)) {
+            return Err(Problem::forbidden());
+        }
+        let change = sheet.effects.edit(edit)?;
+        sheet
+            .persist(
+                tx,
+                context.campaign,
+                context.session,
+                context.actor,
+                context.command_id,
+                std::slice::from_ref(&change),
+            )
+            .await?;
+        change
+    } else {
+        let mut effects = Effects::read(participant.get("ruleEffects"))?;
+        let change = effects.edit(edit)?;
+        participant["ruleEffects"] = effects.value();
+        change
+    };
+    advance_action_revision(participant)?;
+    Ok(change.detail())
+}
+
+async fn resume(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &mut [Value],
+    input: ResumeInput,
+) -> Result<Value> {
+    let index = participant_index(participants, input.participant_id)?;
+    let effects = creature_effects(tx, context, &participants[index]).await?;
+    let duration = effects
+        .duration(input.effect_id)
+        .ok_or_else(Problem::missing)?;
+    let anchor = input
+        .anchor_participant_id
+        .or_else(|| {
+            duration.anchor_character_id.and_then(|character| {
+                participants
+                    .iter()
+                    .find(|row| uid(row, "characterId") == Some(character))
+                    .and_then(|row| uid(row, "id"))
+            })
+        })
+        .or_else(|| {
+            participants
+                .iter()
+                .any(|row| uid(row, "id") == Some(duration.anchor_participant_id))
+                .then_some(duration.anchor_participant_id)
+        })
+        .ok_or_else(|| Problem::bad("Seleziona l’ancoraggio dell’effetto per questo incontro."))?;
+    let anchor_character = uid(
+        &participants[participant_index(participants, anchor)?],
+        "characterId",
+    );
+    let edit = Edit::Resume(input.effect_id, context.encounter, anchor, anchor_character);
+    edit_effect(
+        tx,
+        context,
+        &mut participants[index],
+        edit,
+        input.expected_sheet_revision,
+    )
+    .await
+}
+
+async fn check_creature_effect_source(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &Value,
+    edit: &Edit,
+    override_immunity: bool,
+) -> Result<()> {
+    if uid(participant, "characterId").is_some() {
+        return Ok(());
+    }
+    let (Edit::Apply(effect) | Edit::Correct(_, effect)) = edit else {
+        return Ok(());
+    };
+    if let Some(reference) = effect
+        .get("reference")
+        .filter(|reference| !reference.is_null())
+    {
+        let reference: grimoria_compendium::builder::EntryRef = decode(reference.clone())?;
+        let available: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM grimoria.campaign_catalog_entries
+             WHERE campaign_id=$1 AND (pack_id,version,entry_id,revision)=($2,$3,$4,$5)
+              AND kind IN ('spell','condition','feat','feature','trait','effect'))",
+        )
+        .bind(context.campaign)
+        .bind(reference.pack_id)
+        .bind(reference.pack_version)
+        .bind(reference.entry_id)
+        .bind(reference.revision)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !available {
+            return Err(Problem::bad("Fonte dell’effetto non disponibile."));
+        }
+    }
+    let qualified_condition = effect["reference"]["entryId"]
+        .as_str()
+        .and_then(|id| id.split('.').next_back()?.strip_prefix("condition-"));
+    let condition = effect["condition"].as_str().or(qualified_condition);
+    if !override_immunity
+        && let Some(condition) = condition
+        && health::condition_immunity(participant, condition)
+    {
+        return Err(Problem::conflict(
+            "La creatura è immune a questa condizione. Registra una deroga motivata se il tavolo decide di applicarla.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn boundaries(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &mut [Value],
+    members: &[Uuid],
+    boundary: Boundary,
+) -> Result<()> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    let members: BTreeSet<_> = members.iter().copied().collect();
+    if boundary == Boundary::Start {
+        for owner in participants
+            .iter_mut()
+            .filter(|row| uid(row, "id").is_some_and(|id| members.contains(&id)))
+        {
+            let mut economy = Economy::read(owner)?;
+            economy.reset_start();
+            economy.store(owner);
+        }
+    }
+    update_durations(tx, context, participants, |effects, _| {
+        effects.boundary(context.encounter, &members, boundary)
+    })
+    .await
+}
+
+pub(super) async fn suspend(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &mut [Value],
+    removed: Option<Uuid>,
+) -> Result<()> {
+    update_durations(tx, context, participants, |effects, id| {
+        effects.suspend(context.encounter, removed == Some(id), removed)
+    })
+    .await
+}
+
+async fn update_durations(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &mut [Value],
+    mut update: impl FnMut(&mut Effects, Uuid) -> Vec<game::effects::combat::Change>,
+) -> Result<()> {
+    let characters: Vec<_> = participants
+        .iter()
+        .filter_map(|row| uid(row, "characterId"))
+        .collect();
+    for mut sheet in sheets(
+        tx,
+        context.campaign,
+        &characters,
+        true,
+        Some(context.encounter),
+    )
+    .await?
+    {
+        let Some(participant) = participants
+            .iter_mut()
+            .find(|row| uid(row, "characterId") == Some(sheet.character))
+        else {
+            continue;
+        };
+        let id = uid(participant, "id").ok_or_else(Problem::internal)?;
+        let changes = update(&mut sheet.effects, id);
+        if !changes.is_empty() {
+            sheet
+                .persist(
+                    tx,
+                    context.campaign,
+                    context.session,
+                    context.actor,
+                    context.command_id,
+                    &changes,
+                )
+                .await?;
+            advance_action_revision(participant)?;
+        }
+    }
+    for participant in participants
+        .iter_mut()
+        .filter(|row| uid(row, "characterId").is_none())
+    {
+        let Some(records) = participant.get("ruleEffects") else {
+            continue;
+        };
+        let mut effects = Effects::read(Some(records))?;
+        let id = uid(participant, "id").ok_or_else(Problem::internal)?;
+        let changes = update(&mut effects, id);
+        if !changes.is_empty() {
+            participant["ruleEffects"] = effects.value();
+            advance_action_revision(participant)?;
+            for change in changes {
+                let mut detail = change.detail();
+                detail["participantId"] = json!(id);
+                detail["encounterId"] = json!(context.encounter);
+                detail["_dmDetails"] = json!(true);
+                game::record_event(
+                    tx,
+                    context.campaign,
+                    context.actor,
+                    game::GameEvent {
+                        kind: "combat.effect.transition",
+                        session_id: Some(context.session),
+                        character_id: None,
+                        command_id: context.command_id,
+                        before: Value::Null,
+                        after: detail,
+                        disclosure: None,
+                    },
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Mechanics {
+    effects: Effects,
+    tags: Tags,
+    statistics: RuntimeStatistics,
+    sheet: Option<CombatRuntime>,
+    surge: Option<Surge>,
+    playable: bool,
+    bonus_options: Vec<String>,
+}
+
+impl Mechanics {
+    async fn load(
+        tx: &mut Tx<'_>,
+        context: &Context<'_>,
+        participant: &Value,
+        write: bool,
+    ) -> Result<Self> {
+        if let Some(character) = uid(participant, "characterId") {
+            let Some(sheet) =
+                combat_runtime(tx, context.campaign, context.actor, character, write).await?
+            else {
+                return Ok(Self {
+                    effects: Effects::read(None)?,
+                    tags: Tags::default(),
+                    statistics: RuntimeStatistics::default(),
+                    sheet: None,
+                    surge: None,
+                    playable: false,
+                    bonus_options: Vec::new(),
+                });
+            };
+            let effects = Effects::read(sheet.state.get("effects"))?;
+            let tags = effects.tags();
+            let mut sheet = sheet;
+            let statistics = std::mem::take(&mut sheet.statistics);
+            let mut bonus_options = std::mem::take(&mut sheet.bonus_options);
+            let playable = sheet.playable
+                && sheet
+                    .state
+                    .pointer("/hitPoints/current")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|hp| hp > 0);
+            let (surge, class_bonus) = action_sources(tx, character, &sheet).await?;
+            bonus_options.extend(class_bonus);
+            return Ok(Self {
+                effects,
+                tags,
+                statistics,
+                sheet: Some(sheet),
+                surge,
+                playable,
+                bonus_options,
+            });
+        }
+        let effects = Effects::read(participant.get("ruleEffects"))?;
+        let tags = effects.tags();
+        let statistics = effects.statistics(
+            number(participant, "armorClass"),
+            number(participant, "speedFeet"),
+        )?;
+        let playable = !is_dead(participant) && number(participant, "hp").is_none_or(|hp| hp > 0);
+        Ok(Self {
+            effects,
+            tags,
+            statistics,
+            sheet: None,
+            surge: None,
+            playable,
+            bonus_options: Vec::new(),
+        })
+    }
+
+    fn window<'a>(&'a self, context: &Context<'_>, participant: &Value) -> Window<'a> {
+        Window {
+            running: context.running,
+            own_turn: uid(participant, "id").is_some_and(|id| context.turn_members.contains(&id)),
+            playable: self.playable,
+            speed: self.stat("movement.walk").unwrap_or_default(),
+            speed_without_effects: self.sheet.as_ref().map_or_else(
+                || number(participant, "speedFeet").unwrap_or_default(),
+                |sheet| sheet.movement_without_effects.unwrap_or_default() as u32,
+            ),
+            tags: &self.tags,
+            surge: self.surge.as_ref(),
+            bonus_options: &self.bonus_options,
+        }
+    }
+
+    fn stat(&self, key: &str) -> Option<u32> {
+        self.statistics
+            .values
+            .get(key)
+            .map(|stat| stat.value as u32)
+    }
+}
+
+async fn action_sources(
+    tx: &mut Tx<'_>,
+    character: Uuid,
+    sheet: &CombatRuntime,
+) -> Result<(Option<Surge>, Vec<String>)> {
+    let (feature, maximum, bonus) =
+        game::combat_action_sources(sheet.report.as_ref(), &sheet.references);
+    let surge = if let Some((source, restrict_magic)) = feature {
+        Some(Surge {
+            source,
+            restrict_magic,
+            maximum,
+            used: game::action_surge_used(tx, character).await?,
+        })
+    } else {
+        None
+    };
+    Ok((surge, bonus))
+}
+
+pub(super) async fn project(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &Value,
+    authorized_private: bool,
+) -> Result<Value> {
+    if !authorized_private {
+        return Ok(json!({}));
+    }
+    let mechanics = Mechanics::load(tx, context, participant, false).await?;
+    if uid(participant, "characterId").is_some() && mechanics.sheet.is_none() {
+        return Ok(json!({}));
+    }
+    let mut fields = json!({"economy":Economy::read(participant)?.view(&mechanics.window(context, participant))});
+    if context.actor.is_dm {
+        let references = mechanics
+            .sheet
+            .as_ref()
+            .map(|sheet| sheet.references.as_slice())
+            .unwrap_or_default();
+        fields["effects"] = json!(mechanics.effects.projection(references, true));
+        fields["conditions"] = json!(mechanics.effects.names());
+        fields["armorClass"] = json!(mechanics.stat("armor.class"));
+        fields["speedFeet"] = json!(mechanics.stat("movement.walk"));
+        if let Some(sheet) = &mechanics.sheet {
+            fields["sheetRevision"] = json!(sheet.revision);
+            if let Ok(points) =
+                serde_json::from_value::<HitPoints>(sheet.state["hitPoints"].clone())
+            {
+                fields["hp"] = json!(points.current);
+                fields["maxHp"] = json!(points.maximum);
+                fields["temporaryHp"] = json!(points.temporary);
+            }
+        } else if uid(participant, "characterId").is_none() {
+            fields["hpRules"] = json!(health::rules(participant)?);
+            fields["dead"] = json!(is_dead(participant));
+        }
+    }
+    Ok(fields)
+}

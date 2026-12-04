@@ -1,0 +1,285 @@
+use super::{model::*, *};
+use std::collections::{BTreeMap, HashMap};
+
+pub(super) struct Viewer {
+    pub account: Uuid,
+    pub character: Uuid,
+    pub epoch: Uuid,
+}
+pub(super) async fn viewers(tx: &mut Tx<'_>, campaign: Uuid) -> Result<Vec<Viewer>> {
+    let rows:Vec<(Uuid,Uuid,time::OffsetDateTime)>=sqlx::query_as("SELECT m.account_id,c.id,m.joined_at FROM grimoria.memberships m JOIN grimoria.accounts a ON a.id=m.account_id JOIN grimoria.characters c ON (c.campaign_id,c.account_id)=(m.campaign_id,m.account_id) WHERE m.campaign_id=$1 AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended AND c.status='active'").bind(campaign).fetch_all(&mut **tx).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(account, character, joined)| Viewer {
+            account,
+            character,
+            epoch: game::membership_epoch(campaign, account, joined),
+        })
+        .collect())
+}
+pub(super) fn enrolled(s: &Stored, v: &Viewer) -> bool {
+    s.enc.participants.iter().any(|p| {
+        uid(p, "characterId") == Some(v.character)
+            && uid(p, "epoch") == Some(v.epoch)
+            && uid(p, "account") == Some(v.account)
+    })
+}
+pub(super) fn owns(p: &Value, v: &Viewer) -> bool {
+    uid(p, "characterId") == Some(v.character) || uid(p, "controller") == Some(v.character)
+}
+fn health(p: &Value) -> Option<&'static str> {
+    if p["visibility"]["death"] == true && p["dead"] == true {
+        return Some("Morto");
+    }
+    if p["visibility"]["health"] != true {
+        return None;
+    }
+    let (hp, max) = (p["hp"].as_i64()?, p["maxHp"].as_i64()?);
+    let (hp, max) = if hp == 0 {
+        (
+            p["lastObservedHealth"]["hp"].as_i64()?,
+            p["lastObservedHealth"]["maxHp"].as_i64()?,
+        )
+    } else {
+        (hp, max)
+    };
+    if hp <= 0 || max <= 0 {
+        None
+    } else if hp * 3 > max * 2 {
+        Some("In salute")
+    } else if hp * 3 > max {
+        Some("Ferito")
+    } else {
+        Some("Morente")
+    }
+}
+// This compact projection also decides whether a recipient needs an outbox event.
+// Private counters and encounter revisions must never reveal omitted turns.
+fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> Value {
+    if !enrolled(s, v) || s.enc.phase == Phase::Concluded {
+        return Value::Null;
+    }
+    let mut participants = Vec::new();
+    let mut rows = Vec::new();
+    let by_id: HashMap<_, _> = s
+        .enc
+        .participants
+        .iter()
+        .filter_map(|p| uid(p, "id").map(|id| (id, p)))
+        .collect();
+    for row in &s.enc.rows {
+        let mut members = Vec::new();
+        let mut labels = Vec::new();
+        for pid in &row.members {
+            let Some(&p) = by_id.get(pid) else { continue };
+            let own = owns(p, v);
+            let pc = uid(p, "characterId").is_some();
+            let discovered = match s.enc.mode {
+                Mode::Public => true,
+                Mode::Discover => s.enc.discovered.contains(pid),
+                Mode::Hidden => false,
+            };
+            let visible = own || (p["visibility"]["initiative"] == true && (pc || discovered));
+            if !visible {
+                continue;
+            }
+            let identity = own || p["visibility"]["identity"] == true;
+            let name = if !identity {
+                json!("Creatura")
+            } else if own {
+                p["name"].clone()
+            } else if pc {
+                names
+                    .get(&uid(p, "account").unwrap_or_default())
+                    .map(|n| json!(n))
+                    .unwrap_or(json!("Personaggio"))
+            } else {
+                p["name"].clone()
+            };
+            let kind = if identity {
+                p["kind"].as_str().unwrap_or("creature")
+            } else {
+                "creature"
+            };
+            // Commands use the durable ID only for a controlled participant. Other viewers
+            // receive an unrelated ID per encounter, including for a returning creature.
+            let projected_id = if own {
+                *pid
+            } else {
+                uid(p, "presentationId").unwrap_or(*pid)
+            };
+            let mut item = json!({"id":projected_id, "name":name, "rowId":row.id, "kind":kind});
+            if s.enc.phase == Phase::Running {
+                item["turnActive"] = json!(s.enc.turn_members.contains(pid));
+            }
+            if own {
+                item["own"] = json!(true);
+                if pc {
+                    item["characterId"] = json!(v.character);
+                } else {
+                    item["controller"] = json!(v.character);
+                }
+                // Used for comparison; replaced by computed economy on reads.
+                item["actionRevision"] = json!(rules::action_revision(p));
+            }
+            if !pc {
+                if let Some(h) = health(p) {
+                    item["health"] = json!(h);
+                }
+                if p["visibility"]["conditions"] == true {
+                    item["conditions"] = json!(rules::condition_names(p));
+                }
+            }
+            labels.push(name.as_str().unwrap_or("Creatura").to_owned());
+            members.push(projected_id);
+            participants.push(item);
+        }
+        if members.is_empty() {
+            continue;
+        }
+        // Group labels are DM notes unless every listed identity is disclosed.
+        let name = if labels.len() == 1 {
+            labels[0].clone()
+        } else {
+            format!("{} · {}", labels[0], labels.len())
+        };
+        rows.push(json!({"id":row.id,"name":name,"total":row.total,"members":members}));
+    }
+    let current = s.enc.current_row.filter(|id| {
+        participants
+            .iter()
+            .any(|p| p["turnActive"] == true && uid(p, "rowId") == Some(*id))
+    });
+    json!({"id":s.enc.id,"title":"Combattimento","phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":current,"participants":participants,"rows":rows})
+}
+pub(super) async fn notify(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    before: Option<&Stored>,
+    after: Option<&Stored>,
+) -> Result<()> {
+    let closed = before.is_some() && after.is_none_or(|s| s.enc.phase == Phase::Concluded);
+    dm_changed(
+        tx,
+        campaign,
+        if closed {
+            "combat.library"
+        } else {
+            "combat.changed"
+        },
+    )
+    .await?;
+    let empty = BTreeMap::new();
+    for v in viewers(tx, campaign).await? {
+        let a = before.map(|s| player(s, &v, &empty)).unwrap_or(Value::Null);
+        let b = after.map(|s| player(s, &v, &empty)).unwrap_or(Value::Null);
+        if a != b {
+            events::changed_for(tx, campaign, v.account, "combat.changed").await?;
+        }
+    }
+    Ok(())
+}
+pub(super) async fn dm_changed(tx: &mut Tx<'_>, campaign: Uuid, kind: &str) -> Result<()> {
+    let dms:Vec<Uuid>=sqlx::query_scalar("SELECT m.account_id FROM grimoria.memberships m JOIN grimoria.accounts a ON a.id=m.account_id WHERE m.campaign_id=$1 AND m.role='dm' AND m.revoked_at IS NULL AND NOT a.suspended ORDER BY m.account_id").bind(campaign).fetch_all(&mut **tx).await?;
+    for dm in dms {
+        events::changed_for(tx, campaign, dm, kind).await?;
+    }
+    Ok(())
+}
+pub(super) async fn history(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Uuid,
+    offset: i64,
+) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar(include_str!("history.sql"))
+        .bind(campaign)
+        .bind(id)
+        .bind(offset)
+        .bind(offset.saturating_add(31))
+        .fetch_all(&mut **tx)
+        .await?)
+}
+pub(super) async fn read(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored) -> Result<Value> {
+    let ctx = s.context(scope);
+    if scope.actor.is_dm {
+        let mut ps = s.enc.participants.clone();
+        for p in &mut ps {
+            let fields = rules::project(tx, &ctx, p, true).await?;
+            for key in ["epoch", "account", "ruleEconomy", "ruleEffects"] {
+                p.as_object_mut().unwrap().remove(key);
+            }
+            if let Some(fields) = fields.as_object() {
+                p.as_object_mut().unwrap().extend(fields.clone());
+            }
+        }
+        let mut log = history(tx, scope.campaign, s.enc.id, 0).await?;
+        log.truncate(30);
+        return Ok(
+            json!({"id":s.enc.id,"revision":s.revision,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll}),
+        );
+    }
+    let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;
+    let Some(character) = cid else {
+        return Ok(Value::Null);
+    };
+    let v = Viewer {
+        account: scope.actor.account_id,
+        epoch: scope.actor.membership_epoch,
+        character,
+    };
+    if !enrolled(s, &v) {
+        return Ok(Value::Null);
+    }
+    let people = sqlx::query_as::<_, super::super::people::PersonView>(include_str!(
+        "../people/project.sql"
+    ))
+    .bind(scope.campaign)
+    .bind(v.account)
+    .fetch_all(&mut **tx)
+    .await?;
+    let names = people
+        .into_iter()
+        .map(|p| (p.account_id, p.character_name.unwrap_or(p.display_name)))
+        .collect();
+    let mut result = player(s, &v, &names);
+    if let Some(ps) = result["participants"].as_array_mut() {
+        for item in ps.iter_mut().filter(|p| p["own"] == true) {
+            let p = s.enc.participant(required(item, "id")?)?;
+            let fields = rules::project(tx, &ctx, p, true).await?;
+            // Never project a creature's private stat block or raw defenses to its controller.
+            if let Some(e) = fields.get("economy") {
+                item["economy"] = e.clone();
+            }
+        }
+    }
+    if let Some(roll) = s.roll
+        && s.enc.phase == Phase::Initiative
+    {
+        let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM grimoria.narrative_roll_targets WHERE roll_id=$1 AND character_id=$2 AND status='pending' AND joined_at=$3)").bind(roll).bind(character).bind(scope.actor.joined_at).fetch_one(&mut **tx).await?;
+        if pending {
+            result["rollId"] = json!(roll);
+        }
+    }
+    Ok(result)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn thresholds_use_exact_thirds_and_do_not_announce_death() {
+        for (hp, h) in [
+            (36, Some("In salute")),
+            (25, Some("In salute")),
+            (24, Some("Ferito")),
+            (13, Some("Ferito")),
+            (12, Some("Morente")),
+            (0, None),
+        ] {
+            assert_eq!(
+                health(&json!({"hp":hp,"maxHp":36,"visibility":{"health":true}})),
+                h
+            );
+        }
+    }
+}

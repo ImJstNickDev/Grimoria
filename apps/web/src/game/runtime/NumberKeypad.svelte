@@ -70,7 +70,7 @@
   }
   .digits { display: grid; grid-template-columns: repeat(3, minmax(var(--control-min), 1fr)); gap: var(--space-2); }
   .keypad button {
-    display: grid; place-items: center; min-width: var(--control-min); min-height: 4rem; padding: 0;
+    display: grid; place-items: center; min-width: var(--control-min); min-height: var(--keypad-key-height, 4rem); padding: 0;
     border: 0; border-radius: var(--radius-control); color: var(--ink); background: transparent;
     font: var(--weight-medium) 1.625rem/1 var(--sans); touch-action: manipulation; cursor: pointer;
   }

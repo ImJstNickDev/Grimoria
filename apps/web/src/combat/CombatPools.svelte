@@ -1,0 +1,221 @@
+<script lang="ts">
+  import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
+  import { ruleModes, type RuleMode } from '../game/hp-model';
+  import Icon from '../ui/Icon.svelte';
+  import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import { movementText, parseMovement } from './presentation';
+  import type { CombatParticipant, EconomyPool } from './model';
+  import type { CombatSession } from './session.svelte';
+
+  let { participant, session, isDm = false, onDialog }: {
+    participant: CombatParticipant; session: CombatSession; isDm?: boolean; onDialog?: (open: boolean) => void;
+  } = $props();
+  let selected = $state<EconomyPool>();
+  let configuring = $state(false);
+  let metricInput = $state('');
+  let quantity = $state<number | undefined>();
+  let reason = $state('');
+  let confirm = $state(false);
+  let dash = $state(false);
+  let viewMode = $state<RuleMode>('automatic');
+  let extraKind = $state<EconomyPool['kind']>('capacity');
+  let extraName = $state('');
+  let extraSource = $state('');
+  let restriction = $state('');
+  let reset = $state<'startTurn' | 'encounter' | 'manual'>('startTurn');
+  let maximum = $state<number | undefined>(1);
+  let extraId = $state<string>();
+  let editingRevision = $state<number>();
+  const livePool = $derived(participant.economy?.pools.find(pool => pool.id === selected?.id));
+  const movement = $derived(selected?.kind === 'movement');
+  const amount = $derived(movement ? (isDm && metricInput === '0' ? 0 : parseMovement(metricInput)) : quantity);
+  const permissions = $derived(participant.economy?.canTrack && !session.busy && !session.uncertain);
+  const close = () => { selected = undefined; configuring = false; onDialog?.(false); };
+
+  function counter(pool: EconomyPool) {
+    if (!isDm && pool.maximum === 0) return '—';
+    if (pool.kind === 'movement') return movementText(pool.remaining);
+    if (pool.maximum !== 1) return `${pool.remaining} / ${pool.maximum}`;
+    if (pool.remaining === 0) return 'Usata';
+    if (!isDm && !pool.available) return 'Al turno';
+    return isDm ? 'Disponibile' : 'Pronta';
+  }
+
+  function select(pool: EconomyPool) {
+    selected = pool;
+    onDialog?.(true);
+    quantity = isDm ? pool.used : 1;
+    metricInput = isDm ? String(pool.used * 3 / 10) : '';
+    reason = '';
+    confirm = false;
+    dash = false;
+    editingRevision = isDm ? session.view?.active?.revision : participant.economy?.revision;
+  }
+
+  function configure() {
+    configuring = true;
+    editingRevision = session.view?.active?.revision;
+    reason = '';
+    viewMode = participant.economy?.mode ?? 'automatic';
+    editCapacity();
+  }
+
+  function editCapacity(pool?: EconomyPool) {
+    extraId = pool?.id;
+    extraKind = pool?.kind ?? 'capacity';
+    extraName = pool?.label ?? '';
+    extraSource = pool?.source ?? '';
+    restriction = pool?.restrictions?.join('\n') ?? '';
+    maximum = pool?.maximum ?? 1;
+    reset = pool?.reset ?? 'startTurn';
+  }
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (!selected || !livePool || amount === undefined) return;
+    if (await session.command('economy', {
+      participantId: participant.id,
+      poolId: selected.id,
+      operation: isDm ? 'correct' : 'spend',
+      amount,
+      reason: reason.trim() || undefined,
+      confirm: confirm || undefined,
+      choice: dash ? 'dash' : undefined,
+    }, editingRevision)) close();
+  }
+
+  async function saveCapacity(event: Event, remove = false) {
+    event.preventDefault();
+    if (!reason.trim()) return;
+    const existing = (participant.economy?.pools ?? []).filter(pool => pool.reset).map(pool => ({
+      id: pool.id, kind: pool.kind, label: pool.label, maximum: pool.maximum,
+      source: pool.source, restrictions: pool.restrictions, reset: pool.reset,
+    }));
+    const pools = existing.filter(pool => pool.id !== extraId);
+    if (!remove && extraName.trim()) {
+      pools.push({
+        id: extraId ?? `capacita-${Date.now().toString(36)}`,
+        kind: extraKind,
+        label: extraName.trim(),
+        maximum: maximum ?? 1,
+        source: extraSource.trim() || undefined,
+        restrictions: restriction.split('\n').map(line => line.trim()).filter(Boolean),
+        reset,
+      });
+    }
+    if (await session.command('configureEconomy', {
+      participantId: participant.id, mode: viewMode, pools, reason: reason.trim(),
+    }, editingRevision)) close();
+  }
+</script>
+
+{#if participant.economy}
+  <ul class="turn-pools" data-action-revision={participant.economy.revision} aria-label={'Disponibilità di ' + participant.name}>
+    {#each participant.economy.pools as pool (pool.id)}
+      <li>
+        <button class="shell-button" type="button" disabled={!(isDm || permissions && pool.available && pool.remaining > 0) || session.busy || session.uncertain}
+          aria-label={pool.label + ' di ' + participant.name + ' · ' + (pool.kind === 'movement' ? movementText(pool.remaining) : pool.remaining + ' di ' + pool.maximum)}
+          onclick={() => select(pool)}>
+          <span>{pool.label}</span>
+          <strong>{counter(pool)}</strong>
+        </button>
+      </li>
+    {/each}
+  </ul>
+  {#if participant.economy.restrictions?.length}
+    <p class="shell-hint">{participant.economy.restrictions.join(' · ')}</p>
+  {/if}
+  {#if isDm}
+    <button class="shell-button shell-plain" type="button" disabled={session.busy || session.uncertain} onclick={configure}>
+      <Icon name="plus" size={16} /> Configura disponibilità
+    </button>
+  {/if}
+{/if}
+
+{#if selected && livePool && !configuring}
+  <CompanionDialog title={isDm ? 'Correggi ' + livePool.label.toLowerCase() : 'Registra ' + livePool.label.toLowerCase()} busy={session.busy} onclose={close}>
+    <CombatCommandStatus {session} onresolved={close} />
+    <form class="cb-form" onsubmit={submit}>
+      <p class="cb-dialog-context">{participant.name} · {movement ? movementText(livePool.remaining) : livePool.remaining + ' / ' + livePool.maximum} disponibili</p>
+      {#if livePool.options?.length}<p class="shell-hint">{livePool.options.join(' · ')}</p>{/if}
+      {#if !isDm && (livePool.kind === 'action' || livePool.kind === 'bonusAction' &&
+        (participant.economy?.mode !== 'automatic' || livePool.options?.some(option => option.includes('Scatto'))))}
+        <label class="cb-check"><input type="checkbox" bind:checked={dash} /> Registra uno Scatto</label>
+      {/if}
+      {#if livePool.source}<p class="shell-hint">{livePool.source}</p>{/if}
+      {#if livePool.restrictions?.length}<ul class="cb-restrictions">{#each livePool.restrictions as item}<li>{item}</li>{/each}</ul>{/if}
+      {#if movement}
+        <label class="shell-field">Metri percorsi <input required inputmode="decimal" bind:value={metricInput} /></label>
+        {#if metricInput && amount === undefined}<p class="shell-hint">Indica una distanza equivalente a piedi interi (1 piede = 0,3 m).</p>{/if}
+      {:else if isDm || livePool.maximum > 1}
+        <label class="shell-field">{isDm ? 'Quantità utilizzata' : 'Quantità'}
+          <input required type="number" min={isDm ? 0 : 1} max={isDm ? livePool.maximum : livePool.remaining} step="1" bind:value={quantity} />
+        </label>
+      {/if}
+      {#if isDm}
+        <label class="shell-field">Motivazione <input required maxlength="200" bind:value={reason} /></label>
+      {:else if participant.economy?.mode === 'assisted' || livePool.restrictions?.length}
+        <label class="cb-check"><input type="checkbox" bind:checked={confirm} /> Confermo che l’utilizzo rispetta la regola al tavolo</label>
+      {/if}
+      {#if !isDm && !livePool.available}<p class="shell-hint" role="status">L’utilizzo non è disponibile in questa finestra del turno.</p>{/if}
+      <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || amount === undefined || !isDm && !livePool.available
+        || amount > (isDm ? livePool.maximum : livePool.remaining)
+        || (isDm ? !reason.trim() : (participant.economy?.mode === 'assisted' || !!livePool.restrictions?.length) && !confirm)}>
+        {isDm ? 'Salva correzione' : 'Registra utilizzo'}
+      </button>
+    </form>
+  </CompanionDialog>
+{:else if configuring}
+  <CompanionDialog title="Disponibilità del turno" busy={session.busy} onclose={close}>
+    <CombatCommandStatus {session} onresolved={close} />
+    <form class="cb-form" onsubmit={saveCapacity}>
+      <p class="cb-dialog-context">{participant.name}</p>
+      <label class="shell-field">Modalità
+        <select bind:value={viewMode}>{#each Object.entries(ruleModes) as [key, label]}<option value={key}>{label}</option>{/each}</select>
+      </label>
+      {#if participant.economy?.pools.some(pool => pool.reset)}
+        <label class="shell-field">Disponibilità aggiuntiva
+          <select value={extraId ?? ''} onchange={({ currentTarget }) => editCapacity(participant.economy?.pools.find(pool => pool.id === currentTarget.value))}>
+            <option value="">Nuova disponibilità</option>
+            {#each participant.economy?.pools.filter(pool => pool.reset) ?? [] as pool (pool.id)}<option value={pool.id}>{pool.label}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      <label class="shell-field">Nome della capacità <input maxlength="80" bind:value={extraName} /></label>
+      {#if extraName.trim()}
+        <div class="cb-fields">
+          <label class="shell-field">Tipo
+            <select bind:value={extraKind}><option value="capacity">Capacità</option><option value="action">Azione</option><option value="bonusAction">Bonus</option><option value="reaction">Reazione</option><option value="movement">Movimento</option></select>
+          </label>
+          <label class="shell-field">{extraKind === 'movement' ? 'Piedi' : 'Massimo'} <input required type="number" min="1" max="600" bind:value={maximum} /></label>
+          <label class="shell-field">Ripristino
+            <select bind:value={reset}><option value="startTurn">Inizio del turno</option><option value="encounter">Inizio dell’incontro</option><option value="manual">Manuale</option></select>
+          </label>
+          <label class="shell-field">Fonte <input maxlength="160" bind:value={extraSource} /></label>
+          <label class="shell-field cb-span">Restrizioni (una per riga) <textarea rows="2" maxlength="400" bind:value={restriction}></textarea></label>
+        </div>
+      {/if}
+      <label class="shell-field">Motivazione <input required maxlength="200" bind:value={reason} /></label>
+      <div class="cb-actions">
+        <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || !reason.trim()}>Salva disponibilità</button>
+        {#if extraId}<button type="button" class="shell-button shell-danger" disabled={session.busy || session.uncertain || !reason.trim()}
+          onclick={event => saveCapacity(event, true)}>Rimuovi capacità</button>{/if}
+      </div>
+    </form>
+  </CompanionDialog>
+{/if}
+
+<style>
+  .turn-pools { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 7rem), 1fr)); gap: .25rem; padding: 0; margin: 0; list-style: none; }
+  .turn-pools li { min-width: 0; }
+  .turn-pools button { display: block; width: 100%; padding-inline: .35rem; padding-block: .4rem; overflow-wrap: anywhere; }
+  .turn-pools button span, .turn-pools button strong { display: block; }
+  .turn-pools button span { color: var(--muted); font-size: .79rem; }
+  .turn-pools button strong { font-variant-numeric: tabular-nums; }
+  .turn-pools button:not(:disabled) strong { color: var(--accent); }
+  @media (max-width: 520px) {
+    .turn-pools { grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.65rem), 1fr)); }
+    .turn-pools button span { font-size: .72rem; }
+    .turn-pools button strong { font-size: .81rem; }
+  }
+</style>

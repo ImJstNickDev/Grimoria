@@ -1,0 +1,130 @@
+import type { DeclaredEffectModifier } from '../game/effects-api';
+import type { Defense, RuleMode } from '../game/hp-model';
+import type { EntryRef } from '../builder/api';
+import type { EntryTarget } from '../catalog/api';
+
+export const combatModes = { public: 'Public', discover: 'Discover', hidden: 'Hidden' } as const;
+export type CombatMode = keyof typeof combatModes;
+export const combatPhases = {
+  preparation: 'Preparazione', initiative: 'Raccolta dell’iniziativa',
+  running: 'Combattimento in corso', concluded: 'Incontro concluso',
+} as const;
+export const creatureKinds = {
+  enemy: 'Nemico', ally: 'Alleato', neutral: 'Neutrale', familiar: 'Famiglio', summon: 'Creatura evocata',
+} as const;
+type CreatureKind = keyof typeof creatureKinds;
+export const visibilityLabels = {
+  identity: 'Identità', initiative: 'Iniziativa', health: 'Salute qualitativa',
+  conditions: 'Condizioni divulgabili', death: 'Stato di morte',
+} as const;
+export type Visibility = Record<keyof typeof visibilityLabels, boolean>;
+export const defaultVisibility: Visibility = { identity: false, initiative: true, health: false, conditions: false, death: false };
+export type CreatureSeed = {
+  name: string;
+  kind: CreatureKind;
+  quantity: number;
+  maxHp?: number;
+  armorClass?: number;
+  speedFeet?: number;
+  group?: string;
+  controller?: string;
+  sharedTurn?: boolean;
+  reference?: Required<Pick<EntryTarget, 'entryId' | 'releaseId' | 'revision'>>;
+  visibility?: Visibility;
+  notes?: string;
+};
+
+export type DefinitionDraft = {
+  id?: string;
+  title: string;
+  notes: string;
+  mode: CombatMode;
+  creatures: CreatureSeed[];
+};
+export type Definition = DefinitionDraft & { id: string; revision: number };
+export type InitiativeRow = { id: string; name: string; total?: number | null; members: string[] };
+export type EffectDuration = {
+  status: 'counting' | 'suspended';
+  anchor: 'activatorReturn' | 'turnStart' | 'turnEnd';
+  roundsRemaining: number;
+  anchorParticipantId?: string;
+};
+export type CombatEffect = {
+  id: string;
+  name: string;
+  description: string;
+  source?: string;
+  reference?: EntryRef;
+  concentration: boolean;
+  modifiers: DeclaredEffectModifier[];
+  condition?: string;
+  duration?: EffectDuration;
+};
+export type EconomyPool = {
+  id: string;
+  kind: 'action' | 'bonusAction' | 'reaction' | 'movement' | 'capacity';
+  label: string;
+  maximum: number;
+  used: number;
+  remaining: number;
+  source?: string;
+  restrictions?: string[];
+  options?: string[];
+  available: boolean;
+  reset?: 'startTurn' | 'encounter' | 'manual';
+};
+export type Economy = {
+  revision: number;
+  canTrack: boolean;
+  mode: RuleMode;
+  pools: EconomyPool[];
+  restrictions?: string[];
+};
+export type CombatParticipant = {
+  id: string;
+  name: string;
+  kind: CreatureKind | 'character';
+  characterId?: string;
+  sheetRevision?: number;
+  controller?: string;
+  own?: boolean;
+  turnActive?: boolean;
+  rowId: string | null;
+  visibility?: Visibility;
+  hp?: number;
+  maxHp?: number;
+  temporaryHp?: number;
+  armorClass?: number;
+  speedFeet?: number;
+  health?: string;
+  dead?: boolean;
+  conditions?: string[];
+  statBlock?: Record<string, unknown>;
+  reference?: CreatureSeed['reference'];
+  notes?: string;
+  effects?: CombatEffect[];
+  economy?: Economy;
+  hpRules?: { mode: RuleMode; defenses: Defense[] };
+};
+export type LogEvent = { id?: string; kind: string; at: string; detail: unknown };
+export type Encounter = {
+  id: string;
+  title: string;
+  revision?: number;
+  definitionId?: string;
+  definitionRevision?: number;
+  phase: keyof typeof combatPhases;
+  mode: CombatMode;
+  round: number;
+  currentRow: string | null;
+  rows: InitiativeRow[];
+  participants: CombatParticipant[];
+  log?: LogEvent[];
+  rollId?: string | null;
+};
+export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
+export type CombatView = {
+  membershipEpoch: string; sessionId: string | null; definitions?: Definition[];
+  concluded?: EncounterSummary[]; active: Encounter | null;
+};
+export type FightCommand = (kind: string, payload?: object, revision?: number, encounterId?: string) => Promise<boolean>;

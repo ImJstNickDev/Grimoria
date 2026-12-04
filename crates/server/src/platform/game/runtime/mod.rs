@@ -25,6 +25,8 @@ use crate::platform::{
     runtime_timing,
 };
 
+mod combat;
+pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
 mod offense;
 mod resources;
 mod rest;
@@ -67,6 +69,7 @@ struct PrivateState {
     sorcerous_restoration_used: bool,
     portent: Vec<u8>,
     favorites: BTreeSet<String>,
+    action_surge_used: u32,
 }
 
 impl PrivateState {

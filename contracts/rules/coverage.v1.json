@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "release": "0.5.7",
+  "release": "0.5.8",
   "sources": {
     "core-2024": {
       "revision": "SRD 5.2.1",
@@ -35,6 +35,11 @@
       "revision": "Builder 1.3.0, riferimento alla revisione della singola voce",
       "reference": "../compendium/manual-verification.md",
       "privateEvidence": "inventory-v0.5.7.private.json"
+    },
+    "combat-table-packs": {
+      "revision": "Builder 1.3.0, riferimento alla revisione e all’edizione della singola voce",
+      "reference": "../compendium/manual-verification.md",
+      "privateEvidence": "verifiche/combat-v0.5.8.private.json"
     }
   },
   "mechanics": [
@@ -373,6 +378,43 @@
       "sources": [],
       "behavior": "La conversione dà un'identità operativa ai beni guidati e trascritti conservando gli originali come provenienza. Un avanzamento aggiunge soltanto le nuove quantità. Una migrazione Compendium esplicita aggiorna la definizione dei beni originari ancora in possesso del personaggio e conserva i saldi esistenti.",
       "integrationTests": ["inventory_seed_keeps_existing_charges_and_does_not_restore_spent_items", "migration_updates_only_the_selected_sheet_and_preserves_retired_details", "advancement_unlock_preserves_spent_slots_and_cannot_be_applied_twice"]
+    },
+    {
+      "id": "combat.creature-hit-points",
+      "state": "automatic",
+      "sources": ["combat-table-packs", "core-2024"],
+      "behavior": "Cure, danni tipizzati e temporanei delle creature riusano il motore PF della scheda. Le difese tipizzate dello stat block sono applicate al danno originale una volta per tipo e categoria.",
+      "tests": ["creature_compendium_damage_and_condition_references_stay_typed", "creature_assisted_damage_reuses_typed_subtotals_and_temporary_hp"],
+      "limit": "Il Dungeon Master può confermare l’anteprima assistita, usare un valore finale in modalità manuale, correggere e dichiarare la morte. Le difese che dipendono da requisiti testuali si risolvono al tavolo."
+    },
+    {
+      "id": "combat.action-economy-turn-windows",
+      "state": "interactive",
+      "sources": ["combat-table-packs", "core-2024"],
+      "behavior": "Registrazione facoltativa degli usi per partecipante. Azione, azione bonus, movimento e capacità a frequenza di turno si rinnovano all’inizio del proprio turno. La reazione è utilizzabile anche in altri turni e si rinnova al proprio inizio. Le correzioni del Dungeon Master conservano il motivo.",
+      "tests": ["an_out_of_turn_reaction_stays_spent_until_its_own_start", "start_resets_turn_pools_and_preserves_encounter_capacity", "rejoined_creature_keeps_only_manual_capacity_and_loses_previous_dash", "manual_speed_and_assisted_confirmation_are_distinct"]
+    },
+    {
+      "id": "combat.action-economy-qualified-sources",
+      "state": "automatic",
+      "sources": ["combat-table-packs", "inventory-table-packs"],
+      "behavior": "Il movimento usa la velocità effettiva di inventario e scheda. Velocità e Lentezza modificano CA, velocità e disponibilità. Le condizioni qualificate limitano azioni o movimento secondo edizione. Il privilegio Azione Impetuosa deriva dalla fonte acquisita, segue il limite di turno e recupera al riposo breve o lungo. Azione Scaltra e Scimitarra della Velocità espongono le opzioni dell’azione bonus.",
+      "tests": ["action_surge_requires_acquired_versioned_feature_and_preserves_its_rest_limit", "resolved_speed_restrictions_and_sources_are_independent", "condition_editions_preserve_the_distinct_stunned_movement_rule"],
+      "integrationTests": ["combat_action_surge_spans_encounters_and_recovers_on_a_real_short_rest"]
+    },
+    {
+      "id": "combat.turn-effect-anchors",
+      "state": "automatic",
+      "sources": ["operational-effects-table-packs", "combat-table-packs"],
+      "behavior": "Il conteggio segue solo il confine effettivo dell’ancora, fino alla scadenza. La fine dell’incontro sospende il residuo e il Dungeon Master sceglie quali effetti riprendere. Nella scheda l’indicatore usa round residui, Ultimo round o Attivo.",
+      "tests": ["matching_real_boundary_counts_only_its_anchor_and_encounter", "suspended_effect_resumes_selectively_from_its_residue"],
+      "integrationTests": ["combat_effects_share_the_sheet_and_suspend_without_replaying_boundaries"]
+    },
+    {
+      "id": "combat.contextual-rule-exceptions",
+      "state": "manual-uncovered",
+      "sources": ["combat-table-packs"],
+      "limit": "Il tavolo risolve contesto, misure e modalità di movimento, limitazioni del terreno, effetti consequenziali come la letargia di Velocità e capacità prive di dati meccanici. Il Dungeon Master può registrare contatori e restrizioni secondo la fonte. La risoluzione di attacchi, tiri salvezza, lanci e bersagli appartiene al tavolo."
     }
   ]
 }

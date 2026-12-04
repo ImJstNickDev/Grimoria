@@ -145,6 +145,27 @@ pub(in crate::platform) async fn combat_items(
     Ok((initialized, owned))
 }
 
+pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<String> {
+    gear.iter()
+        .filter(|item| {
+            item.active()
+                && item.reference().is_some_and(|reference| {
+                    reference.pack_id == "official.dmg"
+                        && reference.pack_version == "1.3.0"
+                        && reference.entry_id == "magic-item.dmg.scimitar-of-speed"
+                        && reference.revision == 3
+                })
+        })
+        .map(|item| {
+            if item.visible {
+                format!("Attacco al tavolo · {}", item.name)
+            } else {
+                "Opzione da equipaggiamento riservato".to_owned()
+            }
+        })
+        .collect()
+}
+
 fn modifiers<'a>(definition: &'a Value, stat: &'a str) -> impl Iterator<Item = i32> {
     rows(&definition["mechanics"]["data"]["modifiers"])
         .filter(move |m| m["stat"] == stat && m["operation"] == "add")

@@ -26,6 +26,7 @@
     revision,
     page,
     onNavigate,
+    displaying = $bindable(false),
   }: {
     campaignId: string;
     isDm: boolean;
@@ -33,6 +34,7 @@
     revision: number;
     page: CampaignPage | undefined;
     onNavigate: (page: CampaignPage) => Promise<void>;
+    displaying?: boolean;
   } = $props();
   let program = $state<Program>(),
     error = $state(''),
@@ -54,7 +56,6 @@
     createNarrativeSession();
   setContext(narrativeSessionKey, session);
   let validatedScope = '';
-  let displaying = $state(false);
   let historyOpen = $state(false);
   const tabs = $derived(
     isDm
