@@ -1,5 +1,13 @@
 # Note di versione
 
+## v0.5.9 · Declarative Rules Foundation
+
+- Il Compendium verifica categorie di equipaggiamento e capacità dichiarate nei Content Pack. Una capacità acquisita può consumare una risorsa, applicare contributi alla scheda e terminare quando viene meno un requisito.
+- Il Builder espone gli incrementi delle caratteristiche per acquisizione e verifica il limite prima della conferma. La scelta resta legata alla progressione della classe e alla revisione del manuale.
+- Gli strumenti di sviluppo producono un inventario per revisione, una dashboard locale e un confronto delle prove. Le fonti ancora da esaminare restano visibili nel rapporto.
+
+[Regole dichiarative](docs/declarative-rules-engine.md) · [Censimento](docs/rules-coverage.md) · [Aggiornamento dalla v0.5.8](docs/deploy.md#aggiornare-alla-v059)
+
 ## v0.5.8 · Combat & Encounters
 
 - Il Dungeon Master può preparare incontri, raccogliere i totali dei tiri fisici e condurre turni individuali o di gruppo. Il registro conserva avanzamenti e correzioni.

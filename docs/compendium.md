@@ -167,3 +167,7 @@ Per la v0.4.2 si verificano anche le scelte dichiarate nei pacchetti, comprese l
 - Quando si porta nel Builder un personaggio attivo della v0.3, la scheda si collega alla stessa identità. Inviti, rivelazioni e riferimenti alla campagna continuano a usare l’identificatore originale.
 - L’aggiornamento dei manuali avviene in due passaggi. Il Dungeon Master cambia prima la selezione di campagna, poi apre una scheda interessata, confronta le revisioni e conferma quali riferimenti migrare. Una voce ritirata resta consultabile sulla revisione fissata. Se la scheda o la selezione cambiano dopo l’anteprima, serve un nuovo confronto.
 - Il [collaudo pubblico](../tests/builder/README.md) usa pacchetti sintetici, PostgreSQL, il server e il client di produzione. Le prove con i manuali del tavolo e le rispettive sorgenti appartengono al repository locale dei manuali.
+
+## Definizioni operative e censimento
+
+Il formato dei pack supporta definizioni versionate per l’attivazione volontaria, i contributi degli effetti e l’equipaggiamento. Il censimento usa il digest dello ZIP e l’identità della voce per collegare revisioni, obblighi e prove. I due manuali aggiunti al perimetro del tavolo sono *Van Richten’s Guide to Ravenloft* e *Ravenloft: The Horrors Within*. La dashboard privata registra la disponibilità e lo stato di revisione di ciascuna fonte. [Tag](semantic-tags.md) · [Regole](declarative-rules-engine.md) · [Copertura](rules-coverage.md)

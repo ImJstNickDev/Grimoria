@@ -1,6 +1,13 @@
 {
   "schemaVersion": 1,
   "release": "0.5.8",
+  "successor": {
+    "release": "0.5.9",
+    "framework": "coverage-framework.schema.json",
+    "primitives": "registry.v1.json",
+    "method": "../../docs/rules-coverage.md",
+    "scope": "Le righe storiche restano attribuite alla v0.5.8. Il censimento v0.5.9 collega gli obblighi alle revisioni esatte dei pack."
+  },
   "sources": {
     "core-2024": {
       "revision": "SRD 5.2.1",

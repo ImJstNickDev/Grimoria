@@ -1,0 +1,52 @@
+# Regole dichiarative v1
+
+Una voce di tipo privilegio, tratto, talento, incantesimo o effetto può contenere `data.rules`. L’importatore verifica la versione, gli operatori, i tipi e i riferimenti. Il server seleziona e interpreta la definizione fissata alla revisione acquisita. La visualizzazione e il ricalcolo usano lo stesso stato persistente. [Registro v1](../contracts/rules/registry.v1.json) · [Schema delle proprietà dei pack](../contracts/compendium/domains/data.schema.json)
+
+## Attivazioni e contributi
+
+| Campo | Comportamento |
+| --- | --- |
+| `version` | Intero 1. Una versione sconosciuta produce un errore in importazione. |
+| `trigger: "activate"` | Il giocatore o Il Dungeon Master conferma una capacità acquisita. L’operazione rivaluta permessi, revisione, requisiti, saldo, sessione e turno. |
+| `trigger: "effectApplied"` | Il dominio Effetti carica la definizione alla conferma dell’applicazione. I contributi devono essere determinabili anche per una creatura dell’incontro. L’effetto usa il lifecycle della propria istanza. |
+| `requires` | Predicato composto con `all`, `any`, `not`, `equippedTag` e `incapacitated`. Un fatto vero, falso o sconosciuto ha un esito distinto. Un dato di equipaggiamento sconosciuto può richiedere un’attestazione. |
+| `cost` | Un riferimento esatto a una risorsa, l’importo positivo ed eventualmente `bonusAction`. La progressione deve concedere la risorsa. Il conteggio degli usi rimane nel dominio Risorse. |
+| `durationRounds` | Durata in round secondo le transizioni autorevoli di Combat. Fuori combattimento si applica la sospensione del tavolo. Il Dungeon Master decide la ripresa. |
+| `contributions` | Contributi tipizzati con una destinazione e un’operazione. La provenienza visibile risale alla revisione della capacità. |
+
+Per i valori numerici sono disponibili `constant`, `abilityModifier`, `maximum` e `add`. I moduli della scheda calcolano i modificatori di caratteristica con arrotondamento per difetto. L’interprete combina interi con controllo dell’overflow. Le velocità sono in piedi. Un’espressione che richiede una caratteristica assente rende indisponibile l’attivazione. La v1 limita il documento di regola a 256 nodi JSON e profondità 16, ciascuna composizione a 16 predicati e ogni regola a 8 contributi. Un costo accetta da 1 a 1.000 unità, una durata da 1 a 1.000 round.
+
+`armor.class` e `movement.walk` accettano bonus additivi. `movement.all` agisce sulle velocità presenti. `check.acrobatics` registra il vantaggio alla prova pertinente. `save.concentration` registra il bonus situazionale utilizzabile quando il tavolo risolve il tiro di mantenimento. Il flusso di richiesta dopo un danno resta tracciato dalla [#385](https://github.com/ImJstNickDev/Grimoria/issues/385). Le operazioni disponibili e le famiglie ancora aperte sono nel [registro delle primitive](../contracts/rules/registry.v1.json).
+
+La valutazione usa le caratteristiche correnti e applica i contributi temporanei alla statistica derivata. I bonus precedono i fattori e i limiti di velocità. Le correzioni finali del Dungeon Master hanno precedenza. Due istanze della stessa fonte versionata forniscono una sola volta il contributo automatico. I contributi migrati che risultavano già equivalenti nelle due edizioni conservano il gruppo di cumulo storico. Il possesso di più oggetti della stessa categoria conserva le loro identità distinte. [Tag e profili](semantic-tags.md)
+
+## Comandi, persistenza e proiezioni
+
+Il client riceve la capacità disponibile e il costo dalla proiezione della scheda. L’intenzione rimane annullabile prima della conferma. Platform Core verifica membership, titolarità e permessi, riserva il `commandId` e coordina costo, disponibilità del turno ed effetto. La transazione registra storico e invalidazione filtrata. Un retry della stessa richiesta riusa la ricevuta. L’equipaggiamento e le condizioni possono terminare le capacità che hanno perso un requisito, anche fuori combattimento. Le modifiche derivate non generano una nuova attivazione volontaria. La ricezione di Socket.IO provoca una rilettura della proiezione.
+
+Le future reazioni preventive richiederanno intenzioni persistenti con identità, revisione, contesto, scadenza, pubblico e conferma rivalidata. L’attesa di una decisione umana avviene a transazione chiusa. Il registro determina quali trigger sono utilizzabili nella release. Gli attacchi, le distanze e i dadi rimangono fisici. Le conseguenze narrative passano dagli adattatori e dalle autorizzazioni della rispettiva operazione di gioco. [Platform Core](platform-core.md) · [Primitive narrative](narrative-primitives.md)
+
+## Compatibilità
+
+Un pack v1 senza `rules` mantiene l’interpretazione della propria revisione. Per una definizione dichiarativa valida il server conserva la definizione selezionata sull’istanza dell’effetto. Le revisioni legacy mantengono gli adattatori qualificati. Il resolver riconosce le corrispondenze verificate tra release per questi adattatori, lasciando intatte le identità della scheda e dei contributi. Errori di importazione e revisioni sconosciute restano distinguibili. Un aggiornamento delle traduzioni o della selezione di campagna mantiene i riferimenti acquisiti fino alla migrazione esplicita.
+
+| Famiglia legacy | Destinazione e motivazione |
+| --- | --- |
+| Bonus alla CA e alla velocità dei due incantesimi pilota | Applicazione dell’effetto e valore dichiarativo sulle revisioni aggiornate. Le reazioni, il lancio e gli altri obblighi dell’incantesimo sono censiti separatamente. |
+| Restrizioni di condizioni, Velocità e Lentezza | Il resolver precedente coordina modificatori, finestre del turno, difese e movimento secondo l’edizione. |
+| Portento, conversioni, preparazione e recuperi | Il Rest Engine gestisce richieste fisiche, bilanci dipendenti, conferme e limiti per classe. |
+| Cariche, sintonia, benefici contestuali delle armi e disponibilità del turno | Gli adattatori esistenti operano sui beni individuali e sulla finestra di Combat. |
+
+Nella migrazione autorizzata un effetto applicato segue il nuovo contributo selezionato. Per una capacità attiva la migrazione verifica la compatibilità della definizione e segnala quando occorre terminare l’attivazione prima dell’aggiornamento. Lo storico conserva le revisioni precedenti.
+
+## Provare una nuova capacità
+
+La classe sintetica Artisan concede Resonance e la relativa risorsa. Il costo è un utilizzo, la durata è tre round e la CA aumenta in funzione del modificatore di Intelligenza, con minimo +1. Lo scudo dichiarato nello stesso pack è un bene indipendente e soddisfa il requisito di equipaggiamento alla sua applicazione. [Esempio completo importabile](../contracts/rules/fixtures/resonance.json)
+
+```sh
+cargo test --locked -p grimoria-compendium --test declarative_rules
+cargo test --locked -p grimoria-server --lib effects::declarative
+cargo test --locked -p grimoria-server --test narrative_program imported_ability_shares_turn_resource_effect_and_rest_authority -- --ignored
+```
+
+L’ultimo test richiede `DATABASE_URL` verso PostgreSQL di collaudo con permesso di creare database temporanei. Gli archivi dei manuali del tavolo seguono il workflow privato. [Censimento e qualifica](rules-coverage.md)
