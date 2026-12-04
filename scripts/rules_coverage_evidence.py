@@ -90,15 +90,11 @@ def migrated_runtime_matches(location, scope, archives, references, root):
         row = actual_cases[(query["edition"], query["slug"])]
         if any(row[key] != value for key, value in query.items()):
             return False
-        candidate = row["declared"]
-        legacy = row["legacy"]
-        if (candidate["packId"] != f"official.phb-{query['edition']}"
-                or candidate["entryId"] != f"spell.phb-{query['edition']}.n-1-{query['slug']}"
-                or (candidate["packId"], candidate["packVersion"], candidate["entryId"], candidate["revision"]) not in references):
+        candidate = query["declared"]
+        legacy = query["legacy"]
+        if (candidate["packId"], candidate["packVersion"], candidate["entryId"], candidate["revision"]) not in references:
             return False
-        if (legacy["packId"], legacy["packVersion"], legacy["entryId"], legacy["revision"]) != (
-            candidate["packId"], "1.3.0", candidate["entryId"], 3,
-        ):
+        if f"{legacy['packId']}@{legacy['packVersion']}" not in legacy_archives:
             return False
         if not all(row[check] is True for check in checks) or type(row["baseline"]) not in (int, float):
             return False

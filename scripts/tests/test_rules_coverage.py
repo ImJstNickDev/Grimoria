@@ -90,24 +90,27 @@ class RulesCoverageTests(unittest.TestCase):
         self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
 
     def test_migration_receipt_requires_both_evidence_and_exact_archive(self):
-        pack = "official.phb-2024"
-        entry = "spell.phb-2024.n-1-shield"
-        scenario = {"edition": "2024", "slug": "shield", "stat": "armor.class", "bonus": 5, "unit": None}
-        original = {f"{pack}@1.3.0": "a" * 64}
-        current = {f"{pack}@1.4.0": "b" * 64}
+        pack, entry = "demo.atelier", "effect.runic-ward"
+        legacy = {"packId": pack, "packVersion": "2.0.1", "entryId": entry, "revision": 7}
+        declared = {**legacy, "packVersion": "2.4.0", "revision": 9}
+        scenario = {"edition": "table", "slug": "ward", "stat": "armor.class", "bonus": 3, "unit": None,
+                    "legacy": legacy, "declared": declared}
+        original = {f"{pack}@2.0.1": "a" * 64}
+        current = {f"{pack}@2.4.0": "b" * 64}
         scope = {"runtimeCases": [scenario], "legacyArchives": original}
         receipt = {"schemaVersion": 1, "runner": "grimoria-effects-http", "binarySha256": "1" * 64,
-                   "archives": [{"id": pack, "version": "1.3.0", "sha256": "a" * 64},
-                                {"id": pack, "version": "1.4.0", "sha256": "b" * 64}],
+                   "archives": [{"id": pack, "version": "2.0.1", "sha256": "a" * 64},
+                                {"id": pack, "version": "2.4.0", "sha256": "b" * 64}],
                    "cases": [{**scenario, "baseline": 13,
-                              "legacy": {"packId": pack, "packVersion": "1.3.0", "entryId": entry, "revision": 3},
-                              "declared": {"packId": pack, "packVersion": "1.4.0", "entryId": entry, "revision": 4},
                               **dict.fromkeys(("legacyApplied", "duplicateSuppressed", "survivingSourceVerified", "retry",
                                                "restart", "removed", "otherPlayerDenied"), True)}]}
-        refs = {(pack, "1.4.0", entry, 4)}
+        refs = {(pack, "2.4.0", entry, 9)}
         artifact = self.artifact("runtime.json", receipt)
         self.assertTrue(migrated_runtime_matches(artifact, scope, current, refs, self.artifacts))
-        self.assertFalse(migrated_runtime_matches(artifact, scope, {f"{pack}@1.4.0": "c" * 64}, refs, self.artifacts))
+        self.assertFalse(migrated_runtime_matches(artifact, scope, {f"{pack}@2.4.0": "c" * 64}, refs, self.artifacts))
+        receipt["cases"][0]["legacy"] = {**legacy, "revision": 6}
+        self.assertFalse(migrated_runtime_matches(self.artifact("runtime.json", receipt), scope, current, refs, self.artifacts))
+        receipt["cases"][0]["legacy"] = legacy
         receipt["cases"][0]["removed"] = False
         self.assertFalse(migrated_runtime_matches(self.artifact("runtime.json", receipt), scope, current, refs, self.artifacts))
 
