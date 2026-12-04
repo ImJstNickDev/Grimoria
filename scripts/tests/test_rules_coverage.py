@@ -154,6 +154,7 @@ class RulesCoverageTests(unittest.TestCase):
             {**receipt, "archives": [{**receipt["archives"][0], "sha256": "3" * 64}]},
             {**receipt, "cases": [{**case, "debit": True}]},
             {**receipt, "cases": [{**case, "references": [{**case["references"][0], "revision": ref["revision"] + 1}]}]},
+            {**receipt, "cases": [{**case, "references": [{**case["references"][0], "revision": True}]}]},
             {**receipt, "failures": [{"id": case["id"], "message": "failed"}]},
             {**receipt, "restarted": False},
         ):

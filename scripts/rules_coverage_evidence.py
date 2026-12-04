@@ -105,11 +105,11 @@ def migrated_runtime_matches(location, scope, archives, references, root):
 def cast_runtime_matches(artifact, scope, archives, references, root):
     expected = scope["castRuntime"]
     report = attestation(artifact.get("runtime"), root)
-    if not report or (report["schemaVersion"], report["runner"]) != (1, "grimoria-magic-casts-http"):
+    if not report or (report["schemaVersion"], report["runner"]) != (1, "grimoria-magic-casts-http") or type(report["schemaVersion"]) is not int:
         return False
     run = artifact["run"]
     invocation = report["invocation"]
-    if (run["runner"] != report["runner"] or run["exitCode"] != 0
+    if (run["runner"] != report["runner"] or run["exitCode"] != 0 or type(run["exitCode"]) is not int
             or invocation != run["command"] or invocation != expected["invocation"]
             or invocation[:3] != ["node", "mapping/qa_magic_casts.mjs", report["index"]]):
         return False
@@ -128,6 +128,8 @@ def cast_runtime_matches(artifact, scope, archives, references, root):
     if len(cases) != len(report["cases"]):
         return False
     case = cases[expected["case"]]
+    if any(type(row["revision"]) is not int for row in case["references"]):
+        return False
     actual_refs = {(row["packId"], row["packVersion"], row["entryId"], row["revision"]) for row in case["references"]}
     if case["result"] is not True or actual_refs != references or len(actual_refs) != len(case["references"]):
         return False
