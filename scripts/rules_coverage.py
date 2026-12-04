@@ -12,6 +12,7 @@ import tempfile
 from zipfile import ZipFile
 
 from rules_coverage_inventory import entity_digest, reconcile
+from rules_coverage_evidence import exact_entry, field, qualification
 
 LEVELS = ("L0", "L1", "L2", "L3", "L4")
 MODES = ("automatic", "interactive", "assisted", "manual-uncovered", "not-applicable")
@@ -107,24 +108,21 @@ def by_id(items):
 
 
 def has_field(value, pointer):
-    if not pointer.startswith("/data/"):
-        raise ValueError(f"Structural evidence must point to a data field: {pointer}")
-    for part in pointer[1:].split("/"):
-        part = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(value, dict) and part in value:
-            value = value[part]
-        elif isinstance(value, list) and part.isascii() and part.isdigit() and int(part) < len(value):
-            value = value[int(part)]
-        else:
-            return False
-    return value not in (None, {}, [], "")
+    try:
+        return field(value, pointer) not in (None, {}, [], "")
+    except (KeyError, IndexError):
+        return False
 
 
 def exact_references(row):
     return {(ref["pack"], ref["version"], ref["entry"], ref["revision"]) for ref in row["references"]}
 
 
-def evaluate(obligation, entries, proofs):
+def reference_archives(references, packs):
+    return {f"{pack}@{version}": packs[(pack, version)]["sha256"] for pack, version, _, _ in references}
+
+
+def evaluate(obligation, entries, proofs, packs, artifact_root):
     if obligation["mode"] not in MODES:
         raise ValueError(f"Unknown operation mode: {obligation['mode']}")
     if obligation["mode"] == "not-applicable" and not obligation.get("reason", "").strip():
@@ -142,6 +140,7 @@ def evaluate(obligation, entries, proofs):
     if set(requirements) - set(LEVELS[2:]):
         raise ValueError(f"Unknown evidence level for {obligation['id']}")
     references = exact_references(obligation)
+    archives = reference_archives(references, packs)
     missing = []
     for previous, stage in zip(LEVELS[1:], LEVELS[2:]):
         required = requirements.get(stage, [])
@@ -149,14 +148,20 @@ def evaluate(obligation, entries, proofs):
                       if proofs.get(proof_id, {}).get("level") != stage
                       or proofs[proof_id]["obligation"] != obligation["id"]
                       or proofs[proof_id]["result"] != "passed"
-                      or exact_references(proofs[proof_id]) != references]
+                      or exact_references(proofs[proof_id]) != references
+                      or proofs[proof_id].get("archives") != archives]
+        if stage == "L4" and level == previous and required and not incomplete:
+            fingerprints = {ref: entity_digest(exact_entry(entries, ref)) for ref in references}
+            kinds = {qualification(proofs[proof_id], obligation, entries, fingerprints, archives, artifact_root) for proof_id in required}
+            if kinds != {"source-review", "qualification-run"}:
+                incomplete = required
         missing.extend(incomplete)
         if level == previous and required and not incomplete:
             level = stage
     return {**obligation, "level": level, "missingProofs": sorted(set(missing))}
 
 
-def audit(packs, configuration, proofs):
+def audit(packs, configuration, proofs, artifact_root=None):
     if configuration["schemaVersion"] != 1:
         raise ValueError("Unsupported coverage framework version")
     entries = {key: by_id(pack["entries"]) for key, pack in packs.items()}
@@ -169,7 +174,7 @@ def audit(packs, configuration, proofs):
         for interaction in obligation["interactions"]:
             if interaction == obligation["id"] or interaction not in obligations:
                 raise ValueError(f"Invalid interaction {interaction} in {obligation['id']}")
-    evaluated = [evaluate(row, entries, registry) for _, row in sorted(obligations.items())]
+    evaluated = [evaluate(row, entries, registry, packs, artifact_root) for _, row in sorted(obligations.items())]
     gaps = sorted(configuration["sourceGaps"], key=lambda row: row["source"])
     if any(row["status"] not in GAPS or not row["reason"].strip() for row in gaps):
         raise ValueError("Each source gap needs a valid status and a reason")
@@ -178,7 +183,7 @@ def audit(packs, configuration, proofs):
     citations = configuration.get("textualCitations", {"selectedSource": 0, "externalSource": 0})
     if set(citations) != {"selectedSource", "externalSource"} or any(type(count) is not int or count < 0 for count in citations.values()):
         raise ValueError("Textual citation counts must be non-negative integers")
-    inventory = reconcile(packs, configuration, evaluated)
+    inventory = reconcile(packs, configuration, evaluated, artifact_root)
     if configuration["mechanicalDenominatorKnown"] and not inventory["reconciled"]:
         raise ValueError("An unreconciled scope cannot have a known denominator")
     eligible = sum(row["mode"] != "not-applicable" for row in evaluated)
@@ -260,6 +265,7 @@ def main():
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--configuration", type=Path, required=True)
     parser.add_argument("--proofs", type=Path, required=True)
+    parser.add_argument("--artifact-root", type=Path)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--summary", type=Path, required=True)
     parser.add_argument("--dashboard", type=Path)
@@ -268,7 +274,7 @@ def main():
 
     packs = load_packs(args.root, args.index)
     validate_packs(args.cli.resolve(), packs)
-    report = audit(packs, read(args.configuration), read(args.proofs))
+    report = audit(packs, read(args.configuration), read(args.proofs), args.artifact_root)
     args.report.write_text(json_text(report), encoding="utf-8")
     args.summary.write_text(json_text(public_summary(report)), encoding="utf-8")
     if args.dashboard:

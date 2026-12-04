@@ -5,6 +5,8 @@ from hashlib import sha256
 import json
 import re
 
+from rules_coverage_evidence import consultative_review, legacy_register_matches
+
 FAMILIES = {
     "activation": ({"trigger", "economy", "activation", "activations", "declarativeRules"}, r"\b(?:bonus action|reaction|activate[ds]?)\b"),
     "resources": ({"charges", "resource", "resources", "cost", "costs", "recharge"}, r"\b(?:charges?|spell slots?|expend|recover|recharge)\b"),
@@ -65,7 +67,7 @@ def classify(entry):
     return title, markers
 
 
-def reconcile(packs, configuration, obligations):
+def reconcile(packs, configuration, obligations, artifact_root):
     source_reviews = keyed(configuration.get("sourceReviews", []), lambda row: (row["pack"], row["version"]))
     entity_reviews = keyed(configuration.get("entityReviews", []), lambda row: ref_key(row)[:3])
     linked = defaultdict(set)
@@ -95,7 +97,9 @@ def reconcile(packs, configuration, obligations):
                 if status not in ("reviewed", "consultative") or not reason.strip():
                     raise ValueError(f"Invalid entity review: {key}")
                 if (ref_key(review) != key or review["digest"] != fingerprint or claimed != obligations_for_entry
-                        or (status == "reviewed") != bool(claimed)):
+                        or (status == "reviewed") != bool(claimed)
+                        or (status == "consultative" and markers and not consultative_review(
+                            review.get("artifact"), artifact_root, key, fingerprint, markers))):
                     status = "stale"
             entities.append({"pack": pack_id, "version": version, "entry": entry["id"], "revision": entry["revision"],
                              "digest": fingerprint, "status": status, "kind": entry["kind"], "title": title,
@@ -115,6 +119,7 @@ def reconcile(packs, configuration, obligations):
     statuses = Counter(row["status"] for row in entities)
     fully_reconciled = bool(sources) and all(row["status"] == "reviewed" for row in sources)
     fully_reconciled &= bool(entities) and not (statuses["unreviewed"] or statuses["stale"])
+    fully_reconciled &= legacy_register_matches(configuration.get("legacyInventory"), artifact_root, legacy)
     fully_reconciled &= all(row["status"] in ("reviewed", "out-of-scope") for row in legacy)
     fully_reconciled &= not (source_reviews or entity_reviews or configuration["sourceGaps"])
     backlog = gaps_for(entities, obligations, legacy, configuration["sourceGaps"], source_reviews, entity_reviews)

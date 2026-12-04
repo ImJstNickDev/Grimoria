@@ -19,9 +19,50 @@ class RulesCoverageTests(unittest.TestCase):
         self.pack = fixture["pack"]
         self.release = ("test.foundry", "1.1.0")
         self.packs = {self.release: {**self.pack, "sha256": "0" * 64}}
+        self.temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.artifacts = Path(self.temporary)
+        obligation = self.configuration["obligations"][0]
+        ref = list(coverage.exact_references(obligation))[0]
+        common = {"schemaVersion": 1, "obligation": obligation["id"], "references": self.proofs[2]["references"],
+                  "interactions": [], "archives": self.proofs[2]["archives"]}
+        self.proofs[2]["artifact"] = self.artifact("qualification.json", {**common, "kind": "qualification-run",
+            "run": {"runner": "cargo-test", "command": ["cargo", "test", "synthetic_variant_qualification"],
+                    "stdout": "test synthetic_variant_qualification ... ok", "exitCode": 0}})
+        self.proofs[3]["artifact"] = self.artifact("source-review.json", {**common, "kind": "source-review",
+            "entries": [{"reference": ref, "digest": coverage.entity_digest(self.pack["entries"][0])}],
+            "facts": [{"reference": ref, "id": "variant-present", "pointer": "/data/variant", "observed": True}]})
+
+    def artifact(self, name, value):
+        path = self.artifacts / name
+        path.write_text(json.dumps(value))
+        return {"path": name, "sha256": coverage.digest(path)}
 
     def audit(self):
-        return coverage.audit(self.packs, self.configuration, self.proofs)
+        return coverage.audit(self.packs, self.configuration, self.proofs, self.artifacts)
+
+    def test_unattested_l4_cannot_promote_an_obligation(self):
+        for proof in self.proofs:
+            proof.pop("artifact", None)
+        report = self.audit()
+        self.assertEqual(report["obligations"][0]["level"], "L3")
+
+    def test_declared_legacy_rows_cannot_replace_the_legacy_source(self):
+        manifest, entry = self.pack["manifest"], self.pack["entries"][0]
+        ref = dict(pack=manifest["id"], version=manifest["version"], entry=entry["id"], revision=entry["revision"])
+        self.configuration.update(mechanicalDenominatorKnown=True, sourceGaps=[],
+                                  sourceReviews=[{"pack": manifest["id"], "version": manifest["version"],
+                                                  "sha256": "0" * 64, "status": "reviewed", "reason": "Fixture scope"}],
+                                  entityReviews=[{**ref, "digest": coverage.entity_digest(entry), "status": "reviewed",
+                                                  "obligations": ["foundry.sentinel"], "reason": "Fixture review"}])
+        with self.assertRaisesRegex(ValueError, "denominator"):
+            self.audit()
+
+    def test_changed_archive_with_same_entry_revision_invalidates_all_its_proofs(self):
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L4")
+        self.packs[self.release]["sha256"] = "1" * 64
+        result = self.audit()["obligations"][0]
+        self.assertEqual(result["level"], "L1")
+        self.assertEqual(len(result["missingProofs"]), 4)
 
     def test_removed_qualification_proof_lowers_level_without_changing_mode(self):
         before = self.audit()
@@ -31,7 +72,7 @@ class RulesCoverageTests(unittest.TestCase):
         after = self.audit()
         self.assertEqual(after["obligations"][0]["level"], "L3")
         self.assertEqual(after["obligations"][0]["mode"], "interactive")
-        self.assertEqual(after["obligations"][0]["missingProofs"], ["sentinel-qualification"])
+        self.assertEqual(after["obligations"][0]["missingProofs"], ["sentinel-source-review"])
 
     def test_evidence_from_an_interacting_obligation_cannot_qualify_this_obligation(self):
         other = dict(self.configuration["obligations"][0], id="foundry.other", interactions=["foundry.sentinel"])
@@ -40,14 +81,37 @@ class RulesCoverageTests(unittest.TestCase):
         report = self.audit()
         by_id = coverage.by_id(report["obligations"])
         self.assertEqual(by_id["foundry.other"]["level"], "L1")
-        self.assertEqual(by_id["foundry.sentinel"]["level"], "L4")
+        self.assertEqual(by_id["foundry.sentinel"]["level"], "L3")
+
+    def test_qualification_rejects_an_unrelated_run_even_with_a_valid_artifact_digest(self):
+        path = self.artifacts / "qualification.json"
+        run = json.loads(path.read_text())
+        run["run"]["stdout"] = "test other_case ... ok"
+        self.proofs[2]["artifact"] = self.artifact(path.name, run)
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+        path.write_text("tampered")
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+
+    def test_consultative_disposition_requires_attestation_for_a_screened_entity(self):
+        entry = self.pack["entries"][0]
+        entry["data"] = {"rules": {"trigger": "drumbeat"}}
+        ref = (self.release[0], self.release[1], entry["id"], entry["revision"])
+        fingerprint = coverage.entity_digest(entry)
+        self.configuration["obligations"] = []
+        review = dict(zip(("pack", "version", "entry", "revision"), ref), digest=fingerprint,
+                      status="consultative", obligations=[], reason="Fixture consultation")
+        self.configuration["entityReviews"] = [review]
+        self.assertEqual(self.audit()["entities"][0]["status"], "stale")
+        review["artifact"] = self.artifact("consultative.json", {"schemaVersion": 1, "kind": "consultative-review",
+            "reference": ref, "digest": fingerprint, "disposition": "non-operational", "screenedFamilies": ["activation"]})
+        self.assertEqual(self.audit()["entities"][0]["status"], "consultative")
 
     def test_new_source_revision_does_not_inherit_the_previous_evidence(self):
         self.configuration["obligations"][0]["references"][0]["revision"] = 2
         self.pack["entries"][0]["revision"] = 2
         report = self.audit()
         self.assertEqual(report["obligations"][0]["level"], "L1")
-        self.assertEqual(len(report["obligations"][0]["missingProofs"]), 3)
+        self.assertEqual(len(report["obligations"][0]["missingProofs"]), 4)
 
     def test_archive_digest_and_exact_revision_are_checked(self):
         with tempfile.TemporaryDirectory() as name:
@@ -94,6 +158,7 @@ class RulesCoverageTests(unittest.TestCase):
                                                   "sha256": "0" * 64, "status": "reviewed", "reason": "Fixture scope"}],
                                   entityReviews=[{**ref, "digest": coverage.entity_digest(entry), "status": "reviewed",
                                                   "obligations": ["foundry.sentinel"], "reason": "Fixture review"}])
+        self.configuration["legacyInventory"] = self.artifact("legacy.json", {"mechanics": []})
         self.assertEqual(self.audit()["scope"]["mechanicalDenominator"], 1)
         other = dict(entry, id="rule.test.new-variant")
         self.pack["entries"].append(other)

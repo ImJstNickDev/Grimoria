@@ -136,6 +136,27 @@
               "$ref": "#/$defs/ids"
             }
           }
+        },
+        "qualification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tests",
+            "sourceChecks"
+          ],
+          "properties": {
+            "tests": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/nonempty"
+              },
+              "uniqueItems": true
+            },
+            "sourceChecks": {
+              "$ref": "#/$defs/ids"
+            }
+          }
         }
       },
       "if": {
@@ -258,6 +279,9 @@
               "minimum": 0
             }
           }
+        },
+        "legacyInventory": {
+          "$ref": "#/$defs/artifact"
         }
       },
       "if": {
@@ -286,7 +310,8 @@
           "references",
           "level",
           "result",
-          "description"
+          "description",
+          "archives"
         ],
         "properties": {
           "id": {
@@ -319,6 +344,17 @@
             "minItems": 1,
             "items": {
               "$ref": "#/$defs/nonempty"
+            }
+          },
+          "artifact": {
+            "$ref": "#/$defs/artifact"
+          },
+          "archives": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             }
           }
         }
@@ -398,6 +434,9 @@
         },
         "obligations": {
           "$ref": "#/$defs/ids"
+        },
+        "artifact": {
+          "$ref": "#/$defs/artifact"
         }
       }
     },
@@ -451,6 +490,23 @@
           "items": {
             "$ref": "#/$defs/nonempty"
           }
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/nonempty"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     }

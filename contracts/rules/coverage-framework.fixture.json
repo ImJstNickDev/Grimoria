@@ -85,7 +85,16 @@
             "sentinel-executable"
           ],
           "L4": [
-            "sentinel-qualification"
+            "sentinel-qualification",
+            "sentinel-source-review"
+          ]
+        },
+        "qualification": {
+          "tests": [
+            "synthetic_variant_qualification"
+          ],
+          "sourceChecks": [
+            "variant-present"
           ]
         }
       }
@@ -105,7 +114,10 @@
           "entry": "rule.test.sentinel",
           "revision": 1
         }
-      ]
+      ],
+      "archives": {
+        "test.foundry@1.1.0": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
     },
     {
       "id": "sentinel-executable",
@@ -120,7 +132,10 @@
           "entry": "rule.test.sentinel",
           "revision": 1
         }
-      ]
+      ],
+      "archives": {
+        "test.foundry@1.1.0": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
     },
     {
       "id": "sentinel-qualification",
@@ -135,7 +150,28 @@
           "entry": "rule.test.sentinel",
           "revision": 1
         }
-      ]
+      ],
+      "archives": {
+        "test.foundry@1.1.0": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "sentinel-source-review",
+      "obligation": "foundry.sentinel",
+      "references": [
+        {
+          "pack": "test.foundry",
+          "version": "1.1.0",
+          "entry": "rule.test.sentinel",
+          "revision": 1
+        }
+      ],
+      "level": "L4",
+      "result": "passed",
+      "description": "The archived variant flag matches the reviewed source.",
+      "archives": {
+        "test.foundry@1.1.0": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
     }
   ]
 }
