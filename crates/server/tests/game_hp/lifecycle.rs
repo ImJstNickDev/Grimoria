@@ -1,6 +1,6 @@
 use super::*;
 
-async fn enter(db: &PgPool, release: Uuid, slug: &str, mechanics: Value) -> Value {
+pub(super) async fn enter(db: &PgPool, release: Uuid, slug: &str, mechanics: Value) -> Value {
     let entry = format!("spell.synthetic.{slug}");
     enter_exact(db, release, &entry, "spell", slug, mechanics).await
 }
@@ -1004,4 +1004,145 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
     assert_eq!(result.0, StatusCode::OK, "{}", result.1);
     assert_eq!(result.1["effectSaveOutcome"], "ended");
     assert_eq!(t.get(&t.player, &sheet).await["effects"], json!([]));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn prevented_healing_preserves_damage_temporary_points_and_explicit_corrections(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":8,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    reaction::start(&t).await;
+    let source = enter(
+        &db,
+        release,
+        "cura-sospesa",
+        json!({
+            "version":1,"preventHealing":true
+        }),
+    )
+    .await;
+    let sheet = format!("/characters/{}/effects", t.character);
+    let apply =
+        json!({"name":"","description":"","reference":source,"modifiers":[],"concentration":false});
+    let view = t.get(&t.dm, &sheet).await;
+    t.post(
+        &t.dm,
+        &sheet,
+        command(&view, json!({"kind":"apply","effect":apply})),
+    )
+    .await;
+    let creature_row = |view: &Value| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Gufo")
+            .unwrap()
+            .clone()
+    };
+    let creature = creature_row(&t.get(&t.dm, "/combat").await)["id"].clone();
+    reaction::combat(
+        &t,
+        "condition",
+        json!({"participantId":creature,
+        "operation":"apply","effect":apply}),
+    )
+    .await;
+    let hp = t.hp();
+    for (operation, expected) in [
+        (
+            json!({"kind":"setCurrent","current":15}),
+            json!({"current":15,"temporary":0}),
+        ),
+        (
+            json!({"kind":"grantTemporary","amount":5}),
+            json!({"current":15,"temporary":5}),
+        ),
+        (
+            json!({"kind":"damage","basis":"final","parts":[{"type":"generic","amount":4}]}),
+            json!({"current":15,"temporary":1}),
+        ),
+        (
+            json!({"kind":"heal","amount":5}),
+            json!({"current":15,"temporary":1}),
+        ),
+    ] {
+        let view = t.get(&t.dm, &hp).await;
+        let after = t.post(&t.dm, &hp, command(&view, operation.clone())).await;
+        if operation["kind"] == "heal" {
+            assert_eq!(after["resolution"]["healingPrevented"], true);
+        }
+        assert_eq!(after["resolution"]["after"]["current"], expected["current"]);
+        assert_eq!(
+            after["resolution"]["after"]["temporary"],
+            expected["temporary"]
+        );
+        reaction::combat(
+            &t,
+            "creatureHp",
+            json!({"participantId":creature,"operation":operation}),
+        )
+        .await;
+        let active = creature_row(&t.get(&t.dm, "/combat").await);
+        assert_eq!(active["hp"], expected["current"]);
+        assert_eq!(active["temporaryHp"], expected["temporary"]);
+    }
+    let rest = t.get(&t.dm, "/rests").await;
+    t.post(&t.dm, "/rests", json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedSessionId":rest["sessionId"],"expectedMembershipEpoch":rest["membershipEpoch"],
+        "kind":"long","requirementsConfirmed":true,
+        "participants":[{"characterId":t.character,"expectedRevision":rest["participants"][0]["revision"]}]})).await;
+    assert_eq!(t.get(&t.player, &hp).await["hitPoints"]["current"], 15);
+    let view = t.get(&t.dm, &hp).await;
+    t.post(
+        &t.dm,
+        &hp,
+        command(&view, json!({"kind":"setCurrent","current":0})),
+    )
+    .await;
+    let view = t.get(&t.dm, &hp).await;
+    let saved = t
+        .post(
+            &t.dm,
+            &hp,
+            command(&view, json!({"kind":"deathSave","natural":20,"total":20})),
+        )
+        .await;
+    assert_eq!(saved["life"]["state"], "dying");
+    assert_eq!(saved["resolution"]["healingPrevented"], true);
+    assert_eq!(saved["resolution"]["after"]["current"], 0);
+    let view = t.get(&t.dm, &sheet).await;
+    t.post(
+        &t.dm,
+        &sheet,
+        command(
+            &view,
+            json!({"kind":"end","effectId":view["effects"][0]["id"]}),
+        ),
+    )
+    .await;
+    let view = t.get(&t.dm, &hp).await;
+    let healed = t
+        .post(
+            &t.dm,
+            &hp,
+            command(&view, json!({"kind":"heal","amount":5})),
+        )
+        .await;
+    assert_eq!(healed["life"]["state"], "healthy");
+    assert_eq!(healed["resolution"]["after"]["current"], 5);
+    let current = creature_row(&t.get(&t.dm, "/combat").await);
+    reaction::combat(
+        &t,
+        "endEffect",
+        json!({"participantId":creature,"effectId":current["effects"][0]["id"]}),
+    )
+    .await;
+    reaction::combat(
+        &t,
+        "creatureHp",
+        json!({"participantId":creature,"operation":{"kind":"heal","amount":5}}),
+    )
+    .await;
+    assert_eq!(creature_row(&t.get(&t.dm, "/combat").await)["hp"], 20);
 }

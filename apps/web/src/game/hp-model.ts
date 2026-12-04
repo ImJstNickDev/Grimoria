@@ -70,6 +70,7 @@ export type HitPointResolution = {
   totalDamage: number;
   absorbedTemporary: number;
   excessDamage: number;
+  healingPrevented?: boolean;
 };
 export type HitPointPreview = {revision: number; requiresConfirmation: boolean; life: LifeState; resolution: HitPointResolution | null};
 export type PreparedOperation = HitPointContext & {operation: HitPointOperation};

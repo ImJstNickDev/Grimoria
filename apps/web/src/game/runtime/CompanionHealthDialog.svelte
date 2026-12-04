@@ -382,7 +382,9 @@
                       <p class="hint">{incompleteCount === 1 ? '1 componente da completare' : incompleteCount + ' componenti da completare'}</p>
                     {/if}
                   {:else if tab.value === 'heal'}
-                    <p class="explanation">{resolved.after.current - resolved.before.current} PF recuperati.</p>
+                    <p class="explanation">{resolved.healingPrevented
+                      ? 'Un effetto impedisce il recupero dei PF.'
+                      : `${resolved.after.current - resolved.before.current} PF recuperati.`}</p>
                   {/if}
                   {#if life?.state === 'pending' && snapshot.life?.state !== 'pending'}
                     <p class="problem">{life.failures === 3 ? 'Tre fallimenti contro morte.' : 'Danno massiccio.'}

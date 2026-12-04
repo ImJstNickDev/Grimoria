@@ -162,7 +162,9 @@ pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32)
     let before = points(participant)?;
     let rules = rules(participant)?;
     let qualified = effects::damage_defenses(participant.get("ruleEffects"))?;
-    let resolution = operation.resolve(before, &rules, &qualified)?;
+    let blocked = matches!(operation, Operation::Heal { .. })
+        && effects::prevents_healing(participant.get("ruleEffects"))?;
+    let resolution = operation.resolve(before, &rules, &qualified, blocked)?;
     Ok(json!({"revision":revision,"resolution":resolution,
         "requiresConfirmation":operation.needs_confirmation(rules.mode)}))
 }
@@ -176,7 +178,9 @@ pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Va
             "Conferma l’esito assistito prima di applicarlo.",
         ));
     }
-    let resolution = operation.resolve(before, &rules, &qualified)?;
+    let blocked = matches!(operation, Operation::Heal { .. })
+        && effects::prevents_healing(participant.get("ruleEffects"))?;
+    let resolution = operation.resolve(before, &rules, &qualified, blocked)?;
     if let Some(resolution) = &resolution {
         participant["hp"] = json!(resolution.after.current);
         participant["maxHp"] = json!(resolution.after.maximum);

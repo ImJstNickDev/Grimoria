@@ -485,8 +485,10 @@ pub(super) fn begin_attested(
     {
         pending.push(choice);
     }
+    let prevents_healing =
+        crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))?;
     match kind {
-        RestKind::Short if before.points.current < before.points.maximum => {
+        RestKind::Short if before.points.current < before.points.maximum && !prevents_healing => {
             let dice: Vec<_> = dice(&pools).filter(|pool| pool.current > 0).collect();
             if !dice.is_empty()
                 && let Some(constitution_modifier) = constitution(sheet, references)
@@ -502,8 +504,8 @@ pub(super) fn begin_attested(
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
             let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
-            let healing_blocked =
-                recovery.no_long_rest_healing_or_exhaustion && before.exhaustion.is_some();
+            let healing_blocked = prevents_healing
+                || (recovery.no_long_rest_healing_or_exhaustion && before.exhaustion.is_some());
             exhaustion::recover(&mut sheet.state, sustenance_confirmed)?;
             let recovered = long_rest_hit_points(hit_points(&sheet.state)?);
             if !healing_blocked {
@@ -785,6 +787,9 @@ fn spend_dice(
     let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
     if recovery.no_long_rest_healing_or_exhaustion && exhaustion::level(&sheet.state)?.is_some() {
         healing_total /= 2;
+    }
+    if crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))? {
+        healing_total = 0;
     }
     points.current = points
         .current

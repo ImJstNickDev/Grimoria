@@ -321,6 +321,49 @@ async fn healing_potion_checks_physical_roll_and_commits_hp_and_quantity_togethe
         f.get(&f.dm, &path(&f, "inventory")).await["items"][0]["quantity"],
         1
     );
+    let release = effects::seed_effect_sources(&db, &f).await;
+    let source = lifecycle::enter(
+        &db,
+        release,
+        "rimedio-sospeso",
+        json!({"version":1,"preventHealing":true}),
+    )
+    .await;
+    let hp = f.get(&f.dm, &f.hp()).await;
+    f.post(
+        &f.dm,
+        &f.hp(),
+        command(&hp, json!({"kind":"setCurrent","current":4})),
+    )
+    .await;
+    let endpoint = format!("/characters/{}/effects", f.character);
+    let current = f.get(&f.dm, &endpoint).await;
+    f.post(
+        &f.dm,
+        &endpoint,
+        command(
+            &current,
+            json!({"kind":"apply","effect":{
+                "name":"","description":"","reference":source,"modifiers":[],"concentration":false
+            }}),
+        ),
+    )
+    .await;
+    let inventory = f.get(&f.dm, &path(&f, "inventory")).await;
+    let potion = command(
+        &inventory,
+        json!({"kind":"useItem","itemId":id,"healingRoll":7}),
+    );
+    let receipt = f.post(&f.dm, &path(&f, "inventory"), potion.clone()).await;
+    assert_eq!(f.post(&f.dm, &path(&f, "inventory"), potion).await, receipt);
+    assert_eq!(f.get(&f.dm, &f.hp()).await["hitPoints"]["current"], 4);
+    assert!(
+        f.get(&f.dm, &path(&f, "inventory")).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != json!(id) || row["quantity"] == 0)
+    );
 }
 
 #[sqlx::test(migrations = false)]

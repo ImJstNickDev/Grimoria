@@ -550,6 +550,16 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
         .collect())
 }
 
+pub(in crate::platform) fn prevents_healing(effects: Option<&Value>) -> Result<bool> {
+    Ok(decode_effects(effects)?.iter().any(|effect| {
+        effect.operational
+            && effect
+                .lifecycle
+                .as_ref()
+                .is_some_and(|rule| rule.prevent_healing)
+    }))
+}
+
 pub(super) async fn end_on_damage(
     tx: &mut Tx<'_>,
     campaign: Uuid,

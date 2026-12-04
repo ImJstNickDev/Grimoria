@@ -404,20 +404,19 @@ impl<'a> HpContext<'a> {
         let resolution = match operation {
             Operation::DeathSave { natural, total } => {
                 let (life, recovers) = self.life.record(*natural, *total).map_err(life_problem)?;
+                let blocked =
+                    recovers && super::effects::prevents_healing(self.effect_rows.as_ref())?;
                 let resolution = if recovers {
-                    Some(
-                        resolve(
-                            self.hit_points,
-                            &Action::Heal { amount: 1 },
-                            self.rules.mode,
-                            &[],
-                        )
-                        .map_err(rule_problem)?,
-                    )
+                    Operation::Heal { amount: 1 }.resolve(
+                        self.hit_points,
+                        &self.rules,
+                        &[],
+                        blocked,
+                    )?
                 } else {
                     None
                 };
-                return Ok((resolution, life));
+                return Ok((resolution, if blocked { self.life } else { life }));
             }
             Operation::CorrectDeathSaves {
                 successes,
@@ -437,6 +436,7 @@ impl<'a> HpContext<'a> {
                     self.hit_points,
                     &self.rules,
                     &[],
+                    false,
                 )?
             }
             _ => {
@@ -466,7 +466,9 @@ impl<'a> HpContext<'a> {
                 } else {
                     Vec::new()
                 };
-                operation.resolve(self.hit_points, &self.rules, &defenses)?
+                let blocked = matches!(operation, Operation::Heal { .. })
+                    && super::effects::prevents_healing(self.effect_rows.as_ref())?;
+                operation.resolve(self.hit_points, &self.rules, &defenses, blocked)?
             }
         };
         let life = resolution.as_ref().map_or(self.life, |result| {
@@ -860,14 +862,19 @@ impl Operation {
         before: HitPoints,
         rules: &Rules,
         qualified_defenses: &[Defense],
+        healing_blocked: bool,
     ) -> Result<Option<Resolution>> {
+        let healing_prevented =
+            healing_blocked && matches!(self, Self::Heal { amount } if *amount > 0);
         let action = match self {
             Self::SetCurrent { current } => Action::CorrectCurrent { current: *current },
             Self::SetMaximum { maximum } => Action::CorrectMaximum { maximum: *maximum },
             Self::SetTemporary { temporary } => Action::CorrectTemporary {
                 temporary: *temporary,
             },
-            Self::Heal { amount } => Action::Heal { amount: *amount },
+            Self::Heal { amount } => Action::Heal {
+                amount: if healing_prevented { 0 } else { *amount },
+            },
             Self::GrantTemporary { amount, replace } => Action::GrantTemporary {
                 amount: *amount,
                 choice: if *replace {
@@ -899,7 +906,10 @@ impl Operation {
             }
         };
         resolve(before, &action, rules.mode, &[])
-            .map(Some)
+            .map(|mut result| {
+                result.healing_prevented = healing_prevented;
+                Some(result)
+            })
             .map_err(rule_problem)
     }
 
@@ -923,6 +933,9 @@ impl Operation {
         };
         let before = json!({"hitPoints": resolution.before});
         let mut after = json!({"hitPoints": resolution.after});
+        if resolution.healing_prevented {
+            after["healingPrevented"] = json!(true);
+        }
         match self {
             Self::Damage {
                 basis,
@@ -1089,18 +1102,20 @@ pub(super) async fn apply_item_healing(
     character: Uuid,
     state: &mut Value,
     amount: u32,
-) -> Result<(Value, Value)> {
+) -> Result<(Value, Value, bool)> {
     let before = super::effects::exhaustion::hit_points(state)?;
     let rules: Option<DbJson<Rules>> = sqlx::query_scalar(
         "SELECT configuration FROM grimoria.character_hp_rules WHERE campaign_id=$1 AND character_id=$2",
     ).bind(campaign).bind(character).fetch_optional(&mut **tx).await?;
-    let result = resolve(
-        before,
-        &Action::Heal { amount },
-        rules.map(|DbJson(rules)| rules.mode).unwrap_or_default(),
-        &[],
-    )
-    .map_err(rule_problem)?;
+    let blocked = super::effects::prevents_healing(state.get("effects"))?;
+    let result = Operation::Heal { amount }
+        .resolve(
+            before,
+            &rules.map(|DbJson(rules)| rules).unwrap_or_default(),
+            &[],
+            blocked,
+        )?
+        .ok_or_else(Problem::internal)?;
     if before.current == 0 && result.after.current > 0 {
         sqlx::query(
             "UPDATE grimoria.character_sheet_lifecycle
@@ -1112,5 +1127,5 @@ pub(super) async fn apply_item_healing(
         .await?;
     }
     state["hitPoints"]["current"] = json!(result.after.current);
-    Ok((json!(before), json!(result.after)))
+    Ok((json!(before), json!(result.after), result.healing_prevented))
 }

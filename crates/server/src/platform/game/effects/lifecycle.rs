@@ -22,6 +22,8 @@ pub(super) struct Lifecycle {
     pub(super) end_on_save: Option<SaveEnd>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) end_on_damage: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) prevent_healing: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -196,6 +198,7 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && definition.whole_target_inside.is_none()
             && definition.condition.is_none()
             && definition.end_on_save.is_none()
+            && !definition.prevent_healing
             && !definition.end_on_damage)
         || definition
             .armor_class

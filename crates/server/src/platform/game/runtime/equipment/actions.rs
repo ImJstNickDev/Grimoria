@@ -619,10 +619,14 @@ async fn use_item(
     let next = item.quantity - i64::from(amount);
     sqlx::query("UPDATE grimoria.inventory_items SET quantity=$3, revision=revision+1 WHERE campaign_id=$1 AND id=$2")
         .bind(campaign).bind(item.id).bind(next).execute(&mut **tx).await?;
-    Ok((
-        json!({"itemId":item.id,"quantity":item.quantity,"hitPoints":healed.as_ref().map(|(old,_)|old)}),
-        json!({"itemId":item.id,"quantity":next,"hitPoints":healed.as_ref().map(|(_,new)|new)}),
-    ))
+    let before = json!({"itemId":item.id,"quantity":item.quantity,
+        "hitPoints":healed.as_ref().map(|(old, _, _)|old)});
+    let mut after = json!({"itemId":item.id,"quantity":next,
+        "hitPoints":healed.as_ref().map(|(_, new, _)|new)});
+    if healed.is_some_and(|(_, _, prevented)| prevented) {
+        after["healingPrevented"] = json!(true);
+    }
+    Ok((before, after))
 }
 
 fn authorized_reason<'a>(actor: &GameActor, reason: Option<&'a str>) -> Result<Option<&'a str>> {

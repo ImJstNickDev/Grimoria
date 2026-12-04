@@ -141,6 +141,8 @@ pub struct Resolution {
     pub total_damage: u64,
     pub absorbed_temporary: u32,
     pub excess_damage: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub healing_prevented: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -173,6 +175,7 @@ pub fn resolve(
         total_damage: 0,
         absorbed_temporary: 0,
         excess_damage: 0,
+        healing_prevented: false,
     };
     match action {
         Action::CorrectCurrent { current } => {
