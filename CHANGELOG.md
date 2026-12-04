@@ -1,5 +1,13 @@
 # Note di versione
 
+## v0.5.6 · Narrative Studio
+
+- La Libreria offre due viste sulla stessa esperienza. In Nodi il Dungeon Master collega i passaggi, organizza il canvas e annota i rami. In Blocchi ritrova i percorsi rappresentabili con le stesse proprietà.
+- Dieci preset e sette modelli aiutano a costruire lettere, enigmi, votazioni, prove, visioni e ricompense.
+- Il monitor mostra sul grafo i passaggi percorsi da ciascun partecipante. La simulazione usa lo stesso runtime della Diretta.
+
+[Guida a Narrative Studio](docs/narrative-studio.md) · [Aggiornamento dalla v0.5.5](docs/deploy.md#aggiornare-alla-v056)
+
 ## v0.5.5 · Narrative Engine
 
 - Il Dungeon Master compone esperienze interattive in Libreria e le prova con partecipanti virtuali prima di avviarle al tavolo.

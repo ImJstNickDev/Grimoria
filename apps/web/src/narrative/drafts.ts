@@ -19,7 +19,7 @@ export interface Drafts {
     publishedVersion?: string;
     saved: string;
   };
-  experience?: { title: string; graph: Graph; unsupported?: unknown; documentId?: string; revision?: string; publishedVersion?: string; saved: string };
+  experience?: { mode?: 'blocks' | 'nodes'; layout?: import('./engine/studio/canvas-model').StudioLayout; title: string; graph: Graph; unsupported?: unknown; documentId?: string; revision?: string; publishedVersion?: string; saved: string };
   roll?: {
     targets: Target[];
     kind: RollKind;

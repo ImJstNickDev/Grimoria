@@ -4,7 +4,7 @@ Nella Libreria di RTDungeon, **Nuova esperienza** apre il Block Editor. Il Dunge
 
 ## Definizione e avvio
 
-Il formato v1 identifica il registro, la versione delle primitive, le variabili, il nodo d’ingresso e le connessioni fra le uscite e i nodi successivi. La disposizione verticale del Block Editor è una vista di questo grafo. I rami condividono un punto di convergenza quando la struttura lo permette. Un editor che incontra una struttura che non può rappresentare conserva la definizione originale. Un futuro Node Editor dovrà usare lo stesso formato e lo stesso validatore.
+Il formato v1 identifica il registro, la versione delle primitive, le variabili, il nodo d’ingresso e le connessioni fra le uscite e i nodi successivi. La disposizione verticale del Block Editor è una vista di questo grafo. I rami condividono un punto di convergenza quando la struttura lo permette. Un editor che incontra una struttura che non può rappresentare conserva la definizione originale. La modalità Nodi apre direttamente il grafo e ne sottopone le modifiche allo stesso validatore.
 
 Il salvataggio modifica la bozza con controllo della revisione attesa. All’avvio il server valida tipi, porte, riferimenti, versioni, aciclicità e raggiungibilità. Congela la revisione dell’esperienza e le revisioni dei documenti o delle sequenze richiamati. Ogni esecuzione ha un’identità, un pubblico e uno stato propri. Il Dungeon Master può correggere un errore indicato su un blocco e validare di nuovo prima di pubblicare.
 
@@ -80,3 +80,7 @@ Per i PF e lo slot di secondo livello, il p95 dal comando alla visualizzazione s
 Il percorso voto → modifica → reveal → ricarica è stato esercitato in Chromium, Firefox 156 su Linux, WebKitGTK 2.54.3 e nel renderer isolato di Grimoria Studio Linux. In modalità app autonoma di Chromium 158, il service worker controllava la pagina. La cache conteneva 24 risorse della shell e zero URL API o corpi contenenti il segreto. La riapertura offline ha mostrato la shell. Al rientro online è tornata la ricevuta.
 
 Sul Lenovo fisico con Android 14 e System WebView 156 sono stati provati tap, tastiera a schermo, risposta testuale e reveal. Le dimensioni iPad sono state verificate in emulazione. Safari su iPad fisico resta da verificare. [Composizione, player, registrazione e dispositivo fisico](evidenze/v055/README.md)
+
+## Narrative Studio
+
+Il Block Editor e il Node Editor modificano lo stesso grafo v1. Il dettaglio privato dell’istanza permette al Dungeon Master di osservare la revisione realmente eseguita e le transizioni dei partecipanti. [Guida a Narrative Studio](narrative-studio.md)

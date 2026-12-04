@@ -81,27 +81,46 @@ export function portsFor(registry: Registry, block: Block): Port[] {
   return [...ports, ...blockOptions(block.params[dynamic.parameter]).map(({ id, label }) => ({ id: dynamic.prefix + id, label: label || 'Opzione senza testo' }))];
 }
 
+export function structureIssue(graph: Graph, registry: Registry): string | undefined {
+  if (graph.version !== 1 || graph.registryVersion !== registry.version)
+    return 'Questa versione dell’esperienza richiede un editor aggiornato.';
+  const blocks = new Map(graph.nodes.map(block => [block.id, block]));
+  if (blocks.size !== graph.nodes.length) return 'Due nodi hanno lo stesso identificatore.';
+  if (!blocks.size && !graph.entry && !graph.edges.length) return;
+  if (!blocks.has(graph.entry)) return 'Scegli un ingresso nella modalità Nodi.';
+  const outgoing = new Map<string, Map<string, string>>();
+  const incoming = new Set<string>();
+  for (const edge of graph.edges) {
+    const source = blocks.get(edge.from);
+    const target = blocks.get(edge.to);
+    if (!source || !target) return 'Un collegamento punta a un nodo assente.';
+    if (!portsFor(registry, source).some(p => p.id === edge.port))
+      return 'Un collegamento utilizza un’uscita che la configurazione ha disattivato.';
+    const exits = outgoing.get(edge.from) ?? new Map<string, string>();
+    if (exits.has(edge.port)) return 'Una stessa uscita ha più destinazioni.';
+    exits.set(edge.port, edge.to);
+    outgoing.set(edge.from, exits);
+    if (incoming.has(edge.to) && target.op !== 'sync')
+      return 'Più rami entrano in «' + (primitive(registry, target)?.label ?? target.op) + '». In Blocchi i rami possono riunirsi su Riunisci il pubblico.';
+    incoming.add(edge.to);
+  }
+  const done = new Set<string>(), active = new Set<string>();
+  const stack = [{ id: graph.entry, leaving: false }];
+  while (stack.length) {
+    const { id, leaving } = stack.pop()!;
+    if (leaving) { active.delete(id); done.add(id); continue; }
+    if (active.has(id)) return 'Il percorso contiene un ciclo.';
+    if (done.has(id)) continue;
+    const block = blocks.get(id)!;
+    if (primitive(registry, block)?.version !== block.version) return 'Una versione della primitiva richiede un editor aggiornato.';
+    active.add(id);
+    stack.push({ id, leaving: true });
+    for (const target of outgoing.get(id)?.values() ?? []) stack.push({ id: target, leaving: false });
+  }
+  if (done.size !== blocks.size) return 'Alcuni nodi sono scollegati dal percorso iniziale.';
+}
 export function canEditStructure(graph: Graph, registry: Registry) {
-  if (graph.version !== 1 || graph.registryVersion !== registry.version) return false;
-  const blocks = new Map(graph.nodes.map((block) => [block.id, block]));
-  if (blocks.size !== graph.nodes.length) return false;
-  if (!blocks.size) return !graph.entry && !graph.edges.length;
-  const seen = new Set<string>();
-  const visiting = new Set<string>();
-  const visit = (id: string): boolean => {
-    const block = blocks.get(id);
-    if (!block || visiting.has(id) || primitive(registry, block)?.version !== block.version) return false;
-    if (seen.has(id)) return block.op === 'sync';
-    seen.add(id);
-    visiting.add(id);
-    const outgoing = graph.edges.filter((edge) => edge.from === id);
-    const available = portsFor(registry, block);
-    const valid = new Set(outgoing.map((edge) => edge.port)).size === outgoing.length &&
-      outgoing.every((edge) => available.some((port) => port.id === edge.port) && visit(edge.to));
-    visiting.delete(id);
-    return valid;
-  };
-  return visit(graph.entry) && seen.size === blocks.size && graph.edges.every(({ from }) => seen.has(from));
+  return structureIssue(graph, registry) === undefined;
 }
 
 export function newBlock(description: Primitive, id: string = newCommandId()): Block {
@@ -225,12 +244,15 @@ export function initialValue(type: Variable['type']): Variable['initial'] {
 export function conditionUses(value: unknown, id: string): boolean {
   const condition = value as Condition | undefined;
   if (!condition || typeof condition !== 'object') return false;
-  return 'conditions' in condition ? condition.conditions.some((clause) => conditionUses(clause, id)) : condition.variable === id;
+  return 'conditions' in condition ? Array.isArray(condition.conditions) && condition.conditions.some((clause) => conditionUses(clause, id)) : condition.variable === id;
 }
 
 export function renameCondition(value: unknown, oldId: string, newId: string): unknown {
   const condition = value as Condition | undefined;
   if (!condition || typeof condition !== 'object') return value;
-  if ('conditions' in condition) return { ...condition, conditions: condition.conditions.map((clause) => renameCondition(clause, oldId, newId)) };
+  if ('conditions' in condition) {
+    if (!Array.isArray(condition.conditions)) return condition;
+    return { ...condition, conditions: condition.conditions.map((clause) => renameCondition(clause, oldId, newId)) };
+  }
   return condition.variable === oldId ? { ...condition, variable: newId } : condition;
 }

@@ -77,3 +77,7 @@ Eseguire in ordine `node tests/runtime/synchronized-live.mjs` e `node tests/runt
 Ripristinare la fixture sintetica dalla v0.5.4, copiarne il file `migration-v050.json` in `GRIMORIA_QA_OUT` e usare un’origine di loopback dedicata. Lanciare `node tests/runtime/narrative-engine.mjs` per misurare l’avvio, il voto, il reveal e la riconnessione su Socket.IO. `node tests/runtime/narrative-editor.mjs` compone l’esperienza in Chromium e verifica anche la simulazione isolata.
 
 Su una seconda copia migrata, con porta libera e `GRIMORIA_TEST_SERVER` impostato al binario, `node tests/runtime/narrative-restart.mjs` avvia il proprio server, accoda 24 istanze, interrompe due volte il processo e verifica stato e retry. `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/narrative-consequence.mjs` verifica la concessione e la spesa reali dell’Ispirazione sul personaggio sintetico.
+
+## Equivalenza fra Blocchi e Nodi
+
+Su una copia locale dedicata con il file della fixture in `GRIMORIA_QA_OUT`, eseguire `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/narrative-studio.mjs` con le stesse impostazioni Chromium. Il test crea *Porta magica* da un modello, confronta le proprietà nei due editor e salva il layout dopo sei cambi di modalità. Due simulazioni sul server ricevono gli stessi totali fisici. Le asserzioni confrontano identificatori, uscite percorse, risposte, variabili ed effetti per partecipante.

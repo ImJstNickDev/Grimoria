@@ -7,8 +7,8 @@
     campaignId: string; graph: Graph; condition?: Condition; onChange: (condition: Condition) => void; depth?: number;
   } = $props();
   const labels = { eq: 'È uguale a', ne: 'È diverso da', lt: 'È minore di', lte: 'È al massimo', gt: 'È maggiore di', gte: 'È almeno', contains: 'Contiene', in: 'È uno di questi valori', exists: 'Ha un valore', missing: 'È senza valore' };
-  const test = $derived(condition && !('conditions' in condition) ? condition : undefined);
-  const group = $derived(condition && 'conditions' in condition ? condition : undefined);
+  const test = $derived(condition && typeof condition === 'object' && !('conditions' in condition) ? condition : undefined);
+  const group = $derived(condition && typeof condition === 'object' && 'conditions' in condition && Array.isArray(condition.conditions) ? condition : undefined);
   const type = $derived(graph.variables.find((item) => item.id === test?.variable)?.type);
   const scalar = $derived(type === 'rollResult' && test?.field ? test.field === 'total' ? 'integer' : 'choice' : type);
   const options = $derived(type === 'rollResult' && test?.field === 'outcome' ? [{ id: 'success', label: 'Successo' }, { id: 'failure', label: 'Fallimento' }] : choiceOptions(graph, test?.variable));

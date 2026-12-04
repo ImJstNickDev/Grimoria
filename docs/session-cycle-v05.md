@@ -183,8 +183,8 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | RTD | [#392](https://github.com/ImJstNickDev/Grimoria/issues/392) · Live · Asset narrativi e multimediali autorizzati | v0.5.4 |
 | RTD | [#393](https://github.com/ImJstNickDev/Grimoria/issues/393) · RTDungeon · Runtime dichiarativo delle interazioni narrative | v0.5.5 |
 | RTD | [#394](https://github.com/ImJstNickDev/Grimoria/issues/394) · RTDungeon · Registro esteso e non ridondante di blocchi e nodi | Pool |
-| RTD | [#395](https://github.com/ImJstNickDev/Grimoria/issues/395) · RTDungeon · Block Editor guidato | Pool |
-| RTD | [#396](https://github.com/ImJstNickDev/Grimoria/issues/396) · RTDungeon · Node Editor avanzato | Pool |
+| RTD | [#395](https://github.com/ImJstNickDev/Grimoria/issues/395) · RTDungeon · Block Editor guidato | v0.5.6 |
+| RTD | [#396](https://github.com/ImJstNickDev/Grimoria/issues/396) · RTDungeon · Node Editor avanzato | v0.5.6 |
 | RTD | [#397](https://github.com/ImJstNickDev/Grimoria/issues/397) · RTDungeon · Azioni di gioco dichiarative e conseguenze autorizzate | Pool |
 | CLK | [#105](https://github.com/ImJstNickDev/Grimoria/issues/105) · Rules · Sospendere gli effetti alla fine del combattimento | Pool |
 | CLK | [#398](https://github.com/ImJstNickDev/Grimoria/issues/398) · Game Clock · Tempo narrativo persistente della campagna | Pool |
@@ -196,3 +196,7 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 ## Sesta release v0.5.5 · Narrative Engine
 
 La [milestone v0.5.5](https://github.com/ImJstNickDev/Grimoria/milestone/23) comprende il runtime #393, i reveal #118, le scelte e votazioni #124, il registro operativo #430, il Block Editor operativo #431 e la qualifica integrata #432. Il formato e l’esecuzione sono condivisi con il futuro Node Editor. Le estensioni #394, #395, #396, #397 e #276 restano aperte. Alla selezione, la Development Pool contiene 42 issue aperte.
+
+## Settima release v0.5.6 · Narrative Studio
+
+La [milestone v0.5.6](https://github.com/ImJstNickDev/Grimoria/milestone/24) comprende Block Editor #395, Node Editor #396, preset e modelli #434 e qualifica integrata #435. I due editor condividono la stessa bozza e il grafo v1. La selezione lascia 40 issue aperte nella Development Pool, incluse #394, #397 e #276.

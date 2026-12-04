@@ -55,6 +55,7 @@ export type RunParticipant = {
   accountId?: string;
   characterId?: string;
   view: PlayerState;
+  variables?: Record<string, unknown>;
   correctableResponses?: { activationId: string; title: string; correctionKind: 'prompt' | 'roll'; kind?: string; options?: Option[]; response: unknown; correctedResponse?: unknown; rollId?: string }[];
 };
 export type RunPath = {
@@ -85,7 +86,8 @@ export type Run = RunResult & {
   simulation?: boolean;
   graph?: Graph;
   paths?: RunPath[];
-  variables?: Record<string, unknown>;
+  variables?: {group?: Record<string,unknown>};
+  trace?: {partial:boolean; participants:Record<string,{completedNodes:string[]; traversedEdges:import('./graph').Edge[]}>};
   nextWakeAtMs?: number;
   view?: PlayerState;
   interaction?: Interaction | null;

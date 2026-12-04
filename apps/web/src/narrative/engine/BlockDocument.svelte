@@ -16,15 +16,17 @@
     onChange: (changes: Record<string, unknown>) => void;
   } = $props();
   type Inline = { title?: string; kind?: Content['kind']; markdown?: string; assetIds?: string[]; references?: Content['references'] };
-  let mode = $state<'inline' | 'library'>(untrack(() => imageOnly || libraryOnly || params.documentId ? 'library' : 'inline'));
+  let emptyMode = $state<'inline' | 'library'>('inline');
+  const mode = $derived(imageOnly || libraryOnly || params.documentId ? 'library'
+    : params.document ? 'inline' : params.waitForCompletion ? 'library' : emptyMode);
   let q = $state(''), docs = $state<DocumentView[]>([]), selected = $state<DocumentView>(), assets = $state<Asset[]>([]);
   let finding = $state(false), error = $state('');
   let observed = $derived((params.document ?? {}) as Inline);
   let inline = $derived<Content>({
     ...blankContent(),
     title: observed.title ?? '', kind: observed.kind ?? 'markdown', markdown: observed.markdown ?? '',
-    assets: (observed.assetIds ?? []).map((id) => assets.find((asset) => asset.id === id) ?? { id, name: 'Allegato', mediaType: 'application/octet-stream', sizeBytes: 0 }),
-    references: observed.references ?? [],
+    assets: (Array.isArray(observed.assetIds) ? observed.assetIds : []).map((id) => assets.find((asset) => asset.id === id) ?? { id, name: 'Allegato', mediaType: 'application/octet-stream', sizeBytes: 0 }),
+    references: Array.isArray(observed.references) ? observed.references : [],
   });
   $effect(() => {
     if (mode !== 'inline') return;
@@ -38,11 +40,13 @@
     if (mode !== 'library') return;
     const ctl = new AbortController();
     const filter = new URLSearchParams({ q: q.trim(), limit: '12' });
+    if (imageOnly) filter.set('kind', 'image');
+    else if (params.waitForCompletion) filter.set('kind', 'sequence');
     finding = true;
     error = '';
     const timer = setTimeout(() => {
       read<Page<DocumentView>>(campaignId, '/library?' + filter, ctl.signal).then((result) => {
-        if (!ctl.signal.aborted) docs = result.items.filter((item) => imageOnly ? item.content.kind === 'image' : item.content.kind !== 'experience');
+        if (!ctl.signal.aborted) docs = result.items.filter((item) => imageOnly ? item.content.kind === 'image' : params.waitForCompletion ? item.content.kind === 'sequence' : item.content.kind !== 'experience');
       }).catch((failure) => { if (!ctl.signal.aborted) error = message(failure); }).finally(() => { if (!ctl.signal.aborted) finding = false; });
     }, 140);
     return () => { clearTimeout(timer); ctl.abort(); };
@@ -51,6 +55,7 @@
     const id = params.documentId;
     if (mode !== 'library' || typeof id !== 'string') { selected = undefined; return; }
     const ctl = new AbortController();
+    if (untrack(() => selected?.id) !== id) selected = undefined;
     read<DocumentView>(campaignId, '/library/' + encodeURIComponent(id), ctl.signal).then((result) => {
       if (!ctl.signal.aborted) selected = result;
     }).catch((failure) => { if (!ctl.signal.aborted) error = message(failure); });
@@ -62,7 +67,7 @@
   }
   function switchMode(next: 'inline' | 'library') {
     if (next === mode) return;
-    mode = next;
+    emptyMode = next;
     if (next === 'inline') onChange({ document: contentPayload(blankContent()), documentId: undefined, versionId: undefined });
     else onChange({ document: undefined, documentId: undefined, versionId: undefined });
   }
@@ -96,6 +101,7 @@
       {/each}
     </select></label>
   {:else}
+    {#if params.waitForCompletion && !selected}<p class="ne-interaction-info">Scegli una sequenza multimediale dalla Libreria e la revisione da riprodurre.</p>{/if}
     <label>{imageOnly ? 'Cerca un’immagine della libreria' : 'Cerca nella libreria'}<input type="search" placeholder="Titolo del contenuto" bind:value={q} /></label>
     <div class="ne-doc-options">
       {#each docs as doc (doc.id)}
