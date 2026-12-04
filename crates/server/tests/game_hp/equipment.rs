@@ -442,6 +442,59 @@ async fn rest_recovers_instance_charges_and_attunes_once_per_short_rest(db: PgPo
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn distinct_catalog_items_without_local_names_can_both_attune(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":8,"maximum":12})).await;
+    let session = f.post(&f.dm, "/sessions", json!({})).await["id"].clone();
+    let first = json!({"packId":"qa.attunement.one","packVersion":"1.0.0","entryId":"magic-item.qa.synthetic-eyes","revision":1});
+    let second = json!({"packId":"qa.attunement.two","packVersion":"1.0.0","entryId":"magic-item.qa.synthetic-ring","revision":1});
+    let data = json!({"attunement":true});
+    pin_synthetic_item(&db, &f, &first, "Lenti sintetiche", data.clone()).await;
+    pin_synthetic_item(&db, &f, &second, "Anello sintetico", data.clone()).await;
+    let instance = async |reference: &Value| {
+        insert_item(
+            &db,
+            &f,
+            json!({"reference":reference,"mechanics":{"kind":"magic-item","data":data}}),
+            json!({"attuned":false}),
+            json!([]),
+        )
+        .await
+    };
+    let initial = instance(&first).await;
+    let distinct = instance(&second).await;
+    let duplicate = instance(&first).await;
+    let endpoint = path(&f, "inventory");
+    let attempt = async |item| {
+        let roster = f.get(&f.dm, "/rests").await;
+        let rest = f.post(&f.dm,"/rests",json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedMembershipEpoch":roster["membershipEpoch"],"expectedSessionId":session,"kind":"short",
+            "requirementsConfirmed":true,"participants":[{"characterId":f.character,"expectedRevision":roster["participants"][0]["revision"]}]})).await;
+        let view = f.get(&f.player, &endpoint).await;
+        f.request(
+            &f.player,
+            Method::POST,
+            &endpoint,
+            command(
+                &view,
+                json!({"kind":"attune","itemId":item,"attuned":true,"restId":rest["restId"]}),
+            ),
+        )
+        .await
+    };
+    let (status, result) = attempt(initial).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (status, result) = attempt(distinct).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (status, result) = attempt(duplicate).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(
+        f.get(&f.player, &endpoint).await["attunement"]["current"],
+        2
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn typed_attunement_uses_acquired_classes_spells_and_savant_and_checks_legacy_instances(
     db: PgPool,
 ) {
@@ -553,7 +606,9 @@ async fn typed_attunement_uses_acquired_classes_spells_and_savant_and_checks_leg
     let update = async |classes: Value, report: Value, level: u8| {
         sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
             .bind(f.character).bind(json!({"classes":classes})).bind(report)
-            .bind(json!({"level":level,"resources":[{"id":Uuid::new_v4(),"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
+            .bind(json!({"level":level,"abilityScores":{"strength":10,"dexterity":10,"constitution":10,
+                "intelligence":10,"wisdom":10,"charisma":10},
+                "resources":[{"id":Uuid::new_v4(),"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
             .execute(&db).await.unwrap();
     };
     let classes = json!([reference(fighter), reference(wizard)]);
@@ -567,9 +622,15 @@ async fn typed_attunement_uses_acquired_classes_spells_and_savant_and_checks_leg
         "attunementGate":{"version":1,"kind":"class","classIds":["class.phb-2014.wizard",wizard]}}}}),
         json!({"attuned":false}),json!([])).await;
     let wand = insert_item(&db,&f,json!({"name":"Bacchetta sintetica","mechanics":{"kind":"magic-item","data":{
-        "attunementGate":{"version":1,"kind":"spellcaster"},"charges":{"maximum":3,"recharge":"none"}}}}),
-        json!({"attuned":true,"charges":{"current":3,"maximum":3}}),json!([])).await;
+        "attunementGate":{"version":1,"kind":"spellcaster"},"charges":{"maximum":3,"recharge":"none"},
+        "modifiers":[{"stat":"armorClass","operation":"add","value":2}]}}}),
+        json!({"attuned":true,"equipped":true,"charges":{"current":3,"maximum":3}}),json!([])).await;
     let inventory = path(&f, "inventory");
+    let sheet = path(&f, "sheet");
+    let armor_class = async || {
+        f.get(&f.player, &sheet).await["runtimeStatistics"]["values"]["armor.class"]["value"]
+            .as_f64()
+    };
     let gear = |view: &Value, item| {
         view["items"]
             .as_array()
@@ -582,6 +643,7 @@ async fn typed_attunement_uses_acquired_classes_spells_and_savant_and_checks_leg
     let initial = f.get(&f.player, &inventory).await;
     assert_eq!(gear(&initial, class_item)["attunementEligible"], false);
     assert_eq!(gear(&initial, wand)["canUse"], false);
+    assert_eq!(armor_class().await, Some(10.0));
     let request = |view: &Value, item, operation| {
         command(
             view,
@@ -668,8 +730,35 @@ async fn typed_attunement_uses_acquired_classes_spells_and_savant_and_checks_leg
     let with_savant = f.get(&f.player, &inventory).await;
     assert_eq!(gear(&with_savant, wand)["canUse"], true);
     assert_eq!(gear(&with_savant, class_item)["attunementEligible"], true);
+    assert_eq!(armor_class().await, Some(12.0));
+    let runtime = path(&f, "runtime");
+    let resource = f.get(&f.player, &runtime).await["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pool| pool["key"] == format!("item-charge.{wand}"))
+        .unwrap()["id"]
+        .clone();
 
     update(json!([reference(fighter)]), json!({}), 2).await;
+    let view = f.get(&f.player, &runtime).await;
+    assert_eq!(
+        f.request(
+            &f.player,
+            Method::POST,
+            &runtime,
+            command(
+                &view,
+                json!({
+                    "kind":"spendResource","resourceId":resource,"amount":1
+                })
+            )
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(armor_class().await, Some(10.0));
     let reconciliation = |view: &Value| {
         command(
             view,
@@ -697,6 +786,7 @@ async fn typed_attunement_uses_acquired_classes_spells_and_savant_and_checks_leg
         gear(&f.get(&f.player, &inventory).await, wand)["canUse"],
         true
     );
+    assert_eq!(armor_class().await, Some(12.0));
 }
 
 #[sqlx::test(migrations = false)]

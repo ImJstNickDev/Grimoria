@@ -107,7 +107,8 @@ pub(in crate::platform) async fn combat_items(
             name,
             definition: item.definition.clone(),
             equipped: item.runtime["equipped"] == true,
-            attuned: item.runtime["attuned"] == true,
+            attuned: item.runtime["attuned"] == true
+                && super::attunement::meets_stored_requirement(tx, campaign, actor, item).await?,
             visible,
             visible_reference,
         });

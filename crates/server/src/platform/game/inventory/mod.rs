@@ -104,7 +104,7 @@ const SHEET_SELECT: &str =
      JOIN grimoria.accounts a ON a.id=c.account_id
      LEFT JOIN grimoria.character_sheet_lifecycle l ON l.character_id=c.id";
 
-async fn sheet(
+pub(in crate::platform::game) async fn sheet(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     character: Uuid,

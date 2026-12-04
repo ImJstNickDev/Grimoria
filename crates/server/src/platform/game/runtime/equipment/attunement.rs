@@ -113,6 +113,22 @@ pub(super) async fn meets_requirement(
     permits(tx, campaign, actor, &snapshot, &pins, item).await
 }
 
+pub(super) async fn meets_stored_requirement(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    item: &Item,
+) -> Result<bool> {
+    if gate(item).is_none() {
+        return Ok(true);
+    }
+    let Some(character) = item.character_id else {
+        return Ok(false);
+    };
+    let sheet = inventory::sheet(tx, campaign, character, actor).await?;
+    meets_requirement(tx, campaign, actor, &sheet, item).await
+}
+
 pub(super) struct Capacity {
     pub maximum: usize,
     pub savant: bool,

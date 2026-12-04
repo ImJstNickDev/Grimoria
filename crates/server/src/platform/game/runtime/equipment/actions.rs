@@ -430,9 +430,17 @@ pub(in crate::platform::game) async fn apply(
                     .filter(|other| other.runtime["attuned"] == true)
                     .collect();
                 let repeated = other.iter().any(|other| {
-                    let item_id = item.definition.pointer("/reference/entryId");
-                    item_id.is_some() && item_id == other.definition.pointer("/reference/entryId")
-                        || item.definition.get("name") == other.definition.get("name")
+                    let identity = "/reference/entryId";
+                    match (
+                        item.definition.pointer(identity).and_then(Value::as_str),
+                        other.definition.pointer(identity).and_then(Value::as_str),
+                    ) {
+                        (Some(first), Some(second)) => first == second,
+                        _ => item.definition["name"]
+                            .as_str()
+                            .filter(|name| !name.trim().is_empty())
+                            .is_some_and(|name| other.definition["name"].as_str() == Some(name)),
+                    }
                 });
                 if exception.is_none() && (other.len() >= capacity.maximum || repeated) {
                     return Err(Problem::conflict(
