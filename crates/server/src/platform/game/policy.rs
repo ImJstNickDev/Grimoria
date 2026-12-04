@@ -47,14 +47,45 @@ pub(super) enum Action {
     /// Reserved corrections managed by Il Dungeon Master.
     CurrentHp,
     HitPoints(HitPointAction),
+    Runtime(RuntimeAction),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum RuntimeAction {
+    SpendResource,
+    RecoverResource,
+    CorrectResource,
+    Convert,
+    GrantInspiration,
+    SpendInspiration,
+    AssignInspiration,
+    SetFavorite,
+}
+
+impl RuntimeAction {
+    const ALL: [Self; 8] = [
+        Self::SpendResource,
+        Self::RecoverResource,
+        Self::CorrectResource,
+        Self::Convert,
+        Self::GrantInspiration,
+        Self::SpendInspiration,
+        Self::AssignInspiration,
+        Self::SetFavorite,
+    ];
+
+    fn requires_dm(self) -> bool {
+        matches!(self, Self::CorrectResource | Self::GrantInspiration)
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum HitPointAction {
     SetCurrent,
     Heal,
     Damage,
+    DeathSave,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -103,12 +134,14 @@ struct Details {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     hit_points: BTreeMap<HitPointAction, bool>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    runtime: BTreeMap<RuntimeAction, bool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     profile_fields: ProfilePermissions,
 }
 
 impl Details {
     fn is_empty(&self) -> bool {
-        self.hit_points.is_empty() && self.profile_fields.is_empty()
+        self.hit_points.is_empty() && self.runtime.is_empty() && self.profile_fields.is_empty()
     }
 }
 
@@ -214,7 +247,7 @@ impl CharacterAccess {
         }
     }
 
-    fn playable(&self) -> bool {
+    pub(super) fn playable(&self) -> bool {
         self.active && self.alive
     }
 }
@@ -230,6 +263,7 @@ enum BlockedReason {
 pub(super) struct Effective {
     pub session_id: Option<Uuid>,
     pub hit_points: HitPointPermissions,
+    pub runtime: BTreeMap<RuntimeAction, bool>,
     profile_fields: ProfilePermissions,
     profile_blocked: Option<BlockedReason>,
 }
@@ -239,6 +273,7 @@ pub(super) struct HitPointPermissions {
     pub set_current: bool,
     pub heal: bool,
     pub damage: bool,
+    pub death_save: bool,
 }
 
 impl HitPointPermissions {
@@ -247,6 +282,7 @@ impl HitPointPermissions {
             HitPointAction::SetCurrent => self.set_current,
             HitPointAction::Heal => self.heal,
             HitPointAction::Damage => self.damage,
+            HitPointAction::DeathSave => self.death_save,
         }
     }
 }
@@ -286,6 +322,7 @@ pub(super) async fn authorize(
     let allowed = match action {
         Action::CurrentHp => actor.is_dm && permissions.hit_points.set_current,
         Action::HitPoints(action) => permissions.hit_points.permits(action),
+        Action::Runtime(action) => permissions.runtime[&action],
     };
     if allowed {
         Ok(session_id)
@@ -305,10 +342,22 @@ async fn effective_in_session(
     if actor.is_dm {
         return Ok(Effective {
             session_id,
+            runtime: RuntimeAction::ALL
+                .into_iter()
+                .map(|action| {
+                    (
+                        action,
+                        playable
+                            && (action != RuntimeAction::SetFavorite
+                                || actor.account_id == target.account_id),
+                    )
+                })
+                .collect(),
             hit_points: HitPointPermissions {
                 set_current: playable,
                 heal: playable,
                 damage: playable,
+                death_save: playable,
             },
             profile_fields: ProfileField::ALL
                 .into_iter()
@@ -371,10 +420,25 @@ async fn effective_in_session(
     }
     Ok(Effective {
         session_id,
+        runtime: RuntimeAction::ALL
+            .into_iter()
+            .map(|action| {
+                let allowed = playable
+                    && !action.requires_dm()
+                    && !outside
+                    && inherits(
+                        &defaults.details.runtime,
+                        &overrides.details.runtime,
+                        action,
+                    );
+                (action, allowed)
+            })
+            .collect(),
         hit_points: HitPointPermissions {
             set_current: hit_points(HitPointAction::SetCurrent),
             heal: hit_points(HitPointAction::Heal),
             damage: hit_points(HitPointAction::Damage),
+            death_save: hit_points(HitPointAction::DeathSave),
         },
         profile_fields,
         profile_blocked,

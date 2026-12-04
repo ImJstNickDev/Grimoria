@@ -1,6 +1,6 @@
 {
   "name": "@grimoria/web",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,7 +17,7 @@
     "@fontsource-variable/dm-sans": "5.3.0",
     "@fontsource-variable/newsreader": "5.3.0",
     "@fontsource/marcellus": "5.3.0",
-    "@grimoria/protocol": "0.5.0",
+    "@grimoria/protocol": "0.5.1",
     "@lezer/highlight": "1.2.5",
     "@lezer/markdown": "1.8.3",
     "@lucide/svelte": "1.85.0",

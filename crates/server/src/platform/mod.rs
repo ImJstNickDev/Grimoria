@@ -9,6 +9,7 @@ mod game;
 pub mod live;
 pub mod options;
 pub mod people;
+mod runtime_timing;
 
 use axum::{
     Json, Router,

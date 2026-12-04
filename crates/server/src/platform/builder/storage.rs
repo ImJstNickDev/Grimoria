@@ -1,4 +1,7 @@
+use std::collections::BTreeSet;
+
 use axum::http::HeaderMap;
+use grimoria_compendium::builder::{EntryRef, RuntimeStatistics};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -48,6 +51,8 @@ pub(super) struct Sheet {
     pub build: Value,
     pub state: Value,
     pub evaluation: Option<Value>,
+    pub runtime_statistics: RuntimeStatistics,
+    spellcasting: Vec<Spellcasting>,
     pub references: Vec<SheetReference>,
     history: Vec<History>,
     pub lifecycle: lifecycle::Lifecycle,
@@ -55,7 +60,7 @@ pub(super) struct Sheet {
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SheetReference {
+pub(in crate::platform) struct SheetReference {
     pub pack_id: String,
     pub pack_version: String,
     pub entry_id: String,
@@ -64,6 +69,99 @@ pub(super) struct SheetReference {
     pub name: String,
     pub source_name: String,
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proficiency_category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spell_level: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub casting_ability: Option<String>,
+    pub casting_pact: bool,
+    #[serde(skip)]
+    pub species_movement: Option<Value>,
+    #[serde(skip)]
+    pub species_sizes: Option<Vec<String>>,
+    #[serde(skip)]
+    pub class_saves: Option<Vec<String>>,
+    #[serde(skip)]
+    pub unattuned_item_charges: Option<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Spellcasting {
+    reference: EntryRef,
+    name: String,
+    ability: String,
+    ability_name: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attack_bonus: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    save_dc: Option<f64>,
+}
+
+fn spellcasting(
+    build: &Value,
+    mode: &str,
+    evaluation: Option<&Value>,
+    statistics: &RuntimeStatistics,
+    references: &[SheetReference],
+) -> Vec<Spellcasting> {
+    let class_references: BTreeSet<EntryRef> = build["classes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| serde_json::from_value(row.clone()).ok())
+        .collect();
+    let granted_entries: BTreeSet<EntryRef> = evaluation
+        .and_then(|report| report["grants"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|row| serde_json::from_value(row["benefit"]["entry"].clone()).ok())
+        .collect();
+    let proficiency = statistics
+        .values
+        .get("proficiency.bonus")
+        .map(|stat| stat.value);
+    references
+        .iter()
+        .filter_map(|pin| {
+            let ability = pin.casting_ability.as_deref()?;
+            let ability_name = match ability {
+                "str" => "Forza",
+                "dex" => "Destrezza",
+                "con" => "Costituzione",
+                "int" => "Intelligenza",
+                "wis" => "Saggezza",
+                "cha" => "Carisma",
+                _ => return None,
+            };
+            let reference = EntryRef {
+                pack_id: pin.pack_id.clone(),
+                pack_version: pin.pack_version.clone(),
+                entry_id: pin.entry_id.clone(),
+                revision: pin.revision,
+            };
+            if !(mode == "transcription"
+                || class_references.contains(&reference)
+                || (pin.kind == "subclass" && granted_entries.contains(&reference)))
+            {
+                return None;
+            }
+            let attack_bonus = statistics
+                .values
+                .get(&format!("ability.{ability}.modifier"))
+                .zip(proficiency)
+                .map(|(modifier, proficiency)| modifier.value + proficiency);
+            Some(Spellcasting {
+                reference,
+                name: pin.name.clone(),
+                ability: ability.to_owned(),
+                ability_name,
+                attack_bonus,
+                save_dc: attack_bonus.map(|bonus| 8.0 + bonus),
+            })
+        })
+        .collect()
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -137,6 +235,9 @@ pub(super) async fn sheet(
         &references,
     )
     .await?;
+    let mut runtime_statistics =
+        super::runtime_statistics::project(&mode, &build, &state, evaluation.as_ref(), &references);
+    projection.redact_runtime_statistics(&mut runtime_statistics);
     // Price and currency dependencies are projected on the quote itself.
     let mechanics = evaluation
         .as_ref()
@@ -168,6 +269,13 @@ pub(super) async fn sheet(
         }
         projection.redact(&mut event.details);
     }
+    let spellcasting = spellcasting(
+        &build,
+        &mode,
+        evaluation.as_ref(),
+        &runtime_statistics,
+        &references,
+    );
     Ok(Sheet {
         id,
         name,
@@ -178,13 +286,15 @@ pub(super) async fn sheet(
         build,
         state,
         evaluation,
+        runtime_statistics,
+        spellcasting,
         references,
         history,
         lifecycle,
     })
 }
 
-async fn sheet_references(
+pub(in crate::platform) async fn sheet_references(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
     account: Uuid,

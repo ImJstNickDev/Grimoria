@@ -20,9 +20,9 @@ export function previewHitPoints(campaignId: string, characterId: string, prepar
   });
 }
 
-export function applyHitPoints(campaignId: string, characterId: string, prepared: PreparedOperation, signal: AbortSignal) {
+export function applyHitPoints(campaignId: string, characterId: string, prepared: PreparedOperation, signal: AbortSignal, commandId = newCommandId()) {
   return api<HitPointResult>(hpPath(campaignId, characterId), {
-    method: 'POST', body: {protocolVersion: 1, commandId: newCommandId(), ...commandBody(prepared)}, signal,
+    method: 'POST', body: {protocolVersion: 1, commandId, ...commandBody(prepared)}, signal,
   });
 }
 
@@ -42,6 +42,7 @@ export function hitPointError(error: unknown, fallback: string) {
       case 'membership_changed': return 'L’accesso alla campagna è cambiato. Controlla la scheda aggiornata.';
       case 'session_changed': return 'Lo stato della sessione è cambiato. Verifica le operazioni disponibili.';
       case 'manual_damage_required': return 'Il calcolo richiede una decisione al tavolo. Inserisci il danno finale.';
+      case 'invalid_death_save': return 'Controlla il risultato naturale e il totale del tiro.';
       case 'confirmation_required': return 'Calcola una nuova anteprima e conferma il risultato.';
     }
     if (error.status === 422 || error.status === 400) return 'Controlla le quantità e i tipi di danno.';

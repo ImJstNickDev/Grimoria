@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { modifier, signed, type Ability } from './fixture';
+  import { signed, type CompanionAbility } from './model';
 
-  let { ability, oninspect }: { ability: Ability; oninspect: (title: string) => void } = $props();
+  let { ability, oninspect }: { ability: CompanionAbility; oninspect: (title: string) => void } = $props();
 
-  const bonus = $derived(signed(modifier(ability.score)));
+  const bonus = $derived(signed(ability.modifier));
 </script>
 
 <button type="button" class="ability" onclick={() => oninspect(ability.label)}
-  aria-haspopup="dialog" aria-label={`${ability.label}, punteggio ${ability.score}, modificatore ${bonus}`}>
+  aria-haspopup="dialog" aria-label={`${ability.label}, punteggio ${ability.score ?? 'non disponibile'}, modificatore ${bonus}`}>
   <svg viewBox="0 0 350 228" fill="none" stroke="currentColor" aria-hidden="true">
     <g stroke-width="2">
       <path d="M42 28H308V172C308 197 288 212 260 214H90C62 212 42 197 42 172Z"/>
@@ -18,7 +18,7 @@
   </svg>
   <span class="name">{ability.label}</span>
   <strong class="mod">{bonus}</strong>
-  <span class="score">{ability.score}</span>
+  <span class="score">{ability.score ?? '—'}</span>
   <span class="caption mod-caption">Modificatore</span>
   <span class="caption score-caption">Punteggio</span>
 </button>

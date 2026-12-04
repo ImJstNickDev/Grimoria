@@ -1,18 +1,21 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
-  import Icon from '../../src/ui/Icon.svelte';
-  let {title, onclose, children}: {title:string; onclose:()=>void; children:Snippet} = $props();
+  import { onMount, tick, type Snippet } from 'svelte';
+  import Icon from '../../ui/Icon.svelte';
+  let {title, onclose, children, busy = false}: {title:string; onclose:()=>void; children:Snippet; busy?:boolean} = $props();
   let dialog: HTMLDialogElement;
   const uid = $props.id();
 
   onMount(() => {
     const opener = document.activeElement;
     dialog.showModal();
-    return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus({preventScroll:true}); };
+    return () => void tick().then(() => {
+      if (opener instanceof HTMLElement && opener.isConnected && !opener.closest('[inert], [hidden]')) opener.focus({preventScroll: true});
+    });
   });
 </script>
-<dialog bind:this={dialog} onclose={onclose} aria-labelledby={uid}>
-  <header><h2 id={uid}>{title}</h2><button aria-label="Chiudi" type="button" class="dismiss" onclick={()=>dialog.close()}><Icon name="x" /></button></header>
+<dialog bind:this={dialog} onclose={onclose} oncancel={(event) => { if (busy) event.preventDefault(); }}
+  aria-busy={busy} data-pwa-update-blocked aria-labelledby={uid}>
+  <header><h2 id={uid}>{title}</h2><button aria-label="Chiudi" type="button" class="dismiss" disabled={busy} onclick={()=>dialog.close()}><Icon name="x" /></button></header>
   {@render children()}
 </dialog>
 <style>

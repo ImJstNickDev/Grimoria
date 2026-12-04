@@ -2,10 +2,14 @@ import { campaignPath } from '../campaigns/api';
 import { api } from '../ui/api';
 import type { EntryRef } from './api';
 
+export const hitDiceTypes = ['d6', 'd8', 'd10', 'd12'] as const;
+export type HitDie = typeof hitDiceTypes[number];
+
 type TranscribedResource = {
   id: string;
   key?: string;
-  kind: 'spellSlot' | 'pactSlot' | 'custom';
+  kind: 'spellSlot' | 'pactSlot' | 'hitDie' | 'custom';
+  die?: HitDie;
   name?: string;
   slotLevel?: number;
   current: number;

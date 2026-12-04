@@ -3,27 +3,33 @@
   import { campaignDate, campaignPath, type People } from '../campaigns/api';
   import { latestRequest } from '../campaigns/view';
   import { readEntry, type CatalogDetail } from '../catalog/api';
-  import CharacterDisclosures from '../game/CharacterDisclosures.svelte';
-  import CharacterProfileEditor from '../game/CharacterProfileEditor.svelte';
+  import EntryFacts from '../catalog/EntryFacts.svelte';
   import GameHistory from '../game/GameHistory.svelte';
   import GameplayPolicyForm from '../game/GameplayPolicyForm.svelte';
-  import HitPoints from '../game/HitPoints.svelte';
+  import RuntimeSheetPages from '../game/RuntimeSheetPages.svelte';
+  import RuntimeVitals from '../game/runtime/RuntimeVitals.svelte';
+  import { newCommandId } from '../game/command';
+  import { lostHitPointAccess, uncertainHitPointResult } from '../game/hp-api';
+  import type { VitalsState } from '../game/hp-model';
   import { profileDraftContext, type ProfileDraftStore } from '../game/profile-draft';
+  import { applyRuntime, readRuntime, type RuntimeOperation, type RuntimeResource, type RuntimeRest, type RuntimeView } from '../game/runtime-api';
+  import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
+  import EffectHud from '../game/runtime/EffectHud.svelte';
+  import Hero from '../game/runtime/Hero.svelte';
+  import LifeState from '../game/runtime/LifeState.svelte';
+  import SecondarySections from '../game/runtime/SecondarySections.svelte';
+  import Stats from '../game/runtime/Stats.svelte';
+  import type { AttackFavorite } from '../game/runtime/model';
+  import { hitDice, offensiveFavorite, sheetCompetences, sheetEffects, sheetStatistics } from '../game/runtime/sheet-model';
+  import Icon from '../ui/Icon.svelte';
   import { api } from '../ui/api';
-  import {
-    builderError, catalogName, readCatalogKinds, readSheet, referenceKey, type CatalogOption, type EntryRef, type Sheet, type SheetReference,
-  } from './api';
+  import { builderError, readCatalogKinds, readSheet, referenceKey, type CatalogOption, type EntryRef, type Sheet } from './api';
   import AdvancementBuilder from './AdvancementBuilder.svelte';
-  import CharacterProfile from './CharacterProfile.svelte';
   import LifecycleControls from './LifecycleControls.svelte';
-  import MigrationControls from './MigrationControls.svelte';
-  import RulesSummary from './RulesSummary.svelte';
-  import SheetEntryDetails from './SheetEntryDetails.svelte';
-  import SheetState from './SheetState.svelte';
-  import { draftModeLabel } from './draft-session';
-  import { followViewport, visibleViewport } from './overlays/tooltip-position';
+  import TranscribedHitDiceEditor from './TranscribedHitDiceEditor.svelte';
   import './builder.css';
   import './game-sheet.css';
+  import '../game/runtime/companion.css';
 
   let {campaignId, characterId, accountId, isDm, revision, people, onBack, onUpdate}: {
     campaignId: string;
@@ -40,10 +46,12 @@
   const catalogRequests = latestRequest();
   const entryRequests = latestRequest();
   const portraitRequests = latestRequest();
+  const runtimeRequests = latestRequest();
+  const runtimeCommits = latestRequest();
   const profileDrafts = getContext<ProfileDraftStore | undefined>(profileDraftContext);
   const tabs = [
-    {id: 'general', name: 'Generale'}, {id: 'actions', name: 'Azioni'}, {id: 'magic', name: 'Magia'},
-    {id: 'inventory', name: 'Inventario'}, {id: 'features', name: 'Privilegi'}, {id: 'profile', name: 'Profilo'},
+    {id: 'general', name: 'Generale'}, {id: 'resources', name: 'Risorse'}, {id: 'magic', name: 'Magia'},
+    {id: 'inventory', name: 'Inventario'}, {id: 'profile', name: 'Profilo'},
   ] as const;
   type Tab = typeof tabs[number]['id'];
   const initialTab: Tab = untrack(() => profileDrafts?.has(characterId) ? 'profile' : 'general');
@@ -51,36 +59,64 @@
   let visitedTabs = $state<Partial<Record<Tab, true>>>({[initialTab]: true});
   let sheet = $state<Sheet | null>(null);
   let catalog = $state<CatalogOption[]>([]);
-  let entry = $state<CatalogDetail | null>(null);
   let retainedPortrait = $state<string | null>(null);
-  let selected = $state<SheetReference | null>(null);
-  let opener: HTMLButtonElement | null = null;
   let failure = $state('');
   let catalogFailure = $state('');
-  let entryFailure = $state('');
   let workspace = $state<HTMLElement>();
   let heading = $state<HTMLHeadingElement>();
-  let header = $state<HTMLElement>();
-  let stickyHeight = $state(0);
   let focused = false;
+  let latestTab = 0;
+  const scrollByTab: Partial<Record<Tab, number>> = {};
+  let theme = $state<'light' | 'dark'>('dark');
+  let runtime = $state.raw<RuntimeView | null>(null);
+  let runtimeProblem = $state('');
+  let runtimeLoading = $state(true);
+  let writing = $state(false);
+  let retry: { key: string; id: string; context: RuntimeView } | null = null;
+  let vitals = $state<VitalsState>({view: null, ready: false, problem: ''});
+  let dialog = $state<'hp' | 'death' | 'death-correction' | 'inspiration' | null>(null);
+  let effectsOpen = $state(false);
+  let statDetail = $state('');
+  let resourceDetail = $state<string>();
+  let favoriteDetail = $state<AttackFavorite>();
+  let favoriteEntry = $state<CatalogDetail>();
+  let detailProblem = $state('');
+  let favoriteOpener: HTMLButtonElement | undefined;
+  let lifeHeading = $state<HTMLHeadingElement>();
+  let rest = $state<RuntimeRest | null>(null);
+  let collapsed = $state(false);
+  let marker = $state<HTMLElement>();
+  let bar = $state<HTMLDivElement>();
+  let content = $state<HTMLDivElement>();
+  let tabsShell = $state<HTMLDivElement>();
+  let tabStrip = $state<HTMLDivElement>();
+  let tabOverflows = $state(false);
+  let tabAtEnd = $state(false);
+  let portraitFailed = $state(false);
+
   const level = $derived(sheet?.state.level ?? sheet?.evaluation?.levels?.length ?? sheet?.build.classes?.length);
   const isOwner = $derived(!isDm && accountId === sheet?.accountId);
   const lifecycle = $derived(sheet?.lifecycle);
-  const values = $derived(sheet?.evaluation?.stats?.values);
-  const armor = $derived(sheet?.evaluation?.armorClassPolicy
-    ? sheet.evaluation.armorClassPolicy.appliedValue : values?.['armor.class']?.value);
-  const initiative = $derived(values?.initiative?.value);
-  const speed = $derived(values?.['movement.walk']?.value);
-  const effects = $derived(sheet?.state.effects?.map(effect => effect.name.trim()
-    || (effect.reference ? catalogName(effect.reference, [], sheet?.references) : 'Effetto')));
   const activePortrait = $derived(people.people.find(person => person.activeCharacterId === characterId)?.characterIllustrationUrl);
   const canReadRetainedPortrait = $derived(Boolean(sheet && sheet.status !== 'active' && (isOwner || isDm)));
-  const portrait = $derived(sheet?.status === 'active' ? activePortrait : retainedPortrait);
+  const portrait = $derived(portraitFailed ? null : sheet?.status === 'active' ? activePortrait : retainedPortrait);
   const referenceMap = $derived(new Map(sheet?.references.map(pin => [referenceKey(pin), pin])));
-  const statusLabel = {active: 'Attivo', inactive: 'In preparazione', archived: 'Archiviato'};
-  const sizeLabels: Record<string, string> = {
-    tiny: 'Minuscola', small: 'Piccola', medium: 'Media', large: 'Grande', huge: 'Enorme', gargantuan: 'Mastodontica',
-  };
+  const stats = $derived(sheetStatistics(sheet));
+  const competences = $derived(sheetCompetences(sheet));
+  const effects = $derived(sheetEffects(sheet));
+  const favorites = $derived(runtime?.favorites.map(offensiveFavorite) ?? []);
+  const dice = $derived(hitDice(runtime?.resources ?? []));
+  const selectedResource = $derived(runtime?.resources.find(resource => resource.id === resourceDetail));
+  const life = $derived(vitals.view?.life);
+  const down = $derived(vitals.view?.hitPoints.current === 0 && life?.state === 'dying');
+  const lifeStatus = $derived(life?.state === 'dying' ? 'down' : life?.state === 'stable' ? 'stable' : life?.state === 'pending' ? 'pending' : undefined);
+  const hp = $derived(vitals.view?.hitPoints ?? sheet?.state.hitPoints);
+  const canOpenHealth = $derived.by(() => {
+    const cap = vitals.view?.capabilities;
+    return !!(vitals.ready && cap && (cap.applyDamage || cap.applyHealing || cap.grantTemporary
+      || cap.editCurrent || cap.editMaximum || cap.editTemporary || cap.configureRules));
+  });
+  const compact = $derived(activeTab !== 'general' || collapsed);
   const historyLabel: Record<string, string> = {
     activated: 'Scheda attivata',
     'character.death.declare': 'Esito di morte registrato',
@@ -91,60 +127,34 @@
     packMigrated: 'Riferimenti al Compendium aggiornati',
   };
 
-  function pinKind(pin: SheetReference) {
-    return pin.kind ?? pin.entryId.split('.')[0];
+  function referenceName(reference?: EntryRef | null) {
+    return reference ? referenceMap.get(referenceKey(reference))?.name : undefined;
   }
 
-  const references = $derived.by(() => {
-    const group = {actions: [] as SheetReference[], magic: [] as SheetReference[],
-      inventory: [] as SheetReference[], features: [] as SheetReference[], other: [] as SheetReference[]};
-    for (const pin of sheet?.references ?? []) {
-      const kind = pinKind(pin);
-      if (kind === 'spell') group.magic.push(pin);
-      else if (['feature', 'trait', 'feat', 'option'].includes(kind)) group.features.push(pin);
-      else if (kind === 'action') group.actions.push(pin);
-      else if (['item', 'equipment', 'weapon', 'armor', 'shield', 'magic-item', 'currency'].includes(kind)) {
-        group.inventory.push(pin);
-        if (kind === 'weapon') group.actions.push(pin);
-      } else group.other.push(pin);
-    }
-    return group;
-  });
-  const subclasses = $derived((sheet?.references ?? []).filter(pin => pinKind(pin) === 'subclass'));
-  const lineages = $derived((sheet?.references ?? []).filter(pin => pinKind(pin) === 'lineage'));
-  const sizes = $derived((sheet?.evaluation?.speciesSizes ?? []).map(size => sizeLabels[size]).filter(Boolean));
-  const classRows = $derived.by(() => {
-    const evaluated = sheet?.evaluation?.classLevels;
-    if (evaluated?.length) return evaluated;
-    const rows = new Map<string, {class: EntryRef; level: number}>();
-    for (const reference of sheet?.build.classes ?? []) {
-      const key = referenceKey(reference);
-      const row = rows.get(key);
-      rows.set(key, {class: reference, level: (row?.level ?? 0) + 1});
-    }
-    return [...rows.values()];
+  const metadata = $derived.by(() => {
+    const references = sheet?.references ?? [];
+    const lineages = references.filter(pin => pin.kind === 'lineage').flatMap(pin => pin.name ?? []);
+    const classLevels = sheet?.evaluation?.classLevels;
+    const classes = classLevels?.length ? classLevels.flatMap(row => {
+      const name = referenceName(row.class);
+      return name ? [classLevels.length > 1 ? `${name} ${row.level}` : name] : [];
+    }) : [...new Set(sheet?.build.classes?.flatMap(ref => referenceName(ref) ?? []) ?? [])];
+    const subclasses = references.filter(pin => pin.kind === 'subclass').flatMap(pin => pin.name ?? []);
+    return [lineages.length ? lineages.join(' · ') : referenceName(sheet?.build.species), ...classes,
+      ...subclasses, level ? `Livello ${level}` : undefined].filter((label): label is string => !!label);
   });
 
   async function load() {
     const request = sheetRequests.begin();
     failure = '';
-    entryRequests.cancel();
-    entry = null;
     try {
       const next = await readSheet(campaignId, characterId, request.signal);
       if (!request.current()) return;
       sheet = next;
-      if (selected) {
-        const key = referenceKey(selected);
-        const pin = next.references.find(candidate => referenceKey(candidate) === key);
-        if (pin) void openEntry(pin);
-        else void closeEntry();
-      }
     } catch (error) {
       if (!request.current()) return;
       sheet = null;
-      selected = null;
-      opener = null;
+      closeOverlays();
       failure = builderError(error, 'La scheda non è disponibile.');
       await tick();
       heading?.focus();
@@ -166,7 +176,6 @@
 
   async function loadRetainedPortrait() {
     const request = portraitRequests.begin();
-    retainedPortrait = null;
     const campaign = campaignPath(campaignId);
     try {
       const result = await api<{url: string | null}>(`${campaign}/characters/${encodeURIComponent(characterId)}/illustration`,
@@ -184,7 +193,7 @@
 
   $effect(() => {
     void revision;
-    if (visitedTabs.profile && canReadRetainedPortrait) untrack(() => void loadRetainedPortrait());
+    if (canReadRetainedPortrait) untrack(() => void loadRetainedPortrait());
     return () => portraitRequests.cancel();
   });
 
@@ -201,57 +210,245 @@
     }
   });
 
-  $effect(() => {
-    const target = header;
-    if (!target) return;
-    function measure() {
-      if (!target) return;
-      const height = target.getBoundingClientRect().height;
-      const footer = Number.parseFloat(getComputedStyle(target).getPropertyValue('--campaign-footer-space')) || 0;
-      const available = visibleViewport().height - footer;
-      stickyHeight = height < available * 0.45 ? height : 0;
+  async function refreshRuntime() {
+    const request = runtimeRequests.begin();
+    runtimeLoading = true;
+    runtimeProblem = '';
+    try {
+      const next = await readRuntime(campaignId, characterId, request.signal);
+      if (request.current()) runtime = next;
+    } catch (error) {
+      if (!request.current()) return;
+      runtime = null;
+      runtimeProblem = builderError(error, 'Le risorse di gioco non sono disponibili.');
+      if (lostHitPointAccess(error)) closeOverlays();
+    } finally {
+      if (request.current()) runtimeLoading = false;
     }
-    const observer = new ResizeObserver(measure);
-    observer.observe(target);
-    const stop = followViewport(measure, false);
-    measure();
-    return () => { observer.disconnect(); stop(); };
+  }
+
+  $effect(() => {
+    void revision;
+    untrack(() => void refreshRuntime());
   });
 
-  async function openEntry(pin: SheetReference, trigger?: HTMLButtonElement) {
-    const request = entryRequests.begin();
-    if (trigger) opener = trigger;
-    selected = pin;
-    entry = null;
-    entryFailure = '';
+  async function issueRuntimeCommand(operation: RuntimeOperation) {
+    const snapshot = runtime;
+    if (!snapshot || runtimeLoading || writing) throw new Error('Attendi l’aggiornamento delle risorse.');
+    const key = JSON.stringify(operation);
+    // Keep an uncertain command's ID and preconditions for a retry of the same intent.
+    const attempt = retry?.key === key ? retry : {key, id: newCommandId(), context: snapshot};
+    const request = runtimeCommits.begin();
+    writing = true;
     try {
-      const detail = await readEntry(campaignId, pin, undefined, request.signal);
-      if (!request.current()) return;
-      if (detail.id !== pin.entryId || detail.releaseId !== pin.releaseId || detail.revision !== pin.revision
-        || detail.packId !== pin.packId || detail.version !== pin.packVersion) {
-        entryFailure = 'La revisione fissata sulla scheda non è disponibile.';
-        return;
-      }
-      entry = detail;
+      await applyRuntime(campaignId, characterId, attempt.context, operation, attempt.id, request.signal);
+      retry = null;
+      if (request.current()) onUpdate();
     } catch (error) {
-      if (request.current()) entryFailure = builderError(error, 'La voce del Compendium non è disponibile.');
+      if (request.current()) {
+        retry = uncertainHitPointResult(error) ? attempt : null;
+        if (lostHitPointAccess(error)) {
+          runtime = null;
+          closeOverlays();
+          onUpdate(true);
+        }
+      }
+      throw error;
+    } finally {
+      if (request.current()) {
+        await refreshRuntime();
+        if (request.current()) writing = false;
+      }
     }
   }
 
-  async function closeEntry() {
-    entryRequests.cancel();
-    const button = opener;
-    opener = null;
-    selected = null;
-    entry = null;
-    await tick();
-    if (button?.isConnected && !button.closest('[hidden]')) button.focus({preventScroll: true});
-    else document.getElementById(uid + '-tab-' + activeTab)?.focus({preventScroll: true});
+  $effect(() => {
+    const html = document.documentElement;
+    function readTheme() { theme = html.dataset.theme === 'light' ? 'light' : 'dark'; }
+    const observer = new MutationObserver(readTheme);
+    observer.observe(html, {attributeFilter: ['data-theme']});
+    readTheme();
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    void activePortrait;
+    void retainedPortrait;
+    portraitFailed = false;
+  });
+
+  $effect(() => {
+    const layer = bar;
+    const sheetContent = content;
+    const thresholdMarker = marker;
+    const general = activeTab === 'general';
+    if (!layer || !sheetContent || (general && !thresholdMarker)) return;
+    const nativeClip = CSS.supports('animation-range: exit-crossing');
+    let threshold = 0;
+    let pending = 0;
+    const update = () => {
+      pending = 0;
+      const next = general && window.scrollY >= threshold;
+      if (collapsed !== next) collapsed = next;
+      if (!nativeClip) {
+        const clip = !general || next ? Math.max(0, layer.getBoundingClientRect().bottom - sheetContent.getBoundingClientRect().top) : 0;
+        sheetContent.style.clipPath = clip > 0 ? `inset(${clip}px -8px -8px)` : '';
+      }
+    };
+    const measure = () => {
+      if (thresholdMarker) threshold = thresholdMarker.getBoundingClientRect().bottom + window.scrollY;
+      sheetContent.style.setProperty('--sheet-bar-height', layer.offsetHeight + 'px');
+      update();
+    };
+    const schedule = () => { if (!pending) pending = window.requestAnimationFrame(update); };
+    const observer = new ResizeObserver(measure);
+    observer.observe(layer);
+    if (thresholdMarker?.previousElementSibling) observer.observe(thresholdMarker.previousElementSibling);
+    untrack(measure);
+    window.addEventListener('scroll', schedule, {passive: true});
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', schedule);
+      window.cancelAnimationFrame(pending);
+      sheetContent.style.removeProperty('clip-path');
+    };
+  });
+
+  function updateTabEdge() {
+    if (tabStrip) tabAtEnd = tabStrip.scrollLeft + tabStrip.clientWidth >= tabStrip.scrollWidth - 2;
   }
 
-  function showTab(tab: Tab) {
+  function revealTab(tab: Tab) {
+    const strip = tabStrip;
+    const active = document.getElementById(uid + '-tab-' + tab);
+    if (!strip || !active) return;
+    const left = active.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+    if (left < 0) strip.scrollLeft += left;
+    else if (left + active.offsetWidth > strip.clientWidth) strip.scrollLeft += left + active.offsetWidth - strip.clientWidth;
+    updateTabEdge();
+  }
+
+  function shiftTabs() {
+    if (!tabStrip) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    tabStrip.scrollBy({left: (tabAtEnd ? -1 : 1) * tabStrip.clientWidth * .85, behavior: reduced ? 'instant' : 'smooth'});
+  }
+
+  $effect(() => {
+    const strip = tabStrip;
+    const shell = tabsShell;
+    if (!strip || !shell) return;
+    const measure = () => {
+      const trigger = shell.querySelector<HTMLElement>('[data-effects-trigger]');
+      const first = strip.firstElementChild as HTMLElement | null;
+      const last = strip.lastElementChild as HTMLElement | null;
+      if (first && last) tabOverflows = last.offsetLeft + last.offsetWidth - first.offsetLeft > shell.clientWidth - (trigger?.offsetWidth ?? 0) + 1;
+      revealTab(activeTab);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(shell);
+    observer.observe(strip);
+    for (const child of strip.children) observer.observe(child);
+    untrack(measure);
+    return () => observer.disconnect();
+  });
+
+  async function closeVitals() {
+    const wasDeath = dialog === 'death' || dialog === 'death-correction';
+    dialog = null;
+    if (!wasDeath) return;
+    await tick();
+    if (document.activeElement === document.body || !workspace?.contains(document.activeElement)) {
+      const target = lifeHeading?.getClientRects().length ? lifeHeading
+        : workspace?.querySelector<HTMLElement>('.hero-extended:not([inert]) .health, .pinned .health');
+      target?.focus({preventScroll: true});
+    }
+  }
+
+  function closeOverlays() {
+    dialog = null;
+    effectsOpen = false;
+    statDetail = '';
+    resourceDetail = undefined;
+    favoriteDetail = undefined;
+    entryRequests.cancel();
+  }
+
+  function inspect(title: string) {
+    if (title === 'Ispirazione eroica') dialog = 'inspiration';
+    else if (title === 'Tiri salvezza contro morte') dialog = 'death';
+    else if (runtime?.resources.some(resource => resource.id === title)) {
+      detailProblem = '';
+      resourceDetail = title;
+    } else statDetail = title;
+  }
+
+  async function inspectFavorite(favorite: AttackFavorite, trigger: HTMLButtonElement) {
+    trigger.focus({preventScroll: true});
+    favoriteOpener = trigger;
+    favoriteDetail = favorite;
+    favoriteEntry = undefined;
+    detailProblem = '';
+    const request = entryRequests.begin();
+    const pin = favorite.reference && referenceMap.get(referenceKey(favorite.reference));
+    if (!pin) return;
+    try {
+      const result = await readEntry(campaignId, pin, undefined, request.signal);
+      if (!request.current()) return;
+      if (result.id === pin.entryId && result.releaseId === pin.releaseId && result.revision === pin.revision
+        && result.packId === pin.packId && result.version === pin.packVersion) favoriteEntry = result;
+      else detailProblem = 'La revisione fissata sulla scheda non è disponibile.';
+    } catch (error) {
+      if (request.current()) detailProblem = builderError(error, 'La voce del Compendium non è disponibile.');
+    }
+  }
+
+  async function closeFavorite() {
+    entryRequests.cancel();
+    const trigger = favoriteOpener;
+    favoriteOpener = undefined;
+    favoriteDetail = undefined;
+    favoriteEntry = undefined;
+    await tick();
+    if (trigger?.isConnected) trigger.focus({preventScroll: true});
+    else document.getElementById('favorite-attacks-heading')?.focus({preventScroll: true});
+  }
+
+  async function changeFavorite(id: string) {
+    try {
+      await issueRuntimeCommand({kind: 'setFavorite', favoriteId: id, selected: false});
+      await closeFavorite();
+    } catch (error) {
+      detailProblem = builderError(error, 'Preferito non aggiornato.');
+    }
+  }
+
+  async function changeResource(resource: RuntimeResource, kind: 'spendResource' | 'recoverResource') {
+    try {
+      detailProblem = '';
+      await issueRuntimeCommand({kind, resourceId: resource.id, amount: 1});
+    } catch (error) {
+      detailProblem = builderError(error, 'Risorsa non aggiornata.');
+    }
+  }
+
+  async function showTab(tab: Tab) {
+    if (activeTab === tab) return;
+    const change = ++latestTab;
+    scrollByTab[activeTab] = window.scrollY;
     activeTab = tab;
     visitedTabs[tab] = true;
+    rest = null;
+    collapsed = false;
+    await tick();
+    if (change !== latestTab) return;
+    revealTab(tab);
+    window.scrollTo({top: scrollByTab[tab] ?? 0, behavior: 'instant'});
+  }
+
+  async function openRest(target: RuntimeRest) {
+    await showTab('profile');
+    rest = target;
   }
 
   function tabKey(event: KeyboardEvent, index: number) {
@@ -262,7 +459,7 @@
     if (next === null) return;
     event.preventDefault();
     const id = tabs[next].id;
-    showTab(id);
+    void showTab(id);
     document.getElementById(uid + '-tab-' + id)?.focus();
   }
 
@@ -276,236 +473,188 @@
     sheetRequests.cancel();
     catalogRequests.cancel();
     entryRequests.cancel();
+    portraitRequests.cancel();
+    runtimeRequests.cancel();
+    runtimeCommits.cancel();
   });
 </script>
 
-{#snippet readPin(pin: SheetReference, label?: string)}
-  <button type="button" class="builder-details-trigger game-sheet-reference" aria-haspopup="dialog"
-    aria-label={`Consulta ${pin.name ?? 'voce del Compendium'}, revisione ${pin.revision}`}
-    onclick={(event) => openEntry(pin, event.currentTarget)}>{label ?? pin.name ?? 'Voce del Compendium'}</button>
-{/snippet}
-
-{#snippet readReference(reference: EntryRef)}
-  {@const pin = referenceMap.get(referenceKey(reference))}
-  {#if pin}{@render readPin(pin)}{:else}<span class="campaign-muted">Non disponibile</span>{/if}
-{/snippet}
-
-{#snippet referenceList(pins: SheetReference[], title: string)}
-  {#if pins.length}
-    <section class="builder-card">
-      <h4>{title}</h4>
-      <ul class="campaign-records game-sheet-reference-list">
-        {#each pins as pin (referenceKey(pin))}
-          <li class="campaign-record">
-            {@render readPin(pin)}
-            <p class="campaign-muted">{pin.sourceName ?? pin.packId} · {pin.packVersion} · Revisione {pin.revision}</p>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
+{#snippet hero(isCompact: boolean)}
+  <Hero compact={isCompact}
+    characterName={sheet?.name ?? 'Scheda personaggio'} {metadata}
+    down={down} inspired={runtime?.inspiration.available} hp={hp?.current} temp={hp?.temporary} maximum={hp?.maximum}
+    metrics={stats.metrics} hitDice={dice} {canOpenHealth}
+    onhealth={() => { dialog = 'hp'; }} onprofile={() => void showTab('profile')} oninspect={inspect} />
 {/snippet}
 
 <section class="builder-workspace game-sheet" aria-labelledby={uid + '-title'} bind:this={workspace}
-  style:--sheet-sticky-height={`${stickyHeight}px`}>
-  <button type="button" class="campaign-back" onclick={leave}><span aria-hidden="true">←</span> Tutti i personaggi</button>
-  <header class="game-sheet-header" class:game-sheet-sticky={stickyHeight > 0} bind:this={header}>
-    <div class="game-sheet-identity">
-      <h3 id={uid + '-title'} class="game-sheet-title" tabindex="-1" bind:this={heading}>{sheet?.name ?? 'Scheda personaggio'}</h3>
-      {#if sheet}
-        <p class="campaign-muted">
-          <span class:campaign-feedback={sheet.status === 'active'}>{statusLabel[sheet.status]}</span>
-          {#if level} · Livello {level}{/if} · {draftModeLabel[sheet.mode]}
-        </p>
-      {/if}
-    </div>
-    {#if sheet}
-      <div class="game-sheet-quick" aria-label="Dati di gioco" role="group">
-        <HitPoints {campaignId} {characterId} {revision} onUpdate={onUpdate} />
-        <dl class="game-sheet-metrics">
-          <div><dt><abbr title="Classe Armatura">CA</abbr></dt><dd class:game-sheet-unavailable={armor == null}>{armor ?? 'Non disponibile'}</dd></div>
-          <div><dt>Iniziativa</dt><dd class:game-sheet-unavailable={initiative == null}>{initiative == null ? 'Non disponibile' : initiative < 0 ? initiative : `+${initiative}`}</dd></div>
-          <div><dt>Velocità</dt><dd class:game-sheet-unavailable={speed == null}>{speed == null ? 'Non disponibile' : `${speed} piedi`}</dd></div>
-          <div class="game-sheet-effects"><dt>Effetti attivi</dt>
-            <dd class:game-sheet-unavailable={!effects} title={effects?.join(', ')}>{effects ? effects.join(', ') || 'Nessuno' : 'Non disponibili'}</dd></div>
-        </dl>
-      </div>
-    {/if}
-  </header>
-
+  data-builder-writing={writing ? '' : undefined}>
+  <h2 class="sheet-sr-only game-sheet-title" id={uid + '-title'} tabindex="-1" bind:this={heading}>Scheda personaggio</h2>
+  <div class="runtime-sheet-back">
+    <button type="button" class="campaign-back" onclick={leave}><span aria-hidden="true">←</span> Tutti i personaggi</button>
+  </div>
   {#if failure}
     <p class="campaign-problem" role="alert">{failure}</p>
     <div class="campaign-actions"><button type="button" onclick={load}>Riprova</button></div>
   {:else if !sheet}
     <p class="campaign-muted" role="status">Apertura scheda…</p>
   {:else}
-    <div class="game-sheet-tabs" role="tablist" aria-label="Sezioni della scheda">
-      {#each tabs as tab, index (tab.id)}
-        <button type="button" role="tab" id={uid + '-tab-' + tab.id}
-          aria-controls={uid + '-panel-' + tab.id} aria-selected={activeTab === tab.id}
-          tabindex={activeTab === tab.id ? 0 : -1}
-          onclick={() => showTab(tab.id)} onkeydown={(event) => tabKey(event, index)}>{tab.name}</button>
-      {/each}
-    </div>
-    {#each tabs as tab (tab.id)}
-      <div role="tabpanel" class="game-sheet-panel" id={uid + '-panel-' + tab.id} aria-labelledby={uid + '-tab-' + tab.id}
-        hidden={activeTab !== tab.id} tabindex="0">
-        {#if visitedTabs[tab.id]}
-          {#if tab.id === 'general'}
-            <div class="builder-sheet-grid">
-              <section class="builder-card">
-                <h4>Origini e livelli</h4>
-                <dl class="game-sheet-origins">
-                  <div><dt>Classe</dt><dd>
-                    {#each classRows as row (referenceKey(row.class))}
-                      {@const pin = referenceMap.get(referenceKey(row.class))}
-                      {#if pin}{@render readPin(pin, `${pin.name ?? 'Classe'} · livello ${row.level}`)}{/if}
-                    {:else}<span class="campaign-muted">Non disponibile</span>
-                    {/each}
-                    {#if classRows.length && !classRows.some(row => referenceMap.has(referenceKey(row.class)))}
-                      <span class="campaign-muted">Non disponibile</span>
-                    {/if}
-                  </dd></div>
-                  {#if subclasses.length}
-                    <div><dt>Sottoclasse</dt><dd>{#each subclasses as pin (referenceKey(pin))}{@render readPin(pin)}{/each}</dd></div>
-                  {/if}
-                  <div><dt>Specie</dt><dd>{#if sheet.build.species}{@render readReference(sheet.build.species)}{:else}Non disponibile{/if}</dd></div>
-                  {#if lineages.length}
-                    <div><dt>Lignaggio</dt><dd>{#each lineages as pin (referenceKey(pin))}{@render readPin(pin)}{/each}</dd></div>
-                  {/if}
-                  <div><dt>Background</dt><dd>{#if sheet.build.background}{@render readReference(sheet.build.background)}{:else}Non disponibile{/if}</dd></div>
-                  <div><dt>{sizes.length > 1 ? 'Taglie previste' : 'Taglia'}</dt><dd>{sizes.join(', ') || 'Non disponibile'}</dd></div>
-                </dl>
-              </section>
-              {#if sheet.evaluation}
-                <section class="builder-card" aria-label="Valori della scheda">
-                  <h4>Caratteristiche e calcoli</h4>
-                  <RulesSummary evaluation={sheet.evaluation} references={sheet.references} showIssues={false} showClassLevels={false} showHitPoints={false} />
-                </section>
-              {:else if !sheet.state.abilityScores}
-                <section class="builder-card">
-                  <h4>Caratteristiche</h4>
-                  <p class="campaign-muted">Punteggi e competenze non disponibili.</p>
-                </section>
-              {/if}
-              <SheetState {campaignId} {sheet} {isDm} section="general" />
-            </div>
-
-            {#if lifecycle}
-              <LifecycleControls {campaignId} {characterId} revision={sheet.revision} deathState={lifecycle.deathState}
-                advancement={lifecycle.advancement} status={sheet.status} {isDm} {isOwner} canAdvance={(level ?? 1) < 20} {onUpdate} />
-              {#if isOwner && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive'}
-                {#if catalogFailure}
-                  <p class="campaign-problem" role="alert">{catalogFailure}</p>
-                  <div class="campaign-actions"><button type="button" onclick={loadCatalog}>Ricarica le classi</button></div>
-                {/if}
-                <AdvancementBuilder {campaignId} {sheet} {catalog} {isOwner} {onUpdate} />
-              {/if}
-            {/if}
-
-            {#if isDm && sheet.status !== 'archived'}
-              <GameplayPolicyForm {campaignId} {characterId} {revision} {onUpdate} />
-            {/if}
-            {#if sheet.history.length}
-              <details class="builder-card builder-details">
-                <summary>Storia della scheda</summary>
-                <ol class="builder-detail-list">
-                  {#each sheet.history as event (event.revision)}
-                    <li>
-                      <strong>{historyLabel[event.action] ?? 'Scheda aggiornata'}</strong>
-                      <span class="campaign-muted"><time datetime={event.createdAt}>{campaignDate.format(new Date(event.createdAt))}</time> · Revisione {event.revision}</span>
-                    </li>
-                  {/each}
-                </ol>
-              </details>
-            {/if}
-            <GameHistory {campaignId} {characterId} {revision} />
-          {:else if tab.id === 'actions'}
-            <section class="builder-card">
-              <h4>Azioni al tavolo</h4>
-              <p class="campaign-muted">Le azioni si risolvono al tavolo. Attacchi e turni interattivi non sono ancora disponibili.</p>
-            </section>
-            <div class="builder-sheet-grid">
-              {@render referenceList(references.actions, 'Azioni e armi consultabili')}
-              {#if sheet.evaluation?.stats?.weaponMasteries?.length}
-                <section class="builder-card">
-                  <h4>Maestria delle armi</h4>
-                  <ul class="builder-detail-list">
-                    {#each sheet.evaluation.stats.weaponMasteries as mastery (`${referenceKey(mastery.entry)}/${referenceKey(mastery.mastery)}`)}
-                      <li>{@render readReference(mastery.entry)} · {@render readReference(mastery.mastery)}</li>
-                    {/each}
-                  </ul>
-                </section>
-              {/if}
-            </div>
-          {:else if tab.id === 'magic'}
-            <div class="builder-sheet-grid">
-              <section class="builder-card">
-                <h4>Incantesimi</h4>
-                <p class="campaign-muted">Lancio e preparazione si gestiscono al tavolo.</p>
-                {#if !references.magic.length}<p class="campaign-muted">Nessun incantesimo collegato alla scheda.</p>{/if}
-                {#if sheet.evaluation?.alwaysPreparedSpells?.length}
-                  <h5>Sempre preparati</h5>
-                  <ul class="builder-detail-list">
-                    {#each sheet.evaluation.alwaysPreparedSpells as spell}
-                      {@const pin = referenceMap.get(referenceKey(spell.entry))}
-                      {#if pin}<li>{pin.name ?? 'Incantesimo'}{#if spell.className} · {spell.className}{/if}</li>{/if}
-                    {/each}
-                  </ul>
-                {/if}
-              </section>
-              <SheetState {campaignId} {sheet} {isDm} section="magic" />
-            </div>
-            {@render referenceList(references.magic, 'Riferimenti di magia')}
-          {:else if tab.id === 'inventory'}
-            <div class="builder-sheet-grid">
-              <SheetState {campaignId} {sheet} {isDm} section="inventory" />
-              <section class="builder-card">
-                <h4>Equipaggiamento registrato</h4>
-                {#if sheet.build.equipped?.length}
-                  <ul class="builder-detail-list">
-                    {#each sheet.build.equipped as reference (referenceKey(reference))}
-                      <li>{@render readReference(reference)}</li>
-                    {/each}
-                  </ul>
-                {:else}
-                  <p class="campaign-muted">Nessun equipaggiamento indicato sulla scheda.</p>
-                {/if}
-                <p class="campaign-muted">L’uso dei beni e i cambi d’equipaggiamento si gestiscono al tavolo.</p>
-              </section>
-            </div>
-            {@render referenceList(references.inventory, 'Riferimenti dei beni')}
-          {:else if tab.id === 'features'}
-            <div class="builder-sheet-grid">
-              {@render referenceList(references.features, 'Talenti, tratti e privilegi')}
-              {@render referenceList(references.other, 'Altri riferimenti al Compendium')}
-            </div>
-            {#if !references.features.length}<p class="campaign-muted">Nessun talento, tratto o privilegio collegato.</p>{/if}
-            {#if isDm}
-              <MigrationControls {campaignId} {characterId} revision={sheet.revision} references={sheet.references} {isDm} {onUpdate} />
-            {/if}
-          {:else}
-            {#if portrait}
-              <img class="game-sheet-portrait" src={portrait} alt={`Illustrazione di ${sheet.name}`} />
-            {/if}
-            {#if sheet.build.profile}
-              <CharacterProfile profile={sheet.build.profile} />
-            {:else}
-              <p class="campaign-muted">Il profilo del personaggio è ancora vuoto.</p>
-            {/if}
-            {#if isDm || (isOwner && sheet.status === 'active')}
-              <CharacterProfileEditor {campaignId} {characterId} {revision} {onUpdate} />
-            {/if}
-            {#if isOwner && sheet.status === 'active'}
-              <CharacterDisclosures {campaignId} {characterId} {revision} {people} {onUpdate} />
+    <div class="companion-page" class:peril={down} class:general={activeTab === 'general'} class:down
+      class:no-art={!portrait} style:--companion-art={portrait ? `url("${encodeURI(portrait)}")` : undefined}>
+      {#if portrait}
+        <div class="body-art" aria-hidden="true"><img src={portrait} width="480" height="640" alt="" fetchpriority="high"
+          onerror={() => { portraitFailed = true; }} /></div>
+        <div class="sheet-fade" aria-hidden="true"></div>
+      {/if}
+      {#if activeTab === 'general'}
+        <div class="hero-extended" inert={collapsed} aria-hidden={collapsed}>
+          {@render hero(false)}
+          {#if lifeStatus && life}
+            <LifeState status={lifeStatus} successes={life.successes} failures={life.failures}
+              canInspect={vitals.ready && !!vitals.view?.capabilities.recordDeathSave}
+              oninspect={inspect} bind:heading={lifeHeading} />
+            {#if vitals.ready && vitals.view?.capabilities.correctDeathSaves && (life.state === 'dying' || life.state === 'stable')}
+              <button type="button" class="shell-button shell-plain" onclick={() => { dialog = 'death-correction'; }}>Correggi tiri contro morte</button>
             {/if}
           {/if}
-        {/if}
+        </div>
+        <div class="compact-threshold" bind:this={marker}></div>
+      {/if}
+      <div class="pinned" class:overlay={collapsed && activeTab === 'general'}>
+        <div class="pinned-content" bind:this={bar}>
+          {#if compact}{@render hero(true)}{/if}
+          <div class="tab-shell" bind:this={tabsShell}>
+            <div class="sheet-tabs" onscroll={updateTabEdge} role="tablist" aria-label="Sezioni della scheda" bind:this={tabStrip}>
+              {#each tabs as tab, index (tab.id)}
+                <button type="button" role="tab" id={uid + '-tab-' + tab.id}
+                  aria-controls={uid + '-panel-' + tab.id} aria-selected={activeTab === tab.id}
+                  tabindex={activeTab === tab.id ? 0 : -1}
+                  onclick={() => void showTab(tab.id)} onkeydown={(event) => tabKey(event, index)}>{tab.name}</button>
+              {/each}
+            </div>
+            {#if tabOverflows}
+              <button type="button" class="tab-shift" onclick={shiftTabs} aria-label={tabAtEnd ? 'Mostra le prime sezioni' : 'Mostra altre sezioni'}>
+                <Icon name={tabAtEnd ? 'chevron-left' : 'chevron-right'} size={18}/></button>
+            {/if}
+            <button type="button" class="effects-command" data-effects-trigger
+              aria-haspopup="dialog" aria-expanded={effectsOpen} aria-label={`Effetti attivi, ${effects.length}`}
+              title="Effetti attivi" onclick={(event) => { event.currentTarget.focus({preventScroll: true}); effectsOpen = true; }}>
+              <Icon name="effects" size={23} />
+              {#if effects.length}<span>{effects.length}</span>{/if}
+            </button>
+          </div>
+        </div>
       </div>
-    {/each}
-    {#if selected}
-      <SheetEntryDetails pin={selected} {entry} failure={entryFailure} onClose={closeEntry}
-        onRetry={() => { if (selected) void openEntry(selected); }} />
+      <div class="companion-sheet-content" bind:this={content}>
+        <div class="sheet-window">
+          <div class="sheet-paper">
+            {#if runtimeProblem}<p class="campaign-problem" role="alert">{runtimeProblem}</p>
+              <button type="button" class="shell-button" onclick={refreshRuntime}>Ricarica risorse</button>
+            {/if}
+            {#if vitals.problem}<p class="campaign-problem" role="alert">{vitals.problem}</p>{/if}
+            {#each tabs as tab (tab.id)}
+              <div role="tabpanel" class="runtime-panel" id={uid + '-panel-' + tab.id} aria-labelledby={uid + '-tab-' + tab.id}
+                hidden={activeTab !== tab.id} tabindex="0">
+                {#if visitedTabs[tab.id]}
+                  {#if tab.id === 'general'}
+                    <div class="general-primary">
+                      <Stats {theme} metrics={stats.metrics} abilities={stats.abilities} savingThrows={stats.savingThrows} skills={stats.skills}
+                        proficiency={stats.proficiency} passivePerception={stats.passivePerception} oninspect={inspect} />
+                    </div>
+                    <SecondarySections {favorites} groups={competences} oninspect={inspectFavorite} />
+                    <div class="runtime-sheet-management">
+                      {#if lifecycle}
+                        <LifecycleControls {campaignId} {characterId} revision={sheet.revision} deathState={lifecycle.deathState}
+                          advancement={lifecycle.advancement} status={sheet.status} {isDm} {isOwner} canAdvance={(level ?? 1) < 20} {onUpdate} />
+                        {#if isOwner && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive'}
+                          {#if catalogFailure}
+                            <p class="campaign-problem" role="alert">{catalogFailure}</p>
+                            <div class="campaign-actions"><button type="button" onclick={loadCatalog}>Ricarica le classi</button></div>
+                          {/if}
+                          <AdvancementBuilder {campaignId} {sheet} {catalog} {isOwner} {onUpdate} />
+                        {/if}
+                      {/if}
+                      {#if isDm && sheet.status !== 'archived'}
+                        <GameplayPolicyForm {campaignId} {characterId} {revision} {onUpdate} />
+                      {/if}
+                      {#if isDm && sheet.mode === 'transcription' && sheet.status === 'active' && lifecycle?.deathState === 'alive' && runtime && level}
+                        <TranscribedHitDiceEditor {campaignId} {characterId} revision={sheet.revision} {level} {runtime} {onUpdate} />
+                      {/if}
+                      {#if sheet.history.length}
+                        <details class="builder-card builder-details">
+                          <summary>Storia della scheda</summary>
+                          <ol class="builder-detail-list">
+                            {#each sheet.history as event (event.revision)}
+                              <li>
+                                <strong>{historyLabel[event.action] ?? 'Scheda aggiornata'}</strong>
+                                <span class="campaign-muted"><time datetime={event.createdAt}>{campaignDate.format(new Date(event.createdAt))}</time> · Revisione {event.revision}</span>
+                              </li>
+                            {/each}
+                          </ol>
+                        </details>
+                      {/if}
+                      <GameHistory {campaignId} {characterId} {revision} />
+                    </div>
+                  {:else}
+                    <RuntimeSheetPages page={tab.id} {campaignId} {characterId} {revision} {sheet} {portrait} {people} {isDm}
+                      {isOwner} {onUpdate} {runtime} onCommand={issueRuntimeCommand} {rest} onRest={openRest} hitPoints={hp} />
+                  {/if}
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </div>
+      </div>
+    </div>
+    {#if down}<div class="death-save-vignette" aria-hidden="true"></div>{/if}
+    <EffectHud open={effectsOpen} {effects} onclose={() => { effectsOpen = false; }} />
+    <RuntimeVitals {campaignId} {characterId} {revision} {onUpdate} healthOpen={dialog === 'hp'}
+      deathOpen={dialog === 'death' || dialog === 'death-correction'} preferDeathCorrection={dialog === 'death-correction'} inspirationOpen={dialog === 'inspiration'} onClose={closeVitals}
+      onVitals={(state) => { vitals = state; }} inspiration={runtime?.inspiration} canGrantResourceful={runtime?.canGrantResourceful}
+      inspirationSource={referenceName(runtime?.inspiration.source)} inspirationCapabilities={runtime?.capabilities} onInspiration={issueRuntimeCommand} />
+    {#if statDetail && stats.details[statDetail]}
+      {@const entry = stats.details[statDetail]}
+      <CompanionDialog title={entry.title} onclose={() => { statDetail = ''; }}>
+        <dl class="companion-facts">
+          {#each entry.facts as fact}<div><dt>{fact.label}</dt><dd>{fact.value}</dd></div>{/each}
+        </dl>
+      </CompanionDialog>
+    {/if}
+    {#if selectedResource}
+      <CompanionDialog title={selectedResource.name} busy={writing} onclose={() => { resourceDetail = undefined; }}>
+        <dl class="companion-facts">
+          <div><dt>Disponibili</dt><dd aria-live="polite">{selectedResource.current} / {selectedResource.maximum}</dd></div>
+          {#if selectedResource.recovery}<div><dt>Recupero</dt><dd>{selectedResource.recovery}</dd></div>{/if}
+        </dl>
+        <div class="pool-actions">
+          {#if runtime?.capabilities.spendResource}
+            <button type="button" class="shell-button" disabled={writing || runtimeLoading || !selectedResource.current}
+              onclick={() => changeResource(selectedResource, 'spendResource')}>Consuma un dado</button>
+          {/if}
+          {#if runtime?.capabilities.recoverResource}
+            <button type="button" class="shell-button" disabled={writing || runtimeLoading || selectedResource.current >= selectedResource.maximum}
+              onclick={() => changeResource(selectedResource, 'recoverResource')}>Recupera un dado</button>
+          {/if}
+        </div>
+        {#if detailProblem}<p class="campaign-problem" role="alert">{detailProblem}</p>{/if}
+      </CompanionDialog>
+    {/if}
+    {#if favoriteDetail}
+      <CompanionDialog title={favoriteDetail.name} busy={writing} onclose={closeFavorite}>
+        {#if favoriteEntry}
+          {#if favoriteEntry.description}<p class="reading-prose" lang={favoriteEntry.language}>{favoriteEntry.description}</p>{/if}
+          <EntryFacts data={favoriteEntry.data} language={favoriteEntry.language} />
+          <p class="source-note">{favoriteEntry.sourceName ?? favoriteEntry.packId} · {favoriteEntry.version} · Revisione {favoriteEntry.revision}</p>
+        {/if}
+        {#if detailProblem}<p class="campaign-problem" role="alert">{detailProblem}</p>{/if}
+        {#if runtime?.capabilities.setFavorite}
+          {@const id = favoriteDetail.id}
+          <div class="favorite-detail-action">
+            <button type="button" class="favorite-detail-toggle" onclick={() => changeFavorite(id)} disabled={writing || runtimeLoading}>
+              <Icon name="inspiration" size={18} filled /> Rimuovi dagli Elementi offensivi</button>
+          </div>
+        {/if}
+      </CompanionDialog>
     {/if}
   {/if}
 </section>

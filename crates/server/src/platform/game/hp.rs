@@ -8,7 +8,9 @@ use axum::{
 };
 use grimoria_compendium::hit_points::{
     Action, Applicability, DamageBasis, DamagePart, DamageType, Defense, DefenseKind, Error,
-    HitPoints, Mode, Resolution, TemporaryChoice, resolve,
+    HitPoints, Mode, Resolution, TemporaryChoice,
+    life::{self, Life},
+    resolve,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -45,6 +47,8 @@ struct Capabilities {
     grant_temporary: bool,
     configure_rules: bool,
     override_damage: bool,
+    record_death_save: bool,
+    correct_death_saves: bool,
 }
 
 #[derive(Serialize)]
@@ -54,6 +58,7 @@ struct View {
     membership_epoch: Uuid,
     session_id: Option<Uuid>,
     hit_points: HitPoints,
+    life: Life,
     mode: Mode,
     capabilities: Capabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,6 +93,7 @@ struct Preview {
     revision: i32,
     requires_confirmation: bool,
     resolution: Option<Resolution>,
+    life: Life,
 }
 
 #[derive(Serialize)]
@@ -97,6 +103,7 @@ struct CommandOutput {
     event_id: Uuid,
     revision: i32,
     resolution: Option<Resolution>,
+    life: Life,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -125,11 +132,22 @@ enum Operation {
         #[serde(default)]
         confirm_assisted: bool,
         override_final: Option<Vec<u32>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        critical: bool,
     },
     GrantTemporary {
         amount: u32,
         #[serde(default)]
         replace: bool,
+    },
+    DeathSave {
+        natural: u8,
+        total: i32,
+    },
+    CorrectDeathSaves {
+        successes: u8,
+        failures: u8,
+        stable: bool,
     },
     ConfigureRules {
         mode: Mode,
@@ -228,6 +246,7 @@ struct HpContext<'a> {
     character: CharacterAccess,
     revision: i32,
     hit_points: HitPoints,
+    life: Life,
     rules: Rules,
 }
 
@@ -263,16 +282,26 @@ impl<'a> HpContext<'a> {
 
         // Read after acquiring the character and sheet locks. A lifecycle or
         // rule change might have committed while this transaction waited.
-        let (alive, rules): (bool, Option<DbJson<Rules>>) = sqlx::query_as(
-            "SELECT COALESCE((SELECT death_state = 'alive' FROM grimoria.character_sheet_lifecycle
-                             WHERE character_id = $1), true),
-                    (SELECT configuration FROM grimoria.character_hp_rules
-                     WHERE character_id = $1 AND campaign_id = $2)",
+        let (status, stable, successes, failures, rules): (
+            String,
+            bool,
+            i16,
+            i16,
+            Option<DbJson<Rules>>,
+        ) = sqlx::query_as(
+            "SELECT COALESCE(l.death_state, 'alive'), COALESCE(l.stable, false),
+                        COALESCE(l.death_save_successes, 0::smallint), COALESCE(l.death_save_failures, 0::smallint),
+                        r.configuration
+                 FROM (SELECT $1::uuid AS character_id) AS target
+                 LEFT JOIN grimoria.character_sheet_lifecycle l USING (character_id)
+                 LEFT JOIN grimoria.character_hp_rules r ON r.character_id = target.character_id
+                     AND r.campaign_id = $2",
         )
         .bind(character)
         .bind(campaign)
         .fetch_one(&mut *tx)
         .await?;
+        let life = Life::from_status(hit_points, &status, stable, successes as u8, failures as u8);
         Ok(Self {
             tx,
             actor,
@@ -281,10 +310,11 @@ impl<'a> HpContext<'a> {
                 id: character,
                 account_id,
                 active,
-                alive,
+                alive: !matches!(life.state, life::State::Pending | life::State::Finalized),
             },
             revision,
             hit_points,
+            life,
             rules: rules.map(|DbJson(rules)| rules).unwrap_or_default(),
         })
     }
@@ -293,15 +323,21 @@ impl<'a> HpContext<'a> {
         &mut self,
         operation: &Operation,
         session: Option<Uuid>,
+        replay_possible: bool,
     ) -> Result<Option<Uuid>> {
         if operation.requires_dm() && !self.actor.is_dm {
             return Err(Problem::forbidden());
         }
+        let target = CharacterAccess {
+            alive: self.character.alive
+                || (replay_possible && self.life.state == life::State::Pending),
+            ..self.character
+        };
         policy::authorize(
             &mut self.tx,
             self.campaign,
             &self.actor,
-            &self.character,
+            &target,
             operation.policy_action(),
             session,
         )
@@ -318,11 +354,100 @@ impl<'a> HpContext<'a> {
         Ok(())
     }
 
+    async fn resolve(&mut self, operation: &Operation) -> Result<(Option<Resolution>, Life)> {
+        if !self.character.alive {
+            return Err(Problem::forbidden());
+        }
+        let resolution = match operation {
+            Operation::DeathSave { natural, total } => {
+                let (life, recovers) = self.life.record(*natural, *total).map_err(life_problem)?;
+                let resolution = if recovers {
+                    Some(
+                        resolve(
+                            self.hit_points,
+                            &Action::Heal { amount: 1 },
+                            self.rules.mode,
+                            &[],
+                        )
+                        .map_err(rule_problem)?,
+                    )
+                } else {
+                    None
+                };
+                return Ok((resolution, life));
+            }
+            Operation::CorrectDeathSaves {
+                successes,
+                failures,
+                stable,
+            } => {
+                let life = self
+                    .life
+                    .correct(*successes, *failures, *stable)
+                    .map_err(life_problem)?;
+                return Ok((None, life));
+            }
+            _ => {
+                let defenses = if matches!(
+                    operation,
+                    Operation::Damage {
+                        basis: DamageBasis::Original,
+                        override_final: None,
+                        ..
+                    }
+                ) && self.rules.mode != Mode::Manual
+                {
+                    let (species, grants): (Option<Value>, Option<Value>) = sqlx::query_as(
+                        "SELECT build->'species', evaluation->'grants'
+                         FROM grimoria.character_sheets WHERE campaign_id = $1 AND character_id = $2",
+                    )
+                    .bind(self.campaign)
+                    .bind(self.character.id)
+                    .fetch_one(&mut *self.tx)
+                    .await?;
+                    crate::platform::builder::runtime_statistics::damage_defenses(species, grants)
+                } else {
+                    Vec::new()
+                };
+                operation.resolve(self.hit_points, &self.rules, &defenses)?
+            }
+        };
+        let life = resolution.as_ref().map_or(self.life, |result| {
+            self.life.after_hit_points(result, operation.critical())
+        });
+        Ok((resolution, life))
+    }
+
     async fn save(
         &mut self,
         operation: &Operation,
         resolution: Option<&Resolution>,
+        life: Life,
     ) -> Result<i32> {
+        let previous_stable = self.life.state == life::State::Stable;
+        let stable = life.state == life::State::Stable;
+        let pending = life.state == life::State::Pending;
+        if pending
+            || stable != previous_stable
+            || life.successes != self.life.successes
+            || life.failures != self.life.failures
+        {
+            sqlx::query(
+                "INSERT INTO grimoria.character_sheet_lifecycle
+                     (character_id, death_state, stable, death_save_successes, death_save_failures)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (character_id) DO UPDATE SET death_state = EXCLUDED.death_state,
+                     stable = EXCLUDED.stable, death_save_successes = EXCLUDED.death_save_successes,
+                     death_save_failures = EXCLUDED.death_save_failures",
+            )
+            .bind(self.character.id)
+            .bind(if pending { "pending" } else { "alive" })
+            .bind(stable)
+            .bind(i16::from(life.successes))
+            .bind(i16::from(life.failures))
+            .execute(&mut *self.tx)
+            .await?;
+        }
         if let Operation::ConfigureRules { mode, defenses } = operation {
             sqlx::query(
                 "INSERT INTO grimoria.character_hp_rules (campaign_id, character_id, configuration)
@@ -374,6 +499,7 @@ async fn view(
         membership_epoch: context.actor.membership_epoch,
         session_id: effective.session_id,
         hit_points: context.hit_points,
+        life: context.life,
         mode: context.rules.mode,
         capabilities: Capabilities {
             edit_current: permission.set_current,
@@ -384,6 +510,9 @@ async fn view(
             grant_temporary: manage_hp,
             configure_rules: manage_hp,
             override_damage: manage_hp,
+            record_death_save: permission.death_save && context.life.state == life::State::Dying,
+            correct_death_saves: manage_hp
+                && matches!(context.life.state, life::State::Dying | life::State::Stable),
         },
         defenses: context.actor.is_dm.then_some(context.rules.defenses),
     };
@@ -400,16 +529,16 @@ async fn preview(
     let Json(input) = input.map_err(|_| Problem::bad("Controlla i dati dell'anteprima PF."))?;
     let mut context = HpContext::open(&pool, &headers, campaign, character, false).await?;
     context
-        .authorize(&input.operation, input.expected_session_id)
+        .authorize(&input.operation, input.expected_session_id, false)
         .await?;
     require_enrollment(&context.actor, input.expected_membership_epoch)?;
     context.require_revision(input.expected_revision)?;
+    let (resolution, life) = context.resolve(&input.operation).await?;
     let result = Preview {
         revision: context.revision,
         requires_confirmation: input.operation.needs_confirmation(context.rules.mode),
-        resolution: input
-            .operation
-            .resolve(context.hit_points, &context.rules)?,
+        resolution,
+        life,
     };
     context.tx.commit().await?;
     Ok(Json(result))
@@ -422,9 +551,10 @@ async fn command(
     input: std::result::Result<Json<CommandInput>, JsonRejection>,
 ) -> Result<Json<Value>> {
     let Json(input) = input.map_err(|_| Problem::bad("Controlla i dati del comando PF."))?;
+    super::super::runtime_timing::command("received", input.command_id, None);
     let mut context = HpContext::open(&pool, &headers, campaign, character, true).await?;
     let session_id = context
-        .authorize(&input.operation, input.expected_session_id)
+        .authorize(&input.operation, input.expected_session_id, true)
         .await?;
     require_enrollment(&context.actor, input.expected_membership_epoch)?;
     let meta = CommandMeta {
@@ -446,19 +576,23 @@ async fn command(
         return Ok(Json(result));
     }
     context.require_revision(input.expected_revision)?;
-    let resolution = input
-        .operation
-        .resolve(context.hit_points, &context.rules)?;
+    let (resolution, life) = context.resolve(&input.operation).await?;
     if input.operation.needs_confirmation(context.rules.mode) && !input.operation.confirmed() {
         return Err(conflict(
             "confirmation_required",
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
-    let revision = context.save(&input.operation, resolution.as_ref()).await?;
-    let (before, after) = input
+    let revision = context
+        .save(&input.operation, resolution.as_ref(), life)
+        .await?;
+    let (mut before, mut after) = input
         .operation
         .history(context.rules.mode, resolution.as_ref());
+    if resolution.is_some() || !matches!(input.operation, Operation::ConfigureRules { .. }) {
+        before["life"] = json!(context.life);
+        after["life"] = json!(life);
+    }
     let event_id = record_event(
         &mut context.tx,
         campaign,
@@ -479,9 +613,11 @@ async fn command(
         event_id,
         revision,
         resolution,
+        life,
     })
     .map_err(|_| Problem::internal())?;
     complete(&mut context.tx, campaign, &context.actor, &meta, &result).await?;
+    super::super::runtime_timing::command("outbox_started", meta.command_id, Some(revision));
     changed_for_character(
         &mut context.tx,
         campaign,
@@ -489,7 +625,9 @@ async fn command(
         "character.sheet_changed",
     )
     .await?;
+    super::super::runtime_timing::command("commit_started", meta.command_id, Some(revision));
     context.tx.commit().await?;
+    super::super::runtime_timing::command("committed", meta.command_id, Some(revision));
     Ok(Json(result))
 }
 
@@ -503,6 +641,8 @@ impl Operation {
             Self::Damage { .. } => "hp.damaged",
             Self::GrantTemporary { .. } => "hp.temporary_granted",
             Self::ConfigureRules { .. } => "hp.rules_configured",
+            Self::DeathSave { .. } => "hp.death_save_recorded",
+            Self::CorrectDeathSaves { .. } => "hp.death_saves_corrected",
         }
     }
 
@@ -511,6 +651,7 @@ impl Operation {
             Self::SetCurrent { .. } => HitPointAction::SetCurrent,
             Self::Heal { .. } => HitPointAction::Heal,
             Self::Damage { .. } => HitPointAction::Damage,
+            Self::DeathSave { .. } => HitPointAction::DeathSave,
             _ => return policy::Action::CurrentHp,
         };
         policy::Action::HitPoints(action)
@@ -521,11 +662,16 @@ impl Operation {
             self,
             Self::SetCurrent { .. }
                 | Self::Heal { .. }
+                | Self::DeathSave { .. }
                 | Self::Damage {
                     override_final: None,
                     ..
                 }
         )
+    }
+
+    fn critical(&self) -> bool {
+        matches!(self, Self::Damage { critical: true, .. })
     }
 
     fn needs_confirmation(&self, mode: Mode) -> bool {
@@ -550,7 +696,12 @@ impl Operation {
         )
     }
 
-    fn resolve(&self, before: HitPoints, rules: &Rules) -> Result<Option<Resolution>> {
+    fn resolve(
+        &self,
+        before: HitPoints,
+        rules: &Rules,
+        qualified_defenses: &[Defense],
+    ) -> Result<Option<Resolution>> {
         let action = match self {
             Self::SetCurrent { current } => Action::CorrectCurrent { current: *current },
             Self::SetMaximum { maximum } => Action::CorrectMaximum { maximum: *maximum },
@@ -572,8 +723,17 @@ impl Operation {
                 override_final,
                 ..
             } => {
-                return damage(before, rules, *basis, parts, override_final.as_deref()).map(Some);
+                return damage(
+                    before,
+                    rules,
+                    *basis,
+                    parts,
+                    override_final.as_deref(),
+                    qualified_defenses,
+                )
+                .map(Some);
             }
+            Self::DeathSave { .. } | Self::CorrectDeathSaves { .. } => return Ok(None),
             Self::ConfigureRules { defenses, .. } => {
                 validate_defenses(defenses)?;
                 return Ok(None);
@@ -585,13 +745,18 @@ impl Operation {
     }
 
     fn history(&self, previous_mode: Mode, resolution: Option<&Resolution>) -> (Value, Value) {
-        let Some(resolution) = resolution else {
-            let Self::ConfigureRules { mode, .. } = self else {
-                unreachable!()
-            };
-            // The sheet owner can see the current calculation mode. Configured
-            // defenses are returned only to an authorized Dungeon Master.
+        if let Self::ConfigureRules { mode, .. } = self {
+            // Configured defenses are returned only to an authorized Dungeon Master.
             return (json!({"mode": previous_mode}), json!({"mode": mode}));
+        }
+        let Some(resolution) = resolution else {
+            return (
+                json!({}),
+                match self {
+                    Self::DeathSave { natural, total } => json!({"natural":natural,"total":total}),
+                    _ => json!({}),
+                },
+            );
         };
         let before = json!({"hitPoints": resolution.before});
         let mut after = json!({"hitPoints": resolution.after});
@@ -607,6 +772,11 @@ impl Operation {
                 after["absorbedTemporary"] = json!(resolution.absorbed_temporary);
                 after["excessDamage"] = json!(resolution.excess_damage);
                 after["overridden"] = json!(override_final.is_some());
+                after["critical"] = json!(self.critical());
+            }
+            Self::DeathSave { natural, total } => {
+                after["natural"] = json!(natural);
+                after["total"] = json!(total);
             }
             Self::Heal { amount } => after["amount"] = json!(amount),
             Self::GrantTemporary { amount, replace } => {
@@ -625,6 +795,7 @@ fn damage(
     basis: DamageBasis,
     inputs: &[PartInput],
     override_final: Option<&[u32]>,
+    qualified_defenses: &[Defense],
 ) -> Result<Resolution> {
     if let Some(amounts) = override_final
         && (basis != DamageBasis::Original || amounts.len() != inputs.len())
@@ -633,14 +804,34 @@ fn damage(
             "L'override richiede un valore finale per ogni componente del danno originale.",
         ));
     }
-    let parts = inputs
-        .iter()
-        .enumerate()
-        .map(|(index, input)| DamagePart {
-            amount: override_final.map_or(input.amount, |amounts| amounts[index]),
-            damage_type: input.damage_type.typed(),
-        })
-        .collect();
+    // One damage event can be entered in several parts per type. Add those
+    // parts before applying defenses, preserving order of first appearance.
+    let mut subtotals: Vec<(DamagePart, u32)> = Vec::new();
+    for (index, input) in inputs.iter().enumerate() {
+        let damage_type = input.damage_type.typed();
+        let amount = override_final.map_or(input.amount, |amounts| amounts[index]);
+        if let Some((part, original)) = subtotals
+            .iter_mut()
+            .find(|(part, _)| part.damage_type == damage_type)
+        {
+            part.amount = part
+                .amount
+                .checked_add(amount)
+                .ok_or_else(|| rule_problem(Error::DamageOverflow))?;
+            *original = original
+                .checked_add(input.amount)
+                .ok_or_else(|| rule_problem(Error::DamageOverflow))?;
+        } else {
+            subtotals.push((
+                DamagePart {
+                    amount,
+                    damage_type,
+                },
+                input.amount,
+            ));
+        }
+    }
+    let parts = subtotals.iter().map(|(part, _)| *part).collect();
     let action = Action::Damage {
         basis: if override_final.is_some() {
             DamageBasis::Final
@@ -649,11 +840,17 @@ fn damage(
         },
         parts,
     };
-    let defenses: Vec<_> = rules.defenses.iter().copied().map(Defense::from).collect();
+    let defenses: Vec<_> = rules
+        .defenses
+        .iter()
+        .copied()
+        .map(Defense::from)
+        .chain(qualified_defenses.iter().copied())
+        .collect();
     let mut result = resolve(before, &action, rules.mode, &defenses).map_err(rule_problem)?;
     if override_final.is_some() {
-        for (part, input) in result.parts.iter_mut().zip(inputs) {
-            part.original_amount = Some(input.amount);
+        for (part, (_, original)) in result.parts.iter_mut().zip(subtotals) {
+            part.original_amount = Some(original);
         }
     }
     Ok(result)
@@ -676,6 +873,25 @@ fn validate_defenses(defenses: &[DefenseInput]) -> Result<()> {
 
 fn conflict(code: &'static str, message: &str) -> Problem {
     Problem::new(StatusCode::CONFLICT, code, message)
+}
+
+fn life_problem(error: life::Error) -> Problem {
+    match error {
+        life::Error::DeathSaveUnavailable => conflict(
+            "death_save_unavailable",
+            "Il personaggio non può effettuare un tiro salvezza contro morte.",
+        ),
+        life::Error::InvalidNaturalRoll => {
+            Problem::bad("Il risultato naturale del d20 deve essere compreso fra 1 e 20.")
+        }
+        life::Error::CorrectionUnavailable => conflict(
+            "death_save_unavailable",
+            "La correzione è disponibile quando il personaggio è a 0 PF e in vita.",
+        ),
+        life::Error::InvalidCounters => Problem::bad(
+            "Registra da 0 a 2 successi o fallimenti. La stabilizzazione azzera i contatori.",
+        ),
+    }
 }
 
 fn rule_problem(error: Error) -> Problem {

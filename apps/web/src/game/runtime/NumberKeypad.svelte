@@ -9,13 +9,22 @@
     onchange: (value: number | undefined) => void;
   } = $props();
 
+  let signPending = $state(false);
+  const digitsEntered = $derived(value === undefined ? (signPending ? '-' : '') : String(value));
+
   function allowed(text: string) {
     const number = Number(text);
-    return /^\d+$/.test(text) && Number.isSafeInteger(number) && number >= min && number <= max;
+    return /^-?\d+$/.test(text) && Number.isSafeInteger(number) && number >= min && number <= max;
   }
 
   function enterDigits(text: string) {
+    if (text === '-' && min < 0) {
+      signPending = true;
+      onchange(undefined);
+      return true;
+    }
     if (text && !allowed(text)) return false;
+    signPending = false;
     onchange(text ? Number(text) : undefined);
     return true;
   }
@@ -26,18 +35,22 @@
     <div class="keypad">
       <div class="readout">
         <input aria-label={label} type="text" inputmode="none" autocomplete="off" {placeholder}
-          value={value ?? ''} oninput={({ currentTarget }) => {
-            if (!enterDigits(currentTarget.value)) currentTarget.value = String(value ?? '');
+          value={digitsEntered} oninput={({ currentTarget }) => {
+            if (!enterDigits(currentTarget.value)) currentTarget.value = digitsEntered;
           }} />
 
       </div>
       <div class="digits">
         {#each [1,2,3,4,5,6,7,8,9,0] as digit}
-          <button type="button" class:zero={digit === 0} onclick={() => enterDigits(String(value ?? '') + digit)}
-            disabled={!allowed(String(value ?? '') + digit)}>{digit}</button>
+          {#if digit === 0 && min < 0}
+            <button type="button" aria-label="Cambia segno" disabled={value !== undefined && !allowed(String(-value))}
+              onclick={() => enterDigits(value === undefined ? (signPending ? '' : '-') : String(-value))}>±</button>
+          {/if}
+          <button type="button" class:zero={digit === 0} onclick={() => enterDigits(digitsEntered + digit)}
+            disabled={!allowed(digitsEntered + digit)}>{digit}</button>
         {/each}
-        <button type="button" class="erase" aria-label="Cancella ultima cifra" disabled={value === undefined}
-          onclick={() => enterDigits(String(value ?? '').slice(0, -1))}>
+        <button type="button" class="erase" aria-label="Cancella ultima cifra" disabled={!digitsEntered}
+          onclick={() => enterDigits(digitsEntered.slice(0, -1))}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 5h12v14H9l-7-7zM11 9l6 6m0-6-6 6"/>
           </svg>

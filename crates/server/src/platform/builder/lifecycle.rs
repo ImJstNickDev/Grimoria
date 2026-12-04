@@ -14,6 +14,7 @@ use super::storage::{self, Sheet, Viewer};
 use crate::platform::{
     Problem, Result,
     events::{audit, changed_for, invalidate},
+    game::{self, GameEvent},
 };
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -365,6 +366,16 @@ async fn death(
         return command.response().await;
     }
     command.ensure_active()?;
+    if next == DeathState::Alive {
+        sqlx::query(
+            "UPDATE grimoria.character_sheet_lifecycle
+             SET death_save_successes = 0, death_save_failures = 0, stable = false
+             WHERE character_id = $1",
+        )
+        .bind(character)
+        .execute(&mut *command.tx)
+        .await?;
+    }
     command.lifecycle.death_state = next;
     let finalized = next == DeathState::Finalized;
     let canceled = if finalized {
@@ -386,6 +397,23 @@ async fn death(
             finalized,
         )
         .await?;
+    let actor = game::enroll(&mut command.tx, campaign, command.viewer.account, true).await?;
+    let session_id = game::live_session(&mut command.tx, campaign).await?;
+    game::record_event(
+        &mut command.tx,
+        campaign,
+        &actor,
+        GameEvent {
+            kind: action,
+            session_id,
+            character_id: Some(character),
+            command_id: None,
+            before: json!({"deathState": previous, "status": command.sheet.status}),
+            after: json!({"deathState": next, "status": if finalized { "archived" } else { "active" }}),
+            disclosure: None,
+        },
+    )
+    .await?;
     command.response().await
 }
 

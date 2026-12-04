@@ -1,8 +1,7 @@
 <script lang="ts">
-  import Icon, { type IconName } from '../../src/ui/Icon.svelte';
-  import type { Pool } from './capabilities';
+  import Icon, { type IconName } from '../../ui/Icon.svelte';
 
-  let { pool, current, icon = 'slot-diamond' }: { pool: Pool; current: number; icon?: IconName } = $props();
+  let { pool, current, icon = 'slot-diamond' }: { pool: {max: number}; current: number; icon?: IconName } = $props();
 </script>
 
 <span class="counter" class:empty={current === 0}>

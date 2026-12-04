@@ -11,6 +11,9 @@ use super::{
     Notification, Problem, Result, active_scope, auth, inbox, query_value, read_transaction,
 };
 
+use crate::platform::runtime_timing;
+
+pub(crate) const WAKE_CHANNEL: &str = "grimoria_outbox";
 const MAX_REPLAY_EVENTS: usize = 128;
 const PROJECTION_CHANGED: &str = "projection.changed";
 const NOTIFICATIONS_CHANGED: &str = "notifications.changed";
@@ -65,6 +68,7 @@ async fn append(
     recipient: Option<Uuid>,
     kind: &str,
 ) -> Result<()> {
+    let cursor = Uuid::new_v4();
     let inserted = sqlx::query(
         "WITH campaign_scope AS (
             SELECT id FROM grimoria.campaigns WHERE id = $1 FOR KEY SHARE
@@ -78,19 +82,25 @@ async fn append(
               WHERE $3::uuid IS NULL OR EXISTS (SELECT 1 FROM recipient_scope)
             ON CONFLICT (campaign_id) DO UPDATE SET sequence = clock.sequence + 1
             RETURNING sequence
+         ), appended AS (
+            INSERT INTO grimoria.outbox_events (cursor, campaign_id, sequence, recipient_id, kind)
+              SELECT $2, $1, sequence, $3, $4 FROM next_sequence
+            RETURNING campaign_id, recipient_id
          )
-         INSERT INTO grimoria.outbox_events (cursor, campaign_id, sequence, recipient_id, kind)
-           SELECT $2, $1, sequence, $3, $4 FROM next_sequence",
+         SELECT pg_notify($5, campaign_id::text || ':' || COALESCE(recipient_id::text, ''))
+         FROM appended",
     )
     .bind(campaign)
-    .bind(Uuid::new_v4())
+    .bind(cursor)
     .bind(recipient)
     .bind(kind)
+    .bind(WAKE_CHANNEL)
     .execute(&mut **tx)
     .await?;
     if inserted.rows_affected() != 1 {
         return Err(Problem::missing());
     }
+    runtime_timing::cursor("outbox_appended", cursor, runtime_timing::now());
     Ok(())
 }
 

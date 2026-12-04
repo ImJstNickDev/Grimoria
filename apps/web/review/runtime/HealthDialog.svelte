@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { damageDraft, damageTypeKeys, damageTypes, hpInteger, maxHitPoints } from '../../src/game/hp-model';
   import type { DamageDraftPart, DamageType, Defense } from '../../src/game/hp-model';
-  import NumberKeypad from './NumberKeypad.svelte';
+  import NumberKeypad from '../../src/game/runtime/NumberKeypad.svelte';
   import Icon, { type IconName } from '../../src/ui/Icon.svelte';
 
   type Operation = 'damage' | 'heal' | 'temporary';

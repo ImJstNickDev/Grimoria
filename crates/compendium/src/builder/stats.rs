@@ -9,6 +9,8 @@ use super::{
     ModifierOperation,
 };
 
+pub(super) mod runtime;
+
 const ABILITIES: [&str; 6] = ["str", "dex", "con", "int", "wis", "cha"];
 const POINT_BUY_COSTS: [i32; 8] = [0, 1, 2, 3, 4, 5, 7, 9];
 const STANDARD_ARRAY: [i32; 6] = [8, 10, 12, 13, 14, 15];
@@ -203,6 +205,7 @@ pub struct DerivedStatistics {
     pub(super) references: BTreeSet<EntryRef>,
 }
 
+#[derive(Clone)]
 struct SourcedModifier<'a> {
     source: &'a EntryRef,
     level: u8,

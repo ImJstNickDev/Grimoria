@@ -6,6 +6,7 @@
   import { damageTypes, defenseKinds, hpInteger, ruleModes } from './hp-model';
   import type { DamageResolution, DefenseKind, HitPointValues, RuleMode } from './hp-model';
 
+  type ResourceBalance = {resourceId: string; current: number; maximum: number};
   type HistoryState = {
     hitPoints?: HitPointValues;
     mode?: RuleMode;
@@ -16,6 +17,16 @@
     absorbedTemporary?: number;
     excessDamage?: number;
     overridden?: boolean;
+    life?: { state: keyof typeof lifeLabels; successes: number; failures: number };
+    natural?: number;
+    total?: number;
+    critical?: boolean;
+    resourceId?: string;
+    current?: number;
+    maximum?: number;
+    resources?: ResourceBalance[];
+    available?: boolean;
+    excess?: boolean;
   };
   type Entry = {
     id: string;
@@ -43,12 +54,36 @@
     'hp.temporary_corrected': 'PF temporanei corretti',
     'hp.healed': 'Cura ricevuta',
     'hp.damaged': 'Danno subito',
+    'hp.death_save_recorded': 'Tiro salvezza contro morte',
+    'hp.death_saves_corrected': 'Tiri contro morte corretti',
+    'character.death.declare': 'Morte in attesa di conferma',
+    'character.death.reverse': 'Dichiarazione di morte revocata',
+    'character.death.finalize': 'Morte confermata e personaggio archiviato',
+    'character.hit_dice.transcribed': 'Dadi vita trascritti',
     'hp.temporary_granted': 'PF temporanei concessi',
     'hp.rules_configured': 'Calcolo dei danni aggiornato',
     'character.disclosure.granted': 'Dato divulgato',
     'character.disclosure.revoked': 'Divulgazione revocata',
     'character.illustration.updated': 'Illustrazione della scheda aggiornata',
     'character.illustration.removed': 'Illustrazione della scheda rimossa',
+    'character.resource_spent': 'Risorsa utilizzata',
+    'character.resource_recovered': 'Risorsa recuperata',
+    'character.resource_corrected': 'Risorsa corretta',
+    'character.resource_converted': 'Conversione di risorse',
+    'character.resource_conversion_recovered': 'Conversione recuperata',
+    'character.inspiration_granted': 'Ispirazione eroica concessa',
+    'character.inspiration_spent': 'Ispirazione eroica utilizzata',
+    'character.inspiration_assigned': 'Ispirazione in eccedenza assegnata',
+    'character.inspiration_received': 'Ispirazione eroica ricevuta',
+    'character.inspiration_discarded': 'Ispirazione in eccedenza scartata',
+    'character.favorite_changed': 'Preferito offensivo aggiornato',
+  };
+  const lifeLabels = {
+    healthy: 'In vita',
+    dying: 'Tiri salvezza contro morte',
+    stable: 'Stabilizzato',
+    pending: 'Morte in attesa di conferma',
+    finalized: 'Morte confermata',
   };
   const disclosureLabels: Record<string, string> = {name: 'Nome', illustration: 'Illustrazione', class: 'Classe', level: 'Livello'};
 
@@ -140,10 +175,21 @@
                 </p>
               {/if}
               {#if amount}<p>{amount}</p>{/if}
+              {#if entry.kind === 'hp.death_save_recorded' && after.natural !== undefined && after.total !== undefined}
+                <p>D20 naturale {after.natural} · Totale {after.total}</p>
+              {/if}
+              {#if after.life && (after.life.state !== before?.life?.state || after.life.successes !== before?.life?.successes || after.life.failures !== before?.life?.failures)}
+                <p>{lifeLabels[after.life.state]}
+                  {#if after.life.state === 'dying' || after.life.state === 'pending'}
+                    · Successi {after.life.successes}/3 · Fallimenti {after.life.failures}/3
+                  {/if}
+                </p>
+              {/if}
               {#if entry.kind === 'hp.rules_configured' && after.mode && Object.hasOwn(ruleModes, after.mode)}
                 <p>{before?.mode && Object.hasOwn(ruleModes, before.mode) ? `${ruleModes[before.mode]} → ` : ''}{ruleModes[after.mode]}</p>
               {/if}
               {#if entry.kind === 'hp.damaged'}
+                {#if after.critical}<p>Colpo critico</p>{/if}
                 {#if after.overridden}<p>Valori finali decisi dal Dungeon Master</p>{/if}
                 {#if after.parts?.length}
                   <ul class="history-parts">
@@ -161,6 +207,17 @@
               {/if}
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.disclosure.') && entry.after?.field && Object.hasOwn(disclosureLabels, entry.after.field)}
               <p>{disclosureLabels[entry.after.field]}</p>
+            {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.resource_')}
+              {#if entry.before?.resourceId && entry.after?.resourceId === entry.before.resourceId}
+                <p>{entry.before.current} / {entry.before.maximum} → {entry.after.current} / {entry.after.maximum}</p>
+              {:else if entry.before?.resources && entry.after?.resources}
+                {#each entry.before.resources as before (before.resourceId)}
+                  {@const after = entry.after?.resources?.find(row => row.resourceId === before.resourceId)}
+                  {#if after}<p>{before.current} / {before.maximum} → {after.current} / {after.maximum}</p>{/if}
+                {/each}
+              {/if}
+            {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.inspiration_') && entry.after}
+              <p>{entry.after.available ? 'Disponibile' : 'Assente'}{entry.after.excess ? ' · Concessione in eccedenza' : ''}</p>
             {/if}
           </li>
         {/each}

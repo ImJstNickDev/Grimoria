@@ -5,6 +5,7 @@
   import { kindLabel } from '../catalog/homebrew/fields/schema';
   import { abilityLabels } from './labels';
   import type { CatalogOption, EntryRef } from './api';
+  import { hitDiceTypes } from './transcription';
   import type { Transcription } from './transcription';
 
   let {
@@ -141,7 +142,9 @@
     value = { ...value, resources: replaceRow(value.resources, resource.id, {
       kind: next,
       name: next === 'custom' ? '' : undefined,
-      slotLevel: next === 'custom' ? undefined : resource.slotLevel ?? 1,
+      slotLevel: next === 'spellSlot' || next === 'pactSlot' ? resource.slotLevel ?? 1 : undefined,
+      die: next === 'hitDie' ? resource.die ?? hitDiceTypes.find(die =>
+        !value.resources.some(other => other.id !== resource.id && other.kind === 'hitDie' && other.die === die)) : undefined,
     }) };
   }
 
@@ -335,6 +338,7 @@
               <option value="custom">Risorsa personalizzata</option>
               <option value="spellSlot">Slot incantesimo</option>
               <option value="pactSlot">Slot di Magia del Patto</option>
+              <option value="hitDie">Dadi vita</option>
             </select>
           </label>
           {#if resource.kind === 'custom'}
@@ -342,6 +346,18 @@
               Nome
               <input type="text" autocomplete="off" data-op-ignore required bind:value={() => resource.name,
                 name => value = { ...value, resources: replaceRow(value.resources, resource.id, { name }) }} />
+            </label>
+          {:else if resource.kind === 'hitDie'}
+            <label class="shell-field">
+              Tipo di dado vita
+              <select required bind:value={() => resource.die,
+                die => value = { ...value, resources: replaceRow(value.resources, resource.id, { die }) }}>
+                <option value={undefined} disabled>Scegli un dado</option>
+                {#each hitDiceTypes as die}
+                  <option value={die} disabled={value.resources.some(other =>
+                    other.id !== resource.id && other.kind === 'hitDie' && other.die === die)}>{die}</option>
+                {/each}
+              </select>
             </label>
           {:else}
             <label class="shell-field">
@@ -352,7 +368,7 @@
           {/if}
           <label class="shell-field">
             Massimo
-            <input type="number" min="0" max={maximumCount} required bind:value={() => resource.maximum,
+            <input type="number" min={resource.kind === 'hitDie' ? 1 : 0} max={resource.kind === 'hitDie' ? value.level : maximumCount} required bind:value={() => resource.maximum,
               maximum => value = { ...value, resources: replaceRow(value.resources, resource.id, { maximum }) }} />
           </label>
           <label class="shell-field">

@@ -1,4 +1,5 @@
-.campaign-page:has(.game-sheet) > h2 {
+.campaign-page:has(.game-sheet) > h2,
+.game-sheet .sheet-sr-only {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -7,172 +8,52 @@
   white-space: nowrap;
 }
 
+.campaign-page:has(.game-sheet),
 .game-sheet {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.game-sheet {
+  gap: 0;
+}
+
+.runtime-sheet-back {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.game-sheet .companion-page {
+  margin-inline: calc(-1 * var(--workspace-left)) calc(-1 * var(--workspace-right));
+  width: auto;
+  min-inline-size: 0;
+  padding-block-end: 0;
+  min-block-size: auto;
+}
+
+.game-sheet .companion-page.no-art {
+  --art-rail: 0px;
+  --art-height: 0px;
+}
+
+.game-sheet .companion-page.no-art .pinned-content .hero.compact {
+  margin-inline-start: 0;
+}
+
+.game-sheet .companion-page.no-art .chapter-title::after {
+  background: linear-gradient(90deg, var(--accent), transparent);
+  mask-image: none;
+  align-self: center;
+  height: 1px;
+}
+
+.runtime-panel {
+  min-inline-size: 0;
+}
+
+.runtime-sheet-management {
+  display: grid;
   gap: var(--density-gap, var(--campaign-gap));
-}
-
-.game-sheet-header {
-  align-self: start;
-  display: grid;
-  gap: var(--space-2);
-  min-inline-size: 0;
-  padding: var(--density-padding) var(--campaign-inset);
-  border: 1px solid var(--border);
-  border-block-end-color: var(--border-strong);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.game-sheet-header.game-sheet-sticky {
-  position: sticky;
-  inset-block-start: env(safe-area-inset-top, 0px);
-  z-index: var(--layer-sticky);
-}
-
-.game-sheet-identity p {
-  margin: var(--space-1) 0 0;
-  overflow-wrap: anywhere;
-}
-
-.game-sheet-title {
-  margin: 0;
-  font: var(--section-size)/var(--section-line-height) var(--heading);
-  overflow-wrap: anywhere;
-}
-
-.game-sheet-quick {
-  display: grid;
-  gap: var(--space-1) var(--space-4);
-  min-inline-size: 0;
-}
-
-.game-sheet-quick > * {
-  min-inline-size: 0;
-}
-
-.game-sheet-metrics {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1);
-  margin: 0;
-}
-
-.game-sheet-metrics > div {
-  min-inline-size: 0;
-  padding-inline: var(--space-2);
-  border-inline-start: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-
-.game-sheet-metrics dt,
-.game-sheet-origins dt {
-  color: var(--muted);
-  font-size: var(--caption-size);
-}
-
-.game-sheet-metrics dd {
-  margin: var(--space-1) 0 0;
-  font-weight: var(--weight-semibold);
-  font-variant-numeric: var(--numeric);
-}
-
-.game-sheet-metrics .game-sheet-unavailable {
-  color: var(--muted);
-  font-size: var(--caption-size);
-  font-weight: var(--weight-regular);
-}
-
-.game-sheet-effects dd {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.game-sheet-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-1);
-  min-inline-size: 0;
-  padding: var(--space-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-
-.game-sheet-tabs > button {
-  min-block-size: var(--control-min, 2.75rem);
-  min-inline-size: 0;
-  padding: var(--space-1);
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--muted);
-  font: var(--weight-semibold) var(--label-size)/var(--label-line-height) var(--sans);
-  overflow-wrap: anywhere;
-}
-
-.game-sheet-tabs > button:hover {
-  background: var(--raised);
-  color: var(--ink);
-}
-
-.game-sheet-tabs > button[aria-selected='true'] {
-  border-color: var(--border-strong);
-  background: var(--selection);
-  color: var(--on-selection);
-}
-
-.game-sheet-tabs > button[aria-selected='true']:focus-visible {
-  outline-color: currentColor;
-  outline-offset: calc(-1 * var(--focus-offset));
-}
-
-.game-sheet .builder-sheet-grid {
-  align-items: start;
-}
-
-.game-sheet-panel:not([hidden]) {
-  display: grid;
-  align-content: start;
-  min-inline-size: 0;
-  gap: var(--density-gap, var(--campaign-gap));
-}
-
-.game-sheet :is(.game-sheet-tabs > button, .game-sheet-panel, .game-sheet-panel :is(button, input, select, textarea, a, summary)) {
-  scroll-margin-block-start: calc(var(--sheet-sticky-height) + env(safe-area-inset-top, 0px) + var(--space-3));
-}
-
-.game-sheet-origins,
-.game-sheet-origins dd {
-  margin: 0;
-}
-
-.game-sheet-origins > div {
-  display: grid;
-  grid-template-columns: minmax(4.5rem, 30%) minmax(0, 1fr);
-  gap: var(--space-1);
-  align-items: baseline;
-  padding-block: var(--space-1);
-  border-block-start: 1px solid var(--border);
-}
-
-.game-sheet-origins dd {
-  overflow-wrap: anywhere;
-}
-
-.game-sheet-reference {
-  text-align: start;
-  padding-inline: var(--space-1);
-}
-
-.game-sheet-reference-list > li {
-  padding-block: var(--space-1);
-}
-
-.game-sheet-reference-list p {
-  margin: 0 0 var(--space-2);
+  margin-block-start: var(--space-6);
 }
 
 .game-sheet-portrait {
@@ -181,55 +62,4 @@
   object-fit: contain;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-}
-
-@media (max-width: 42rem) {
-  .game-sheet-effects dd {
-    font-size: var(--label-size);
-  }
-}
-
-@media (min-width: 42rem) {
-  .game-sheet-header {
-    gap: var(--density-gap);
-    padding-block: var(--campaign-inset);
-  }
-
-  .game-sheet-title {
-    font: var(--heading-size)/var(--heading-line-height) var(--heading);
-  }
-
-  .game-sheet-metrics {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .game-sheet-metrics > div {
-    padding: var(--space-1) var(--space-2);
-  }
-
-  .game-sheet-quick {
-    grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr);
-    align-items: start;
-  }
-
-  .game-sheet-tabs {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 17rem) {
-  .game-sheet-metrics {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .game-sheet-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (forced-colors: active) {
-  .game-sheet-tabs > button[aria-selected='true'] {
-    border-color: Highlight;
-    color: Highlight;
-  }
 }

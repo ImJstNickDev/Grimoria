@@ -1,6 +1,6 @@
 <script lang="ts">
-  import NumberKeypad from './NumberKeypad.svelte';
-  import ReviewDialog from './ReviewDialog.svelte';
+  import NumberKeypad from '../../src/game/runtime/NumberKeypad.svelte';
+  import ReviewDialog from '../../src/game/runtime/CompanionDialog.svelte';
 
   type Outcome = {
     total: number;

@@ -1,5 +1,12 @@
 import { io, type Socket } from 'socket.io-client';
 
+declare global {
+  interface Window {
+    grimoriaRuntimeTiming?: (phase: 'invalidation', cursor: string) => void;
+  }
+}
+
+
 export type LiveNotification = { id: string; senderName: string; message: string; createdAt: string };
 export type LivePlayer = { accountId: string; displayName: string };
 export type LiveCheckpoint = { sessionId: string | null; cursor: string | null };
@@ -174,6 +181,9 @@ export function createLiveClient({
       if (seen.has(event.cursor)) continue;
       seen.add(event.cursor);
       kinds.add(event.kind);
+      if (event.kind === 'character.sheet_changed' && typeof window !== 'undefined') {
+        window.grimoriaRuntimeTiming?.('invalidation', event.cursor);
+      }
       if (seen.size > replayHistoryLimit) {
         const oldest = seen.values().next().value;
         if (oldest) seen.delete(oldest);

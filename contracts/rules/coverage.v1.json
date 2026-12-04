@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "release": "0.5.0",
+  "release": "0.5.1",
   "sources": {
     "core-2024": {
       "revision": "SRD 5.2.1",
@@ -10,6 +10,11 @@
       "revision": "1.3.0",
       "reference": "../compendium/manual-verification.md",
       "privateEvidence": "verifiche/hit-points-v0.5.0.json"
+    },
+    "character-runtime-table-packs": {
+      "revision": "Builder 1.3.0, riferimento alla revisione della singola voce",
+      "reference": "../compendium/manual-verification.md",
+      "privateEvidence": "verifiche/character-runtime-v0.5.1.json"
     }
   },
   "mechanics": [
@@ -77,9 +82,11 @@
     },
     {
       "id": "hp.pack-character-defense-activation",
-      "state": "manual-uncovered",
-      "sources": ["core-2024", "table-packs"],
-      "tests": []
+      "state": "automatic",
+      "sources": ["core-2024", "character-runtime-table-packs"],
+      "tests": ["runtime_defenses_require_qualified_revisions_and_apply_through_hit_points"],
+      "integrationTests": ["game_hp_pack_resistance_applies_once_and_its_source_follows_visibility"],
+      "limit": "Attive per le resistenze permanenti con riferimento qualificato e i modificatori tipizzati già validati. Attivazioni temporanee, sintonia e condizioni prive di dati meccanici restano al tavolo."
     },
     {
       "id": "hp.damage-rules-beyond-typed-defenses",
@@ -88,16 +95,82 @@
       "tests": []
     },
     {
-      "id": "hp.death-saves-and-automatic-death",
+      "id": "resources.transcribed-hit-dice",
+      "state": "interactive",
+      "sources": ["core-2024"],
+      "behavior": "A transcription records one current and maximum balance per known die type. Total recorded capacity cannot exceed character level. Il Dungeon Master can add or correct the typed balances on existing active transcribed sheets. Custom resources retain their identifiers and names.",
+      "integrationTests": ["transcription_records_typed_hit_dice_without_guessing_from_custom_names"]
+    },
+    {
+      "id": "hp.damage-input-subtotals",
+      "state": "automatic",
+      "sources": ["core-2024"],
+      "behavior": "The HP service combines components by damage type, including unspecified damage, before applying typed defenses once and consuming temporary HP.",
+      "integrationTests": ["game_stability_and_temporary_hp_resolve_with_compound_type_subtotals"]
+    },
+    {
+      "id": "hp.death-saving-throw",
+      "state": "interactive",
+      "sources": ["core-2024"],
+      "behavior": "At 0 HP a permitted player or Dungeon Master records both the natural d20 and the adjusted total. Natural 1 grants two failures; natural 20 restores 1 HP.",
+      "tests": ["the_natural_die_and_modified_total_are_independent"],
+      "integrationTests": ["game_death_saves_keep_the_natural_die_retry_and_archival_distinct"]
+    },
+    {
+      "id": "hp.stabilization",
+      "state": "automatic",
+      "sources": ["core-2024"],
+      "behavior": "Three successes stabilize the character and reset both counters. Regaining actual HP resets both counters. Temporary HP leaves the life state unchanged. Il Dungeon Master can manually record stabilization or adjust the counters while the character is at 0 HP.",
+      "tests": ["stabilization_and_recovery_clear_both_counters"],
+      "integrationTests": ["game_stability_and_temporary_hp_resolve_with_compound_type_subtotals"]
+    },
+    {
+      "id": "hp.damage-at-zero-and-massive-damage",
+      "state": "automatic",
+      "sources": ["core-2024"],
+      "behavior": "Damage after defenses at 0 HP adds a failure, or two on a reported critical hit. Damage remaining after temporary and current HP that equals the maximum HP or exceeds it marks the character pending a decision.",
+      "tests": ["damage_at_zero_and_massive_damage_never_archive_automatically"],
+      "integrationTests": ["game_death_saves_keep_the_natural_die_retry_and_archival_distinct", "game_stability_and_temporary_hp_resolve_with_compound_type_subtotals"]
+    },
+    {
+      "id": "character.death-confirmation",
+      "state": "interactive",
+      "sources": ["core-2024"],
+      "behavior": "A third failure or massive damage leaves the active character pending. Il Dungeon Master can reverse the pending outcome or confirm death and archive it in the existing lifecycle command.",
+      "integrationTests": ["game_death_saves_keep_the_natural_die_retry_and_archival_distinct", "only_the_dm_can_finalize_a_pending_death_and_free_the_active_slot"]
+    },
+    {
+      "id": "hp.stabilized-timed-recovery-and-revival",
       "state": "manual-uncovered",
       "sources": ["core-2024"],
-      "tests": []
+      "behavior": "Time-based recovery for a stable creature is recorded with an authorized HP correction or heal after the table resolves it. Revival after finalized death and effects reducing maximum HP to zero are adjudicated at the table. The Dungeon Master may declare death through the lifecycle command."
     },
     {
       "id": "hp.creature-stat-block-defenses",
       "state": "not-applicable",
       "sources": ["table-packs"],
       "tests": []
+    },
+    {
+      "id": "character.fundamental-statistics",
+      "state": "automatic",
+      "sources": ["core-2024", "character-runtime-table-packs"],
+      "tests": ["runtime_build_derives_all_checks_from_guided_or_transcribed_scores", "runtime_size_projects_known_lineage_and_preserves_unresolved_choices", "stats_replay_keeps_stacking_provenance_and_changes_only_dependent_values"],
+      "limit": "Una trascrizione incompleta conserva i punteggi dichiarati e segnala i totali con competenze non registrate. La CA rimane indeterminata se manca una determinazione qualificata dell’equipaggiamento o un valore approvato. Una scelta di taglia senza esito esplicito rimane indeterminata."
+    },
+    {
+      "id": "character.skill-save-initiative-perception-modifiers",
+      "state": "automatic",
+      "sources": ["core-2024", "character-runtime-table-packs"],
+      "tests": ["runtime_build_derives_all_checks_from_guided_or_transcribed_scores", "runtime_bard_rules_resilient_and_perception_keep_sources_and_overrides", "legacy_snapshot_overrides_survive_and_unrecorded_proficiencies_stay_unverified"],
+      "limit": "Maestria, mezza competenza e altre fonti si applicano ai soli tiri qualificati. Modificatori contestuali o dipendenti da sintonia, bersaglio o stato di combattimento richiedono dati ulteriori."
+    },
+    {
+      "id": "character.unqualified-passive-defenses-and-statistics",
+      "state": "manual-uncovered",
+      "sources": ["character-runtime-table-packs"],
+      "tests": ["runtime_defenses_require_qualified_revisions_and_apply_through_hit_points"],
+      "limit": "Il corpus contiene capacità espresse solo in descrizioni. Compatibilità, variante o revisione nuova richiedono qualifica esplicita, anche se la voce è consultabile."
     }
   ]
 }

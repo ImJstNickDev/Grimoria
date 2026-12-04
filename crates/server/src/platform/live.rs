@@ -1,7 +1,7 @@
 //! The Socket.IO transport for authenticated campaign views and commands.
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -20,15 +20,16 @@ use socketioxide::{
     handler::ConnectHandler,
     socket::Sid,
 };
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgListener};
 use time::OffsetDateTime;
 use tokio::{
-    sync::Mutex as AsyncMutex,
+    sync::{Mutex as AsyncMutex, broadcast},
+    task::JoinHandle,
     time::{Instant, MissedTickBehavior, interval_at},
 };
 use uuid::Uuid;
 
-use super::{Problem, Result, auth, events, origin_allowed, people};
+use super::{Problem, Result, auth, events, origin_allowed, people, runtime_timing};
 
 const PROTOCOL_VERSION: u8 = 1;
 const PRESENCE_LEASE: Duration = Duration::from_secs(30);
@@ -42,6 +43,7 @@ pub fn routes(db: PgPool) -> Router<PgPool> {
         .build_svc();
     let live = Live {
         db,
+        delivery: Arc::new(DeliverySignals::new()),
         devices: Arc::new(Mutex::new(HashMap::new())),
     };
     io.ns(
@@ -85,7 +87,88 @@ async fn transport_boundary(request: Request, next: Next) -> Response {
 #[derive(Clone)]
 struct Live {
     db: PgPool,
+    delivery: Arc<DeliverySignals>,
     devices: Arc<Mutex<HashMap<Sid, OnlineDevice>>>,
+}
+
+#[derive(Clone, Copy)]
+struct Wake {
+    campaign: Uuid,
+    recipient: Option<Uuid>,
+}
+
+impl Wake {
+    fn from_payload(payload: &str) -> Option<Self> {
+        let (campaign, recipient) = payload.split_once(':')?;
+        Some(Self {
+            campaign: campaign.parse().ok()?,
+            recipient: if recipient.is_empty() {
+                None
+            } else {
+                Some(recipient.parse().ok()?)
+            },
+        })
+    }
+
+    fn concerns(self, subscription: &Subscription) -> bool {
+        self.campaign == subscription.campaign_id
+            && self
+                .recipient
+                .is_none_or(|account| account == subscription.account_id)
+    }
+}
+
+struct DeliverySignals {
+    sender: broadcast::Sender<Wake>,
+    listener: OnceLock<JoinHandle<()>>,
+}
+
+impl DeliverySignals {
+    fn new() -> Self {
+        Self {
+            sender: broadcast::channel(128).0,
+            listener: OnceLock::new(),
+        }
+    }
+
+    fn subscribe(&self, db: PgPool) -> broadcast::Receiver<Wake> {
+        let receiver = self.sender.subscribe();
+        if std::env::var("GRIMORIA_REALTIME_WAKE").as_deref() != Ok("0") {
+            self.listener
+                .get_or_init(|| tokio::spawn(listen_for_outbox(db, self.sender.clone())));
+        }
+        receiver
+    }
+}
+
+impl Drop for DeliverySignals {
+    fn drop(&mut self) {
+        if let Some(listener) = self.listener.get() {
+            listener.abort();
+        }
+    }
+}
+
+async fn listen_for_outbox(db: PgPool, sender: broadcast::Sender<Wake>) {
+    // Notifications only wake a durable read. The timer still handles missed
+    // notifications, idle presence updates, and authorization changes.
+    loop {
+        let result = async {
+            let mut listener = PgListener::connect_with(&db).await?;
+            listener.listen(events::WAKE_CHANNEL).await?;
+            loop {
+                let notification = listener.recv().await?;
+                if let Some(wake) = Wake::from_payload(notification.payload()) {
+                    let _ = sender.send(wake);
+                }
+            }
+        }
+        .await;
+        if matches!(result, Err::<(), _>(sqlx::Error::PoolClosed)) {
+            return;
+        }
+        tokio::time::sleep(DELIVERY_INTERVAL).await;
+    }
 }
 
 struct OnlineDevice {
@@ -181,6 +264,7 @@ struct Scope {
 
 struct Subscription {
     campaign_id: Uuid,
+    account_id: Uuid,
     scope: Scope,
     sync: events::Sync,
     expires: Instant,
@@ -255,15 +339,24 @@ impl Connection {
         });
 
         let socket = socket.clone();
+        let mut wakeups = self.live.delivery.subscribe(self.live.db.clone());
         tokio::spawn(async move {
             let mut time = interval_at(Instant::now() + DELIVERY_INTERVAL, DELIVERY_INTERVAL);
             time.set_missed_tick_behavior(MissedTickBehavior::Skip);
             loop {
-                time.tick().await;
+                let wake = tokio::select! {
+                    biased;
+                    _ = time.tick() => None,
+                    wake = wakeups.recv() => match wake {
+                        Ok(wake) => Some(wake),
+                        Err(broadcast::error::RecvError::Lagged(_)) => None,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                };
                 if !socket.connected() {
                     break;
                 }
-                self.deliver(&socket).await;
+                self.deliver(&socket, wake).await;
             }
         });
     }
@@ -288,6 +381,7 @@ impl Connection {
                 actor.id,
                 Subscription {
                     campaign_id: input.campaign_id,
+                    account_id: actor.id,
                     scope,
                     sync,
                     expires: Instant::now() + PRESENCE_LEASE,
@@ -379,8 +473,14 @@ impl Connection {
         })
     }
 
-    async fn deliver(&self, socket: &SocketRef) {
+    async fn deliver(&self, socket: &SocketRef, wake: Option<Wake>) {
+        let started_at = runtime_timing::now();
         let mut current = self.subscription.lock().await;
+        if let Some(wake) = wake
+            && !current.as_ref().is_some_and(|sub| wake.concerns(sub))
+        {
+            return;
+        }
         let actor = match auth::authenticate(&self.live.db, &socket.req_parts().headers).await {
             Ok(actor) => actor,
             Err(problem) if problem.status == StatusCode::UNAUTHORIZED => {
@@ -424,6 +524,7 @@ impl Connection {
         };
         let new_scope = scope != sub.scope;
         let cursor = (!new_scope).then_some(sub.sync.cursor).flatten();
+        let sync_started_at = runtime_timing::now();
         let sync = match events::sync(
             &self.live.db,
             campaign_id,
@@ -443,6 +544,7 @@ impl Connection {
                 return;
             }
         };
+        let sync_finished_at = runtime_timing::now();
         let changed = new_scope
             || sync.cursor != sub.sync.cursor
             || sync.notifications != sub.sync.notifications;
@@ -459,8 +561,15 @@ impl Connection {
                 session_id: scope.session_id,
                 sync: &sync,
             };
+            let emit_at = runtime_timing::now();
             if socket.emit("sync", &delivery).is_err() {
                 return;
+            }
+            for event in &sync.events {
+                runtime_timing::cursor("delivery_started", event.cursor, started_at);
+                runtime_timing::cursor("sync_started", event.cursor, sync_started_at);
+                runtime_timing::cursor("sync_finished", event.cursor, sync_finished_at);
+                runtime_timing::cursor("socket_emit", event.cursor, emit_at);
             }
             if sync.mode == "snapshot" {
                 sub.roster = None;

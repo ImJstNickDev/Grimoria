@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { checkTotal, proficiencyLabels, signed, type CheckStat } from './fixture';
+  import { proficiencyLabels, signed, type CompanionCheck } from './model';
 
   let {
     stat, savingThrow = false, oninspect,
   }: {
-    stat: CheckStat;
+    stat: CompanionCheck;
     savingThrow?: boolean;
     oninspect: (title: string) => void;
   } = $props();
 
-  const proficiency = $derived(stat.proficiency ?? 'none');
-  const total = $derived(signed(checkTotal(stat)));
+  const proficiency = $derived(stat.proficiency ?? 'unknown');
+  const total = $derived(signed(stat.value));
 </script>
 
 <button type="button" class="stat-row" class:saving-throw={savingThrow} onclick={() => oninspect(stat.name)}

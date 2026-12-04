@@ -1,0 +1,96 @@
+import { campaignPath } from '../campaigns/api';
+import type { EntryRef } from '../builder/api';
+import { api } from '../ui/api';
+import type { HitPointContext } from './hp-model';
+
+export type RuntimeRest = 'short' | 'long';
+export type ResourceRecovery = {rest: RuntimeRest; kind: 'full' | 'fixed'; amount?: number};
+export type RuntimeResource = {
+  id: string;
+  key?: string | null;
+  kind: 'spellSlot' | 'pactSlot' | 'custom' | 'hitDie';
+  current: number;
+  maximum: number;
+  recoverable?: number;
+  name: string;
+  slotLevel?: number | null;
+  reference?: EntryRef | null;
+  recovery?: string | null;
+  recoveries?: ResourceRecovery[];
+  sources?: EntryRef[];
+};
+export type RuntimeFavorite = {
+  id: string;
+  kind: 'weapon' | 'cantrip' | 'trait';
+  reference: EntryRef;
+  name: string;
+  attackBonus?: number;
+  saveDc?: number;
+  saveAbility?: string;
+  damage: {formula: string; damageType: string}[];
+};
+export type RuntimeCapabilities = {
+  spendResource: boolean;
+  recoverResource: boolean;
+  correctResource: boolean;
+  convert: boolean;
+  grantInspiration: boolean;
+  spendInspiration: boolean;
+  assignInspiration: boolean;
+  setFavorite: boolean;
+};
+export type RuntimeConversion = {
+  id: 'slotToWildShape' | 'wildShapeToSlot';
+  source: EntryRef;
+  fromResourceId: string;
+  toResourceId: string;
+};
+export type RuntimeView = HitPointContext & {
+  resources: RuntimeResource[];
+  inspiration: {
+    available: boolean; excess: boolean; source?: EntryRef;
+    origin?: 'dungeonMaster' | 'resourceful' | 'assignment'; recipients: {id: string; name: string}[];
+  };
+  conversions: RuntimeConversion[];
+  canResetConversion: boolean;
+  canGrantResourceful: boolean;
+  favorites: RuntimeFavorite[];
+  eligibleFavorites: RuntimeFavorite[];
+  capabilities: RuntimeCapabilities;
+};
+export type RuntimeOperation =
+  | {kind: 'spendResource' | 'recoverResource'; resourceId: string; amount: number}
+  | {kind: 'correctResource'; resourceId: string; current: number; maximum: number}
+  | {kind: 'setFavorite'; favoriteId: string; selected: boolean}
+  | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true}
+  | {kind: 'grantInspiration'; fromResourceful?: true}
+  | {kind: 'spendInspiration' | 'discardInspirationExcess' | 'resetConversion'}
+  | {kind: 'assignInspiration'; recipientId: string};
+type RuntimeResult = {revision: number; commandId: string; eventId: string};
+
+const runtimePath = (campaignId: string, characterId: string) =>
+  `${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/runtime`;
+
+export function readRuntime(campaignId: string, characterId: string, signal: AbortSignal) {
+  return api<RuntimeView>(runtimePath(campaignId, characterId), {signal});
+}
+
+export function applyRuntime(
+  campaignId: string,
+  characterId: string,
+  context: HitPointContext,
+  operation: RuntimeOperation,
+  commandId: string,
+  signal: AbortSignal,
+) {
+  return api<RuntimeResult>(runtimePath(campaignId, characterId), {
+    method: 'POST',
+    signal,
+    body: {
+      protocolVersion: 1, commandId, operation,
+      expectedRevision: context.revision,
+      expectedSessionId: context.sessionId,
+      expectedMembershipEpoch: context.membershipEpoch,
+    },
+  });
+}

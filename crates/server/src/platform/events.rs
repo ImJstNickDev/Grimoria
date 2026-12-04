@@ -18,6 +18,7 @@ mod tests;
 
 pub use audit::audit;
 pub use commands::{CommandEnvelope, CommandResult, command_authenticated};
+pub(crate) use outbox::WAKE_CHANNEL;
 pub use outbox::{LiveEvent, Sync, changed, changed_for, invalidate, invalidate_for, sync};
 
 #[cfg(test)]

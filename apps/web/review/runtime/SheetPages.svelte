@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '../../src/ui/Icon.svelte';
-  import FavoriteToggle from './FavoriteToggle.svelte';
-  import PoolCounter from './PoolCounter.svelte';
+  import FavoriteToggle from '../../src/game/runtime/FavoriteToggle.svelte';
+  import PoolCounter from '../../src/game/runtime/PoolCounter.svelte';
   import { capabilityPools, classSummary, inventory, poolBalance, spells, restNames, recoveryAmount, shapeConversionKey, type Pool, type Rest } from './capabilities';
   import { findAttackFavorite } from './favorites';
   import { abilities, modifier, proficiencyBonus, signed } from './fixture';

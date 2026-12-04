@@ -24,7 +24,7 @@ La [milestone v0.5.1](https://github.com/ImJstNickDev/Grimoria/milestone/19) sel
 | [#382](https://github.com/ImJstNickDev/Grimoria/issues/382) | Ciclo di vita, morte definitiva, archiviazione e nuovo personaggio. |
 | [#410](https://github.com/ImJstNickDev/Grimoria/issues/410) | Specifica e prototipo RPG Companion. |
 | [#411](https://github.com/ImJstNickDev/Grimoria/issues/411) | Composizione adattiva di Generale e integrazione delle interazioni. |
-| [#412](https://github.com/ImJstNickDev/Grimoria/issues/412) | Diagnosi e confronto della latenza dal comando al render, lato locale e peer. |
+| [#412](https://github.com/ImJstNickDev/Grimoria/issues/412) | [Misura della latenza](realtime-character-runtime.md) dal comando al render sui due client. |
 | [#413](https://github.com/ImJstNickDev/Grimoria/issues/413) | Qualifica integrata, migrazione da v0.5.0 e evidenza A10 approvata e accettazione della build al checkpoint B. |
 
 Le altre issue non selezionate restano nella [pool del ciclo](https://github.com/ImJstNickDev/Grimoria/milestone/5). Tra queste, l’orchestrazione dei riposi #102, il sistema generale di effetti e condizioni #103, il lancio degli incantesimi, le operazioni complete di inventario, il combattimento, RTDungeon, Live, Game Clock e la qualifica dell’intero corpus #387.

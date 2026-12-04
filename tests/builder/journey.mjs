@@ -454,12 +454,13 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     assert.ok(Object.values(advanced.build.choices).some(options => options.includes('soundings') && options.includes('signals')));
     assert.equal(advanced.evaluation.stats.resources.find(resource => resource.entry?.entryId === content.embers)?.maximum, 3);
     assert.deepEqual((await readSheet(player, path, sheet.id)).history.map(event => event.actorId), [player.id, dm.id, player.id]);
-    await page.getByText(/Attivo.*Livello 2/u).waitFor();
+    await page.locator('.game-sheet').evaluate(element => element.scrollIntoView({ block: 'start' }));
+    await page.getByText('Livello 2', { exact: true }).waitFor();
     await page.getByText('Storia della scheda', { exact: true }).press('Enter');
     await page.getByText('Avanzamento completato', { exact: true }).waitFor();
     await sheetTab(page, 'Magia').click();
     const spellPin = advanced.references.find(pin => pin.entryId === content.fogSignal);
-    const spellControl = button(page, 'Consulta Segnale nella bruma, revisione 1');
+    const spellControl = button(page, /^Segnale nella bruma/u);
     const exactRevision = page.waitForRequest(request => {
       const url = new URL(request.url());
       return url.pathname === `/api/v1${path}/catalog/entries/${spellPin.entryId}`
@@ -866,7 +867,7 @@ export async function preparedGuidedJourney({ path, prepared, challenger, dm, re
     await prepared.request(hiddenDetail, { status: 404 });
     await challenger.request(`${path}/characters/${sheet.id}/sheet`, { status: [403, 404] });
     await sheetTab(page, 'Profilo').tap();
-    const profile = page.getByRole('region', { name: 'Profilo del personaggio' });
+    const profile = page.getByRole('region', { name: 'Profilo', exact: true });
     for (const value of ['Mappa del porto', '0 anni', '170,5 cm', '63,25 kg', 'Neutrale puro']) {
       await profile.getByText(value, { exact: true }).waitFor();
     }
@@ -1124,7 +1125,7 @@ export async function publishedDraftJourney({ path, dm, challenger, publishedBui
     await characterPage(page);
     await openSheet(page, previousSheet.name);
     await sheetTab(page, 'Profilo').click();
-    const profile = page.getByRole('region', { name: 'Profilo del personaggio' });
+    const profile = page.getByRole('region', { name: 'Profilo', exact: true });
     for (const legacyValue of Object.values(legacyProfile)) await profile.getByText(legacyValue, { exact: true }).waitFor();
   } finally {
     await page.close();
@@ -1970,7 +1971,7 @@ export async function confirmLegacySheet({ transcriber, path, legacy }, draft) {
     assert.equal(await heading(page, 'I tuoi personaggi').count(), 0, 'Scheda apre la trascrizione attiva');
     await sheetTab(page, 'Inventario').click();
     await page.getByText('Fibbia delle secche', { exact: true }).waitFor();
-    await page.getByRole('region', { name: 'Beni e monete' }).getByText('Corredo di marea', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Equipaggiamento', exact: true }).getByText('Corredo di marea', { exact: true }).waitFor();
     await inspectLayout(page, '06-scheda-trascritta-desktop');
     return sheet;
   } catch (error) {
@@ -1988,8 +1989,9 @@ export async function publishDefinition(dm, characterName, itemName, definitionP
     await characterPage(page);
     await openSheet(page, characterName);
     await sheetTab(page, 'Inventario').click();
+    await page.getByRole('region', {name:'Equipaggiamento'}).getByRole('button').filter({hasText:itemName}).click();
     const definition = await action(page, 'POST', definitionPath, 200,
-      () => button(page, `Salva nel Compendium: ${itemName}`).click());
+      () => button(page.getByRole('dialog'), 'Salva definizione').click());
     await page.getByText(/^Definizione salvata\./u).waitFor();
     await inspectLayout(page, '07-definizione-dungeon-master-desktop');
     return definition;
@@ -2023,7 +2025,7 @@ export async function responsiveSheets(browser, { player, transcriber, legacy })
     { width: 360, height: 800, label: 'mobile' },
     { width: 320, height: 568, label: 'mobile-stretto' },
   ];
-  const expectedTabs = ['Generale', 'Azioni', 'Magia', 'Inventario', 'Privilegi', 'Profilo'];
+  const expectedTabs = ['Generale', 'Risorse', 'Magia', 'Inventario', 'Profilo'];
   for (const { width, height, label } of sizes) {
     for (const [actor, name, kind] of [[player, 'Edda del Porto', 'guidata'], [transcriber, legacy.name, 'trascritta']]) {
       const context = await browser.newContext({ baseURL: origin, viewport: { width, height }, hasTouch: true, isMobile: true });
@@ -2041,9 +2043,9 @@ export async function responsiveSheets(browser, { player, transcriber, legacy })
           assert.ok(bounds && bounds.width >= 44 && bounds.height >= 44, 'I sottotab sono raggiungibili al tocco');
         }
         await sheetTab(page, 'Generale').press('ArrowRight');
-        await assertFocus(sheetTab(page, 'Azioni'));
-        assert.equal(await sheetTab(page, 'Azioni').getAttribute('aria-selected'), 'true');
-        await sheetTab(page, 'Azioni').press('End');
+        await assertFocus(sheetTab(page, 'Risorse'));
+        assert.equal(await sheetTab(page, 'Risorse').getAttribute('aria-selected'), 'true');
+        await sheetTab(page, 'Risorse').press('End');
         await assertFocus(sheetTab(page, 'Profilo'));
         await sheetTab(page, 'Profilo').press('Home');
         await assertFocus(sheetTab(page, 'Generale'));

@@ -6,7 +6,10 @@ import type { Transcription } from './transcription';
 import type { CharacterProfile } from './profile';
 
 export type EntryRef = {packId: string; packVersion: string; entryId: string; revision: number};
-export type SheetReference = EntryRef & {releaseId: string; name?: string; sourceName?: string; kind?: string};
+export type SheetReference = EntryRef & {
+  releaseId: string; name?: string; sourceName?: string; kind?: string; proficiencyCategory?: string;
+  spellLevel?: number; castingAbility?: Ability; castingPact?: boolean;
+};
 export type Coin = 'cp' | 'sp' | 'ep' | 'gp' | 'pp';
 export type ShopPrice = {amount: number; currency: Coin; originalAmount?: string; lotCopper?: number; quantityStep?: number};
 export type StartingPurchase = {entry: EntryRef; quantity: number};
@@ -74,6 +77,12 @@ export type DerivedContribution = {source: EntryRef | null; level: number | null
 export type DerivedValue = {
   base: number; value: number; unit?: string | null; contributions: DerivedContribution[]; overrideValue?: number | null;
 };
+export type RuntimeStatistics = {
+  values: Record<string, DerivedValue>;
+  proficiencyRanks: Record<string, 'none' | 'half' | 'proficient' | 'expertise'>;
+  unverifiedChecks: string[];
+  defenses: {source: EntryRef; kind: 'resistance' | 'immunity' | 'vulnerability'; damageType: string | null; applicability: 'applies' | 'doesNotApply' | 'unknown'}[];
+};
 export type DerivedResource = {
   key: string; entry?: EntryRef | null; maximum: number; recovery?: string | null; unit?: string | null;
   spellLevel?: number | null; sources: EntryRef[];
@@ -133,11 +142,17 @@ export type SheetLifecycle = {
   advancement: {id: string; fromLevel: number; toLevel: number} | null;
 };
 export type SheetState = Partial<Transcription>;
+export type SheetSpellcasting = {
+  reference: EntryRef; name: string; ability: Ability; abilityName: string;
+  attackBonus?: number; saveDc?: number;
+};
 export type Sheet = {
   id: string; accountId: string; name: string; status: Character['status']; mode: DraftMode;
   revision: number; build: BuildInput; state: SheetState; evaluation?: Evaluation | null; references: SheetReference[];
+  runtimeStatistics?: RuntimeStatistics;
   history: {revision: number; actorId: string; action: string; details: Record<string, unknown>; createdAt: string}[];
   lifecycle?: SheetLifecycle;
+  spellcasting?: SheetSpellcasting[];
 };
 export type CatalogPage = {entries: CatalogOption[]; nextOffset: number | null; configured: boolean};
 type CatalogFilters = {kind?: string; query?: string; limit?: number; offset?: number; purchasable?: boolean};

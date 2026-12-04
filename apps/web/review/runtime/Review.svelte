@@ -21,7 +21,7 @@
   import {capabilityDetails, capabilityPools, poolBalance, type Pool, type Rest} from './capabilities';
   import {getStatDetails} from './fixture';
   import HealthDialog from './HealthDialog.svelte';
-  import ReviewDialog from './ReviewDialog.svelte';
+  import ReviewDialog from '../../src/game/runtime/CompanionDialog.svelte';
   import './review.css';
 
   const pages = [
@@ -356,7 +356,7 @@
         </div>
       </div>
     </div>
-    <div bind:this={sheet} id="sheet-content" role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
+    <div bind:this={sheet} id="sheet-content" class="companion-sheet-content" role="tabpanel" aria-labelledby={'tab-'+page} tabindex="-1">
       <div class="sheet-window">
         <div class="sheet-paper">
           {#if page === 'general'}
