@@ -20,12 +20,12 @@ impl Styles {
             .filter(|row| row["benefit"]["kind"] == "entry")
             .filter_map(|row| read_reference(&row["benefit"]["entry"]))
         {
-            if entry.pack_version != "1.3.0" {
+            let Some(legacy_revision) = entry.legacy_revision() else {
                 continue;
-            }
+            };
             match (
                 entry.pack_id.as_str(),
-                entry.revision,
+                legacy_revision,
                 entry.entry_id.as_str(),
             ) {
                 ("official.phb-2024", 4, "feat.phb-2024.archery")

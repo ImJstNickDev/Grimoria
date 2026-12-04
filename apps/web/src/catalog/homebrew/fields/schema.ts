@@ -41,6 +41,9 @@ const kinds: Record<string, string> = {
 };
 
 const fields: Record<string, string> = {
+  rules: "Regole operative", semanticCategory: "Definizione di categoria", semanticTags: "Categorie semantiche",
+  contributions: "Contributi", requires: "Requisiti", durationRounds: "Durata in round",
+  maximumByProficiency: "Capienza pari al bonus di competenza", restRecovery: "Quantità recuperata al riposo",
   abilityOptions: 'Aumenti di caratteristica', alternateDamage: 'Danno alternativo',
   anyEligible: 'Tutti i talenti per cui si soddisfano i prerequisiti',
   armorBonus: 'Bonus alla classe armatura', attunement: 'Richiede sintonia', attunementRequirement: 'Requisito di sintonia',

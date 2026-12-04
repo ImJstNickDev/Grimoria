@@ -18,15 +18,11 @@ use crate::platform::{
 };
 
 pub(in crate::platform::game::runtime) fn kind(definition: &Value) -> Option<&str> {
-    let rules = &definition["mechanics"];
-    rules["baseKind"]
-        .as_str()
-        .or_else(|| rules["kind"].as_str())
+    grimoria_compendium::semantic::effective_kind(&definition["mechanics"])
 }
 
 pub(in crate::platform::game::runtime) fn base_data(definition: &Value) -> &Value {
-    let rules = &definition["mechanics"];
-    rules.get("baseData").unwrap_or(&rules["data"])
+    grimoria_compendium::semantic::base_data(&definition["mechanics"])
 }
 
 pub(super) fn can_equip(definition: &Value) -> bool {
@@ -151,9 +147,8 @@ pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<Stri
             item.active()
                 && item.reference().is_some_and(|reference| {
                     reference.pack_id == "official.dmg"
-                        && reference.pack_version == "1.3.0"
+                        && reference.legacy_revision() == Some(3)
                         && reference.entry_id == "magic-item.dmg.scimitar-of-speed"
-                        && reference.revision == 3
                 })
         })
         .map(|item| {
@@ -276,7 +271,7 @@ fn armor_stat(
 
 pub(super) fn armor_training(definition: &Value, report: &Value, build: &Value) -> Option<bool> {
     let source = read_reference(&build["classes"][0])?;
-    if source.pack_id != "official.phb-2024" || source.pack_version != "1.3.0" {
+    if source.pack_id != "official.phb-2024" || source.legacy_revision().is_none() {
         return None;
     }
     let proficiency = match kind(definition)? {
@@ -296,7 +291,7 @@ pub(super) fn armor_training(definition: &Value, report: &Value, build: &Value) 
                 read_reference(&entry["entry"]).is_some_and(|r| {
                     r.pack_id == source.pack_id
                         && r.pack_version == source.pack_version
-                        && r.revision == 1
+                        && r.legacy_revision() == Some(1)
                         && r.entry_id == proficiency
                 })
             }),
@@ -343,9 +338,13 @@ pub(in crate::platform) fn apply_statistics(
             && kind(&item.definition) == Some("armor")
             && base_data(&item.definition)["armorClass"].is_number()
     });
-    let shield = items
-        .iter()
-        .find(|item| item.equipped && kind(&item.definition) == Some("shield"));
+    let shield = items.iter().find(|item| {
+        item.equipped
+            && grimoria_compendium::semantic::equipment_has_tag(
+                &item.definition["mechanics"],
+                grimoria_compendium::semantic::SHIELD,
+            )
+    });
     let rules = report.unwrap_or(&Value::Null);
     let shield =
         shield.filter(|item| armor_training(&item.definition, rules, build) != Some(false));
@@ -399,8 +398,7 @@ pub(in crate::platform) fn apply_statistics(
         item.active()
             && item.reference().is_some_and(|r| {
                 r.pack_id == "official.dmg"
-                    && r.pack_version == "1.3.0"
-                    && r.revision == 3
+                    && r.legacy_revision() == Some(3)
                     && r.entry_id == "magic-item.dmg.sentinel-shield"
             })
     }) {

@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "schema": "../compendium/domains/data.schema.json#/$defs/ruleDefinition",
+  "primitives": {
+    "trigger": [
+      "activate",
+      "effectApplied"
+    ],
+    "predicate": [
+      "equippedTag",
+      "incapacitated",
+      "all",
+      "any",
+      "not"
+    ],
+    "expression": [
+      "constant",
+      "abilityModifier",
+      "maximum",
+      "add"
+    ],
+    "cost": [
+      "resource",
+      "bonusAction"
+    ],
+    "contribution": {
+      "armor.class": [
+        "add"
+      ],
+      "movement.walk": [
+        "add"
+      ],
+      "movement.all": [
+        "add"
+      ],
+      "save.concentration": [
+        "add"
+      ],
+      "check.acrobatics": [
+        "advantage"
+      ]
+    },
+    "lifecycle": [
+      "durationRounds",
+      "manualEnd",
+      "endsOnTableEvent.twoHandedWeaponAttack",
+      "maintenanceRequirement"
+    ]
+  },
+  "limits": {
+    "depth": 16,
+    "nodes": 256,
+    "predicateTerms": 16,
+    "contributions": 8,
+    "rounds": 1000
+  },
+  "unsupported": {
+    "spellCasting": [
+      99,
+      100,
+      384
+    ],
+    "concentrationResolution": [
+      385
+    ],
+    "generalConditionEffects": [
+      103
+    ],
+    "preDamageReaction": [
+      387
+    ]
+  }
+}

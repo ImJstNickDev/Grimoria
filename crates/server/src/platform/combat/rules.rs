@@ -316,6 +316,29 @@ async fn apply_economy(
     Ok(detail)
 }
 
+pub(super) async fn ability_bonus_available(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &Value,
+) -> Result<bool> {
+    let mechanics = Mechanics::load(tx, context, participant, false).await?;
+    Ok(Economy::read(participant)?.bonus_available(&mechanics.window(context, participant)))
+}
+
+pub(super) async fn spend_ability_bonus(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &mut Value,
+) -> Result<Value> {
+    let mechanics = Mechanics::load(tx, context, participant, true).await?;
+    let mut economy = Economy::read(participant)?;
+    let participant_id = uid(participant, "id").ok_or_else(Problem::internal)?;
+    let detail =
+        economy.spend_ability_bonus(participant_id, &mechanics.window(context, participant))?;
+    economy.store(participant);
+    Ok(detail)
+}
+
 async fn creature_effects(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
@@ -358,7 +381,10 @@ async fn edit_effect(
         if !sheet.playable && !matches!(edit, Edit::End(_)) {
             return Err(Problem::forbidden());
         }
-        let change = sheet.effects.edit(edit)?;
+        let changes = sheet
+            .effects
+            .apply_edit(tx, context.campaign, Some(character), edit)
+            .await?;
         sheet
             .persist(
                 tx,
@@ -366,18 +392,18 @@ async fn edit_effect(
                 context.session,
                 context.actor,
                 context.command_id,
-                std::slice::from_ref(&change),
+                &changes,
             )
             .await?;
-        change
+        changes
     } else {
         let mut effects = Effects::read(participant.get("ruleEffects"))?;
-        let change = effects.edit(edit)?;
+        let changes = effects.apply_edit(tx, context.campaign, None, edit).await?;
         participant["ruleEffects"] = effects.value();
-        change
+        changes
     };
     advance_action_revision(participant)?;
-    Ok(change.detail())
+    Ok(change[0].detail())
 }
 
 async fn resume(

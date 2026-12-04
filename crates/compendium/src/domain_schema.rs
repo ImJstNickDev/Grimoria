@@ -61,6 +61,25 @@ fn validator(kind: &str) -> Option<&'static Validator> {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if let Some(rule) = data.get("rules") {
+        if !crate::rules::within_limits(rule) {
+            return vec![ValidationError::new(
+                format!("{path}/rules"),
+                "rule_complexity",
+                "Definizione oltre i limiti di profondità o dimensione.",
+            )];
+        }
+        let result = serde_json::from_value::<crate::rules::Definition>(rule.clone())
+            .map_err(|_| "Versione, primitiva o parametri non validi.")
+            .and_then(|definition| definition.validate());
+        if let Err(message) = result {
+            return vec![ValidationError::new(
+                format!("{path}/rules"),
+                "invalid_rule",
+                message,
+            )];
+        }
+    }
     let Some(schema) = validator(kind) else {
         return vec![ValidationError::new(
             path,

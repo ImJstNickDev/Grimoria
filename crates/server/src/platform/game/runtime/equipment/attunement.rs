@@ -19,7 +19,7 @@ pub(super) struct Capacity {
 }
 
 fn qualify(reference: &EntryRef) -> Option<(usize, bool)> {
-    if reference.pack_version != "1.3.0" || reference.revision != 3 {
+    if reference.legacy_revision() != Some(3) {
         return None;
     }
     match (reference.pack_id.as_str(), reference.entry_id.as_str()) {

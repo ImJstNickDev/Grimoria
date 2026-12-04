@@ -88,16 +88,12 @@ impl HealingRoll {
 
 fn healing_formula(definition: &Value) -> Option<HealingRoll> {
     let r: EntryRef = serde_json::from_value(definition.get("reference")?.clone()).ok()?;
-    let (count, sides, bonus) = match (
-        r.pack_id.as_str(),
-        r.pack_version.as_str(),
-        r.revision,
-        r.entry_id.as_str(),
-    ) {
-        ("official.dmg", "1.3.0", 3, "magic-item.dmg.potion-of-healing") => (2, 4, 2),
-        ("official.dmg", "1.3.0", 3, "magic-item.dmg.potion-of-greater-healing") => (4, 4, 4),
-        ("official.dmg", "1.3.0", 3, "magic-item.dmg.potion-of-superior-healing") => (8, 4, 8),
-        ("official.dmg", "1.3.0", 3, "magic-item.dmg.potion-of-supreme-healing") => (10, 4, 20),
+    let (count, sides, bonus) = match (r.pack_id.as_str(), r.legacy_revision(), r.entry_id.as_str())
+    {
+        ("official.dmg", Some(3), "magic-item.dmg.potion-of-healing") => (2, 4, 2),
+        ("official.dmg", Some(3), "magic-item.dmg.potion-of-greater-healing") => (4, 4, 4),
+        ("official.dmg", Some(3), "magic-item.dmg.potion-of-superior-healing") => (8, 4, 8),
+        ("official.dmg", Some(3), "magic-item.dmg.potion-of-supreme-healing") => (10, 4, 20),
         _ => return None,
     };
     Some(HealingRoll {
@@ -123,11 +119,11 @@ async fn save_runtime(tx: &mut Tx<'_>, campaign: Uuid, item: Uuid, runtime: &Val
 }
 
 fn is_pearl(definition: &Value) -> bool {
-    let r = &definition["reference"];
-    r["packId"] == "official.dmg"
-        && r["packVersion"] == "1.3.0"
-        && r["revision"] == 3
-        && r["entryId"] == "magic-item.dmg.pearl-of-power"
+    super::resources::read_reference(&definition["reference"]).is_some_and(|r| {
+        r.pack_id == "official.dmg"
+            && r.entry_id == "magic-item.dmg.pearl-of-power"
+            && r.legacy_revision() == Some(3)
+    })
 }
 
 fn charge_rule(definition: &Value) -> Value {
@@ -148,6 +144,7 @@ pub(in crate::platform::game) fn validate_custom_mechanics(mechanics: &Value) ->
             kind,
             "item" | "equipment" | "weapon" | "armor" | "shield" | "magic-item"
         )
+        || !grimoria_compendium::semantic::valid_unpacked_memberships(kind, data)
         || !grimoria_compendium::domain_schema::validate_data(kind, data, "/mechanics/data")
             .is_empty()
         || data["charges"]["maximum"]

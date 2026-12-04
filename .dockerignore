@@ -11,6 +11,8 @@
 !contracts/status-v1.json
 !contracts/narrative
 !contracts/narrative/registry.v1.json
+!contracts/rules
+!contracts/rules/legacy-bindings.v1.json
 !contracts/compendium
 !contracts/compendium/**
 !apps

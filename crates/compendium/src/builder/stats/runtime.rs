@@ -99,7 +99,7 @@ pub struct RuntimeSources<'a> {
 }
 
 fn core_pack(source: &EntryRef) -> Option<&'static str> {
-    if source.pack_version != "1.3.0" {
+    if source.legacy_revision().is_none() {
         return None;
     }
     match source.pack_id.as_str() {
@@ -113,7 +113,11 @@ fn core_pack(source: &EntryRef) -> Option<&'static str> {
 
 fn jack_of_all_trades(source: &EntryRef) -> bool {
     matches!(
-        (core_pack(source), source.revision, source.entry_id.as_str()),
+        (
+            core_pack(source),
+            source.legacy_revision().unwrap_or_default(),
+            source.entry_id.as_str()
+        ),
         (
             Some("phb-2024"),
             3,
@@ -127,7 +131,11 @@ fn jack_of_all_trades(source: &EntryRef) -> bool {
 }
 
 fn alert_bonus(source: &EntryRef, proficiency: Option<f64>) -> Option<f64> {
-    match (core_pack(source), source.revision, source.entry_id.as_str()) {
+    match (
+        core_pack(source),
+        source.legacy_revision().unwrap_or_default(),
+        source.entry_id.as_str(),
+    ) {
         (Some("phb-2024"), 1, "feat.phb-2024.alert") => proficiency,
         (Some("phb-2014"), 1, "feat.phb-2014.alert") => Some(5.0),
         _ => None,
@@ -164,7 +172,11 @@ fn character_origins<'a>(
 fn typed_resistances(source: &EntryRef) -> &'static [DamageType] {
     use DamageType::*;
 
-    match (core_pack(source), source.revision, source.entry_id.as_str()) {
+    match (
+        core_pack(source),
+        source.legacy_revision().unwrap_or_default(),
+        source.entry_id.as_str(),
+    ) {
         (Some("phb-2024"), 1, "trait.phb-2024.aasimar-xphb-celestial-resistance")
         | (
             Some("monsters-of-the-multiverse"),
@@ -185,7 +197,7 @@ fn typed_resistances(source: &EntryRef) -> &'static [DamageType] {
         }
         _ => {}
     }
-    if source.revision != 3 {
+    if source.legacy_revision() != Some(3) {
         return &[];
     }
 
@@ -304,7 +316,11 @@ fn additional_save<'a>(
     let selected = format!("proficiency-{choice}");
     origins.iter().copied().find(|source| {
         if !matches!(
-            (core_pack(source), source.revision, source.entry_id.as_str()),
+            (
+                core_pack(source),
+                source.legacy_revision().unwrap_or_default(),
+                source.entry_id.as_str()
+            ),
             (Some("phb-2024"), 2, "feat.phb-2024.resilient")
                 | (Some("phb-2014"), 2, "feat.phb-2014.resilient")
         ) {
@@ -519,8 +535,7 @@ pub fn derive_runtime_statistics(
         }
         if let Some(shield) = sources.equipped.iter().find(|source| {
             source.pack_id == "official.dmg"
-                && source.pack_version == "1.3.0"
-                && source.revision == 3
+                && source.legacy_revision() == Some(3)
                 && source.entry_id == "magic-item.dmg.sentinel-shield"
         }) {
             initiative.contributions.push(Contribution {

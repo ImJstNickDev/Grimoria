@@ -35,9 +35,8 @@ pub(in crate::platform) fn combat_action_sources(
     let qualified = |pack: &str, entry: &str| -> Option<&EntryRef> {
         acquired.iter().find(|reference| {
             reference.pack_id == pack
-                && reference.pack_version == "1.3.0"
                 && reference.entry_id == entry
-                && reference.revision == 3
+                && reference.legacy_revision() == Some(3)
         })
     };
     let label = |source: &EntryRef| {

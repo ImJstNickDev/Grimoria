@@ -1,0 +1,165 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.atelier",
+    "name": "Atelier",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "testatelier",
+        "name": "Atelier",
+        "family": "demo",
+        "edition": "system"
+      }
+    ],
+    "languages": [
+      "en"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "feature.testatelier.resonance",
+      "kind": "feature",
+      "source": "testatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Resonance",
+          "description": "Synthetic mechanics fixture."
+        }
+      },
+      "data": {
+        "rules": {
+          "version": 1,
+          "trigger": "activate",
+          "requires": {
+            "op": "not",
+            "term": {
+              "op": "equippedTag",
+              "tag": "grimoria:equipment/shield"
+            }
+          },
+          "cost": {
+            "resource": {
+              "target": "resource.testatelier.spark"
+            },
+            "amount": 1,
+            "action": "bonusAction"
+          },
+          "durationRounds": 3,
+          "contributions": [
+            {
+              "stat": "armor.class",
+              "operation": "add",
+              "value": {
+                "op": "maximum",
+                "left": {
+                  "op": "constant",
+                  "value": 1
+                },
+                "right": {
+                  "op": "abilityModifier",
+                  "ability": "int"
+                }
+              }
+            }
+          ]
+        },
+        "grants": [
+          {
+            "kind": "resource",
+            "entry": {
+              "target": "resource.testatelier.spark"
+            },
+            "amount": 1
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "shield.testatelier.bronze",
+      "kind": "shield",
+      "source": "testatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Bronze shield",
+          "description": "Synthetic mechanics fixture."
+        }
+      },
+      "data": {
+        "armorBonus": 3,
+        "semanticTags": [
+          "demo.atelier:material/bronze"
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "rule.testatelier.bronze",
+      "kind": "rule",
+      "source": "testatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Bronze",
+          "description": "Synthetic mechanics fixture."
+        }
+      },
+      "data": {
+        "semanticCategory": "demo.atelier:material/bronze"
+      },
+      "relations": []
+    },
+    {
+      "id": "resource.testatelier.spark",
+      "kind": "resource",
+      "source": "testatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Spark",
+          "description": "Synthetic mechanics fixture."
+        }
+      },
+      "data": {
+        "maximumByProficiency": true,
+        "recovery": "long-rest",
+        "restRecovery": "full"
+      },
+      "relations": []
+    },
+    {
+      "id": "class.testatelier.artisan",
+      "kind": "class",
+      "source": "testatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Artisan",
+          "description": "Synthetic class for the integration fixture."
+        }
+      },
+      "data": {
+        "levels": [
+          {
+            "level": 1,
+            "features": [
+              {
+                "target": "feature.testatelier.resonance"
+              }
+            ]
+          }
+        ]
+      },
+      "relations": []
+    }
+  ]
+}

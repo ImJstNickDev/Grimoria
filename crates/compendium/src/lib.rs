@@ -4,10 +4,13 @@ pub mod archive;
 pub mod builder;
 pub mod domain_schema;
 pub mod hit_points;
+pub mod legacy;
 mod model;
 mod price_numbers;
 mod relations;
 pub mod rests;
+pub mod rules;
+pub mod semantic;
 
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -176,7 +179,7 @@ pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
 }
 
 fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
-    let mut errors = Vec::new();
+    let mut errors = semantic::check_pack(pack);
     let manifest = &pack.manifest;
     // The SemVer library also checks numeric overflow in a parsed version component.
     check_version(&manifest.version, "/manifest/version", &mut errors);
