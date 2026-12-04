@@ -449,34 +449,82 @@ async fn command(
         input.map_err(|_| Problem::bad("Controlla i dati del comando della scheda."))?;
     runtime_timing::command("received", input.command_id, None);
     let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
-    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    let result = command_tx(&mut tx, campaign, character, &actor, input).await?;
+    commit(tx, &meta, &result).await?;
+    Ok(Json(result))
+}
+
+pub(in crate::platform) async fn grant_narrative_inspiration(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    actor: &GameActor,
+    command_id: Uuid,
+) -> Result<()> {
+    let revision = sqlx::query_scalar(
+        "SELECT revision FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+    )
+    .bind(campaign)
+    .bind(character)
+    .fetch_one(&mut **tx)
+    .await?;
+    let session = super::live_session(tx, campaign).await?;
+    command_tx(
+        tx,
+        campaign,
+        character,
+        actor,
+        CommandInput {
+            protocol_version: 1,
+            command_id,
+            expected_revision: revision,
+            expected_session_id: session,
+            expected_membership_epoch: actor.membership_epoch,
+            operation: Operation::GrantInspiration {
+                from_resourceful: false,
+            },
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn command_tx(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    actor: &GameActor,
+    input: CommandInput,
+) -> Result<Value> {
+    require_module_tx(tx, campaign, "character-builder").await?;
     let recipient_id = match &input.operation {
         Operation::AssignInspiration { recipient_id } => Some(*recipient_id),
         _ => None,
     };
     let (mut sheet, recipient) =
-        lock_sheets(&mut tx, campaign, character, &actor, recipient_id, true).await?;
-    let access = sheet.playable(&mut tx).await?;
+        lock_sheets(tx, campaign, character, actor, recipient_id, true).await?;
+    let access = sheet.playable(tx).await?;
     let session_id = policy::authorize(
-        &mut tx,
+        tx,
         campaign,
-        &actor,
+        actor,
         &access,
         policy::Action::Runtime(input.operation.action()),
         input.expected_session_id,
     )
     .await?;
-    require_enrollment(&actor, input.expected_membership_epoch)?;
+    require_enrollment(actor, input.expected_membership_epoch)?;
     let meta = CommandMeta {
         protocol_version: input.protocol_version,
         command_id: input.command_id,
     };
     let kind = input.operation.event_kind();
-    if let Some(outcome) =
-        reserve(&mut tx, campaign, &actor, &meta, kind, &(character, &input)).await?
-    {
-        commit(tx, &meta, &outcome).await?;
-        return Ok(Json(outcome));
+    if let Some(outcome) = reserve(tx, campaign, actor, &meta, kind, &(character, &input)).await? {
+        return Ok(outcome);
     }
     if sheet.revision != input.expected_revision {
         return Err(Problem::new(
@@ -489,7 +537,7 @@ async fn command(
     if matches!(
         input.operation,
         Operation::Convert { .. } | Operation::ResetConversion
-    ) && rest::pending_resource_choice(&mut tx, campaign, &sheet, None).await?
+    ) && rest::pending_resource_choice(tx, campaign, &sheet, None).await?
     {
         return Err(Problem::conflict(
             "Completa o salta la conversione dalla sezione del riposo.",
@@ -497,7 +545,7 @@ async fn command(
     }
     if let Operation::SpendResource { resource_id, .. }
     | Operation::RecoverResource { resource_id, .. } = input.operation
-        && rest::pending_resource_choice(&mut tx, campaign, &sheet, Some(resource_id)).await?
+        && rest::pending_resource_choice(tx, campaign, &sheet, Some(resource_id)).await?
     {
         return Err(Problem::conflict(
             "Questa risorsa sarà disponibile dopo aver risolto la relativa scelta del riposo.",
@@ -508,22 +556,22 @@ async fn command(
         Operation::GrantInspiration {
             from_resourceful: true
         }
-    ) && rest::has_recorded_long_rest(&mut tx, campaign, character).await?
+    ) && rest::has_recorded_long_rest(tx, campaign, character).await?
     {
         return Err(Problem::conflict(
             "La concessione di Intraprendente viene registrata dal riposo lungo.",
         ));
     }
-    let mut private = read_private(&mut tx, character).await?;
+    let mut private = read_private(tx, character).await?;
     // Only the operation touching two sheets can change another character.
     // The pair of events keeps both histories private and uses the same receipt.
     if let Operation::AssignInspiration { .. } = input.operation {
         let target = recipient.ok_or_else(ineligible_recipient)?;
-        let target_access = target.playable(&mut tx).await?;
+        let target_access = target.playable(tx).await?;
         if !target_access.playable() {
             return Err(ineligible_recipient());
         }
-        let mut target_state = read_private(&mut tx, target.character_id).await?;
+        let mut target_state = read_private(tx, target.character_id).await?;
         if target_state.inspiration.is_some() {
             return Err(ineligible_recipient());
         }
@@ -534,18 +582,11 @@ async fn command(
         });
         let source_before = private.inspiration_history();
         private.excess_inspiration.take().ok_or_else(no_excess)?;
-        save(
-            &mut tx,
-            campaign,
-            target.character_id,
-            None,
-            Some(&target_state),
-        )
-        .await?;
+        save(tx, campaign, target.character_id, None, Some(&target_state)).await?;
         record_event(
-            &mut tx,
+            tx,
             campaign,
-            &actor,
+            actor,
             GameEvent {
                 kind: "character.inspiration_received",
                 session_id,
@@ -557,18 +598,12 @@ async fn command(
             },
         )
         .await?;
-        changed_for_character(
-            &mut tx,
-            campaign,
-            target.account_id,
-            "character.sheet_changed",
-        )
-        .await?;
+        changed_for_character(tx, campaign, target.account_id, "character.sheet_changed").await?;
         let source_after = private.inspiration_history();
         let result = finish(
-            &mut tx,
+            tx,
             campaign,
-            &actor,
+            actor,
             &sheet,
             &meta,
             session_id,
@@ -580,16 +615,15 @@ async fn command(
             &private,
         )
         .await?;
-        commit(tx, &meta, &result).await?;
-        return Ok(Json(result));
+        return Ok(result);
     }
 
     let references =
-        sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?;
+        sheet_references(tx, campaign, actor.account_id, actor.is_dm, character).await?;
     let change = apply(
-        &mut tx,
+        tx,
         campaign,
-        &actor,
+        actor,
         &input.operation,
         &mut sheet,
         &mut private,
@@ -597,11 +631,10 @@ async fn command(
     )
     .await?;
     let result = finish(
-        &mut tx, campaign, &actor, &sheet, &meta, session_id, kind, change, &private,
+        tx, campaign, actor, &sheet, &meta, session_id, kind, change, &private,
     )
     .await?;
-    commit(tx, &meta, &result).await?;
-    Ok(Json(result))
+    Ok(result)
 }
 
 async fn commit(tx: Tx<'_>, meta: &CommandMeta, result: &Value) -> Result<()> {

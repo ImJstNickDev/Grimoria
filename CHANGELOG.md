@@ -1,5 +1,13 @@
 # Note di versione
 
+## v0.5.5 · Narrative Engine
+
+- Il Dungeon Master compone esperienze interattive in Libreria e le prova con partecipanti virtuali prima di avviarle al tavolo.
+- Tiri fisici, scelte, votazioni, attese e reveal conducono ciascun personaggio lungo il proprio percorso. Le sequenze usano la timeline di Live.
+- Il monitor mostra le richieste pendenti, i risultati e le conseguenze. Il Dungeon Master può sospendere l’esperienza, risolvere un pareggio o riprendere dopo un’interruzione.
+
+[Guida ed esempi](docs/narrative-engine.md) · [Aggiornamento dalla v0.5.4](docs/deploy.md#aggiornare-alla-v055)
+
 ## v0.5.4 · Synchronized Live
 
 - Il Dungeon Master può preparare immagini, testi, video e animazioni in una sequenza lineare, provarla in privato e pubblicarla al pubblico scelto.

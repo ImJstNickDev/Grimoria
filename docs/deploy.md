@@ -98,6 +98,18 @@ docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
 
 Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
+### Aggiornare alla v0.5.5
+
+Fermare il servizio e salvare PostgreSQL e il volume `media-data` nello stesso punto di ripristino, seguendo la [procedura di backup e ripristino dei media](media.md#backup-e-ripristino). Conservare la configurazione Compose. Impostare `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.5` nell’ambiente del progetto, quindi eseguire:
+
+```sh
+docker compose pull
+docker compose up -d --wait
+docker compose ps -a migrate
+```
+
+La migrazione 0042 aggiunge esecuzioni narrative, attese e collegamenti alle operazioni di dominio in PostgreSQL. Il volume dei video e le impostazioni dello streaming continuano a usare i percorsi della v0.5.4. Dopo l’aggiornamento accedere con un personaggio che dispone già di un documento o di una sequenza e riaprire quel contenuto. Controllare dal monitor le attese attive dopo un riavvio.
+
 ### Aggiornare alla v0.5.4
 
 Prima di aggiornare dalla v0.5.3, fermare il servizio `grimoria` e salvare un dump di PostgreSQL insieme alla configurazione del deploy. Verificare che il dump sia leggibile con `pg_restore --list`. Aggiornare il file Compose del deploy alla versione v0.5.4, che aggiunge il volume nominato `media-data`. Con un tag fisso impostare `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.4`.

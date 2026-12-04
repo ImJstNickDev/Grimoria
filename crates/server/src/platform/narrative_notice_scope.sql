@@ -12,3 +12,6 @@
         WHERE (msg.id,msg.campaign_id,msg.player_id)=(n.chat_message_id,n.campaign_id,n.target_id)
            AND msg.revoked_at IS NULL AND player.role='player' AND player.revoked_at IS NULL
     ))
+    AND (n.target_kind<>'experience' OR EXISTS (
+        SELECT FROM grimoria.narrative_run_audience p WHERE (p.run_id,p.account_id)=(n.target_id,n.recipient_id) AND p.prompt IS NOT NULL
+    ))

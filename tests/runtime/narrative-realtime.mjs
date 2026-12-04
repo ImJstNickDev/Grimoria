@@ -156,7 +156,7 @@ async function createObserver(owner, dm) {
 
 try {
     const status = await value('/status');
-    assert.equal(status.release.version, '0.5.3');
+    assert.equal(status.release.version, process.env.GRIMORIA_QA_RELEASE ?? '0.5.3');
     const [owner, dm, codm, a, b] = await Promise.all([
         'owner-synthetic', actors.dm.username, actors.secondDm.username,
         actors.guided.username, actors.transcribed.username,

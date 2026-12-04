@@ -169,19 +169,19 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | CMB | [#390](https://github.com/ImJstNickDev/Grimoria/issues/390) · Combat · Workspace DM e barra contestuale player | Pool |
 | RTD | [#116](https://github.com/ImJstNickDev/Grimoria/issues/116) · RTDungeon · Chat privata con i Dungeon Master | v0.5.3 |
 | RTD | [#117](https://github.com/ImJstNickDev/Grimoria/issues/117) · RTDungeon · Diretta a destinatari scelti e Live Program | v0.5.3 |
-| RTD | [#118](https://github.com/ImJstNickDev/Grimoria/issues/118) · RTDungeon · Segreti e reveal configurabili | Pool |
+| RTD | [#118](https://github.com/ImJstNickDev/Grimoria/issues/118) · RTDungeon · Segreti e reveal configurabili | v0.5.5 |
 | RTD | [#120](https://github.com/ImJstNickDev/Grimoria/issues/120) · RTDungeon · Allegati, documenti e riferimenti autorizzati | v0.5.3 |
 | RTD | [#121](https://github.com/ImJstNickDev/Grimoria/issues/121) · RTDungeon · Richieste tipizzate di tiri fisici | v0.5.3 |
 | RTD | [#122](https://github.com/ImJstNickDev/Grimoria/issues/122) · RTDungeon · Notifiche, Forced Dialog e Forced Live | v0.5.3 |
 | RTD | [#123](https://github.com/ImJstNickDev/Grimoria/issues/123) · RTDungeon · Ricevute e richieste pendenti per destinatario | v0.5.3 |
-| RTD | [#124](https://github.com/ImJstNickDev/Grimoria/issues/124) · RTDungeon · Scelte, votazioni e interazioni di gruppo | Pool |
+| RTD | [#124](https://github.com/ImJstNickDev/Grimoria/issues/124) · RTDungeon · Scelte, votazioni e interazioni di gruppo | v0.5.5 |
 | RTD | [#133](https://github.com/ImJstNickDev/Grimoria/issues/133) · Live · Preparare sequenze multimediali e anteprima privata | v0.5.4 |
 | RTD | [#134](https://github.com/ImJstNickDev/Grimoria/issues/134) · Live · Presentazioni forzate, priorità e ritorno alla vista precedente | v0.5.4 |
 | RTD | [#135](https://github.com/ImJstNickDev/Grimoria/issues/135) · Live · Sincronizzazione realtime di video, animazioni e sequenze | v0.5.4 |
 | RTD | [#136](https://github.com/ImJstNickDev/Grimoria/issues/136) · Live · Autoplay, client non pronti e stato effettivo di riproduzione | v0.5.4 |
 | RTD | [#391](https://github.com/ImJstNickDev/Grimoria/issues/391) · RTDungeon · Libreria narrativa, bozze e inventario del giocatore | v0.5.3 |
 | RTD | [#392](https://github.com/ImJstNickDev/Grimoria/issues/392) · Live · Asset narrativi e multimediali autorizzati | v0.5.4 |
-| RTD | [#393](https://github.com/ImJstNickDev/Grimoria/issues/393) · RTDungeon · Runtime dichiarativo delle interazioni narrative | Pool |
+| RTD | [#393](https://github.com/ImJstNickDev/Grimoria/issues/393) · RTDungeon · Runtime dichiarativo delle interazioni narrative | v0.5.5 |
 | RTD | [#394](https://github.com/ImJstNickDev/Grimoria/issues/394) · RTDungeon · Registro esteso e non ridondante di blocchi e nodi | Pool |
 | RTD | [#395](https://github.com/ImJstNickDev/Grimoria/issues/395) · RTDungeon · Block Editor guidato | Pool |
 | RTD | [#396](https://github.com/ImJstNickDev/Grimoria/issues/396) · RTDungeon · Node Editor avanzato | Pool |
@@ -192,3 +192,7 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | CLK | [#400](https://github.com/ImJstNickDev/Grimoria/issues/400) · Game Clock · Contesto ambientale indipendente dalle meccaniche | Pool |
 | HIS | [#380](https://github.com/ImJstNickDev/Grimoria/issues/380) · Storico · Registro durevole degli eventi di gioco | v0.5.0 |
 | HIS | [#401](https://github.com/ImJstNickDev/Grimoria/issues/401) · Storico · Timeline campagna e cronologia del personaggio | Pool |
+
+## Sesta release v0.5.5 · Narrative Engine
+
+La [milestone v0.5.5](https://github.com/ImJstNickDev/Grimoria/milestone/23) comprende il runtime #393, i reveal #118, le scelte e votazioni #124, il registro operativo #430, il Block Editor operativo #431 e la qualifica integrata #432. Il formato e l’esecuzione sono condivisi con il futuro Node Editor. Le estensioni #394, #395, #396, #397 e #276 restano aperte. Alla selezione, la Development Pool contiene 42 issue aperte.

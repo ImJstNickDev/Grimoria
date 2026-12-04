@@ -8,7 +8,7 @@ pub mod events;
 mod game;
 pub mod live;
 mod narrative;
-pub use narrative::work_playback;
+pub use narrative::{work_engine, work_playback};
 mod narrative_chat;
 mod narrative_notices;
 mod narrative_rolls;

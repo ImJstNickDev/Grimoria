@@ -1,3 +1,5 @@
+#[path = "narrative_program/engine.rs"]
+mod engine;
 #[path = "narrative_program/interactions.rs"]
 mod interactions;
 #[path = "narrative_program/permissions.rs"]

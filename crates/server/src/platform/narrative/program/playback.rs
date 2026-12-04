@@ -160,30 +160,43 @@ pub(in crate::platform::narrative) async fn control(
     let (mut tx, actor) = narrative_notices::begin(&pool, &headers, campaign).await?;
     crate::platform::narrative::require_dm(&actor)?;
     let request = input(body)?;
-    game::require_enrollment(&actor, request.expected_membership_epoch)?;
+    let result = control_tx(&mut tx, campaign, publication, instance, &actor, request).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}
+
+pub(in crate::platform::narrative) async fn control_tx(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    publication: Uuid,
+    instance: Uuid,
+    actor: &Actor,
+    request: Request,
+) -> Result<Mutation> {
+    super::super::require_dm(actor)?;
+    game::require_enrollment(actor, request.expected_membership_epoch)?;
     if let Some(result) = game::reserve(
-        &mut tx,
+        tx,
         campaign,
-        &actor,
+        actor,
         &request.command,
         "narrative.playback.control",
         &(publication, instance, &request),
     )
     .await?
     {
-        return stored(result);
+        return stored(result).map(|Json(value)| value);
     }
-    let program_revision =
-        advance_program(&mut tx, campaign, request.expected_program_revision).await?;
-    let original = locked(&mut tx, campaign, publication, instance).await?;
+    let program_revision = advance_program(tx, campaign, request.expected_program_revision).await?;
+    let original = locked(tx, campaign, publication, instance).await?;
     if request.expected_playback_revision != original.revision {
         return Err(Problem::conflict(
             "La riproduzione è cambiata. Aggiorna il Program.",
         ));
     }
-    let active = targets(&mut tx, instance).await?;
+    let active = targets(tx, instance).await?;
     let accounts = select_accounts(&active, request.account_ids.as_deref())?;
-    let server_ms = now(&mut tx).await?;
+    let server_ms = now(tx).await?;
     let (kind, mut next) = transition(&original, &request, server_ms)?;
     next.program_revision = program_revision;
     if accounts.len() != active.len() {
@@ -198,17 +211,21 @@ pub(in crate::platform::narrative) async fn control(
         )
         .bind(next.id)
         .bind(instance)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         sqlx::query("UPDATE grimoria.narrative_targets SET playback_id=$1 WHERE playback_id=$2 AND is_current AND account_id=ANY($3)")
-            .bind(next.id).bind(instance).bind(&accounts).execute(&mut *tx).await?;
+            .bind(next.id).bind(instance).bind(&accounts).execute(&mut **tx).await?;
     }
-    save(&mut tx, &next).await?;
+    save(tx, &next).await?;
     if matches!(request.action, Action::End) {
-        finish::release(&mut tx, campaign, publication, next.id, false, &accounts).await?;
+        sqlx::query("UPDATE grimoria.narrative_playbacks SET completion='interrupted' WHERE id=$1")
+            .bind(next.id)
+            .execute(&mut **tx)
+            .await?;
+        finish::release(tx, campaign, publication, next.id, false, &accounts).await?;
     }
     record(
-        &mut tx,
+        tx,
         campaign,
         publication,
         Some(actor.account_id),
@@ -222,10 +239,9 @@ pub(in crate::platform::narrative) async fn control(
         id: next.id,
         program_revision,
     };
-    game::complete(&mut tx, campaign, &actor, &request.command, &result).await?;
-    changed(&mut tx, campaign, &accounts, PROGRAM_CHANGED).await?;
-    tx.commit().await?;
-    Ok(Json(result))
+    game::complete(tx, campaign, actor, &request.command, &result).await?;
+    changed(tx, campaign, &accounts, PROGRAM_CHANGED).await?;
+    Ok(result)
 }
 
 fn select_accounts(active: &BTreeSet<Uuid>, subset: Option<&[Uuid]>) -> Result<Vec<Uuid>> {

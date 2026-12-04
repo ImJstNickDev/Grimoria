@@ -22,6 +22,8 @@
     isDm,
     revision,
     onDraft,
+    onExperience,
+    onNewExperience,
     onUpdate,
   }: {
     campaignId: string;
@@ -30,6 +32,8 @@
     revision: number;
     onDraft: (doc: DocumentView, duplicate: boolean, prior?: Revision) => void;
     onUpdate: () => void;
+    onExperience: () => void;
+    onNewExperience: () => void;
   } = $props();
   const drafts = getNarrativeDrafts(),
     saved = drafts.archive;
@@ -239,7 +243,7 @@
       src={'/api/v1' + campaignPath(campaignId) + '/assets/' + encodeURIComponent(image.id) + '/content'}
       alt=""
     />
-  {:else}<Icon name="book-open" />{/if}
+  {:else}<Icon name={content.kind === 'experience' ? 'list' : 'book-open'} />{/if}
 {/snippet}
 {#if selected}
   <section class="n-stack" bind:this={detailPanel} tabindex="-1">
@@ -248,7 +252,7 @@
         <Icon name="arrow-left" />Torna {isDm ? 'alla libreria' : 'all’inventario'}
       </button>
       {#if doc}<button type="button" onclick={() => onDraft(doc!, false, selectedVersion)}>
-          {selectedVersion ? 'Prepara questa revisione' : 'Apri bozza'}
+          {selectedVersion ? 'Prepara questa revisione' : doc.content.kind === 'experience' ? 'Apri editor' : 'Apri bozza'}
         </button><button type="button" onclick={() => onDraft(doc!, true, selectedVersion)}>Duplica</button>{/if}
       {#if item}<button type="button" disabled={busy} onclick={() => pin(item!)}>
           {item.receipt?.pinned ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
@@ -344,7 +348,7 @@
   </section>
 {:else}
   <section class="n-stack" bind:this={listPanel} tabindex="-1">
-    <header class="n-heading"><h3>{isDm ? 'Libreria narrativa' : 'Inventario narrativo'}</h3></header>
+    <header class="n-heading"><h3>{isDm ? 'Libreria narrativa' : 'Inventario narrativo'}</h3>{#if isDm}<div class="n-actions">{#if drafts.experience?.title || drafts.experience?.graph.nodes.length}<button type="button" class="n-link" onclick={onExperience}>Riprendi editor</button>{/if}<button class="n-primary ne-library-create" type="button" onclick={onNewExperience}><Icon name="plus" size={17} />Nuova esperienza</button></div>{/if}</header>
     {#if isDm}<details class="n-tools" bind:open={mediaOpen}>
         <summary>Media della libreria</summary>
         {#if mediaOpen}<NarrativeMedia {campaignId} invalidation={revision} />{/if}
@@ -360,7 +364,7 @@
       </label>
       <label>
         Tipo<select bind:value={kind} onchange={resetPage}>
-          <option value="">Tutti i tipi</option>{#each Object.entries(contentKinds) as [key, label]}<option
+          <option value="">Tutti i tipi</option>{#each Object.entries(contentKinds).filter(([key]) => isDm || key !== 'experience') as [key, label]}<option
               value={key}
             >
               {label}

@@ -97,6 +97,9 @@
     <span class="n-meta">{contentKinds[content.kind]}</span>
     <h2>{content.title || 'Senza titolo'}</h2>
   </header>
+  {#if content.kind === 'experience' && content.experience}
+    <p class="n-meta">{content.experience.nodes.length} {content.experience.nodes.length === 1 ? 'blocco' : 'blocchi'} · Registro v{content.experience.registryVersion}</p>
+  {/if}
   {#if content.kind === 'sequence' && content.sequence}<LocalSequence
       {campaignId}
       sequence={content.sequence}

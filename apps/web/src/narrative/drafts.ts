@@ -2,12 +2,14 @@ import type { ReturnPoint } from './return-point';
 import { getContext } from 'svelte';
 import type { Content, NoticePolicy, Subtab, Target } from './model';
 import type { RollKind, advantages } from './rolls';
+import type { Graph } from './engine/graph';
 
 export interface Drafts {
   tab?: Subtab;
   returnPoint?: ReturnPoint;
   chatText: Map<string, string>;
   totals: Map<string, { active: string; value?: number }>;
+  engineAnswers: Map<string, { value: unknown; signature: string }>;
   composer?: {
     content: Content;
     notice: NoticePolicy;
@@ -17,6 +19,7 @@ export interface Drafts {
     publishedVersion?: string;
     saved: string;
   };
+  experience?: { title: string; graph: Graph; documentId?: string; revision?: string; publishedVersion?: string; saved: string };
   roll?: {
     targets: Target[];
     kind: RollKind;
@@ -44,7 +47,7 @@ export interface Drafts {
   };
 }
 function fresh(): Drafts {
-  return { chatText: new Map(), totals: new Map() };
+  return { chatText: new Map(), totals: new Map(), engineAnswers: new Map() };
 }
 export const narrativeSessionKey = Symbol('narrative-session');
 export function createNarrativeSession() {

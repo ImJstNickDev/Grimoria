@@ -78,6 +78,10 @@ async fn finish_instance(
             super::advance_program(&mut tx, campaign, current_revision).await?;
     }
     save(&mut tx, &playback).await?;
+    sqlx::query("UPDATE grimoria.narrative_playbacks SET completion='finished' WHERE id=$1")
+        .bind(instance)
+        .execute(&mut *tx)
+        .await?;
     release(
         &mut tx,
         campaign,

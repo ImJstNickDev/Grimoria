@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, setContext, untrack } from 'svelte';
+  import { getContext, setContext, tick, untrack } from 'svelte';
   import { createNarrativeSession, narrativeSessionKey } from './drafts';
   import { message, read, updateReceipt } from './api';
   import { type DocumentView, type Revision, type Program, type Subtab, type Target } from './model';
@@ -11,7 +11,12 @@
   import Notices from './Notices.svelte';
   import Rolls from './Rolls.svelte';
   import Chat from './Chat.svelte';
+  import type ExperienceEditor from './engine/ExperienceEditor.svelte';
+  import EngineLive from './engine/EngineLive.svelte';
+  import RunMonitor from './engine/RunMonitor.svelte';
+  import { playerView, type Run } from './engine/engine-api';
   import './narrative.css';
+  import './engine/engine.css';
   let {
     campaignId,
     isDm,
@@ -33,6 +38,9 @@
     tab = $state<Subtab>('diretta'),
     composer = $state<Composer>(),
     targets = $state<Target[]>([]);
+  let editor = $state<ExperienceEditor>(), Editor = $state<typeof ExperienceEditor>();
+  let editorOpen = $state(false), runs = $state<Run[]>([]), runError = $state(''), monitorFocus = $state('');
+  let runScope = '';
   let initialThreadId = $state<string>(),
     activated = $state(false),
     chatVisited = $state(false);
@@ -58,6 +66,7 @@
         ] as const),
   );
   const visible = $derived(page === 'rtdungeon' || page === 'program');
+  const revealedPublication = $derived(program?.current?.receipt?.revealedAt ? program.current.id : undefined);
   const playerVisible = $derived(visible && (page === 'program' || tab === 'diretta'));
   const currentRevision = $derived(revision + local);
   $effect(() => {
@@ -71,6 +80,7 @@
         if (validatedScope !== scope) {
           const draft = session.select(scope);
           tab = draft.tab ?? 'diretta';
+          editorOpen = false;
           targets = draft.composer?.targets ?? [];
           validatedScope = scope;
         }
@@ -100,8 +110,45 @@
     if (visible) activated = true;
     if (page === 'rtdungeon' && tab === 'chat') chatVisited = true;
   });
+  $effect(() => {
+    const id = campaignId;
+    if (!program) return;
+    const scope = [id, isDm, accountId, program.membershipEpoch, program.activeCharacterId].join('/');
+    if (scope !== runScope) { runs = []; monitorFocus = ''; runScope = scope; }
+    void currentRevision;
+    const ctl = new AbortController();
+    read<{ items: Run[] }>(id, '/engine/runs', ctl.signal)
+      .then(({ items }) => {
+        if (ctl.signal.aborted) return;
+        if (!isDm) {
+          const active = new Set(items.flatMap((run) => {
+            const id = playerView(run).interaction?.activationId;
+            return id ? [run.id + '//' + id] : [];
+          }));
+          const buffer = session.active().engineAnswers;
+          for (const key of buffer.keys()) if (!active.has(key)) buffer.delete(key);
+        }
+        runs = items; runError = '';
+      })
+      .catch((failure) => { if (!ctl.signal.aborted) { runs = []; runError = message(failure); } });
+    return () => ctl.abort();
+  });
+  async function openExperience(fresh = false, doc?: DocumentView, duplicate = false, prior?: Revision) {
+    const scope = validatedScope;
+    try {
+      Editor ??= (await import('./engine/ExperienceEditor.svelte')).default;
+      await tick();
+      if (scope !== validatedScope || !isDm) return;
+      if (fresh ? editor?.newDraft() : editor?.openDraft(doc, duplicate, prior)) { editorOpen = true; tab = 'library'; }
+    } catch (failure) { runError = message(failure); }
+  }
   async function draft(doc: DocumentView, duplicate: boolean, prior?: Revision) {
-    if (composer?.openDraft(doc, duplicate, prior)) tab = 'diretta';
+    if ((prior?.content ?? doc.content).kind === 'experience') await openExperience(false, doc, duplicate, prior);
+    else if (composer?.openDraft(doc, duplicate, prior)) tab = 'diretta';
+  }
+  function startExperience(id: string) {
+    monitorFocus = id;
+    tab = 'diretta';
   }
   async function chat(thread: string) {
     initialThreadId = thread;
@@ -127,6 +174,7 @@
       {campaignId}
       {program}
       {isDm}
+      {runs}
       revision={currentRevision}
       onChat={chat}
       onUpdate={updated}
@@ -147,6 +195,8 @@
         <div id="narrative-outlet">
           {#if isDm}
             <div hidden={page !== 'rtdungeon' || tab !== 'diretta'} data-narrative-form>
+              {#if page === 'rtdungeon' && tab === 'diretta'}<RunMonitor {campaignId} epoch={program.membershipEpoch} {runs} onUpdate={updated} focusId={monitorFocus} />{/if}
+              {#if runError && page === 'rtdungeon' && tab === 'diretta'}<p class="campaign-problem" role="alert">{runError}</p>{/if}
               <Composer
                 active={page === 'rtdungeon' && tab === 'diretta'}
                 bind:this={composer}
@@ -154,29 +204,35 @@
                 {program}
                 revision={currentRevision}
                 onUpdate={updated}
+                onExperience={() => openExperience()}
                 bind:targets
               />
             </div>
+            <div hidden={page !== 'rtdungeon' || tab !== 'library' || !editorOpen} data-narrative-form>
+              {#if Editor}<Editor bind:this={editor} {campaignId} {program} {runs} active={page === 'rtdungeon' && tab === 'library' && editorOpen} onBack={() => editorOpen = false} onUpdate={updated} onStart={startExperience} />{/if}
+            </div>
           {:else if !displaying && (playerVisible || program.current?.content.kind === 'sequence')}
             <div hidden={!playerVisible}>
-              <LiveDocument
+              {#if (program.current || !runs.some((run) => playerView(run).interaction)) && !revealedPublication}<LiveDocument
                 {campaignId}
                 epoch={program.membershipEpoch}
                 publication={program.current}
                 active={playerVisible}
                 revision={currentRevision}
-              />
+              />{/if}
+              {#if playerVisible}<EngineLive {campaignId} epoch={program.membershipEpoch} {runs} currentPublication={revealedPublication} onUpdate={updated} />{/if}
               {#if playerVisible}<Rolls
                   {campaignId}
                   epoch={program.membershipEpoch}
                   {isDm}
+                  hideEmpty={runs.some((run) => playerView(run).interaction?.type === 'prompt' || playerView(run).interaction?.type === 'reveal')}
                   revision={currentRevision}
                   onUpdate={updated}
                 />{/if}
             </div>
           {/if}
-          {#if page === 'rtdungeon' && (tab === 'inventory' || tab === 'library')}
-            <Archive {campaignId} {isDm} {program} revision={currentRevision} onDraft={draft} onUpdate={updated} />
+          {#if page === 'rtdungeon' && (tab === 'inventory' || (tab === 'library' && !editorOpen))}
+            <Archive {campaignId} {isDm} {program} revision={currentRevision} onDraft={draft} onUpdate={updated} onExperience={() => openExperience()} onNewExperience={() => openExperience(true)} />
             {#if !isDm}<details class="n-tools n-roll-history" bind:open={historyOpen}>
                 <summary>Tiri comunicati</summary>
                 {#if historyOpen}<Rolls

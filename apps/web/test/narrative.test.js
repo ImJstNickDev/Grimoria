@@ -23,8 +23,11 @@ test('the draft buffer survives a reconnect only within the same authorized memb
   const first = session.select('table:alice:epoch-1:character-a');
   first.totals.set('roll', { active: 'character-a', value: -3 });
   first.chatText.set('thread', 'Una risposta in preparazione');
+  first.engineAnswers.set('run//activation', { value: 'Bozza sotto il sigillo', signature: '[null,null]' });
   assert.equal(session.select('table:alice:epoch-1:character-a'), first);
-  assert.equal(session.select('table:alice:epoch-1:character-b').totals.size, 0);
+  const differentCharacter = session.select('table:alice:epoch-1:character-b');
+  assert.equal(differentCharacter.totals.size, 0);
+  assert.equal(differentCharacter.engineAnswers.size, 0);
   assert.equal(session.select('table:alice:epoch-2:character-a').chatText.size, 0);
 });
 

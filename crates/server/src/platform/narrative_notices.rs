@@ -81,6 +81,7 @@ pub(super) async fn enqueue(
         ));
     }
     let message = match kind {
+        "experience" => "Nuova interazione del Dungeon Master.",
         "roll" => "Nuova richiesta del Dungeon Master.",
         "publication" => "Nuovo contenuto ricevuto.",
         "chat" => "Nuovo messaggio privato.",
@@ -212,7 +213,7 @@ async fn act(
         }
         "open"
             if matches!(mode.as_str(), "forced_live" | "cinematic")
-                || (mode == "forced_dialog" && kind == "roll") =>
+                || (mode == "forced_dialog" && matches!(kind.as_str(), "roll" | "experience")) =>
         {
             "UPDATE grimoria.notifications SET opened_at=clock_timestamp(),delivered_at=coalesce(delivered_at,clock_timestamp()) WHERE opened_at IS NULL AND id=$1"
         }

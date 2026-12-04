@@ -20,11 +20,13 @@ pub(super) enum Kind {
     Gallery,
     Document,
     Sequence,
+    Experience,
 }
 
 impl Kind {
     pub(super) fn as_str(self) -> &'static str {
         match self {
+            Self::Experience => "experience",
             Self::Text => "text",
             Self::Markdown => "markdown",
             Self::Image => "image",
@@ -66,6 +68,8 @@ pub(super) struct Content {
     pub references: Vec<Reference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence: Option<Sequence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experience: Option<serde_json::Value>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -96,6 +100,8 @@ pub(super) struct ContentView {
     references: Vec<Link>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sequence: Option<Sequence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    experience: Option<serde_json::Value>,
 }
 
 impl Content {
@@ -108,6 +114,32 @@ impl Content {
         }
         if self.markdown.contains('\0') || self.markdown.len() > 48_000 {
             return Err(Problem::bad("Il testo supera la dimensione consentita."));
+        }
+        if self.kind == Kind::Experience {
+            let graph = self
+                .experience
+                .as_ref()
+                .filter(|v| v.is_object())
+                .ok_or_else(|| Problem::bad("Manca la composizione dell’esperienza."))?;
+            if serde_json::to_vec(graph)
+                .map_err(|_| Problem::bad("Esperienza non valida."))?
+                .len()
+                > 262_144
+            {
+                return Err(Problem::bad("La bozza supera 256 KiB."));
+            }
+            if !self.asset_ids.is_empty()
+                || !self.references.is_empty()
+                || !self.markdown.is_empty()
+            {
+                return Err(Problem::bad(
+                    "Inserisci testo e riferimenti nei blocchi dell’esperienza.",
+                ));
+            }
+        } else if self.experience.is_some() {
+            return Err(Problem::bad(
+                "Il grafo richiede una definizione di tipo esperienza.",
+            ));
         }
         match (&self.sequence, self.kind) {
             (Some(sequence), Kind::Sequence) => {
@@ -257,6 +289,7 @@ impl Content {
             assets,
             references,
             sequence,
+            experience: self.experience.filter(|_| actor.is_dm && details),
         })
     }
 }

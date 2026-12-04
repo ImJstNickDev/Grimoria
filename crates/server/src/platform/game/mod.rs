@@ -16,6 +16,7 @@ mod hp;
 mod policy;
 mod receipt;
 mod runtime;
+pub(in crate::platform) use runtime::grant_narrative_inspiration;
 
 pub(crate) use history::{
     Disclosure, DisclosureAudience, GameEvent, record_event, record_event_as,
