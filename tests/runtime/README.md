@@ -108,6 +108,6 @@ node tests/runtime/magic-conditions.mjs
 node tests/runtime/magic-long-cast.mjs
 ```
 
-La prova segue il lancio guidato in Chromium, riprende la bozza dopo il rientro e confronta i saldi autorizzati con la proiezione del server. Il riepilogo privato del Dungeon Master si aggiorna durante la prova. I PF rimangono invariati dopo la comunicazione del risultato fisico. La prova verifica anche applicazione degli effetti dal riepilogo, concentrazione e rimozione selettiva dei suoi effetti, reazione preventiva e conservazione dei permessi. I PNG delle superfici provate restano in `GRIMORIA_QA_OUT/magic-screens`.
+La prova segue il lancio guidato in Chromium, riprende la bozza dopo il rientro e confronta i saldi con la proiezione del server. Il secondo Dungeon Master è già collegato quando il giocatore conferma. La prova misura il tempo dalla richiesta di conferma all’evento WebSocket e alla comparsa della notifica. Il riepilogo del secondo Dungeon Master rimane aperto fino all’aggiornamento automatico con il risultato fisico, mentre i PF restano invariati. La prova verifica anche applicazione degli effetti dal riepilogo, concentrazione e rimozione selettiva dei suoi effetti, reazione preventiva e conservazione dei permessi. I PNG restano in `GRIMORIA_QA_OUT/magic-screens`.
 
 La prova del rituale interrompe un primo lancio e riapre il secondo dal registro dopo la riconnessione. Verifica che il completamento richieda l’attestazione, che il rituale preservi i saldi e che la concentrazione rimanga associata allo stesso lancio.

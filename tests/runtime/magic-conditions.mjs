@@ -17,8 +17,8 @@ try {
   const request = await signIn(context, caster.actor);
   const dmContext = await browser.newContext({ baseURL: origin });
   const dm = await signIn(dmContext, baseline.actors.dm);
-  const secondDmContext = await browser.newContext({baseURL: origin});
-  const secondDm = await signIn(secondDmContext, baseline.actors.secondDm);
+  const secondDmContext = await browser.newContext({baseURL: origin, serviceWorkers:'block'});
+  await signIn(secondDmContext, baseline.actors.secondDm);
   const characterPath = `${baseline.path}/characters/${caster.id}`;
   const {value: runtime} = await request(characterPath + '/runtime');
   if (!runtime.sessionId) await dm(baseline.path + '/sessions', {method:'POST', body:{}});
@@ -64,6 +64,31 @@ try {
   dmPage.on('pageerror', error => errors.push(error.message));
   await dmPage.goto('/');
   await dmPage.getByRole('button', {name: baseline.campaignName, exact:false}).click();
+  const peer = await secondDmContext.newPage();
+  peer.setDefaultTimeout(10_000);
+  peer.on('pageerror', error => errors.push(error.message));
+  const socketEvents = [];
+  const connected = Promise.withResolvers();
+  peer.on('websocket', socket => {
+    if (new URL(socket.url()).pathname !== '/socket.io/') return;
+    socket.on('framesent', ({payload}) => {
+      // Engine.IO finishes the upgrade from long polling with packet 5.
+      if (payload === '5') connected.resolve();
+    });
+    socket.on('framereceived', ({payload}) => {
+      if (typeof payload !== 'string') return;
+      if (payload.startsWith('40') || payload.startsWith('42["sync",')) connected.resolve();
+      if (!payload.startsWith('42["sync",')) return;
+      const [, envelope] = JSON.parse(payload.slice(2));
+      for (const event of envelope.sync.events) socketEvents.push({kind:event.kind, received:performance.now()});
+    });
+  });
+  await peer.goto('/');
+  await peer.getByRole('button',{name:baseline.campaignName,exact:false}).click();
+  const connection = setTimeout(() => connected.reject(new Error('Il secondo Dungeon Master non è collegato via WebSocket.')),10000);
+  try { await connected.promise; } finally { clearTimeout(connection); }
+  const peerNotice = peer.getByRole('button',{name:/Lancio di un incantesimo/u}).first();
+  assert.equal(await peerNotice.count(),0,'The peer must not see an older cast notice');
 
   await measure('spellDetailMs', async () => {
     await spellButton.click();
@@ -133,21 +158,35 @@ try {
   assert.equal(await dialog.getByLabel('Bersaglio descritto',{exact:true}).inputValue(),'Alleata alla soglia');
 
   const confirm = dialog.getByRole('button', {name:'Conferma lancio'});
+  let commandSent;
+  const captureConfirm = request => {
+    if (request.method() === 'POST' && request.url().endsWith('/magic/commands')
+      && request.postDataJSON()?.operation?.kind === 'confirm') commandSent = performance.now();
+  };
+  page.on('request', captureConfirm);
+  const peerVisible = peerNotice.waitFor().then(() => performance.now());
   await measure('confirmMs', async () => {
     await confirm.click();
     await dialog.getByRole('heading',{name:'Lancio confermato'}).waitFor();
   });
+  const visibleAt = await peerVisible;
+  page.off('request', captureConfirm);
+  assert.ok(commandSent != null && visibleAt >= commandSent);
+  const peerInvalidation = socketEvents.find(event => event.received >= commandSent && event.received <= visibleAt
+    && (event.kind === 'magic.changed' || event.kind === 'notifications.changed'));
+  assert.ok(peerInvalidation, `The connected observer must receive a relevant WebSocket event: ${JSON.stringify(socketEvents.map(event => event.kind))}`);
+  timings.secondDmSocketMs = Math.round((peerInvalidation.received - commandSent) * 10) / 10;
+  timings.secondDmNoticeMs = Math.round((visibleAt - commandSent) * 10) / 10;
   assert.equal((await balances()).find(([rank])=>rank === 2)[1], start.find(([rank])=>rank === 2)[1] - 1);
   const id = (await casts(request, characterPath)).find(row => row.status === 'confirmed' && row.selection.spell.entryId === spell.entryId)?.id;
   assert.equal(id,saved.id);
   const shared = (await casts(dm, baseline.path)).find(row => row.id === id);
   assert.equal(shared?.status, 'confirmed');
   assert.ok(shared.preview.targets.some(target => target.name === 'Alleata alla soglia'));
-  await measure('secondDmMs', async () => {
-    const projected = (await casts(secondDm, baseline.path)).find(row => row.id === id);
-    assert.equal(projected?.status, 'confirmed');
-    assert.ok(projected.preview.targets.some(target => target.name === 'Alleata alla soglia'));
-  });
+  await peerNotice.click();
+  const peerDialog = peer.getByRole('dialog');
+  await peerDialog.getByRole('heading',{name:spell.name,exact:true}).waitFor();
+  await peerDialog.getByText('Alleata alla soglia',{exact:false}).waitFor();
   const notice = dmPage.getByRole('button',{name:/Lancio di un incantesimo/u}).first();
   await measure('dmNoticeMs', async () => {
     await notice.waitFor();
@@ -183,7 +222,8 @@ try {
   const finalReport = (await casts(dm, baseline.path)).find(row => row.id === id);
   assert.equal(finalReport?.result.total,9);
   assert.deepEqual(finalReport.result.entries.map(entry => entry.total),[8,9]);
-  assert.equal((await casts(secondDm, baseline.path)).find(row => row.id === id)?.result.total,9);
+  await peerDialog.getByText('Risultato comunicato',{exact:true}).waitFor();
+  await peerDialog.getByText('9',{exact:true}).waitFor();
   await dmPage.getByRole('dialog').getByText('Risultato comunicato',{exact:true}).waitFor();
   if (baseline.magic) {
     const effectDialog = dmPage.getByRole('dialog');
