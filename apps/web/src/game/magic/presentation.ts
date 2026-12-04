@@ -1,12 +1,12 @@
 import { referenceKey } from '../../builder/api';
-import type { CastMode, CastOption, CastRecord, CastResultKind, CastSelection, MagicRoll, MagicTime, SpellComponents, SpellReactionTrigger } from './api';
+import type { CastMode, CastOption, CastRecord, CastResultKind, MagicRoll, MagicTime, SpellComponents, SpellReactionTrigger } from './api';
 
 const modes: Record<CastMode, string> = {
   cantrip: 'Trucchetto', ritual: 'Rituale', slot: 'Slot', pact: 'Magia del Patto', resource: 'Capacità', item: 'Oggetto', dmException: 'Eccezione del Dungeon Master',
 };
 
 const statuses: Record<CastRecord['status'], string> = {
-  prepared: 'Bozza', announced: 'In attesa di risoluzione', confirmed: 'Lanciato al tavolo', resolved: 'Risultato comunicato',
+  prepared: 'Bozza', delayed:'Lancio ritardato', announced: 'In attesa di risoluzione', confirmed: 'Lanciato al tavolo', resolved: 'Risultato comunicato',
   interrupted: 'Interrotto', cancelled: 'Annullato',
 };
 
@@ -25,10 +25,6 @@ export function castSourceKey(choice: Pick<CastOption, 'source' | 'itemId'>) {
 
 export function castOptionLabel(option: CastOption) {
   return option.mode === 'cantrip' ? 'Trucchetto' : `${castMode(option.mode)} · ${castRank(option.level)}`;
-}
-
-export function castingSource(choice: CastSelection, options: CastOption[]) {
-  return options.find(option => castOptionKey(option) === castOptionKey(choice));
 }
 
 export function castRoll(roll: MagicRoll) {
@@ -55,6 +51,7 @@ export function castTime(value: MagicTime | null | undefined) {
   if (unit && timeWords[unit]) return `${amount} ${timeWords[unit][amount === 1 ? 0 : 1]}`;
   if (kind === 'instantaneous') return 'Istantanea';
   if (kind === 'until-dispelled') return 'Fino a dissoluzione';
+  if (kind === 'until-ended') return 'Fino al termine';
   return '';
 }
 
@@ -67,7 +64,7 @@ export function spellAbility(key: string) {
 }
 
 export const reactionTriggers = {
-  hit: 'Attacco che colpisce',
+  incomingAttack: 'Attacco in arrivo',
   magicMissile: 'Dardo Incantato',
   observedCast: 'Lancio osservato',
 } satisfies Record<SpellReactionTrigger, string>;

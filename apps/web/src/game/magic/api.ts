@@ -29,14 +29,20 @@ export type CastOption = {
   edition: '2014' | '2024'; resourceId: string | null; itemId: string | null;
   cost: number; consumeItem: boolean; remaining: number | null; available: boolean;
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
+  attackBonusDice?: {count: number; sides: number; sign: 'add' | 'subtract'}[];
+  attackMode?: 'normal' | 'advantage' | 'disadvantage';
+  metaProfile?: {requiresSave: boolean; damageDice: boolean; attackRoll: boolean; singleCreature: boolean;
+    damageTypes: string[]; charismaLimit: number; upcastTarget: boolean};
   castingTime: MagicTime; duration: MagicTime; range: {kind?: string; feet?: number};
   compatibleMetamagic?: EntryRef[];
   targetLimit?: {kind: 'recipients' | 'projectiles'; maximum: number};
+  appliesEffect?: boolean;
   concentration: boolean; components: SpellComponents; focuses: {id: string; name: string}[];
 };
 
 export type Metamagic = {
-  reference: EntryRef; name: string; kind: 'distant' | 'extended' | 'quickened' | 'subtle';
+  reference: EntryRef; name: string; kind: 'distant' | 'extended' | 'quickened' | 'subtle' | 'careful' | 'heightened' | 'transmuted' | 'twinned'
+    | 'empowered' | 'seeking';
   edition: '2014' | '2024'; resourceId: string; points: number; current: number;
 };
 
@@ -45,6 +51,7 @@ export type Attestations = {voice: boolean; hands: boolean; material: boolean; r
 export type CastSelection = {
   spell: EntryRef; source: EntryRef; mode: CastMode; level: number;
   resourceId: string | null; itemId: string | null;
+  metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
   attestations: Attestations; metamagic: EntryRef[]; turnPool?: string; recordedAction?: string; reactionId?: string; exceptionReason?: string;
 };
@@ -64,6 +71,10 @@ export type CastPreview = {
   targets: ResultTarget[];
   allocations?: number[];
   metamagic: Metamagic | null;
+  metamagicEffect?: {kind: string; targets?: number[]; save?: string; zeroOnSuccess?: boolean;
+    fromDamage?: string; toDamage?: string; effectiveLevel?: number} | null;
+  postRollOptions?: PostRollOption[];
+  castingCheck?: {sides:20|4; outcome:'delay'|'failure'; mayReplaceConcentration:boolean} | null;
   missing: string[];
   ready: boolean;
   payment: {pool?: string; available?: boolean; recorded?: string | null; recordedOptions?: {id: string; name?: string}[]} | null;
@@ -75,7 +86,17 @@ export type CastPreview = {
 };
 
 export type CastResultKind = 'damage' | 'healing' | 'attackTotal' | 'saveTotal' | 'quantity';
-export type CastResultEntry = {total: number; kind?: CastResultKind | null; targetIndex?: number | null};
+export type PhysicalDie = {sides: number; value: number};
+export type PostRollOption = {reference: EntryRef; name: string; kind: 'empowered' | 'seeking'; points: number; charismaLimit: number};
+export type CastResultEntry = {
+  total: number; kind?: CastResultKind | null; targetIndex?: number | null; dice?: PhysicalDie[]; missed?: boolean;
+  reroll?: {kind: PostRollOption['kind']; originalTotal: number; originalDice: PhysicalDie[]} | null;
+  success?: boolean;
+  noSaveDamage?: boolean;
+  rollMode?: 'disadvantage';
+  damageSubstitution?: {from: string; to: string};
+
+};
 export type CastResult = CastResultEntry & {entries?: CastResultEntry[]};
 
 export type CastRecord = {
@@ -83,10 +104,12 @@ export type CastRecord = {
   intentRevision: number;
   characterId: string;
   characterName: string;
-  status: 'prepared' | 'announced' | 'confirmed' | 'resolved' | 'cancelled' | 'interrupted';
+  status: 'prepared' | 'delayed' | 'announced' | 'confirmed' | 'resolved' | 'cancelled' | 'interrupted';
   selection: CastSelection;
   preview: CastPreview;
   result: CastResult | null;
+  reaction?: {id: string; trigger: SpellReactionTrigger; status: string;
+    resolution?: {dc?: number; interrupted?: boolean; preventsMissiles?: boolean} | null} | null;
 };
 
 export type MagicSheet = {
@@ -97,9 +120,14 @@ export type MagicSheet = {
 
 export type CastOperation =
   | {kind: 'prepare'; selection: CastSelection; expectedTurn: Turn | null; expectedConcentrationId: string | null}
-  | {kind: 'confirm' | 'announce'; intentId: string; intentRevision: number; replaceConcentration: boolean}
+  | {kind: 'confirm' | 'announce'; intentId: string; intentRevision: number; replaceConcentration: boolean; castingDie?:number}
+  | {kind: 'finishDelayed'; intentId: string; intentRevision: number; abandon: boolean;
+    nextTurnAttested: boolean; recordedAction?: string}
   | {kind: 'cancel'; intentId: string; intentRevision: number}
-  | {kind: 'report'; intentId: string; intentRevision: number; total: number; targetIndex?: number; resultKind?: CastResultKind; finalResult?: boolean};
+  | {kind: 'report'; intentId: string; intentRevision: number; total: number; targetIndex?: number;
+    resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean}
+  | {kind: 'reroll'; intentId: string; intentRevision: number; resultIndex: number; metamagic: EntryRef;
+    replacements: {index: number; value: number}[]; finalResult?: boolean};
 
 export type CastReceipt = {
   commandId: string; intentId: string; intentRevision: number; status: CastRecord['status']; revision: number; result?: CastResult;
@@ -136,7 +164,7 @@ export function castCommand(campaign: string, character: string, context: HitPoi
   }});
 }
 
-export type SpellReactionTrigger = 'hit' | 'magicMissile' | 'observedCast';
+export type SpellReactionTrigger = 'incomingAttack' | 'magicMissile' | 'observedCast';
 export type SpellReaction = {
   id: string;
   revision: number;
@@ -156,4 +184,31 @@ export function spellReactionCommand(campaign: string, character: string, contex
     protocolVersion: 1, commandId, expectedRevision: context.revision, expectedSessionId: context.sessionId,
     expectedMembershipEpoch: context.membershipEpoch, operation,
   }});
+}
+
+export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean};
+export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean};
+export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
+export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
+  castRevision: number; available: boolean; targets: CastEffectTarget[]; creatures?: CastEffectCreature[];
+};
+
+function castEffectsPath(campaign: string, cast: string) {
+  return `${campaignPath(campaign)}/magic/${encodeURIComponent(cast)}/effects`;
+}
+
+export function readCastEffectOptions(campaign: string, cast: string, signal?: AbortSignal) {
+  return api<CastEffectOptions>(castEffectsPath(campaign, cast), {signal});
+}
+
+export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
+    target: CastEffectRecipient, commandId: string) {
+  const scope = 'characterId' in target ? {characterId: target.characterId, expectedRevision: target.revision} :
+    {encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision};
+  return api<{effectId: string; revision: number}>(castEffectsPath(campaign, cast), {
+    method: 'POST', body: {
+      protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
+      expectedSessionId: options.sessionId, castRevision: options.castRevision, ...scope,
+    },
+  });
 }

@@ -534,7 +534,9 @@
             stage.hidden = position !== index;
             buttons[position].setAttribute('aria-pressed', String(position === index));
           });
-        }}, text('strong', level), text('span', stageNames[index], 'meta'));
+        }}, node('span', {class:'step-name'}, text('strong', level),
+          node('span', {'aria-hidden':'true', class:'step-state'}, index <= maturity ? '✓' : '○')),
+        text('span', stageNames[index], 'meta'));
       buttons.push(button);
       return node('li', {}, node('div', {class: `step${index <= maturity ? ' passed' : ''}`}, button));
     }));
@@ -771,10 +773,19 @@
   }
 
   function sourceGaps(model, terms) {
-    const rows = model.report.scope.sourceGaps.filter(row => model.includesTerm(row, terms));
-    return rows.length ? list(rows.map(row => node('div', {},
-      text('strong', row.source), small(labelFor(reviews, row.status)), text('p', row.reason)))) :
-      empty('Nessuna fonte in sospeso per i criteri selezionati.');
+    const gaps = model.report.scope.sourceGaps;
+    const rows = gaps.filter(row => (!active.sourceStatus || active.sourceStatus === row.status) && model.includesTerm(row, terms));
+    const select = node('select', {'aria-label': 'Stato della fonte', onchange: event => {
+      update({sourceStatus: event.target.value});
+      outlet.querySelector('[aria-label="Stato della fonte"]')?.focus();
+    }}, node('option', {value:''}, 'Tutti'), unique(gaps.map(row => row.status)).map(status =>
+      node('option', {value: status, selected: status === active.sourceStatus}, labelFor(reviews, status))));
+    return node('div', {},
+      gaps.length ? node('div', {class:'list-toolbar'}, node('label', {}, 'Stato della fonte', select),
+        small(`${decimal(rows.length)} fonti`)) : null,
+      rows.length ? list(rows.map(row => node('div', {},
+        text('strong', row.source), small(labelFor(reviews, row.status)), text('p', row.reason)))) :
+        empty('Nessuna fonte in sospeso per i criteri selezionati.'));
   }
 
   function proofControl(model, id, row) {

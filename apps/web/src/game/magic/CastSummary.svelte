@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { damageTypes, type DamageType } from '../hp-model';
   import type { CastPreview, CastRecord } from './api';
-  import { castMode, castRank, castRoll, castStatus, castTime, resultKinds, signed, spellAbility } from './presentation';
+  import { castMode, castRank, castRoll, castStatus, castTime, reactionTriggers, resultKinds, signed, spellAbility } from './presentation';
 
   let {preview, record, compact = false}: {preview: CastPreview; record?: CastRecord; compact?: boolean} = $props();
   const spell = $derived(preview.option);
+  const alteration = $derived(preview.metamagicEffect);
   const formula = $derived(spell.formula);
   const time = $derived(castTime(spell.castingTime));
   const duration = $derived(castTime(spell.duration));
@@ -12,6 +14,13 @@
     return allocation != null ? `${target.name} × ${allocation}` : target.name;
   }).join(' · '));
   const results = $derived(record?.result?.entries?.length ? record.result.entries : record?.result ? [record.result] : []);
+  const attackDice = $derived((spell.attackBonusDice ?? [])
+    .map(die => `${die.sign === 'subtract' ? '−' : '+'}${die.count}d${die.sides}`).join(' '));
+  const attackMode = $derived(spell.attackMode === 'advantage' ? 'Vantaggio' : spell.attackMode === 'disadvantage' ? 'Svantaggio' : '');
+  function damageLabel(type: string) {
+    return Object.hasOwn(damageTypes,type) ? damageTypes[type as DamageType] : type;
+  }
+
 
   function resourceName(amount: number) {
     return spell.mode === 'pact' || spell.mode === 'slot' ? 'slot' :
@@ -43,6 +52,10 @@
         ].filter(Boolean).join(' · ')}
       </dd></div>
     {/if}
+    {#if attackDice || attackMode}<div><dt>Tiro per colpire</dt><dd>{[attackMode, attackDice ? attackDice + ' con dadi fisici' : ''].filter(Boolean).join(' · ')}</dd></div>{/if}
+    {#if record?.reaction}
+      <div><dt>Reazione</dt><dd>{reactionTriggers[record.reaction.trigger]}{#if record.reaction.resolution?.dc != null} · CD {record.reaction.resolution.dc}{/if}</dd></div>
+    {/if}
     {#if targets}<div><dt>Bersagli</dt><dd>{targets}</dd></div>{/if}
     {#if time}<div><dt>Tempo di lancio</dt><dd>{time}</dd></div>{/if}
     {#if duration || spell.concentration}
@@ -52,6 +65,25 @@
     {#if preview.metamagic}
       <div><dt>Metamagia</dt><dd>{preview.metamagic.name} · {preview.metamagic.points} punti</dd></div>
     {/if}
+    {#if alteration?.targets?.length}
+      <div><dt>Bersagli della metamagia</dt><dd>{alteration.targets.flatMap(index =>
+        preview.targets[index] ? [preview.targets[index].name] : []).join(' · ')}</dd></div>
+    {/if}
+    {#if alteration?.save || alteration?.zeroOnSuccess}
+      <div><dt>Tiro salvezza</dt><dd>{[
+        alteration.save === 'disadvantage' ? 'Svantaggio' :
+          alteration.save === 'disadvantageFirst' ? 'Svantaggio al primo tiro' :
+          alteration.save === 'automaticSuccess' ? 'Successo automatico' : '',
+        alteration.zeroOnSuccess ? 'Nessun danno in caso di successo' : '',
+      ].filter(Boolean).join(' · ')}</dd></div>
+    {/if}
+    {#if alteration?.fromDamage && alteration.toDamage}
+      <div><dt>Tipo di danno modificato</dt><dd>{damageLabel(alteration.fromDamage)} → {damageLabel(alteration.toDamage)}</dd></div>
+    {/if}
+    {#if alteration?.effectiveLevel != null}
+      <div><dt>Livello effettivo</dt><dd>{castRank(alteration.effectiveLevel)}</dd></div>
+    {/if}
+
     {#if !compact && (costs || preview.payment)}
       <div><dt>Costi</dt><dd>{costs || 'Disponibilità del turno da verificare'}</dd></div>
     {/if}
@@ -64,6 +96,10 @@
               <li><strong>{entry.total}</strong>
                 {entry.kind ? ' · ' + resultKinds[entry.kind] : ''}
                 {#if entry.targetIndex != null && preview.targets[entry.targetIndex]} · {preview.targets[entry.targetIndex].name}{/if}
+                {#if entry.reroll}<small> · Dopo il nuovo tiro, da {entry.reroll.originalTotal} a {entry.total}</small>{/if}
+                {#if entry.success}<small> · Successo automatico{entry.noSaveDamage ? ', nessun danno' : ''}</small>{/if}
+                {#if entry.rollMode === 'disadvantage'}<small> · Svantaggio</small>{/if}
+                {#if entry.damageSubstitution}<small> · {damageLabel(entry.damageSubstitution.from)} → {damageLabel(entry.damageSubstitution.to)}</small>{/if}
               </li>
             {/each}
           </ul>
@@ -84,7 +120,7 @@
       {/if}
       {#if compact}
         <div class="quick-cost">
-          <span>Costo{#if balance != null} e saldo{/if}</span>
+          <span>Costo{balance != null ? ' e saldo' : ''}</span>
           <strong>{costs || (preview.payment ? 'Disponibilità del turno da verificare' : 'Nessuna risorsa consumata')}</strong>
           {#if balance != null}<small>{balance} {resourceName(balance)} dopo il lancio</small>{/if}
         </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { errorMessage } from '../../ui/api';
   import { readDungeonMasterCasts, type CastRecord } from './api';
+  import ApplyCastEffect from './ApplyCastEffect.svelte';
   import CastSummary from './CastSummary.svelte';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
@@ -33,6 +34,9 @@
   <p class="caster">{cast.characterName}</p>
   <h3>{cast.preview.option.spellName}</h3>
   <CastSummary preview={cast.preview} record={cast} />
+  {#if cast.preview.option.appliesEffect && (cast.status === 'confirmed' || cast.status === 'resolved')}
+    <ApplyCastEffect {campaignId} {castId} revision={revision + cast.intentRevision} />
+  {/if}
   {#if cast.status === 'confirmed' && !cast.result}<p class="help">Risultato fisico da comunicare.</p>{/if}
   {#if cast.status === 'announced'}<p class="help">Lancio annunciato. Valuta al tavolo le opportunità di reazione.</p>{/if}
 {:else if error}

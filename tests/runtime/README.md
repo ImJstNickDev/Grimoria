@@ -91,3 +91,18 @@ Su una copia migrata v0.5.6 con sessione attiva e la fixture sintetica in `GRIMO
 Eseguire `node tests/runtime/combat-journey.mjs` su una copia locale dedicata con una sessione aperta, una sequenza multimediale in Libreria e tre personaggi attivi. Impostare `GRIMORIA_COMBAT_QA_ACCOUNTS` sul file privato dei cinque account sintetici, con le chiavi `dm`, `secondDm`, `a`, `b` ed `excluded`. Ogni account indica `token`, `campaign`, `character` e `name`. Il percorso salva screenshot e riepilogo in `GRIMORIA_QA_OUT`. Conservare il file con i token fuori dal repository.
 
 Per le misure di conduzione, usare una copia separata della campagna, con il server avviato con `GRIMORIA_RUNTIME_TIMING=1`. Impostare `GRIMORIA_QA_DISPOSABLE=1`, `GRIMORIA_QA_ORIGIN` sull’origine di loopback, `GRIMORIA_QA_CLIENTS` sullo stesso formato degli account, `GRIMORIA_QA_SERVER_LOG` sul log del server e `GRIMORIA_QA_REPORT` sul file di risultati. Eseguire `node tests/runtime/combat-timing.mjs`. Il banco popola un inventario, apre incontri con 6, 24 e 90 partecipanti e li conclude. Per il confronto fra versioni usare lo script `run-realtime-qualification.sh` su database distinti e con lo stesso numero di campioni. [Risultati e condizioni della prova](../../docs/evidenze/v058/README.md)
+
+## Lancio, risultati fisici e concentrazione
+
+Su un’istanza locale usa il token di configurazione iniziale e una directory di evidenze dedicata. L’indice sintetico di Magia usa una release di prova separata e lascia disponibili le fixture delle migrazioni precedenti.
+
+```sh
+export GRIMORIA_PUBLIC_ORIGIN=http://127.0.0.1:18602
+export GRIMORIA_QA_OUT=/percorso/locale/evidenze
+export GRIMORIA_QA_MAGIC_FIXTURE=1
+node tests/runtime/checkpoint-fixture.mjs seed
+node tests/runtime/checkpoint-caster.mjs
+node tests/runtime/magic-conditions.mjs
+```
+
+La prova segue il lancio guidato in Chromium, riprende la bozza dopo il rientro e confronta i saldi autorizzati con la proiezione del server. Il riepilogo privato del Dungeon Master si aggiorna durante la prova. I PF rimangono invariati dopo la comunicazione del risultato fisico. La prova verifica anche applicazione degli effetti dal riepilogo, concentrazione e rimozione selettiva dei suoi effetti, reazione preventiva e conservazione dei permessi. I PNG delle superfici provate restano in `GRIMORIA_QA_OUT/magic-screens`.

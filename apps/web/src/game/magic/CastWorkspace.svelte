@@ -4,18 +4,21 @@
   import { formatCoins } from '../../catalog/money';
   import type { RuntimeView } from '../runtime-api';
   import { readEffects } from '../effects-api';
+  import { damageTypes, type DamageType } from '../hp-model';
   import { ApiError, errorMessage } from '../../ui/api';
   import Icon from '../../ui/Icon.svelte';
   import { newCommandId } from '../command';
   import {
     castCommand, previewCast, readCastOptions, readMagicSheet, spellReference,
-    type Attestations, type CastResultKind, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
+    type Attestations, type CastResultKind, type PhysicalDie, type PostRollOption, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
     type CastSelection, type CastTarget,
   } from './api';
   import {
     castOptionKey, castOptionLabel, castSourceKey, castingTerms, resultKinds, rollBounds,
   } from './presentation';
   import CastSummary from './CastSummary.svelte';
+  import MetamagicReroll from './MetamagicReroll.svelte';
+  import PhysicalDice from './PhysicalDice.svelte';
 
   let {campaignId, characterId, spell, runtime, existing, reactionId, onExit, onCommitted, busy = $bindable(false)}: {
     campaignId: string; characterId: string; spell: EntryRef; runtime: RuntimeView | null;
@@ -28,6 +31,7 @@
   let source = $state('');
   let option = $state('');
   let targetSelector = $state('');
+  let targetControl = $state<HTMLSelectElement>();
   let described = $state('');
   let markedTargets = $state<CastTarget[]>([]);
   let distribute = $state(false);
@@ -36,6 +40,13 @@
   let resultTarget = $state('');
   let moreResults = $state(false);
   let metamagic = $state('');
+  let chosenMetaTargets = $state<string[]>([]);
+  let fromDamage = $state('');
+  let toDamage = $state('');
+  let rollDice = $state<PhysicalDie[]>([]);
+  let includeDice = $state(false);
+  let attackMissed = $state(false);
+  const elements: DamageType[] = ['acid','cold','fire','lightning','poison','thunder'];
   let exceptionReason = $state('');
   let component = $state('');
   let recordedAction = $state<string | undefined>();
@@ -43,6 +54,10 @@
   let consumeOptionalMaterial = $state(false);
   let attestations = $state<Attestations>({voice: false, hands: false, material: false, ritualTime: false, tableTurn: false});
   let replaceConcentration = $state(false);
+  let castingDie = $state<number | undefined>();
+  let nextTurnAttested = $state(false);
+  let delayedAction = $state<string | undefined>();
+  let recordedDelayedAction = $state<string | undefined>();
   let concentrationName = $state('');
   let result = $state<number | undefined>();
   let error = $state('');
@@ -68,12 +83,27 @@
   const materials = $derived(material ? options?.materials ?? [] : []);
   const movement = $derived(preview?.option.castingTime.unit ?? chosen?.castingTime.unit);
   const targetRows = $derived(options?.targets ?? []);
+  const castingCheck = $derived(preview?.castingCheck);
+  const castingCheckReady = $derived(!castingCheck || (Number.isInteger(castingDie) && castingDie! >= 1 && castingDie! <= castingCheck.sides));
+  const mightReplaceConcentration = $derived(Boolean(preview?.replacesConcentration
+    || (castingCheck?.mayReplaceConcentration && preview?.concentrationId)));
   const selectedTargets = $derived.by<CastTarget[]>(() => {
     const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
     const value = described.trim();
     return kind && value ? [...markedTargets, {kind, text: value}] : [...markedTargets];
   });
-  const targets = $derived(chosen?.targetLimit);
+  const targets = $derived(preview?.option.targetLimit ?? chosen?.targetLimit);
+  const metaTargetLimit = $derived(meta?.kind === 'careful' ? chosen?.metaProfile?.charismaLimit ?? 0 : meta?.kind === 'heightened' ? 1 : 0);
+  const metaTargetIndices = $derived(selectedTargets.flatMap((target,index) =>
+    target.kind !== 'area' && chosenMetaTargets.includes(targetIdentity(target)) ? [index] : []));
+  const eligibleDamage = $derived(elements.filter(type => chosen?.metaProfile?.damageTypes.includes(type)));
+  const damageOrigin = $derived(fromDamage || eligibleDamage[0]);
+  const activeResultKind = $derived(resultKind || record?.preview.option.formula?.kind || 'quantity');
+  const postRollOptions = $derived(record?.preview.postRollOptions ?? []);
+  const mayRecordDice = $derived(postRollOptions.some(option =>
+    (option.kind === 'seeking' && activeResultKind === 'attackTotal') || (option.kind === 'empowered' && activeResultKind === 'damage')));
+  const validDice = $derived(!mayRecordDice || !includeDice ||
+    (rollDice.length > 0 && rollDice.every(die => Number.isInteger(die.value) && die.value >= 1 && die.value <= die.sides)));
   const missingAllocation = $derived.by(() => {
     if (!distribute || targets?.kind !== 'projectiles') return false;
     const shares = selectedTargets.map(target => allocations[targetIdentity(target)]);
@@ -95,6 +125,8 @@
       focusId: component.startsWith('focus/') ? component.slice(6) : undefined,
       materialId: component.startsWith('material/') ? component.slice(9) : undefined,
       consumeOptionalMaterial, metamagic: meta ? [meta.reference] : [], recordedAction, turnPool, reactionId,
+      metaChoices: metaTargetLimit > 0 ? {targetIndices:metaTargetIndices} :
+        meta?.kind === 'transmuted' ? {fromDamage:damageOrigin || undefined, toDamage:toDamage || undefined} : undefined,
       exceptionReason: chosen.mode === 'dmException' && exceptionReason.trim() ? exceptionReason.trim() : undefined,
     };
   });
@@ -102,6 +134,8 @@
   function selectSource(key: string) {
     source = key;
     metamagic = '';
+    chosenMetaTargets = [];
+    fromDamage = ''; toDamage = '';
     const available = options?.options.filter(row => castSourceKey(row) === key) ?? [];
     const first = available.find(row => row.available && row.mode !== 'ritual') ?? available.find(row => row.available) ?? available[0];
     option = first ? castOptionKey(first) : '';
@@ -110,6 +144,7 @@
     turnPool = undefined;
     consumeOptionalMaterial = false;
     replaceConcentration = false;
+    castingDie = undefined;
   }
 
   function selectMode(key: string) {
@@ -117,11 +152,14 @@
     distribute = false;
     allocations = {};
     metamagic = '';
+    chosenMetaTargets = [];
+    fromDamage = ''; toDamage = '';
     component = '';
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
     replaceConcentration = false;
+    castingDie = undefined;
   }
 
   function restore(config: CastSelection) {
@@ -139,6 +177,10 @@
     recordedAction = config.recordedAction ?? undefined;
     turnPool = config.turnPool ?? undefined;
     exceptionReason = config.exceptionReason ?? '';
+    chosenMetaTargets = config.metaChoices?.targetIndices?.flatMap(index =>
+      config.targets[index] ? [targetIdentity(config.targets[index])] : []) ?? [];
+    fromDamage = config.metaChoices?.fromDamage ?? '';
+    toDamage = config.metaChoices?.toDamage ?? '';
     metamagic = config.metamagic[0] ? referenceKey(config.metamagic[0]) : '';
   }
 
@@ -211,7 +253,7 @@
     const campaign = campaignId;
     const character = characterId;
     concentrationName = '';
-    if (!current?.replacesConcentration || !current.concentrationId) return;
+    if (!mightReplaceConcentration || !current?.concentrationId) return;
     const request = new AbortController();
     void readEffects(campaign, character, request.signal).then(result => {
       if (!request.signal.aborted && result.concentration?.id === current.concentrationId) {
@@ -246,8 +288,9 @@
 
   function sameSelection(stored: CastSelection, chosen: CastSelection) {
     const normalize = (value: CastSelection) =>
-      JSON.stringify([castOptionKey(value), value.targets, value.allocations ?? null, value.focusId ?? null, value.materialId ?? null,
-        Boolean(value.consumeOptionalMaterial), value.attestations, value.metamagic.map(ref => ref.entryId),
+      JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
+        Boolean(value.consumeOptionalMaterial), value.attestations, value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
+        value.metaChoices?.fromDamage ?? null, value.metaChoices?.toDamage ?? null,
         value.turnPool ?? null, value.recordedAction ?? null, value.reactionId ?? null, value.exceptionReason ?? null]);
     return normalize(stored) === normalize(chosen);
   }
@@ -267,7 +310,7 @@
     const current = preview;
     const chosen = selection;
     if (busy || !context || !current || !chosen || !context.canCast) return;
-    if (action !== 'prepare' && (missingAllocation || !current.ready || (current.replacesConcentration && !replaceConcentration))) return;
+    if (action !== 'prepare' && (missingAllocation || !castingCheckReady || !current.ready || (current.replacesConcentration && !replaceConcentration))) return;
     busy = true;
     error = '';
     try {
@@ -294,7 +337,7 @@
         return;
       }
       const receipt = await send({kind: action, intentId: saved.id, intentRevision: saved.intentRevision,
-        replaceConcentration}, current.revision);
+        replaceConcentration, castingDie:current.castingCheck ? castingDie : undefined}, current.revision);
       record = {...saved, intentRevision: receipt.intentRevision, status: receipt.status, preview: current};
       onCommitted();
       await tick();
@@ -309,6 +352,38 @@
       busy = false;
     }
   }
+
+  $effect(() => {
+    const current = record;
+    const context = options;
+    recordedDelayedAction = undefined;
+    if (current?.status !== 'delayed' || !context?.expectedTurn) return;
+    const ctl = new AbortController();
+    void previewCast(campaignId, characterId, current.selection, ctl.signal).then(result => {
+      if (!ctl.signal.aborted) recordedDelayedAction = result.payment?.recorded ?? undefined;
+    }).catch(() => { /* The server can still validate a fresh action. */ });
+    return () => ctl.abort();
+  });
+
+  async function finishDelayed(abandon: boolean) {
+    const current = record;
+    const context = options ?? runtime;
+    if (busy || !context || current?.status !== 'delayed') return;
+    busy = true;
+    error = '';
+    try {
+      options = await readCastOptions(campaignId, characterId, spell);
+      const receipt = await send({kind:'finishDelayed', intentId:current.id, intentRevision:current.intentRevision,
+        abandon, nextTurnAttested, recordedAction:abandon ? undefined : delayedAction}, options.revision);
+      record = {...current, status:receipt.status, intentRevision:receipt.intentRevision};
+      onCommitted();
+    } catch (cause) {
+      error = detail(cause, 'Impossibile aggiornare il lancio ritardato.');
+    } finally {
+      busy = false;
+    }
+  }
+
 
   async function completeAnnounced() {
     const current = record;
@@ -357,23 +432,47 @@
     const previous = record;
     const context = options ?? runtime;
     const total = result;
-    if (busy || !previous || previous.status !== 'confirmed' || !context || !validResult(total, previous.preview)) return;
+    if (busy || !previous || previous.status !== 'confirmed' || !context || !validDice || !validResult(total, previous.preview)) return;
     busy = true;
     error = '';
     try {
       const targetIndex = resultTarget === '' ? undefined : Number(resultTarget);
-      const kind = resultKind || previous.preview.option.formula?.kind || 'quantity';
+      const kind = activeResultKind;
+      const dice = mayRecordDice && includeDice ? rollDice.map(die => ({...die})) : undefined;
+      const missed = dice && kind === 'attackTotal' ? attackMissed : undefined;
       const operation = {kind: 'report', intentId: previous.id, intentRevision: previous.intentRevision, total,
-        targetIndex, resultKind: kind, finalResult: !moreResults} as const;
+        targetIndex, resultKind: kind, finalResult: !moreResults, dice, missed} as const;
       const receipt = await send(operation, context.revision);
-      const entry = {kind, total, targetIndex};
+      const entry = {kind, total, targetIndex, dice, missed};
       const recorded = receipt.result ?? {...entry, entries: [...(previous.result?.entries ?? []), entry]};
       record = {...previous, status: receipt.status, intentRevision: receipt.intentRevision,
         result: recorded};
       result = undefined;
+      includeDice = false; rollDice = []; attackMissed = false;
       onCommitted();
     } catch (cause) {
       error = detail(cause, 'Impossibile comunicare il risultato.');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function reroll(resultIndex: number, option: PostRollOption, dice: {index:number; value:number}[], finalResult: boolean) {
+    const current = record;
+    if (busy || !current || (current.status !== 'confirmed' && current.status !== 'resolved')) return;
+    busy = true;
+    error = '';
+    try {
+      options = await readCastOptions(campaignId, characterId, spell);
+      const receipt = await send({kind:'reroll', intentId:current.id, intentRevision:current.intentRevision,
+        resultIndex, metamagic:option.reference, replacements:dice, finalResult}, options.revision);
+      const projected = await readMagicSheet(campaignId, characterId);
+      record = projected.casts.find(cast => cast.id === current.id) ?? {
+        ...current, intentRevision:receipt.intentRevision, status:receipt.status, result:receipt.result ?? current.result,
+      };
+      onCommitted();
+    } catch (cause) {
+      error = detail(cause, 'Impossibile registrare i valori dopo il nuovo tiro.');
     } finally {
       busy = false;
     }
@@ -398,11 +497,25 @@
 
 {#if record && record.status !== 'prepared'}
   <div class="resolution">
-    <h3 tabindex="-1" bind:this={focusedHeading}>{record.status === 'interrupted' ? 'Lancio interrotto' : record.status === 'announced' ? 'Lancio annunciato' : 'Lancio confermato'}</h3>
+    <h3 tabindex="-1" bind:this={focusedHeading}>{record.status === 'interrupted' ? 'Lancio interrotto' : record.status === 'announced' ? 'Lancio annunciato' : record.status === 'delayed' ? 'Lancio ritardato' : 'Lancio confermato'}</h3>
     <CastSummary preview={record.preview} {record} />
     {#if record.status === 'announced'}
       <p class="support">Il costo è stato registrato. Completa il lancio quando il Dungeon Master ha risolto le eventuali reazioni.</p>
       <button type="button" class="shell-button shell-primary" disabled={busy} onclick={completeAnnounced}>Completa lancio</button>
+    {:else if record.status === 'delayed'}
+      <p class="support">Il costo iniziale è registrato. Completa con l’azione al prossimo turno oppure abbandona il lancio.</p>
+      {#if !options?.expectedTurn}
+        <label class="check"><input type="checkbox" bind:checked={nextTurnAttested} /> Il tavolo conferma che è iniziato il mio prossimo turno.</label>
+      {:else if recordedDelayedAction}
+        <label class="check"><input type="checkbox" checked={Boolean(delayedAction)}
+          onchange={event => { delayedAction = event.currentTarget.checked ? recordedDelayedAction : undefined; }} />
+          Associa l’azione registrata in questo turno.</label>
+      {/if}
+      <div class="actions">
+        <button type="button" class="shell-button" disabled={busy} onclick={() => finishDelayed(true)}>Abbandona</button>
+        <button type="button" class="shell-button shell-primary" disabled={busy || (!options?.expectedTurn && !nextTurnAttested)}
+          onclick={() => finishDelayed(false)}>Completa lancio</button>
+      </div>
     {:else if record.status === 'confirmed'}
       {@const formula = record.preview.option.formula}
       {@const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null)}
@@ -425,7 +538,8 @@
         <details class="cast-window">
           <summary>Tipo di risultato e altre comunicazioni</summary>
           <label>Tipo di risultato
-            <select aria-label="Tipo di risultato" bind:value={resultKind}>
+            <select aria-label="Tipo di risultato" bind:value={resultKind}
+              onchange={() => { includeDice = false; rollDice = []; attackMissed = false; }}>
               <option value="">{formula ? resultKinds[formula.kind] : 'Risultato fisico'}</option>
               {#each Object.entries(resultKinds) as [kind, caption] (kind)}
                 {#if formula?.kind !== kind}<option value={kind}>{caption}</option>{/if}
@@ -434,8 +548,15 @@
           </label>
           <label class="check"><input type="checkbox" bind:checked={moreResults} /> Tieni aperta la risoluzione per altri risultati.</label>
         </details>
-        <button type="submit" class="shell-button shell-primary" disabled={busy || !validResult(result, record.preview)}>Comunica al Dungeon Master</button>
+        {#if mayRecordDice}
+          <PhysicalDice sides={activeResultKind === 'attackTotal' ? 20 : formula?.sides ?? 6}
+            bind:dice={rollDice} bind:enabled={includeDice} bind:missed={attackMissed} mayMiss={activeResultKind === 'attackTotal'} {busy} />
+        {/if}
+        <button type="submit" class="shell-button shell-primary" disabled={busy || !validDice || !validResult(result, record.preview)}>Comunica al Dungeon Master</button>
       </form>
+    {/if}
+    {#if record.result?.entries?.length && postRollOptions.length}
+      <MetamagicReroll entries={record.result.entries} options={postRollOptions} {busy} onApply={reroll} />
     {/if}
     {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
     <div class="actions"><button type="button" class="shell-button" disabled={busy} onclick={onExit}>Torna alla scheda</button></div>
@@ -471,7 +592,7 @@
           </label>
         {/if}
         <label><span>Bersagli <span class="optional">(facoltativi)</span></span>
-          <select aria-label="Bersagli" value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
+          <select aria-label="Bersagli" bind:this={targetControl} value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
             <option value="">Seleziona o descrivi</option>
             <option value="self">Sé stesso</option>
             {#each targetRows as target (target.kind + target.id)}
@@ -492,7 +613,8 @@
             onclick={() => {
               if (!markedTargets.some(target => targetIdentity(target) === targetIdentity(candidate))) markedTargets = [...markedTargets, candidate];
               targetSelector = ''; described = '';
-            }}>Aggiungi alla lista</button>
+              void tick().then(() => targetControl?.focus({preventScroll:true}));
+            }}>Aggiungi un altro bersaglio</button>
         {/if}
         {#if markedTargets.length}
           <ul class="target-list" aria-label="Bersagli aggiunti">
@@ -520,13 +642,50 @@
         {/if}
         {#if metamagicOptions.length}
           <label><span>Metamagia <span class="optional">facoltativo</span></span>
-            <select aria-label="Metamagia" bind:value={metamagic} onchange={() => { component = ''; recordedAction = undefined; turnPool = undefined; }}>
+            <select aria-label="Metamagia" bind:value={metamagic} onchange={() => {
+              component = ''; recordedAction = undefined; turnPool = undefined;
+              chosenMetaTargets = []; fromDamage = ''; toDamage = '';
+            }}>
               <option value="">Nessuna</option>
               {#each metamagicOptions as row (referenceKey(row.reference))}
                 <option value={referenceKey(row.reference)} disabled={row.points > row.current}>{row.name} · {row.points} punti</option>
               {/each}
             </select>
           </label>
+        {/if}
+        {#if metaTargetLimit > 0}
+          <section class="attestations" aria-label="Bersagli della metamagia">
+            <h4>Bersagli di {meta?.name}</h4>
+            {#each selectedTargets.filter(target => target.kind !== 'area') as target, index (targetIdentity(target) + index)}
+              {@const key = targetIdentity(target)}
+              <label class="check">
+                <input type="checkbox" checked={chosenMetaTargets.includes(key)}
+                  disabled={!chosenMetaTargets.includes(key) && metaTargetIndices.length >= metaTargetLimit}
+                  onchange={event => {
+                    chosenMetaTargets = event.currentTarget.checked ? [...chosenMetaTargets,key] :
+                      chosenMetaTargets.filter(target => target !== key);
+                  }} />
+                {targetCaption(target)}
+              </label>
+            {:else}<p class="support">Aggiungi i destinatari del lancio prima di scegliere i bersagli della metamagia.</p>{/each}
+          </section>
+        {:else if meta?.kind === 'transmuted'}
+          <div class="result-fields">
+            {#if eligibleDamage.length > 1}
+              <label>Tipo di danno da sostituire
+                <select aria-label="Tipo di danno da sostituire" value={damageOrigin}
+                  onchange={event => { fromDamage = event.currentTarget.value; if (toDamage === fromDamage) toDamage = ''; }}>
+                  {#each eligibleDamage as type (type)}<option value={type}>{damageTypes[type]}</option>{/each}
+                </select>
+              </label>
+            {/if}
+            <label>Nuovo tipo di danno
+              <select aria-label="Nuovo tipo di danno" bind:value={toDamage}>
+                <option value="">Scegli un tipo</option>
+                {#each elements.filter(type => type !== damageOrigin) as type (type)}<option value={type}>{damageTypes[type]}</option>{/each}
+              </select>
+            </label>
+          </div>
         {/if}
         {#if castingTerms(components ?? {}) || chosen.mode === 'ritual' || movement === 'reaction'}
           <section class="attestations" aria-label="Requisiti al tavolo">
@@ -586,11 +745,18 @@
       {#if readingPreview}<p class="support preview-state" role="status">Aggiornamento dell’anteprima…</p>{/if}
       {#if preview}
         <div class:updating={readingPreview} aria-busy={readingPreview}><CastSummary {preview} compact /></div>
-        {#if preview.replacesConcentration}
+        {#if castingCheck}
+          <label>Tiro fisico per il lancio · d{castingCheck.sides}
+            <input type="number" step="1" min="1" max={castingCheck.sides} inputmode="numeric" bind:value={castingDie} />
+            <small>{castingCheck.outcome === 'delay' ? 'L’effetto può ritardare il lancio.' : 'L’effetto può far fallire il lancio.'}</small>
+          </label>
+        {/if}
+        {#if mightReplaceConcentration}
           <div class="concentration-warning">
             {#if concentrationName}<p>Concentrazione attiva · <strong>{concentrationName}</strong></p>{/if}
             <label class="check"><input type="checkbox" bind:checked={replaceConcentration} />
-              <span>Confermo che il nuovo lancio terminerà la concentrazione attuale.</span></label>
+              <span>{preview.replacesConcentration ? 'Confermo che il nuovo lancio terminerà la concentrazione attuale.'
+                : 'Confermo che un lancio ritardato terminerà la concentrazione attuale.'}</span></label>
           </div>
         {/if}
         {#if preview.missing.length}
@@ -605,7 +771,7 @@
         <details class="cast-window">
           <summary>Finestra per una reazione</summary>
           <p>Annunciare il lancio impegna il costo e permette al Dungeon Master di aprire un intervento pertinente.</p>
-          <button type="button" class="shell-button" disabled={busy || readingPreview || !preview?.ready || missingAllocation || !options.canCast
+          <button type="button" class="shell-button" disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast
             || (preview.replacesConcentration && !replaceConcentration)} onclick={() => store('announce')}>Annuncia il lancio</button>
         </details>
       {/if}
@@ -616,7 +782,7 @@
             onclick={() => store('prepare')}>Salva bozza</button>
         {/if}
         <button type="button" class="shell-button shell-primary"
-          disabled={busy || readingPreview || !preview?.ready || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration)}
+          disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration)}
           onclick={() => store('confirm')}>Conferma lancio</button>
       </div>
     {:else if options}
