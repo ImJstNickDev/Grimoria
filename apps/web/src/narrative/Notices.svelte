@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from '../ui/api';
+  import { api, ApiError } from '../ui/api';
   import { getNarrativeDrafts } from './drafts';
   import { restoreReturnPoint } from './return-point';
   import Icon from '../ui/Icon.svelte';
@@ -61,6 +61,10 @@
   const immersive = $derived(shown?.mode === 'forced_live' || shown?.mode === 'cinematic');
   $effect(() => {
     displaying = !!currentCinema || !!shown;
+    if (currentCinema) {
+      manual = undefined;
+      expanded = false;
+    }
   });
   const drafts = getNarrativeDrafts();
   let validated = $state(false);
@@ -176,7 +180,10 @@
       if (!ctl.signal.aborted) {
         roll = undefined;
         publication = undefined;
-        detailError = message(e);
+        if (manual?.id === notice.id && e instanceof ApiError && [403, 404].includes(e.status)) {
+          manual = undefined;
+          local++;
+        } else detailError = message(e);
       }
     });
     return () => ctl.abort();

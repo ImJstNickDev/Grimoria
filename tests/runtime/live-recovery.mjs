@@ -40,7 +40,7 @@ try {
   const doc = (await api('/library?q=Il+santuario&kind=sequence')).items[0];
   assert.ok(doc, 'Run synchronized-live.mjs first');
   const active = async () => (await player(path + '/narrative/program')).value.current;
-  async function publish() {
+  async function publish(mode = 'cinematic') {
     return api('/program', 'POST', {
       ...cmd(),
       expectedProgramRevision: (await api('/program')).programRevision,
@@ -49,7 +49,7 @@ try {
       source: 'draft',
       all: false,
       recipients,
-      notice: { mode: 'cinematic', dismissible: false, deferrable: false, priority: 0 },
+      notice: { mode, dismissible: mode === 'normal', deferrable: false, priority: 0 },
     });
   }
   async function control(action, extra = {}) {
@@ -217,6 +217,22 @@ try {
   await roll.waitFor({ state: 'detached' });
   assert.equal(await p.getByRole('tab', { name: 'Magia', selected: true }).count(), 1);
   await until(async () => Math.abs((await p.evaluate(() => scrollY)) - before) < 8);
+  const ordinary = await publish('normal');
+  await p.getByRole('button', { name: /Contenuto narrativo · Apri/ }).click();
+  const manual = p.getByRole('dialog', { name: 'Contenuto narrativo' });
+  await manual.waitFor();
+  await publish();
+  await modal.waitFor();
+  await api('/program/' + ordinary.id, 'PUT', {
+    ...cmd(),
+    expectedProgramRevision: (await api('/program')).programRevision,
+    action: 'revoke',
+    recipients,
+  });
+  await control('end');
+  await modal.waitFor({ state: 'detached' });
+  await p.getByRole('tab', { name: 'Magia', selected: true }).click({ timeout: 3500 });
+  assert.equal(await manual.count(), 0, 'Un avviso revocato durante il cinema non può riaprire il dialogo');
   assert.deepEqual(errors, []);
   await writeFile(
     join(folder, 'recovery.json'),

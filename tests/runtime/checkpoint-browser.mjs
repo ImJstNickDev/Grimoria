@@ -147,7 +147,7 @@ try {
       await page.getByRole('button', { name: 'Apri scheda di ' + name, exact: true }).click();
     }
     await navigation(page).waitFor();
-    await page.getByText(name, { exact: true }).first().waitFor();
+    await page.getByText(name, { exact: true }).filter({ visible: true }).first().waitFor();
     await screenshot(page, kind, options);
     await context.close();
   }

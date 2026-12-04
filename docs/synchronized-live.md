@@ -43,6 +43,10 @@ La prova fisica ha affiancato il Lenovo TB-8505F al client Linux. Lo scarto p95 
 
 Chromium, Firefox 159 e WebKitGTK 2.54.3 hanno riprodotto sequenze con il browser su Linux. WebKitGTK ha richiesto un gesto per avviare l'MP4 con audio. La PWA Chromium ha recuperato la sessione dopo una disconnessione, con cache persistente limitata al guscio. Grimoria Studio Linux 0.5.4 con Electron 45.5.0 ha restituito un callback di frame da un video 1280 × 720 nella superficie Live. Le dimensioni iPad sono state provate in emulazione. Safari su iPad fisico e la latenza acustica tra altoparlanti restano fuori dalla misura. [Formati, streaming e revoca](media.md)
 
+Durante il cinema, anche una notifica aperta manualmente viene chiusa. La prova di regressione revoca il relativo contenuto durante la presentazione e verifica che al termine il giocatore possa interagire con la sottoscheda Magia. Gli avvisi ancora validi restano consultabili nella coda.
+
+Su una rete Docker interna isolata, senza route IPv4 predefinita e con IPv6 disabilitato, il client ha consultato la Diretta in riproduzione e ricevuto via HTTP 206 un intervallo di 256 KiB a partire dal byte 40.000.000. I byte corrispondevano al video originale. Il banco Wi-Fi con il Lenovo e il banco senza Internet misurano condizioni diverse.
+
 | Superficie | Evidenze |
 |---|---|
 | Preparazione | [Libreria](evidenze/v054/libreria.webp) · [Compositore e timeline](evidenze/v054/compositore.webp) · [Telefono](evidenze/v054/telefono.webp) · [Anteprima privata](evidenze/v054/anteprima.webp) |
