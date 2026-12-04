@@ -14,7 +14,7 @@ fn reference(entry: &str) -> Value {
     json!({"packId":PACK,"packVersion":"1.0.0","entryId":entry,"revision":1})
 }
 
-async fn seed_entries(db: &PgPool, fixture: &Fixture) {
+pub(super) async fn seed_entries(db: &PgPool, fixture: &Fixture) {
     let release = Uuid::new_v4();
     let pack = Uuid::new_v4();
     sqlx::query("INSERT INTO grimoria.catalog_packs (id,pack_id) VALUES ($1,$2)")

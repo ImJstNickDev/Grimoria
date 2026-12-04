@@ -98,7 +98,7 @@ export type Run = RunResult & {
   sourceRevision?: string;
   pauseReason?: string | null;
   error?: string | { code: string; message: string } | null;
-  effects?: { activationId: string; kind: string; recipients: string[]; content?: Content; outputId?: string }[];
+  effects?: { activationId: string; kind: string; recipients: string[]; content?: Content; outputId?: string; operation?:string; allocations?:[string,import('../../game/inventory/api').Reward][] }[];
   previews?: (PlayerState & { participantId: string })[];
   history?: { kind?: string; type?: string }[];
 };

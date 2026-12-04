@@ -1,0 +1,428 @@
+<script lang="ts">
+  import { readEntry, authorizedIllustrationUrl, type CatalogDetail } from '../../catalog/api';
+  import { builderError } from '../../builder/api';
+  import { resourceName } from '../runtime/pages-model';
+  import type { RuntimeFavorite, RuntimeResource } from '../runtime-api';
+  import EntryFacts from '../../catalog/EntryFacts.svelte';
+  import Icon from '../../ui/Icon.svelte';
+  import { coins, number, type Item, type Inventory, type Op } from './api';
+
+  let {
+    campaignId,
+    characterId,
+    item,
+    view,
+    onChange,
+    favorite,
+    marked = false,
+    onFavorite,
+    resources = [],
+    restId,
+  }: {
+    campaignId: string;
+    characterId: string;
+    item: Item;
+    view: Inventory;
+    onChange: (op: Op | null) => void;
+    favorite?: RuntimeFavorite;
+    marked?: boolean;
+    onFavorite?: (favorite: RuntimeFavorite) => void;
+    resources?: RuntimeResource[];
+    restId?: string;
+  } = $props();
+  let action = $state(''),
+    quantity = $state<number | undefined>(1),
+    result = $state<number | undefined>(),
+    who = $state(''),
+    context = $state(''),
+    reason = $state(''),
+    attest = $state(false),
+    property = $state(''),
+    grant = $state(true),
+    resource = $state('');
+  let detail = $state.raw<CatalogDetail | null>(null),
+    error = $state(''),
+    expand = $state(false);
+  const gear = $derived(item.gear),
+    caps = $derived(view.capabilities);
+  let mergeId = $state(''),
+    name = $state(''),
+    description = $state(''),
+    maximum = $state<number | undefined>(),
+    exception = $state(false);
+  const transfers = $derived(view.recipients.filter((r) => r.characterId !== characterId));
+  const sources = $derived(view.items.filter((i) => i.id !== item.id && i.name === item.name));
+  const weapon = $derived(gear?.weapon);
+  let technique = $state(0);
+  const option = $derived(weapon?.options?.[technique]);
+  function styleLabel(o: import('./api').WeaponOption) {
+    const mode = o.attackMode === 'thrown' ? 'Lancio' : o.attackMode === 'ranged' ? 'A distanza' : 'Mischia';
+    return [mode, o.ability === 'dex' ? 'Destrezza' : 'Forza', o.grip === 'twoHands' ? 'Due mani' : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+  const attack = $derived(option?.attackBonus ?? weapon?.attackBonus ?? favorite?.attackBonus);
+  const damage = $derived(option?.damage ?? weapon?.damage ?? favorite?.damage ?? []);
+  const rechargeNames: Record<string, string> = {
+    'short-rest': 'Riposo breve',
+    'long-rest': 'Riposo lungo',
+    dawn: 'Alba',
+    daily: 'Giornaliero',
+    manual: 'Al tavolo',
+    none: 'Nessun recupero',
+  };
+  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify']);
+  const choices = $derived([
+    ...(caps.equip && gear?.canEquip ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
+    ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
+    ...(caps.attune && (gear?.requiresAttunement || gear?.attuned)
+      ? [['attune', gear.attuned ? 'Interrompi sintonia' : 'Sintonizza']]
+      : []),
+    ...(caps.offer && transfers.length ? [['offer', 'Offri']] : []),
+    ...(caps.drop ? [['drop', 'Lascia']] : []),
+    ...(view.isDm && item.properties.some((p) => p.id) ? [['identify', 'Gestisci rivelazioni']] : []),
+    ...(caps.offer && item.quantity > 1 ? [['split', 'Separa quantità']] : []),
+    ...(caps.offer && sources.length ? [['merge', 'Unisci quantità']] : []),
+    ...(view.isDm && gear?.charges ? [['charges', 'Correggi cariche']] : []),
+    ...(view.isDm
+      ? [
+          ['custom', 'Personalizza'],
+          ['correct', 'Correggi quantità'],
+          ...(!item.reference ? [['save', 'Salva definizione']] : []),
+        ]
+      : []),
+  ]);
+  $effect(() => {
+    const ref = item.reference,
+      id = campaignId;
+    detail = null;
+    error = '';
+    if (!ref || !expand) return;
+    const ctl = new AbortController();
+    readEntry(id, ref, undefined, ctl.signal)
+      .then((data) => {
+        if (!ctl.signal.aborted) detail = data;
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) error = builderError(e, 'Definizione non disponibile.');
+      });
+    return () => ctl.abort();
+  });
+  $effect(() => {
+    const base = { itemId: item.id, expectedItemRevision: item.revision };
+    let op: Op | null = null;
+    const override = exception && view.isDm && reason.trim() ? { overrideReason: reason.trim() } : {};
+    if (action === 'equip' && (!exception || override.overrideReason))
+      op = { kind: 'equip', itemId: item.id, equipped: !gear?.equipped, ...override };
+    if (
+      action === 'attune' &&
+      (attest || gear?.attuned || override.overrideReason) &&
+      (!exception || override.overrideReason)
+    )
+      op = {
+        kind: 'attune',
+        itemId: item.id,
+        attuned: !gear?.attuned,
+        restId: gear?.attunementRestId ?? restId,
+        confirmRequirement: attest,
+        ...override,
+      };
+    if (
+      action === 'use' &&
+      quantity &&
+      quantity > 0 &&
+      (!gear?.healingRoll || result) &&
+      (!gear?.restoresSpellSlot || resource)
+    )
+      op = {
+        kind: 'useItem',
+        itemId: item.id,
+        amount: quantity,
+        ...(result != null && { healingRoll: result }),
+        ...(resource && { resourceId: resource }),
+      };
+    if (action === 'offer' && who && quantity && quantity <= item.quantity)
+      op = { kind: 'offerItem', ...base, recipientId: who, quantity, reason };
+    if (action === 'drop' && context.trim() && quantity && quantity <= item.quantity)
+      op = { kind: 'dropItem', ...base, quantity, context };
+    if (action === 'identify' && property && who)
+      op = { kind: 'revealProperty', ...base, recipientId: who, propertyId: property, revealed: grant };
+    if (action === 'correct' && quantity != null && quantity >= 0 && reason.trim())
+      op = { kind: 'correctItem', ...base, quantity, reason };
+    if (action === 'split' && quantity && quantity > 0 && quantity < item.quantity)
+      op = { kind: 'splitStack', ...base, quantity };
+    const source = sources.find((i) => i.id === mergeId);
+    if (action === 'merge' && source)
+      op = {
+        kind: 'mergeStacks',
+        ...base,
+        sourceItemId: source.id,
+        expectedSourceItemRevision: source.revision,
+      };
+    if (action === 'custom' && name.trim() && reason.trim())
+      op = { kind: 'customizeItem', ...base, name, description, reason };
+    if (
+      action === 'charges' &&
+      quantity != null &&
+      maximum != null &&
+      quantity >= 0 &&
+      quantity <= maximum &&
+      maximum > 0 &&
+      reason.trim()
+    )
+      op = { kind: 'correctCharges', itemId: item.id, current: quantity, maximum, reason };
+    if (action === 'save') op = { kind: 'saveDefinition', ...base };
+    onChange(op);
+  });
+</script>
+
+<div class="inv-fields">
+  {#if item.description}<p class="inv-description">{item.description}</p>{/if}
+  {#if weapon?.options && weapon.options.length > 1}
+    <label
+      >Modalità dell’arma<select bind:value={technique}
+        >{#each weapon.options as o, i}<option value={i}
+            >{styleLabel(o)}{o.available ? '' : ' · indisponibile'}</option
+          >{/each}</select
+      ></label
+    >
+  {/if}
+  <dl class="inv-facts">
+    <div>
+      <dt>Quantità disponibile</dt>
+      <dd>{item.quantity}</dd>
+    </div>
+    {#if item.details?.weightLb != null}<div>
+        <dt>Peso unitario</dt>
+        <dd>{number.format(item.details.weightLb)} lb</dd>
+      </div>{/if}
+    {#if item.details?.value}<div>
+        <dt>Valore indicativo</dt>
+        <dd>
+          {number.format(item.details.value.amount)}
+          {coins.find((c) => c.id === item.details?.value?.denomination)?.short}
+        </dd>
+      </div>{/if}
+    {#if item.details?.origin}<div>
+        <dt>Provenienza</dt>
+        <dd>{item.details.origin.label}</dd>
+      </div>{/if}
+    {#if gear?.equipped}<div>
+        <dt>Equipaggiamento</dt>
+        <dd>Equipaggiato</dd>
+      </div>{/if}
+    {#if gear?.attuned}<div>
+        <dt>Sintonia</dt>
+        <dd>In sintonia</dd>
+      </div>{/if}
+    {#if gear?.charges}<div>
+        <dt>Cariche</dt>
+        <dd>{gear.charges.current ?? 'Da riconciliare'} / {gear.charges.maximum}</dd>
+      </div>{/if}
+    {#if attack != null}<div>
+        <dt>A colpire</dt>
+        <dd>{attack >= 0 ? '+' : ''}{attack}</dd>
+      </div>{/if}
+    {#if damage.length}<div>
+        <dt>Danni</dt>
+        <dd>{damage.map((d) => d.formula + ' ' + d.damageType).join(' · ')}</dd>
+      </div>{/if}
+    {#if weapon?.abilities.length}<div>
+        <dt>Caratteristica</dt>
+        <dd>
+          {weapon.abilities.map((a) => (a === 'str' ? 'Forza' : a === 'dex' ? 'Destrezza' : a)).join(' o ')}
+        </dd>
+      </div>{/if}
+    {#if weapon?.proficient != null}<div>
+        <dt>Competenza</dt>
+        <dd>{weapon.proficient ? 'Competente' : 'Senza competenza'}</dd>
+      </div>{/if}
+    {#if weapon?.properties.length}<div>
+        <dt>Proprietà</dt>
+        <dd>{weapon.properties.map((p) => p.name).join(' · ')}</dd>
+      </div>{/if}
+    {#if weapon?.mastery}<div>
+        <dt>Maestria applicabile</dt>
+        <dd>{weapon.mastery.name}</dd>
+      </div>{/if}
+    {#if weapon?.reachFeet}<div>
+        <dt>Portata</dt>
+        <dd>{weapon.reachFeet} piedi</dd>
+      </div>{/if}
+    {#if weapon?.rangeFeet}<div>
+        <dt>Gittata</dt>
+        <dd>{[weapon.rangeFeet, weapon.longRangeFeet].filter(Boolean).join(' / ')} piedi</dd>
+      </div>{/if}
+    {#if gear?.recharge}<div>
+        <dt>Recupero delle cariche</dt>
+        <dd>{rechargeNames[gear.recharge] ?? gear.recharge}</dd>
+      </div>{/if}
+    {#if gear?.attunementRequirement}<div>
+        <dt>Requisito di sintonia</dt>
+        <dd>{gear.attunementRequirement}</dd>
+      </div>{/if}
+    {#each item.properties as p}<div>
+        <dt>{p.label}</dt>
+        <dd>{p.value ?? 'Disponibile'}</dd>
+      </div>{/each}
+  </dl>
+  {#if weapon?.mastery?.description || weapon?.properties.some((p) => p.description)}
+    <details class="inv-disclosure">
+      <summary>Proprietà e maestrie dell’arma</summary>
+      {#each [...(weapon?.properties ?? []), weapon?.mastery].filter((p) => p?.description) as p}{#if p}<h3>
+            {p.name}
+          </h3>
+          <p class="inv-description">{p.description}</p>{/if}{/each}
+    </details>
+  {/if}
+  {#if favorite && onFavorite}<button
+      type="button"
+      class="inv-link"
+      aria-pressed={marked}
+      onclick={() => onFavorite?.(favorite!)}
+      >{marked ? 'Rimuovi dai preferiti offensivi' : 'Aggiungi ai preferiti offensivi'}</button
+    >{/if}
+  {#if item.reference}<details class="inv-disclosure" bind:open={expand}>
+      <summary><Icon name="book-open" size={16} />Voce del Compendium</summary>
+      {#if detail}
+        {#each detail.illustrations ?? [] as illustration, index}{@const src = authorizedIllustrationUrl(
+            campaignId,
+            detail,
+            index,
+            illustration.url,
+          )}{#if src}<img class="inv-art" {src} alt={illustration.alt} loading="lazy" />{/if}{/each}
+        <h3>{detail.name}</h3>
+        {#if detail.description}<p class="inv-description">{detail.description}</p>{/if}<EntryFacts
+          data={detail.data}
+          language={detail.language}
+        />
+      {:else}<p role="status">{error || 'Caricamento…'}</p>{/if}
+    </details>{/if}
+  {#if gear?.chargeReconciliationRequired}<p class="inv-notice">
+      Le cariche precedenti richiedono l’attribuzione del Dungeon Master a questo esemplare.
+    </p>{/if}
+  {#each gear?.warnings ?? [] as warning}<p class="inv-notice">{warning}</p>{/each}
+  {#snippet actionButton(key: string, title: string)}
+    <button
+      type="button"
+      class="shell-button"
+      aria-pressed={action === key}
+      onclick={() => {
+        action = key;
+        exception = false;
+        reason = '';
+        quantity =
+          key === 'correct' ? item.quantity : key === 'charges' ? (gear?.charges?.current ?? undefined) : 1;
+        maximum = gear?.charges?.maximum;
+        name = item.apparentName ?? '';
+        description = item.apparentDescription ?? '';
+      }}>{title}</button
+    >
+  {/snippet}
+  <div class="inv-actions">
+    {#each choices.filter(([key]) => !administrative.has(key)) as [key, title]}{@render actionButton(
+        key,
+        title,
+      )}{/each}
+  </div>
+  {#if view.isDm}<details class="inv-disclosure">
+      <summary>Gestione del Dungeon Master</summary>
+      <div class="inv-actions">
+        {#each choices.filter(([key]) => administrative.has(key)) as [key, title]}{@render actionButton(
+            key,
+            title,
+          )}{/each}
+      </div>
+    </details>{/if}
+  {#if action === 'offer' || action === 'identify'}<label
+      >Destinatario<select bind:value={who}
+        ><option value="">Scegli un personaggio</option
+        >{#each action === 'offer' ? transfers : view.recipients as r}<option value={r.id}>{r.name}</option
+          >{/each}</select
+      ></label
+    >{/if}
+  {#if ['use', 'drop', 'offer', 'correct', 'split', 'charges'].includes(action)}
+    <label
+      >{action === 'charges'
+        ? 'Cariche attuali'
+        : action === 'correct'
+          ? 'Quantità risultante'
+          : gear?.charges && action === 'use'
+            ? 'Cariche da spendere'
+            : 'Quantità'}<input
+        type="number"
+        step="1"
+        inputmode="numeric"
+        min={['correct', 'charges'].includes(action) ? 0 : 1}
+        bind:value={quantity}
+      /></label
+    >
+  {/if}
+  {#if action === 'drop'}<label
+      >Luogo o contenitore<input
+        bind:value={context}
+        maxlength="160"
+        placeholder="Ai piedi del santuario"
+      /></label
+    >{/if}
+  {#if action === 'merge'}<label
+      >Seconda quantità da unire<select bind:value={mergeId}
+        ><option value="">Scegli una quantità</option>{#each sources as i}<option value={i.id}
+            >{i.name} × {i.quantity}</option
+          >{/each}</select
+      ></label
+    >{/if}
+  {#if action === 'custom'}<label>Nome visibile<input bind:value={name} maxlength="160" /></label><label
+      >Descrizione visibile<textarea rows="2" bind:value={description}></textarea></label
+    >{/if}
+  {#if action === 'charges'}<label
+      >Massimo di cariche<input type="number" min="1" step="1" bind:value={maximum} /></label
+    >{/if}
+  {#if view.isDm && ['attune', 'equip'].includes(action)}<label class="inv-check"
+      ><input type="checkbox" bind:checked={exception} />Applica un’eccezione del Dungeon Master</label
+    >{/if}
+  {#if exception || ['offer', 'correct', 'custom', 'charges'].includes(action)}<label
+      >Motivazione<input bind:value={reason} maxlength="240" /></label
+    >{/if}
+  {#if action === 'attune' && !gear?.attuned && !exception}<label class="inv-check"
+      ><input type="checkbox" bind:checked={attest} />Confermo le condizioni di sintonia al tavolo.</label
+    >{/if}
+  {#if action === 'use'}
+    {#if gear?.restoresSpellSlot}<label
+        >Slot da recuperare<select bind:value={resource}
+          ><option value="">Scegli uno slot speso</option
+          >{#each resources.filter((r) => (r.kind === 'spellSlot' || r.kind === 'pactSlot') && (r.slotLevel ?? 0) <= 3 && r.maximum > r.current) as r}<option
+              value={r.id}>{resourceName(r)} · {r.current}/{r.maximum}</option
+            >{/each}</select
+        ></label
+      >{/if}
+    {#if gear?.healingRoll}<label
+        >Cura tirata al tavolo ({gear.healingRoll.count}d{gear.healingRoll.sides} + {gear.healingRoll
+          .bonus})<input type="number" inputmode="numeric" min="1" bind:value={result} /></label
+      >{/if}
+    {#if quantity}<div class="inv-fact">
+        <span>{gear?.charges ? 'Cariche risultanti' : 'Quantità risultante'}</span><strong
+          >{(gear?.charges?.current ?? item.quantity) - quantity}</strong
+        >
+      </div>{/if}
+  {/if}
+  {#if action === 'identify'}<label
+      >Proprietà<select bind:value={property}
+        ><option value="">Scegli una proprietà</option>{#each item.properties.filter((p) => p.id) as p}<option
+            value={p.id}>{p.label}</option
+          >{/each}</select
+      ></label
+    >
+    {#if property && who}<small
+        >{item.properties.find((p) => p.id === property)?.revealedTo?.includes(who)
+          ? 'La proprietà è già rivelata a questo personaggio.'
+          : 'La proprietà è riservata per questo personaggio.'}</small
+      >{/if}
+    <div class="inv-tabs">
+      <button type="button" aria-pressed={grant} onclick={() => (grant = true)}>Rivela</button><button
+        type="button"
+        aria-pressed={!grant}
+        onclick={() => (grant = false)}>Revoca</button
+      >
+    </div>{/if}
+</div>

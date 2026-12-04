@@ -815,14 +815,22 @@ async fn activate(
     }
     sqlx::query("INSERT INTO grimoria.character_sheets
         (character_id,campaign_id,account_id,mode,build,state,evaluation) VALUES ($1,$2,$3,$4,$5,$6,$7)")
-        .bind(character).bind(campaign).bind(viewer.account).bind(&draft.mode).bind(draft.build)
-        .bind(finalization.state).bind(finalization.evaluation).execute(&mut *tx).await?;
+        .bind(character).bind(campaign).bind(viewer.account).bind(&draft.mode).bind(&draft.build)
+        .bind(&finalization.state).bind(finalization.evaluation).execute(&mut *tx).await?;
     for reference in finalization.references {
         let entry = catalog
             .find_active(&reference)
             .ok_or_else(Problem::internal)?;
         storage::pin(&mut tx, campaign, viewer.account, character, entry).await?;
     }
+    crate::platform::game::equipment::seed(
+        &mut tx,
+        campaign,
+        character,
+        &finalization.state,
+        &draft.build,
+    )
+    .await?;
     sqlx::query("UPDATE grimoria.builder_drafts SET character_id=$2,revision=revision+1,updated_at=clock_timestamp()
         WHERE id=$1").bind(id).bind(character).execute(&mut *tx).await?;
     storage::append_history(

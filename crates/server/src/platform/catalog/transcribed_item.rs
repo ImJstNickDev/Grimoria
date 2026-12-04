@@ -1,7 +1,7 @@
 //! Publish the reusable definition of one existing possession using the normal pack store.
 use grimoria_compendium::{builder::EntryRef, parse_pack};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -13,6 +13,12 @@ use crate::platform::{Problem, Result, events};
 pub(in crate::platform) struct Publication {
     reference: Reference,
     created: bool,
+}
+
+impl Publication {
+    pub(in crate::platform) fn entry_reference(&self) -> &EntryRef {
+        &self.reference.entry
+    }
 }
 
 #[derive(Serialize)]
@@ -32,13 +38,50 @@ pub(in crate::platform) async fn publish_definition(
     name: &str,
     description: &str,
 ) -> Result<Publication> {
+    publish_possession(
+        tx,
+        campaign,
+        actor,
+        character,
+        item,
+        PossessionDefinition {
+            name,
+            description,
+            kind: "item",
+            data: json!({}),
+        },
+    )
+    .await
+}
+
+pub(in crate::platform) struct PossessionDefinition<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub kind: &'a str,
+    pub data: Value,
+}
+
+pub(in crate::platform) async fn publish_possession(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    actor: Uuid,
+    character: Uuid,
+    item: Uuid,
+    definition: PossessionDefinition<'_>,
+) -> Result<Publication> {
+    let PossessionDefinition {
+        name,
+        description,
+        kind,
+        data,
+    } = definition;
     const SOURCE: &str = "transcribed-items";
     const VERSION: &str = "1.0.0";
     // The identity is scoped to the possession. Retries enter the same store
     // transaction as other publications and compare the canonical digest.
     let slug = format!("item-{}-{}", character.simple(), item.simple());
     let pack_id = format!("table.{SOURCE}.{slug}");
-    let entry_id = format!("item.{SOURCE}.{slug}");
+    let entry_id = format!("{kind}.{SOURCE}.{slug}");
     let text = json!({"name": name, "description": description});
     let pack = parse_pack(&json!({
         "manifest": {
@@ -47,8 +90,8 @@ pub(in crate::platform) async fn publish_definition(
             "languages": ["en", "it"], "dependencies": []
         },
         "entries": [{
-            "id": entry_id, "kind": "item", "source": SOURCE, "revision": 1, "visibility": "dm",
-            "translations": {"en": text, "it": text}, "data": {}, "relations": []
+            "id": entry_id, "kind": kind, "source": SOURCE, "revision": 1, "visibility": "dm",
+            "translations": {"en": text, "it": text}, "data": data, "relations": []
         }]
     })).map_err(|errors| {
         let first = &errors[0];

@@ -20,7 +20,7 @@ export const presets: Preset[] = [
   { name: 'Visione cinematografica', op: 'publish', description: 'Seleziona la sequenza da portare in Live.', params: cinematic },
   { name: 'Confronta il totale del tiro', op: 'branch', description: 'Seleziona una variabile di tiro e imposta la soglia.', params: { condition: testTotal } },
 ];
-const aliases: Record<string, string> = { roll: 'dado dadi tiro percezione arcano salvezza abilità saggezza iniziativa', prompt: 'voto votazione domanda scelta risposta enigma', reveal: 'segreto rivelazione svelare sigillo', publish: 'media video immagine lettera documento sequenza cinematografica', branch: 'se altrimenti confronto', sync: 'convergenza gruppo ricongiungimento', gameAction: 'ricompensa ispirazione eroica' };
+const aliases: Record<string, string> = { roll: 'dado dadi tiro percezione arcano salvezza abilità saggezza iniziativa', prompt: 'voto votazione domanda scelta risposta enigma', reveal: 'segreto rivelazione svelare sigillo', publish: 'media video immagine lettera documento sequenza cinematografica', branch: 'se altrimenti confronto', sync: 'convergenza gruppo ricongiungimento', gameAction: 'ricompensa ispirazione eroica oggetto anello valuta monete oro identificazione proprietà' };
 export function searchPrimitive(item: Primitive, query: string, category = '') {
   const text = [item.label, item.description, category, aliases[item.id]].join(' ').toLocaleLowerCase('it');
   return query.toLocaleLowerCase('it').trim().split(/\s+/).every(word => text.includes(word));
@@ -63,10 +63,12 @@ export const templates: Template[] = [
     ['ponte','publish',document('Dall’alto','Dalle assi scorgi una luce sulla riva.'),{next:'raduno'}],
     ['guado','publish',document('Sul fondo','Tra le pietre ritrovi una lanterna.'),{next:'raduno'}],
     ['raduno','sync',{},{next:'insieme'}],['insieme','publish',document('Sulla riva','Il gruppo si ritrova sotto i salici.'),{next:'fine'}],end()] },
-  { name:'Ricompensa narrativa', icon:'gameAction', description:'Una decisione può conferire Ispirazione Eroica al personaggio.', variables:[{id:'giuramento',type:'choice',scope:'player'}],steps:[
-    ['domanda','prompt',{kind:'choice',title:'Presti il giuramento dei custodi?',variable:'giuramento',options:[{id:'presto',label:'Presto il giuramento'},{id:'rifiuto',label:'Resto libero'}]},{next:'verifica'}],
-    ['verifica','branch',{condition:{variable:'giuramento',operator:'eq',value:'presto'}},{yes:'ispirazione',no:'uscita'}],
-    ['ispirazione','gameAction',{operation:'grantHeroicInspiration'},{next:'fine'}],end(),end('uscita')] },
+  { name:'Ricompensa narrativa', icon:'gameAction', description:'Indaga sul forziere. Chi scopre il doppio fondo riceve un anello e 50 monete d’oro.',steps:[
+    ['scrigno','publish',document('Il forziere','Il coperchio ha ceduto. Sul fondo, il velluto è consumato in un solo punto.'),{next:'indagine'}],
+    ['indagine','roll',{title:'Esamina il fondo del forziere',rollKind:'skill',stat:'investigation',dc:15,dcVisibility:'private'},{success:'anello',failure:'indizio'}],
+    ['anello','gameAction',{operation:'grantItem',reward:{kind:'grantItem',item:{name:'Anello d’argento',description:'Una pietra viola trattiene la luce.',secrets:[{field:'name',label:'Nome reale',value:'Anello della sentinella'}]},quantity:1,distribution:'each',reason:'Doppio fondo del forziere'}},{next:'monete'}],
+    ['monete','gameAction',{operation:'grantCoins',reward:{kind:'grantCoins',coins:{gp:50},distribution:'each',reason:'Monete del forziere'}},{next:'fine'}],
+    ['indizio','publish',document('Un indizio','Un filo di velluto è rimasto impigliato nella cerniera.'),{next:'uscita'}],end(),end('uscita')] },
 ];
 export function instantiate(template: Template, registry: Registry): Graph {
   const nodes = template.steps.map(([, op, params]) => configured(registry, op, params));

@@ -28,6 +28,8 @@ Con la v0.5.5 **Narrative Engine** si possono comporre esperienze interattive in
 
 La v0.5.6 **Narrative Studio** completa la composizione in Blocchi e Nodi nella Libreria di RTDungeon. [Guida, modelli e debug](narrative-studio.md) · [Aggiornamento](deploy.md#aggiornare-alla-v056)
 
+La v0.5.7 **Inventory & Economy** introduce beni persistenti, borsa operativa, depositi e ricompense materiali. [Guida a Inventario ed economia](inventory-economy.md) · [Evidenze della qualifica](evidenze/v057/README.md)
+
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
@@ -65,6 +67,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.5.3](https://github.com/ImJstNickDev/Grimoria/milestone/21) | Diretta individuale, Libreria, Inventario narrativo, richieste e Chat privata. |
 | [v0.5.4](https://github.com/ImJstNickDev/Grimoria/milestone/22) | Sequenze narrative, media autorizzati e riproduzione sincronizzata. |
 | [v0.5.5](https://github.com/ImJstNickDev/Grimoria/milestone/23) | Narrative Engine · Esperienze interattive, runtime e simulazioni private. |
+| [v0.5.7](https://github.com/ImJstNickDev/Grimoria/milestone/25) | Inventory & Economy · Beni fisici, transazioni e assegnazioni narrative. |
 | [v0.5.6](https://github.com/ImJstNickDev/Grimoria/milestone/24) | Narrative Studio · Editor Blocchi e Nodi, preset, modelli e debug visuale. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, scene, Preview/Program, Take e Cue multi-modulo; integra Live/RTDungeon già disponibili. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |

@@ -286,7 +286,9 @@ async fn view(
     let private = read_private(&mut tx, character).await?;
     let references =
         sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?;
-    let resources = resources::visible_pools(&sheet.state, &sheet.report, &references);
+    let legacy = equipment::legacy_pool_state(&mut tx, character, &sheet.state).await?;
+    let mut resources = resources::visible_pools(&legacy, &sheet.report, &references);
+    resources.extend(equipment::inventory_pools(&mut tx, campaign, &actor, character).await?);
     let eligible_favorites =
         offense::candidates(&mut tx, campaign, &actor, &sheet, &references).await?;
     let favorites = eligible_favorites
@@ -501,6 +503,14 @@ async fn command_tx(
     input: CommandInput,
 ) -> Result<Value> {
     require_module_tx(tx, campaign, "character-builder").await?;
+    if matches!(
+        input.operation,
+        Operation::SpendResource { .. }
+            | Operation::RecoverResource { .. }
+            | Operation::CorrectResource { .. }
+    ) {
+        super::inventory::lock_campaign(tx, campaign, true).await?;
+    }
     let recipient_id = match &input.operation {
         Operation::AssignInspiration { recipient_id } => Some(*recipient_id),
         _ => None,
@@ -676,34 +686,40 @@ async fn apply(
     private: &mut PrivateState,
     references: &[SheetReference],
 ) -> Result<Mutation> {
-    let balance = |sheet: &mut LockedSheet, resource_id, change| {
-        let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
-        let (before, after) =
-            resources::update_balance(&pools, &mut sheet.state, resource_id, change)?;
-        Ok(Mutation::Resources {
-            before,
-            after,
-            update_private: false,
-        })
-    };
-    match *operation {
+    let balance = match *operation {
         Operation::SpendResource {
             resource_id,
             amount,
-        } => balance(sheet, resource_id, BalanceChange::Spend(amount)),
+        } => Some((resource_id, BalanceChange::Spend(amount))),
         Operation::RecoverResource {
             resource_id,
             amount,
-        } => balance(sheet, resource_id, BalanceChange::Recover(amount)),
+        } => Some((resource_id, BalanceChange::Recover(amount))),
         Operation::CorrectResource {
             resource_id,
             current,
             maximum,
-        } => balance(
-            sheet,
-            resource_id,
-            BalanceChange::Correct { current, maximum },
-        ),
+        } => Some((resource_id, BalanceChange::Correct { current, maximum })),
+        _ => None,
+    };
+    if let Some((resource_id, change)) = balance {
+        let canonical =
+            equipment::apply_balance(tx, campaign, actor, sheet.character_id, resource_id, change)
+                .await?;
+        let (before, after) = if let Some(values) = canonical {
+            values
+        } else {
+            let legacy = equipment::legacy_pool_state(tx, sheet.character_id, &sheet.state).await?;
+            let pools = resources::visible_pools(&legacy, &sheet.report, references);
+            resources::update_balance(&pools, &mut sheet.state, resource_id, change)?
+        };
+        return Ok(Mutation::Resources {
+            before,
+            after,
+            update_private: false,
+        });
+    }
+    match *operation {
         Operation::Convert {
             conversion_id,
             from_resource_id,
@@ -814,21 +830,35 @@ async fn apply(
             selected,
         } => {
             let eligible = offense::candidates(tx, campaign, actor, sheet, references).await?;
-            if !eligible.iter().any(|row| row.id == *favorite_id) {
-                return Err(Problem::missing());
-            }
-            let was_selected = private.favorites.contains(favorite_id);
+            let favorite = eligible
+                .iter()
+                .find(|row| row.id == *favorite_id)
+                .or_else(|| {
+                    // A runtime view opened before lazy legacy seeding may still refer
+                    // to the old versioned shortcut until its next refresh.
+                    eligible.iter().find(|row| {
+                        row.kind == "weapon"
+                            && row.reference.as_ref().is_some_and(|reference| {
+                                format!("weapon:{}", reference.key()) == *favorite_id
+                            })
+                    })
+                })
+                .ok_or_else(Problem::missing)?;
+            let was_selected = private.favorites.contains(&favorite.id);
             if selected {
-                private.favorites.insert(favorite_id.clone());
+                private.favorites.insert(favorite.id.clone());
             } else {
-                private.favorites.remove(favorite_id);
+                private.favorites.remove(&favorite.id);
             }
             Ok(Mutation::Private {
                 before: json!({"selected":was_selected}),
                 after: json!({"selected":selected}),
             })
         }
-        Operation::AssignInspiration { .. } => Err(Problem::internal()),
+        Operation::AssignInspiration { .. }
+        | Operation::SpendResource { .. }
+        | Operation::RecoverResource { .. }
+        | Operation::CorrectResource { .. } => Err(Problem::internal()),
     }
 }
 
@@ -879,3 +909,5 @@ async fn finish(
     changed_for_character(tx, campaign, sheet.account_id, "character.sheet_changed").await?;
     Ok(result)
 }
+
+pub(in crate::platform) mod equipment;

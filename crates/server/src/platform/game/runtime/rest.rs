@@ -311,6 +311,7 @@ async fn declare(
     // Lock all the affected sheets before reserving the command or touching the
     // outbox. Participants of concurrent declarations share the same lock order
     // as the other game commands with multiple targets.
+    super::super::inventory::lock_campaign(&mut tx, campaign, true).await?;
     let mut candidates = candidates(&mut tx, campaign, Some(&ids)).await?;
     if candidates.len() != ids.len() {
         return Err(Problem::missing());
@@ -378,7 +379,26 @@ async fn declare(
         // cannot change the effects or reveal a private source to the player.
         let references = owner_references(&mut tx, campaign, sheet).await?;
         let mut private = read_private(&mut tx, sheet.character_id).await?;
+        let original_items = sheet.state.get("items").cloned();
+        let legacy =
+            super::equipment::legacy_pool_state(&mut tx, sheet.character_id, &sheet.state).await?;
+        if let Some(legacy_items) = legacy.get("items") {
+            sheet.state["items"] = legacy_items.clone();
+        }
         let mut outcome = rest_rules::begin(input.kind, edition, sheet, &mut private, &references)?;
+        if let Some(items) = original_items {
+            sheet.state["items"] = items;
+        }
+        let owner = super::super::enroll(&mut tx, campaign, sheet.account_id, false).await?;
+        let (before, after) = super::equipment::recharge_at_rest(
+            &mut tx,
+            campaign,
+            &owner,
+            sheet.character_id,
+            input.kind,
+        )
+        .await?;
+        append_charge_changes(&mut outcome, before, after)?;
         rest_rules::prepare_choices(
             &mut tx,
             campaign,
@@ -453,6 +473,23 @@ async fn declare(
     }
     tx.commit().await?;
     Ok(Json(result))
+}
+
+fn append_charge_changes(
+    outcome: &mut Outcome,
+    before: Vec<Value>,
+    after: Vec<Value>,
+) -> Result<()> {
+    if before.is_empty() {
+        return Ok(());
+    }
+    for (delta, values) in [(&mut outcome.before, before), (&mut outcome.after, after)] {
+        delta["resources"]
+            .as_array_mut()
+            .ok_or_else(Problem::internal)?
+            .extend(values);
+    }
+    Ok(())
 }
 
 fn kind_name(kind: RestKind) -> &'static str {
@@ -638,7 +675,14 @@ pub(in crate::platform::game) async fn rest_history_visibility(
     match lock_sheets(tx, campaign, character, actor, None, false).await {
         Ok((sheet, _)) => {
             let references = owner_references(tx, campaign, &sheet).await?;
-            Ok(Some(RestHistoryVisibility::new(&sheet, &references)))
+            let mut visibility = RestHistoryVisibility::new(&sheet, &references);
+            visibility.resources.extend(
+                super::equipment::inventory_pools(tx, campaign, actor, character)
+                    .await?
+                    .iter()
+                    .map(|pool| pool.id),
+            );
+            Ok(Some(visibility))
         }
         Err(problem) if problem.status == StatusCode::NOT_FOUND => Ok(None),
         Err(problem) => Err(problem),
@@ -703,7 +747,8 @@ async fn character_view(
 ) -> Result<Json<CharacterView>> {
     let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
-    let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
+    let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
+    sheet.state = super::equipment::legacy_pool_state(&mut tx, character, &sheet.state).await?;
     let access = sheet.playable(&mut tx).await?;
     let effective = policy::effective(&mut tx, campaign, &actor, &access).await?;
     let references = owner_references(&mut tx, campaign, &sheet).await?;
@@ -725,7 +770,11 @@ async fn character_view(
         Vec::new()
     };
     let has_pending = rows.iter().any(Progress::blocks_next_rest);
-    let visibility = RestHistoryVisibility::new(&sheet, &references);
+    let mut visibility = RestHistoryVisibility::new(&sheet, &references);
+    let charges = super::equipment::inventory_pools(&mut tx, campaign, &actor, character).await?;
+    visibility
+        .resources
+        .extend(charges.iter().map(|pool| pool.id));
     let mut pending = Vec::new();
     for mut row in rows {
         if !actor.is_dm {
@@ -800,6 +849,20 @@ async fn character_view(
         &mut long,
     )
     .await?;
+    for (kind, outcome) in [(RestKind::Short, &mut short), (RestKind::Long, &mut long)] {
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for pool in &charges {
+            let amount = pool.rest_recovery(kind);
+            if amount > 0 {
+                before.push(
+                    json!({"resourceId":pool.id,"current":pool.current,"maximum":pool.maximum}),
+                );
+                after.push(json!({"resourceId":pool.id,"current":pool.current + amount,"maximum":pool.maximum}));
+            }
+        }
+        append_charge_changes(outcome, before, after)?;
+    }
     let mut short: Preview = short.into();
     let mut long: Preview = long.into();
     if !actor.is_dm {

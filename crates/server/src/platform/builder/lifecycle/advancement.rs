@@ -260,16 +260,25 @@ pub(super) async fn complete(
         )
         .await?;
     }
+    let next_build = storage::serialize(work.build)?;
     sqlx::query(
         "UPDATE grimoria.character_sheets SET build = $3, state = $4, evaluation = $5
         WHERE campaign_id = $1 AND character_id = $2",
     )
     .bind(campaign)
     .bind(character)
-    .bind(storage::serialize(work.build)?)
+    .bind(&next_build)
     .bind(&state)
     .bind(storage::serialize(work.preview.evaluation)?)
     .execute(&mut *command.tx)
+    .await?;
+    crate::platform::game::equipment::seed(
+        &mut command.tx,
+        campaign,
+        character,
+        &state,
+        &next_build,
+    )
     .await?;
     command.lifecycle.advancement = None;
     command

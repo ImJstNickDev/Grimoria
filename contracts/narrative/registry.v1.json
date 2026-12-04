@@ -1040,7 +1040,7 @@
       "id": "gameAction",
       "version": 1,
       "label": "Applica una conseguenza",
-      "description": "Esegue un comando Character autorizzato e tracciato.",
+      "description": "Conferisce Ispirazione Eroica, assegna beni e monete o rivela una proprietà ai personaggi del percorso.",
       "category": "consequence",
       "parameters": [
         {
@@ -1052,8 +1052,25 @@
             {
               "id": "grantHeroicInspiration",
               "label": "Assegna Ispirazione Eroica"
+            },
+            {
+              "id": "grantItem",
+              "label": "Assegna un oggetto"
+            },
+            {
+              "id": "grantCoins",
+              "label": "Accredita monete"
+            },
+            {
+              "id": "revealProperty",
+              "label": "Rivela una proprietà"
             }
           ]
+        },
+        {
+          "id": "reward",
+          "type": "value",
+          "label": "Ricompensa"
         }
       ],
       "ports": [
@@ -1066,7 +1083,7 @@
       "presentation": {
         "icon": "effect"
       },
-      "execution": "Invoca un comando Character Runtime qualificato e registra l’esito prima di avanzare.",
+      "execution": "Delega al comando autorizzato di Character Runtime o Inventario. La simulazione calcola le quote sui partecipanti virtuali.",
       "awaits": [
         "Conferma del comando di dominio"
       ],

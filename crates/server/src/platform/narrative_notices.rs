@@ -85,6 +85,7 @@ pub(super) async fn enqueue(
         "roll" => "Nuova richiesta del Dungeon Master.",
         "publication" => "Nuovo contenuto ricevuto.",
         "chat" => "Nuovo messaggio privato.",
+        "inventoryOffer" => "Nuova offerta di un oggetto.",
         _ => return Err(Problem::internal()),
     };
     let inserted = sqlx::query(
@@ -153,6 +154,20 @@ pub(super) fn routes() -> Router<PgPool> {
         )
 }
 
+async fn inbox_context<'a>(
+    db: &'a PgPool,
+    headers: &HeaderMap,
+    campaign: Uuid,
+) -> Result<(Tx<'a>, game::GameActor, bool, bool)> {
+    let (mut tx, actor) = game::begin(db, headers, campaign).await?;
+    let narrative = options::module_available_tx(&mut tx, campaign, "rtdungeon").await?;
+    let inventory = options::module_available_tx(&mut tx, campaign, "character-builder").await?;
+    if !narrative && !inventory {
+        return Err(Problem::missing());
+    }
+    Ok((tx, actor, narrative, inventory))
+}
+
 // Deadlines are checked on every authorized read, including the first after reconnect.
 
 #[derive(Deserialize, Default)]
@@ -167,7 +182,7 @@ async fn list(
     headers: HeaderMap,
     Query(page): Query<InboxPage>,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    let (mut tx, actor, narrative, inventory) = inbox_context(&db, &headers, campaign).await?;
     let sql=concat!("SELECT jsonb_build_object('id',id,'kind',target_kind,'targetId',target_id,'mode',mode,
         'dismissible',dismissible,'deferrable',may_defer,'priority',priority,'createdAt',created_at,'deferred',deferred_at IS NOT NULL,
         'delivered',delivered_at IS NOT NULL,'opened',opened_at IS NOT NULL),count(*) OVER (),count(*) FILTER(WHERE opened_at IS NULL) OVER () ",include_str!("narrative_notice_scope.sql"),"
@@ -176,6 +191,8 @@ async fn list(
         .bind(campaign)
         .bind(actor.account_id)
         .bind(i64::from(page.offset))
+        .bind(narrative)
+        .bind(inventory)
         .fetch_all(&mut *tx)
         .await?;
     let total = rows.first().map_or(0, |r| r.1);
@@ -195,7 +212,7 @@ async fn act(
     headers: HeaderMap,
     Json(input): Json<Action>,
 ) -> Result<StatusCode> {
-    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    let (mut tx, actor, narrative, inventory) = inbox_context(&db, &headers, campaign).await?;
     let sql = concat!(
         "SELECT mode,dismissible,may_defer,target_kind ",
         include_str!("narrative_notice_scope.sql"),
@@ -205,6 +222,8 @@ async fn act(
         .bind(campaign)
         .bind(actor.account_id)
         .bind(id)
+        .bind(narrative)
+        .bind(inventory)
         .fetch_one(&mut *tx)
         .await?;
     let statement = match input.action.as_str() {
@@ -289,13 +308,15 @@ async fn deliver_batch(
     if batch.ids.len() > 80 {
         return Err(Problem::bad("Troppi avvisi da confermare."));
     }
-    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    let (mut tx, actor, narrative, inventory) = inbox_context(&db, &headers, campaign).await?;
     let statement = concat!("WITH visible AS (SELECT n.id ",include_str!("narrative_notice_scope.sql")," AND n.id=ANY($3) AND n.dismissed_at IS NULL)
         UPDATE grimoria.notifications n SET delivered_at=clock_timestamp() FROM visible v WHERE n.id=v.id AND n.delivered_at IS NULL RETURNING n.target_kind");
     let kinds: Vec<String> = sqlx::query_scalar(statement)
         .bind(campaign)
         .bind(actor.account_id)
         .bind(batch.ids)
+        .bind(narrative)
+        .bind(inventory)
         .fetch_all(&mut *tx)
         .await?;
     if kinds.iter().any(|k| k == "roll") {

@@ -12,6 +12,37 @@ pub(crate) struct CommandMeta {
     pub command_id: Uuid,
 }
 
+/// Read an already committed exact receipt before resolving mutable inventory
+/// targets. No reservation is taken until the domain's row locks are held.
+pub(super) async fn replay(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    meta: &CommandMeta,
+    kind: &str,
+    fingerprint: &impl Serialize,
+) -> Result<Option<Value>> {
+    let hash = request_hash(meta, kind, fingerprint)?;
+    Ok(sqlx::query_scalar(
+        "SELECT outcome FROM grimoria.game_command_receipts
+         WHERE campaign_id=$1 AND actor_id=$2 AND actor_joined_at=$3 AND command_id=$4 AND request_hash=$5",
+    )
+    .bind(campaign).bind(actor.account_id).bind(actor.joined_at).bind(meta.command_id)
+    .bind(hash.as_slice()).fetch_optional(&mut **tx).await?.flatten())
+}
+
+fn request_hash(meta: &CommandMeta, kind: &str, fingerprint: &impl Serialize) -> Result<[u8; 32]> {
+    if meta.protocol_version != 1 || meta.command_id.is_nil() {
+        return Err(Problem::bad(
+            "Versione del protocollo o identificatore del comando non valido.",
+        ));
+    }
+    let encoded = serde_json::to_value((kind, fingerprint))
+        .and_then(|value| serde_json::to_vec(&value))
+        .map_err(|_| Problem::internal())?;
+    Ok(Sha256::digest(encoded).into())
+}
+
 /// Reserve a command after authorizing its live scope and target. The fingerprint
 /// includes the intent and preconditions, including any expected session/revision.
 pub(crate) async fn reserve(
@@ -22,16 +53,7 @@ pub(crate) async fn reserve(
     kind: &str,
     fingerprint: &impl Serialize,
 ) -> Result<Option<Value>> {
-    if meta.protocol_version != 1 || meta.command_id.is_nil() {
-        return Err(Problem::bad(
-            "Versione del protocollo o identificatore del comando non valido.",
-        ));
-    }
-
-    let encoded = serde_json::to_value((kind, fingerprint))
-        .and_then(|value| serde_json::to_vec(&value))
-        .map_err(|_| Problem::internal())?;
-    let hash: [u8; 32] = Sha256::digest(encoded).into();
+    let hash = request_hash(meta, kind, fingerprint)?;
 
     let inserted = sqlx::query(
         "INSERT INTO grimoria.game_command_receipts

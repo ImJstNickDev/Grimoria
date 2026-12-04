@@ -118,6 +118,8 @@ async fn start(
             "La Diretta è cambiata. Aggiorna il pubblico prima di avviare.",
         ));
     }
+    // Acquire the inventory writer lease before effects can touch sheets or the outbox.
+    game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     check_capacity(&mut tx, campaign, &actor, false).await?;
     let recipients =
         program::resolve_audience(&mut tx, campaign, input.all, &input.recipients).await?;
@@ -493,6 +495,7 @@ pub(in crate::platform) async fn lock_roll_run(
         .bind(campaign).bind(roll).bind(character).fetch_optional(&mut **tx).await?;
     if source.is_some() {
         begin_command(tx, campaign).await?;
+        game::inventory::lock_campaign(tx, campaign, true).await?;
     }
     Ok(source)
 }

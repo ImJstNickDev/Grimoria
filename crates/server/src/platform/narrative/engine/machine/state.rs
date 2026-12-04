@@ -182,6 +182,8 @@ pub enum EffectKind {
     EndProgram,
     GameAction {
         operation: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reward: Option<Box<crate::platform::game::inventory::InventoryReward>>,
     },
 }
 
@@ -822,12 +824,13 @@ impl State {
                 );
                 return;
             }
-            Operation::GameAction(operation) => {
+            Operation::GameAction(action) => {
                 self.effect(
                     id,
                     "gameAction",
                     EffectKind::GameAction {
-                        operation: operation.clone(),
+                        operation: action.operation.clone(),
+                        reward: action.reward.clone(),
                     },
                     EffectAfter::Advance,
                 );

@@ -6,7 +6,11 @@ use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{LockedSheet, resources::rows};
+use super::{
+    LockedSheet,
+    equipment::{self, mechanics, styles::Styles},
+    resources::rows,
+};
 use crate::platform::{
     Result,
     builder::{runtime_statistics, storage::SheetReference},
@@ -26,7 +30,10 @@ pub(super) struct Favorite {
     pub id: String,
     pub kind: &'static str,
     pub name: String,
-    pub reference: EntryRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<EntryRef>,
     damage: Vec<Damage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attack_bonus: Option<i32>,
@@ -50,19 +57,29 @@ fn key(p: &SheetReference) -> EntryRef {
 }
 
 fn base_damage(data: &Value, names: &Value) -> Vec<Damage> {
-    rows(&data["damage"])
-        .filter_map(|part| {
+    damage_with_modifier(&data["damage"], names, 0)
+}
+
+fn damage_with_modifier(parts: &Value, names: &Value, modifier: i32) -> Vec<Damage> {
+    rows(parts)
+        .enumerate()
+        .filter_map(|(index, part)| {
             let damage_type = names
                 .get(part.pointer("/type/target")?.as_str()?)?
                 .as_str()?
                 .to_owned();
-            let formula = if let Some(fixed) = part["fixed"].as_u64() {
-                fixed.to_string()
+            let extra = if index == 0 { i64::from(modifier) } else { 0 };
+            let formula = if let Some(fixed) = part["fixed"].as_i64() {
+                fixed.saturating_add(extra).max(0).to_string()
             } else {
                 let dice = &part["dice"];
                 let mut formula =
                     format!("{}d{}", dice["count"].as_u64()?, dice["sides"].as_u64()?);
-                if let Some(bonus) = dice["bonus"].as_i64().filter(|v| *v != 0) {
+                let bonus = dice["bonus"]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .saturating_add(extra);
+                if bonus != 0 {
                     formula.push_str(&format!("{bonus:+}"));
                 }
                 formula
@@ -80,33 +97,201 @@ fn statistic(stats: &RuntimeStatistics, key: &str) -> Option<i32> {
     (n.fract() == 0. && n >= i32::MIN as f64 && n <= i32::MAX as f64).then_some(n as i32)
 }
 
-fn weapon_bonus(data: &Value, stats: &RuntimeStatistics, proficiency: bool) -> Option<i32> {
-    // Pack weapon tags identify melee/ranged. Range alone is ambiguous for thrown weapons.
-    let tags: BTreeSet<_> = rows(&data["tags"]).filter_map(Value::as_str).collect();
-    let melee = tags.contains("m") || tags.contains("melee");
-    let ranged = tags.contains("r") || tags.contains("ranged");
-    let ability = match (melee, ranged) {
-        (true, false) => "str",
-        (false, true) => "dex",
-        _ => return None,
-    };
-    let mut modifier = statistic(stats, &format!("ability.{ability}.modifier"))?;
-    if rows(&data["properties"])
-        .filter_map(|p| p["target"].as_str())
-        .any(|p| {
-            matches!(
-                p,
-                "rule.phb-2024.itemproperty-finesse" | "rule.phb-2014.itemproperty-finesse"
-            )
+fn property(data: &Value, name: &str) -> bool {
+    rows(&data["properties"])
+        .filter_map(|row| row["target"].as_str())
+        .any(|target| {
+            target
+                .strip_prefix("rule.phb-2024.itemproperty-")
+                .or_else(|| target.strip_prefix("rule.phb-2014.itemproperty-"))
+                == Some(name)
         })
-    {
-        modifier = statistic(stats, "ability.dex.modifier")?
-            .max(statistic(stats, "ability.str.modifier")?);
+}
+
+fn weapon_mode(data: &Value) -> Option<&'static str> {
+    let tags: BTreeSet<_> = rows(&data["tags"]).filter_map(Value::as_str).collect();
+    match (
+        tags.contains("m") || tags.contains("melee"),
+        tags.contains("r") || tags.contains("ranged"),
+    ) {
+        (true, false) => Some("melee"),
+        (false, true) => Some("ranged"),
+        _ => None,
     }
+}
+
+fn weapon_abilities(data: &Value) -> Vec<&'static str> {
+    match weapon_mode(data) {
+        Some(_) if property(data, "finesse") => vec!["str", "dex"],
+        Some("melee") => vec!["str"],
+        Some("ranged") => vec!["dex"],
+        _ => Vec::new(),
+    }
+}
+
+fn weapon_bonus(data: &Value, stats: &RuntimeStatistics, proficiency: bool) -> Option<i32> {
+    let modifier = weapon_abilities(data)
+        .into_iter()
+        .map(|ability| statistic(stats, &format!("ability.{ability}.modifier")))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .max()?;
     if proficiency {
         modifier.checked_add(statistic(stats, "proficiency.bonus")?)
     } else {
         Some(modifier)
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WeaponOption {
+    ability: &'static str,
+    ability_modifier: i32,
+    attack_mode: &'static str,
+    grip: &'static str,
+    attack_bonus: Option<i32>,
+    damage: Vec<Damage>,
+    available: bool,
+}
+
+struct WeaponLoadout {
+    other_weapons: bool,
+    shield: bool,
+    attack: i32,
+    damage: i32,
+}
+
+fn weapon_loadout(items: &[mechanics::CombatItem], item_id: Uuid) -> WeaponLoadout {
+    let mut loadout = WeaponLoadout {
+        other_weapons: false,
+        shield: false,
+        attack: 0,
+        damage: 0,
+    };
+    for item in items {
+        if item.id == item_id {
+            loadout.attack = item.weapon_adjustment("attack");
+            loadout.damage = item.weapon_adjustment("damage");
+        } else if item.equipped {
+            match mechanics::kind(&item.definition) {
+                Some("weapon") => loadout.other_weapons = true,
+                Some("shield") => loadout.shield = true,
+                _ => {}
+            }
+        }
+    }
+    loadout
+}
+
+fn weapon_options(
+    data: &Value,
+    names: &Value,
+    stats: &RuntimeStatistics,
+    proficient: Option<bool>,
+    styles: &Styles,
+    held: WeaponLoadout,
+) -> Vec<WeaponOption> {
+    let Some(mode) = weapon_mode(data) else {
+        return Vec::new();
+    };
+    let attack_style = if styles.archery && mode == "ranged" {
+        2
+    } else {
+        0
+    };
+    let attack_adjustment = held.attack.saturating_add(attack_style);
+    let extra_proficiency = match proficient {
+        Some(true) => statistic(stats, "proficiency.bonus"),
+        Some(false) => Some(0),
+        None => None,
+    };
+    let dueling =
+        styles.dueling && mode == "melee" && !held.other_weapons && !property(data, "two-handed");
+    let two_hands = !held.other_weapons && !held.shield;
+    let variants = [
+        (
+            mode,
+            "normal",
+            &data["damage"],
+            if dueling { 2 } else { 0 },
+            !property(data, "two-handed") || two_hands,
+        ),
+        ("melee", "twoHands", &data["alternateDamage"], 0, two_hands),
+        (
+            "thrown",
+            "normal",
+            &data["damage"],
+            if styles.thrown { 2 } else { 0 },
+            true,
+        ),
+    ];
+    let mut output = Vec::new();
+    for ability in weapon_abilities(data) {
+        let Some(modifier) = statistic(stats, &format!("ability.{ability}.modifier")) else {
+            continue;
+        };
+        let attack_bonus = extra_proficiency
+            .and_then(|bonus| modifier.checked_add(bonus)?.checked_add(attack_adjustment));
+        for (index, (attack_mode, grip, parts, style, available)) in variants.iter().enumerate() {
+            let relevant = match index {
+                0 => true,
+                1 => {
+                    mode == "melee"
+                        && property(data, "versatile")
+                        && data["alternateDamage"].is_array()
+                }
+                2 => mode == "melee" && property(data, "thrown"),
+                _ => false,
+            };
+            if relevant {
+                let damage = damage_with_modifier(
+                    parts,
+                    names,
+                    modifier.saturating_add(held.damage).saturating_add(*style),
+                );
+                output.push(WeaponOption {
+                    ability,
+                    ability_modifier: modifier,
+                    attack_mode,
+                    grip,
+                    attack_bonus,
+                    damage,
+                    available: *available,
+                });
+            }
+        }
+    }
+    output
+}
+
+fn best_weapon_option(options: &[WeaponOption]) -> Option<&WeaponOption> {
+    options
+        .iter()
+        .filter(|row| row.grip == "normal" && row.attack_mode != "thrown")
+        .max_by_key(|row| row.ability_modifier)
+}
+
+fn weapon_proficiency(
+    data: &Value,
+    reference: Option<&EntryRef>,
+    base: Option<(Uuid, &str)>,
+    trained: &BTreeSet<EntryRef>,
+    categories: &BTreeSet<impl std::borrow::Borrow<str> + Ord>,
+    mode: &str,
+    report: &Value,
+) -> Option<bool> {
+    let known = reference.is_some_and(|pin| trained.contains(pin))
+        || data["category"]
+            .as_str()
+            .is_some_and(|category| categories.contains(category))
+        || base.is_some_and(|(_, id)| trained.iter().any(|entry| entry.entry_id == id));
+    if known {
+        Some(true)
+    } else if mode != "transcription" && report["stats"]["proficiencies"].is_array() {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -134,25 +319,63 @@ pub(super) async fn candidates(
             )
         })
         .collect();
-    if pins.is_empty() {
+    let (active_inventory, items) = equipment::combat_items(
+        tx,
+        campaign,
+        actor,
+        sheet.character_id,
+        &sheet.state,
+        &sheet.build,
+        references,
+    )
+    .await?;
+    let weapons: Vec<_> = items
+        .iter()
+        .filter(|item| {
+            item.equipped && item.visible && mechanics::kind(&item.definition) == Some("weapon")
+        })
+        .collect();
+    let mut keys: Vec<_> = pins
+        .iter()
+        .map(|p| (p.release_id, p.entry_id.as_str()))
+        .collect();
+    let inventory_keys: Vec<_> = weapons
+        .iter()
+        .filter_map(|item| weapon_base(&item.definition))
+        .collect();
+    keys.extend(inventory_keys.iter().copied());
+    if keys.is_empty() && weapons.is_empty() {
         return Ok(Vec::new());
     }
     let mechanics: Vec<Mechanics> = sqlx::query_as(include_str!("offense.sql"))
         .bind(campaign)
         .bind(actor.account_id)
         .bind(actor.is_dm)
-        .bind(pins.iter().map(|p| p.release_id).collect::<Vec<_>>())
-        .bind(pins.iter().map(|p| p.entry_id.as_str()).collect::<Vec<_>>())
+        .bind(keys.iter().map(|(r, _)| *r).collect::<Vec<_>>())
+        .bind(keys.iter().map(|(_, e)| *e).collect::<Vec<_>>())
+        .bind(inventory_keys.iter().map(|(r, _)| *r).collect::<Vec<_>>())
+        .bind(inventory_keys.iter().map(|(_, e)| *e).collect::<Vec<_>>())
         .fetch_all(&mut **tx)
         .await?;
     let data: BTreeMap<_, _> = mechanics
         .iter()
         .map(|m| ((m.release_id, m.entry_id.as_str()), m))
         .collect();
-    let state = &sheet.state;
+    let state = equipment::legacy_pool_state(tx, sheet.character_id, &sheet.state).await?;
+    let state = &state;
     let report = &sheet.report;
-    let stats =
-        runtime_statistics::project(&sheet.mode, &sheet.build, state, Some(report), references);
+    let build = active_inventory.then(|| equipment::effective_build(&sheet.build, &items));
+    let mut stats = runtime_statistics::project(
+        &sheet.mode,
+        build.as_ref().unwrap_or(&sheet.build),
+        state,
+        Some(report),
+        references,
+    );
+    if active_inventory {
+        equipment::apply_statistics(&mut stats, &items, Some(report), &sheet.build);
+    }
+    crate::platform::game::effects::apply_statistics(&mut stats, state, references)?;
     let acquired: BTreeSet<_> = rows(&state["references"])
         .filter_map(reference)
         .chain(
@@ -189,7 +412,14 @@ pub(super) async fn candidates(
         };
         let damage = base_damage(&m.data, &m.damage_names);
         let kind = match p.kind.as_str() {
-            "weapon" if owned.contains(&pin) => "weapon",
+            "weapon"
+                if owned.contains(&pin)
+                    && !weapons
+                        .iter()
+                        .any(|item| item.reference().as_ref() == Some(&pin)) =>
+            {
+                "weapon"
+            }
             "spell"
                 if p.spell_level == Some(0) && acquired.contains(&pin) && !damage.is_empty() =>
             {
@@ -270,12 +500,65 @@ pub(super) async fn candidates(
             id,
             kind,
             name: favorite_pin.name.clone(),
-            reference: key(favorite_pin),
+            item_id: None,
+            reference: Some(key(favorite_pin)),
             damage,
             attack_bonus,
             save_dc,
             save_ability,
         });
+    }
+    let styles = Styles::from_report(report);
+    for item in weapons {
+        let base = mechanics::base_data(&item.definition);
+        let base_key = weapon_base(&item.definition);
+        let reference = item.reference().filter(|_| item.visible_reference);
+        let pinned = base_key.and_then(|key| data.get(&key));
+        let names = pinned.map(|row| &row.damage_names).unwrap_or(&Value::Null);
+        let proficiency = weapon_proficiency(
+            base,
+            reference.as_ref(),
+            base_key,
+            &trained,
+            &categories,
+            &sheet.mode,
+            report,
+        );
+        let options = weapon_options(
+            base,
+            names,
+            &stats,
+            proficiency,
+            &styles,
+            weapon_loadout(&items, item.id),
+        );
+        let best = best_weapon_option(&options);
+        let attack_bonus = best.and_then(|row| row.attack_bonus);
+        let damage = best
+            .map(|row| row.damage.clone())
+            .unwrap_or_else(|| base_damage(base, names));
+        let id = if item.canonical {
+            format!("weapon:{}", item.id)
+        } else {
+            reference
+                .as_ref()
+                .map(|r| format!("weapon:{}", r.key()))
+                .unwrap_or_else(|| format!("weapon:{}", item.id))
+        };
+        favorites.insert(
+            id.clone(),
+            Favorite {
+                id,
+                kind: "weapon",
+                name: item.name.clone(),
+                item_id: Some(item.id),
+                reference,
+                damage,
+                attack_bonus,
+                save_dc: None,
+                save_ability: None,
+            },
+        );
     }
     Ok(favorites.into_values().collect())
 }
@@ -329,4 +612,289 @@ mod tests {
         );
         assert_eq!(weapon_bonus(&json!({"rangeFeet":30}), &stats, true), None);
     }
+
+    #[test]
+    fn finesse_versatile_and_style_damage_use_the_selected_ability_and_grip() {
+        let mut stats = RuntimeStatistics::default();
+        for (key, value) in [
+            ("ability.str.modifier", 1.0),
+            ("ability.dex.modifier", 4.0),
+            ("proficiency.bonus", 3.0),
+        ] {
+            stats.values.insert(
+                key.into(),
+                grimoria_compendium::builder::DerivedValue {
+                    base: value,
+                    value,
+                    unit: None,
+                    contributions: Vec::new(),
+                    override_value: None,
+                },
+            );
+        }
+        let data = json!({"tags":["m"],"properties":[{"target":"rule.phb-2024.itemproperty-finesse"},
+            {"target":"rule.phb-2024.itemproperty-versatile"},{"target":"rule.phb-2024.itemproperty-thrown"}],
+            "damage":[{"dice":{"count":1,"sides":8},"type":{"target":"cut"}}],
+            "alternateDamage":[{"dice":{"count":1,"sides":10},"type":{"target":"cut"}}]});
+        let styles = Styles {
+            dueling: true,
+            thrown: true,
+            ..Styles::default()
+        };
+        let loadout = WeaponLoadout {
+            attack: 1,
+            damage: 1,
+            other_weapons: false,
+            shield: true,
+        };
+        let results = weapon_options(
+            &data,
+            &json!({"cut":"Tagliente"}),
+            &stats,
+            Some(true),
+            &styles,
+            loadout,
+        );
+        let find = |ability, mode, grip| {
+            results
+                .iter()
+                .find(|row| row.ability == ability && row.attack_mode == mode && row.grip == grip)
+                .unwrap()
+        };
+        assert_eq!(find("str", "melee", "normal").attack_bonus, Some(5));
+        assert_eq!(find("str", "melee", "normal").damage[0].formula, "1d8+4");
+        let best = best_weapon_option(&results).unwrap();
+        assert_eq!(best.ability, "dex");
+        assert_eq!(best.attack_bonus, Some(8));
+        assert_eq!(best.damage[0].formula, "1d8+7");
+        let two_hands = find("dex", "melee", "twoHands");
+        assert!(!two_hands.available);
+        assert_eq!(two_hands.damage[0].formula, "1d10+5");
+        assert_eq!(find("dex", "thrown", "normal").damage[0].formula, "1d8+7");
+    }
+}
+
+pub(super) struct WeaponContext {
+    pins: Vec<SheetReference>,
+    stats: RuntimeStatistics,
+    items: Vec<mechanics::CombatItem>,
+    trained: BTreeSet<EntryRef>,
+    trained_categories: BTreeSet<String>,
+    dependencies: Vec<Mechanics>,
+    details: BTreeMap<(Uuid, String), Vec<DependencyDetail>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct DependencyDetail {
+    source_release: Uuid,
+    source_entry: String,
+    pack_id: String,
+    pack_version: String,
+    entry_id: String,
+    revision: i32,
+    name: String,
+    description: String,
+}
+
+impl DependencyDetail {
+    fn reference(&self) -> EntryRef {
+        EntryRef {
+            pack_id: self.pack_id.clone(),
+            pack_version: self.pack_version.clone(),
+            entry_id: self.entry_id.clone(),
+            revision: self.revision,
+        }
+    }
+}
+
+fn weapon_base(definition: &Value) -> Option<(Uuid, &str)> {
+    let rules = &definition["mechanics"];
+    let release = rules
+        .get("baseReleaseId")
+        .or_else(|| rules.get("releaseId"))
+        .and_then(Value::as_str)
+        .and_then(|id| Uuid::parse_str(id).ok())?;
+    let entry = rules["baseEntryId"].as_str().or_else(|| {
+        definition
+            .pointer("/reference/entryId")
+            .and_then(Value::as_str)
+    })?;
+    Some((release, entry))
+}
+
+pub(super) async fn inventory_weapon_context(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &crate::platform::game::inventory::Sheet,
+    weapons: &[crate::platform::game::inventory::Item],
+) -> Result<WeaponContext> {
+    let pins = crate::platform::builder::storage::sheet_references(
+        tx,
+        campaign,
+        actor.account_id,
+        actor.is_dm,
+        sheet.id,
+    )
+    .await?;
+    let (active, items) = equipment::combat_items(
+        tx,
+        campaign,
+        actor,
+        sheet.id,
+        &sheet.state,
+        &sheet.build,
+        &pins,
+    )
+    .await?;
+    let build = active.then(|| equipment::effective_build(&sheet.build, &items));
+    let mut stats = runtime_statistics::project(
+        &sheet.mode,
+        build.as_ref().unwrap_or(&sheet.build),
+        &sheet.state,
+        Some(&sheet.report),
+        &pins,
+    );
+    if active {
+        equipment::apply_statistics(&mut stats, &items, Some(&sheet.report), &sheet.build);
+    }
+    crate::platform::game::effects::apply_statistics(&mut stats, &sheet.state, &pins)?;
+    let trained: BTreeSet<_> = rows(&sheet.report["stats"]["proficiencies"])
+        .filter_map(|row| self::reference(&row["entry"]))
+        .collect();
+    let categories: Vec<_> = pins
+        .iter()
+        .filter(|pin| {
+            pin.kind == "damage-type" || (pin.kind == "proficiency" && trained.contains(&key(pin)))
+        })
+        .collect();
+    let mut releases: Vec<_> = categories.iter().map(|p| p.release_id).collect();
+    let mut entry_ids: Vec<_> = categories.iter().map(|p| p.entry_id.as_str()).collect();
+    let owned_keys: Vec<_> = weapons
+        .iter()
+        .filter(|item| mechanics::kind(&item.definition) == Some("weapon"))
+        .filter_map(|item| weapon_base(&item.definition))
+        .collect();
+    let own_releases: Vec<_> = owned_keys.iter().map(|(release, _)| *release).collect();
+    let own_entries: Vec<_> = owned_keys.iter().map(|(_, entry)| *entry).collect();
+    releases.extend(&own_releases);
+    entry_ids.extend(&own_entries);
+    let dependencies: Vec<Mechanics> = sqlx::query_as(include_str!("offense.sql"))
+        .bind(campaign)
+        .bind(actor.account_id)
+        .bind(actor.is_dm)
+        .bind(releases)
+        .bind(entry_ids)
+        .bind(&own_releases)
+        .bind(&own_entries)
+        .fetch_all(&mut **tx)
+        .await?;
+    let property_rows: Vec<DependencyDetail> =
+        sqlx::query_as(include_str!("offense_dependencies.sql"))
+            .bind(campaign)
+            .bind(actor.account_id)
+            .bind(actor.is_dm)
+            .bind(own_releases)
+            .bind(own_entries)
+            .fetch_all(&mut **tx)
+            .await?;
+    let mut details = BTreeMap::<_, Vec<_>>::new();
+    for row in property_rows {
+        details
+            .entry((row.source_release, row.source_entry.clone()))
+            .or_default()
+            .push(row);
+    }
+    let trained_categories: BTreeSet<_> = dependencies
+        .iter()
+        .flat_map(|m| rows(&m.data["weaponCategories"]))
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    Ok(WeaponContext {
+        pins,
+        stats,
+        items,
+        trained,
+        trained_categories,
+        dependencies,
+        details,
+    })
+}
+
+pub(super) fn inventory_weapon_details(
+    sheet: &crate::platform::game::inventory::Sheet,
+    item: &crate::platform::game::inventory::Item,
+    context: &WeaponContext,
+) -> Value {
+    let WeaponContext {
+        pins,
+        stats,
+        items,
+        trained,
+        trained_categories,
+        dependencies,
+        details,
+    } = context;
+    let data = mechanics::base_data(&item.definition);
+    let base = weapon_base(&item.definition);
+    let reference = reference(&item.definition["reference"]);
+    let proficiency = weapon_proficiency(
+        data,
+        reference.as_ref(),
+        base,
+        trained,
+        trained_categories,
+        &sheet.mode,
+        &sheet.report,
+    );
+    let names = dependencies
+        .iter()
+        .find(|row| Some((row.release_id, row.entry_id.as_str())) == base)
+        .map(|row| &row.damage_names)
+        .unwrap_or(&Value::Null);
+    let options = weapon_options(
+        data,
+        names,
+        stats,
+        proficiency,
+        &Styles::from_report(&sheet.report),
+        weapon_loadout(items, item.id),
+    );
+    let best = best_weapon_option(&options);
+    let attack_bonus = best.and_then(|row| row.attack_bonus);
+    let damage = best
+        .map(|row| row.damage.clone())
+        .unwrap_or_else(|| base_damage(data, names));
+    let reach_feet =
+        (weapon_mode(data) == Some("melee")).then(|| if property(data, "reach") { 10 } else { 5 });
+    let details = base
+        .and_then(|(release, entry)| details.get(&(release, entry.to_owned())))
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mastery = rows(&sheet.report["stats"]["weaponMasteries"])
+        .find(|row| {
+            self::reference(&row["entry"]).is_some_and(|r| {
+                Some(&r) == reference.as_ref() || base.is_some_and(|(_, id)| r.entry_id == id)
+            })
+        })
+        .and_then(|row| self::reference(&row["mastery"]))
+        .and_then(|r| pins.iter().find(|pin| key(pin) == r));
+    let mastery=mastery.map(|pin| {
+        let reference=key(pin);
+        let detail=details.iter().find(|row| row.reference()==reference);
+        serde_json::json!({"name":pin.name,"reference":reference,"description":detail.map(|row|row.description.as_str())})
+    });
+    let property_ids: BTreeSet<_> = rows(&data["properties"])
+        .filter_map(|row| row["target"].as_str())
+        .collect();
+    let properties:Vec<_>=details.iter().filter(|row|property_ids.contains(row.entry_id.as_str())).map(|row| {
+        serde_json::json!({"name":row.name,"description":row.description,"reference":row.reference()})
+    }).collect();
+    serde_json::json!({
+        "abilities":weapon_abilities(data),"proficient":proficiency,
+        "attackBonus":attack_bonus,"damage":damage,"properties":properties,
+        "mastery":mastery,"reachFeet":reach_feet,"options":options,
+        "rangeFeet":data["rangeFeet"],"longRangeFeet":data["longRangeFeet"],
+    })
 }

@@ -32,6 +32,11 @@
       {key: 'assignInspiration', label: 'Destina l’Ispirazione in eccedenza'},
       {key: 'setFavorite', label: 'Modifica i preferiti offensivi'},
     ]},
+    {key:'inventory',label:'Inventario ed economia',fields:[
+      {key:'wallet',label:'Spendere e cambiare monete'},{key:'transferCoins',label:'Trasferire valuta'},
+      {key:'offer',label:'Gestire offerte di oggetti'},{key:'drop',label:'Lasciare beni'},{key:'pickup',label:'Raccogliere da un deposito'},
+      {key:'equip',label:'Equipaggiare beni'},{key:'attune',label:'Gestire la sintonia'},{key:'use',label:'Utilizzare oggetti'},
+    ]},
     {key: 'profileFields', label: 'Campi del profilo', fields: [...profileDetails, ...profileNotes, {key: 'backstory', label: backstoryLabel}]},
   ] as const;
   type Actions<T> = Record<typeof fields[number]['key'], T>;
@@ -48,7 +53,7 @@
   let defaults = $state<CampaignPolicy | null>(null);
   let saved = $state<CampaignPolicy | CharacterPolicy | null>(null);
   let actions = $state<Actions<boolean | null>>({currentHp: null, profile: null});
-  let details = $state<Record<DetailGroup, Record<string, boolean>>>({hitPoints: {}, profileFields: {}, runtime: {}});
+  let details = $state<Record<DetailGroup, Record<string, boolean>>>({hitPoints: {}, profileFields: {}, runtime: {}, inventory:{}});
   let outsideSession = $state(false);
   let conflict = $state(false);
   let reading = $state(false);
@@ -64,7 +69,7 @@
 
   function reset(next: CampaignPolicy | CharacterPolicy) {
     actions = {...next.actions};
-    details = {hitPoints: {...next.details?.hitPoints}, profileFields: {...next.details?.profileFields}, runtime: {...next.details?.runtime}};
+    details = {hitPoints: {...next.details?.hitPoints}, profileFields: {...next.details?.profileFields}, runtime: {...next.details?.runtime}, inventory:{...next.details?.inventory}};
     if ('outsideSession' in next) outsideSession = next.outsideSession;
     conflict = false;
   }
@@ -120,7 +125,7 @@
         method: 'PUT',
         body: {
           protocolVersion: 1, commandId: newCommandId(), expectedRevision: saved.revision, expectedMembershipEpoch: saved.membershipEpoch,
-          actions: {...actions}, details: {hitPoints: {...details.hitPoints}, profileFields: {...details.profileFields}, runtime: {...details.runtime}},
+          actions: {...actions}, details: {hitPoints: {...details.hitPoints}, profileFields: {...details.profileFields}, runtime: {...details.runtime}, inventory:{...details.inventory}},
           ...(!characterId && {outsideSession}),
         },
       });

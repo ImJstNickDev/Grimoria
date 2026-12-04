@@ -1,0 +1,47 @@
+# Inventario ed economia
+
+Apri **Scheda → Inventario**. La Borsa mostra le monete fisiche. Le liste Armi ed Equipaggiamento mostrano ciò che il personaggio possiede oggi. Seleziona un bene per consultarne la descrizione, le regole disponibili e le azioni consentite. La stella aggiunge l’arma agli Elementi offensivi della pagina Generale. I tiri e i danni dell’attacco si risolvono al tavolo.
+
+## Usare un bene durante la sessione
+
+**Equipaggia** attiva i contributi qualificati. Il calcolo della CA combina la formula applicabile e i contributi ammessi, fra cui lo scudo. Disequipaggiare ripristina la formula pertinente. La competenza e la maestria dell’arma dipendono dal personaggio. Un modificatore che deve restare segreto può cambiare il totale mostrato in scheda mantenendo riservata la fonte.
+
+**Utilizza** mostra il costo. Per una pozione di guarigione qualificata tira i dadi fisici indicati, inserisci il totale, verifica il riepilogo e conferma. Consumo e cura sono registrati nella stessa transazione. Per gli utilizzi risolti al tavolo la scheda registra il consumo o la spesa delle cariche. La descrizione dell’oggetto indica gli ulteriori passaggi da risolvere.
+
+Ogni bacchetta conserva il proprio saldo di cariche. Inventario e Risorse leggono lo stesso contatore. La regola della fonte determina il recupero. Il Dungeon Master può correggere un saldo motivando l’intervento. Per acquisire una sintonia il server verifica il riposo breve attestato e le condizioni applicabili. La sezione Sintonia mostra capacità e occupazione. Il Dungeon Master può motivare un’eccezione nel dettaglio.
+
+## Assegnare o identificare
+
+Il Dungeon Master sceglie **Assegna**, seleziona un bene del Compendium oppure prepara un oggetto personalizzato. Può impostare l’aspetto visibile, i dati meccanici supportati e le proprietà riservate. Le istanze con cariche o sintonia hanno identità indipendenti. Le quantità impilabili si possono separare. L’unione verifica definizione, stato, provenienza e conoscenze applicabili.
+
+Per dividere **50 MO** fra i destinatari, scegliere *Un totale da dividere*. Per assegnare **50 MO a ciascuno**, scegliere *A ciascun personaggio*. Verificare le quote nominali del riepilogo prima di confermare. Per un totale indivisibile, le unità residue seguono l’ordine stabile degli identificatori dei personaggi. La quota zero lascia invariato l’inventario.
+
+Per preparare un anello misterioso, scrivi «Anello d’argento» nel nome visibile e registra il nome reale fra le proprietà riservate. Dal dettaglio, **Gestione del Dungeon Master → Gestisci rivelazioni** permette di scegliere proprietà, destinatario e concessione o revoca. L’identificazione segue il personaggio e l’iscrizione corrente alla campagna. Un nuovo proprietario riceve la propria vista dell’istanza. Una revoca governa le letture successive. La persona che ha già letto una proprietà può ricordarla.
+
+**Personalizza** modifica l’aspetto dell’esemplare. **Salva definizione** permette di riutilizzare un oggetto personalizzato attraverso il Compendium della campagna. Le regole scritte in prosa restano affidate al tavolo.
+
+## Gestire la Borsa
+
+Da **Borsa → Gestisci**, scegli l’operazione, quantità, denominazione e motivazione. Per un trasferimento indica il destinatario. Prima della conferma il server esegue il calcolo sul saldo corrente e restituisce le denominazioni prima e dopo l’operazione. Le monete di platino, oro, electrum, argento e rame valgono rispettivamente 1.000, 100, 50, 10 e 1 unità di rame. La contabilità usa interi con limiti verificati.
+
+Una spesa può utilizzare altre denominazioni e restituire il resto. Il comando Converti esegue un cambio esplicito quando ammesso al tavolo. Un trasferimento di valuta accredita il destinatario e addebita il mittente nello stesso commit. Il giocatore consulta i propri movimenti recenti. Le entrate e le correzioni richiedono l’autorità del Dungeon Master.
+
+## Offrire, lasciare, raccogliere
+
+Dal dettaglio scegli **Offri**, seleziona personaggio e quantità. Il bene rimane al mittente fino all’accettazione. La quantità offerta resta utilizzabile. Un’offerta divenuta ineseguibile si può rifiutare o annullare. Il destinatario può rispondere dalla notifica o riaprire **Inventario → Offerte**. Un trasferimento conserva cariche e personalizzazioni e termina i legami di equipaggiamento e sintonia del proprietario precedente.
+
+Con **Lascia** un bene passa nel deposito contestuale. Il Dungeon Master prepara una cassa da **Depositi → Prepara un deposito**, aggiunge beni e monete, poi sceglie disponibilità e pubblico. I giocatori autorizzati possono raccogliere anche una quantità parziale. Quando due persone prendono l’ultimo esemplare, la seconda vede il conflitto e può consultare lo stato aggiornato.
+
+## Ricompensa narrativa
+
+In Libreria scegli il modello **Ricompensa narrativa**. Nel ramo di successo della prova fisica di Investigazione configura **Applica una conseguenza → Assegna oggetto**, quindi un secondo blocco per le 50 MO. Configura l’indizio nel ramo di fallimento. Blocchi e Nodi condividono il pannello proprietà. Prova due esiti con partecipanti virtuali e controlla le quote nel monitor prima di pubblicare.
+
+Una ricompensa personale si applica ai partecipanti del percorso che raggiunge il blocco. Per distribuire un unico totale di gruppo dopo percorsi individuali, inserisci una convergenza **Riunisci il pubblico** prima della conseguenza. Il validatore segnala una ripartizione ambigua. Le esperienze salvate conservano i parametri originari, comprese le ricompense di Ispirazione Eroica.
+
+## Contratti di dominio
+
+Le nuove schede inizializzano le istanze dalle scelte di costruzione. Per le schede precedenti il dominio importa i dati operativi una sola volta e conserva l’origine. L’avanzamento rivaluta le regole senza rigenerare gli acquisti iniziali. I riferimenti al Compendium fissano pacchetto, versione, voce e revisione. Un saldo storico di cariche con più possibili destinatari richiede una riconciliazione esplicita.
+
+L’API della scheda espone `/characters/{character}/inventory` sotto la campagna. Il GET è una proiezione autorizzata. Il POST richiede identità di comando, revisione, sessione ed epoca di membership. Il POST su `/preflight` usa le stesse verifiche in una transazione annullata. Un retry dopo risposta persa ripete l’identico comando. La cronologia registra eventi aggiuntivi e le invalidazioni dell’outbox aggiornano soltanto i client autorizzati.
+
+Combat potrà leggere statistiche e disponibilità dalla proiezione effettiva. Un futuro VTT potrà associare una posizione all’identificatore di deposito e utilizzare i comandi di raccolta. Per gli effetti narrativi `gameAction` delega ai comandi Inventario e conserva la relazione con attivazione, pubblico e ricevuta. La simulazione usa il riparto del dominio su personaggi virtuali. [Copertura delle regole](../contracts/rules/README.md) · [Aggiornamento e backup](deploy.md#aggiornare-alla-v057) · [Evidenze della qualifica](evidenze/v057/README.md)

@@ -34,9 +34,12 @@
   import './game-sheet.css';
   import '../game/runtime/companion.css';
 
-  let {campaignId, characterId, accountId, isDm, revision, people, onUpdate}: {
+  import type {SheetTab} from './draft-session';
+  let {campaignId, characterId, accountId, isDm, revision, people, onUpdate, rememberedTab, onTab}: {
     campaignId: string;
     characterId: string;
+    rememberedTab?: SheetTab;
+    onTab: (tab: SheetTab) => void;
     accountId: string;
     isDm: boolean;
     revision: number;
@@ -56,7 +59,7 @@
     {id: 'inventory', name: 'Inventario'}, {id: 'profile', name: 'Profilo'},
   ] as const;
   type Tab = typeof tabs[number]['id'];
-  const initialTab: Tab = untrack(() => profileDrafts?.has(characterId) ? 'profile' : 'general');
+  const initialTab: Tab = untrack(() => rememberedTab ?? (profileDrafts?.has(characterId) ? 'profile' : 'general'));
   let activeTab = $state<Tab>(initialTab);
   let visitedTabs = $state<Partial<Record<Tab, true>>>({[initialTab]: true});
   let sheet = $state<Sheet | null>(null);
@@ -418,12 +421,13 @@
     favoriteEntry = undefined;
     detailProblem = '';
     const request = entryRequests.begin();
-    const pin = favorite.reference && referenceMap.get(referenceKey(favorite.reference));
+    const pin = favorite.reference;
     if (!pin) return;
+    const historicalPin=referenceMap.get(referenceKey(pin));
     try {
       const result = await readEntry(campaignId, pin, undefined, request.signal);
       if (!request.current()) return;
-      if (result.id === pin.entryId && result.releaseId === pin.releaseId && result.revision === pin.revision
+      if (result.id === pin.entryId && (!historicalPin || result.releaseId === historicalPin.releaseId) && result.revision === pin.revision
         && result.packId === pin.packId && result.version === pin.packVersion) favoriteEntry = result;
       else detailProblem = 'La revisione fissata sulla scheda non è disponibile.';
     } catch (error) {
@@ -465,6 +469,7 @@
     const change = ++latestTab;
     scrollByTab[activeTab] = window.scrollY;
     activeTab = tab;
+    onTab(tab);
     visitedTabs[tab] = true;
     rest = null;
     collapsed = false;
@@ -669,6 +674,12 @@
     {/if}
     {#if favoriteDetail}
       <CompanionDialog title={favoriteDetail.name} busy={writing} onclose={closeFavorite}>
+        {#if favoriteDetail.attackBonus || favoriteDetail.damage.length}
+          <dl class="inv-facts">
+            {#if favoriteDetail.attackBonus}<div><dt>A colpire</dt><dd>{favoriteDetail.attackBonus}</dd></div>{/if}
+            {#if favoriteDetail.damage.length}<div><dt>Danni</dt><dd>{favoriteDetail.damage.map(part=>part.formula+' '+part.label).join(' · ')}</dd></div>{/if}
+          </dl>
+        {/if}
         {#if favoriteEntry}
           {#if favoriteEntry.description}<p class="reading-prose" lang={favoriteEntry.language}>{favoriteEntry.description}</p>{/if}
           <EntryFacts data={favoriteEntry.data} language={favoriteEntry.language} />

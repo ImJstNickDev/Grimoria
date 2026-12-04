@@ -13,10 +13,11 @@ use super::{Problem, Result, auth, campaigns, events};
 pub(in crate::platform) mod effects;
 mod history;
 mod hp;
+pub(in crate::platform) mod inventory;
 mod policy;
 mod receipt;
 mod runtime;
-pub(in crate::platform) use runtime::grant_narrative_inspiration;
+pub(in crate::platform) use runtime::{equipment, grant_narrative_inspiration};
 
 pub(crate) use history::{
     Disclosure, DisclosureAudience, GameEvent, record_event, record_event_as,
@@ -27,6 +28,7 @@ pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/api/v1/campaigns/{campaign}/history", get(history::list))
         .merge(hp::routes())
+        .merge(inventory::routes())
         .merge(effects::routes())
         .merge(policy::routes())
         .merge(runtime::routes())

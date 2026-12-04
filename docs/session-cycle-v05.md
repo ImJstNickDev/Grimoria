@@ -153,13 +153,13 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | RUL | [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Rules · Concentrazione e richieste automatiche di tiro | Pool |
 | RUL | [#386](https://github.com/ImJstNickDev/Grimoria/issues/386) · Rules · Consultazione armi e action economy dinamica | Pool |
 | RUL | [#387](https://github.com/ImJstNickDev/Grimoria/issues/387) · Rules · Completare e qualificare la copertura del corpus v0.5 | Pool |
-| INV | [#106](https://github.com/ImJstNickDev/Grimoria/issues/106) · Inventario · Assegnazioni DM di oggetti e valuta | Pool |
-| INV | [#107](https://github.com/ImJstNickDev/Grimoria/issues/107) · Economia · Entrate, uscite, conversioni e trasferimenti atomici | Pool |
-| INV | [#108](https://github.com/ImJstNickDev/Grimoria/issues/108) · Inventario · Offerte di trasferimento con accettazione | Pool |
-| INV | [#109](https://github.com/ImJstNickDev/Grimoria/issues/109) · Inventario · Depositi contestuali, drop e raccolta senza VTT | Pool |
-| INV | [#110](https://github.com/ImJstNickDev/Grimoria/issues/110) · Inventario · Segreti, identificazione e rivelazioni di proprietà | Pool |
-| INV | [#388](https://github.com/ImJstNickDev/Grimoria/issues/388) · Inventario · Lista beni e equipaggiamento attivo | Pool |
-| INV | [#389](https://github.com/ImJstNickDev/Grimoria/issues/389) · Inventario · Uso, consumabili, cariche e sintonizzazione | Pool |
+| INV | [#106](https://github.com/ImJstNickDev/Grimoria/issues/106) · Inventario · Assegnazioni DM di oggetti e valuta | v0.5.7 |
+| INV | [#107](https://github.com/ImJstNickDev/Grimoria/issues/107) · Economia · Entrate, uscite, conversioni e trasferimenti atomici | v0.5.7 |
+| INV | [#108](https://github.com/ImJstNickDev/Grimoria/issues/108) · Inventario · Offerte di trasferimento con accettazione | v0.5.7 |
+| INV | [#109](https://github.com/ImJstNickDev/Grimoria/issues/109) · Inventario · Depositi contestuali, drop e raccolta senza VTT | v0.5.7 |
+| INV | [#110](https://github.com/ImJstNickDev/Grimoria/issues/110) · Inventario · Segreti, identificazione e rivelazioni di proprietà | v0.5.7 |
+| INV | [#388](https://github.com/ImJstNickDev/Grimoria/issues/388) · Inventario · Lista beni e equipaggiamento attivo | v0.5.7 |
+| INV | [#389](https://github.com/ImJstNickDev/Grimoria/issues/389) · Inventario · Uso, consumabili, cariche e sintonizzazione | v0.5.7 |
 | CMB | [#197](https://github.com/ImJstNickDev/Grimoria/issues/197) · Combat · Libreria incontri e combattimento senza VTT | Pool |
 | CMB | [#111](https://github.com/ImJstNickDev/Grimoria/issues/111) · Combat · Richiesta di iniziativa e risultati fisici | Pool |
 | CMB | [#112](https://github.com/ImJstNickDev/Grimoria/issues/112) · Combat · Turni, round, correzioni e avanzamento DM | Pool |
@@ -200,3 +200,7 @@ La [milestone v0.5.5](https://github.com/ImJstNickDev/Grimoria/milestone/23) com
 ## Settima release v0.5.6 · Narrative Studio
 
 La [milestone v0.5.6](https://github.com/ImJstNickDev/Grimoria/milestone/24) comprende Block Editor #395, Node Editor #396, preset e modelli #434 e qualifica integrata #435. I due editor condividono la stessa bozza e il grafo v1. La selezione lascia 40 issue aperte nella Development Pool, incluse #394, #397 e #276.
+
+## Ottava release v0.5.7 · Inventory & Economy
+
+La selezione comprende #388, #389, #106–#110, #437 e #438. La consultazione delle armi copre la parte della #386 relativa alla scheda. Action economy, copertura integrale delle regole e conseguenze future restano rispettivamente nelle #386, #387 e #397. Dopo la selezione la Development Pool conta 33 issue. [Milestone v0.5.7](https://github.com/ImJstNickDev/Grimoria/milestone/25) · [Contratti operativi](inventory-economy.md) · [Evidenze della qualifica](evidenze/v057/README.md)

@@ -12,6 +12,7 @@
   import LiveDocument from './LiveDocument.svelte';
   import Rolls from './Rolls.svelte';
   import RollResponse from './RollResponse.svelte';
+  import OfferNotice from '../game/inventory/OfferNotice.svelte';
   import EnginePlayer from './engine/EnginePlayer.svelte';
   import { playerView, type Run } from './engine/engine-api';
   let {
@@ -83,7 +84,7 @@
     restoreReturnPoint(point, ctl.signal);
     return () => ctl.abort();
   });
-  const labels = { roll: 'Richiesta di tiro', publication: 'Contenuto narrativo', chat: 'Messaggio privato', experience: 'Interazione narrativa' };
+  const labels = { inventoryOffer:'Offerta di trasferimento', roll: 'Richiesta di tiro', publication: 'Contenuto narrativo', chat: 'Messaggio privato', experience: 'Interazione narrativa' };
   const delivered = new Set<string>();
   let faded = $state<string[]>([]);
   const recent = $derived(
@@ -310,6 +311,8 @@
             onUpdate();
           }}
         />
+      {:else if shown.kind === 'inventoryOffer' && program.activeCharacterId}
+        <OfferNotice {campaignId} characterId={program.activeCharacterId} offerId={shown.targetId} {revision} onDone={()=>{manual=undefined;local++;onUpdate();}} />
       {:else if shown.kind === 'experience'}
         {#if experience && experienceView}
           <EnginePlayer {campaignId} epoch={program.membershipEpoch} run={experience} view={experienceView} {onUpdate} onSuccess={() => { if (shown) void action(shown, 'open'); }} standalone />

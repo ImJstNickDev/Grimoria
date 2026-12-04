@@ -1,6 +1,6 @@
 # Copertura delle regole in gioco
 
-Il [registro v1](coverage.v1.json) elenca le meccaniche qualificate dei punti ferita, di Character Runtime e di Rest & Recovery, con fonti, revisioni e prove sintetiche. La qualifica del ciclo prosegue quando una release introduce nuove meccaniche o interazioni fra fonti. [Session Cycle](../../docs/session-cycle-v05.md) · [Issue #381](https://github.com/ImJstNickDev/Grimoria/issues/381)
+Il [registro v1](coverage.v1.json) elenca le meccaniche qualificate dei punti ferita, di Character Runtime di Rest & Recovery e di Inventario, con fonti, revisioni e prove sintetiche. La qualifica del ciclo prosegue quando una release introduce nuove meccaniche o interazioni fra fonti. [Session Cycle](../../docs/session-cycle-v05.md) · [Issue #381](https://github.com/ImJstNickDev/Grimoria/issues/381)
 
 | Stato | Comportamento |
 | --- | --- |
@@ -40,7 +40,7 @@ Saldo e capienza degli slot ordinari, di Pact Magic, dei dadi vita per tipo e de
 
 Rinascita Selvatica mantiene il limite di una conversione da Forma Selvatica verso uno slot di 1° livello per riposo lungo. Il limite si ripristina al riposo lungo dichiarato, dopo le eventuali operazioni antecedenti. Per la direzione da slot a Forma Selvatica gli usi devono essere esauriti e l’utente conferma il rispetto del limite per turno al tavolo. La concessione qualificata di Ispirazione eroica da Intraprendente si applica al riposo lungo dichiarato. La nuova concessione in eccedenza si può assegnare oppure scartare. L’Ispirazione resta binaria e il dado si rilancia fisicamente.
 
-Il rapporto privato `verifiche/character-runtime-uses-v0.5.1.json` identifica dodici riferimenti esatti di risorse, conversioni e Ispirazione eroica nel manuale base 2024. Verifica inoltre digest e dati sulle cariche dei dodici archivi selezionati. Fra le 154 voci con capienza dichiarata, 32 non richiedono sintonia. Il runtime offre un saldo per quelle realmente possedute in un singolo esemplare. Dal repository locale dei manuali riprodurre il rapporto con `python mapping/audit_character_runtime_uses.py`. Eseguire `cargo test --locked -p grimoria-server --test game_hp runtime_ -- --ignored` sul PostgreSQL dedicato alla qualifica.
+Il rapporto privato `verifiche/character-runtime-uses-v0.5.1.json` identifica dodici riferimenti esatti di risorse, conversioni e Ispirazione eroica nel manuale base 2024. Verifica inoltre digest e dati sulle cariche dei dodici archivi selezionati. Fra le 154 voci con capienza dichiarata, 32 non richiedono sintonia. La v0.5.1 esponeva il saldo per gli esemplari singoli. La v0.5.7 registra le cariche di ciascuna istanza e la sintonia. Dal repository locale dei manuali riprodurre il rapporto con `python mapping/audit_character_runtime_uses.py`. Eseguire `cargo test --locked -p grimoria-server --test game_hp runtime_ -- --ignored` sul PostgreSQL dedicato alla qualifica.
 
 ## Riposo breve e lungo
 
@@ -53,6 +53,14 @@ Dal repository locale dei manuali eseguire `python mapping/audit_rest_recovery.p
 ## Effetti operativi
 
 Il registro distingue i modificatori esplicitamente dichiarati dal Dungeon Master dalle attivazioni automatiche con fonte versionata. Include la CA di Scudo, la velocità di Passo Veloce e la limitazione del movimento di Afferrato e Trattenuto per le revisioni qualificate dei due manuali base. Il test PostgreSQL `effects_recalculate_sheets_and_damage_with_private_revisioned_commands` verifica il ricalcolo, le difese tipizzate, il retry e la privacy delle fonti. Il rapporto privato `verifiche/effects-v0.5.2.json` conserva la provenienza delle voci esaminate. [Gestione operativa](https://github.com/ImJstNickDev/Grimoria/issues/415) · [Copertura generale delle condizioni](https://github.com/ImJstNickDev/Grimoria/issues/103)
+
+## Inventario ed equipaggiamento
+
+Equipaggiare un'armatura o uno scudo sostituisce la precedente istanza della stessa categoria. Il server ricalcola CA, bonus tipizzati, modificatori dell’armatura e preferiti offensivi. Gli attacchi espongono i dettagli autorizzati dell’arma, inclusi competenza, maestria, portata, gittata, dadi e proprietà. Accurata mostra la scelta fra Forza e Destrezza con la stessa caratteristica per attacco e danno. Versatile mostra la formula a due mani. Gli stili numerici qualificati si applicano alla variante pertinente. Il Dungeon Master può registrare un'eccezione motivata. Le correzioni finali di CA della scheda conservano precedenza. Le fonti riservate contribuiscono ai totali e i dettagli rimangono soggetti all'identificazione.
+
+La sintonia usa il riposo breve dichiarato più recente e una scelta per partecipante. Le classi qualificano le estensioni della capienza per acquisizione e revisione. La v0.5.7 conserva il saldo di ciascuna istanza, espone le quantità ambigue al Dungeon Master per riconciliazione e riusa il motore delle risorse per consumo e recupero. Il recupero automatico richiede l'importo fisso e il tipo di riposo dichiarati dalla definizione. L'alba e le ricariche a dado si registrano dopo la risoluzione al tavolo. Le pozioni qualificate usano un totale fisico con bonus e il motore PF. La Perla del Potere usa il motore delle risorse per uno slot speso fino al 3° livello. Il permesso Usa consente la conseguenza specifica dell’oggetto dopo la verifica del costo. I comandi per modificare direttamente PF o risorse conservano i propri permessi.
+
+L'audit privato `inventory-v0.5.7.private.json` verifica i digest dei 12 archivi Builder 1.3.0 e 36 revisioni individuali. Tra le 154 voci con capienza tipizzata, 148 ricaricano all'alba e 6 consumano le cariche senza recupero. Le verifiche includono armatura, scudo, arma marziale, modificatori magici, quattro pozioni, Perla del Potere e Artefice di Tasha e Forge. Eseguire `cargo test --locked -p grimoria-server --lib equipment::tests` per i casi puri e `cargo test --locked -p grimoria-server --test game_hp equipment:: -- --ignored` su PostgreSQL di prova per migrazione, sintonia, visibilità, statistiche e uso atomico. [Equipaggiamento #388](https://github.com/ImJstNickDev/Grimoria/issues/388) · [Uso e sintonia #389](https://github.com/ImJstNickDev/Grimoria/issues/389)
 
 ## Estensione del registro
 

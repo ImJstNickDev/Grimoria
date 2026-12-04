@@ -427,8 +427,9 @@ pub(super) enum WaitFor {
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct GameAction {
-    operation: String,
+pub(super) struct GameAction {
+    pub operation: String,
+    pub reward: Option<Box<crate::platform::game::inventory::InventoryReward>>,
 }
 
 #[derive(Clone)]
@@ -443,7 +444,7 @@ pub(super) enum Operation {
     Wait(WaitFor),
     Sync,
     EndProgram,
-    GameAction(String),
+    GameAction(GameAction),
     End,
 }
 
@@ -630,6 +631,18 @@ impl CompiledGraph {
         } else {
             Err(issues)
         }
+    }
+
+    pub fn material_rewards(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::platform::game::inventory::InventoryReward)> {
+        self.nodes.iter().filter_map(|(id, node)| {
+            if let Operation::GameAction(action) = &node.operation {
+                action.reward.as_deref().map(|reward| (id.as_str(), reward))
+            } else {
+                None
+            }
+        })
     }
 
     pub fn references(&self) -> Vec<Reference> {
@@ -933,9 +946,7 @@ fn compile_node(
         }
         "sync" => Ok(Operation::Sync),
         "endProgram" => Ok(Operation::EndProgram),
-        "gameAction" => {
-            serde_json::from_value::<GameAction>(params).map(|p| Operation::GameAction(p.operation))
-        }
+        "gameAction" => serde_json::from_value(params).map(Operation::GameAction),
         "end" => Ok(Operation::End),
         _ => unreachable!("registry primitive without interpreter"),
     };
@@ -980,6 +991,27 @@ fn compile_node(
         })
     };
     match &mut operation {
+        Operation::GameAction(action) => {
+            if action.operation == "grantHeroicInspiration" {
+                if action.reward.is_some() {
+                    invalid(
+                        "reward",
+                        "L’Ispirazione Eroica non richiede una ricompensa materiale.",
+                    );
+                }
+            } else if let Some(reward) = action.reward.as_ref() {
+                if node.params["reward"]["kind"] != action.operation {
+                    invalid("reward", "Scegli una ricompensa coerente con l’azione.");
+                } else if let Err(problem) = reward.validate() {
+                    invalid("reward", &problem.message);
+                }
+            } else {
+                invalid(
+                    "reward",
+                    "Configura la ricompensa e i destinatari del percorso.",
+                );
+            }
+        }
         Operation::Publish(publish) => {
             if let Some(document) = &mut publish.document {
                 if publish.document_id.is_some() || publish.version_id.is_some() {
@@ -1243,6 +1275,16 @@ fn validate_flow(
                 Some("variable"),
                 "Riunisci il pubblico prima di modificare una variabile di gruppo.",
             ));
+        }
+        if split
+            && let Operation::GameAction(action) = &node.operation
+            && action
+                .reward
+                .as_deref()
+                .is_some_and(|reward| reward.is_group_total())
+        {
+            issues.push(issue("ambiguous_group_reward", Some(id), Some("reward"),
+                "Riunisci i percorsi con un punto di sincronizzazione prima di distribuire un unico totale."));
         }
         let diverges = diverges(&node.operation, variables);
         if !split && diverges && first_barriers(id, nodes).len() > 1 {

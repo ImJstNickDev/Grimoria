@@ -272,7 +272,9 @@
   {/key}
 {:else if view?.type === 'sheet'}
   {#key view.id}
-    <SheetWorkspace campaignId={campaign.id} characterId={view.id} accountId={people.viewerAccountId} {isDm} {revision} {people}
+    <SheetWorkspace rememberedTab={view.tab} onTab={tab=>{
+      if(view?.type==='sheet') session.view={...view,tab};
+    }} campaignId={campaign.id} characterId={view.id} accountId={people.viewerAccountId} {isDm} {revision} {people}
       onUpdate={onUpdate} />
   {/key}
 {:else}

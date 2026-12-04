@@ -3,6 +3,8 @@
   import { abilityLabels, skillLabels } from '../../builder/labels';
   import type { Person } from '../model';
   import ConditionEditor from './ConditionEditor.svelte';
+  import RewardFields from '../../game/inventory/RewardFields.svelte';
+  import {blankReward,type Reward,type RewardKind} from '../../game/inventory/api';
   import BlockDocument from './BlockDocument.svelte';
   import TypedValue from './TypedValue.svelte';
   import Icon from '../../ui/Icon.svelte';
@@ -21,6 +23,7 @@
   function visible(field: Parameter) {
     const { id } = field;
     const { kind, rollKind } = block.params;
+    if (block.op === 'gameAction' && id === 'reward') return ['grantItem','grantCoins','revealProperty'].includes(String(block.params.operation));
     if (id === 'documentId' || id === 'versionId') return false;
     if (block.op === 'reveal' && id === 'secret') return !['image', 'document'].includes(String(kind));
     if (block.op === 'prompt' && id === 'options') return choiceKinds.includes(String(kind ?? 'choice'));
@@ -46,6 +49,7 @@
   }
   function setEnum(field: Parameter, value: string) {
     const patch: Record<string, unknown> = { [field.id]: value || undefined };
+    if (block.op === 'gameAction' && field.id === 'operation') patch.reward = value === 'grantHeroicInspiration' ? undefined : blankReward(value as RewardKind);
     if (field.id === 'rollKind') patch.stat = undefined;
     if (field.id === 'kind' && block.op === 'prompt' && value !== 'multiple') { patch.minSelections = undefined; patch.maxSelections = undefined; }
     if (field.id === 'kind' && block.op === 'prompt' && value === 'vote' && (block.params.mode ?? 'individual') === 'individual') patch.mode = 'group';
@@ -67,7 +71,9 @@
 {#each description.parameters.filter(visible) as field (field.id)}
   {@const value = block.params[field.id] ?? field.default}
   <div data-parameter={field.id} class="ns-parameter">
-  {#if field.type === 'document'}
+  {#if block.op === 'gameAction' && field.id === 'reward'}
+    <RewardFields {campaignId} reward={(value as Reward | undefined) ?? blankReward(block.params.operation as RewardKind)} characters={eligible.map(person=>({id:person.characterId!,name:person.name}))} onChange={reward=>onChange({reward})} />
+  {:else if field.type === 'document'}
     <BlockDocument {campaignId} params={block.params} {onChange} />
   {:else if field.type === 'characters'}
     <fieldset class="ne-character-picker"><legend>{field.label}</legend>
