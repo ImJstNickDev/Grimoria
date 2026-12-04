@@ -84,6 +84,8 @@ pub(in crate::platform) struct SheetReference {
     pub class_saves: Option<Vec<String>>,
     #[serde(skip)]
     pub unattuned_item_charges: Option<Value>,
+    #[serde(skip)]
+    pub resource_full_recovery: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -336,7 +338,7 @@ pub(super) async fn sheet(
     })
 }
 
-fn statistics_with_gear(
+pub(in crate::platform) fn statistics_with_gear(
     mode: &str,
     build: &Value,
     state: &Value,

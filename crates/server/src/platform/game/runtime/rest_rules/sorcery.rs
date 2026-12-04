@@ -90,6 +90,7 @@ mod tests {
             species_sizes: None,
             class_saves: None,
             unattuned_item_charges: None,
+            resource_full_recovery: None,
         }
     }
 

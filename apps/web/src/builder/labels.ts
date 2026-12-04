@@ -33,10 +33,10 @@ export function abilityGroupLabel(label: string) {
 }
 
 export function abilityChoiceLabel(option: ChoiceOption) {
-  if (option.entry || option.label) return option.name;
+  if (option.entry || option.label || !/^(?:ability|allocation)(?:[- ]|$)/i.test(option.name)) return option.name;
   const increases = (option.benefits ?? []).map(({modifier}) => abilityIncreaseLabel(modifier)).filter(Boolean);
   if (increases.length) return increases.join(', ');
-  return /^ability(?:[- ]|$)/i.test(option.name) && option.pendingChoices?.length ? 'Distribuisci gli aumenti' : option.name;
+  return option.pendingChoices?.length ? 'Distribuisci gli aumenti' : option.name;
 }
 
 const diagnostics: Record<string, string> = {

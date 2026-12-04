@@ -26,13 +26,25 @@ use crate::platform::{
 pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
 
 mod preparation;
+pub(in crate::platform::game) mod rest_choice;
 mod sorcery;
 mod traits;
 pub(super) use preparation::{
-    PreparedSpells, prepare_choices, prepared_spells, refresh_preparation_choice,
-    validate_preparation,
+    PreparedSpells, prepared_spells, refresh_preparation_choice, validate_preparation,
 };
 pub(super) use traits::portent_count;
+
+pub(super) async fn prepare_choices(
+    tx: &mut super::super::Tx<'_>,
+    campaign: Uuid,
+    kind: RestKind,
+    sheet: &LockedSheet,
+    references: &[SheetReference],
+    outcome: &mut Outcome,
+) -> Result<()> {
+    preparation::prepare_choices(tx, campaign, kind, sheet, references, outcome).await?;
+    rest_choice::prepare(tx, campaign, kind, sheet, references, outcome).await
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(
@@ -75,6 +87,9 @@ pub(super) enum Choice {
     },
     AcknowledgePreparation {
         sources: Vec<PreparationSource>,
+    },
+    RestChoice {
+        plan: rest_choice::Plan,
     },
 }
 
@@ -128,6 +143,7 @@ impl Choice {
                 classes.retain(|class| visible(&class.class));
                 !classes.is_empty()
             }
+            Self::RestChoice { plan } => visible(&plan.source) && visible(&plan.feature),
             Self::AcknowledgePreparation { sources } => {
                 sources.retain(|source| visible(&source.reference));
                 !sources.is_empty()
@@ -187,6 +203,11 @@ pub(super) enum Resolution {
         changes: Vec<preparation::PreparedSpells>,
     },
     AcknowledgePreparation,
+    RestChoice {
+        confirmed: bool,
+        option: Option<String>,
+        proficiencies: Vec<EntryRef>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -352,6 +373,7 @@ struct Snapshot {
     converted: bool,
     inspiration: Value,
     portent: Vec<u8>,
+    rest_choices: Vec<rest_choice::Summary>,
 }
 
 impl Snapshot {
@@ -365,6 +387,7 @@ impl Snapshot {
             converted: private.wild_shape_to_slot_used,
             inspiration: private.inspiration_history(),
             portent: private.portent.clone(),
+            rest_choices: rest_choice::summarize(&sheet.state),
         })
     }
 
@@ -391,6 +414,9 @@ impl Snapshot {
         }
         if self.portent != other.portent {
             summary["portent"] = json!(self.portent);
+        }
+        if self.rest_choices != other.rest_choices {
+            summary["restChoices"] = json!(self.rest_choices);
         }
         summary
     }
@@ -456,6 +482,7 @@ pub(super) fn begin(
         }
         RestKind::Short => {}
         RestKind::Long => {
+            rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
             sheet.state["hitPoints"] = json!(long_rest_hit_points(before.points));
             if let Some(choice) = long_rest_dice(edition, sheet, &pools)? {

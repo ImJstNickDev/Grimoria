@@ -35,7 +35,7 @@
   import '../game/runtime/companion.css';
 
   import type {SheetTab} from './draft-session';
-  let {campaignId, characterId, accountId, isDm, revision, people, onUpdate, rememberedTab, onTab}: {
+  let {campaignId, characterId, accountId, isDm, revision, combatRevision = 0, people, onUpdate, rememberedTab, onTab}: {
     campaignId: string;
     characterId: string;
     rememberedTab?: SheetTab;
@@ -43,6 +43,7 @@
     accountId: string;
     isDm: boolean;
     revision: number;
+    combatRevision?: number;
     people: People;
     onUpdate: (clear?: boolean) => void;
   } = $props();
@@ -246,6 +247,7 @@
 
   $effect(() => {
     void revision;
+    void combatRevision;
     untrack(() => void refreshRuntime());
   });
 

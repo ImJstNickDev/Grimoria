@@ -15,12 +15,13 @@
   import SheetWorkspace from '../builder/SheetWorkspace.svelte';
   import '../builder/builder.css';
 
-  let { draft = $bindable(), session = $bindable(), campaign, people, revision, builderAvailable, compendiumAvailable, preferActiveSheet = $bindable(true), onUpdate }: {
+  let { draft = $bindable(), session = $bindable(), campaign, people, revision, combatRevision = 0, builderAvailable, compendiumAvailable, preferActiveSheet = $bindable(true), onUpdate }: {
     draft: CharacterDraft;
     session: BuilderSession;
     campaign: Campaign;
     people: People;
     revision: number;
+    combatRevision?: number;
     builderAvailable: boolean;
     compendiumAvailable: boolean;
     preferActiveSheet?: boolean;
@@ -274,7 +275,7 @@
   {#key view.id}
     <SheetWorkspace rememberedTab={view.tab} onTab={tab=>{
       if(view?.type==='sheet') session.view={...view,tab};
-    }} campaignId={campaign.id} characterId={view.id} accountId={people.viewerAccountId} {isDm} {revision} {people}
+    }} campaignId={campaign.id} characterId={view.id} accountId={people.viewerAccountId} {isDm} {revision} {combatRevision} {people}
       onUpdate={onUpdate} />
   {/key}
 {:else}

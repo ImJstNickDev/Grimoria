@@ -1,4 +1,5 @@
 //! An encounter owns initiative and creature instances. Character state stays in its domain.
+mod activation;
 mod commands;
 mod initiative;
 mod library;
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
+pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()

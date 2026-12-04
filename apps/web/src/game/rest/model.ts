@@ -1,4 +1,5 @@
 import type { EntryRef } from '../../builder/api';
+import { referenceKey } from '../../builder/references.ts';
 import type { RuntimeConversion, RuntimeRest } from '../runtime-api';
 import type { HitPointContext, HitPointValues } from '../hp-model';
 
@@ -23,6 +24,13 @@ export type PreparationClass = {
   alwaysPrepared: PreparedSpell[];
 };
 export type PreparationChange = {class:EntryRef; prepared:EntryRef[]};
+export type RestChoiceIcon = 'leaf' | 'snowflake' | 'sprout' | 'sun';
+export type RestChoiceOption = {key: string; reference: EntryRef; name: string; icon?: RestChoiceIcon};
+export type RestProficiency = {reference: EntryRef; name: string};
+export type RestChoicePlan = {
+  source: EntryRef; feature: EntryRef; name: string; current: string | null;
+  options: RestChoiceOption[]; proficiencyCount: number; candidates: RestProficiency[];
+};
 export type Choice =
   | {kind: 'spendHitDice'; constitutionModifier: number; dice: Die[]}
   | {kind: 'recoverHitDice'; limit: number; dice: Die[]}
@@ -31,9 +39,11 @@ export type Choice =
   | {kind: 'meditateForKi'; source:EntryRef; resourceId:string; amount:number}
   | {kind: 'recoverSorceryPoints'; source:EntryRef; resourceId:string; limit:number}
   | {kind: 'recordPortent'; count: number; source: EntryRef}
+  | {kind: 'restChoice'; plan: RestChoicePlan}
   | {kind: 'prepareSpells'; classes:PreparationClass[]}
   | {kind: 'acknowledgePreparation'; sources: {reference: EntryRef; limit?: number}[]};
 export type Resolution =
+  | {kind: 'restChoice'; confirmed: boolean; option: string | null; proficiencies: EntryRef[]}
   | {kind: 'prepareSpells'; changes:PreparationChange[]}
   | {kind: 'skip' | 'acknowledgePreparation' | 'meditateForKi' | 'grantResourceful'}
   | {kind: 'spendHitDice'; rolls: {resourceId: string; result: number}[]}
@@ -49,12 +59,14 @@ export const choiceName: Record<Choice['kind'], string> = {
   meditateForKi: 'Meditazione per il Ki',
   recoverSorceryPoints: 'Recuperare Punti Stregoneria',
   recordPortent: 'Portento',
+  restChoice: 'Scelta di riposo',
   prepareSpells: 'Preparare gli incantesimi',
   acknowledgePreparation: 'Preparazione degli incantesimi',
 };
 export type Delta = {
   resources?: Balance[]; hitPoints?: HitPointValues; wildShapeToSlotUsed?: boolean;
   inspiration?: {available: boolean; excess: boolean}; portent?: number[];
+  restChoices?: {source: EntryRef; option: EntryRef | null; proficiencyCount: number}[];
 };
 export type Changes = {before: Delta; after: Delta};
 export type Preview = {changes: Changes; choices: Choice[]};
@@ -127,6 +139,18 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
       const option = choice.conversions.find(c => c.fromResourceId === fields.from);
       if (!option || (option.id === 'slotToWildShape' && !confirmed)) return null;
       return {kind:choice.kind, conversionId:option.id, fromResourceId:option.fromResourceId, confirmTurn:confirmed};
+    }
+    case 'restChoice': {
+      if (!confirmed) return null;
+      const option = fields.restOption || choice.plan.current;
+      if (option && !choice.plan.options.some(row => row.key === option)) return null;
+      const selected = Array.from({length: choice.plan.proficiencyCount}, (_, index) => fields[`training-${index}`])
+        .filter(Boolean);
+      if (selected.length !== 0 && selected.length !== choice.plan.proficiencyCount) return null;
+      const references = new Map(choice.plan.candidates.map(item => [referenceKey(item.reference), item.reference]));
+      const proficiencies = selected.flatMap(key => references.get(key) ?? []);
+      if (proficiencies.length !== selected.length || new Set(selected).size !== selected.length) return null;
+      return {kind: choice.kind, confirmed, option, proficiencies};
     }
     case 'prepareSpells': return null;
     case 'grantResourceful':

@@ -451,6 +451,38 @@ impl Economy {
             && used < pool.maximum
     }
 
+    pub(super) fn bonus_available(&self, window: &Window<'_>) -> bool {
+        self.resolve(
+            self.speed(window),
+            window.tags,
+            window.surge,
+            !window.playable,
+        )
+        .iter()
+        .any(|pool| pool.id == "bonusAction" && self.can_spend(pool, window))
+    }
+
+    pub(super) fn spend_ability_bonus(
+        &mut self,
+        participant_id: Uuid,
+        window: &Window<'_>,
+    ) -> Result<Value> {
+        let (detail, _) = self.apply(
+            Movement {
+                participant_id,
+                pool_id: "bonusAction".into(),
+                operation: Operation::Spend,
+                amount: 1,
+                reason: None,
+                confirm: true,
+                choice: None,
+            },
+            window,
+            false,
+        )?;
+        Ok(detail)
+    }
+
     pub fn view(&self, window: &Window<'_>) -> Value {
         let rows: Vec<_> = self
             .resolve(

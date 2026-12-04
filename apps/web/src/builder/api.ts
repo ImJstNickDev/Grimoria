@@ -1,3 +1,5 @@
+import { referenceKey } from './references.ts';
+export { referenceKey } from './references.ts';
 import { campaignPath } from '../campaigns/api';
 import type { Character } from '../campaigns/api';
 import { api, ApiError, errorMessage } from '../ui/api';
@@ -220,10 +222,6 @@ export function activateDraft(campaignId: string, draftId: string, revision: num
 
 export function readSheet(campaignId: string, characterId: string, signal?: AbortSignal) {
   return api<Sheet>(`${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/sheet`, {signal});
-}
-
-export function referenceKey(ref: EntryRef) {
-  return `${ref.packId}/${ref.packVersion}/${ref.entryId}/${ref.revision}`;
 }
 
 export function catalogName(ref: EntryRef, options: readonly CatalogOption[], references: readonly SheetReference[] = []) {

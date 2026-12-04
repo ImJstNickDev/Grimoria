@@ -94,6 +94,17 @@ pub(crate) struct Duration {
 }
 
 impl Duration {
+    pub(crate) fn unanchored(character: Uuid, rounds_remaining: u32) -> Self {
+        Self {
+            anchor: Anchor::ActivatorReturn,
+            anchor_participant_id: Uuid::nil(),
+            anchor_character_id: Some(character),
+            encounter_id: Uuid::nil(),
+            rounds_remaining,
+            status: Status::Suspended,
+        }
+    }
+
     pub(crate) fn new(
         encounter_id: Uuid,
         anchor_participant_id: Uuid,
@@ -166,7 +177,7 @@ impl Duration {
             "status": self.status,
             "roundsRemaining": self.rounds_remaining,
         });
-        if show_anchor_participant {
+        if show_anchor_participant && !self.anchor_participant_id.is_nil() {
             projection["anchorParticipantId"] = json!(self.anchor_participant_id);
         }
         projection

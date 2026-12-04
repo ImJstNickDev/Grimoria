@@ -39,6 +39,31 @@ export type RuntimeCapabilities = {
   spendInspiration: boolean;
   assignInspiration: boolean;
   setFavorite: boolean;
+  activateAbility: boolean;
+  endAbility: boolean;
+};
+type AbilityTurn = {encounterId: string; participantId: string; actionRevision: number};
+type AbilityTableEvent = 'twoHandedWeaponAttack';
+export type RuntimeActivation = {
+  reference: EntryRef;
+  name: string;
+  active: boolean;
+  canActivate: boolean;
+  canEnd: boolean;
+  bonusAction: boolean;
+  confirmBonusAction: boolean;
+  confirmRequirements: boolean;
+  blockedReason?: 'permission' | 'requirements' | 'missingStatistic' | 'resource' | 'combatTurn';
+  cost?: {resourceId: string; amount: number};
+  expectedTurn: AbilityTurn | null;
+  durationRounds: number | null;
+  endsOnTableEvent?: AbilityTableEvent;
+  currentOption?: {key: string; reference: EntryRef; name: string; icon?: string};
+  contributions: {
+    stat: 'armor.class' | 'movement.walk' | 'movement.all' | 'check.acrobatics' | 'save.concentration';
+    operation: 'add' | 'advantage';
+    value: number | null;
+  }[];
 };
 export type RuntimeConversion = {
   id: 'slotToWildShape' | 'wildShapeToSlot';
@@ -50,6 +75,7 @@ export type RuntimeView = HitPointContext & {
   resources: RuntimeResource[];
   portent: number[];
   preparedSpells: {class:EntryRef; prepared:EntryRef[]}[];
+  temporaryProficiencies?: {reference: EntryRef; name: string}[];
   inspiration: {
     available: boolean; excess: boolean; source?: EntryRef;
     origin?: 'dungeonMaster' | 'resourceful' | 'assignment'; recipients: {id: string; name: string}[];
@@ -59,12 +85,15 @@ export type RuntimeView = HitPointContext & {
   canGrantResourceful: boolean;
   favorites: RuntimeFavorite[];
   eligibleFavorites: RuntimeFavorite[];
+  activations: RuntimeActivation[];
   capabilities: RuntimeCapabilities;
 };
 export type RuntimeOperation =
   | {kind: 'spendResource' | 'recoverResource'; resourceId: string; amount: number}
   | {kind: 'correctResource'; resourceId: string; current: number; maximum: number}
   | {kind: 'setFavorite'; favoriteId: string; selected: boolean}
+  | {kind: 'activateAbility'; reference: EntryRef; expectedTurn: AbilityTurn | null; confirmBonusAction: boolean; confirmRequirements: boolean}
+  | {kind: 'endAbility'; reference: EntryRef; event?: AbilityTableEvent}
   | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true}
   | {kind: 'grantInspiration'; fromResourceful?: true}
   | {kind: 'spendInspiration' | 'discardInspirationExcess' | 'resetConversion'}

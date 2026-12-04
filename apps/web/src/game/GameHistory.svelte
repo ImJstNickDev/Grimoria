@@ -34,6 +34,9 @@
     maximum?: number;
     available?: boolean;
     excess?: boolean;
+    resource?: {current: number; maximum: number};
+    tableEvent?: 'twoHandedWeaponAttack';
+    abilitiesEnded?: number;
   };
   type Entry = {
     id: string;
@@ -91,6 +94,8 @@
     'character.effect_corrected': 'Effetto corretto',
     'character.effect_ended': 'Effetto terminato',
     'character.favorite_changed': 'Preferito offensivo aggiornato',
+    'character.ability_activated': 'Capacità attivata',
+    'character.ability_ended': 'Capacità terminata',
   };
   const lifeLabels = {
     healthy: 'In vita',
@@ -246,8 +251,15 @@
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.effect_')}
               {@const name = entry.kind === 'character.effect_ended' ? entry.before?.name : entry.after?.name}
               {#if name}<p>{name}</p>{/if}
+            {:else if entry.schemaVersion === 1 && entry.kind === 'character.ability_activated' && entry.before?.resource && entry.after?.resource}
+              <p>Utilizzi {entry.before.resource.current} / {entry.before.resource.maximum} → {entry.after.resource.current} / {entry.after.resource.maximum}</p>
+            {:else if entry.schemaVersion === 1 && entry.kind === 'character.ability_ended' && entry.after?.tableEvent === 'twoHandedWeaponAttack'}
+              <p>Attacco con un’arma impugnata a due mani.</p>
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.inspiration_') && entry.after}
               <p>{entry.after.available ? 'Disponibile' : 'Assente'}{entry.after.excess ? ' · Concessione in eccedenza' : ''}</p>
+            {/if}
+            {#if entry.schemaVersion === 1 && entry.after?.abilitiesEnded}
+              <p>Capacità terminate · {entry.after.abilitiesEnded}</p>
             {/if}
           </li>
         {/each}

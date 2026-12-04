@@ -460,8 +460,18 @@ impl<'a> Mutation<'a> {
         sheet: &mut Sheet,
         kind: &'static str,
         before: Value,
-        after: Value,
+        mut after: Value,
     ) -> Result<()> {
+        let abilities_ended = super::runtime::activation::end_on_equipment_change(
+            tx,
+            self.campaign,
+            self.actor,
+            sheet,
+        )
+        .await?;
+        if abilities_ended > 0 && after.is_object() {
+            after["abilitiesEnded"] = json!(abilities_ended);
+        }
         sheet.revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets SET revision=revision+1,state=$3,updated_at=clock_timestamp()
              WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",

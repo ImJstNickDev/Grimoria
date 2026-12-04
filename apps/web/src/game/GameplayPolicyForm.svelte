@@ -24,13 +24,15 @@
       {key: 'damage', label: 'Applica danno'},
       {key: 'deathSave', label: 'Registra tiri salvezza contro morte'},
     ]},
-    {key: 'runtime', label: 'Risorse e Ispirazione eroica', fields: [
+    {key: 'runtime', label: 'Risorse, capacità e Ispirazione eroica', fields: [
       {key: 'spendResource', label: 'Usa una risorsa'},
       {key: 'recoverResource', label: 'Recupera una risorsa'},
       {key: 'convert', label: 'Converti risorse'},
       {key: 'spendInspiration', label: 'Usa Ispirazione eroica'},
       {key: 'assignInspiration', label: 'Destina l’Ispirazione in eccedenza'},
       {key: 'setFavorite', label: 'Modifica i preferiti offensivi'},
+      {key: 'activateAbility', label: 'Attiva una capacità'},
+      {key: 'endAbility', label: 'Termina una capacità'},
     ]},
     {key:'inventory',label:'Inventario ed economia',fields:[
       {key:'wallet',label:'Spendere e cambiare monete'},{key:'transferCoins',label:'Trasferire valuta'},

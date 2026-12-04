@@ -13,7 +13,9 @@ SELECT e.pack_id, e.version AS pack_version, e.entry_id, e.release_id, e.revisio
        CASE WHEN e.kind='magic-item'
             AND COALESCE(e.entry #> '{data,attunement}', 'false'::jsonb) = 'false'::jsonb
             AND e.entry #>> '{data,attunementRequirement}' IS NULL
-            THEN e.entry #> '{data,charges}' END AS unattuned_item_charges
+            THEN e.entry #> '{data,charges}' END AS unattuned_item_charges,
+       CASE WHEN e.kind='resource' AND e.entry #>> '{data,restRecovery}'='full'
+            THEN e.entry #>> '{data,recovery}' END AS resource_full_recovery
 FROM grimoria.catalog_references p
 JOIN grimoria.catalog_entry_details e
   ON (e.release_id,e.entry_id,e.revision)=(p.release_id,p.entry_id,p.revision)

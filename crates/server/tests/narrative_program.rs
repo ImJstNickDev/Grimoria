@@ -1,3 +1,5 @@
+#[path = "narrative_program/ability_activation.rs"]
+mod ability_activation;
 #[path = "narrative_program/combat.rs"]
 mod combat;
 #[path = "narrative_program/combat_journeys.rs"]
