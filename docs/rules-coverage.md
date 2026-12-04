@@ -50,3 +50,58 @@ Su un clone di prova con i dodici pack del Builder già installati, l’Owner ha
 Serve Python 3.11 o successivo e la CLI `grimoria-compendium` compilata con `cargo build --locked -p grimoria-compendium --bin grimoria-compendium`. Lo script pubblico accetta gli indici con i percorsi relativi alla radice degli archivi, la configurazione secondo lo schema v1 e le prove secondo `#/$defs/proofs`. `--artifact-root` indica la radice locale degli artefatti di qualifica e dell’inventario legacy. I file sono risolti sotto questa radice e verificati col digest del manifest. Accetta `--index` più volte per indici complementari nello stesso lock. `--history` aggiunge una fotografia precedente alla dashboard; si può ripetere per più fotografie. Gli input con la stessa fotografia, configurazione, evidenza e storico producono gli stessi file. [Audit v1](../scripts/rules_coverage.py)
 
 Nel repository locale dei manuali, `python mapping/coverage_v059.py --product /percorso/Grimoria --cli /percorso/grimoria-compendium` prepara le prove e rigenera l’audit e la dashboard HTML. Le prove di integrazione usano `DATABASE_URL` con un PostgreSQL di test. La dashboard funziona come un file locale. Si può cercare una voce e filtrare per dominio, famiglia, livello, modalità, manuale, edizione, primitiva, issue o stato della revisione. Il confronto storico mostra cambiamenti alle voci e ai livelli di copertura fra le fotografie. L’aggregato pubblico è una proiezione a campi fissi di conteggi. Archivi, testi, traduzioni, revisioni per voce, attestazioni e dashboard appartengono al repository locale dei manuali.
+
+## Esplorare le fotografie
+
+Apri il file HTML generato in un browser. Le fotografie, gli stili, le font e lo script sono inclusi nel file. La dashboard si consulta offline. Per ricostruire il solo HTML da un rapporto già verificato usa, dal repository della piattaforma:
+
+```sh
+python scripts/rules_coverage.py \
+  --render-report /percorso/audit.private.json \
+  --history /percorso/fotografia-precedente.private.json \
+  --dashboard /percorso/dashboard.private.html
+```
+
+Ometti `--history` per aprire un’unica fotografia. L’opzione è ripetibile. Il comando usa il rapporto verificato come fonte. Il percorso di audit completo continua a verificare archivi e prove quando rigenera il rapporto.
+
+La panoramica mostra la parità qualificata se il rapporto conosce il numero degli obblighi applicabili nel corpus. «Da determinare» corrisponde a un denominatore assente. «Non applicabile» corrisponde a un perimetro verificato con zero obblighi applicabili. La qualifica del sottoinsieme censito si legge separatamente. Per esempio, nella v0.5.9 due obblighi L4 su ventuno applicabili censiti corrispondono al 9,52% del sottoinsieme censito. La parità del corpus in quella fotografia è indeterminata.
+
+Le barre di riesame contano le voci attribuite a un esito. Lo stato consultivo conta come riesaminato nel riepilogo. La distribuzione della maturità conta ogni obbligo censito una volta nel livello più alto raggiunto. I livelli cumulativi contano anche gli obblighi che hanno superato la soglia selezionata. Le modalità di esecuzione hanno una distribuzione distinta. Le barre delle primitive contano le dipendenze dichiarate dagli obblighi e usano una scala comune. Le occorrenze candidate dallo screening si trovano nelle lacune dei Content Pack.
+
+Dalla panoramica, seleziona un dominio o un manuale. Un dominio porta alle famiglie di obblighi. Un manuale porta alle categorie, alle voci e ai dati della release. Dal dettaglio di un obbligo seleziona un livello per consultare i riscontri richiesti. «Torna indietro» ripristina la fotografia, i filtri, la pagina e la posizione precedenti. Il campo di ricerca filtra la lista corrente quando può. Premi Invio per cercare in tutte le sezioni. I filtri avanzati nella lista mostrano i criteri attivi e permettono di rimuoverli separatamente.
+
+Per confrontare due fotografie usa i due selettori nell’intestazione e apri Storico. L’espansione del corpus può cambiare il denominatore. Il confronto elenca le differenze di inventario, i cambiamenti di livello o modalità e le prove che richiedono un nuovo riscontro.
+
+Le schede delle evidenze mostrano descrizione, esito, requisiti, interazioni, revisioni, digest e percorso locale quando il rapporto lo include. Il percorso è testo consultabile. La risoluzione e verifica dei file locali avviene durante l’audit sotto la radice dichiarata. La dashboard riporta lo stato assegnato dall’audit e il risultato registrato dalla prova.
+
+### Conservazione dei dati della v0.5.9
+
+| Dato o funzione v0.5.9 | Superficie | Modalità di accesso |
+| --- | --- | --- |
+| Fotografie, confronto | Intestazione, Storico | Selettori globali, conteggi e dettagli delle variazioni |
+| Provenienza e perimetro | Provenienza, Panoramica | Fotografia, commit, data, modifiche locali, schema e denominatori |
+| Obblighi e maturità | Obblighi | Lista paginata, dettaglio, riscontri per singolo livello |
+| Domini, famiglie, modalità | Domini, Obblighi | Progresso, famiglie, filtri e distribuzioni |
+| Primitive | Primitive, dettaglio obbligo | Impatto, disponibilità del registro e obblighi collegati |
+| Fonti e revisioni degli obblighi | Dettaglio obbligo | Sezione Fonti e revisioni, collegamento alla voce |
+| Interazioni e issue | Dettaglio obbligo, Domini | Collegamenti agli obblighi e alla pianificazione |
+| Requisiti, prove e prove mancanti | Dettaglio obbligo, Evidenze | Livelli di maturità, digest, archivi ed esito del singolo riscontro |
+| Voci, manuali ed edizioni | Manuali e pack, Entità | Release e categorie, ricerca e filtri della lista |
+| Stato del riesame e segnali meccanici | Panoramica, Entità | Distribuzione, filtro e dettaglio della voce |
+| Revisioni, digest e forme dichiarate delle voci | Dettaglio entità | Identità e forme dichiarate |
+| Backlog e impatto | Lacune | Categorie, screening e famiglie degli obblighi da coprire |
+| Registro precedente | Provenienza, dettaglio obbligo | Filtro per raccordo, riferimenti, test e obblighi associati |
+| Fonti da censire o verificare | Provenienza, Lacune | Stato e motivazione della lacuna |
+| Inventario release, dipendenze, relazioni, varianti | Dettaglio manuale | Informazioni della release e sezioni espandibili |
+| Ricerca e filtri originali | Intestazione e liste | Titoli e identificatori, filtri contestuali e riepilogo dei criteri |
+| Paginazione, voci aggiunte, aggiornate o rimosse | Entità, Storico | Fino a cinquanta righe per pagina, conteggi e liste delle variazioni |
+
+### Prove della dashboard
+
+```sh
+python -m unittest discover -s scripts/tests -p test_rules_coverage.py
+npm ci --prefix tests/builder
+CHROMIUM=/usr/bin/chromium node tests/builder/rules-coverage-dashboard.mjs
+```
+
+Lo stesso test Chromium genera fotografie sintetiche dei perimetri ignoto, completo e non applicabile. Usa la fixture pubblica per navigare offline. Per rigenerare un HTML sintetico autonomo, eseguire `python scripts/tests/rules_coverage_dashboard_fixture.py dashboard.synthetic.html`. L’opzione `--scale` produce due fotografie sintetiche grandi per ripetere una prova di carico.

@@ -1,0 +1,105 @@
+"""Generate offline browser-test snapshots from the public audit fixture."""
+import argparse
+from copy import deepcopy
+from pathlib import Path
+
+from test_rules_coverage import RulesCoverageTests, coverage
+
+
+def snapshots():
+    test = RulesCoverageTests()
+    test.setUp()
+    try:
+        # Keep the canonical fixture's exact artifact bindings across snapshots.
+        test.pack["entries"][0]["translations"]["en"]["name"] = "Ægide dell’Atelier"
+        test.pack["manifest"]["name"] = "Atlante dell’Atelier"
+        test.configuration["obligations"][0]["title"] = "Vélo di guardia"
+        test.configuration["obligations"][0]["reason"] = "Scheggia d’onice"
+        complete_inputs(test)
+        baseline = test.audit()
+        baseline["label"] = "Atelier precedente"
+        baseline["provenance"] = {"date": "2026-12-01", "commit": "a" * 40, "dirty": False}
+        complete = deepcopy(baseline)
+        complete["label"] = "Atelier qualificato"
+
+        test.configuration["mechanicalDenominatorKnown"] = False
+        test.configuration["sourceGaps"] = [{"source": "Supplemento sintetico", "status": "unverified",
+                                             "reason": "Verifica dell’archivio ancora da completare."}]
+        test.configuration["obligations"][0]["mode"] = "assisted"
+        test.proofs[-1]["archives"] = {"test.foundry@1.1.0": "f" * 64}
+        current = test.audit()
+        current["label"] = "Atelier corrente"
+        current["provenance"] = {"date": "2026-12-04", "commit": "b" * 40, "dirty": True}
+        expand(current, entries=202)
+
+        test.configuration["obligations"] = []
+        test.configuration["sourceGaps"] = []
+        test.configuration["mechanicalDenominatorKnown"] = True
+        test.proofs.clear()
+        entry = test.pack["entries"][0]
+        entry["data"] = {}
+        entry["translations"]["en"]["description"] = "Registro delle miniature dell’Atelier."
+        test.configuration["entityReviews"][0].update(
+            status="consultative", obligations=[], digest=coverage.entity_digest(entry))
+        zero = test.audit()
+        zero["label"] = "Solo consultazione"
+        return [current, baseline, complete, zero]
+    finally:
+        test.doCleanups()
+
+
+def complete_inputs(test):
+    entry = test.pack["entries"][0]
+    obligation = test.configuration["obligations"][0]
+    source_review = test.proofs[-1]["artifact"]["path"]
+    artifact = coverage.read(test.artifacts / source_review)
+    artifact["entries"][0]["digest"] = coverage.entity_digest(entry)
+    test.proofs[-1]["artifact"] = test.artifact(source_review, artifact)
+    test.configuration.update(
+        mechanicalDenominatorKnown=True, sourceGaps=[],
+        sourceReviews=[{"pack": test.release[0], "version": test.release[1],
+                        "sha256": "0" * 64, "status": "reviewed", "reason": "Fonte sintetica verificata."}],
+        entityReviews=[{**obligation["references"][0], "digest": coverage.entity_digest(entry),
+                        "status": "reviewed", "obligations": [obligation["id"]], "reason": "Voce sintetica verificata."}],
+        legacyInventory=test.artifact("legacy.json", {"mechanics": []}),
+    )
+
+
+def expand(report, entries, obligations=1):
+    """Produce a synthetic stress snapshot without changing the audit's test inputs."""
+    original = report["entities"][0]
+    obligation = report["obligations"][0]
+    report["entities"] = [original, *[
+        dict(original, entry=f"fixture.new-{number}", title=f"Runario {number:03}",
+             status="unreviewed", obligations=[])
+        for number in range(1, entries)
+    ]]
+    for number, entry in enumerate(report["entities"][1:obligations], start=1):
+        id = f"synthetic.scale.{number}"
+        ref = dict(obligation["references"][0], entry=entry["entry"])
+        item = dict(obligation, id=id, title=f"Riesame del Runario {number:03}", references=[ref], level="L0",
+                    mode="manual-uncovered", missingProofs=[], requirements={})
+        report["obligations"].append(item)
+        entry["obligations"] = [id]
+    report["scope"].update(censusedObligations=obligations, eligibleCensusedObligations=obligations)
+    report["packs"][0].update(entries=entries, structuredEntries=1, kinds={"rule": entries})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--scale", action="store_true", help="Generate two large synthetic snapshots")
+    args = parser.parse_args()
+    current, *history = snapshots()
+    if args.scale:
+        previous = deepcopy(current)
+        previous["label"] = "Fotografia sintetica precedente"
+        expand(previous, entries=30000, obligations=15000)
+        current["label"] = "Fotografia sintetica corrente"
+        expand(current, entries=42000, obligations=20000)
+        history.insert(0, previous)
+    args.output.write_text(coverage.dashboard(current, history), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

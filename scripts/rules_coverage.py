@@ -2,11 +2,13 @@
 """Verify exact Compendium releases and report an explicitly scoped rules census."""
 
 import argparse
+from base64 import b64encode
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from zipfile import ZipFile
@@ -252,25 +254,58 @@ def public_summary(report):
 
 
 def dashboard(current, history):
-    template = Path(__file__).with_name("rules_coverage_dashboard.html").read_text(encoding="utf-8")
-    payload = json.dumps([current, *history], ensure_ascii=False, sort_keys=True,
-                         separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
-    return template.replace("{{REPORTS}}", payload)
+    scripts = Path(__file__).parent
+    product = scripts.parent
+    assets = scripts / "rules_coverage_dashboard_assets"
+    web = product / "apps/web/public"
+
+    def data_uri(path, mime):
+        return f"data:{mime};base64," + b64encode(path.read_bytes()).decode("ascii")
+
+    def safe_json(value):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+
+    styles = (scripts / "rules_coverage_dashboard.css").read_text(encoding="utf-8")
+    styles = styles.replace("{{MARCELLUS}}", data_uri(assets / "marcellus.woff2", "font/woff2"))
+    styles = styles.replace("{{DM_SANS}}", data_uri(assets / "dm-sans.woff2", "font/woff2"))
+    compiled = {
+        "REPORTS": safe_json([current, *history]),
+        "REGISTRY": safe_json(read(product / "contracts/rules/registry.v1.json")),
+        "TOKENS": (web / "design-tokens.css").read_text(encoding="utf-8"),
+        "STYLES": styles,
+        "ICON": data_uri(web / "icons/grimoria-192.png", "image/png"),
+        "MODEL": (scripts / "rules_coverage_dashboard_model.js").read_text(encoding="utf-8"),
+        "APPLICATION": (scripts / "rules_coverage_dashboard.js").read_text(encoding="utf-8"),
+    }
+    template = (scripts / "rules_coverage_dashboard.html").read_text(encoding="utf-8")
+    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda placeholder: compiled[placeholder[1]], template)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--index", type=Path, action="append", required=True)
-    parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--configuration", type=Path, required=True)
-    parser.add_argument("--proofs", type=Path, required=True)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--index", type=Path, action="append")
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--configuration", type=Path)
+    parser.add_argument("--proofs", type=Path)
     parser.add_argument("--artifact-root", type=Path)
-    parser.add_argument("--report", type=Path, required=True)
-    parser.add_argument("--summary", type=Path, required=True)
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--summary", type=Path)
     parser.add_argument("--dashboard", type=Path)
     parser.add_argument("--history", type=Path, action="append", default=[])
+    parser.add_argument("--render-report", type=Path, help="Build the dashboard from a previously verified report")
     args = parser.parse_args()
+
+    if args.render_report:
+        if not args.dashboard:
+            parser.error("--render-report needs --dashboard")
+        args.dashboard.write_text(dashboard(read(args.render_report), [read(path) for path in args.history]), encoding="utf-8")
+        return
+
+    required = ("root", "index", "cli", "configuration", "proofs", "report", "summary")
+    missing = [f"--{name}" for name in required if getattr(args, name) is None]
+    if missing:
+        parser.error("the following arguments are required for an audit: " + ", ".join(missing))
 
     packs = load_packs(args.root, args.index)
     validate_packs(args.cli.resolve(), packs)
