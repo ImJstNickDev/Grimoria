@@ -8,6 +8,12 @@
     "grimoria:armor/light": {"source": "category", "kind": "armor", "category": "light"},
     "grimoria:armor/medium": {"source": "category", "kind": "armor", "category": "medium"},
     "grimoria:armor/heavy": {"source": "category", "kind": "armor", "category": "heavy"},
+    "grimoria:focus/arcane": {"source": "declared"},
+    "grimoria:focus/druidic": {"source": "declared"},
+    "grimoria:focus/holy": {"source": "declared"},
+    "grimoria:focus/instrument": {"source": "declared"},
+    "grimoria:focus/artisan-tool": {"source": "declared"},
+    "grimoria:equipment/component-pouch": {"source": "declared"},
     "grimoria:material/silver": {"source": "declared"},
     "grimoria:material/adamantine": {"source": "declared"}
   }

@@ -2305,7 +2305,14 @@ impl<'a> Evaluation<'a> {
                 .tracks
                 .into_iter()
                 .filter(|(track, _)| {
-                    track.ends_with("/spellbook") || track.ends_with("/spells-prepared")
+                    [
+                        "/spellbook",
+                        "/spells-prepared",
+                        "/spells-known",
+                        "/spell-cantrips",
+                    ]
+                    .iter()
+                    .any(|suffix| track.ends_with(suffix))
                 })
                 .collect(),
             replacements: self.replacement_views,

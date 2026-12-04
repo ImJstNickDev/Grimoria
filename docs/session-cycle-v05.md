@@ -47,6 +47,10 @@ La Diretta, la Libreria privata del Dungeon Master, l’Inventario narrativo e l
 
 Il Dungeon Master prepara una sequenza lineare nella Libreria e pubblica una revisione immutabile a destinatari scelti. La timeline per istanza usa tempo reale. Il perimetro comprende #392, #133, #135, #136, #134 e la qualifica #428. La #134 estende il Forced Live di #122. Il completamento della shell #276 resta nella pool. [Contratto multimediale](synchronized-live.md) · [Milestone v0.5.4](https://github.com/ImJstNickDev/Grimoria/milestone/22)
 
+## Selezione v0.5.10 · Magic & Conditions
+
+La milestone 28 seleziona #99, #100, #103, #384, #385, #420 e #454 dalla Development Pool. Il censimento dei manuali (#457), la dashboard offline (#458) e la qualifica integrata (#459) completano la selezione. Ogni estensione del motore richiede una ricognizione delle definizioni compatibili nel corpus, pack versionati ed evidenze per obbligo. La #387 mantiene il criterio di conclusione del ciclo. [Contratto funzionale](magic-conditions.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
+
 ## Contratti trasversali
 
 - Tutti i dadi sono fisici. Il giocatore sceglie azioni e bersagli e risolve gli attacchi al tavolo. Il Dungeon Master decide esiti, eccezioni e danni applicati. La scheda rende consultabili armi e maestrie. La futura [economia del turno](#combattimento) può tracciare azione, azione bonus e reazione.

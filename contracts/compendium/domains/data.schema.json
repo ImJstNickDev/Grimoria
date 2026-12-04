@@ -162,11 +162,15 @@
                 "target": {
                   "type": "string",
                   "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                  "x-target-kinds": ["class"]
+                  "x-target-kinds": [
+                    "class"
+                  ]
                 }
               },
               "additionalProperties": false,
-              "required": ["target"]
+              "required": [
+                "target"
+              ]
             },
             "level": {
               "type": "integer",
@@ -179,11 +183,15 @@
                 "target": {
                   "type": "string",
                   "pattern": "^feature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                  "x-target-kinds": ["feature"]
+                  "x-target-kinds": [
+                    "feature"
+                  ]
                 }
               },
               "additionalProperties": false,
-              "required": ["target"]
+              "required": [
+                "target"
+              ]
             },
             "choice": {
               "type": "string",
@@ -191,7 +199,13 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "class", "level", "feature", "choice"]
+          "required": [
+            "kind",
+            "class",
+            "level",
+            "feature",
+            "choice"
+          ]
         },
         {
           "type": "object",
@@ -297,9 +311,17 @@
         {
           "type": "object",
           "properties": {
-            "kind": { "const": "gamingSet" },
-            "fromChoice": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
-            "quantity": { "type": "integer", "minimum": 1 },
+            "kind": {
+              "const": "gamingSet"
+            },
+            "fromChoice": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1
+            },
             "options": {
               "type": "array",
               "minItems": 1,
@@ -309,27 +331,57 @@
                   "entry": {
                     "type": "object",
                     "properties": {
-                      "target": { "type": "string", "pattern": "^equipment\\.", "x-target-kinds": ["equipment"] }
+                      "target": {
+                        "type": "string",
+                        "pattern": "^equipment\\.",
+                        "x-target-kinds": [
+                          "equipment"
+                        ]
+                      }
                     },
-                    "required": ["target"],
+                    "required": [
+                      "target"
+                    ],
                     "additionalProperties": false
                   },
                   "proficiency": {
                     "type": "object",
                     "properties": {
-                      "target": { "type": "string", "pattern": "^(equipment|proficiency)\\.", "x-target-kinds": ["equipment", "proficiency"] }
+                      "target": {
+                        "type": "string",
+                        "pattern": "^(equipment|proficiency)\\.",
+                        "x-target-kinds": [
+                          "equipment",
+                          "proficiency"
+                        ]
+                      }
                     },
-                    "required": ["target"],
+                    "required": [
+                      "target"
+                    ],
                     "additionalProperties": false
                   }
                 },
-                "required": ["entry", "proficiency"],
+                "required": [
+                  "entry",
+                  "proficiency"
+                ],
                 "additionalProperties": false
               }
             },
-            "note": { "type": "string", "minLength": 1, "maxLength": 500 }
+            "note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
           },
-          "required": ["kind", "fromChoice", "quantity", "options", "note"],
+          "required": [
+            "kind",
+            "fromChoice",
+            "quantity",
+            "options",
+            "note"
+          ],
           "additionalProperties": false
         },
         {
@@ -968,6 +1020,15 @@
           },
           "minProperties": 1,
           "additionalProperties": false
+        },
+        "castPolicy": {
+          "$ref": "#/$defs/castPolicy"
+        },
+        "known": {
+          "$ref": "#/$defs/spellcastingProgression"
+        },
+        "knownReplacement": {
+          "const": true
         }
       },
       "minProperties": 1,
@@ -975,6 +1036,9 @@
       "dependentRequired": {
         "preparedReplacement": [
           "prepared"
+        ],
+        "knownReplacement": [
+          "known"
         ]
       },
       "not": {
@@ -1365,7 +1429,8 @@
             "turn",
             "round",
             "dawn",
-            "manual"
+            "manual",
+            "short-or-long-rest"
           ]
         },
         "unit": {
@@ -1374,12 +1439,25 @@
         }
       },
       "not": {
-        "required": ["maximum", "maximumByProficiency"]
+        "required": [
+          "maximum",
+          "maximumByProficiency"
+        ]
       },
       "dependentSchemas": {
         "restRecovery": {
-          "required": ["recovery"],
-          "properties": {"recovery": {"enum": ["short-rest", "long-rest"]}}
+          "required": [
+            "recovery"
+          ],
+          "properties": {
+            "recovery": {
+              "enum": [
+                "short-rest",
+                "long-rest",
+                "short-or-long-rest"
+              ]
+            }
+          }
         }
       },
       "additionalProperties": false
@@ -1413,6 +1491,17 @@
         },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
+        },
+        "metamagic": {
+          "$ref": "#/$defs/metamagic"
+        },
+        "spellGrants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/spellGrant"
+          }
         }
       },
       "additionalProperties": false
@@ -1442,6 +1531,17 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/choice"
+          }
+        },
+        "metamagic": {
+          "$ref": "#/$defs/metamagic"
+        },
+        "spellGrants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/spellGrant"
           }
         }
       },
@@ -1479,6 +1579,14 @@
         },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
+        },
+        "spellGrants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/spellGrant"
+          }
         }
       },
       "additionalProperties": false
@@ -1486,22 +1594,38 @@
     "restChoice": {
       "type": "object",
       "properties": {
-        "version": { "const": 1 },
-        "trigger": { "const": "tranceCompleted" },
+        "version": {
+          "const": 1
+        },
+        "trigger": {
+          "const": "tranceCompleted"
+        },
         "feature": {
           "type": "object",
           "properties": {
             "target": {
               "type": "string",
               "pattern": "^(trait|feature)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-              "x-target-kinds": ["trait", "feature"]
+              "x-target-kinds": [
+                "trait",
+                "feature"
+              ]
             }
           },
-          "required": ["target"],
+          "required": [
+            "target"
+          ],
           "additionalProperties": false
         },
-        "initialChoice": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
-        "minimumLevel": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "initialChoice": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "minimumLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
         "options": {
           "type": "array",
           "minItems": 2,
@@ -1510,29 +1634,50 @@
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
               "entry": {
                 "type": "object",
                 "properties": {
                   "target": {
                     "type": "string",
                     "pattern": "^option\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                    "x-target-kinds": ["option"]
+                    "x-target-kinds": [
+                      "option"
+                    ]
                   }
                 },
-                "required": ["target"],
+                "required": [
+                  "target"
+                ],
                 "additionalProperties": false
               },
-              "icon": { "enum": ["leaf", "snowflake", "sprout", "sun"] }
+              "icon": {
+                "enum": [
+                  "leaf",
+                  "snowflake",
+                  "sprout",
+                  "sun"
+                ]
+              }
             },
-            "required": ["id", "entry"],
+            "required": [
+              "id",
+              "entry"
+            ],
             "additionalProperties": false
           }
         },
         "temporaryProficiencies": {
           "type": "object",
           "properties": {
-            "count": { "type": "integer", "minimum": 1, "maximum": 8 },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
             "candidates": {
               "type": "array",
               "minItems": 1,
@@ -1544,19 +1689,33 @@
                   "target": {
                     "type": "string",
                     "pattern": "^(weapon|equipment)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-                    "x-target-kinds": ["weapon", "equipment"]
+                    "x-target-kinds": [
+                      "weapon",
+                      "equipment"
+                    ]
                   }
                 },
-                "required": ["target"],
+                "required": [
+                  "target"
+                ],
                 "additionalProperties": false
               }
             }
           },
-          "required": ["count", "candidates"],
+          "required": [
+            "count",
+            "candidates"
+          ],
           "additionalProperties": false
         }
       },
-      "required": ["version", "trigger", "feature", "initialChoice", "options"],
+      "required": [
+        "version",
+        "trigger",
+        "feature",
+        "initialChoice",
+        "options"
+      ],
       "additionalProperties": false
     },
     "movementRate": {
@@ -1747,6 +1906,14 @@
             "choices"
           ],
           "additionalProperties": false
+        },
+        "spellGrants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/spellGrant"
+          }
         }
       },
       "additionalProperties": false
@@ -1880,6 +2047,14 @@
             "choices"
           ],
           "additionalProperties": false
+        },
+        "spellGrants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/spellGrant"
+          }
         }
       },
       "additionalProperties": false,
@@ -1996,6 +2171,14 @@
             ]
           },
           "uniqueItems": true
+        },
+        "spellGrants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/spellGrant"
+          }
         }
       },
       "additionalProperties": false
@@ -2042,6 +2225,14 @@
         },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
+        },
+        "spellGrants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/spellGrant"
+          }
         }
       },
       "additionalProperties": false
@@ -2220,12 +2411,45 @@
             },
             "consumed": {
               "type": "boolean"
+            },
+            "item": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^(item|equipment)\\.",
+                  "x-target-kinds": [
+                    "item",
+                    "equipment"
+                  ]
+                }
+              },
+              "required": [
+                "target"
+              ],
+              "additionalProperties": false
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "optionalConsumption": {
+              "const": true
             }
           },
           "additionalProperties": false,
           "required": [
             "description"
-          ]
+          ],
+          "dependentRequired": {
+            "quantity": [
+              "item"
+            ],
+            "optionalConsumption": [
+              "consumed"
+            ]
+          }
         }
       },
       "additionalProperties": false
@@ -2872,6 +3096,9 @@
         },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
+        },
+        "castFormula": {
+          "$ref": "#/$defs/castFormula"
         }
       },
       "additionalProperties": false,
@@ -2987,6 +3214,14 @@
           "minItems": 0,
           "maxItems": 32,
           "uniqueItems": true
+        },
+        "itemCasting": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/itemSpellCast"
+          }
         }
       },
       "additionalProperties": false
@@ -3057,6 +3292,14 @@
           "minItems": 0,
           "maxItems": 32,
           "uniqueItems": true
+        },
+        "itemCasting": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/itemSpellCast"
+          }
         }
       },
       "additionalProperties": false
@@ -3426,6 +3669,14 @@
           "minItems": 0,
           "maxItems": 32,
           "uniqueItems": true
+        },
+        "itemCasting": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/itemSpellCast"
+          }
         }
       },
       "additionalProperties": false
@@ -4683,6 +4934,333 @@
         "version",
         "trigger",
         "contributions"
+      ],
+      "additionalProperties": false
+    },
+    "castPolicy": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "edition": {
+          "enum": [
+            "2014",
+            "2024"
+          ]
+        },
+        "ritual": {
+          "enum": [
+            "none",
+            "known",
+            "prepared",
+            "book"
+          ]
+        },
+        "focusTags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "grimoria:focus/arcane",
+              "grimoria:focus/druidic",
+              "grimoria:focus/holy",
+              "grimoria:focus/instrument",
+              "grimoria:focus/artisan-tool"
+            ]
+          },
+          "maxItems": 5,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "version",
+        "edition",
+        "ritual",
+        "focusTags"
+      ],
+      "additionalProperties": false
+    },
+    "castFormula": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "enum": [
+            "damage",
+            "healing"
+          ]
+        },
+        "scale": {
+          "enum": [
+            "castLevel",
+            "characterLevel"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "sides": {
+                "enum": [
+                  4,
+                  6,
+                  8,
+                  10,
+                  12,
+                  20,
+                  100
+                ]
+              },
+              "bonus": {
+                "type": "integer",
+                "minimum": -32768,
+                "maximum": 32767
+              }
+            },
+            "required": [
+              "at",
+              "count",
+              "sides"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 20,
+          "minItems": 1
+        },
+        "addCastingModifier": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "scale",
+        "steps",
+        "addCastingModifier"
+      ],
+      "additionalProperties": false
+    },
+    "itemSpellCast": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^spell\\.",
+          "x-target-kinds": [
+            "spell"
+          ]
+        },
+        "edition": {
+          "enum": [
+            "2014",
+            "2024"
+          ]
+        },
+        "baseLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "maxLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "baseCharges": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "chargesPerLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "consumeItem": {
+          "type": "boolean"
+        },
+        "requiresEquipped": {
+          "type": "boolean"
+        },
+        "requiresAttuned": {
+          "type": "boolean"
+        },
+        "components": {
+          "enum": [
+            "normal",
+            "none"
+          ]
+        },
+        "ability": {
+          "$ref": "#/$defs/ability"
+        },
+        "fixedDc": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
+        },
+        "fixedAttack": {
+          "type": "integer",
+          "minimum": -30,
+          "maximum": 99
+        }
+      },
+      "required": [
+        "version",
+        "target",
+        "edition",
+        "baseLevel",
+        "maxLevel",
+        "baseCharges",
+        "chargesPerLevel",
+        "consumeItem",
+        "requiresEquipped",
+        "requiresAttuned",
+        "components"
+      ],
+      "additionalProperties": false
+    },
+    "metamagic": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "enum": [
+            "subtle",
+            "quickened",
+            "extended",
+            "distant"
+          ]
+        },
+        "edition": {
+          "enum": [
+            "2014",
+            "2024"
+          ]
+        },
+        "resource": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^resource\\.",
+              "x-target-kinds": [
+                "resource"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        "points": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "edition",
+        "resource",
+        "points"
+      ],
+      "additionalProperties": false
+    },
+    "spellGrant": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^spell\\.",
+          "x-target-kinds": [
+            "spell"
+          ]
+        },
+        "minLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "freeLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "edition": {
+          "enum": [
+            "2014",
+            "2024"
+          ]
+        },
+        "ability": {
+          "$ref": "#/$defs/ability"
+        },
+        "resource": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^resource\\.",
+              "x-target-kinds": [
+                "resource"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        "castWithSlots": {
+          "type": "boolean"
+        },
+        "freeComponents": {
+          "enum": [
+            "normal",
+            "none",
+            "without-material"
+          ]
+        },
+        "freeConcentration": {
+          "enum": [
+            "normal",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "target",
+        "minLevel",
+        "edition",
+        "ability",
+        "castWithSlots",
+        "freeComponents",
+        "freeConcentration"
       ],
       "additionalProperties": false
     }

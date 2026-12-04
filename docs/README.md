@@ -34,6 +34,9 @@ La v0.5.8 **Combat & Encounters** collega la Libreria incontri ai turni effettiv
 
 La v0.5.9 **Declarative Rules Foundation** introduce capacità componibili, tag dell’equipaggiamento e un tracker degli obblighi per revisione. Il censimento include anche *Ravenloft: The Horrors Within* e *Van Richten’s Guide to Ravenloft*. La parità del ciclo rimane aperta nella #387. [Regole dichiarative](declarative-rules-engine.md) · [Censimento](rules-coverage.md) · [Qualifica e misure](evidenze/v059/README.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/27)
 
+La selezione in lavorazione è la **v0.5.10 Magic & Conditions**. Il contratto raccoglie i percorsi di lancio, la risoluzione al tavolo e le prove richieste su piattaforma e manuali. [Magia e condizioni](magic-conditions.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
+
+
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |

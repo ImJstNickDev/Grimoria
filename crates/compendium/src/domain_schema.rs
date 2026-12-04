@@ -61,6 +61,24 @@ fn validator(kind: &str) -> Option<&'static Validator> {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if let Some(formula) = data.get("castFormula") {
+        let validated = serde_json::from_value::<crate::magic::Formula>(formula.clone())
+            .map_err(|_| "Formula del tiro fisico non valida.")
+            .and_then(|formula| {
+                let base = data["level"]
+                    .as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or("Livello base non valido.")?;
+                formula.validate(base)
+            });
+        if let Err(message) = validated {
+            return vec![ValidationError::new(
+                format!("{path}/castFormula"),
+                "invalid_cast_formula",
+                message,
+            )];
+        }
+    }
     if let Some(rule) = data.get("rules") {
         if !crate::rules::within_limits(rule) {
             return vec![ValidationError::new(

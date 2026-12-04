@@ -93,7 +93,7 @@ pub(crate) fn class_progressions<'a>(
     owner: &CatalogEntry,
 ) -> BTreeSet<&'a EntryRef> {
     let declaration = &owner.data["spellcasting"];
-    ["cantrips", "prepared", "spellbook"]
+    ["cantrips", "known", "prepared", "spellbook"]
         .into_iter()
         .map(|field| &declaration[field])
         .chain(rows(declaration, "slots").map(|slot| &slot["progression"]))
@@ -240,6 +240,12 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
     };
     let fields = [
         (
+            "known",
+            "spells-known",
+            "Incantesimi conosciuti",
+            SpellPurpose::Known,
+        ),
+        (
             "cantrips",
             "spell-cantrips",
             "Trucchetti",
@@ -306,22 +312,28 @@ pub(crate) fn spell_replacements(
     class_level: u8,
 ) -> Vec<Value> {
     let declaration = &owner.data["spellcasting"];
+    let (progression, selection) = if declaration["knownReplacement"] == true {
+        ("known", "spells-known")
+    } else if declaration["preparedReplacement"] == true {
+        ("prepared", PREPARED_SELECTION)
+    } else {
+        return Vec::new();
+    };
     if class_level < 2
-        || declaration["preparedReplacement"] != true
-        || track_maximum(catalog, owner, &declaration["prepared"], class_level - 1) == 0
+        || track_maximum(catalog, owner, &declaration[progression], class_level - 1) == 0
     {
         return Vec::new();
     }
     let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
     let spells = spell_list(catalog, owner, &declaration["list"]);
     let scope = owner.reference.key();
-    let track = format!("{scope}/{PREPARED_SELECTION}");
+    let track = format!("{scope}/{selection}");
     let book = declaration
         .get("spellbook")
         .map(|_| format!("{scope}/spellbook"));
     let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref(), true);
     vec![json!({
-        "id": PREPARED_SELECTION,
+        "id": selection,
         "kind": "spell",
         "selectionTrack": track,
         "options": options,

@@ -5,6 +5,7 @@ pub mod builder;
 pub mod domain_schema;
 pub mod hit_points;
 pub mod legacy;
+pub mod magic;
 mod model;
 mod price_numbers;
 mod relations;
