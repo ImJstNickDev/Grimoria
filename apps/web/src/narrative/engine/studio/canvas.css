@@ -226,6 +226,8 @@
 .canvas-port-output .canvas-port-pin { inset-inline-end: -5px; }
 .canvas-port-attached .canvas-port-pin { background: var(--node-accent); }
 .canvas-port-obsolete { --node-accent: var(--error); --port-ink: var(--error); }
+.canvas-node-cycle .canvas-port-input { cursor: not-allowed; }
+.canvas-node-cycle .canvas-port-input .canvas-port-pin { border-radius: 2px; transform: rotate(45deg); }
 .canvas-port-pending .canvas-port-pin, .canvas-node-linkable .canvas-port-input .canvas-port-pin, .canvas-port:not(:disabled):hover .canvas-port-pin {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--node-accent) 28%, transparent);
 }

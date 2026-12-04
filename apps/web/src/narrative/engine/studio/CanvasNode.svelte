@@ -4,7 +4,7 @@
   import BlockIcon from '../BlockIcon.svelte';
   import { type CanvasRect, type CanvasTrace, type canvasPorts, canvasNodeDetails, nodeHeader, portHeight } from './canvas-model';
 
-  let { block, definition, rectangle, ports, entry, selected, readonly, linking, pending, problems, trace, onselect, oninput, onoutput }: {
+  let { block, definition, rectangle, ports, entry, selected, readonly, linkTarget, pending, problems, trace, onselect, oninput, onoutput }: {
     block: Block;
     definition?: Primitive;
     rectangle: CanvasRect;
@@ -12,7 +12,7 @@
     entry: boolean;
     selected: boolean;
     readonly: boolean;
-    linking: boolean;
+    linkTarget?: 'available' | 'cycle';
     pending?: string;
     problems: string[];
     trace?: NonNullable<CanvasTrace['nodes']>[string];
@@ -26,6 +26,7 @@
   const title = $derived(nodeTitle(block, operation));
   const detail = $derived(canvasNodeDetails(block));
   const accessibleName = $derived([title, title !== operation ? operation : '', detail].filter(Boolean).join(' · '));
+  const inletLabel = $derived(linkTarget === 'cycle' ? `Ingresso · ${title} · Creerebbe un ciclo` : `Ingresso · ${title}`);
   function nodeTitle(block: Block, fallback: string) {
     const { title, document, durationMs, variable, event, condition } = block.params;
     if (typeof title === 'string' && title.trim()) return title;
@@ -39,7 +40,7 @@
 </script>
 
 <article class="canvas-node" class:canvas-node-selected={selected} class:canvas-node-problem={problems.length}
-  class:canvas-node-linkable={linking} data-node-id={block.id} data-block-id={block.id} data-category={definition?.category} data-trace={trace}
+  class:canvas-node-linkable={linkTarget === 'available'} class:canvas-node-cycle={linkTarget === 'cycle'} data-node-id={block.id} data-block-id={block.id} data-category={definition?.category} data-trace={trace}
   style:left={rectangle.x + 'px'} style:top={rectangle.y + 'px'} style:width={rectangle.width + 'px'} style:height={rectangle.height + 'px'}
   style:--canvas-node-header={nodeHeader + 'px'} style:--canvas-port-height={portHeight + 'px'} aria-label={title}>
   {#if entry || trace}
@@ -59,8 +60,8 @@
   </button>
   <div class="canvas-node-ports">
     <button type="button" class="canvas-port canvas-port-input" data-inlet={block.id} disabled={readonly}
-      aria-label={`Ingresso · ${title}`} title={`Ingresso · ${title}`} onclick={oninput}>
-      <span class="canvas-port-pin"></span><span class="canvas-port-label">Ingresso</span>
+      aria-label={inletLabel} title={inletLabel} onclick={oninput}>
+      <span class="canvas-port-pin"></span><span class="canvas-port-label">{linkTarget === 'cycle' ? 'Ciclo' : 'Ingresso'}</span>
     </button>
     <div class="canvas-node-outputs">
       {#each ports as port (port.id)}

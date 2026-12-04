@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blankLayout, canvasPorts, connectNodes, copySelection, deleteSelection, layoutGraph, pasteSelection, boxSelection, freeNodePosition, fitCanvasViewport, canvasNodeDetails } from '../src/narrative/engine/studio/canvas-model.ts';
+import { blankLayout, canvasPorts, connectNodes, upstreamNodes, copySelection, deleteSelection, layoutGraph, pasteSelection, boxSelection, freeNodePosition, fitCanvasViewport, canvasNodeDetails } from '../src/narrative/engine/studio/canvas-model.ts';
 
 const node = (id, op = 'reveal', params = {}) => ({ id, op, version: 1, params });
 const edge = (from, port, to) => ({ from, port, to });
@@ -120,4 +120,16 @@ test('condition cards show the compared field, operator and threshold from the s
   assert.equal(canvasNodeDetails(branch), 'Totale fisico è almeno 15');
   const outcome = node('esito', 'branch', { condition: { variable: 'prova', field: 'outcome', operator: 'eq', value: 'success' } });
   assert.equal(canvasNodeDetails(outcome), 'Esito è uguale a Successo');
+});
+
+
+test('link previews identify every cyclic target and ignore removed ports', () => {
+  const draft = graph();
+  draft.edges.push(edge('right', 'obsolete', 'left'));
+  const blocked = upstreamNodes(draft, registry, 'left');
+  assert.deepEqual(blocked, new Set(['first', 'fork', 'left']));
+  for (const { id } of draft.nodes) {
+    assert.equal(connectNodes(draft, registry, edge('left', 'next', id)).status === 'cycle', blocked.has(id));
+  }
+  assert.equal(connectNodes(draft, registry, edge('fork', 'yes', 'first')).status, 'cycle');
 });

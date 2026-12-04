@@ -33,6 +33,8 @@ class FixtureServer(ThreadingHTTPServer):
 
 
 class Server(SimpleHTTPRequestHandler):
+    # Let Chromium reuse loopback sockets while the service worker installs the web shell.
+    protocol_version = "HTTP/1.1"
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
 
     def log_message(self, message, *args):

@@ -216,6 +216,22 @@ export function sameEdge(a: Edge, b: Edge) {
   return a.from === b.from && a.port === b.port && a.to === b.to;
 }
 
+export function upstreamNodes(graph: Graph, registry: Registry, source: string, edges = graph.edges) {
+  const validPorts = new Map(graph.nodes.map((node) => [node.id, new Set(portsFor(registry, node).map(({ id }) => id))]));
+  const parents = new Map<string, string[]>();
+  for (const { from, port, to } of edges) {
+    if (!validPorts.get(from)?.has(port) || !validPorts.has(to)) continue;
+    const incoming = parents.get(to);
+    if (incoming) incoming.push(from);
+    else parents.set(to, [from]);
+  }
+  const upstream = new Set([source]);
+  for (const id of upstream) {
+    for (const parent of parents.get(id) ?? []) upstream.add(parent);
+  }
+  return upstream;
+}
+
 type ConnectionResult = { graph: Graph; status: 'changed' | 'unchanged' | 'occupied' | 'cycle' | 'invalid' };
 export function connectNodes(graph: Graph, registry: Registry, edge: Edge, options: { replace?: boolean; repairIndex?: number } = {}): ConnectionResult {
   const source = graph.nodes.find(({ id }) => id === edge.from);
@@ -227,21 +243,13 @@ export function connectNodes(graph: Graph, registry: Registry, edge: Edge, optio
   if (repairIndex !== undefined && !graph.edges[repairIndex]) return { graph, status: 'invalid' };
   const occupying = graph.edges.flatMap((item, index) => item.from === edge.from && item.port === edge.port && index !== repairIndex ? [index] : []);
   if (repairIndex === undefined && occupying.length === 1 && sameEdge(graph.edges[occupying[0]], edge)) return { graph, status: 'unchanged' };
-  if (occupying.length && !replace) return { graph, status: 'occupied' };
   if (repairIndex !== undefined && !occupying.length && sameEdge(graph.edges[repairIndex], edge)) return { graph, status: 'unchanged' };
 
   const replaces = new Set(occupying);
   if (repairIndex !== undefined) replaces.add(repairIndex);
   const remaining = graph.edges.filter((_, index) => !replaces.has(index));
-  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
-  const validPorts = new Map(graph.nodes.map((node) => [node.id, new Set(portsFor(registry, node).map(({ id }) => id))]));
-  const seen = new Set([edge.to]);
-  for (const id of seen) {
-    if (id === edge.from) return { graph, status: 'cycle' };
-    for (const { from, port, to } of remaining) {
-      if (from === id && nodes.has(to) && validPorts.get(from)?.has(port)) seen.add(to);
-    }
-  }
+  if (upstreamNodes(graph, registry, edge.from, remaining).has(edge.to)) return { graph, status: 'cycle' };
+  if (occupying.length && !replace) return { graph, status: 'occupied' };
 
   const insertion = repairIndex ?? occupying[0] ?? graph.edges.length;
   const edges = graph.edges.flatMap((current, index) => index === insertion ? [edge] : replaces.has(index) ? [] : [current]);

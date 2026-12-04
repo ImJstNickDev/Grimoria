@@ -24,7 +24,7 @@
   import {
     type CanvasPoint, type CanvasRect, type CanvasTrace, type CanvasViewport, type StudioGroup, type StudioLayout,
     bounds, boxBetween, boxSelection, canvasGrid, canvasPorts, connectNodes, copySelection, deleteSelection, fitCanvasViewport, freeNodePosition, layoutGraph, nodeHeader,
-    nodeHeight, nodeWidth, pasteSelection, portHeight, sameEdge, snapPoint, studioNodeMime, wirePath,
+    nodeHeight, nodeWidth, pasteSelection, portHeight, sameEdge, snapPoint, studioNodeMime, upstreamNodes, wirePath,
   } from './canvas-model';
   import './canvas.css';
 
@@ -153,6 +153,7 @@
     const bottom = Math.min(miniWorld.y + miniWorld.height - inset, viewportRect.y + viewportRect.height);
     return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
   });
+  const blockedTargets = $derived(pendingSource ? upstreamNodes(graph, registry, pendingSource.from) : undefined);
   const wireOrigin = $derived(pendingSource ? outlet(pendingSource.from, pendingSource.port) : undefined);
   const wireEnd = $derived(pendingTarget ? inlet(pendingTarget) : undefined);
 
@@ -608,8 +609,10 @@
 
   function deleteNodes() {
     if (readonly || !selection.length) return;
-    const result = deleteSelection(graph, layout, selection);
     const count = selection.length;
+    if (count > 1 && (count === nodes.size || count >= 5) &&
+        !window.confirm(`Eliminare ${count} nodi e i collegamenti associati?`)) return;
+    const result = deleteSelection(graph, layout, selection);
     onchange(result.graph, result.layout);
     select([]);
     if (panel) dismiss();
@@ -812,7 +815,7 @@
       {#each nodes.values() as block (block.id)}
         <CanvasNode {block} definition={primitive(registry, block)} rectangle={rects.get(block.id)!} ports={ports.get(block.id) ?? []}
           entry={graph.entry === block.id} selected={selectedIds.has(block.id)} {readonly}
-          linking={!!pendingSource} pending={pendingSource?.from === block.id ? pendingSource.port : undefined}
+          linkTarget={blockedTargets ? (blockedTargets.has(block.id) ? 'cycle' : 'available') : undefined} pending={pendingSource?.from === block.id ? pendingSource.port : undefined}
           problems={nodeIssues.get(block.id) ?? []} trace={trace?.nodes && Object.hasOwn(trace.nodes, block.id) ? trace.nodes[block.id] : undefined}
           onselect={(event) => toggleNode(block.id, event)} oninput={() => pickTarget(block.id)} onoutput={(port) => pickSource(block.id, port)} />
       {/each}
