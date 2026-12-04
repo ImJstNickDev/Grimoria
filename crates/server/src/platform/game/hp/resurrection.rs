@@ -15,7 +15,8 @@ pub(super) fn routes() -> Router<PgPool> {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Capacity {
     maximum: u32,
-    requires_exhaustion_correction: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exhaustion_level_after: Option<u8>,
 }
 
 pub(super) fn capacity(context: &HpContext<'_>) -> Result<Option<Capacity>> {
@@ -26,11 +27,15 @@ pub(super) fn capacity(context: &HpContext<'_>) -> Result<Option<Capacity>> {
     if let Some(rows) = &context.effect_rows {
         state["effects"] = rows.clone();
     }
-    let correct = exhaustion::fatal_revised(context.effect_rows.as_ref())?;
-    exhaustion::recover_at_resurrection(&mut state, correct.then_some(5))?;
+    let previous = exhaustion::level(&state)?;
+    exhaustion::recover_at_resurrection(&mut state)?;
     Ok(Some(Capacity {
         maximum: exhaustion::maximum(context.base_maximum, state.get("effects"))?,
-        requires_exhaustion_correction: correct,
+        exhaustion_level_after: if previous.is_some() {
+            Some(exhaustion::level(&state)?.unwrap_or(0))
+        } else {
+            None
+        },
     }))
 }
 
@@ -45,7 +50,6 @@ struct Input {
     expected_revision: i32,
     hit_points: u32,
     circumstance: String,
-    corrected_exhaustion_level: Option<u8>,
 }
 
 async fn command(
@@ -97,7 +101,7 @@ async fn command(
     .fetch_one(&mut *context.tx)
     .await?;
     let exhaustion_before = exhaustion::level(&state)?;
-    exhaustion::recover_at_resurrection(&mut state, input.corrected_exhaustion_level)?;
+    exhaustion::recover_at_resurrection(&mut state)?;
     let maximum = exhaustion::maximum(context.base_maximum, state.get("effects"))?;
     if input.hit_points == 0 || input.hit_points > maximum {
         return Err(Problem::bad(&format!(
@@ -130,6 +134,14 @@ async fn command(
     .bind(character)
     .execute(&mut *context.tx)
     .await?;
+    // Characters archived before this command existed can retain pre-death attunements.
+    super::super::inventory::end_attunements_on_death(
+        &mut context.tx,
+        campaign,
+        character,
+        context.character.account_id,
+    )
+    .await?;
     let restored = HitPoints {
         current: input.hit_points,
         maximum,
@@ -144,7 +156,7 @@ async fn command(
     ).bind(campaign).bind(character).bind(DbJson(state)).fetch_one(&mut *context.tx).await?;
     let before = json!({"deathState":"finalized","hitPoints":context.hit_points,"exhaustionLevel":exhaustion_before});
     let after = json!({"deathState":"alive","hitPoints":restored,"exhaustionLevel":exhaustion_after,
-        "circumstance":circumstance,"exhaustionCorrection":input.corrected_exhaustion_level});
+        "circumstance":circumstance});
     let event_id = record_event(
         &mut context.tx,
         campaign,

@@ -67,6 +67,25 @@ pub(in crate::platform) async fn lock_campaign(
     Ok(())
 }
 
+/// The lifecycle command holds the character sheet lock and advances its revision.
+/// Preserve the physical equipment, charges, identification and every other instance field.
+pub(in crate::platform) async fn end_attunements_on_death(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    owner: Uuid,
+) -> Result<()> {
+    let changed = sqlx::query(
+        "UPDATE grimoria.inventory_items
+         SET runtime=jsonb_set(runtime - 'attunementGateOverride','{attuned}','false'), revision=revision+1
+         WHERE campaign_id=$1 AND character_id=$2 AND quantity>0 AND runtime @> '{\"attuned\":true}'",
+    ).bind(campaign).bind(character).execute(&mut **tx).await?;
+    if changed.rows_affected() > 0 {
+        changed_for_character(tx, campaign, owner, "inventory.changed").await?;
+    }
+    Ok(())
+}
+
 #[derive(sqlx::FromRow)]
 pub(in crate::platform) struct Sheet {
     pub id: Uuid,

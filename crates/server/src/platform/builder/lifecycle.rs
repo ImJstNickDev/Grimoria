@@ -399,6 +399,13 @@ async fn death(
     command.lifecycle.death_state = next;
     let finalized = next == DeathState::Finalized;
     let canceled = if finalized {
+        game::inventory::end_attunements_on_death(
+            &mut command.tx,
+            campaign,
+            character,
+            command.sheet.account_id,
+        )
+        .await?;
         sqlx::query(
             "UPDATE grimoria.characters SET status = 'archived' WHERE campaign_id = $1 AND id = $2",
         )

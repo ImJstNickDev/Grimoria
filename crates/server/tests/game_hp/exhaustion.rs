@@ -146,8 +146,10 @@ async fn exhaustion_rest_and_physical_rolls_follow_the_condition_edition(db: PgP
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
-async fn resurrection_recovers_one_legacy_exhaustion_level_only_after_finalized_death(db: PgPool) {
-    for (profile, initial, returned, restored) in [("2014", 4, 3, 25), ("2024", 6, 4, 25)] {
+async fn resurrection_recovers_one_exhaustion_level_after_finalized_death_in_each_edition(
+    db: PgPool,
+) {
+    for (profile, initial, returned, restored) in [("2014", 4, 3, 25), ("2024", 6, 5, 25)] {
         let t = Fixture::new(&db, json!({"current":25,"maximum":25,"temporary":3})).await;
         let reference = source(&db, &t, profile).await;
         let effects = format!("/characters/{}/effects", t.character);
@@ -155,6 +157,11 @@ async fn resurrection_recovers_one_legacy_exhaustion_level_only_after_finalized_
         let death = format!("/characters/{}/death", t.character);
         let sheet = format!("/characters/{}/sheet", t.character);
         t.post(&t.dm, "/sessions", json!({})).await;
+        let item = Uuid::new_v4();
+        let held = json!({"attuned":true,"equipped":true,"charges":{"current":2},
+            "attunementGateOverride":{"characterId":t.character}});
+        sqlx::query("INSERT INTO grimoria.inventory_items (id,campaign_id,character_id,quantity,definition,runtime,secrets) VALUES ($1,$2,$3,1,'{}',$4,'[]')")
+            .bind(item).bind(t.campaign).bind(t.character).bind(&held).execute(&db).await.unwrap();
         let view = t.get(&t.dm, &effects).await;
         t.post(
             &t.dm,
@@ -210,6 +217,14 @@ async fn resurrection_recovers_one_legacy_exhaustion_level_only_after_finalized_
                 .0,
             StatusCode::CONFLICT
         );
+        let runtime = || {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT runtime FROM grimoria.inventory_items WHERE id=$1",
+            )
+            .bind(item)
+            .fetch_one(&db)
+        };
+        assert_eq!(runtime().await.unwrap(), held);
         let archived = t
             .post(
                 &t.dm,
@@ -218,6 +233,19 @@ async fn resurrection_recovers_one_legacy_exhaustion_level_only_after_finalized_
             )
             .await;
         assert_eq!(archived["status"], "archived");
+        assert_eq!(
+            runtime().await.unwrap(),
+            json!({"attuned":false,"equipped":true,"charges":{"current":2}})
+        );
+        if profile == "2024" {
+            // Simulate an archived sheet which predates removal of attunement at confirmed death.
+            sqlx::query("UPDATE grimoria.inventory_items SET runtime=$2 WHERE id=$1")
+                .bind(item)
+                .bind(&held)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
         let owner = t.get(&t.player, &t.hp()).await;
         assert!(owner.get("resurrection").is_none());
         assert_eq!(
@@ -228,20 +256,9 @@ async fn resurrection_recovers_one_legacy_exhaustion_level_only_after_finalized_
         );
         let view = t.get(&t.dm, &t.hp()).await;
         assert_eq!(view["resurrection"]["maximum"], restored);
-        assert_eq!(
-            view["resurrection"]["requiresExhaustionCorrection"],
-            profile == "2024"
-        );
-        let mut input = resurrection(&view);
-        if profile == "2024" {
-            assert_eq!(
-                t.request(&t.dm, Method::POST, &endpoint, input.clone())
-                    .await
-                    .0,
-                StatusCode::CONFLICT
-            );
-            input["correctedExhaustionLevel"] = json!(returned);
-        } else {
+        assert_eq!(view["resurrection"]["exhaustionLevelAfter"], returned);
+        let input = resurrection(&view);
+        if profile == "2014" {
             let other = Uuid::new_v4();
             sqlx::query(
                 "INSERT INTO grimoria.characters(id,campaign_id,account_id,name,status)
@@ -268,6 +285,10 @@ async fn resurrection_recovers_one_legacy_exhaustion_level_only_after_finalized_
         let receipt = t.post(&t.dm, &endpoint, input.clone()).await;
         assert_eq!(t.post(&t.dm, &endpoint, input).await, receipt);
         assert_eq!(receipt["exhaustionLevel"], returned);
+        assert_eq!(
+            runtime().await.unwrap(),
+            json!({"attuned":false,"equipped":true,"charges":{"current":2}})
+        );
         assert_eq!(receipt["hitPoints"]["temporary"], 0);
         assert_eq!(receipt["hitPoints"]["current"], restored);
         let living = t.get(&t.player, &sheet).await;
