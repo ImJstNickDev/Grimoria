@@ -6,7 +6,13 @@ import type { DamageType, DefenseKind, HitPointContext } from './hp-model';
 export type DeclaredEffectModifier =
   | {kind: 'armorClass' | 'initiative' | 'walk'; amount: number}
   | {kind: DefenseKind; damageType: Exclude<DamageType, 'generic'> | null};
-export type EffectModifier = DeclaredEffectModifier | {kind: 'speedCap' | 'speed'; amount: number};
+export type EffectModifier = DeclaredEffectModifier | {kind: 'speedCap' | 'speed' | 'speedFactor'; amount: number};
+
+export type EffectDuration = {
+  status: 'counting' | 'suspended';
+  anchor: 'activatorReturn' | 'turnStart' | 'turnEnd';
+  roundsRemaining: number;
+};
 
 export type EffectInput = {
   name: string;
@@ -23,6 +29,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   declaredModifiers: DeclaredEffectModifier[];
   qualified: boolean;
   qualifiedContributionSuppressed: boolean;
+  duration?: EffectDuration;
 };
 export type EffectView = HitPointContext & {canManage: boolean; effects: RuntimeEffect[]};
 export type EffectOperation =

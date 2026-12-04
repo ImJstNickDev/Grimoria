@@ -85,3 +85,9 @@ Su una copia locale dedicata con il file della fixture in `GRIMORIA_QA_OUT`, ese
 ## Inventario ed economia
 
 Su una copia migrata v0.5.6 con sessione attiva e la fixture sintetica in `GRIMORIA_QA_OUT`, eseguire `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/inventory-journey.mjs` con le stesse impostazioni Chromium. Il Dungeon Master assegna tre esemplari e ne offre due. Il destinatario apre la notifica recuperabile dall'Inventario, verifica e accetta. Il test confronta quantità su entrambe le schede, ripete il comando, controlla il contenuto della proiezione e accredita una moneta durante la disconnessione. Al rientro verifica sottotab e saldo visibile. [Rapporto e misure per operazione](../../docs/evidenze/v057/README.md)
+
+## Combat & Encounters · v0.5.8
+
+Eseguire `node tests/runtime/combat-journey.mjs` su una copia locale dedicata con una sessione aperta, una sequenza multimediale in Libreria e tre personaggi attivi. Impostare `GRIMORIA_COMBAT_QA_ACCOUNTS` sul file privato dei cinque account sintetici, con le chiavi `dm`, `secondDm`, `a`, `b` ed `excluded`. Ogni account indica `token`, `campaign`, `character` e `name`. Il percorso salva screenshot e riepilogo in `GRIMORIA_QA_OUT`. Conservare il file con i token fuori dal repository.
+
+Per le misure di conduzione, usare una copia separata della campagna, con il server avviato con `GRIMORIA_RUNTIME_TIMING=1`. Impostare `GRIMORIA_QA_DISPOSABLE=1`, `GRIMORIA_QA_ORIGIN` sull’origine di loopback, `GRIMORIA_QA_CLIENTS` sullo stesso formato degli account, `GRIMORIA_QA_SERVER_LOG` sul log del server e `GRIMORIA_QA_REPORT` sul file di risultati. Eseguire `node tests/runtime/combat-timing.mjs`. Il banco popola un inventario, apre incontri con 6, 24 e 90 partecipanti e li conclude. Per il confronto fra versioni usare lo script `run-realtime-qualification.sh` su database distinti e con lo stesso numero di campioni. [Risultati e condizioni della prova](../../docs/evidenze/v058/README.md)

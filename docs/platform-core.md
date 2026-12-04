@@ -35,3 +35,7 @@ Il server mantiene lo stato ufficiale. I moduli di gioco riusano autenticazione,
 ## RTDungeon
 
 La Diretta, le richieste e la chat condividono outbox e trasporto di campagna. Le proiezioni narrative verificano iscrizione e personaggio anche al download e al rientro. [Autorizzazioni e ricevute di RTDungeon](rtdungeon.md)
+
+## Combattimento
+
+Il server serializza le mutazioni per istanza. Ogni giocatore riceve invalidazioni per le variazioni della sua proiezione autorizzata. La Libreria, lo storico completo e le revisioni globali sono privati al Dungeon Master. Il riferimento del partecipante collega personaggio, creatura controllata e futuro token VTT. [Contratti di integrazione](combat-encounters.md#contratti-di-integrazione)

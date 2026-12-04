@@ -6,8 +6,9 @@
   import { damageTypeKeys, damageTypes, type DamageType } from '../hp-model';
   import { describeEffectModifier, effectModifierLabels } from './effect-model';
 
-  let {campaignId, initial, busy, onapply, oncancel}: {
+  let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true}: {
     campaignId: string; initial?: RuntimeEffect; busy: boolean;
+    nameSuggestion?: string; showHeading?: boolean;
     onapply: (input: EffectInput) => void; oncancel: () => void;
   } = $props();
   const original = untrack(() => initial);
@@ -31,14 +32,16 @@
   let amount = $state<number | undefined>(1);
   let damageType = $state<Exclude<DamageType, 'generic'> | ''>('');
   let adding = $state(false);
-  let heading: HTMLHeadingElement;
+  let heading = $state<HTMLHeadingElement>();
+  let editedName = false;
+  $effect(() => { if (nameSuggestion && !editedName && !original) name = nameSuggestion; });
   const numeric = $derived(modifierKind === 'armorClass' || modifierKind === 'initiative' || modifierKind === 'walk');
   const bound = $derived(modifierKind === 'walk' ? 300 : 20);
   const duplicate = $derived(modifiers.some(mod => mod.kind === modifierKind &&
     (!('damageType' in mod) || mod.damageType === (damageType || null))));
   const canInsert = $derived(!duplicate && (!numeric || (Number.isSafeInteger(amount) && !!amount && Math.abs(amount) <= bound)));
 
-  onMount(() => heading.focus({preventScroll: true}));
+  onMount(() => heading?.focus({preventScroll: true}));
 
   async function search(start: number, kind: string, text: string) {
     const req = sourceRequests.begin();
@@ -92,7 +95,7 @@
 </script>
 
 <form class="effect-editor" data-pwa-update-blocked onsubmit={(e) => { e.preventDefault(); submit(); }}>
-  <h3 tabindex="-1" bind:this={heading}>{initial ? 'Correggi effetto' : 'Applica effetto'}</h3>
+  {#if showHeading}<h3 tabindex="-1" bind:this={heading}>{initial ? 'Correggi effetto' : 'Applica effetto'}</h3>{/if}
   <fieldset disabled={busy}>
     <label>Fonte <select bind:value={sourceMode}><option value="custom">Personalizzato</option><option value="catalog">Compendium</option></select></label>
     {#if sourceMode === 'catalog'}
@@ -114,7 +117,7 @@
         {:else if offset !== null}<button type="button" onclick={() => offset !== null && search(offset, sourceKind, query.trim())}>Mostra altre voci</button>{/if}
       {/if}
     {/if}
-    <label>Nome dell’effetto <input required maxlength="160" bind:value={name} /></label>
+    <label>Nome dell’effetto <input required maxlength="160" bind:value={name} oninput={() => { editedName = true; }} /></label>
     <label>Descrizione e regole da risolvere al tavolo <textarea rows="3" maxlength="8000" bind:value={description}></textarea></label>
     <label class="inline"><input type="checkbox" bind:checked={concentration} /> Concentrazione</label>
     <h4>Modificatori dichiarati</h4>

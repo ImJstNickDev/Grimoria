@@ -125,6 +125,7 @@ pub(super) async fn end(
     if updated == 0 {
         return Err(Problem::missing());
     }
+    crate::platform::combat::close_session(&mut tx, campaign, session, actor.id).await?;
     audit(&mut tx, actor.id, Some(campaign), "session.ended", session).await?;
     changed(&mut tx, campaign, "session.ended").await?;
     tx.commit().await?;

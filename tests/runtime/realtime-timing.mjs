@@ -292,6 +292,11 @@ try {
     return button(dialog, 'Applica').and(dialog.locator(':enabled'));
   }
 
+  let combatProjectionReads = 0;
+  const countCombat = request => {
+    if (new URL(request.url()).pathname === '/api/v1' + path + '/combat') combatProjectionReads++;
+  };
+  for (const {page} of [writer, peer]) page.on('request', countCombat);
   const samples = [];
   for (let index = 0; index < warmup + trials; index++) {
     if (index > 0) {
@@ -350,6 +355,7 @@ try {
     });
   }
 
+  for (const {page} of [writer, peer]) page.off('request', countCombat);
   await peer.context.setOffline(true);
   await peer.page.waitForFunction(() => !navigator.onLine);
   await valueOn(peer.page, measuredValue).waitFor({ state: 'hidden' });
@@ -383,7 +389,7 @@ try {
     network: origin.protocol === 'https:' ? 'LAN isolata HTTPS/WSS' : 'loopback HTTP/WS',
     viewports: { tablet, desktop },
     host: { kernel: release(), cpu: cpus()[0]?.model, logicalCpus: cpus().length, ramBytes: totalmem() },
-    operation: expectedOperation.kind,
+    operation: expectedOperation.kind, combatProjectionReads,
     trials, warmup, metrics, samples: measured, warmupSamples: allSamples.slice(0, warmup),
     reconnect: {
       verifiedRevision: changedOffline.revision, reopenedMagic,

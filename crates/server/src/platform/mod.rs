@@ -4,6 +4,7 @@ pub mod auth;
 mod builder;
 pub mod campaigns;
 pub mod catalog;
+mod combat;
 pub mod events;
 mod game;
 pub mod live;
@@ -272,6 +273,7 @@ pub fn router(db: PgPool) -> Router {
         .merge(people::routes())
         .merge(events::routes())
         .merge(game::routes())
+        .merge(combat::routes())
         .merge(narrative::routes())
         .merge(narrative_notices::routes())
         .merge(narrative_rolls::routes())

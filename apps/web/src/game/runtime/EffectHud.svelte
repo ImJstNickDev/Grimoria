@@ -3,13 +3,13 @@
   import Icon from '../../ui/Icon.svelte';
   import { createBackdropDismissal, campaignOverlays } from '../../ui/overlay-session';
   import type { CompanionEffect } from './model';
+  import { effectDurationLabel } from './effect-model';
 
   let {
-    open, effects, combat = false, onclose, restoreFocus = () => true, management, actions, editing = false, ready = true,
+    open, effects, onclose, restoreFocus = () => true, management, actions, editing = false, ready = true,
   }: {
     open: boolean;
     effects: readonly CompanionEffect[];
-    combat?: boolean;
     onclose: () => void;
     restoreFocus?: () => boolean;
     management?: Snippet;
@@ -72,13 +72,13 @@
   <h3 class="group-title">{heading}</h3>
   <ul class="effects-list">
     {#each entries as effect (effect.id)}
-      {@const status = combat && effect.rounds != null ? `${effect.rounds} round` : 'Attivo'}
+      {@const status = effectDurationLabel(effect.duration)}
       <li data-effect-id={effect.id}>
         <details class:concentration={effect.concentration}>
-          <summary aria-label={`${effect.name}, ${effect.source}, ${status}`}>
+          <summary aria-label={`${effect.name}, ${effect.source}, ${status.label}`}>
             <span class="effect-symbol">
               <span class="effect-glyph"><Icon name={effect.icon} size={19} /></span>
-              <span class="effect-state" class:expiring={combat && effect.rounds === 1}>{status}</span>
+              <span class="effect-state" class:expiring={status.expiring}>{status.label}</span>
             </span>
             <span class="effect-label">
               <span class="effect-name">{effect.name}</span>
@@ -271,7 +271,7 @@
     font: var(--caption-size)/var(--caption-line-height) var(--sans);
   }
   .effect-state { font-variant-numeric: var(--numeric); text-align: center; }
-  .effect-state.expiring { color: var(--warning); }
+  .effect-state.expiring { color: var(--warning); font-weight: var(--weight-semibold); }
   .expand {
     display: grid;
     place-items: center;

@@ -12,12 +12,15 @@ use super::{Problem, Result, auth, campaigns, events};
 
 pub(in crate::platform) mod effects;
 mod history;
-mod hp;
+pub(in crate::platform) mod hp;
 pub(in crate::platform) mod inventory;
 mod policy;
 mod receipt;
 mod runtime;
-pub(in crate::platform) use runtime::{equipment, grant_narrative_inspiration};
+pub(in crate::platform) use runtime::{
+    action_surge_used, combat_action_sources, equipment, grant_narrative_inspiration,
+    save_action_surge,
+};
 
 pub(crate) use history::{
     Disclosure, DisclosureAudience, GameEvent, record_event, record_event_as,
@@ -92,7 +95,11 @@ pub(crate) async fn enroll(
     })
 }
 
-fn membership_epoch(campaign: Uuid, account: Uuid, joined_at: OffsetDateTime) -> Uuid {
+pub(in crate::platform) fn membership_epoch(
+    campaign: Uuid,
+    account: Uuid,
+    joined_at: OffsetDateTime,
+) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(b"grimoria.game.membership-epoch.v1\0");
     hash.update(campaign.as_bytes());

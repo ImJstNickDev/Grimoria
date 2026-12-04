@@ -22,7 +22,9 @@ pub(super) use charges::{
     apply_balance, inventory_pools, legacy_pool_state, pools_from, recharge_at_rest,
 };
 pub(in crate::platform) use mechanics::combat_items;
-pub(in crate::platform) use mechanics::{apply_statistics, effective_build};
+pub(in crate::platform) use mechanics::{
+    CombatItem, apply_statistics, bonus_action_options, effective_build,
+};
 pub(in crate::platform::game) use seed::catalog_mechanics;
 pub(in crate::platform) use seed::{migrate_seeded, seed};
 

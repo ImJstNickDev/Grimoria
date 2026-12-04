@@ -1,0 +1,460 @@
+//! An encounter owns initiative and creature instances. Character state stays in its domain.
+mod commands;
+mod initiative;
+mod library;
+mod model;
+mod projection;
+mod rules;
+mod turns;
+
+use super::{Problem, Result, events, game, narrative_rolls, options, runtime_timing};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    routing::{get, post},
+};
+pub(super) use initiative::lock_roll;
+use model::{Encounter, Phase};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
+use uuid::Uuid;
+type Tx<'a> = Transaction<'a, Postgres>;
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new()
+        .route("/api/v1/campaigns/{campaign}/combat", get(snapshot))
+        .route(
+            "/api/v1/campaigns/{campaign}/combat/commands",
+            post(command),
+        )
+        .route("/api/v1/campaigns/{campaign}/combat/preview", post(preview))
+        .route("/api/v1/campaigns/{campaign}/combat/{id}", get(encounter))
+        .route(
+            "/api/v1/campaigns/{campaign}/combat/{id}/history",
+            get(history),
+        )
+}
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Command {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_membership_epoch: Uuid,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_session_id: Option<Uuid>,
+    expected_revision: i32,
+    encounter_id: Option<Uuid>,
+    kind: String,
+    #[serde(default)]
+    payload: Value,
+}
+#[derive(Clone)]
+struct Stored {
+    revision: i32,
+    session: Uuid,
+    definition: Option<Uuid>,
+    definition_revision: Option<i32>,
+    roll: Option<Uuid>,
+    enc: Encounter,
+}
+struct Scope<'a> {
+    campaign: Uuid,
+    actor: &'a game::GameActor,
+    cmd: Option<Uuid>,
+}
+impl Scope<'_> {
+    async fn log(
+        &self,
+        tx: &mut Tx<'_>,
+        s: &Stored,
+        kind: &'static str,
+        mut data: Value,
+    ) -> Result<()> {
+        data["encounterId"] = json!(s.enc.id);
+        data["revision"] = json!(s.revision);
+        data["_dmDetails"] = json!(true);
+        game::record_event(
+            tx,
+            self.campaign,
+            self.actor,
+            game::GameEvent {
+                kind,
+                session_id: Some(s.session),
+                character_id: None,
+                command_id: self.cmd,
+                before: Value::Null,
+                after: data,
+                disclosure: None,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+}
+impl Stored {
+    fn context<'a>(&self, s: &Scope<'a>) -> rules::Context<'a> {
+        rules::Context {
+            campaign: s.campaign,
+            encounter: self.enc.id,
+            session: self.session,
+            actor: s.actor,
+            command_id: s.cmd,
+            running: self.enc.phase == Phase::Running && self.enc.frontier == self.enc.cursor,
+            turn_members: self.enc.turn_members.clone(),
+        }
+    }
+    async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
+        self.revision = sqlx::query_scalar(
+            "UPDATE grimoria.combat_encounters SET state=$2, roll_id=$3, revision=revision+1,
+              ended_at=CASE WHEN $4 THEN COALESCE(ended_at,clock_timestamp()) END
+              WHERE id=$1 RETURNING revision",
+        )
+        .bind(self.enc.id)
+        .bind(DbJson(&self.enc))
+        .bind(self.roll)
+        .bind(self.enc.phase == Phase::Concluded)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(())
+    }
+}
+async fn load(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Option<Uuid>,
+    lock: bool,
+) -> Result<Option<Stored>> {
+    const FIELDS: &str = "SELECT revision,session_id,definition_id,definition_revision,roll_id,state FROM grimoria.combat_encounters WHERE campaign_id=$1 AND ((id=$2) OR ($2 IS NULL AND ended_at IS NULL))";
+    let query = if lock {
+        format!("{FIELDS} FOR UPDATE")
+    } else {
+        FIELDS.into()
+    };
+    type Record = (
+        i32,
+        Uuid,
+        Option<Uuid>,
+        Option<i32>,
+        Option<Uuid>,
+        DbJson<Encounter>,
+    );
+    Ok(sqlx::query_as::<_, Record>(sqlx::AssertSqlSafe(query))
+        .bind(campaign)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(
+            |(revision, session, definition, definition_revision, roll, DbJson(enc))| Stored {
+                revision,
+                session,
+                definition,
+                definition_revision,
+                roll,
+                enc,
+            },
+        ))
+}
+fn check_revision(current: i32, expected: i32) -> Result<()> {
+    if current != expected {
+        Err(Problem::conflict(
+            "L’incontro o la definizione è cambiato. Controlla lo stato aggiornato prima di riprovare.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+#[derive(Deserialize)]
+struct SnapshotQuery {
+    scope: Option<String>,
+}
+async fn encounter(
+    State(db): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    h: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::missing());
+    }
+    let s = load(&mut tx, campaign, Some(id), false)
+        .await?
+        .ok_or_else(Problem::missing)?;
+    let result = projection::read(
+        &mut tx,
+        &Scope {
+            campaign,
+            actor: &actor,
+            cmd: None,
+        },
+        &s,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}
+async fn snapshot(
+    State(db): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    Query(q): Query<SnapshotQuery>,
+    h: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    let scope = Scope {
+        campaign,
+        actor: &actor,
+        cmd: None,
+    };
+    let mut out = json!({"membershipEpoch":actor.membership_epoch,"sessionId":game::live_session(&mut tx,campaign).await?,"active":null});
+    if actor.is_dm && q.scope.as_deref() != Some("active") {
+        out["definitions"] = json!(library::list(&mut tx, campaign).await?);
+        let concluded:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'title',state->>'title','round',state->'round','endedAt',ended_at)
+             FROM grimoria.combat_encounters WHERE campaign_id=$1 AND ended_at IS NOT NULL
+             ORDER BY ended_at DESC,id DESC LIMIT 30").bind(campaign).fetch_all(&mut *tx).await?;
+        out["concluded"] = json!(concluded);
+    }
+    if let Some(s) = load(&mut tx, campaign, None, false).await? {
+        out["active"] = projection::read(&mut tx, &scope, &s).await?;
+    }
+    tx.commit().await?;
+    Ok(Json(out))
+}
+async fn command(
+    State(db): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    h: HeaderMap,
+    Json(c): Json<Command>,
+) -> Result<Json<Value>> {
+    runtime_timing::command("received", c.command_id, None);
+    let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    game::require_enrollment(&actor, c.expected_membership_epoch)?;
+    if !actor.is_dm && c.kind != "economy" {
+        return Err(Problem::forbidden());
+    }
+    let session = game::require_session(&mut tx, campaign, c.expected_session_id).await?;
+    let scope = Scope {
+        campaign,
+        actor: &actor,
+        cmd: Some(c.command_id),
+    };
+    let meta = game::CommandMeta {
+        protocol_version: c.protocol_version,
+        command_id: c.command_id,
+    };
+    let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
+    let new = c.kind == "startEncounter";
+    if new {
+        // Serialize the empty-to-active transition while retaining the platform campaign lease.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,58))")
+            .bind(campaign.to_string())
+            .execute(&mut *tx)
+            .await?;
+    }
+    let mut stored = if library || new {
+        None
+    } else {
+        let id = c
+            .encounter_id
+            .ok_or_else(|| Problem::bad("Seleziona un incontro."))?;
+        Some(
+            load(&mut tx, campaign, Some(id), true)
+                .await?
+                .ok_or_else(Problem::missing)?,
+        )
+    };
+    if !actor.is_dm {
+        let s = stored.as_ref().ok_or_else(Problem::missing)?;
+        let viewer = projection::viewers(&mut tx, campaign)
+            .await?
+            .into_iter()
+            .find(|v| v.account == actor.account_id && projection::enrolled(s, v))
+            .ok_or_else(Problem::missing)?;
+        let member = s
+            .enc
+            .participant(model::required(&c.payload, "participantId")?)?;
+        if !projection::owns(member, &viewer) {
+            return Err(Problem::missing());
+        }
+    }
+    if let Some(done) =
+        game::reserve(&mut tx, campaign, &actor, &meta, "combat.command", &c).await?
+    {
+        return Ok(Json(done));
+    }
+    runtime_timing::command("authorized", c.command_id, None);
+    let outcome = if library {
+        let result = library::save(&mut tx, campaign, &actor, &c).await?;
+        game::record_event(
+            &mut tx,
+            campaign,
+            &actor,
+            game::GameEvent {
+                kind: "combat.definition.saved",
+                session_id: session,
+                character_id: None,
+                command_id: scope.cmd,
+                before: Value::Null,
+                after: result.clone(),
+                disclosure: None,
+            },
+        )
+        .await?;
+        projection::dm_changed(&mut tx, campaign, "combat.library").await?;
+        result
+    } else if new {
+        let session = session
+            .ok_or_else(|| Problem::conflict("Apri una sessione per avviare l’incontro."))?;
+        let s = library::start(&mut tx, campaign, session, &actor, &c).await?;
+        scope
+            .log(
+                &mut tx,
+                &s,
+                "combat.encounter.started",
+                json!({"definitionId":s.definition,"definitionRevision":s.definition_revision}),
+            )
+            .await?;
+        projection::notify(&mut tx, campaign, None, Some(&s)).await?;
+        json!({"id":s.enc.id,"revision":s.revision})
+    } else {
+        let s = stored.as_mut().ok_or_else(Problem::missing)?;
+        if session != Some(s.session) || s.enc.phase == Phase::Concluded {
+            return Err(Problem::conflict("Questo incontro è concluso."));
+        }
+        let pid = model::uid(&c.payload, "participantId");
+        let expected = if actor.is_dm {
+            s.revision
+        } else {
+            rules::action_revision(s.enc.participant(pid.ok_or_else(Problem::missing)?)?)
+        };
+        check_revision(expected, c.expected_revision)?;
+        let before = s.clone();
+        s.revision = s
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| Problem::conflict("Limite delle revisioni raggiunto."))?;
+        commands::apply(&mut tx, &scope, s, &c).await?;
+        s.persist(&mut tx).await?;
+        projection::notify(&mut tx, campaign, Some(&before), Some(s)).await?;
+        let revision = if actor.is_dm {
+            s.revision
+        } else {
+            rules::action_revision(s.enc.participant(pid.ok_or_else(Problem::missing)?)?)
+        };
+        json!({"id":s.enc.id,"revision":revision})
+    };
+    game::complete(&mut tx, campaign, &actor, &meta, &outcome).await?;
+    let revision = outcome["revision"]
+        .as_i64()
+        .and_then(|v| i32::try_from(v).ok());
+    runtime_timing::command("commit_started", c.command_id, revision);
+    tx.commit().await?;
+    runtime_timing::command("committed", c.command_id, revision);
+    Ok(Json(outcome))
+}
+#[derive(Deserialize)]
+struct Page {
+    #[serde(default)]
+    offset: i64,
+}
+async fn history(
+    State(db): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    Query(page): Query<Page>,
+    h: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::missing());
+    }
+    if page.offset < 0 {
+        return Err(Problem::bad("Pagina non valida."));
+    }
+    let mut items = projection::history(&mut tx, campaign, id, page.offset).await?;
+    let next = (items.len() > 30).then(|| page.offset.saturating_add(30));
+    items.truncate(30);
+    tx.commit().await?;
+    Ok(Json(json!({"items":items,"nextOffset":next})))
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Preview {
+    protocol_version: u32,
+    expected_membership_epoch: Uuid,
+    expected_session_id: Option<Uuid>,
+    expected_revision: i32,
+    encounter_id: Uuid,
+    kind: String,
+    payload: Value,
+}
+async fn preview(
+    State(db): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    h: HeaderMap,
+    Json(c): Json<Preview>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin(&db, &h, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::missing());
+    }
+    if c.protocol_version != 1 || c.kind != "creatureHp" {
+        return Err(Problem::bad("Anteprima non disponibile."));
+    }
+    game::require_enrollment(&actor, c.expected_membership_epoch)?;
+    game::require_session(&mut tx, campaign, c.expected_session_id).await?;
+    let s = load(&mut tx, campaign, Some(c.encounter_id), false)
+        .await?
+        .filter(|s| s.enc.phase != Phase::Concluded)
+        .ok_or_else(Problem::missing)?;
+    check_revision(s.revision, c.expected_revision)?;
+    Ok(Json(rules::preview(
+        &s.enc.participants,
+        c.payload,
+        s.revision,
+    )?))
+}
+pub(super) async fn roll_result(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    link: (Uuid, Uuid, Uuid),
+    total: Option<i32>,
+    cmd: Uuid,
+) -> Result<()> {
+    initiative::answered(
+        tx,
+        &Scope {
+            campaign,
+            actor,
+            cmd: Some(cmd),
+        },
+        link.0,
+        link.1,
+        link.2,
+        total,
+    )
+    .await
+}
+pub(super) async fn close_session(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    account: Uuid,
+) -> Result<()> {
+    if let Some(mut s) = load(tx, campaign, None, true).await?
+        && s.session == session
+    {
+        let actor = game::enroll(tx, campaign, account, true).await?;
+        let scope = Scope {
+            campaign,
+            actor: &actor,
+            cmd: None,
+        };
+        let before = s.clone();
+        commands::finish(tx, &scope, &mut s).await?;
+        s.persist(tx).await?;
+        scope.log(tx, &s, "combat.session.ended", json!({})).await?;
+        projection::notify(tx, campaign, Some(&before), None).await?;
+    }
+    Ok(())
+}

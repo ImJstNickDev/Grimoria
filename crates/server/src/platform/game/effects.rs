@@ -25,6 +25,12 @@ use crate::platform::{
     options::require_module_tx,
 };
 
+pub(in crate::platform) mod combat;
+mod conditions;
+pub(in crate::platform) mod timing;
+use conditions::Condition;
+use timing::Duration;
+
 pub(super) fn routes() -> Router<PgPool> {
     Router::new().route(
         "/api/v1/campaigns/{campaign}/characters/{character}/effects",
@@ -45,6 +51,7 @@ enum Modifier {
     Walk { amount: i32 },
     Speed { amount: i32 },
     SpeedCap { amount: i32 },
+    SpeedFactor { amount: i32 },
     Resistance { damage_type: Option<DamageType> },
     Immunity { damage_type: Option<DamageType> },
     Vulnerability { damage_type: Option<DamageType> },
@@ -57,7 +64,7 @@ impl Modifier {
                 (-20..=20).contains(&amount) && amount != 0
             }
             Self::Walk { amount } => (-300..=300).contains(&amount) && amount != 0,
-            Self::Speed { .. } | Self::SpeedCap { .. } => false,
+            Self::Speed { .. } | Self::SpeedCap { .. } | Self::SpeedFactor { .. } => false,
             Self::Resistance { .. } | Self::Immunity { .. } | Self::Vulnerability { .. } => true,
         }
     }
@@ -76,14 +83,21 @@ impl Modifier {
         })
     }
 
-    fn stat_adjustment(self, key: &str) -> Option<(ModifierOperation, i32)> {
-        use ModifierOperation::{Add, Maximum};
+    fn stat_adjustment(self, key: &str) -> Option<(ModifierOperation, f64)> {
+        use ModifierOperation::{Add, Maximum, Multiply};
         match self {
-            Self::ArmorClass { amount } if key == "armor.class" => Some((Add, amount)),
-            Self::Initiative { amount } if key == "initiative" => Some((Add, amount)),
-            Self::Walk { amount } if key == "movement.walk" => Some((Add, amount)),
-            Self::Speed { amount } if key.starts_with("movement.") => Some((Add, amount)),
-            Self::SpeedCap { amount } if key.starts_with("movement.") => Some((Maximum, amount)),
+            Self::ArmorClass { amount } if key == "armor.class" => Some((Add, f64::from(amount))),
+            Self::Initiative { amount } if key == "initiative" => Some((Add, f64::from(amount))),
+            Self::Walk { amount } if key == "movement.walk" => Some((Add, f64::from(amount))),
+            Self::Speed { amount } if key.starts_with("movement.") => {
+                Some((Add, f64::from(amount)))
+            }
+            Self::SpeedCap { amount } if key.starts_with("movement.") => {
+                Some((Maximum, f64::from(amount)))
+            }
+            Self::SpeedFactor { amount } if key.starts_with("movement.") => {
+                Some((Multiply, f64::from(amount) / 100.0))
+            }
             _ => None,
         }
     }
@@ -93,8 +107,10 @@ impl Modifier {
 enum QualifiedRule {
     Shield,
     Longstrider,
-    Grappled,
-    Restrained,
+    Haste,
+    Slow,
+    Stunned2014,
+    Condition(Condition),
 }
 
 impl QualifiedRule {
@@ -112,18 +128,63 @@ impl QualifiedRule {
         match (kind, slug, reference.revision) {
             ("spell", "n-1-shield", 3) => Some(Self::Shield),
             ("spell", "n-1-longstrider", 3) => Some(Self::Longstrider),
-            ("condition", "condition-grappled", 3) if edition == "phb-2014" => Some(Self::Grappled),
-            ("condition", "condition-grappled", 1) if edition == "phb-2024" => Some(Self::Grappled),
-            ("condition", "condition-restrained", 1) => Some(Self::Restrained),
+            ("spell", "n-3-haste", 3) => Some(Self::Haste),
+            ("spell", "n-3-slow", 3) => Some(Self::Slow),
+            ("condition", "condition-grappled", 3) if edition == "phb-2014" => {
+                Some(Self::Condition(Condition::Grappled))
+            }
+            ("condition", "condition-stunned", 1) if edition == "phb-2014" => {
+                Some(Self::Stunned2014)
+            }
+            ("condition", slug, 1) => {
+                let code = slug.strip_prefix("condition-")?;
+                if edition == "phb-2014" && code == "grappled" {
+                    return None;
+                }
+                serde_json::from_value::<Condition>(json!(code))
+                    .ok()
+                    .map(Self::Condition)
+            }
             _ => None,
         }
     }
 
-    fn modifier(self) -> Modifier {
+    fn condition(self) -> Option<Condition> {
         match self {
-            Self::Shield => Modifier::ArmorClass { amount: 5 },
-            Self::Longstrider => Modifier::Speed { amount: 10 },
-            Self::Grappled | Self::Restrained => Modifier::SpeedCap { amount: 0 },
+            Self::Condition(condition) => Some(condition),
+            Self::Stunned2014 => Some(Condition::Stunned),
+            _ => None,
+        }
+    }
+
+    fn applies_mechanics(self) -> bool {
+        !self.modifiers().is_empty()
+            || self.condition().is_some_and(|condition| {
+                condition.prevents_actions() || condition == Condition::Prone
+            })
+    }
+
+    fn modifiers(self) -> &'static [Modifier] {
+        match self {
+            Self::Shield => &[Modifier::ArmorClass { amount: 5 }],
+            Self::Longstrider => &[Modifier::Speed { amount: 10 }],
+            Self::Haste => &[
+                Modifier::ArmorClass { amount: 2 },
+                Modifier::SpeedFactor { amount: 200 },
+            ],
+            Self::Slow => &[
+                Modifier::ArmorClass { amount: -2 },
+                Modifier::SpeedFactor { amount: 50 },
+            ],
+            Self::Stunned2014 => &[Modifier::SpeedCap { amount: 0 }],
+            Self::Condition(Condition::Petrified) => &[
+                Modifier::SpeedCap { amount: 0 },
+                Modifier::Resistance { damage_type: None },
+            ],
+            Self::Condition(condition) if condition.blocks_movement() => {
+                &[Modifier::SpeedCap { amount: 0 }]
+            }
+            Self::Condition(_) => &[],
         }
     }
 }
@@ -146,6 +207,10 @@ struct Effect {
     concentration: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     declared_modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    condition: Option<Condition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duration: Option<Duration>,
 }
 
 impl Effect {
@@ -153,7 +218,11 @@ impl Effect {
         if !self.operational {
             return None;
         }
-        QualifiedRule::for_reference(self.reference.as_ref()?)
+        self.condition.map(QualifiedRule::Condition).or_else(|| {
+            self.reference
+                .as_ref()
+                .and_then(QualifiedRule::for_reference)
+        })
     }
 
     fn visible_reference<'a>(&self, pins: &'a [SheetReference]) -> Option<&'a SheetReference> {
@@ -178,22 +247,31 @@ impl Effect {
             "Effetto riservato".to_owned()
         } else if !self.name.is_empty() {
             self.name.clone()
+        } else if let Some(condition) = self.condition {
+            condition.label().to_owned()
         } else {
             pin.map_or_else(|| "Effetto".to_owned(), |pin| pin.name.clone())
         }
     }
 
-    fn view(&self, pins: &[SheetReference], active_rules: &mut BTreeSet<QualifiedRule>) -> Value {
+    fn view(
+        &self,
+        pins: &[SheetReference],
+        active_rules: &mut BTreeSet<QualifiedRule>,
+        show_anchor: bool,
+    ) -> Value {
         let pin = self.visible_reference(pins);
         let hidden = self.reference.is_some() && pin.is_none();
         let rule = self.rule();
-        let counted = rule.filter(|rule| active_rules.insert(*rule));
-        let modifiers = self
-            .declared_modifiers
-            .iter()
-            .copied()
-            .chain(counted.map(QualifiedRule::modifier));
-        json!({
+        let qualified = rule.filter(|rule| rule.applies_mechanics());
+        let counted = qualified.filter(|rule| active_rules.insert(*rule));
+        let modifiers = self.declared_modifiers.iter().copied().chain(
+            counted
+                .into_iter()
+                .flat_map(QualifiedRule::modifiers)
+                .copied(),
+        );
+        let mut view = json!({
             "id":self.id,
             "name":self.title(pin),
             "description": if hidden { "" } else { self.description.as_str() },
@@ -202,9 +280,14 @@ impl Effect {
             "concentration":self.concentration,
             "declaredModifiers":self.declared_modifiers,
             "modifiers":modifiers.collect::<Vec<_>>(),
-            "qualified":rule.is_some(),
-            "qualifiedContributionSuppressed":rule.is_some() && counted.is_none(),
-        })
+            "qualified":qualified.is_some(),
+            "qualifiedContributionSuppressed":qualified.is_some() && counted.is_none(),
+            "condition":(!hidden).then_some(rule.and_then(QualifiedRule::condition)).flatten(),
+        });
+        if let Some(duration) = &self.duration {
+            view["duration"] = duration.view(show_anchor);
+        }
+        view
     }
 
     // Public references can later become restricted. The game log records the
@@ -215,8 +298,9 @@ impl Effect {
             "name": self.reference.is_none().then_some(&self.name),
             "concentration": self.concentration,
             "modifiers": self.declared_modifiers.iter().copied()
-                .chain(self.rule().map(QualifiedRule::modifier))
+                .chain(self.rule().into_iter().flat_map(QualifiedRule::modifiers).copied())
                 .collect::<Vec<_>>(),
+            "duration":self.duration.as_ref().map(|duration| duration.view(false)),
         })
     }
 }
@@ -228,11 +312,35 @@ fn decode_effects(effects: Option<&Value>) -> Result<Vec<Effect>> {
     }
 }
 
+pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
+    if let Some(duration) = effect.get_mut("duration").and_then(Value::as_object_mut) {
+        for field in ["anchorParticipantId", "anchorCharacterId", "encounterId"] {
+            duration.remove(field);
+        }
+    }
+}
+
+pub(in crate::platform) fn redact_turn_anchors(state: &mut Value) {
+    if let Some(effects) = state.get_mut("effects").and_then(Value::as_array_mut) {
+        for effect in effects {
+            redact_turn_anchor(effect);
+        }
+    }
+}
+
 pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Vec<Defense>> {
     Ok(decode_effects(effects)?
         .iter()
-        .flat_map(|effect| effect.declared_modifiers.iter())
-        .filter_map(|modifier| modifier.damage_defense())
+        .flat_map(|effect| {
+            effect.declared_modifiers.iter().copied().chain(
+                effect
+                    .rule()
+                    .into_iter()
+                    .flat_map(QualifiedRule::modifiers)
+                    .copied(),
+            )
+        })
+        .filter_map(Modifier::damage_defense)
         .collect())
 }
 
@@ -249,6 +357,7 @@ pub(in crate::platform) fn apply_statistics(
     for (key, value) in &mut statistics.values {
         let mut rules = BTreeSet::new();
         let mut caps = Vec::new();
+        let mut factors = Vec::new();
         for effect in &effects {
             let rule = effect.rule().filter(|rule| rules.insert(*rule));
             let pin = effect.visible_reference(pins);
@@ -256,28 +365,30 @@ pub(in crate::platform) fn apply_statistics(
                 .declared_modifiers
                 .iter()
                 .copied()
-                .chain(rule.map(QualifiedRule::modifier))
+                .chain(rule.into_iter().flat_map(QualifiedRule::modifiers).copied())
             {
                 if let Some((operation, amount)) = modifier.stat_adjustment(key) {
                     let change = Contribution {
                         source: pin.and(effect.reference.as_ref()).cloned(),
                         level: None,
                         operation,
-                        amount: f64::from(amount),
+                        amount,
                         description: effect.title(pin),
                         applied: true,
                     };
                     if operation == ModifierOperation::Maximum {
                         // Speed caps apply after speed bonuses regardless of application order.
                         caps.push(change);
+                    } else if operation == ModifierOperation::Multiply {
+                        factors.push(change);
                     } else {
                         value.apply_runtime_contribution(change);
                     }
                 }
             }
         }
-        for cap in caps {
-            value.apply_runtime_contribution(cap);
+        for change in factors.into_iter().chain(caps) {
+            value.apply_runtime_contribution(change);
         }
         if key.starts_with("movement.") && value.value < 0.0 && value.override_value.is_none() {
             value.apply_runtime_contribution(Contribution {
@@ -320,14 +431,14 @@ async fn load(
     } else {
         " FOR SHARE OF c,s"
     };
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{sql}{lock}")))
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{sql}{lock}")))
         .bind(campaign)
         .bind(character)
         .bind(actor.is_dm)
         .bind(actor.account_id)
         .fetch_optional(&mut **tx)
         .await?
-        .ok_or_else(Problem::missing)?)
+        .ok_or_else(Problem::missing)
 }
 
 async fn view(
@@ -350,7 +461,7 @@ async fn view(
         "membershipEpoch":actor.membership_epoch,
         "sessionId":session_id,
         "canManage":actor.is_dm && sheet.playable,
-        "effects":effects.iter().map(|effect| effect.view(&references, &mut active_rules)).collect::<Vec<_>>(),
+        "effects":effects.iter().map(|effect| effect.view(&references, &mut active_rules, false)).collect::<Vec<_>>(),
     });
     tx.commit().await?;
     Ok(Json(response))
@@ -364,6 +475,8 @@ struct EffectInput {
     reference: Option<EntryRef>,
     concentration: bool,
     modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    condition: Option<Condition>,
 }
 
 impl EffectInput {
@@ -377,7 +490,7 @@ impl EffectInput {
                         && modifier.damage_defense().is_none())
             })
         });
-        if (name.is_empty() && self.reference.is_none())
+        if (name.is_empty() && self.reference.is_none() && self.condition.is_none())
             || name.chars().count() > 160
             || description.chars().count() > 8_000
             || duplicate
@@ -398,6 +511,8 @@ impl EffectInput {
             operational: true,
             concentration: self.concentration,
             declared_modifiers: self.modifiers,
+            condition: self.condition,
+            duration: None,
         })
     }
 }
@@ -527,7 +642,9 @@ async fn command(
                 .iter_mut()
                 .find(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
-            let effect = effect.effect(effect_id)?;
+            let mut effect = effect.effect(effect_id)?;
+            effect.duration = current.duration.clone();
+            effect.condition = effect.condition.or(current.condition);
             let previous = std::mem::replace(current, effect.clone());
             ("character.effect_corrected", Some(previous), Some(effect))
         }

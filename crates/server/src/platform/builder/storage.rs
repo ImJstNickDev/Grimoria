@@ -252,23 +252,15 @@ pub(super) async fn sheet(
         &references,
     )
     .await?;
-    let operational_build =
-        inventory_active.then(|| crate::platform::game::equipment::effective_build(&build, &gear));
-    let mut runtime_statistics = super::runtime_statistics::project(
+    let mut runtime_statistics = statistics_with_gear(
         &mode,
-        operational_build.as_ref().unwrap_or(&build),
+        &build,
         &state,
         evaluation.as_ref(),
         &references,
+        inventory_active,
+        &gear,
     );
-    if inventory_active {
-        crate::platform::game::equipment::apply_statistics(
-            &mut runtime_statistics,
-            &gear,
-            evaluation.as_ref(),
-            &build,
-        );
-    }
     crate::platform::game::effects::apply_statistics(&mut runtime_statistics, &state, &references)?;
     if let Some(applied) = evaluation
         .as_mut()
@@ -293,6 +285,7 @@ pub(super) async fn sheet(
         build["profile"] = profile;
     }
     projection.redact(&mut state);
+    crate::platform::game::effects::redact_turn_anchors(&mut state);
     if let Some(report) = &mut evaluation {
         if restricts_build {
             report["retainedChoices"] = Value::Object(Default::default());
@@ -310,6 +303,13 @@ pub(super) async fn sheet(
             details.remove("startingShop");
         }
         projection.redact(&mut event.details);
+        if event.action.starts_with("character.effect_") {
+            for field in ["before", "after"] {
+                if let Some(effect) = event.details.get_mut(field) {
+                    crate::platform::game::effects::redact_turn_anchor(effect);
+                }
+            }
+        }
     }
     let spellcasting = spellcasting(
         &build,
@@ -334,6 +334,113 @@ pub(super) async fn sheet(
         history,
         lifecycle,
     })
+}
+
+fn statistics_with_gear(
+    mode: &str,
+    build: &Value,
+    state: &Value,
+    evaluation: Option<&Value>,
+    references: &[SheetReference],
+    inventory_active: bool,
+    gear: &[crate::platform::game::equipment::CombatItem],
+) -> RuntimeStatistics {
+    use crate::platform::game::equipment;
+    let operational_build = inventory_active.then(|| equipment::effective_build(build, gear));
+    let mut statistics = super::runtime_statistics::project(
+        mode,
+        operational_build.as_ref().unwrap_or(build),
+        state,
+        evaluation,
+        references,
+    );
+    if inventory_active {
+        equipment::apply_statistics(&mut statistics, gear, evaluation, build);
+    }
+    statistics
+}
+
+pub(in crate::platform) struct CombatRuntime {
+    pub statistics: RuntimeStatistics,
+    pub state: Value,
+    pub report: Option<Value>,
+    pub references: Vec<SheetReference>,
+    pub bonus_options: Vec<String>,
+    pub movement_without_effects: Option<f64>,
+    pub revision: i32,
+    pub playable: bool,
+}
+
+pub(in crate::platform) async fn combat_runtime(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    actor: &crate::platform::game::GameActor,
+    character: Uuid,
+    write: bool,
+) -> Result<Option<CombatRuntime>> {
+    use crate::platform::game::equipment;
+    let lock = if write {
+        "FOR UPDATE OF c, s"
+    } else {
+        "FOR SHARE OF c, s"
+    };
+    let record: Option<(String, Value, Value, Option<Value>, i32, bool)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT s.mode,s.build,s.state,s.evaluation,s.revision,
+            c.status='active' AND COALESCE(l.death_state='alive',true)
+         FROM grimoria.character_sheets s
+         JOIN grimoria.characters c ON (c.campaign_id,c.id)=(s.campaign_id,s.character_id)
+         LEFT JOIN grimoria.character_sheet_lifecycle l ON l.character_id=c.id
+         WHERE s.campaign_id=$1 AND c.id=$2 AND ($3 OR s.account_id=$4) {lock}"
+        )))
+        .bind(campaign)
+        .bind(character)
+        .bind(actor.is_dm)
+        .bind(actor.account_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some((mode, build, state, report, revision, playable)) = record else {
+        return Ok(None);
+    };
+    let references =
+        sheet_references(tx, campaign, actor.account_id, actor.is_dm, character).await?;
+    let inventory = equipment::sheet_items(tx, campaign, character).await?;
+    let (active, gear) = equipment::combat_items(
+        tx,
+        campaign,
+        actor,
+        character,
+        &state,
+        &build,
+        &references,
+        &inventory,
+    )
+    .await?;
+    let mut statistics = statistics_with_gear(
+        &mode,
+        &build,
+        &state,
+        report.as_ref(),
+        &references,
+        active,
+        &gear,
+    );
+    let movement_without_effects = statistics
+        .values
+        .get("movement.walk")
+        .map(|stat| stat.value);
+    crate::platform::game::effects::apply_statistics(&mut statistics, &state, &references)?;
+    let bonus_options = equipment::bonus_action_options(&gear);
+    Ok(Some(CombatRuntime {
+        statistics,
+        state,
+        report,
+        references,
+        bonus_options,
+        movement_without_effects,
+        revision,
+        playable,
+    }))
 }
 
 pub(in crate::platform) async fn sheet_references(
@@ -375,6 +482,7 @@ pub(super) async fn project_state(
     )
     .await?
     .redact(state);
+    crate::platform::game::effects::redact_turn_anchors(state);
     Ok(())
 }
 

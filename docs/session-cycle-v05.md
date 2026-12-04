@@ -146,12 +146,12 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | RUL | [#101](https://github.com/ImJstNickDev/Grimoria/issues/101) · Rules · Motore risorse, consumi, recuperi e conversioni | Pool |
 | RUL | [#102](https://github.com/ImJstNickDev/Grimoria/issues/102) · Rules · Riposi dichiarati dal DM, recuperi e scelte contestuali | v0.5.2 |
 | RUL | [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Rules · Effetti e condizioni con modificatori effettivi | Pool |
-| RUL | [#104](https://github.com/ImJstNickDev/Grimoria/issues/104) · Rules · Scadenze degli effetti legate ai turni | Pool |
+| RUL | [#104](https://github.com/ImJstNickDev/Grimoria/issues/104) · Rules · Scadenze degli effetti legate ai turni | v0.5.8 |
 | RUL | [#381](https://github.com/ImJstNickDev/Grimoria/issues/381) · Rules · Fondare il registro verificabile di copertura | v0.5.0 |
 | RUL | [#383](https://github.com/ImJstNickDev/Grimoria/issues/383) · Rules · Tiri salvezza contro morte e stabilizzazione | Pool |
 | RUL | [#384](https://github.com/ImJstNickDev/Grimoria/issues/384) · Magia · Componenti, focus, modalità di lancio e metamagia | Pool |
 | RUL | [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Rules · Concentrazione e richieste automatiche di tiro | Pool |
-| RUL | [#386](https://github.com/ImJstNickDev/Grimoria/issues/386) · Rules · Consultazione armi e action economy dinamica | Pool |
+| RUL | [#386](https://github.com/ImJstNickDev/Grimoria/issues/386) · Rules · Consultazione armi e action economy dinamica | v0.5.8 |
 | RUL | [#387](https://github.com/ImJstNickDev/Grimoria/issues/387) · Rules · Completare e qualificare la copertura del corpus v0.5 | Pool |
 | INV | [#106](https://github.com/ImJstNickDev/Grimoria/issues/106) · Inventario · Assegnazioni DM di oggetti e valuta | v0.5.7 |
 | INV | [#107](https://github.com/ImJstNickDev/Grimoria/issues/107) · Economia · Entrate, uscite, conversioni e trasferimenti atomici | v0.5.7 |
@@ -160,13 +160,13 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | INV | [#110](https://github.com/ImJstNickDev/Grimoria/issues/110) · Inventario · Segreti, identificazione e rivelazioni di proprietà | v0.5.7 |
 | INV | [#388](https://github.com/ImJstNickDev/Grimoria/issues/388) · Inventario · Lista beni e equipaggiamento attivo | v0.5.7 |
 | INV | [#389](https://github.com/ImJstNickDev/Grimoria/issues/389) · Inventario · Uso, consumabili, cariche e sintonizzazione | v0.5.7 |
-| CMB | [#197](https://github.com/ImJstNickDev/Grimoria/issues/197) · Combat · Libreria incontri e combattimento senza VTT | Pool |
-| CMB | [#111](https://github.com/ImJstNickDev/Grimoria/issues/111) · Combat · Richiesta di iniziativa e risultati fisici | Pool |
-| CMB | [#112](https://github.com/ImJstNickDev/Grimoria/issues/112) · Combat · Turni, round, correzioni e avanzamento DM | Pool |
-| CMB | [#113](https://github.com/ImJstNickDev/Grimoria/issues/113) · Mantiene il titolo precedente | Pool |
-| CMB | [#114](https://github.com/ImJstNickDev/Grimoria/issues/114) · Mantiene il titolo precedente | Pool |
-| CMB | [#115](https://github.com/ImJstNickDev/Grimoria/issues/115) · Combat · Public, Discover, Hidden e stato qualitativo dei nemici | Pool |
-| CMB | [#390](https://github.com/ImJstNickDev/Grimoria/issues/390) · Combat · Workspace DM e barra contestuale player | Pool |
+| CMB | [#197](https://github.com/ImJstNickDev/Grimoria/issues/197) · Combat · Libreria incontri e combattimento senza VTT | v0.5.8 |
+| CMB | [#111](https://github.com/ImJstNickDev/Grimoria/issues/111) · Combat · Richiesta di iniziativa e risultati fisici | v0.5.8 |
+| CMB | [#112](https://github.com/ImJstNickDev/Grimoria/issues/112) · Combat · Turni, round, correzioni e avanzamento DM | v0.5.8 |
+| CMB | [#113](https://github.com/ImJstNickDev/Grimoria/issues/113) · Mantiene il titolo precedente | v0.5.8 |
+| CMB | [#114](https://github.com/ImJstNickDev/Grimoria/issues/114) · Mantiene il titolo precedente | v0.5.8 |
+| CMB | [#115](https://github.com/ImJstNickDev/Grimoria/issues/115) · Combat · Public, Discover, Hidden e stato qualitativo dei nemici | v0.5.8 |
+| CMB | [#390](https://github.com/ImJstNickDev/Grimoria/issues/390) · Combat · Workspace DM e barra contestuale player | v0.5.8 |
 | RTD | [#116](https://github.com/ImJstNickDev/Grimoria/issues/116) · RTDungeon · Chat privata con i Dungeon Master | v0.5.3 |
 | RTD | [#117](https://github.com/ImJstNickDev/Grimoria/issues/117) · RTDungeon · Diretta a destinatari scelti e Live Program | v0.5.3 |
 | RTD | [#118](https://github.com/ImJstNickDev/Grimoria/issues/118) · RTDungeon · Segreti e reveal configurabili | v0.5.5 |
@@ -186,7 +186,7 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | RTD | [#395](https://github.com/ImJstNickDev/Grimoria/issues/395) · RTDungeon · Block Editor guidato | v0.5.6 |
 | RTD | [#396](https://github.com/ImJstNickDev/Grimoria/issues/396) · RTDungeon · Node Editor avanzato | v0.5.6 |
 | RTD | [#397](https://github.com/ImJstNickDev/Grimoria/issues/397) · RTDungeon · Azioni di gioco dichiarative e conseguenze autorizzate | Pool |
-| CLK | [#105](https://github.com/ImJstNickDev/Grimoria/issues/105) · Rules · Sospendere gli effetti alla fine del combattimento | Pool |
+| CLK | [#105](https://github.com/ImJstNickDev/Grimoria/issues/105) · Rules · Sospendere gli effetti alla fine del combattimento | v0.5.8 |
 | CLK | [#398](https://github.com/ImJstNickDev/Grimoria/issues/398) · Game Clock · Tempo narrativo persistente della campagna | Pool |
 | CLK | [#399](https://github.com/ImJstNickDev/Grimoria/issues/399) · Game Clock · Proiezione precisa, generica o nascosta | Pool |
 | CLK | [#400](https://github.com/ImJstNickDev/Grimoria/issues/400) · Game Clock · Contesto ambientale indipendente dalle meccaniche | Pool |
@@ -204,3 +204,7 @@ La [milestone v0.5.6](https://github.com/ImJstNickDev/Grimoria/milestone/24) com
 ## Ottava release v0.5.7 · Inventory & Economy
 
 La selezione comprende #388, #389, #106–#110, #437 e #438. La consultazione delle armi copre la parte della #386 relativa alla scheda. Action economy, copertura integrale delle regole e conseguenze future restano rispettivamente nelle #386, #387 e #397. Dopo la selezione la Development Pool conta 33 issue. [Milestone v0.5.7](https://github.com/ImJstNickDev/Grimoria/milestone/25) · [Contratti operativi](inventory-economy.md) · [Evidenze della qualifica](evidenze/v057/README.md)
+
+## Nona release v0.5.8 · Combat & Encounters
+
+La selezione comprende #197, #111–#115, #390, #386, #104, #105 e la qualifica #440. Le due parti della #386 collegano la consultazione delle armi in Inventario al tracciamento delle disponibilità durante il turno. Dopo la selezione la Development Pool conta 23 issue. [Milestone v0.5.8](https://github.com/ImJstNickDev/Grimoria/milestone/26) · [Guida a Combattimento](combat-encounters.md)

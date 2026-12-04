@@ -98,6 +98,21 @@ docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
 
 Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
+### Aggiornare alla v0.5.8
+
+Ferma il servizio applicativo e salva insieme dump PostgreSQL, volume `media-data` e configurazione Compose. Conserva una copia verificata del backup v0.5.7. [Procedura di backup e ripristino](media.md#backup-e-ripristino)
+
+Imposta `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.8` in `.env`. Dalla directory di Compose esegui
+
+```sh
+docker compose pull
+docker compose up -d --wait
+docker compose ps -a
+docker compose logs migrate
+```
+
+Verifica l’uscita 0 di `migrate`, lo stato su `/health/ready` e la versione su `/api/v1/status`. Riapri una scheda con inventario ed effetti precedenti e verifica l’accesso alla Libreria incontri come Dungeon Master. Combat usa PostgreSQL e i volumi esistenti. Per ripristinare la v0.5.7 usa la sua immagine e il backup congiunto su volumi separati.
+
 ### Aggiornare alla v0.5.7
 
 Ferma il server applicativo e conserva dump PostgreSQL, volume `media-data` e configurazione Compose nello stesso backup. Imposta `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.7` nel file `.env`. [Procedura di backup e ripristino](media.md#backup-e-ripristino)

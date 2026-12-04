@@ -1,0 +1,298 @@
+use super::{model::*, *};
+use std::collections::BTreeSet;
+
+pub(super) async fn apply(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    c: &Command,
+) -> Result<()> {
+    let p = &c.payload;
+    let kind = c.kind.as_str();
+    if matches!(
+        kind,
+        "nextTurn" | "skipTurn" | "previousTurn" | "correctRound"
+    ) && s.enc.phase != Phase::Running
+    {
+        return Err(Problem::conflict("Avvia i turni prima di procedere."));
+    }
+    let mut detail = json!({});
+    match kind {
+        "requestInitiative" => initiative::request(tx, scope, s, p).await?,
+        "cancelInitiative" => {
+            if s.enc.phase != Phase::Initiative {
+                return Err(Problem::conflict("Nessuna raccolta aperta."));
+            }
+            initiative::retire(tx, scope.campaign, s).await?;
+            s.enc.phase = Phase::Preparation;
+            s.roll = None;
+        }
+        "initiative" => {
+            let id = required(p, "rowId")?;
+            let total: i32 = decode(p["total"].clone())?;
+            if let Some(roll) = s.roll
+                && s.enc.phase == Phase::Initiative
+            {
+                let targets = s.enc.row_mut(id)?.members.clone();
+                for m in targets {
+                    if let Some(cid) = uid(s.enc.participant(m)?, "characterId") {
+                        narrative_rolls::correct_initiative(
+                            tx,
+                            scope.campaign,
+                            scope.actor,
+                            c.command_id,
+                            (roll, cid),
+                            total,
+                        )
+                        .await?;
+                    }
+                }
+            }
+            s.enc.row_mut(id)?.total = Some(total);
+            s.enc.sort();
+            detail = json!({"rowId":id,"total":total});
+        }
+        "startTurns" => {
+            turns::start(tx, scope, s).await?;
+            initiative::retire(tx, scope.campaign, s).await?;
+        }
+        "nextTurn" | "skipTurn" => turns::advance(tx, scope, s, kind == "skipTurn").await?,
+        "previousTurn" => {
+            if !turns::move_cursor(tx, s, true).await? {
+                return Err(Problem::conflict("È il primo turno disponibile."));
+            }
+        }
+        "correctRound" => turns::correct_round(tx, s, decode(p["round"].clone())?).await?,
+        "reorder" => {
+            let ids: Vec<Uuid> = decode(p["rows"].clone())?;
+            if ids.len() != s.enc.rows.len()
+                || ids.iter().copied().collect::<BTreeSet<_>>()
+                    != s.enc.rows.iter().map(|r| r.id).collect()
+            {
+                return Err(Problem::bad(
+                    "L’ordine deve comprendere ogni riga una volta.",
+                ));
+            }
+            s.enc
+                .rows
+                .sort_by_key(|r| ids.iter().position(|v| *v == r.id));
+            detail = json!({"rows":ids});
+        }
+        "returnCreature" => {
+            let participant = required(p, "participantId")?;
+            let source = required(p, "sourceEncounterId")?;
+            library::return_creature(tx, scope, s, source, participant).await?;
+            assign_controller(tx, scope, s, p).await?;
+            detail = json!({"sourceEncounterId":source});
+        }
+        "control" => {
+            assign_controller(tx, scope, s, p).await?;
+            detail = json!({"controller":p["controller"]});
+        }
+        "reinforce" => {
+            if let Some(ids) = p.get("characters") {
+                let before = s.enc.participants.len();
+                for cid in decode::<Vec<Uuid>>(ids.clone())? {
+                    library::add_character(tx, scope.campaign, &mut s.enc, cid).await?;
+                }
+                library::record_character_entries(tx, s.enc.id, &s.enc.participants[before..])
+                    .await?;
+            }
+            let seeds = decode(p.get("creatures").cloned().unwrap_or(json!([])))?;
+            library::add_creatures(tx, scope.campaign, scope.actor, &mut s.enc, seeds).await?;
+        }
+        "remove" | "regroup" => {
+            let pid = required(p, "participantId")?;
+            let member = s.enc.participant(pid)?.clone();
+            let old = required(&member, "rowId")?;
+            if uid(p, "rowId") == Some(old) && kind == "regroup" {
+                return Err(Problem::bad("La creatura è già nel gruppo."));
+            }
+            if s.enc.current_row == Some(old) && s.enc.row_mut(old)?.members.len() == 1 {
+                return Err(Problem::conflict(
+                    "Avanza a un’altra riga o concludi l’incontro prima di rimuovere l’unico partecipante di turno.",
+                ));
+            }
+            if kind == "regroup" && member["kind"] == "character" && p.get("rowId").is_some() {
+                return Err(Problem::bad(
+                    "Associa le creature al turno del personaggio.",
+                ));
+            }
+            if kind == "remove" {
+                if uid(&member, "characterId").is_some() {
+                    close_character_entries(tx, s.enc.id, Some(pid)).await?;
+                }
+                let context = s.context(scope);
+                rules::suspend(tx, &context, &mut s.enc.participants, Some(pid)).await?;
+                if let Some(cid) = uid(&member, "characterId") {
+                    if let (Some(roll), Some(owner)) = (s.roll, uid(&member, "account")) {
+                        narrative_rolls::retire_run_rolls(tx, scope.campaign, owner, cid, &[roll])
+                            .await?;
+                    }
+                    for v in &mut s.enc.participants {
+                        if uid(v, "controller") == Some(cid) {
+                            v["controller"] = Value::Null;
+                        }
+                    }
+                }
+                s.enc.participants.retain(|v| uid(v, "id") != Some(pid));
+            }
+            s.enc.unlink(pid);
+            if kind == "regroup" {
+                let target = if let Some(row_id) = uid(p, "rowId") {
+                    s.enc.row_mut(row_id)?.members.push(pid);
+                    row_id
+                } else {
+                    let id = Uuid::new_v4();
+                    s.enc.rows.push(Row {
+                        id,
+                        name: member["name"].as_str().unwrap_or("Creatura").into(),
+                        total: None,
+                        members: vec![pid],
+                    });
+                    id
+                };
+                s.enc
+                    .participants
+                    .iter_mut()
+                    .find(|v| uid(v, "id") == Some(pid))
+                    .unwrap()["rowId"] = json!(target);
+            }
+            detail = json!({"participantId":pid,"name":member["name"]});
+        }
+        "visibility" | "rename" => {
+            let pid = required(p, "participantId")?;
+            let member = s
+                .enc
+                .participants
+                .iter_mut()
+                .find(|v| uid(v, "id") == Some(pid))
+                .ok_or_else(Problem::missing)?;
+            if kind == "visibility" {
+                let v: Visibility = decode(p["visibility"].clone())?;
+                member["visibility"] = json!(v);
+            } else {
+                if member["kind"] == "character" {
+                    return Err(Problem::bad(
+                        "Il nome del personaggio proviene dalla scheda.",
+                    ));
+                }
+                let name = p["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty() && n.chars().count() <= 140)
+                    .ok_or_else(|| Problem::bad("Indica un nome della creatura."))?;
+                member["name"] = json!(name);
+                let row = required(member, "rowId")?;
+                let row = s.enc.row_mut(row)?;
+                if row.members.len() == 1 {
+                    row.name = name.into();
+                }
+            }
+            detail = json!({"participantId":pid});
+        }
+        "setMode" => {
+            s.enc.mode = decode(p["mode"].clone())?;
+            detail = json!({"mode":s.enc.mode});
+        }
+        "conclude" => {
+            finish(tx, scope, s).await?;
+        }
+        "creatureHp" | "creatureLife" | "condition" | "economy" | "configureEconomy"
+        | "anchorEffect" | "resumeEffect" | "endEffect" => {
+            let context = s.context(scope);
+            let observed = if matches!(kind, "creatureHp" | "creatureLife") {
+                let pid = required(p, "participantId")?;
+                let old = s.enc.participant(pid)?;
+                (old["hp"].as_i64().unwrap_or(0) > 0 && old["visibility"]["health"] == true)
+                    .then(|| (pid, old["hp"].clone(), old["maxHp"].clone()))
+            } else {
+                None
+            };
+            detail = rules::command(tx, &context, &mut s.enc.participants, kind, p.clone()).await?;
+            if let Some((pid, hp, max)) = observed {
+                let subject = s
+                    .enc
+                    .participants
+                    .iter_mut()
+                    .find(|p| uid(p, "id") == Some(pid))
+                    .ok_or_else(Problem::missing)?;
+                if subject["hp"] == 0 {
+                    subject["lastObservedHealth"] = json!({"hp":hp,"maxHp":max});
+                }
+            }
+        }
+        _ => return Err(Problem::bad("Comando dell’incontro sconosciuto.")),
+    }
+    if let Some(action) = detail.get("operation").cloned() {
+        detail["action"] = action;
+    }
+    if let Some(pid) = uid(p, "participantId") {
+        detail["participantId"] = json!(pid);
+        if let Ok(subject) = s.enc.participant(pid) {
+            detail["name"] = subject["name"].clone();
+        }
+    }
+    detail["operation"] = json!(kind);
+    detail["round"] = json!(s.enc.round);
+    scope.log(tx, s, "combat.command", detail).await
+}
+pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    close_character_entries(tx, s.enc.id, None).await?;
+    let context = s.context(scope);
+    rules::suspend(tx, &context, &mut s.enc.participants, None).await?;
+    initiative::retire(tx, scope.campaign, s).await?;
+    s.enc.phase = Phase::Concluded;
+    s.enc.current_row = None;
+    Ok(())
+}
+
+async fn close_character_entries(
+    tx: &mut Tx<'_>,
+    encounter: Uuid,
+    participant: Option<Uuid>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE grimoria.combat_character_participations SET left_at=statement_timestamp()
+         WHERE encounter_id=$1 AND left_at IS NULL AND ($2::uuid IS NULL OR participant_id=$2)",
+    )
+    .bind(encounter)
+    .bind(participant)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn assign_controller(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    payload: &Value,
+) -> Result<()> {
+    let pid = required(payload, "participantId")?;
+    let controller: Option<Uuid> = decode(payload["controller"].clone())?;
+    if let Some(cid) = controller {
+        let eligible = projection::viewers(tx, scope.campaign)
+            .await?
+            .into_iter()
+            .any(|v| v.character == cid && projection::enrolled(s, &v));
+        if !eligible {
+            return Err(Problem::bad(
+                "Seleziona un personaggio attivo dell’incontro.",
+            ));
+        }
+    }
+    let creature = s
+        .enc
+        .participants
+        .iter_mut()
+        .find(|p| uid(p, "id") == Some(pid))
+        .ok_or_else(Problem::missing)?;
+    if creature["kind"] == "character" {
+        return Err(Problem::bad(
+            "Il controllo del personaggio proviene dalla campagna.",
+        ));
+    }
+    creature["controller"] = json!(controller);
+    Ok(())
+}

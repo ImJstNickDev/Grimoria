@@ -1,0 +1,55 @@
+# Combattimento e incontri
+
+## Preparare la sessione
+
+Il Dungeon Master apre **Combattimento → Libreria** anche a sessione chiusa. Crea un incontro, sceglie il titolo e annota ciò che gli servirà al tavolo. Può cercare nel Compendium fra creature e PNG, usare una definizione Homebrew pubblicata nel catalogo oppure preparare una creatura improvvisata. Per distinguere tre miniature può assegnare un nome a ciascun esemplare. PF iniziali, visibilità, associazione a un controllore e gruppi si configurano nella preparazione.
+
+Per un’imboscata, aggiungi un capitano e tre sentinelle. Assegna alle sentinelle lo stesso gruppo di iniziativa. Il capitano ha una riga propria. Seleziona **Discover** e scegli quali identità e informazioni sulla salute i giocatori potranno vedere. Salva. La duplicazione crea una nuova definizione. All’avvio di ciascuna istanza il server registra la revisione scelta e assegna nuovi identificatori alle creature. Puoi quindi preparare una variante in Libreria mentre conduci l’originale.
+
+## Tirare iniziativa
+
+Apri la sessione, seleziona i personaggi presenti e avvia l’incontro. **Tirate iniziativa** apre la richiesta di tiro fisico di RTDungeon. Il giocatore inserisce il totale già modificato. Con 14 sul dado e +2 di iniziativa comunica **16**. Il Dungeon Master può inserire il risultato di chi è offline, correggere un totale, risolvere un pareggio cambiando l’ordine oppure annullare la raccolta. All’avvio dei turni le richieste ancora pendenti vengono ritirate.
+
+Un famiglio può condividere la riga del controllore oppure avere un turno indipendente. In entrambi i casi conserva PF, effetti e disponibilità propri. Per una creatura con limiti particolari il Dungeon Master consulta la fonte e configura le restrizioni pertinenti.
+
+## Condurre l’incontro
+
+**Incontro attivo** raccoglie iniziativa, dettaglio del partecipante e registro. Espandi le sentinelle e selezionane una per registrare i danni a quella miniatura. La selezione rimane indipendente dal turno attivo. I personaggi fanno riferimento alla scheda corrente, comprese le modifiche a PF, equipaggiamento ed effetti. Per le creature il dettaglio usa lo stat block della revisione scelta. Le sezioni disponibili dipendono dai dati del manuale.
+
+Soltanto il Dungeon Master usa **Prossimo turno**, corregge l’ordine o conclude il combattimento. L’inizio di un giro incrementa il round. Un rinforzo collocato dopo il turno corrente può agire nello stesso giro se la sua riga deve ancora agire. Una riga inserita prima del cursore attende il giro seguente. **Salta** omette l’attivazione della prossima riga. Una riga già visitata conserva la propria attivazione anche se viene riordinata. Se modifichi un gruppo mentre agisce, la finestra già iniziata e le sue scadenze di fine turno restano legate ai membri che l’hanno aperta. Il nuovo gruppo stabilisce le finestre successive.
+
+**Turno precedente** riporta il cursore su una visita registrata. Prossimo turno ripercorre le visite fino a quella corrente prima di aprirne una nuova. Il registro conserva la correzione. PF, cariche, oggetti consumati e disponibilità già utilizzate mantengono il valore consolidato. Per correggere uno di questi valori il Dungeon Master usa il relativo comando. La chiusura della sessione conclude anche l’incontro aperto.
+
+Il Registro include i cambiamenti di PF, stato vitale, risorse e Ispirazione eroica registrati sulla scheda durante la partecipazione del personaggio nella stessa sessione. Se il personaggio viene rimosso e poi rientra, gli eventi del periodo di assenza restano nella cronologia di gioco. Il registro dell’incontro resta consultabile dopo la conclusione.
+
+## Visibilità al tavolo
+
+| Modalità | Ordine sul dispositivo del giocatore |
+| --- | --- |
+| Public | Mostra da subito le righe ammesse dalla visibilità del singolo partecipante. |
+| Discover | Mostra ciascuna creatura ammessa al primo turno effettivo. Il server conserva la scoperta anche dopo una disconnessione o una correzione del cursore. |
+| Hidden | Mostra i personaggi e le creature controllate pertinenti. Le transizioni fra due righe entrambe riservate non aggiungono segnaposto o posizioni alla lista. |
+
+Il Dungeon Master può divulgare separatamente identità, iniziativa, salute qualitativa, condizioni e morte. Per una creatura con 36 PF massimi, **In salute** inizia a 25, **Ferito** comprende da 13 a 24 e **Morente** da 1 a 12. A zero PF il giocatore può continuare a vedere l’ultimo stato osservabile. **Morto** richiede la decisione esplicita del Dungeon Master e il relativo permesso di visibilità. Le qualifiche della salute servono a descrivere la scena al tavolo.
+
+## Il turno del giocatore
+
+La barra sopra la navigazione presenta il turno corrente autorizzato. Espandila per consultare le righe visibili e le disponibilità del personaggio o della creatura controllata. Il tracciamento è facoltativo. Per esempio puoi registrare parte del movimento dopo avere spostato fisicamente la miniatura. La reazione è utilizzabile anche durante il turno altrui, se la fonte la consente. Si ripristina nella finestra del partecipante. La scheda continua a mostrare le statistiche effettive delle armi. Bersagli, dadi e risultati degli attacchi si risolvono al tavolo.
+
+## Durata degli effetti
+
+Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.
+
+A fine incontro il conteggio si sospende. La scheda mostra **Attivo**. Il residuo resta nel database anche dopo una notte o un riavvio. All’incontro successivo il Dungeon Master seleziona gli effetti da riprendere e verifica l’ancoraggio. La ripresa mantiene i round residui e i contributi già applicati. La rimozione di un partecipante che fungeva da ancoraggio sospende il conteggio interessato. Per gli effetti preesistenti privi di durata registrata il Dungeon Master può indicare il residuo e l’ancoraggio quando li conosce.
+
+Per ritrovare la stessa civetta ferita un’altra sera, usa **Rinforzi → Richiama una creatura** e scegli la sua partecipazione più recente. Ritrovi PF, effetti sospesi e configurazione. Il Dungeon Master assegna la nuova iniziativa, decide chi la controlla e cosa divulgare. Può poi riprendere i singoli conteggi. Un nuovo esemplare aggiunto dalla Libreria parte invece dai valori della definizione.
+
+## Contratti di integrazione
+
+Le definizioni revisionate appartengono alla campagna. Un solo incontro può essere aperto per campagna e richiede una sessione attiva. L’istanza registra ordine, gruppi, partecipanti, visite e transizioni in PostgreSQL. Il limite è di 150 partecipanti. Una transizione effettiva identifica incontro, giro interno, partecipante e confine di inizio o fine. La correzione del numero di round visualizzato conserva questa identità. Il registro degli eventi conserva autore e correlazione del comando.
+
+Le mutazioni usano `commandId`, sessione attesa, epoca di membership e revisione. I due Dungeon Master vedono un conflitto esplicito quando intervengono sulla medesima revisione. La spesa del giocatore usa la revisione delle proprie disponibilità. Il server confronta la proiezione autorizzata prima e dopo la mutazione e inserisce nell’outbox le invalidazioni pertinenti. A riconnessione il client rilegge l’incontro. Il registro completo e i riferimenti ai manuali sono riservati al Dungeon Master.
+
+Il futuro VTT potrà associare un token alla coppia incontro–partecipante. Il collegamento alla scheda individua il Character Runtime autorevole. Director e Narrative Engine potranno invocare gli stessi comandi autorizzati. Le integrazioni di Magia e Concentrazione potranno usare i confini di turno pertinenti alle rispettive fonti. La Timeline generale potrà leggere gli eventi autorizzati. Il Game Clock e la timeline multimediale di Live hanno domini temporali indipendenti.
+
+[Qualifica degli incontri, dispositivi e misure](evidenze/v058/README.md) · [Meccaniche qualificate per edizione](../contracts/rules/README.md)

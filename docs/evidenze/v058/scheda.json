@@ -1,0 +1,594 @@
+{
+  "hp": {
+    "057": {
+      "browser": "159.0.8154.6",
+      "host": {
+        "kernel": "7.3.6-zen1-2-zen",
+        "cpu": "Intel(R) Core(TM) Ultra 9 275HX",
+        "logicalCpus": 24,
+        "ramBytes": 33034809344
+      },
+      "network": "loopback HTTP/WS",
+      "operation": "setCurrent",
+      "trials": 60,
+      "warmup": 2,
+      "combatProjectionReads": 0,
+      "metrics": {
+        "userDispatchMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.2,
+          "min": 0,
+          "max": 0.3
+        },
+        "responseMs": {
+          "count": 60,
+          "p50": 14,
+          "p95": 19.6,
+          "min": 10.8,
+          "max": 25.9
+        },
+        "localRenderMs": {
+          "count": 60,
+          "p50": 11.4,
+          "p95": 21.9,
+          "min": 5.3,
+          "max": 24.1
+        },
+        "localMs": {
+          "count": 60,
+          "p50": 26,
+          "p95": 36.5,
+          "min": 20,
+          "max": 40.9
+        },
+        "peerMs": {
+          "count": 60,
+          "p50": 76.5,
+          "p95": 92,
+          "min": 62.4,
+          "max": 105
+        },
+        "invalidationMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.1,
+          "min": 0,
+          "max": 0.2
+        },
+        "projectionDispatchMs": {
+          "count": 60,
+          "p50": 2,
+          "p95": 3.1,
+          "min": 1.2,
+          "max": 18.5
+        },
+        "projectionHttpMs": {
+          "count": 60,
+          "p50": 33.4,
+          "p95": 43.6,
+          "min": 24.5,
+          "max": 47.2
+        },
+        "peerRenderMs": {
+          "count": 60,
+          "p50": 22.6,
+          "p95": 33.2,
+          "min": 3.1,
+          "max": 38.2
+        },
+        "commandReceiveMs": {
+          "count": 60,
+          "p50": 1.158,
+          "p95": 1.489,
+          "min": 0.924,
+          "max": 1.583
+        },
+        "commandExecuteMs": {
+          "count": 60,
+          "p50": 4.948,
+          "p95": 10.241,
+          "min": 2.357,
+          "max": 15.844
+        },
+        "outboxAppendMs": {
+          "count": 60,
+          "p50": 1.129,
+          "p95": 2.315,
+          "min": 0.482,
+          "max": 4.111
+        },
+        "commitMs": {
+          "count": 60,
+          "p50": 6.224,
+          "p95": 7.001,
+          "min": 5.246,
+          "max": 10.576
+        },
+        "commitToDeliveryMs": {
+          "count": 60,
+          "p50": 0.229,
+          "p95": 0.393,
+          "min": -0.255,
+          "max": 0.554
+        },
+        "deliveryAuthorizationMs": {
+          "count": 60,
+          "p50": 1.538,
+          "p95": 3.58,
+          "min": 0.555,
+          "max": 4.485
+        },
+        "outboxReadMs": {
+          "count": 60,
+          "p50": 2.205,
+          "p95": 5.138,
+          "min": 0.895,
+          "max": 6.349
+        },
+        "emitAuthorizationMs": {
+          "count": 60,
+          "p50": 0.818,
+          "p95": 1.543,
+          "min": 0.473,
+          "max": 2.987
+        },
+        "socketTransportMs": {
+          "count": 60,
+          "p50": 0.399,
+          "p95": 0.811,
+          "min": 0.226,
+          "max": 1.405
+        }
+      },
+      "reconnect": {
+        "verifiedRevision": 125,
+        "reopenedMagic": false,
+        "onlineToRenderMs": 68.300048828125
+      }
+    },
+    "058": {
+      "browser": "159.0.8154.6",
+      "host": {
+        "kernel": "7.3.6-zen1-2-zen",
+        "cpu": "Intel(R) Core(TM) Ultra 9 275HX",
+        "logicalCpus": 24,
+        "ramBytes": 33034809344
+      },
+      "network": "loopback HTTP/WS",
+      "operation": "setCurrent",
+      "trials": 60,
+      "warmup": 2,
+      "combatProjectionReads": 0,
+      "metrics": {
+        "userDispatchMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.2,
+          "min": 0,
+          "max": 0.3
+        },
+        "responseMs": {
+          "count": 60,
+          "p50": 14.9,
+          "p95": 21.1,
+          "min": 10.9,
+          "max": 24.9
+        },
+        "localRenderMs": {
+          "count": 60,
+          "p50": 11.1,
+          "p95": 21.6,
+          "min": 5.9,
+          "max": 23.6
+        },
+        "localMs": {
+          "count": 60,
+          "p50": 25.7,
+          "p95": 35.9,
+          "min": 21.5,
+          "max": 40.6
+        },
+        "peerMs": {
+          "count": 60,
+          "p50": 80.1,
+          "p95": 91.9,
+          "min": 69.8,
+          "max": 107.8
+        },
+        "invalidationMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.2,
+          "min": 0,
+          "max": 0.2
+        },
+        "projectionDispatchMs": {
+          "count": 60,
+          "p50": 2.1,
+          "p95": 2.7,
+          "min": 1.1,
+          "max": 3.3
+        },
+        "projectionHttpMs": {
+          "count": 60,
+          "p50": 32.8,
+          "p95": 44.7,
+          "min": 26.1,
+          "max": 56.2
+        },
+        "peerRenderMs": {
+          "count": 60,
+          "p50": 24.5,
+          "p95": 33.2,
+          "min": 13.9,
+          "max": 39.8
+        },
+        "commandReceiveMs": {
+          "count": 60,
+          "p50": 1.05,
+          "p95": 1.303,
+          "min": 0.791,
+          "max": 1.489
+        },
+        "commandExecuteMs": {
+          "count": 60,
+          "p50": 5.49,
+          "p95": 9.105,
+          "min": 2.592,
+          "max": 13.718
+        },
+        "outboxAppendMs": {
+          "count": 60,
+          "p50": 1.245,
+          "p95": 3.184,
+          "min": 0.469,
+          "max": 3.64
+        },
+        "commitMs": {
+          "count": 60,
+          "p50": 6.242,
+          "p95": 6.762,
+          "min": 4.921,
+          "max": 7.067
+        },
+        "commitToDeliveryMs": {
+          "count": 60,
+          "p50": 0.236,
+          "p95": 0.425,
+          "min": -0.905,
+          "max": 2.993
+        },
+        "deliveryAuthorizationMs": {
+          "count": 60,
+          "p50": 1.689,
+          "p95": 3.641,
+          "min": 0.552,
+          "max": 4.129
+        },
+        "outboxReadMs": {
+          "count": 60,
+          "p50": 2.37,
+          "p95": 3.952,
+          "min": 0.615,
+          "max": 4.599
+        },
+        "emitAuthorizationMs": {
+          "count": 60,
+          "p50": 0.842,
+          "p95": 1.746,
+          "min": 0.428,
+          "max": 2.252
+        },
+        "socketTransportMs": {
+          "count": 60,
+          "p50": 0.459,
+          "p95": 0.852,
+          "min": 0.261,
+          "max": 1.146
+        }
+      },
+      "reconnect": {
+        "verifiedRevision": 125,
+        "reopenedMagic": false,
+        "onlineToRenderMs": 59.300048828125
+      }
+    }
+  },
+  "slot": {
+    "057": {
+      "browser": "159.0.8154.6",
+      "host": {
+        "kernel": "7.3.6-zen1-2-zen",
+        "cpu": "Intel(R) Core(TM) Ultra 9 275HX",
+        "logicalCpus": 24,
+        "ramBytes": 33034809344
+      },
+      "network": "loopback HTTP/WS",
+      "operation": "spendResource",
+      "trials": 60,
+      "warmup": 2,
+      "combatProjectionReads": 0,
+      "metrics": {
+        "userDispatchMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.2,
+          "min": 0,
+          "max": 0.3
+        },
+        "responseMs": {
+          "count": 60,
+          "p50": 17.6,
+          "p95": 23.9,
+          "min": 13.3,
+          "max": 30.5
+        },
+        "localRenderMs": {
+          "count": 60,
+          "p50": 60.2,
+          "p95": 73.7,
+          "min": 40.3,
+          "max": 83
+        },
+        "localMs": {
+          "count": 60,
+          "p50": 78.7,
+          "p95": 96.9,
+          "min": 58.4,
+          "max": 101.7
+        },
+        "peerMs": {
+          "count": 60,
+          "p50": 75.3,
+          "p95": 91.3,
+          "min": 52.4,
+          "max": 115.2
+        },
+        "invalidationMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.2,
+          "min": 0,
+          "max": 0.2
+        },
+        "projectionDispatchMs": {
+          "count": 60,
+          "p50": 1.9,
+          "p95": 2.7,
+          "min": 1.2,
+          "max": 3.3
+        },
+        "projectionHttpMs": {
+          "count": 60,
+          "p50": 32.1,
+          "p95": 42,
+          "min": 24.5,
+          "max": 56.8
+        },
+        "peerRenderMs": {
+          "count": 60,
+          "p50": 13.6,
+          "p95": 23,
+          "min": 2.4,
+          "max": 26
+        },
+        "commandReceiveMs": {
+          "count": 60,
+          "p50": 1.201,
+          "p95": 1.411,
+          "min": 0.905,
+          "max": 1.578
+        },
+        "commandExecuteMs": {
+          "count": 60,
+          "p50": 7.221,
+          "p95": 12.808,
+          "min": 4.133,
+          "max": 18.109
+        },
+        "outboxAppendMs": {
+          "count": 60,
+          "p50": 1.052,
+          "p95": 2.477,
+          "min": 0.508,
+          "max": 3.924
+        },
+        "commitMs": {
+          "count": 60,
+          "p50": 7.55,
+          "p95": 8.63,
+          "min": 4.818,
+          "max": 9.278
+        },
+        "commitToDeliveryMs": {
+          "count": 60,
+          "p50": 0.236,
+          "p95": 0.37,
+          "min": -0.498,
+          "max": 0.471
+        },
+        "deliveryAuthorizationMs": {
+          "count": 60,
+          "p50": 1.734,
+          "p95": 3.444,
+          "min": 0.582,
+          "max": 4.328
+        },
+        "outboxReadMs": {
+          "count": 60,
+          "p50": 2.735,
+          "p95": 6.011,
+          "min": 0.445,
+          "max": 51.484
+        },
+        "emitAuthorizationMs": {
+          "count": 60,
+          "p50": 0.974,
+          "p95": 3.41,
+          "min": 0.424,
+          "max": 40.344
+        },
+        "socketTransportMs": {
+          "count": 60,
+          "p50": 0.372,
+          "p95": 0.943,
+          "min": 0.199,
+          "max": 1.163
+        }
+      },
+      "reconnect": {
+        "verifiedRevision": 125,
+        "reopenedMagic": false,
+        "onlineToRenderMs": 71.099853515625
+      }
+    },
+    "058": {
+      "browser": "159.0.8154.6",
+      "host": {
+        "kernel": "7.3.6-zen1-2-zen",
+        "cpu": "Intel(R) Core(TM) Ultra 9 275HX",
+        "logicalCpus": 24,
+        "ramBytes": 33034809344
+      },
+      "network": "loopback HTTP/WS",
+      "operation": "spendResource",
+      "trials": 60,
+      "warmup": 2,
+      "combatProjectionReads": 0,
+      "metrics": {
+        "userDispatchMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.2,
+          "min": 0,
+          "max": 0.2
+        },
+        "responseMs": {
+          "count": 60,
+          "p50": 18.5,
+          "p95": 23.2,
+          "min": 12.5,
+          "max": 26.1
+        },
+        "localRenderMs": {
+          "count": 60,
+          "p50": 60.2,
+          "p95": 71.8,
+          "min": 45.5,
+          "max": 81.6
+        },
+        "localMs": {
+          "count": 60,
+          "p50": 79.5,
+          "p95": 94.8,
+          "min": 62.5,
+          "max": 99.2
+        },
+        "peerMs": {
+          "count": 60,
+          "p50": 74,
+          "p95": 94.3,
+          "min": 60,
+          "max": 147.5
+        },
+        "invalidationMs": {
+          "count": 60,
+          "p50": 0.1,
+          "p95": 0.2,
+          "min": 0,
+          "max": 0.2
+        },
+        "projectionDispatchMs": {
+          "count": 60,
+          "p50": 2.1,
+          "p95": 3,
+          "min": 1.1,
+          "max": 3.3
+        },
+        "projectionHttpMs": {
+          "count": 60,
+          "p50": 33.9,
+          "p95": 46.5,
+          "min": 26.2,
+          "max": 50.4
+        },
+        "peerRenderMs": {
+          "count": 60,
+          "p50": 12.6,
+          "p95": 21.8,
+          "min": 1.4,
+          "max": 73.7
+        },
+        "commandReceiveMs": {
+          "count": 60,
+          "p50": 1.24,
+          "p95": 1.588,
+          "min": 0.957,
+          "max": 1.706
+        },
+        "commandExecuteMs": {
+          "count": 60,
+          "p50": 8.19,
+          "p95": 12.616,
+          "min": 4.693,
+          "max": 15.465
+        },
+        "outboxAppendMs": {
+          "count": 60,
+          "p50": 1.38,
+          "p95": 2.915,
+          "min": 0.504,
+          "max": 3.47
+        },
+        "commitMs": {
+          "count": 60,
+          "p50": 6.868,
+          "p95": 8.179,
+          "min": 4.754,
+          "max": 9.716
+        },
+        "commitToDeliveryMs": {
+          "count": 60,
+          "p50": 0.258,
+          "p95": 0.59,
+          "min": -0.125,
+          "max": 2.139
+        },
+        "deliveryAuthorizationMs": {
+          "count": 60,
+          "p50": 1.998,
+          "p95": 2.774,
+          "min": 0.719,
+          "max": 4.248
+        },
+        "outboxReadMs": {
+          "count": 60,
+          "p50": 2.348,
+          "p95": 4.357,
+          "min": 1.066,
+          "max": 8.107
+        },
+        "emitAuthorizationMs": {
+          "count": 60,
+          "p50": 0.888,
+          "p95": 1.958,
+          "min": 0.318,
+          "max": 2.738
+        },
+        "socketTransportMs": {
+          "count": 60,
+          "p50": 0.371,
+          "p95": 0.656,
+          "min": 0.205,
+          "max": 1.058
+        }
+      },
+      "reconnect": {
+        "verifiedRevision": 125,
+        "reopenedMagic": false,
+        "onlineToRenderMs": 57.199951171875
+      }
+    }
+  }
+}

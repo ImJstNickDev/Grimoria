@@ -1,7 +1,7 @@
 import type { Campaign, Person } from './api';
 import type { NavigationDestination } from '../ui/HorizontalNavigation.svelte';
 
-export type CampaignPage = 'live' | 'rtdungeon' | 'program' | 'characters' | 'people' | 'invites' | 'assets' | 'compendium' | 'settings' | 'audit';
+export type CampaignPage = 'live' | 'rtdungeon' | 'program' | 'characters' | 'people' | 'invites' | 'assets' | 'compendium' | 'combat' | 'settings' | 'audit';
 
 type Page = { id: CampaignPage; label: string };
 type CampaignContext = Pick<Campaign, 'role' | 'capabilities'>;
@@ -21,11 +21,14 @@ export function campaignPages(campaign: CampaignContext, modules: readonly Modul
   if (invitePlayers || inviteDungeonMasters) pages.push({id: 'invites', label: 'Inviti'});
   if (modules.some(module => module.available && module.page === 'assets')) pages.push({id: 'assets', label: 'Allegati'});
   if (modules.some(module => module.available && module.page === 'compendium')) pages.push({id: 'compendium', label: 'Compendium'});
-  if (campaign.role === 'dm') pages.push({id: 'settings', label: 'Impostazioni'}, {id: 'audit', label: 'Registro'});
+  if (campaign.role === 'dm') {
+    pages.splice(1, 0, {id: 'combat', label: 'Combattimento'});
+    pages.push({id: 'settings', label: 'Impostazioni'}, {id: 'audit', label: 'Registro'});
+  }
   return pages;
 }
 
-export function campaignNavigation(campaign: CampaignContext, modules: readonly Module[]): {
+export function campaignNavigation(campaign: CampaignContext, modules: readonly Module[], compactCombat = false): {
   pages: Page[];
   primary: NavigationDestination<CampaignPage>[];
   secondary: Page[];
@@ -44,7 +47,8 @@ export function campaignNavigation(campaign: CampaignContext, modules: readonly 
       secondary: pages.filter(({id}) => id !== 'characters' && id !== 'rtdungeon' && id !== 'program'),
     };
   }
-  const secondary = pages.filter(({id}) => id === 'invites' || id === 'settings' || id === 'audit');
+  const secondary = pages.filter(({id}) => compactCombat ? id !== 'live' && id !== 'combat'
+    : id === 'invites' || id === 'settings' || id === 'audit');
   return {pages, primary: pages.filter(page => !secondary.includes(page)), secondary};
 }
 

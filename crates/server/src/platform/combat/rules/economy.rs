@@ -1,0 +1,678 @@
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_resets_turn_pools_and_preserves_encounter_capacity() {
+        let mut economy = Economy::default();
+        economy.pools.push(Pool {
+            id: "surge".into(),
+            kind: Kind::Capacity,
+            label: "Capacità".into(),
+            maximum: 2,
+            source: None,
+            restrictions: vec![],
+            reset: Reset::Encounter,
+        });
+        economy.used.extend([
+            ("reaction".into(), 1),
+            ("action".into(), 1),
+            ("surge".into(), 1),
+        ]);
+        assert_eq!(economy.used.get("reaction"), Some(&1));
+        economy.reset_start();
+        assert_eq!(economy.used.get("reaction"), None);
+        assert_eq!(economy.used.get("action"), None);
+        assert_eq!(economy.used.get("surge"), Some(&1));
+    }
+
+    #[test]
+    fn rejoined_creature_keeps_only_manual_capacity_and_loses_previous_dash() {
+        let mut economy = Economy::default();
+        for (id, reset) in [
+            ("ward", Reset::Manual),
+            ("surge", Reset::Encounter),
+            ("legendary", Reset::StartTurn),
+        ] {
+            economy.pools.push(Pool {
+                id: id.into(),
+                kind: Kind::Capacity,
+                label: id.into(),
+                maximum: 2,
+                source: None,
+                restrictions: vec![],
+                reset,
+            });
+        }
+        economy.used.extend([
+            ("ward".into(), 1),
+            ("surge".into(), 1),
+            ("legendary".into(), 1),
+            ("movement".into(), 15),
+        ]);
+        economy.dash.insert("action".into(), 1);
+        economy.reset_encounter();
+        assert_eq!(economy.pools.len(), 3);
+        assert_eq!(economy.used, BTreeMap::from([("ward".into(), 1)]));
+        assert!(economy.dash.is_empty());
+    }
+
+    #[test]
+    fn resolved_speed_restrictions_and_sources_are_independent() {
+        let economy = Economy::default();
+        let mut tags = Tags::default();
+        tags.slow = true;
+        let pools = economy.resolve(20, &tags, None, false);
+        assert_eq!(
+            pools
+                .iter()
+                .find(|pool| pool.id == "movement")
+                .unwrap()
+                .maximum,
+            20
+        );
+        assert_eq!(
+            pools
+                .iter()
+                .find(|pool| pool.id == "reaction")
+                .unwrap()
+                .maximum,
+            0
+        );
+        assert_eq!(
+            pools
+                .iter()
+                .find(|pool| pool.id == "action")
+                .unwrap()
+                .maximum,
+            1
+        );
+        assert!(pools.iter().all(|pool| pool.id != "haste"));
+    }
+
+    #[test]
+    fn an_out_of_turn_reaction_stays_spent_until_its_own_start() {
+        let mut economy = Economy::default();
+        let tags = Tags::default();
+        let window = Window {
+            running: true,
+            own_turn: false,
+            playable: true,
+            speed: 30,
+            speed_without_effects: 30,
+            tags: &tags,
+            surge: None,
+            bonus_options: &[],
+        };
+        let movement = |pool_id| Movement {
+            participant_id: Uuid::nil(),
+            pool_id,
+            operation: Operation::Spend,
+            reason: None,
+            amount: 1,
+            confirm: false,
+            choice: None,
+        };
+        assert!(
+            economy
+                .apply(movement("action".into()), &window, false)
+                .is_err()
+        );
+        economy
+            .apply(movement("reaction".into()), &window, false)
+            .unwrap();
+        assert!(
+            economy
+                .apply(movement("reaction".into()), &window, false)
+                .is_err()
+        );
+        economy.reset_start();
+        economy
+            .apply(movement("reaction".into()), &window, false)
+            .unwrap();
+    }
+
+    #[test]
+    fn manual_speed_and_assisted_confirmation_are_distinct() {
+        let tags = Tags {
+            no_movement: true,
+            ..Tags::default()
+        };
+        let mut economy = Economy::default();
+        let window = Window {
+            running: true,
+            own_turn: true,
+            playable: true,
+            speed: 0,
+            speed_without_effects: 30,
+            tags: &tags,
+            surge: None,
+            bonus_options: &[],
+        };
+        let walk = |view: Value| {
+            view["pools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|pool| pool["id"] == "movement")
+                .unwrap()["maximum"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(walk(economy.view(&window)), 0);
+        economy.mode = Mode::Manual;
+        assert_eq!(walk(economy.view(&window)), 30);
+        economy.mode = Mode::Assisted;
+        let movement = |confirm| Movement {
+            participant_id: Uuid::nil(),
+            pool_id: "action".into(),
+            operation: Operation::Spend,
+            reason: None,
+            amount: 1,
+            confirm,
+            choice: None,
+        };
+        assert!(economy.apply(movement(false), &window, false).is_err());
+        economy.apply(movement(true), &window, false).unwrap();
+    }
+}
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use grimoria_compendium::hit_points::Mode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::platform::{Problem, Result, game::effects::combat::Tags};
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Kind {
+    Action,
+    BonusAction,
+    Reaction,
+    Movement,
+    Capacity,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Reset {
+    StartTurn,
+    Encounter,
+    Manual,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pool {
+    id: String,
+    kind: Kind,
+    label: String,
+    maximum: u32,
+    source: Option<String>,
+    #[serde(default)]
+    restrictions: Vec<String>,
+    reset: Reset,
+}
+
+impl Pool {
+    fn core(id: &str, kind: Kind, label: &str, maximum: u32) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            label: label.into(),
+            maximum,
+            source: None,
+            restrictions: Vec::new(),
+            reset: Reset::StartTurn,
+        }
+    }
+
+    fn view(&self, used: u32, available: bool, configured: bool) -> Value {
+        let mut row = json!({"id":self.id,"kind":self.kind,"label":self.label,"used":used,
+            "maximum":self.maximum,"remaining":self.maximum.saturating_sub(used),"available":available,
+            "source":self.source,"restrictions":self.restrictions});
+        if configured {
+            row["reset"] = json!(self.reset);
+        }
+        row
+    }
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Economy {
+    revision: i32,
+    mode: Mode,
+    pools: Vec<Pool>,
+    used: BTreeMap<String, u32>,
+    dash: BTreeMap<String, u32>,
+}
+
+#[derive(Default)]
+pub(super) struct Surge {
+    pub maximum: u32,
+    pub used: u32,
+    pub restrict_magic: bool,
+    pub source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Configuration {
+    participant_id: Uuid,
+    mode: Option<Mode>,
+    pools: Option<Vec<Pool>>,
+    reason: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Operation {
+    Spend,
+    Restore,
+    Correct,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Movement {
+    participant_id: Uuid,
+    pool_id: String,
+    operation: Operation,
+    amount: u32,
+    reason: Option<String>,
+    #[serde(default)]
+    confirm: bool,
+    choice: Option<String>,
+}
+
+impl Configuration {
+    pub fn participant(&self) -> Uuid {
+        self.participant_id
+    }
+}
+
+impl Movement {
+    pub fn participant(&self) -> Uuid {
+        self.participant_id
+    }
+
+    pub fn restores_or_corrects(&self) -> bool {
+        !matches!(self.operation, Operation::Spend)
+    }
+}
+
+pub(super) struct Window<'a> {
+    pub running: bool,
+    pub own_turn: bool,
+    pub playable: bool,
+    pub speed: u32,
+    pub speed_without_effects: u32,
+    pub tags: &'a Tags,
+    pub surge: Option<&'a Surge>,
+    pub bonus_options: &'a [String],
+}
+
+impl Economy {
+    pub fn read(participant: &Value) -> Result<Self> {
+        participant.get("ruleEconomy").map_or_else(
+            || Ok(Self::default()),
+            |value| serde_json::from_value(value.clone()).map_err(|_| Problem::internal()),
+        )
+    }
+
+    pub fn store(self, participant: &mut Value) {
+        participant["ruleEconomy"] = json!(self);
+    }
+
+    pub fn revision(&self) -> i32 {
+        self.revision
+    }
+
+    pub fn changed(&mut self) {
+        self.revision = self.revision.saturating_add(1);
+    }
+
+    pub fn reset_start(&mut self) {
+        for id in [
+            "action",
+            "bonusAction",
+            "reaction",
+            "movement",
+            "haste",
+            "actionSurge",
+        ] {
+            self.used.remove(id);
+        }
+        self.used.retain(|id, _| {
+            !self
+                .pools
+                .iter()
+                .any(|pool| pool.id == *id && pool.reset == Reset::StartTurn)
+        });
+        self.dash.clear();
+        self.changed();
+    }
+
+    pub fn reset_encounter(&mut self) {
+        self.reset_start();
+        self.used.retain(|id, _| {
+            self.pools
+                .iter()
+                .any(|pool| pool.id == *id && pool.reset == Reset::Manual)
+        });
+    }
+
+    fn resolve(&self, speed: u32, tags: &Tags, surge: Option<&Surge>, dead: bool) -> Vec<Pool> {
+        let active = self.mode != Mode::Manual;
+        let available = u32::from(!dead && (!active || !tags.no_actions));
+        let reaction = if active && tags.slow { 0 } else { available };
+        let movement = if dead || active && tags.no_movement {
+            0
+        } else {
+            let dash = self.dash.values().copied().fold(0_u32, u32::saturating_add);
+            speed.saturating_mul(1_u32.saturating_add(dash))
+        };
+        let mut pools = vec![
+            Pool::core("action", Kind::Action, "Azione", available),
+            Pool::core("bonusAction", Kind::BonusAction, "Azione bonus", available),
+            Pool::core("reaction", Kind::Reaction, "Reazione", reaction),
+            Pool::core("movement", Kind::Movement, "Movimento", movement),
+        ];
+        if active && tags.slow {
+            let used = |id| self.used.get(id).copied().unwrap_or_default();
+            if used("action") > 0 {
+                pools[1].maximum = 0;
+            }
+            if used("bonusAction") > 0 {
+                pools[0].maximum = 0;
+            }
+            let restriction = "Lentezza · azione o azione bonus nello stesso turno";
+            pools[0].restrictions.push(restriction.into());
+            pools[1].restrictions.push(restriction.into());
+        }
+        if active && tags.haste {
+            let mut haste = Pool::core("haste", Kind::Action, "Azione aggiuntiva", available);
+            haste.source = Some("Velocità".into());
+            haste
+                .restrictions
+                .push("Un attacco, Scatto, Disimpegno, Nascondersi o Utilizzo".into());
+            pools.push(haste);
+        }
+        if active && let Some(surge) = surge {
+            let spent_this_turn = self.used.get("actionSurge").copied().unwrap_or_default();
+            let remaining = surge.maximum.saturating_sub(surge.used);
+            let mut pool = Pool::core(
+                "actionSurge",
+                Kind::Action,
+                "Azione Impetuosa",
+                available * u32::from(remaining > 0 || spent_this_turn > 0),
+            );
+            pool.source = Some(format!(
+                "{} · {remaining}/{} prima del riposo",
+                surge.source, surge.maximum
+            ));
+            if surge.restrict_magic {
+                pool.restrictions.push("Esclude l’azione Magia".into());
+            }
+            pools.push(pool);
+        }
+        pools.extend(self.pools.iter().cloned().map(|mut pool| {
+            if dead
+                || active
+                    && ((tags.no_actions && pool.kind != Kind::Movement)
+                        || (tags.no_movement && pool.kind == Kind::Movement)
+                        || (tags.slow && pool.kind == Kind::Reaction))
+            {
+                pool.maximum = 0;
+            }
+            pool
+        }));
+        pools
+    }
+
+    fn speed(&self, window: &Window<'_>) -> u32 {
+        if self.mode == Mode::Manual {
+            window.speed_without_effects
+        } else {
+            window.speed
+        }
+    }
+
+    fn can_spend(&self, pool: &Pool, window: &Window<'_>) -> bool {
+        let requires_turn = matches!(pool.kind, Kind::Action | Kind::BonusAction | Kind::Movement);
+        let used = self.used.get(&pool.id).copied().unwrap_or_default();
+        window.running
+            && window.playable
+            && (!requires_turn || window.own_turn)
+            && used < pool.maximum
+    }
+
+    pub fn view(&self, window: &Window<'_>) -> Value {
+        let rows: Vec<_> = self
+            .resolve(
+                self.speed(window),
+                window.tags,
+                window.surge,
+                !window.playable,
+            )
+            .iter()
+            .map(|pool| {
+                let mut row = pool.view(
+                    self.used.get(&pool.id).copied().unwrap_or_default(),
+                    self.can_spend(pool, window),
+                    self.pools.iter().any(|custom| custom.id == pool.id),
+                );
+                if pool.id == "bonusAction" && !window.bonus_options.is_empty() {
+                    row["options"] = json!(window.bonus_options);
+                }
+                row
+            })
+            .collect();
+        let mut restrictions = Vec::new();
+        if self.mode != Mode::Manual {
+            if window.tags.no_actions {
+                restrictions.push("Una condizione impedisce azioni e reazioni.");
+            }
+            if window.tags.no_movement {
+                restrictions.push("Una condizione impedisce il movimento.");
+            }
+            if window.tags.slow {
+                restrictions.push("Lentezza impedisce le reazioni e limita le azioni.");
+            }
+            if window.tags.prone && !window.tags.no_movement {
+                restrictions.push("Prono · registra il costo per rialzarsi o strisciare.");
+            }
+        }
+        json!({"revision":self.revision,"canTrack":window.running && window.playable,"mode":self.mode,
+            "pools":rows,"restrictions":restrictions})
+    }
+
+    pub fn configure(&mut self, input: Configuration) -> Result<Value> {
+        let Configuration {
+            participant_id: _,
+            mode,
+            pools,
+            reason,
+        } = input;
+        let reason = checked_reason(&reason)?;
+        if let Some(pools) = pools {
+            validate_pools(&pools)?;
+            self.used.retain(|id, _| {
+                !self.pools.iter().any(|prior| prior.id == *id)
+                    || pools.iter().any(|new| new.id == *id)
+            });
+            self.dash.retain(|id, _| {
+                !self.pools.iter().any(|prior| prior.id == *id)
+                    || pools.iter().any(|new| new.id == *id)
+            });
+            self.pools = pools;
+        }
+        if let Some(mode) = mode {
+            self.mode = mode;
+        }
+        self.changed();
+        Ok(json!({"reason":reason,"mode":self.mode,"pools":self.pools}))
+    }
+
+    pub fn apply(
+        &mut self,
+        input: Movement,
+        window: &Window<'_>,
+        dm: bool,
+    ) -> Result<(Value, Option<u32>)> {
+        if !window.running {
+            return Err(Problem::conflict("Il combattimento deve essere in corso."));
+        }
+        let Movement {
+            participant_id: _,
+            pool_id,
+            operation,
+            amount,
+            reason,
+            confirm,
+            choice,
+        } = input;
+        let pools = self.resolve(
+            self.speed(window),
+            window.tags,
+            window.surge,
+            !window.playable,
+        );
+        let pool = pools
+            .iter()
+            .find(|pool| pool.id == pool_id)
+            .ok_or_else(Problem::missing)?;
+        let used = self.used.get(&pool_id).copied().unwrap_or_default();
+        let reason = if matches!(operation, Operation::Spend) {
+            None
+        } else {
+            if !dm {
+                return Err(Problem::forbidden());
+            }
+            Some(checked_reason(reason.as_deref().unwrap_or_default())?)
+        };
+        let new = match operation {
+            Operation::Spend => {
+                if amount == 0
+                    || !self.can_spend(pool, window)
+                    || amount > pool.maximum.saturating_sub(used)
+                {
+                    return Err(Problem::conflict(
+                        "La risorsa non è disponibile per questo uso.",
+                    ));
+                }
+                if self.mode != Mode::Manual
+                    && (self.mode == Mode::Assisted || !pool.restrictions.is_empty())
+                    && !confirm
+                {
+                    return Err(Problem::conflict(
+                        "Conferma l’uso al tavolo e le limitazioni applicabili.",
+                    ));
+                }
+                used + amount
+            }
+            Operation::Restore if amount > 0 && amount <= used => used - amount,
+            Operation::Correct if amount <= 100_000 => amount,
+            _ => {
+                return Err(Problem::bad(
+                    "Quantità non valida per correggere il contatore.",
+                ));
+            }
+        };
+        let surge = if pool_id == "actionSurge" {
+            let surge = window.surge.ok_or_else(Problem::missing)?;
+            let next = surge.used.saturating_sub(used).saturating_add(new);
+            if next > surge.maximum || new > 1 {
+                return Err(Problem::conflict(
+                    "Il limite di Azione Impetuosa è stato raggiunto.",
+                ));
+            }
+            Some(next)
+        } else {
+            None
+        };
+        if let Some(choice) = choice {
+            if choice != "dash"
+                || !matches!(operation, Operation::Spend)
+                || !matches!(pool.kind, Kind::Action | Kind::BonusAction)
+            {
+                return Err(Problem::bad("Scelta di tracciamento non valida."));
+            }
+            if pool.kind == Kind::BonusAction
+                && window
+                    .bonus_options
+                    .iter()
+                    .all(|option| !option.contains("Scatto"))
+                && self.mode == Mode::Automatic
+            {
+                return Err(Problem::conflict(
+                    "Conferma al tavolo una fonte per Scatto come azione bonus.",
+                ));
+            }
+            *self.dash.entry(pool_id.clone()).or_default() += amount;
+        }
+        if let Some(dash) = self.dash.get_mut(&pool_id) {
+            *dash = (*dash).min(new);
+        }
+        self.used.insert(pool_id.clone(), new);
+        self.changed();
+        Ok((
+            json!({"poolId":pool_id,"before":used,"after":new,"reason":reason}),
+            surge,
+        ))
+    }
+}
+
+const RESERVED: [&str; 6] = [
+    "action",
+    "bonusAction",
+    "reaction",
+    "movement",
+    "haste",
+    "actionSurge",
+];
+
+fn validate_pools(pools: &[Pool]) -> Result<()> {
+    let mut ids = BTreeSet::new();
+    if pools.len() > 24
+        || pools.iter().any(|pool| {
+            RESERVED.contains(&pool.id.as_str())
+                || !ids.insert(&pool.id)
+                || pool.id.is_empty()
+                || pool.id.len() > 80
+                || !pool
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                || pool.label.trim().is_empty()
+                || pool.label.chars().count() > 120
+                || !(1..=100_000).contains(&pool.maximum)
+                || pool.restrictions.len() > 8
+                || pool
+                    .restrictions
+                    .iter()
+                    .any(|rule| rule.trim().is_empty() || rule.chars().count() > 180)
+                || pool
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source.chars().count() > 160)
+        })
+    {
+        return Err(Problem::bad(
+            "Contatori, fonti o restrizioni dell’economia non validi.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn checked_reason(value: &str) -> Result<&str> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 500 {
+        return Err(Problem::bad("Indica un motivo valido per la correzione."));
+    }
+    Ok(value)
+}
