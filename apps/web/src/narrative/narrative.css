@@ -248,7 +248,9 @@
   padding-block: 0.65rem 1.5rem;
   overflow-wrap: anywhere;
 }
-.n-document header {
+.n-document > header {
+  max-width: calc(31 * var(--read-size, 1.2rem));
+  margin-inline: auto;
   padding-block: 0.65rem 1.15rem;
   border-bottom: 1px solid var(--border);
   margin-bottom: 1.1rem;
@@ -260,7 +262,8 @@
 .n-document .n-prose,
 .n-prose {
   font: var(--read-size, 1.2rem)/1.55 var(--reading);
-  max-width: 75ch;
+  max-width: 31em;
+  margin-inline: auto;
   overflow-wrap: anywhere;
 }
 .n-prose :where(h1, h2, h3, h4) {
