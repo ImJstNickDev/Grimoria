@@ -5759,6 +5759,24 @@
           "additionalProperties": false
         },
         "endOnDamage": {"const": true},
+        "condition": {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"]},
+            "edition": {"enum": ["2014", "2024"]}
+          },
+          "required": ["kind", "edition"],
+          "additionalProperties": false
+        },
+        "endOnSave": {
+          "type": "object",
+          "properties": {
+            "ability": {"$ref": "#/$defs/ability"},
+            "when": {"const": "endOfTargetTurn"}
+          },
+          "required": ["ability", "when"],
+          "additionalProperties": false
+        },
         "wholeTargetInside": {
           "type": "object",
           "properties": {
