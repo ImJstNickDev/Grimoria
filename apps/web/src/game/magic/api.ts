@@ -17,7 +17,7 @@ type Turn = {encounterId: string; participantId: string; actionRevision: number}
 export type MaterialTiming = 'effectEnd' | 'laterUse' | 'sequenceCompletion';
 export type CastMaterial = {id: string; name: string; quantity: number; meetsValue?: boolean | null};
 export type MaterialPart = {
-  description: string; cost?: {amount: number; currency: string}; item?: {target: string}; quantity?: number;
+  description: string; cost?: {amount: number; currency: string}; item?: {target: string}; quantity?: number; consumed?: boolean;
 };
 export type MaterialPartSelection = {index: number; itemId?: string; attested?: boolean};
 export type MaterialBreakdown = {

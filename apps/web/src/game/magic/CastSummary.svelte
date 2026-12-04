@@ -121,7 +121,7 @@
       <div class="cast-results"><dt>Componenti materiali</dt><dd>
         <ul>{#each preview.materialBreakdown as part (part.index)}
           <li>{part.description} <strong>× {part.quantity}</strong> · {part.fromInventory ? 'Inventario' : 'Al tavolo'}
-            {#if part.consumed} · A consumo{/if}</li>
+            · {part.consumed ? 'A consumo' : 'Si conserva al lancio'}</li>
         {/each}</ul>
       </dd></div>
     {/if}

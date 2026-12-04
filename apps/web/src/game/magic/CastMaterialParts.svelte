@@ -15,10 +15,15 @@
     {@const options = items[index] ?? []}
     {@const item = options.find(row => row.id === choice?.itemId)}
     {@const lotSize = part.quantity ?? 1}
-    {@const quantity = breakdown.find(row => row.index === index)?.quantity ?? lotSize * recipients}
+    {@const resolved = breakdown.find(row => row.index === index)}
+    {@const quantity = resolved?.quantity ?? lotSize * recipients}
+    {@const consumed = resolved?.consumed ?? part.consumed !== false}
     <fieldset>
       <legend>{part.description} <strong>× {quantity}</strong></legend>
-      {#if part.cost}<p>Valore minimo {lotSize === 1 ? 'per unità' : `per ${lotSize} unità`} · {formatCoins({[part.cost.currency]: part.cost.amount})}</p>{/if}
+      {#if part.cost || !consumed}
+        <p>{!consumed ? 'Si conserva al lancio' : ''}{!consumed && part.cost ? ' · ' : ''}
+          {#if part.cost}Valore minimo {lotSize === 1 ? 'per unità' : `per ${lotSize} unità`} · {formatCoins({[part.cost.currency]: part.cost.amount})}{/if}</p>
+      {/if}
       {#if part.item}
         <label>Unità dall’inventario
           <select aria-label={'Inventario per ' + part.description} value={choice?.itemId ?? ''}
