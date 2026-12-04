@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
-use grimoria_compendium::builder::{BuilderInput, EntryRef};
+use grimoria_compendium::builder::{BuilderInput, EntryRef, ProficiencyRank};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json as DbJson};
@@ -26,6 +26,8 @@ pub(super) struct Transcription {
     pub(super) level: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     ability_scores: Option<AbilityScores>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    proficiency_ranks: BTreeMap<String, ProficiencyRank>,
     hit_points: HitPoints,
     #[serde(default)]
     resources: Vec<Resource>,
@@ -83,6 +85,19 @@ pub(super) fn transcribed_scores(state: &Value) -> BTreeMap<String, i32> {
 }
 
 impl Transcription {
+    pub(super) fn validate_proficiency_ranks(&self) -> Result<()> {
+        if self
+            .proficiency_ranks
+            .iter()
+            .any(|(key, rank)| !rank.valid_for(key))
+        {
+            return Err(Problem::bad(
+                "Indica un grado di competenza valido per questa abilità o tiro salvezza.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn explicit_references(&self) -> impl Iterator<Item = &EntryRef> {
         self.references
             .iter()
@@ -321,6 +336,7 @@ fn validate_state(state: &Transcription) -> Result<()> {
             "I punteggi di caratteristica devono essere compresi tra 1 e 30.",
         ));
     }
+    state.validate_proficiency_ranks()?;
     validate_resources(&state.resources, state.level)?;
     unique_ids(state.items.iter().map(|item| item.id))?;
     unique_ids(state.effects.iter().map(|effect| effect.id))?;
@@ -446,6 +462,9 @@ pub(super) fn evaluate(
     // The transcribed values are already in play. Guided calculations and
     // starting grants would recreate state the player has entered here.
     let mut state = storage::serialize(input)?;
+    if !input.proficiency_ranks.is_empty() {
+        state["proficiencyRanksLevel"] = json!(input.level);
+    }
     state["resources"] = Value::Array(
         input
             .resources

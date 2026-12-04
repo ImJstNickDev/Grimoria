@@ -1,4 +1,5 @@
 import { catalogName, referenceKey, type DerivedValue, type Sheet } from '../../builder/api';
+import { skillLabels } from '../../builder/labels';
 import type { IconName } from '../../ui/Icon.svelte';
 import { damageTypes } from '../hp-model';
 import type { RuntimeFavorite, RuntimeResource } from '../runtime-api';
@@ -8,14 +9,6 @@ const abilities = [
   ['str', 'FOR', 'Forza'], ['con', 'COS', 'Costituzione'], ['dex', 'DES', 'Destrezza'],
   ['int', 'INT', 'Intelligenza'], ['wis', 'SAG', 'Saggezza'], ['cha', 'CAR', 'Carisma'],
 ] as const;
-const skills: ReadonlyArray<readonly [string, AbilityCode, string]> = [
-  ['acrobatics', 'DES', 'Acrobazia'], ['animal-handling', 'SAG', 'Addestrare Animali'], ['arcana', 'INT', 'Arcano'],
-  ['athletics', 'FOR', 'Atletica'], ['stealth', 'DES', 'Furtività'], ['investigation', 'INT', 'Indagare'],
-  ['deception', 'CAR', 'Inganno'], ['intimidation', 'CAR', 'Intimidire'], ['performance', 'CAR', 'Intrattenere'],
-  ['insight', 'SAG', 'Intuizione'], ['medicine', 'SAG', 'Medicina'], ['nature', 'INT', 'Natura'],
-  ['perception', 'SAG', 'Percezione'], ['persuasion', 'CAR', 'Persuasione'], ['sleight-of-hand', 'DES', 'Rapidità di Mano'],
-  ['religion', 'INT', 'Religione'], ['survival', 'SAG', 'Sopravvivenza'], ['history', 'INT', 'Storia'],
-];
 const sizeLabels = [
   ['XS', 'Minuscola'], ['S', 'Piccola'], ['M', 'Media'], ['L', 'Grande'], ['XL', 'Enorme'], ['XXL', 'Mastodontica'],
 ] as const;
@@ -85,7 +78,7 @@ export function sheetStatistics(sheet: Sheet | null) {
     return { code, label, score: score?.value, modifier: modifier?.value };
   });
   const savingThrows = abilities.map(([key, code, label]) => check(`saving-throw.${key}`, `Tiro salvezza · ${label}`, code));
-  const skillRows = skills.map(([key, code, label]) => check(`skill.${key}`, label, code));
+  const skillRows = skillLabels.map(([key, code, label]) => check(`skill.${key}`, label, code));
 
   const armorPolicy = sheet?.evaluation?.armorClassPolicy;
   const armor = armorPolicy ? armorPolicy.appliedValue : values['armor.class']?.value;

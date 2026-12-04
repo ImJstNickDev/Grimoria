@@ -456,6 +456,9 @@ fn prepare_update(draft: &mut Draft, input: &mut Update) -> Result<()> {
             "Il personaggio può avere al massimo 20 livelli di classe.",
         ));
     }
+    if let Some(transcription) = &input.transcription {
+        transcription.validate_proficiency_ranks()?;
+    }
     draft.name = normalize_name(&input.name)?;
     draft.target_level = input
         .transcription

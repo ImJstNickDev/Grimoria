@@ -8,6 +8,15 @@ export const abilityAbbreviations = {
   str: 'FOR', dex: 'DES', con: 'COS', int: 'INT', wis: 'SAG', cha: 'CAR',
 } satisfies Record<Ability, string>;
 
+export const skillLabels = [
+  ['acrobatics', 'DES', 'Acrobazia'], ['animal-handling', 'SAG', 'Addestrare Animali'], ['arcana', 'INT', 'Arcano'],
+  ['athletics', 'FOR', 'Atletica'], ['stealth', 'DES', 'Furtività'], ['investigation', 'INT', 'Indagare'],
+  ['deception', 'CAR', 'Inganno'], ['intimidation', 'CAR', 'Intimidire'], ['performance', 'CAR', 'Intrattenere'],
+  ['insight', 'SAG', 'Intuizione'], ['medicine', 'SAG', 'Medicina'], ['nature', 'INT', 'Natura'],
+  ['perception', 'SAG', 'Percezione'], ['persuasion', 'CAR', 'Persuasione'], ['sleight-of-hand', 'DES', 'Rapidità di Mano'],
+  ['religion', 'INT', 'Religione'], ['survival', 'SAG', 'Sopravvivenza'], ['history', 'INT', 'Storia'],
+] as const;
+
 export const abilityMethods = {
   'point-buy': 'Point buy', 'standard-array': 'Serie standard', 'physical-rolls': 'Dadi fisici',
 } satisfies Record<AbilityMethod, string>;

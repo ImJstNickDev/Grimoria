@@ -3,10 +3,10 @@
   import { latestRequest } from '../campaigns/view';
   import { catalogError } from '../catalog/api';
   import { kindLabel } from '../catalog/homebrew/fields/schema';
-  import { abilityLabels } from './labels';
+  import { abilityLabels, skillLabels } from './labels';
   import type { CatalogOption, EntryRef } from './api';
   import { hitDiceTypes } from './transcription';
-  import type { Transcription } from './transcription';
+  import type { Transcription, TranscribedProficiencyRank } from './transcription';
 
   let {
     value = $bindable(),
@@ -36,6 +36,11 @@
     ['wisdom', abilityLabels.wis],
     ['charisma', abilityLabels.cha],
   ] as const;
+  const rankLabels = {
+    none: 'Senza competenza', half: 'Mezza competenza', proficient: 'Competenza', expertise: 'Maestria',
+  } satisfies Record<TranscribedProficiencyRank, string>;
+  const skillRanks = ['none', 'half', 'proficient', 'expertise'] as const;
+  const savingThrowRanks = ['none', 'proficient'] as const;
   const itemKinds: readonly string[] = ['item', 'equipment', 'weapon', 'armor', 'shield', 'magic-item'];
   const maximumCount = 4_294_967_295;
   const hitPointFields = [
@@ -130,6 +135,13 @@
   function removeAbilityScores() {
     value = { ...value, abilityScores: undefined };
     focusField('add-abilities');
+  }
+
+  function changeProficiency(key: string, rank: TranscribedProficiencyRank | '') {
+    const proficiencyRanks = { ...value.proficiencyRanks };
+    if (rank) proficiencyRanks[key] = rank;
+    else delete proficiencyRanks[key];
+    value = { ...value, proficiencyRanks: Object.keys(proficiencyRanks).length ? proficiencyRanks : undefined };
   }
 
   function addResource() {
@@ -326,6 +338,27 @@
     {/if}
   </fieldset>
 
+  <details class="transcription-section">
+    <summary>Competenze in abilità e tiri salvezza</summary>
+    <p>Lascia «Non registrata» per le competenze che non puoi verificare sulla scheda.</p>
+    <fieldset class="proficiency-fields">
+      <legend>Tiri salvezza</legend>
+      <div class="field-grid">
+        {#each Object.entries(abilityLabels) as [ability, label] (ability)}
+          {@render proficiencyField(`saving-throw.${ability}`, label, savingThrowRanks)}
+        {/each}
+      </div>
+    </fieldset>
+    <fieldset class="proficiency-fields">
+      <legend>Abilità</legend>
+      <div class="field-grid">
+        {#each skillLabels as [skill, , label] (skill)}
+          {@render proficiencyField(`skill.${skill}`, label, skillRanks)}
+        {/each}
+      </div>
+    </fieldset>
+  </details>
+
   <fieldset class="transcription-section">
     <legend>Risorse</legend>
     {#each value.resources as resource, index (resource.id)}
@@ -499,6 +532,17 @@
   </fieldset>
 </fieldset>
 
+{#snippet proficiencyField(key: string, label: string, options: readonly TranscribedProficiencyRank[])}
+  <label class="shell-field">
+    {label}
+    <select value={value.proficiencyRanks?.[key] ?? ''}
+      onchange={event => changeProficiency(key, event.currentTarget.value as TranscribedProficiencyRank | '')}>
+      <option value="">Non registrata</option>
+      {#each options as rank (rank)}<option value={rank}>{rankLabels[rank]}</option>{/each}
+    </select>
+  </label>
+{/snippet}
+
 <style>
   .transcription,
   .transcription-section,
@@ -524,6 +568,25 @@
     padding-inline: .35rem;
     color: var(--ink);
     font-weight: 600;
+  }
+  details summary {
+    color: var(--ink);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  details p {
+    margin: var(--space-2) 0;
+    color: var(--muted);
+  }
+  .proficiency-fields {
+    border: 0;
+    padding: var(--space-2) 0 0;
+    margin: var(--space-3) 0 0;
+    min-width: 0;
+  }
+  .proficiency-fields legend { padding: 0; }
+  .proficiency-fields .field-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   }
   .field-grid {
     display: grid;

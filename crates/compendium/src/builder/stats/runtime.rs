@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     ABILITIES, AppliedGrant, Benefit, Contribution, DerivedValue, EntryRef, ModifierOperation,
@@ -29,13 +29,42 @@ const SKILLS: [(&str, &str); 18] = [
     ("survival", "wis"),
 ];
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProficiencyRank {
     None,
     Half,
     Proficient,
     Expertise,
+}
+
+impl ProficiencyRank {
+    fn bonus(self, proficiency: f64) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::Half => (proficiency / 2.0).floor(),
+            Self::Proficient => proficiency,
+            Self::Expertise => 2.0 * proficiency,
+        }
+    }
+
+    fn transcription_description(self) -> &'static str {
+        match self {
+            Self::None => "Trascrizione · Nessuna competenza",
+            Self::Half => "Trascrizione · Mezza competenza",
+            Self::Proficient => "Trascrizione · Competenza",
+            Self::Expertise => "Trascrizione · Maestria",
+        }
+    }
+
+    pub fn valid_for(self, key: &str) -> bool {
+        if let Some(ability) = key.strip_prefix("saving-throw.") {
+            ABILITIES.contains(&ability) && matches!(self, Self::None | Self::Proficient)
+        } else {
+            key.strip_prefix("skill.")
+                .is_some_and(|key| SKILLS.iter().any(|(slug, _)| *slug == key))
+        }
+    }
 }
 
 #[derive(Default, Serialize)]
@@ -66,6 +95,7 @@ pub struct RuntimeSources<'a> {
     pub equipped: &'a [EntryRef],
     pub selected_options: Option<&'a BTreeMap<String, Vec<String>>>,
     pub proficiency_records_incomplete: bool,
+    pub transcribed_proficiencies: Option<(&'a BTreeMap<String, ProficiencyRank>, u8)>,
 }
 
 fn core_pack(source: &EntryRef) -> Option<&'static str> {
@@ -297,6 +327,64 @@ fn skill_key(reference: &str) -> Option<&str> {
     Some(slug.strip_prefix("skill-").unwrap_or(slug))
 }
 
+fn transcribed_rank(sources: &RuntimeSources<'_>, key: &str) -> Option<(ProficiencyRank, u8)> {
+    let (ranks, level) = sources.transcribed_proficiencies?;
+    let rank = *ranks.get(key)?;
+    rank.valid_for(key).then_some((rank, level))
+}
+
+fn apply_transcribed_rank(
+    stat: &mut DerivedValue,
+    rank: ProficiencyRank,
+    level: u8,
+    bonus: f64,
+    later: Option<(ProficiencyRank, &EntryRef, &str)>,
+) -> ProficiencyRank {
+    let recorded = rank.bonus(bonus);
+    stat.add(
+        None,
+        Some(level),
+        recorded,
+        rank.transcription_description(),
+    );
+    if let Some((gained, source, description)) = later.filter(|(gained, _, _)| *gained > rank) {
+        stat.add(
+            Some(source),
+            None,
+            gained.bonus(bonus) - recorded,
+            description,
+        );
+        gained
+    } else {
+        rank
+    }
+}
+
+fn later_skill_rank<'a>(
+    grants: &'a [AppliedGrant],
+    skill: &str,
+    baseline: u8,
+) -> Option<(ProficiencyRank, &'a EntryRef, &'static str)> {
+    grants
+        .iter()
+        .filter(|grant| grant.level > baseline)
+        .filter_map(|grant| {
+            let (entry, rank, description) = match &grant.benefit {
+                Benefit::Proficiency { entry } => {
+                    (entry, ProficiencyRank::Proficient, "Competenza")
+                }
+                Benefit::Expertise { entry } => (entry, ProficiencyRank::Expertise, "Maestria"),
+                _ => return None,
+            };
+            (skill_key(&entry.entry_id) == Some(skill)).then_some((
+                rank,
+                &grant.source,
+                description,
+            ))
+        })
+        .max_by_key(|(rank, _, _)| *rank)
+}
+
 fn insert_declared_value(
     runtime: &mut RuntimeStatistics,
     key: &str,
@@ -463,9 +551,24 @@ pub fn derive_runtime_statistics(
         let mut stat = DerivedValue::new(modifier.value, None);
         stat.origin(None, None, modifier.value, &ability_base(ability));
         let key = format!("skill.{skill}");
+        let transcribed = transcribed_rank(sources, &key);
         let mut rank = ProficiencyRank::None;
         if let Some(bonus) = proficiency {
-            if let Some(known) = matching {
+            if let Some((recorded, level)) = transcribed {
+                let later = later_skill_rank(grants, skill, level).or_else(|| {
+                    let source = jack?;
+                    grants
+                        .iter()
+                        .any(|grant| {
+                            grant.level > level
+                                && (grant.source == *source
+                                    || matches!(&grant.benefit,
+                            Benefit::Entry { entry, .. } if entry == source))
+                        })
+                        .then_some((ProficiencyRank::Half, source, "Mezza competenza"))
+                });
+                rank = apply_transcribed_rank(&mut stat, recorded, level, bonus, later);
+            } else if let Some(known) = matching {
                 stat.add(known.sources.first(), None, bonus, "Competenza");
                 rank = ProficiencyRank::Proficient;
                 if let Some(source) = known.expertise_sources.first() {
@@ -490,7 +593,7 @@ pub fn derive_runtime_statistics(
             }
         }
         insert_declared_value(&mut runtime, &key, stat, snapshot, &changes);
-        if sources.proficiency_records_incomplete && matching.is_none() {
+        if sources.proficiency_records_incomplete && transcribed.is_none() && matching.is_none() {
             runtime.unverified_checks.insert(key);
         } else {
             runtime.proficiency_ranks.insert(key, rank);
@@ -503,6 +606,7 @@ pub fn derive_runtime_statistics(
         let key = format!("saving-throw.{ability}");
         let mut save = DerivedValue::new(modifier.value, None);
         save.origin(None, None, modifier.value, &ability_base(ability));
+        let gained = additional_save(ability, &origins, sources.selected_options);
         let source = proficiencies
             .iter()
             .find(|row| row.key == key)
@@ -513,14 +617,26 @@ pub fn derive_runtime_statistics(
                     .filter(|(_, abilities)| abilities.iter().any(|save| save == ability))
                     .map(|(class, _)| class)
             })
-            .or_else(|| additional_save(ability, &origins, sources.selected_options));
+            .or(gained);
+        let transcribed = transcribed_rank(sources, &key);
         let mut rank = ProficiencyRank::None;
-        if let Some((source, bonus)) = source.zip(proficiency) {
-            save.add(Some(source), None, bonus, "Competenza");
-            rank = ProficiencyRank::Proficient;
+        if let Some(bonus) = proficiency {
+            if let Some((recorded, level)) = transcribed {
+                let later = gained
+                    .filter(|source| {
+                        grants
+                            .iter()
+                            .any(|grant| grant.level > level && grant.source == **source)
+                    })
+                    .map(|source| (ProficiencyRank::Proficient, source, "Competenza"));
+                rank = apply_transcribed_rank(&mut save, recorded, level, bonus, later);
+            } else if let Some(source) = source {
+                save.add(Some(source), None, bonus, "Competenza");
+                rank = ProficiencyRank::Proficient;
+            }
         }
         insert_declared_value(&mut runtime, &key, save, snapshot, for_key(&key));
-        if sources.proficiency_records_incomplete && source.is_none() {
+        if sources.proficiency_records_incomplete && transcribed.is_none() && source.is_none() {
             runtime.unverified_checks.insert(key);
         } else {
             runtime.proficiency_ranks.insert(key, rank);
@@ -808,6 +924,59 @@ mod tests {
         assert_eq!(stats.values["skill.acrobatics"].value, 2.0);
         assert!(stats.unverified_checks.contains("skill.acrobatics"));
         assert!(!stats.proficiency_ranks.contains_key("skill.acrobatics"));
+    }
+
+    #[test]
+    fn transcribed_skill_rank_combines_with_later_training_without_counting_twice() {
+        let training = source("test", "feature.test.new-training", 1);
+        let perception = source("test", "skill.test.perception", 1);
+        let acrobatics = source("test", "skill.test.acrobatics", 1);
+        let ranks = BTreeMap::from([
+            ("skill.perception".to_owned(), ProficiencyRank::Proficient),
+            ("skill.acrobatics".to_owned(), ProficiencyRank::None),
+        ]);
+        let grants = [
+            AppliedGrant {
+                level: 8,
+                benefit: Benefit::Expertise { entry: perception },
+                ..rule(training.clone())
+            },
+            AppliedGrant {
+                level: 6,
+                benefit: Benefit::Proficiency { entry: acrobatics },
+                ..rule(training.clone())
+            },
+            change(
+                training.clone(),
+                "skill.perception",
+                ModifierOperation::Add,
+                1.0,
+            ),
+        ];
+        let stats = derive_runtime_statistics(
+            &BTreeMap::new(),
+            &[],
+            &grants,
+            &scores(),
+            Some(9),
+            &RuntimeSources {
+                proficiency_records_incomplete: true,
+                transcribed_proficiencies: Some((&ranks, 7)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(stats.values["skill.perception"].value, 13.0);
+        assert_eq!(stats.values["perception.passive"].value, 23.0);
+        assert_eq!(
+            stats.proficiency_ranks["skill.perception"],
+            ProficiencyRank::Expertise
+        );
+        assert_eq!(stats.values["skill.acrobatics"].value, 2.0);
+        assert_eq!(
+            stats.proficiency_ranks["skill.acrobatics"],
+            ProficiencyRank::None
+        );
+        assert!(stats.unverified_checks.contains("skill.stealth"));
     }
 
     #[test]

@@ -168,7 +168,8 @@
       "id": "character.fundamental-statistics",
       "state": "automatic",
       "sources": ["core-2024", "character-runtime-table-packs"],
-      "tests": ["runtime_build_derives_all_checks_from_guided_or_transcribed_scores", "runtime_size_projects_known_lineage_and_preserves_unresolved_choices", "stats_replay_keeps_stacking_provenance_and_changes_only_dependent_values"],
+      "tests": ["runtime_build_derives_all_checks_from_guided_or_transcribed_scores", "runtime_size_projects_known_lineage_and_preserves_unresolved_choices", "stats_replay_keeps_stacking_provenance_and_changes_only_dependent_values", "transcribed_skill_rank_combines_with_later_training_without_counting_twice"],
+      "integrationTests": ["transcription_records_proficiency_and_preserves_partial_unknown_ranks"],
       "limit": "Una trascrizione incompleta conserva i punteggi dichiarati e segnala i totali con competenze non registrate. La CA rimane indeterminata se manca una determinazione qualificata dell’equipaggiamento o un valore approvato. Una scelta di taglia senza esito esplicito rimane indeterminata."
     },
     {
