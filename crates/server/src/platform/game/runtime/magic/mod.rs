@@ -191,6 +191,11 @@ enum CastCommand {
         #[serde(default)]
         missed: bool,
     },
+    SettleMaterial {
+        intent_id: Uuid,
+        intent_revision: i32,
+        event_attested: bool,
+    },
     Reroll {
         intent_id: Uuid,
         intent_revision: i32,
@@ -211,6 +216,7 @@ impl CastCommand {
             Self::FinishLongCast { .. } => "magic.long_cast_finished",
             Self::FinishDelayed { .. } => "magic.delayed_cast_resolved",
             Self::Report { .. } => "magic.reported",
+            Self::SettleMaterial { .. } => "magic.material_settled",
             Self::Reroll { .. } => "magic.rerolled",
         }
     }
@@ -352,6 +358,11 @@ async fn command(
             intent_revision,
             ..
         }
+        | CastCommand::SettleMaterial {
+            intent_id,
+            intent_revision,
+            ..
+        }
         | CastCommand::Report {
             intent_id,
             intent_revision,
@@ -359,7 +370,8 @@ async fn command(
         } => {
             let row:Draft=sqlx::query_as("SELECT status,revision,selection,preview,session_id,membership_epoch,result,encounter_id,turn_number FROM grimoria.magic_casts WHERE campaign_id=$1 AND character_id=$2 AND id=$3 FOR UPDATE")
                 .bind(campaign).bind(character).bind(intent_id).fetch_optional(&mut *tx).await?.ok_or_else(Problem::missing)?;
-            if row.session_id != session
+            if (row.session_id != session
+                && !matches!(input.operation, CastCommand::SettleMaterial { .. }))
                 || row.revision != *intent_revision
                 || row.membership_epoch != epoch
             {
@@ -703,6 +715,56 @@ async fn command(
                         "confirmed"
                     }
                 }
+                CastCommand::SettleMaterial { event_attested, .. }
+                    if matches!(row.status.as_str(), "confirmed" | "resolved") =>
+                {
+                    if sheet.revision != input.expected_revision
+                        || !*event_attested
+                        || updated["deferredMaterial"]["status"] != "pending"
+                    {
+                        return Err(Problem::conflict(
+                            "Verifica lo stato del materiale e l’evento che ne determina il consumo.",
+                        ));
+                    }
+                    if cast_list(
+                        &mut tx,
+                        campaign,
+                        session,
+                        Some((character, epoch)),
+                        &actor,
+                        Some(*intent_id),
+                    )
+                    .await?
+                    .is_empty()
+                    {
+                        return Err(Problem::missing());
+                    }
+                    if updated["deferredMaterial"]["timing"] == "effectEnd"
+                        && let Some(id) = updated["concentrationAfter"]
+                            .as_str()
+                            .and_then(|v| Uuid::parse_str(v).ok())
+                        && concentration::current(&mut tx, campaign, character).await? == Some(id)
+                    {
+                        return Err(Problem::conflict(
+                            "La concentrazione su questo lancio è ancora attiva.",
+                        ));
+                    }
+                    payment::settle_material(
+                        &mut tx,
+                        campaign,
+                        &actor,
+                        &mut sheet,
+                        &row.selection,
+                        &mut updated,
+                        meta.command_id,
+                    )
+                    .await?;
+                    if row.status == "confirmed" {
+                        "confirmed"
+                    } else {
+                        "resolved"
+                    }
+                }
                 CastCommand::Reroll {
                     result_index,
                     metamagic,
@@ -750,10 +812,12 @@ async fn command(
         }
     };
     let receipt = json!({"commandId":meta.command_id,"intentId":id,"intentRevision":revision,"status":status,"revision":sheet.revision});
-    if matches!(
-        status,
-        "confirmed" | "announced" | "interrupted" | "delayed" | "casting"
-    ) {
+    if !matches!(input.operation, CastCommand::SettleMaterial { .. })
+        && matches!(
+            status,
+            "confirmed" | "announced" | "interrupted" | "delayed" | "casting"
+        )
+    {
         reactions::notify_cast(&mut tx, campaign, session, &actor, character, id).await?;
     }
     changed_for_character(&mut tx, campaign, sheet.account_id, "magic.changed").await?;
@@ -804,8 +868,15 @@ async fn character_casts(
     let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
     let epoch = owner_epoch(&mut tx, campaign, &sheet).await?;
     let session = live_session(&mut tx, campaign).await?;
-    let mut records =
-        cast_list(&mut tx, campaign, session, Some((character, epoch)), &actor).await?;
+    let mut records = cast_list(
+        &mut tx,
+        campaign,
+        session,
+        Some((character, epoch)),
+        &actor,
+        None,
+    )
+    .await?;
     let pins =
         sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?;
     let inventory = equipment::sheet_items(&mut tx, campaign, character).await?;
@@ -918,7 +989,7 @@ async fn dm_casts(
         return Err(Problem::forbidden());
     }
     let session = live_session(&mut tx, campaign).await?;
-    let records = cast_list(&mut tx, campaign, session, None, &actor).await?;
+    let records = cast_list(&mut tx, campaign, session, None, &actor, None).await?;
     tx.commit().await?;
     Ok(Json(json!({"casts":records})))
 }
@@ -928,6 +999,7 @@ async fn cast_list(
     session: Option<Uuid>,
     scope: Option<(Uuid, Uuid)>,
     actor: &GameActor,
+    cast: Option<Uuid>,
 ) -> Result<Vec<Value>> {
     Ok(sqlx::query_scalar(include_str!("casts.sql"))
         .bind(campaign)
@@ -936,6 +1008,7 @@ async fn cast_list(
         .bind(scope.map(|s| s.1))
         .bind(actor.account_id)
         .bind(actor.is_dm)
+        .bind(cast)
         .fetch_all(&mut **tx)
         .await?)
 }

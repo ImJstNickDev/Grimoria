@@ -38,30 +38,20 @@ pub(super) enum Target {
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Attestations {
-    #[serde(default)]
     pub voice: bool,
-    #[serde(default)]
     pub hands: bool,
-    #[serde(default)]
     pub material: bool,
-    #[serde(default)]
     pub ritual_time: bool,
-    #[serde(default)]
     pub casting_time: bool,
-    #[serde(default)]
     pub table_turn: bool,
-    #[serde(default)]
     pub wild_shape: bool,
-    #[serde(default)]
     pub occupied_by_weapon_or_shield: bool,
-    #[serde(default)]
     pub tool_proficiency: bool,
-    #[serde(default)]
     pub own_focus_work: bool,
-    #[serde(default)]
     pub armor_training: bool,
+    pub sequence_complete: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize, Serialize)]

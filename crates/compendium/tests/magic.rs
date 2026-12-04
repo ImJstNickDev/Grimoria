@@ -133,3 +133,15 @@ fn an_acquired_grant_can_bind_one_local_choice_of_casting_ability() {
     feat["abilityOptions"][0]["choose"] = json!(2);
     assert!(!validate_data("feat", &feat, "/data").is_empty());
 }
+
+#[test]
+fn a_spell_grant_accepts_only_a_local_group_of_spell_references() {
+    let mut source = json!({"choices":[{"id":"learn","min":1,"max":1,
+        "options":[{"id":"note","entry":{"target":"spell.glasswork.prism-ray"}}]}],
+        "spellGrants":[{"version":1,"targetChoice":"learn","minLevel":1,"edition":"2024",
+            "ability":"int","castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"}]});
+    let valid = validate_data("feat", &source, "/data");
+    assert!(valid.is_empty(), "{valid:?}");
+    source["choices"][0]["options"][0]["entry"]["target"] = json!("feature.glasswork.prism");
+    assert!(!validate_data("feat", &source, "/data").is_empty());
+}

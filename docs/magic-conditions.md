@@ -20,6 +20,10 @@ Il giocatore può indicare sé stesso, un partecipante visibile o una descrizion
 
 Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel libro anche quando la preparazione ordinaria non lo comprende. Il giocatore attesta il tempo aggiuntivo trascorso al tavolo. Una bacchetta con cariche proprie indica i livelli autorizzati e i rispettivi costi. I materiali con valore minimo si verificano sul bene, senza addebitare quel valore al portamonete.
 
+Per un materiale consumato al termine dell’effetto o in un uso successivo, il registro conserva quantità e istanza scelte anche nella sessione seguente. Quando avviene l’evento, apri il lancio e conferma il consumo. Il server verifica la disponibilità attuale e registra una sola spesa. Per un rituale ripetuto il cui materiale si consuma al termine dell’intera sequenza, attesta il completamento soltanto all’ultimo lancio. La disponibilità del materiale viene controllata a ogni lancio.
+
+Un privilegio che fa scegliere sia gli incantesimi sia la caratteristica conserva il legame con la singola acquisizione. Se due acquisizioni dello stesso talento consentono lo stesso incantesimo, il dialogo di lancio mostra le rispettive caratteristiche e modalità.
+
 ## Registrare un lancio prolungato
 
 Puoi attestare che il tempo previsto è trascorso al tavolo oppure scegliere **Registra il lancio dall’inizio**. Nel secondo percorso il personaggio inizia a concentrarsi. In combattimento registra la prima azione. Il registro conserva l’intenzione anche se chiudi la scheda. Ritrovi il lancio in **Lanci della sessione**. Se il personaggio perde la concentrazione prima di completarlo, il lancio si interrompe e lo slot resta disponibile. Quando confermi il completamento, il server verifica di nuovo costi e disponibilità. Un incantesimo che richiede concentrazione mantiene lo stesso legame dopo il completamento.

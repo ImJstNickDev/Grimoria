@@ -97,3 +97,52 @@ pub(super) async fn spend(
     }
     Ok(ledger)
 }
+
+pub(super) async fn settle_material(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &mut LockedSheet,
+    choice: &Selection,
+    preview: &mut Value,
+    command: Uuid,
+) -> Result<()> {
+    let character = sheet.character_id;
+    if let Some(item_id) = choice.material_id {
+        let access = sheet.playable(tx).await?;
+        let rights = policy::effective(tx, campaign, actor, &access).await?;
+        if !rights.inventory[&policy::InventoryAction::Use] {
+            return Err(Problem::forbidden());
+        }
+        let inventory = equipment::sheet_items(tx, campaign, character).await?;
+        let item = inventory
+            .owned()
+            .iter()
+            .find(|i| i.id == item_id)
+            .ok_or_else(Problem::missing)?;
+        if !inventory::definition_visible(tx, campaign, actor, item).await?
+            || !inventory::has_property_access(
+                tx,
+                campaign,
+                actor,
+                item,
+                inventory::Field::Reference,
+            )
+            .await?
+        {
+            return Err(Problem::missing());
+        }
+        let count = preview["deferredMaterial"]["quantity"]
+            .as_i64()
+            .ok_or_else(Problem::internal)?;
+        let (before, after) =
+            inventory::consume_for_cast(tx, campaign, character, item_id, count).await?;
+        preview["payments"].as_array_mut().ok_or_else(Problem::internal)?.push(
+            json!({"kind":"inventory","id":item_id,"before":before,"after":after,"commandId":command}));
+        changed_for_character(tx, campaign, sheet.account_id, "inventory.changed").await?;
+    }
+    sheet.revision = save(tx, campaign, character, None, None).await?;
+    changed_for_character(tx, campaign, sheet.account_id, "character.sheet_changed").await?;
+    preview["deferredMaterial"]["status"] = json!("settled");
+    Ok(())
+}

@@ -2605,6 +2605,9 @@
               "minimum": 1,
               "maximum": 10000
             },
+            "consumptionTiming": {
+              "enum": ["effectEnd", "laterUse", "sequenceCompletion"]
+            },
             "optionalConsumption": {
               "const": true
             }
@@ -2612,6 +2615,12 @@
           "additionalProperties": false,
           "required": [
             "description"
+          ],
+          "allOf": [
+            {
+              "if": {"required":["consumptionTiming"]},
+              "then": {"required":["consumed"], "properties":{"consumed":{"const":true}}, "not":{"required":["optionalConsumption"]}}
+            }
           ],
           "dependentRequired": {
             "quantity": [
@@ -5509,6 +5518,11 @@
             "spell"
           ]
         },
+        "targetChoice": {
+          "type":"string",
+          "pattern":"^[a-z][a-z0-9-]*$",
+          "maxLength":120
+        },
         "minLevel": {
           "type": "integer",
           "minimum": 1,
@@ -5583,12 +5597,14 @@
       },
       "required": [
         "version",
-        "target",
         "minLevel",
         "edition",
         "castWithSlots",
         "freeComponents",
         "freeConcentration"
+      ],
+      "allOf": [
+        {"oneOf":[{"required":["target"]},{"required":["targetChoice"]}]}
       ],
       "oneOf": [
         {"required": ["ability"]},

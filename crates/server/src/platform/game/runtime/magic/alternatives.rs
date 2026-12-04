@@ -101,6 +101,7 @@ struct Edge {
     target_release_id: Uuid,
     target_entry_id: String,
     definition: Value,
+    target_group: Option<String>,
     pack_id: String,
     version: String,
     revision: i32,
@@ -124,20 +125,68 @@ pub(super) struct Alternative {
     uses_item: bool,
 }
 
-/// The opaque selection distinguishes repeated acquisitions without disclosing nested Builder paths.
+fn grant_choice_id(character: Uuid, group: &str) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"grimoria.magic.grant-choice.v1");
+    hash.update(character.as_bytes());
+    hash.update(group.as_bytes());
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash.finalize()[..16]);
+    Uuid::from_bytes(bytes)
+}
+
+/// Scope keys include the ancestor choices for this acquisition and remain private.
+fn selected_spells(report: &Value, sources: &[&SheetReference]) -> Vec<Value> {
+    let by_ref: BTreeMap<_, _> = sources
+        .iter()
+        .map(|pin| (resources::entry_reference(pin), pin.release_id))
+        .collect();
+    let mut entries = Vec::new();
+    for group in resources::rows(&report["choices"]) {
+        let Some(id) = group["id"].as_str() else {
+            continue;
+        };
+        let Some((_, local)) = id.rsplit_once('/') else {
+            continue;
+        };
+        let Some(source) = resources::read_reference(&group["source"]) else {
+            continue;
+        };
+        let Some(release) = by_ref.get(&source) else {
+            continue;
+        };
+        let Some(picks) = report["retainedChoices"][id].as_array() else {
+            continue;
+        };
+        for option in resources::rows(&group["options"]).filter(|o| picks.contains(&o["id"])) {
+            if let Some(spell) = resources::read_reference(&option["entry"])
+                && spell.entry_id.starts_with("spell.")
+            {
+                entries.push(json!({"release_id":release,"entry_id":source.entry_id,"group_key":id,"local_id":local,
+                    "pack_id":spell.pack_id,"version":spell.pack_version,"target":spell.entry_id,"revision":spell.revision}));
+            }
+        }
+    }
+    entries
+}
+
 fn selected_abilities(
     report: &Value,
     character: Uuid,
     source: &EntryRef,
     local_id: &str,
+    target_group: Option<&str>,
 ) -> Vec<(Uuid, String)> {
-    use sha2::{Digest, Sha256};
     let mut results = Vec::new();
     for group in resources::rows(&report["choices"]) {
         let Some(id) = group["id"].as_str() else {
             continue;
         };
-        if id.rsplit('/').next() != Some(local_id)
+        if target_group.is_some_and(|other| {
+            other.rsplit_once('/').map(|(scope, _)| scope)
+                != id.rsplit_once('/').map(|(scope, _)| scope)
+        }) || id.rsplit('/').next() != Some(local_id)
             || resources::read_reference(&group["source"]).as_ref() != Some(source)
         {
             continue;
@@ -153,13 +202,11 @@ fn selected_abilities(
         if !resources::rows(&group["options"]).any(|option| option["id"] == *selected) {
             continue;
         }
-        let mut hash = Sha256::new();
-        hash.update(b"grimoria.magic.grant-choice.v1");
-        hash.update(character.as_bytes());
-        hash.update(id.as_bytes());
-        let mut key = [0; 16];
-        key.copy_from_slice(&hash.finalize()[..16]);
-        results.push((Uuid::from_bytes(key), ability.key().to_owned()));
+        let key = match target_group {
+            Some(target) => grant_choice_id(character, &format!("{id}\0{target}")),
+            None => grant_choice_id(character, id),
+        };
+        results.push((key, ability.key().to_owned()));
     }
     results
 }
@@ -238,6 +285,7 @@ pub(super) async fn available(
         .bind(campaign)
         .bind(actor.account_id)
         .bind(actor.is_dm)
+        .bind(json!(selected_spells(&sheet.report, &acquired)))
         .fetch_all(&mut **tx)
         .await?;
     let charges = equipment::pools_from(tx, campaign, actor, inventory.owned()).await?;
@@ -296,12 +344,23 @@ pub(super) async fn available(
                 .map(|p| (p.id, p.current));
             let source = resources::entry_reference(src);
             let choices = if let Some(group) = edge.definition["abilityChoice"].as_str() {
-                selected_abilities(&sheet.report, sheet.character_id, &source, group)
-                    .into_iter()
-                    .map(|(key, ability)| (Some(key), Some(ability)))
-                    .collect()
+                selected_abilities(
+                    &sheet.report,
+                    sheet.character_id,
+                    &source,
+                    group,
+                    edge.target_group.as_deref(),
+                )
+                .into_iter()
+                .map(|(key, ability)| (Some(key), Some(ability)))
+                .collect()
             } else {
-                vec![(None, None)]
+                vec![(
+                    edge.target_group
+                        .as_deref()
+                        .map(|id| grant_choice_id(sheet.character_id, id)),
+                    None,
+                )]
             };
             for (grant_choice, ability) in choices {
                 let mut detail = edge.definition.clone();

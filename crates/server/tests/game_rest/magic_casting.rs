@@ -745,6 +745,16 @@ async fn physical_casting_restrictions_spend_once_and_finish_the_exact_delayed_s
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn repeated_grants_use_the_ability_selected_for_that_specific_acquisition(db: PgPool) {
+    exercise_grant_choices(db, false).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn spells_selected_by_one_acquisition_use_only_its_own_casting_ability(db: PgPool) {
+    exercise_grant_choices(db, true).await;
+}
+
+async fn exercise_grant_choices(db: PgPool, selected_spell: bool) {
     let table = Table::new(&db).await;
     let character = table.character(&db, &table.player, 22).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -752,8 +762,16 @@ async fn repeated_grants_use_the_ability_selected_for_that_specific_acquisition(
     let spell = "spell.phb-2024.fixture-note";
     let pick = reference(source, 1);
     let note = reference(spell, 1);
-    catalog.entry(&db,source,"feat",1,json!({"spellGrants":[{"version":1,"target":spell,"minLevel":1,"edition":"2024",
-        "abilityChoice":"study","castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"}]}),true).await;
+    let mut grant = json!({"version":1,"minLevel":1,"edition":"2024","abilityChoice":"study",
+        "castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"});
+    if selected_spell {
+        grant["targetChoice"] = json!("note");
+    } else {
+        grant["target"] = json!(spell);
+    }
+    catalog
+        .entry(&db, source, "feat", 1, json!({"spellGrants":[grant]}), true)
+        .await;
     catalog
         .entry(
             &db,
@@ -765,15 +783,25 @@ async fn repeated_grants_use_the_ability_selected_for_that_specific_acquisition(
             true,
         )
         .await;
-    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/spellGrants/0/target',$1,$3)")
+    if !selected_spell {
+        sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/spellGrants/0/target',$1,$3)")
         .bind(catalog.release).bind(source).bind(spell).execute(&db).await.unwrap();
+    }
     catalog.pin(&db, &table, character, source, 1).await;
     let group =
         |id: &str, src: Value| json!({"id":id,"source":src,"options":[{"id":"int"},{"id":"wis"}]});
-    let report = json!({"grants":[{"benefit":{"kind":"entry","entry":pick}}],
+    let mut report = json!({"grants":[{"benefit":{"kind":"entry","entry":pick}}],
         "choices":[group("private/level4/study",pick.clone()),group("private/level8/study",pick.clone()),
                    group("private/other/study",reference(source,2))],
         "retainedChoices":{"private/level4/study":["int"],"private/level8/study":["wis"],"private/other/study":["int"]}});
+    if selected_spell {
+        for (scope, selection) in [("level4", "owned"), ("level8", "other")] {
+            let group = format!("private/{scope}/note");
+            report["choices"].as_array_mut().unwrap().push(json!({"source":pick,"id":group,"options":[
+                {"id":"owned","entry":note},{"id":"other","entry":reference("spell.phb-2024.fixture-alternative",1)}]}));
+            report["retainedChoices"][group] = json!([selection]);
+        }
+    }
     sqlx::query(
         "UPDATE grimoria.character_sheets SET evaluation=$2,state=state||$3 WHERE character_id=$1",
     )
@@ -794,8 +822,14 @@ async fn repeated_grants_use_the_ability_selected_for_that_specific_acquisition(
         .await;
     assert_eq!(status, 200, "{result}");
     let options = result["options"].as_array().unwrap();
-    assert_eq!(options.len(), 2, "{result}");
-    assert_ne!(options[0]["grantChoiceId"], options[1]["grantChoiceId"]);
+    assert_eq!(
+        options.len(),
+        if selected_spell { 1 } else { 2 },
+        "{result}"
+    );
+    if !selected_spell {
+        assert_ne!(options[0]["grantChoiceId"], options[1]["grantChoiceId"]);
+    }
     assert!(!result.to_string().contains("private/"));
     let mut keys = std::collections::BTreeSet::new();
     for option in options {
@@ -812,7 +846,14 @@ async fn repeated_grants_use_the_ability_selected_for_that_specific_acquisition(
         assert_eq!(status, 200, "{preview}");
         assert_eq!(preview["option"]["ability"], option["ability"]);
     }
-    assert_eq!(keys, std::collections::BTreeSet::from(["int", "wis"]));
+    assert_eq!(
+        keys,
+        if selected_spell {
+            std::collections::BTreeSet::from(["int"])
+        } else {
+            std::collections::BTreeSet::from(["int", "wis"])
+        }
+    );
     let forged = json!({"spell":note,"source":pick,"mode":"cantrip","level":0,"grantChoiceId":Uuid::new_v4()});
     assert_ne!(
         table
@@ -825,5 +866,121 @@ async fn repeated_grants_use_the_ability_selected_for_that_specific_acquisition(
             .await
             .0,
         200
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn later_material_use_survives_the_session_and_only_spends_the_chosen_item_once(db: PgPool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 16).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let class = "class.phb-2024.fixture-caster";
+    let spell = "spell.phb-2024.fixture-marker";
+    let material = "item.phb-2024.fixture-stone";
+    let cls = reference(class, 1);
+    let mark = reference(spell, 1);
+    catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
+    catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"touch"},"components":{"material":{"description":"Pietra di prova","item":{"target":material},"consumed":true,"consumptionTiming":"laterUse"}},
+        "duration":{"kind":"instantaneous"}}),true).await;
+    catalog
+        .entry(&db, material, "item", 1, json!({}), true)
+        .await;
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/components/material/item/target',$1,$3)")
+        .bind(catalog.release).bind(spell).bind(material).execute(&db).await.unwrap();
+    for entry in [class, spell] {
+        catalog.pin(&db, &table, character, entry, 1).await;
+    }
+    let item = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition) VALUES ($1,$2,$3,2,$4)")
+        .bind(item).bind(table.campaign).bind(character).bind(json!({"name":"Pietra","reference":reference(material,1),"mechanics":{"releaseId":catalog.release,"kind":"item","data":{}}})).execute(&db).await.unwrap();
+    let slot = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+        .bind(character).bind(json!({"classes":[cls]})).bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[mark]}}))
+        .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]})).execute(&db).await.unwrap();
+    let path = format!("/characters/{character}/magic");
+    let commands = format!("{path}/commands");
+    let (status, opts) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/options"),
+            Some(&json!({"spell":mark})),
+        )
+        .await;
+    assert_eq!(status, 200, "{opts}");
+    let cmd = |rev: &Value, op: Value| {
+        json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"expectedRevision":rev,
+        "expectedSessionId":table.session,"expectedMembershipEpoch":opts["membershipEpoch"],"operation":op})
+    };
+    let choice = json!({"spell":mark,"source":cls,"mode":"slot","level":1,"resourceId":slot,"materialId":item,"attestations":{"hands":true}});
+    let prepare = cmd(
+        &json!(1),
+        json!({"kind":"prepare","selection":choice,"expectedTurn":null,"expectedConcentrationId":null}),
+    );
+    let (status, draft) = table
+        .request(&table.player, Method::POST, &commands, Some(&prepare))
+        .await;
+    assert_eq!(status, 200, "{draft}");
+    let confirm = cmd(
+        &json!(1),
+        json!({"kind":"confirm","intentId":draft["intentId"],"intentRevision":1}),
+    );
+    let (status, cast) = table
+        .request(&table.player, Method::POST, &commands, Some(&confirm))
+        .await;
+    assert_eq!(status, 200, "{cast}");
+    async fn quantity(db: &PgPool, item: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT quantity FROM grimoria.inventory_items WHERE id=$1")
+            .bind(item)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    }
+    assert_eq!(quantity(&db, item).await, 2);
+    // Represent a cast recorded between sessions. The outstanding material belongs to the same enrollment.
+    sqlx::query("UPDATE grimoria.magic_casts SET session_id=NULL WHERE id=$1")
+        .bind(Uuid::parse_str(draft["intentId"].as_str().unwrap()).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, list) = table.request(&table.player, Method::GET, &path, None).await;
+    assert_eq!(
+        list["casts"][0]["preview"]["deferredMaterial"]["status"], "pending",
+        "{list}"
+    );
+    let settle = |attested| {
+        cmd(
+            &cast["revision"],
+            json!({"kind":"settleMaterial","intentId":draft["intentId"],"intentRevision":cast["intentRevision"],"eventAttested":attested}),
+        )
+    };
+    assert_eq!(
+        table
+            .request(&table.player, Method::POST, &commands, Some(&settle(false)))
+            .await
+            .0,
+        409
+    );
+    let actual = settle(true);
+    let (status, receipt) = table
+        .request(&table.player, Method::POST, &commands, Some(&actual))
+        .await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(
+        table
+            .request(&table.player, Method::POST, &commands, Some(&actual))
+            .await
+            .1,
+        receipt
+    );
+    assert_eq!(quantity(&db, item).await, 1);
+    assert_eq!(
+        table
+            .request(&table.player, Method::POST, &commands, Some(&settle(true)))
+            .await
+            .0,
+        409
     );
 }

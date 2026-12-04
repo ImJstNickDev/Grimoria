@@ -207,6 +207,20 @@ pub(super) async fn evaluate(
     } else {
         material["consumed"] == true
     };
+    let timing = material["consumptionTiming"].as_str();
+    if attest.sequence_complete && timing != Some("sequenceCompletion") {
+        return Err(Problem::bad(
+            "Questa componente non prevede una sequenza di lanci.",
+        ));
+    }
+    let deferred = matches!(timing, Some("effectEnd" | "laterUse"));
+    let pay_at_cast =
+        consume && !deferred && (timing != Some("sequenceCompletion") || attest.sequence_complete);
+    let quantity = material["quantity"].as_i64().unwrap_or(1);
+    let deferred_material = deferred.then(|| {
+        json!({"status":"pending","timing":timing,"quantity":quantity,
+        "fromInventory":selection.material_id.is_some()})
+    });
     if selection.material_id.is_some() && material.is_null() {
         return Err(Problem::bad("Questa modalità non richiede un materiale."));
     }
@@ -243,7 +257,6 @@ pub(super) async fn evaluate(
             .iter()
             .find(|r| r["id"] == id.to_string())
             .ok_or_else(Problem::missing)?;
-        let quantity = material["quantity"].as_i64().unwrap_or(1);
         if row["quantity"].as_i64().unwrap_or(0) < quantity {
             missing.push("Quantità della componente insufficiente.");
         }
@@ -258,7 +271,7 @@ pub(super) async fn evaluate(
                 _ => {}
             }
         }
-        if consume {
+        if pay_at_cast {
             material_cost = Some((id, quantity));
         }
     } else if !material.is_null()
@@ -380,7 +393,7 @@ pub(super) async fn evaluate(
         missing.push("Conferma di aver completato il tempo di lancio al tavolo.");
     }
     let ready = missing.is_empty();
-    let view = json!({"coreEdition":core_edition,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
+    let view = json!({"coreEdition":core_edition,"deferredMaterial":deferred_material,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
         "materialCost":material_cost.map(|(id,quantity)|json!({"id":id,"quantity":quantity})),
         "expectedTurn":combat.as_deref().map(AbilityCombat::turn),"concentrationId":concentration,
         "replacesConcentration":(option.concentration || requires_continuous_casting) && concentration.is_some(),

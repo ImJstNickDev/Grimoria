@@ -101,6 +101,32 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         .flatten()
         .enumerate()
     {
+        if let Some(id) = grant["targetChoice"].as_str() {
+            let mut groups = data["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|group| group["id"] == id);
+            let valid = groups
+                .next()
+                .and_then(|group| group["options"].as_array())
+                .is_some_and(|options| {
+                    !options.is_empty()
+                        && options.iter().all(|option| {
+                            option
+                                .pointer("/entry/target")
+                                .and_then(Value::as_str)
+                                .is_some_and(|entry| entry.starts_with("spell."))
+                        })
+                });
+            if !valid || groups.next().is_some() {
+                return vec![ValidationError::new(
+                    format!("{path}/spellGrants/{index}/targetChoice"),
+                    "invalid_spell_choice",
+                    "La concessione richiede un gruppo locale le cui opzioni identificano incantesimi.",
+                )];
+            }
+        }
         if let Some(id) = grant["abilityChoice"].as_str()
             && !casting_choice_exists(data, id)
         {
