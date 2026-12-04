@@ -2,7 +2,7 @@
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import { type Block, type Primitive } from '../graph';
   import BlockIcon from '../BlockIcon.svelte';
-  import { type CanvasRect, type CanvasTrace, type canvasPorts, nodeHeader, portHeight } from './canvas-model';
+  import { type CanvasRect, type CanvasTrace, type canvasPorts, canvasNodeDetails, nodeHeader, portHeight } from './canvas-model';
 
   let { block, definition, rectangle, ports, entry, selected, readonly, linking, pending, problems, trace, onselect, oninput, onoutput }: {
     block: Block;
@@ -24,13 +24,15 @@
   const traceLabel = { active: 'In esecuzione', waiting: 'In attesa', visited: 'Eseguito', failed: 'Errore in prova' };
   const operation = $derived(definition?.label ?? block.op);
   const title = $derived(nodeTitle(block, operation));
+  const detail = $derived(canvasNodeDetails(block));
+  const accessibleName = $derived([title, title !== operation ? operation : '', detail].filter(Boolean).join(' · '));
   function nodeTitle(block: Block, fallback: string) {
     const { title, document, durationMs, variable, event, condition } = block.params;
     if (typeof title === 'string' && title.trim()) return title;
     if (document && typeof document === 'object' && 'title' in document && typeof document.title === 'string' && document.title.trim()) return document.title;
     if (typeof durationMs === 'number') return `Attesa di ${durationMs / 1000} s`;
     if (typeof event === 'string' && event.trim()) return event;
-    if (condition && typeof condition === 'object' && 'variable' in condition && typeof condition.variable === 'string') return condition.variable;
+    if (condition && typeof condition === 'object' && 'variable' in condition && typeof condition.variable === 'string' && condition.variable.trim()) return condition.variable;
     if (typeof variable === 'string' && variable.trim()) return variable;
     return fallback;
   }
@@ -44,11 +46,12 @@
     <div class="canvas-node-tags">{#if entry}<span class="canvas-node-entry">Inizio</span>{/if}{#if trace}<span class="canvas-node-trace">{traceLabel[trace]}</span>{/if}</div>
   {/if}
   <button type="button" class="canvas-node-heading" data-node-grip={block.id} onclick={onselect} aria-pressed={selected}
-    aria-label={title === operation ? title : title + ' · ' + operation} title={title}>
+    aria-label={accessibleName} title={accessibleName}>
     <span class="canvas-node-icon"><BlockIcon op={block.op} size={19} /></span>
     <span class="canvas-node-name">
       {#if title !== operation}<small>{operation}</small>{/if}
       <strong>{title}</strong>
+      {#if detail}<small class="canvas-node-detail">{detail}</small>{/if}
     </span>
     {#if problems.length}
       <span class="canvas-node-alert" aria-label="Da verificare" title={problems.join('\n')}><TriangleAlert size={16} aria-hidden="true" /></span>

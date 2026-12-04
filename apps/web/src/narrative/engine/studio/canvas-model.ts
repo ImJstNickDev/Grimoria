@@ -1,3 +1,4 @@
+import { abilityLabels, skillLabels } from '../../../builder/labels.ts';
 import { newCommandId } from '../../../game/command.ts';
 import { portsFor, type Block, type Edge, type Graph, type Registry } from '../graph.ts';
 
@@ -35,6 +36,39 @@ export function canvasPorts(registry: Registry, block: Block, outgoing: Edge[]) 
   return [...live.values()];
 }
 
+const comparisonLabels = {
+  eq: 'è uguale a', ne: 'è diverso da', lt: 'è minore di', lte: 'è al massimo',
+  gt: 'è maggiore di', gte: 'è almeno', contains: 'contiene', in: 'è in',
+  exists: 'ha un valore', missing: 'è senza valore',
+};
+
+export function canvasNodeDetails(block: Block) {
+  const { condition, dc, stat, dcVisibility } = block.params;
+  if (block.op === 'roll') {
+    const ability = typeof stat === 'string' && Object.hasOwn(abilityLabels, stat) ? abilityLabels[stat as keyof typeof abilityLabels] : '';
+    const statistic = skillLabels.find(([id]) => id === stat)?.[2] ?? ability;
+    const difficulty = typeof dc === 'number' && Number.isFinite(dc) ? `CD ${dc} ${dcVisibility === 'public' ? 'pubblica' : 'riservata'}` : '';
+    return [statistic, difficulty].filter(Boolean).join(' · ');
+  }
+  if (!condition || typeof condition !== 'object' || !('operator' in condition) || typeof condition.operator !== 'string') return '';
+  const { operator } = condition;
+  if ('conditions' in condition && Array.isArray(condition.conditions)) {
+    return `${operator === 'or' ? 'Almeno una vera' : 'Tutte vere'} · ${condition.conditions.length} condizioni`;
+  }
+  if (!Object.hasOwn(comparisonLabels, operator)) return '';
+  const field = 'field' in condition ? condition.field : undefined;
+  const fieldLabel = field === 'total' ? 'Totale fisico' : field === 'outcome' ? 'Esito' : '';
+  const formatValue = (value: unknown) => {
+    if (typeof value === 'boolean') return value ? 'Sì' : 'No';
+    if (field === 'outcome' && value === 'success') return 'Successo';
+    if (field === 'outcome' && value === 'failure') return 'Fallimento';
+    return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  };
+  const raw = 'value' in condition && operator !== 'exists' && operator !== 'missing' ? condition.value : undefined;
+  const value = Array.isArray(raw) ? raw.map(formatValue).filter(Boolean).join(', ') : formatValue(raw);
+  return [fieldLabel, comparisonLabels[operator as keyof typeof comparisonLabels], value].filter(Boolean).join(' ');
+}
+
 export function nodeHeight(outletCount: number) {
   return nodeHeader + Math.max(outletCount, 1) * portHeight + nodeInset;
 }
@@ -59,6 +93,19 @@ export function bounds(rects: Iterable<CanvasRect>): CanvasRect | undefined {
     bottom = Math.max(bottom, rect.y + rect.height);
   }
   if (Number.isFinite(left)) return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+export function fitCanvasViewport(width: number, height: number, rect: CanvasRect): CanvasViewport {
+  // Canvas controls occupy screen pixels even when the graph is very small.
+  const top = 70;
+  const bottom = 66;
+  const horizontal = 48;
+  const zoom = Math.min(1, Math.max(1, width - horizontal) / rect.width, Math.max(1, height - top - bottom) / rect.height);
+  return {
+    x: width / 2 - (rect.x + rect.width / 2) * zoom,
+    y: (height + top - bottom) / 2 - (rect.y + rect.height / 2) * zoom,
+    zoom,
+  };
 }
 
 export function boxBetween(a: CanvasPoint, b: CanvasPoint): CanvasRect {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blankLayout, canvasPorts, connectNodes, copySelection, deleteSelection, layoutGraph, pasteSelection, boxSelection, freeNodePosition } from '../src/narrative/engine/studio/canvas-model.ts';
+import { blankLayout, canvasPorts, connectNodes, copySelection, deleteSelection, layoutGraph, pasteSelection, boxSelection, freeNodePosition, fitCanvasViewport, canvasNodeDetails } from '../src/narrative/engine/studio/canvas-model.ts';
 
 const node = (id, op = 'reveal', params = {}) => ({ id, op, version: 1, params });
 const edge = (from, port, to) => ({ from, port, to });
@@ -99,4 +99,25 @@ test('the default insertion point moves off existing cards while a free point st
   const existing = [{ x: 0, y: 0, width: 232, height: 140 }];
   assert.deepEqual(freeNodePosition(preferred, []), preferred);
   assert.deepEqual(freeNodePosition(preferred, existing), { x: 0, y: 160 });
+});
+
+test('fitting a tall graph puts its top below the toolbar and keeps its bottom above the footer at mobile zoom', () => {
+  const graphBounds = { x: -24, y: -66, width: 1200, height: 630 };
+  const transform = fitCanvasViewport(772, 368, graphBounds);
+  assert.ok(graphBounds.y * transform.zoom + transform.y >= 70);
+  assert.ok((graphBounds.y + graphBounds.height) * transform.zoom + transform.y <= 302);
+  assert.ok(graphBounds.x * transform.zoom + transform.x >= 24);
+  assert.ok((graphBounds.x + graphBounds.width) * transform.zoom + transform.x <= 748);
+});
+
+test('roll cards identify the skill and whether the DC is reserved or public', () => {
+  assert.equal(canvasNodeDetails(node('arcana', 'roll', { stat: 'arcana', dc: 15, dcVisibility: 'private' })), 'Arcano · CD 15 riservata');
+  assert.equal(canvasNodeDetails(node('save', 'roll', { stat: 'wis', dc: 12, dcVisibility: 'public' })), 'Saggezza · CD 12 pubblica');
+});
+
+test('condition cards show the compared field, operator and threshold from the saved expression', () => {
+  const branch = node('qualifica', 'branch', { condition: { variable: 'prova', field: 'total', operator: 'gte', value: 15 } });
+  assert.equal(canvasNodeDetails(branch), 'Totale fisico è almeno 15');
+  const outcome = node('esito', 'branch', { condition: { variable: 'prova', field: 'outcome', operator: 'eq', value: 'success' } });
+  assert.equal(canvasNodeDetails(outcome), 'Esito è uguale a Successo');
 });

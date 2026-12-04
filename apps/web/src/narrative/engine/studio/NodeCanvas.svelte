@@ -23,7 +23,7 @@
   import { searchPrimitive } from './catalogue';
   import {
     type CanvasPoint, type CanvasRect, type CanvasTrace, type CanvasViewport, type StudioGroup, type StudioLayout,
-    bounds, boxBetween, boxSelection, canvasGrid, canvasPorts, connectNodes, copySelection, deleteSelection, freeNodePosition, layoutGraph, nodeHeader,
+    bounds, boxBetween, boxSelection, canvasGrid, canvasPorts, connectNodes, copySelection, deleteSelection, fitCanvasViewport, freeNodePosition, layoutGraph, nodeHeader,
     nodeHeight, nodeWidth, pasteSelection, portHeight, sameEdge, snapPoint, studioNodeMime, wirePath,
   } from './canvas-model';
   import './canvas.css';
@@ -108,8 +108,6 @@
     ...(Object.hasOwn(preview, id) ? preview[id] : basePositions[id]),
     width: nodeWidth, height: nodeHeight(ports.get(id)?.length ?? 0),
   }])));
-  const world = $derived(bounds(rects.values()));
-  const miniWorld = $derived(world ? expand(world, 34) : undefined);
   const groups = $derived(layout.groups.flatMap((group) => {
     const frame = bounds(group.nodes.flatMap((id) => {
       const rectangle = rects.get(id);
@@ -117,6 +115,8 @@
     }));
     return frame ? [{ group, rect: { x: frame.x - 24, y: frame.y - 66, width: frame.width + 48, height: frame.height + 90 } }] : [];
   }));
+  const world = $derived(bounds([...rects.values(), ...groups.map(({ rect }) => rect)]));
+  const miniWorld = $derived(world ? expand(world, 34) : undefined);
   const edges = $derived.by(() => {
     const traces = new Set((trace?.edges ?? []).map(({ from, port, to }) => JSON.stringify([from, port, to])));
     const duplicates = new Map<string, number>();
@@ -191,7 +191,7 @@
       if (!initialized) {
         initialized = true;
         if (!view && world) {
-          const fitted = fitView(world);
+          const fitted = fitCanvasViewport(width, height, world);
           if (fitted.zoom >= .93) viewport = fitted;
           else {
             const first = rects.get(graph.entry) ?? rects.values().next().value;
@@ -242,14 +242,9 @@
     const center = stageCenter();
     return { x: center.x - point.x * zoom, y: center.y - point.y * zoom, zoom };
   }
-  function fitView(rect: CanvasRect): CanvasViewport {
-    const frame = expand(rect, 80);
-    const zoom = Math.max(.01, Math.min(1, width / frame.width, height / frame.height));
-    return centerOn({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }, zoom);
-  }
   export function fit() {
     clearTimeout(wheelTimer);
-    viewport = world ? fitView(world) : { x: 64, y: 120, zoom: 1 };
+    viewport = world ? fitCanvasViewport(width, height, world) : { x: 64, y: 120, zoom: 1 };
   }
   export function centerNode(id: string) {
     const rect = rects.get(id);
@@ -889,7 +884,7 @@
       <button type="button" class="canvas-tool" aria-label="Centra selezione" title="Centra selezione (C)" disabled={!selection.length}
         onclick={() => { const id = selected || selection.at(-1); if (id) centerNode(id); }}><Focus size={17} aria-hidden="true" /></button>
       {#if miniWorld}
-        <button type="button" class="canvas-tool" aria-label="Minimappa" aria-pressed={showMinimap}
+        <button type="button" class="canvas-tool canvas-map-toggle" aria-label="Minimappa" aria-pressed={showMinimap}
           title={showMinimap ? 'Nascondi minimappa' : 'Mostra minimappa'} onclick={() => { showMinimap = !showMinimap; }}><MapIcon size={16} aria-hidden="true" /></button>
       {/if}
     </div>

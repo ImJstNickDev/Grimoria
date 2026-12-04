@@ -3,6 +3,7 @@
   --canvas-chrome: color-mix(in srgb, var(--surface) 96%, transparent);
   position: relative;
   isolation: isolate;
+  container: studio-canvas / inline-size;
   inline-size: 100%;
   block-size: 100%;
   min-block-size: 23rem;
@@ -172,7 +173,8 @@
 }
 .canvas-node-name { display: grid; flex: 1 1 0; gap: 2px; min-inline-size: 0; }
 .canvas-node-name small, .canvas-node-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.canvas-node-name small { color: var(--muted); font-size: .68rem; }
+.canvas-node-name small { color: var(--muted); font-size: .68rem; line-height: 1.15; }
+.canvas-node-name .canvas-node-detail { color: var(--ink); font-weight: var(--weight-medium); }
 .canvas-node-name strong { font-size: .91rem; line-height: 1.25; font-weight: var(--weight-bold); }
 .canvas-node-alert { display: grid; color: var(--error); flex: 0 0 auto; }
 
@@ -521,6 +523,22 @@
   .canvas-toolbar { max-inline-size: calc(100% - 24px); }
   .canvas-tool { gap: 3px; padding-inline: 5px; }
   .canvas-popover { max-block-size: calc(100% - 72px); }
+}
+@media (max-width: 900px) and (min-height: 900px) {
+  .studio-node-canvas { min-block-size: clamp(23rem, 49svh, 32rem); }
+}
+@container studio-canvas (max-width: 350px) {
+  .canvas-map-toggle {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-end: 54px;
+    background: var(--canvas-chrome);
+    border-color: var(--border);
+    border-radius: var(--radius-panel);
+    box-shadow: 0 3px 14px var(--shadow-ink);
+  }
+  .canvas-minimap { inset-block-end: 116px; }
+  .canvas-feedback { max-inline-size: calc(100% - 78px); }
 }
 @media (forced-colors: active) {
   .canvas-node, .canvas-toolbar, .canvas-view-controls { border: 1px solid ButtonBorder; }
