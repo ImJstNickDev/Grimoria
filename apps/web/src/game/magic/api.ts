@@ -42,6 +42,7 @@ export type CastOption = {
   spell: EntryRef; spellName: string; source: EntryRef; sourceName: string; mode: CastMode; level: number;
   edition: '2014' | '2024'; resourceId: string | null; itemId: string | null;
   grantChoiceId?: string;
+  requiresNoCastingAbilityAttestation?: boolean;
   cost: number; consumeItem: boolean; remaining: number | null; available: boolean;
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
   attackBonusDice?: {count: number; sides: number; sign: 'add' | 'subtract'}[];
@@ -71,6 +72,7 @@ export type Attestations = {
   voice: boolean; hands: boolean; material: boolean; ritualTime: boolean; tableTurn: boolean;
   wildShape?: boolean; occupiedByWeaponOrShield?: boolean; toolProficiency?: boolean; ownFocusWork?: boolean;
   castingTime?: boolean; armorTraining?: boolean; sequenceComplete?: boolean;
+  noCastingAbility?: boolean;
 };
 
 export type CastSelection = {

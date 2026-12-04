@@ -105,6 +105,7 @@
     ? `${activeOption.additionalCastingMinutes} min` : ''].filter(Boolean).join(' + '));
   const attestCastingTime = $derived(activeOption?.requiresCastingTimeAttestation);
   const attestArmorTraining = $derived(activeOption?.armorTraining === null);
+  const attestNoCastingAbility = $derived(chosen?.requiresNoCastingAbilityAttestation === true);
   const targetRows = $derived(options?.targets ?? []);
   const castingCheck = $derived(preview?.castingCheck);
   const castingCheckReady = $derived(!castingCheck || (Number.isInteger(castingDie) && castingDie! >= 1 && castingDie! <= castingCheck.sides));
@@ -158,6 +159,7 @@
         castingTime: attestations.castingTime || undefined,
         armorTraining: attestations.armorTraining || undefined,
         sequenceComplete: attestations.sequenceComplete || undefined,
+        noCastingAbility: attestNoCastingAbility ? attestations.noCastingAbility || undefined : undefined,
       },
       focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
       materialId: !usesMaterialParts && component.startsWith('material/') ? component.slice(9) : undefined,
@@ -181,7 +183,7 @@
     materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
-      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false};
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -201,7 +203,7 @@
     materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
-      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false};
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -346,7 +348,7 @@
       JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
         Boolean(value.consumeOptionalMaterial), (value.materialParts ?? []).map(part => [part.index, part.itemId ?? null, Boolean(part.attested)]),
         (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork',
-          'castingTime', 'armorTraining', 'sequenceComplete'] as const)
+          'castingTime', 'armorTraining', 'sequenceComplete', 'noCastingAbility'] as const)
           .map(key => Boolean(value.attestations[key])),
         value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
         value.metaChoices?.fromDamage ?? null, value.metaChoices?.toDamage ?? null,
@@ -836,7 +838,8 @@
             </label>
           </div>
         {/if}
-        {#if castingTerms(components ?? {}) || canWildShape || chosen.mode === 'ritual' || movement === 'reaction' || attestCastingTime || attestArmorTraining}
+        {#if castingTerms(components ?? {}) || canWildShape || chosen.mode === 'ritual' || movement === 'reaction'
+          || attestCastingTime || attestArmorTraining || attestNoCastingAbility}
           <section class="attestations" aria-label="Requisiti al tavolo">
             <h4>Requisiti al tavolo{#if castingTerms(components ?? {})}<small>{castingTerms(components ?? {})}</small>{/if}</h4>
             {#if components?.verbal}
@@ -850,6 +853,10 @@
             {/if}
             {#if attestArmorTraining}
               <label class="check"><input type="checkbox" bind:checked={attestations.armorTraining} /> Confermo l’addestramento richiesto per l’equipaggiamento che sto usando.</label>
+            {/if}
+            {#if attestNoCastingAbility}
+              <label class="check"><input type="checkbox" bind:checked={attestations.noCastingAbility} />
+                Confermo l’assenza di una caratteristica di lancio.</label>
             {/if}
             {#if canWildShape}
               <label class="check"><input type="checkbox" checked={attestations.wildShape ?? false} onchange={chooseWildShape} /> Lancio in Forma Selvatica.</label>
