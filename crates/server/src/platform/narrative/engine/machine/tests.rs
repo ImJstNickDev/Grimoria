@@ -101,13 +101,67 @@ fn individual_choices_sync_and_keep_future_secrets_off_player_payloads() {
         .unwrap();
     let effect = state.pending_effects().into_iter().next().unwrap();
     assert_eq!(effect.recipients, vec![a]);
+    let traced = state.staff_trace();
+    let a_key = a.to_string();
+    let b_key = b.to_string();
+    assert_eq!(
+        traced["participants"][&a_key]["completedNodes"],
+        json!(["start"])
+    );
+    assert_eq!(
+        traced["participants"][&b_key]["completedNodes"],
+        json!(["start"])
+    );
     let saved = serde_json::to_value(&state).unwrap();
-    let mut state: State = serde_json::from_value(saved).unwrap();
+    let mut state: State = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(state.staff_trace(), traced);
     assert_eq!(state.pending_effects()[0].id, effect.id);
     state
         .acknowledge_with_result(&graph, &effect.id, 150, None)
         .unwrap();
     assert_eq!(state.player_view(a).unwrap()["status"], "completed");
+    let traced = state.staff_trace();
+    assert_eq!(traced["partial"], false);
+    assert_eq!(
+        traced["participants"][&a_key],
+        json!({
+            "completedNodes":["start","secret","join","end"],
+            "traversedEdges":[
+                {"from":"start","port":"option:right","to":"secret"},
+                {"from":"secret","port":"next","to":"join"},
+                {"from":"join","port":"next","to":"end"}
+            ]
+        })
+    );
+    assert_eq!(
+        traced["participants"][&b_key],
+        json!({
+            "completedNodes":["start","join","end"],
+            "traversedEdges":[
+                {"from":"start","port":"next","to":"join"},
+                {"from":"join","port":"next","to":"end"}
+            ]
+        })
+    );
+    assert!(state.player_view(a).unwrap().get("trace").is_none());
+
+    let mut legacy = saved;
+    legacy.as_object_mut().unwrap().remove("trace");
+    let mut legacy: State = serde_json::from_value(legacy).unwrap();
+    legacy
+        .acknowledge_with_result(&graph, &effect.id, 150, None)
+        .unwrap();
+    assert_eq!(legacy.staff_trace()["partial"], true);
+    assert_eq!(
+        legacy.staff_trace()["participants"][&a_key]["completedNodes"],
+        json!(["secret", "join", "end"])
+    );
+    assert_eq!(
+        legacy.staff_trace()["participants"][&b_key]["completedNodes"],
+        json!(["join", "end"])
+    );
+    assert_eq!(legacy.player_view(a), state.player_view(a));
+    assert_eq!(legacy.player_view(b), state.player_view(b));
     assert_eq!(
         state.player_view(a).unwrap()["reveals"][0]["secret"],
         "LANTERNA BLU"
@@ -539,6 +593,11 @@ fn a_tied_vote_freezes_at_deadline_until_the_dungeon_master_selects_an_outcome()
             .unwrap();
     }
     state.tick(&graph, 1100);
+    let key = a.to_string();
+    assert_eq!(
+        state.staff_trace()["participants"][&key]["traversedEdges"],
+        json!([])
+    );
     assert_eq!(state.staff_view()["paths"][0]["resolutionReason"], "tie");
     assert_eq!(
         state.staff_view()["variables"]["group"]["chosen"],
@@ -568,6 +627,14 @@ fn a_tied_vote_freezes_at_deadline_until_the_dungeon_master_selects_an_outcome()
             1110,
         )
         .unwrap();
+    assert_eq!(
+        state.staff_trace()["participants"][&key]["traversedEdges"],
+        json!([{"from":"start","port":"next","to":"end"}])
+    );
+    assert_eq!(
+        state.staff_trace()["participants"][b.to_string()]["completedNodes"],
+        json!(["start", "end"])
+    );
     assert_eq!(state.staff_view()["variables"]["group"]["chosen"], "b");
     state
         .apply(

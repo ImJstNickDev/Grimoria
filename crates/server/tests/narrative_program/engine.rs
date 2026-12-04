@@ -234,6 +234,19 @@ async fn simulation_is_private_and_never_issues_real_domain_operations(db: PgPoo
     let cmd = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":before["membershipEpoch"],"title":"Simulazione privata","participants":3,"graph":g});
     let sim = ok(&f, &f.dm, Method::POST, "/engine/simulations", Some(cmd)).await;
     let view = run_view(&f, &f.dm, &sim).await;
+    assert_eq!(view["graph"], g);
+    let traces = view["trace"]["participants"].as_object().unwrap();
+    assert_eq!(traces.len(), 3);
+    for trace in traces.values() {
+        assert_eq!(trace["completedNodes"], json!(["intro", "gift", "end"]));
+    }
+    let path = format!("/engine/runs/{}", sim["id"].as_str().unwrap());
+    for who in [&f.codm, &f.players[0]] {
+        assert_eq!(
+            f.api(who, Method::GET, &path, None).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
     assert_eq!(view["status"], "completed");
     assert!(
         view["effects"]
@@ -869,4 +882,221 @@ async fn run_history_pages_apply_membership_before_the_cursor(db: PgPool) {
         )
         .await;
     assert_eq!(unseen.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn studio_layout_follows_draft_revisions_without_changing_the_runtime(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let player = &f.players[0];
+    let dm_program = f.program(&f.dm).await;
+    let codm_program = f.program(&f.codm).await;
+    let graph = graph(
+        vec![
+            node("wait", "wait", json!({"kind":"dm"})),
+            node("end", "end", json!({})),
+        ],
+        vec![edge("wait", "next", "end")],
+        json!([]),
+    );
+    let mut draft = draft_body(&dm_program, None, "Studio", json!([]));
+    draft["content"] = json!({"kind":"experience","title":"Studio","experience":graph});
+    let first = ok(&f, &f.dm, Method::POST, "/library", Some(draft.clone())).await;
+    let path = format!("/library/{}", first["id"].as_str().unwrap());
+    let legacy = ok(&f, &f.dm, Method::GET, &path, None).await;
+    assert!(legacy["content"].get("editorLayout").is_none());
+    let first_run = ok(
+        &f,
+        &f.dm,
+        Method::POST,
+        "/engine/runs",
+        Some(publish(&dm_program, &first, &[player], "silent")),
+    )
+    .await;
+
+    let layout = json!({
+        "version":1,"positions":{"wait":{"x":20.25,"y":60},"end":{"x":450,"y":-30}},
+        "groups":[{"id":"opening","title":"Ingresso","nodes":["wait","end"],"comment":"Nota riservata"}],
+        "viewport":{"x":0,"y":7,"zoom":0.75}
+    });
+    let mut layout_save = draft_body(&codm_program, Some(&first), "Studio", json!([]));
+    layout_save["content"] = draft["content"].clone();
+    layout_save["content"]["editorLayout"] = layout.clone();
+    let second = ok(
+        &f,
+        &f.codm,
+        Method::POST,
+        "/library",
+        Some(layout_save.clone()),
+    )
+    .await;
+    assert_ne!(second["revision"], first["revision"]);
+    assert_eq!(
+        ok(&f, &f.codm, Method::POST, "/library", Some(layout_save)).await,
+        second
+    );
+    let mut stale = draft_body(&dm_program, Some(&first), "Studio", json!([]));
+    stale["content"] = draft["content"].clone();
+    stale["content"]["editorLayout"] = json!({"version":1,"positions":{},"groups":[]});
+    assert_eq!(
+        f.api(&f.dm, Method::POST, "/library", Some(stale))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+
+    for bad_layout in [
+        json!({"version":2,"positions":{},"groups":[]}),
+        json!({"version":1,"positions":{"wait":{"x":1e100,"y":0}},"groups":[]}),
+        json!({"version":1,"positions":{"wait":{"x":0,"y":0,"secret":"privato"}},"groups":[]}),
+        json!({"version":1,"positions":{},"groups":[{"id":"intro","title":"A","nodes":["wait","wait"]}]}),
+        json!({"version":1,"positions":{},"groups":[],"viewport":{"x":0,"y":0,"zoom":0}}),
+    ] {
+        let mut invalid = draft_body(&dm_program, Some(&second), "Studio", json!([]));
+        invalid["content"] = draft["content"].clone();
+        invalid["content"]["editorLayout"] = bad_layout;
+        assert_eq!(
+            f.api(&f.dm, Method::POST, "/library", Some(invalid))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let detail_response = f.api(&f.dm, Method::GET, &path, None).await;
+    assert_eq!(
+        detail_response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    let detail = body(detail_response).await;
+    assert_eq!(detail["revision"], second["revision"]);
+    assert_eq!(detail["content"]["editorLayout"], layout);
+    assert_eq!(detail["content"]["experience"], graph);
+    assert_eq!(detail["revisions"][0]["id"], first["revision"]);
+    assert!(
+        detail["revisions"][0]["content"]
+            .get("editorLayout")
+            .is_none()
+    );
+    assert_eq!(detail["revisions"][0]["content"]["experience"], graph);
+    let shelf = ok(&f, &f.dm, Method::GET, "/library?kind=experience", None).await;
+    assert!(shelf["items"][0]["content"].get("editorLayout").is_none());
+    assert_eq!(
+        f.api(player, Method::GET, &path, None).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let second_run = ok(
+        &f,
+        &f.dm,
+        Method::POST,
+        "/engine/runs",
+        Some(publish(
+            &f.program(&f.dm).await,
+            &second,
+            &[player],
+            "silent",
+        )),
+    )
+    .await;
+    for run in [&first_run, &second_run] {
+        let staff = run_view(&f, &f.codm, run).await;
+        assert_eq!(staff["graph"], graph);
+        assert_eq!(staff["paths"][0]["nodeId"], "wait");
+        assert_eq!(staff["paths"][0]["waiting"], "dm");
+        let public = run_view(&f, player, run).await;
+        assert!(public.get("trace").is_none() && public.get("graph").is_none());
+        assert!(!public.to_string().contains("Nota riservata"));
+    }
+    let staff_list = ok(&f, &f.dm, Method::GET, "/engine/runs", None).await;
+    for item in staff_list["items"].as_array().unwrap() {
+        assert!(item.get("trace").is_none() && item.get("graph").is_none());
+    }
+
+    for run in [&first_run, &second_run] {
+        let view = run_view(&f, &f.dm, run).await;
+        act(
+            &f,
+            &f.dm,
+            &view,
+            json!({"action":"continue","activationId":view["paths"][0]["activationId"]}),
+        )
+        .await;
+    }
+    let first_view = run_view(&f, &f.dm, &first_run).await;
+    let second_view = run_view(&f, &f.dm, &second_run).await;
+    assert_eq!(first_view["status"], "completed");
+    for field in ["status", "paths", "trace", "variables", "effects"] {
+        assert_eq!(first_view[field], second_view[field], "{field}");
+    }
+    let character = player.character.unwrap().to_string();
+    assert_eq!(
+        first_view["trace"]["participants"][&character]["completedNodes"],
+        json!(["wait", "end"])
+    );
+    assert_eq!(
+        first_view["trace"]["participants"][&character]["traversedEdges"],
+        json!([edge("wait", "next", "end")])
+    );
+
+    let mut future = draft_body(&dm_program, Some(&second), "Studio", json!([]));
+    future["content"] = draft["content"].clone();
+    future["content"]["experience"] = json!({"version":99,"extra":{"keep":[1,2,3]}});
+    ok(&f, &f.dm, Method::POST, "/library", Some(future.clone())).await;
+    let future_detail = ok(&f, &f.dm, Method::GET, &path, None).await;
+    assert_eq!(
+        future_detail["content"]["experience"],
+        future["content"]["experience"]
+    );
+    assert_eq!(future_detail["content"]["editorLayout"], layout);
+    assert_eq!(run_view(&f, &f.dm, &second_run).await["graph"], graph);
+    assert_eq!(
+        future_detail["revisions"][0]["content"]["experience"],
+        graph
+    );
+    assert_eq!(
+        future_detail["revisions"][0]["content"]["editorLayout"],
+        layout
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn studio_saves_drafts_with_more_nodes_than_the_execution_limit(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let ids: Vec<_> = (0..181).map(|i| format!("n{i}")).collect();
+    let graph = graph(
+        ids.iter().map(|id| node(id, "end", json!({}))).collect(),
+        Vec::new(),
+        json!([]),
+    );
+    let positions: serde_json::Map<String, Value> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.clone(), json!({"x":0,"y":i*50})))
+        .collect();
+    let layout = json!({"version":1,"positions":positions,
+        "groups":[{"id":"all","title":"Tutti i nodi","nodes":ids}]
+    });
+    let mut draft = draft_body(&f.program(&f.dm).await, None, "Bozza estesa", json!([]));
+    draft["content"] = json!({"kind":"experience","title":"Bozza estesa","experience":graph,"editorLayout":layout});
+    let saved = ok(&f, &f.dm, Method::POST, "/library", Some(draft)).await;
+    let detailed = ok(
+        &f,
+        &f.dm,
+        Method::GET,
+        &format!("/library/{}", saved["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(detailed["content"]["experience"], graph);
+    assert_eq!(detailed["content"]["editorLayout"], layout);
+    let validated = ok(
+        &f,
+        &f.dm,
+        Method::POST,
+        "/engine/validate",
+        Some(json!({"graph":graph})),
+    )
+    .await;
+    assert_eq!(validated["issues"][0]["code"], "graph_limit");
 }

@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::{
     Actor, LIBRARY_CHANGED, Page, Problem, Result, Tx, changed,
-    content::{Content, ContentView, Kind},
+    content::{Content, ContentView, EditorLayout, Kind},
     input,
     narrative_notices::begin,
     page_limit, query, require_dm, search_text,
@@ -113,7 +113,7 @@ pub(super) async fn list(
     let limit = page_limit(filters.limit)?;
     let mut rows: Vec<DraftRow> = sqlx::query_as(
         "SELECT id, draft_revision AS revision, updated_at,
-                content - 'markdown' - 'references' - 'experience' AS content
+                content - 'markdown' - 'references' - 'experience' - 'editorLayout' AS content
          FROM grimoria.narrative_documents d
          WHERE campaign_id = $1 AND ($2::text IS NULL OR content->>'kind' = $2)
            AND ($3 = '' OR
@@ -296,8 +296,8 @@ pub(super) async fn save(
             id
         }
         (Some(id), Some(expected)) => {
-            let current: Uuid = sqlx::query_scalar(
-                "SELECT draft_revision FROM grimoria.narrative_documents
+            let (current, layout): (Uuid, Option<DbJson<EditorLayout>>) = sqlx::query_as(
+                "SELECT draft_revision, content->'editorLayout' FROM grimoria.narrative_documents
                  WHERE campaign_id = $1 AND id = $2 FOR UPDATE",
             )
             .bind(campaign)
@@ -305,6 +305,10 @@ pub(super) async fn save(
             .fetch_one(&mut *tx)
             .await?;
             require_revision(current, expected)?;
+            // Older clients omit the layout when saving a document.
+            if request.content.kind == Kind::Experience && request.content.editor_layout.is_none() {
+                request.content.editor_layout = layout.map(|value| value.0);
+            }
             sqlx::query(
                 "UPDATE grimoria.narrative_documents SET draft_revision = $3, content = $4,
                     updated_at = clock_timestamp()

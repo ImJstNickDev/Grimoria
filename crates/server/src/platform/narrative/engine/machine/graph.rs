@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::super::super::content::{Content, Kind, Reference as ContentReference};
 use super::expression::{Condition, ValueType};
+use crate::platform::narrative::valid_id;
 
 const REGISTRY_JSON: &str =
     include_str!("../../../../../../../contracts/narrative/registry.v1.json");
@@ -688,14 +689,6 @@ fn issue(
         field: field.map(str::to_owned),
         message: message.into(),
     }
-}
-
-pub(super) fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 80
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn text(value: &Value, max: usize, allow_empty: bool) -> bool {

@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::graph::{ReferenceKind, Scope, Variable, valid_id};
+use super::graph::{ReferenceKind, Scope, Variable};
+use crate::platform::narrative::valid_id;
 
 const MAX_MAGNITUDE: f64 = 2_147_483_648.0;
 const MAX_CONDITION_DEPTH: usize = 6;

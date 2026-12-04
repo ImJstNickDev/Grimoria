@@ -214,6 +214,10 @@ impl State {
             "error":self.error,
         })
     }
+
+    pub fn staff_trace(&self) -> Value {
+        self.trace.view(self.participants.keys().copied())
+    }
 }
 
 fn public_response(receipt: &ResponseReceipt) -> Value {
