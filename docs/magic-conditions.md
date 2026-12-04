@@ -94,6 +94,16 @@ Il Dungeon Master può registrare la causa dei livelli di Esaurimento nel pannel
 
 Il Dungeon Master può registrare la resurrezione di un personaggio alla cui morte è seguita l’archiviazione. Registra la circostanza e i PF di ritorno. Il posto attivo deve essere disponibile per il giocatore. La morte confermata interrompe le sintonie e conserva gli oggetti, il loro equipaggiamento e le cariche. In entrambe le edizioni il ritorno in vita recupera un livello di Esaurimento disponibile e conserva quelli ancora vincolati. Se il grado risultante resta sei, Il Dungeon Master deve prima risolvere una causa sufficiente nel pannello Effetti. La scheda mostra il livello risultante e ricalcola il massimo effettivo dei PF. La revoca di una morte ancora in attesa di conferma conserva il livello e le sintonie.
 
+## Decisioni del tavolo per revisione
+
+| Fonte | Decisione approvata |
+| --- | --- |
+| Capanna di Leomund, Player’s Handbook 2014 | La capanna ospita il lanciatore e fino a nove altre creature. Il Dungeon Master verifica i presenti al completamento del lancio. |
+| Aura Magica di Nystul, Player’s Handbook 2014 | Per la Maschera si sceglie soltanto il tipo di creatura. L’allineamento resta quello della creatura. |
+| Statica Sinaptica, Xanathar’s Guide to Everything | Chi subisce la penalità tira un nuovo d6 per ciascun tiro per colpire, prova di caratteristica o tiro salvezza per mantenere la concentrazione e lo sottrae al relativo risultato. |
+
+Il censimento associa queste decisioni alla stampa indicata. La qualifica del comportamento operativo è registrata per singolo obbligo.
+
 ## Qualifica della selezione
 
 Il censimento verifica le singole revisioni dei quattordici pack. Le prove dei manuali restano nel repository privato. Ogni nuova primitiva richiede una ricerca sistematica degli altri contenuti applicabili, la codifica dei casi verificati e la registrazione delle eccezioni. Il confronto storico separa il riesame delle entità dalla maturità dei loro obblighi. [Milestone Magic & Conditions](https://github.com/ImJstNickDev/Grimoria/milestone/28)
