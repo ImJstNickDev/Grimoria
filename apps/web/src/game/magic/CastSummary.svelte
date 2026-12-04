@@ -30,12 +30,14 @@
   }
   const costs = $derived([
     spell.cost ? `${spell.cost} ${resourceName(spell.cost)}` : '',
+    preview.metamagic ? `${magicPoints(preview.metamagic.points)} di metamagia` : '',
     spell.consumeItem ? 'Consuma l’oggetto' : '',
-    preview.materialCost ? `Consuma ${preview.materialCost.quantity} componenti` : '',
+    preview.materialCost ? `Consuma ${preview.materialCost.quantity} ${preview.materialCost.quantity === 1 ? 'componente' : 'componenti'}` : '',
     preview.payment?.recorded ? 'Disponibilità del turno già registrata' :
       preview.payment?.available ? 'Disponibilità del turno' : '',
   ].filter(Boolean).join(' · '));
-  const balance = $derived(spell.remaining != null && spell.cost ? Math.max(0, spell.remaining - spell.cost) : null);
+  const balance = $derived(spell.remaining != null && spell.cost && (!preview.metamagic || spell.mode === 'slot' || spell.mode === 'pact')
+    ? Math.max(0, spell.remaining - spell.cost) : null);
 </script>
 
 {#snippet details()}
