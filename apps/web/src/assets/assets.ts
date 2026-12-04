@@ -34,7 +34,7 @@ export const acceptedFiles = Object.keys(mediaTypes).map(extension => `.${extens
 export const maxBytes = 5 * 1024 * 1024;
 
 export function mediaType(file: File): string | undefined {
-  const match = /\.([a-z]+)$/i.exec(file.name);
+  const match = /\.([a-z0-9]+)$/i.exec(file.name);
   return match && Object.hasOwn(mediaTypes, match[1].toLowerCase())
     ? mediaTypes[match[1].toLowerCase()]
     : undefined;

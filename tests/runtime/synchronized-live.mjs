@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { writeFile, mkdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { origin, evidence, playwright, signIn, readBaseline } from './checkpoint-fixture.mjs';
 import { password, api } from '../builder/support.mjs';
 
@@ -45,32 +46,31 @@ try {
   ]);
   const excluded = api(await browser.newContext({ baseURL: origin }));
   await excluded('/auth/login', { method: 'POST', body: { username: 'player-transcribe', password } });
-  const media = await readFile(process.env.GRIMORIA_QA_VIDEO ?? join(evidence, 'timecode.mp4'));
-  const uploaded = await dm.ctx.request.put('/api/v1' + path + '/assets/video', {
-    headers: {
-      origin,
-      'content-type': 'application/octet-stream',
-      'x-grimoria-filename': 'Il-santuario.mp4',
-      'x-grimoria-size': String(media.length),
-    },
-    data: media,
-  });
-  assert.equal(uploaded.status(), 201, await uploaded.text());
-  const video = await uploaded.json();
-  const img = (
-    await dm.auth(path + '/assets', {
-      method: 'POST',
-      status: 201,
-      body: {
-        name: 'Il-santuario.webp',
-        mediaType: 'image/webp',
-        content: (
-          await readFile(new URL('../../apps/web/src/assets/grimoria-atlas.webp', import.meta.url))
-        ).toString('base64'),
-        audience: 'private',
-      },
-    })
-  ).value;
+  const p = dm.p;
+  await b(p, 'RTDungeon').click();
+  await b(p, 'Libreria').click();
+  await p.getByText('Media della libreria', { exact: true }).click();
+  const upload = p.locator('form.upload:visible');
+  async function uploadFile(file, endpoint) {
+    const assets = async () => (await dm.auth(path + '/assets')).value.assets;
+    const existing = new Set((await assets()).map((asset) => asset.id));
+    await upload.locator('input[type=file]:enabled').setInputFiles(file);
+    const [response] = await Promise.all([
+      p.waitForResponse((r) => r.url().endsWith(path + endpoint) && ['POST', 'PUT'].includes(r.request().method())),
+      b(upload, 'Carica').click(),
+    ]);
+    assert.equal(response.status(), 201);
+    const created = (await assets()).filter((a) => !existing.has(a.id) && a.name === basename(file));
+    assert.equal(created.length, 1);
+    return created[0];
+  }
+  const video = await uploadFile(process.env.GRIMORIA_QA_VIDEO ?? join(evidence, 'timecode.mp4'), '/assets/video');
+  const img = await uploadFile(
+    fileURLToPath(new URL('../../apps/web/src/assets/grimoria-atlas.webp', import.meta.url)),
+    '/assets',
+  );
+  await p.getByText('Media della libreria', { exact: true }).click();
+  await b(p, 'Diretta').click();
   const program = await json(dm, '/program');
   const recipients = [actors.transcribed, actors.guided].map((actor) => {
     const { accountId, characterId } = program.recipients.find((r) => r.accountId === actor.id);
@@ -90,8 +90,6 @@ try {
       });
   }
   const docTitle = 'Il santuario ' + randomUUID().slice(0, 8);
-  const p = dm.p;
-  await b(p, 'RTDungeon').click();
   const composer = p.getByRole('region', { name: 'Compositore della diretta' });
   await composer.getByRole('textbox', { name: 'Titolo', exact: true }).fill(docTitle);
   await composer.getByLabel('Tipo', { exact: true }).selectOption('sequence');
@@ -168,7 +166,7 @@ try {
     });
   }
   assert.notEqual((await excluded(path + '/narrative/program')).value.current?.id, pub);
-  const hidden = await excluded(path + '/narrative/publications/' + pub, { status: 404 });
+  const hidden = await excluded(path + '/narrative/inventory/' + pub, { status: 404 });
   assert.equal(hidden.status, 404);
   await Promise.all([a, beta].map((t) => b(t.p, 'Live').click()));
   const stage = (p) => p.locator('.n-live .sequence-stage video');

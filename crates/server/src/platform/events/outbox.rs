@@ -15,7 +15,7 @@ use crate::platform::runtime_timing;
 
 pub(crate) const WAKE_CHANNEL: &str = "grimoria_outbox";
 const MAX_REPLAY_EVENTS: usize = 128;
-const PROJECTION_CHANGED: &str = "projection.changed";
+pub(crate) const PROJECTION_CHANGED: &str = "projection.changed";
 const NOTIFICATIONS_CHANGED: &str = "notifications.changed";
 
 /// Record a campaign-wide invalidation. The kind must describe a change every

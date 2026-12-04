@@ -33,6 +33,7 @@
   } = $props();
   const drafts = getNarrativeDrafts(),
     saved = drafts.archive;
+  let mediaOpen = $state(saved?.mediaOpen ?? false);
   let q = $state(saved?.q ?? ''),
     kind = $state(saved?.kind ?? ''),
     session = $state(saved?.session ?? ''),
@@ -62,7 +63,7 @@
   let listPanel = $state<HTMLElement>(),
     detailPanel = $state<HTMLElement>();
   $effect(() => {
-    drafts.archive = { q, kind, session, flag, cursor, history: $state.snapshot(history), selected };
+    drafts.archive = { q, kind, session, flag, cursor, history: $state.snapshot(history), selected, mediaOpen };
   });
   let collection = $derived(isDm ? '/library' : '/inventory');
   $effect(() => {
@@ -344,8 +345,9 @@
 {:else}
   <section class="n-stack" bind:this={listPanel} tabindex="-1">
     <header class="n-heading"><h3>{isDm ? 'Libreria narrativa' : 'Inventario narrativo'}</h3></header>
-    {#if isDm}<details class="n-tools">
-        <summary>Media della libreria</summary><NarrativeMedia {campaignId} invalidation={revision} />
+    {#if isDm}<details class="n-tools" bind:open={mediaOpen}>
+        <summary>Media della libreria</summary>
+        {#if mediaOpen}<NarrativeMedia {campaignId} invalidation={revision} />{/if}
       </details>{/if}
     <div class="n-filters">
       <label>

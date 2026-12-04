@@ -33,6 +33,7 @@ export interface Drafts {
     open: boolean;
   };
   archive?: {
+    mediaOpen: boolean;
     q: string;
     kind: string;
     session: string;

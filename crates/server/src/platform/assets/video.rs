@@ -21,8 +21,8 @@ use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use super::{
-    Asset, MODULE, Problem, Result, audit, authenticate, authorize, campaigns, file_headers,
-    invalidate_change, require_module, upload_name,
+    ASSET_CREATED, Asset, MODULE, Problem, Result, audit, authenticate, authorize, campaigns,
+    file_headers, notify_change, require_module, upload_name,
 };
 
 pub(in crate::platform) const UPLOAD_PATH: &str = "/api/v1/campaigns/{campaign}/assets/video";
@@ -405,7 +405,7 @@ pub(super) async fn upload(
     .fetch_one(&mut *tx)
     .await?;
     audit(&mut tx, actor, Some(campaign), "asset.upload", id).await?;
-    invalidate_change(&mut tx, campaign, false, []).await?;
+    notify_change(&mut tx, campaign, ASSET_CREATED, false, []).await?;
 
     // Order file durability before the database commit. A failed or interrupted
     // commit can leave an orphan, but never a confirmed row with a partial file.

@@ -41,6 +41,7 @@
   let query = $state('');
   let filter = $state('all');
   let sentBytes = $state<number>();
+  let transferSize = $state(0);
   let uploadRequest: AbortController | undefined;
   let previewError = $state(false);
   let editingId = $state('');
@@ -64,7 +65,6 @@
     && (!query || asset.name.toLocaleLowerCase('it').includes(query.trim().toLocaleLowerCase('it')))
     && (filter === 'all' || asset.mediaType.startsWith(filter)),
   ));
-  const selectedSize = $derived(uploads?.[0]?.size ?? 0);
   const selectedVideo = $derived(uploads?.[0] && mediaType(uploads[0])?.startsWith('video/'));
   const previewAsset = $derived(current?.assets.find(asset => asset.id === previewId));
 
@@ -258,6 +258,7 @@
       if (video) {
         const controller = new AbortController();
         uploadRequest = controller;
+        transferSize = file.size;
         sentBytes = 0;
         try {
           await uploadVideo(campaignId, file, controller.signal, sent => { sentBytes = sent; });
@@ -358,15 +359,15 @@
           <AudienceFields bind:audience={uploadAudience} bind:characterId={uploadCharacter} focusPrefix="upload" {characters} disabled={writing} />
         {/if}
         {#if sentBytes !== undefined}
-          <progress aria-label="Trasferimento video" value={sentBytes} max={selectedSize || 1}></progress>
-          <p role="status">{sentBytes >= selectedSize ? 'Validazione del video in corso…' : 'Trasferimento del video in corso…'}</p>
+          <progress aria-label="Trasferimento video" value={sentBytes} max={transferSize || 1}></progress>
+          <p role="status">{sentBytes >= transferSize ? 'Validazione del video in corso…' : 'Trasferimento del video in corso…'}</p>
         {/if}
         {#if mutationError && mutationTarget === 'upload'}
           <p class="error" role="alert">{mutationError}</p>
         {/if}
         <div class="actions">
           <button type="submit" class="shell-button shell-primary" data-asset-focus="upload-submit" disabled={writing}>Carica</button>
-          {#if sentBytes !== undefined && sentBytes < selectedSize}
+          {#if sentBytes !== undefined && sentBytes < transferSize}
             <button type="button" class="shell-button" onclick={() => uploadRequest?.abort()}>Annulla caricamento</button>
           {/if}
         </div>

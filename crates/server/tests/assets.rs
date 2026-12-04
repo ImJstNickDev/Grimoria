@@ -597,6 +597,21 @@ async fn validates_streamed_videos_and_limits_ranges_to_current_grants(db: PgPoo
     assert_eq!(clip["name"], "Sequenza privata.mp4");
     assert!(clip["durationMs"].as_i64().unwrap() >= 1_000);
 
+    // A private upload refreshes the DM's list without forcing a campaign snapshot.
+    let audience: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT recipient_id FROM grimoria.outbox_events WHERE campaign_id=$1 AND kind='assets.created'",
+    )
+    .bind(fixture.campaign)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let uploader: Uuid = sqlx::query_scalar("SELECT uploaded_by FROM grimoria.assets WHERE id=$1")
+        .bind(Uuid::parse_str(clip["id"].as_str().unwrap()).unwrap())
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(audience, vec![Some(uploader)]);
+
     let response = upload(&fixture.dm, "clip.webm", WEBM.len(), WEBM)
         .await
         .unwrap();

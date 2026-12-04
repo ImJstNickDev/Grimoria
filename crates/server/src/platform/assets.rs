@@ -23,10 +23,11 @@ use super::{
     Problem, Result,
     auth::{authenticate, authenticate_in},
     campaigns,
-    events::{audit, invalidate, invalidate_for},
+    events::{PROJECTION_CHANGED, audit, changed, changed_for},
     options::{require_module, require_module_tx},
 };
 
+const ASSET_CREATED: &str = "assets.created";
 const MODULE: &str = "campaign-assets";
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 pub(super) const MAX_UPLOAD_BODY: usize = MAX_BYTES.div_ceil(3) * 4 + 4096;
@@ -252,9 +253,10 @@ async fn upload(
     .fetch_one(&mut *tx)
     .await?;
     audit(&mut tx, actor, Some(campaign), "asset.upload", id).await?;
-    invalidate_change(
+    notify_change(
         &mut tx,
         campaign,
+        ASSET_CREATED,
         input.audience == Audience::Campaign,
         [character_account],
     )
@@ -307,9 +309,10 @@ async fn set_audience(
     .fetch_one(&mut *tx)
     .await?;
     audit(&mut tx, actor, Some(campaign), "asset.audience", id).await?;
-    invalidate_change(
+    notify_change(
         &mut tx,
         campaign,
+        PROJECTION_CHANGED,
         old.audience.as_deref() == Some("campaign") || input.audience == Audience::Campaign,
         [old_account, new_account],
     )
@@ -343,7 +346,14 @@ async fn remove(
     .ok_or_else(Problem::missing)?;
     let recipient = asset_character_account(&mut tx, campaign, old.1).await?;
     audit(&mut tx, actor, Some(campaign), "asset.delete", id).await?;
-    invalidate_change(&mut tx, campaign, old.0 == "campaign", [recipient]).await?;
+    notify_change(
+        &mut tx,
+        campaign,
+        PROJECTION_CHANGED,
+        old.0 == "campaign",
+        [recipient],
+    )
+    .await?;
     tx.commit().await?;
     if asset.duration_ms.is_some()
         && let Some(Extension(store)) = store
@@ -458,14 +468,15 @@ async fn asset_character_account(
     .await?)
 }
 
-async fn invalidate_change(
+async fn notify_change(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
+    kind: &str,
     campaign_wide: bool,
     character_accounts: impl IntoIterator<Item = Option<Uuid>>,
 ) -> Result<()> {
     if campaign_wide {
-        return invalidate(tx, campaign).await;
+        return changed(tx, campaign, kind).await;
     }
     let mut recipients: Vec<Uuid> = sqlx::query_scalar(
         "SELECT m.account_id FROM grimoria.memberships m
@@ -479,7 +490,7 @@ async fn invalidate_change(
     recipients.sort_unstable();
     recipients.dedup();
     for account in recipients {
-        invalidate_for(tx, campaign, account).await?;
+        changed_for(tx, campaign, account, kind).await?;
     }
     Ok(())
 }
