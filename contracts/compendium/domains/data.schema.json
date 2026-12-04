@@ -5487,6 +5487,7 @@
         "ability": {
           "$ref": "#/$defs/ability"
         },
+        "abilitySource": { "const": "wielder" },
         "fixedDc": {
           "type": "integer",
           "minimum": 1,
@@ -5513,6 +5514,12 @@
         "requiresEquipped",
         "requiresAttuned",
         "components"
+      ],
+      "allOf": [
+        {
+          "if": {"required":["abilitySource"]},
+          "then": {"not":{"anyOf":[{"required":["ability"]},{"required":["fixedDc"]},{"required":["fixedAttack"]}]}}
+        }
       ],
       "additionalProperties": false
     },

@@ -404,6 +404,7 @@ pub(super) async fn options(
                 required_focus: required_focus.clone(),
                 component_exceptions: Vec::new(),
                 target_limit: None,
+                requires_no_casting_ability_attestation: false,
                 target_scope: None,
                 compatible_metamagic: Vec::new(),
             });
@@ -438,9 +439,40 @@ pub(super) async fn options(
             add(Mode::Ritual, level, None);
         }
     }
-    for origin in alternative.iter().filter(|a| &a.spell == spell) {
+    let selected: Vec<_> = alternative
+        .into_iter()
+        .filter(|a| &a.spell == spell)
+        .collect();
+    let abilities = if selected
+        .iter()
+        .any(alternatives::Alternative::uses_wielder_ability)
+    {
+        nonitem_casting(tx, campaign, actor, sheet, &pins, &pools)
+            .await?
+            .abilities
+    } else {
+        BTreeSet::new()
+    };
+    let mut origins = Vec::new();
+    for origin in selected {
+        if origin.uses_wielder_ability() && !abilities.is_empty() {
+            origins.extend(
+                abilities
+                    .iter()
+                    .map(|ability| origin.with_wielder_ability(sheet.character_id, ability)),
+            );
+        } else {
+            origins.push(origin);
+        }
+    }
+    for origin in origins {
         let mut granted =
             origin.options(level, &pools, &stats, &data, formula.as_ref(), char_level)?;
+        if origin.uses_wielder_ability() && abilities.is_empty() && sheet.mode == "transcription" {
+            for mode in &mut granted {
+                mode.requires_no_casting_ability_attestation = true;
+            }
+        }
         if origin.item_id().is_none() {
             let implements = components::focuses(&gear, &origin.focus_tags(), None, &trained);
             for mode in &mut granted {

@@ -111,3 +111,6 @@ In `spell.data.components.material`, `parts` descrive fino a dodici parti, di cu
 
 
 Una modalità `itemCasting` può fissare `targetScope: "self"`. In quel caso si dichiara come unico destinatario `{"kind":"self"}`. Il vincolo appartiene a quella specifica fonte: le altre fonti dello stesso incantesimo conservano il proprio targeting.
+
+
+Per un oggetto che usa la caratteristica di lancio del portatore, `itemCasting[].abilitySource` accetta `"wielder"`. La fonte offre una scelta per ciascuna caratteristica acquisita con una capacità di lancio propria. La CD usa 8 + competenza + modificatore, l’attacco competenza + modificatore. In assenza di caratteristica si applica modificatore zero. Per una scheda trascritta il giocatore attesta questo dato al tavolo. La scelta resta associata all’intenzione di lancio.

@@ -52,6 +52,7 @@ pub(super) struct Attestations {
     pub own_focus_work: bool,
     pub armor_training: bool,
     pub sequence_complete: bool,
+    pub no_casting_ability: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -143,6 +144,7 @@ pub(super) struct OptionView {
     pub component_exceptions: Vec<String>,
     pub target_limit: Option<Value>,
     pub target_scope: Option<&'static str>,
+    pub requires_no_casting_ability_attestation: bool,
     pub compatible_metamagic: Vec<EntryRef>,
 }
 

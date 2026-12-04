@@ -1226,7 +1226,7 @@ async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
     let catalog = Catalog::install(&db, &table).await;
     let item = "item.phb-2024.fixture-brooch";
     let spell = "spell.phb-2024.fixture-lift";
-    let opt = json!({"version":1,"edition":"2024","target":spell,"baseLevel":1,"maxLevel":1,"baseCharges":0,"chargesPerLevel":0,"consumeItem":false,"requiresEquipped":true,"requiresAttuned":false,"components":"none","targetScope":"self"});
+    let opt = json!({"version":1,"edition":"2024","target":spell,"baseLevel":1,"maxLevel":1,"baseCharges":0,"chargesPerLevel":0,"consumeItem":false,"requiresEquipped":true,"requiresAttuned":false,"components":"none","targetScope":"self","abilitySource":"wielder"});
     catalog
         .entry(&db, item, "item", 1, json!({"itemCasting":[opt]}), true)
         .await;
@@ -1258,6 +1258,22 @@ async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
         .await;
     assert_ne!(status, 200, "{denied}");
     choice["targets"] = json!([{"kind":"self"}]);
+    let (_, incomplete) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/preview"),
+            Some(&json!({"selection":choice})),
+        )
+        .await;
+    assert_eq!(incomplete["ready"], false, "{incomplete}");
+    assert_eq!(incomplete["option"]["saveDc"], 10, "{incomplete}");
+    assert_eq!(incomplete["option"]["attackBonus"], 2, "{incomplete}");
+    assert_eq!(
+        incomplete["option"]["requiresNoCastingAbilityAttestation"], true,
+        "{incomplete}"
+    );
+    choice["attestations"] = json!({"noCastingAbility":true});
     let (status, preview) = table
         .request(
             &table.player,
@@ -1268,4 +1284,58 @@ async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
         .await;
     assert_eq!(status, 200, "{preview}");
     assert_eq!(preview["ready"], true, "{preview}");
+
+    let spark = "spell.phb-2024.fixture-spark";
+    catalog
+        .entry(&db, spark, "spell", 1, json!({"level":0}), true)
+        .await;
+    catalog.pin(&db, &table, character, spark, 1).await;
+    let classes = [
+        ("class.phb-2024.fixture-study", "int"),
+        ("class.phb-2024.fixture-prayer", "wis"),
+    ];
+    let mut tracks = json!({});
+    for (class, ability) in classes {
+        catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":ability,"castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
+        catalog.pin(&db, &table, character, class, 1).await;
+        tracks[format!("{class}@official.phb-2024@1.3.0@1/spell-cantrips")] =
+            json!([reference(spark, 1)]);
+    }
+    sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+        .bind(character).bind(json!({"classes":classes.map(|(class,_)|reference(class,1))})).bind(json!({"spellSelectionTracks":tracks}))
+        .bind(json!({"abilityScores":{"strength":10,"dexterity":12,"constitution":12,"intelligence":12,"wisdom":18,"charisma":10}})).execute(&db).await.unwrap();
+    let (status, multiple) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/options"),
+            Some(&json!({"spell":reference(spell,1)})),
+        )
+        .await;
+    assert_eq!(status, 200, "{multiple}");
+    let options = multiple["options"].as_array().unwrap();
+    assert_eq!(options.len(), 2, "{multiple}");
+    assert_ne!(options[0]["grantChoiceId"], options[1]["grantChoiceId"]);
+    assert_ne!(options[0]["saveDc"], options[1]["saveDc"]);
+    for profile in options {
+        let dc = match profile["ability"].as_str() {
+            Some("int") => 11,
+            Some("wis") => 14,
+            other => panic!("Unexpected ability {other:?}"),
+        };
+        assert_eq!(profile["saveDc"], dc);
+        choice["attestations"] = json!({});
+        choice["grantChoiceId"] = profile["grantChoiceId"].clone();
+        let (code, chosen) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("{path}/preview"),
+                Some(&json!({"selection":choice})),
+            )
+            .await;
+        assert_eq!(code, 200, "{chosen}");
+        assert_eq!(chosen["ready"], true, "{chosen}");
+        assert_eq!(chosen["option"]["saveDc"], profile["saveDc"]);
+    }
 }

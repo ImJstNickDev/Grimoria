@@ -111,6 +111,7 @@ struct Edge {
     cost_entry: Option<String>,
 }
 
+#[derive(Clone)]
 pub(super) struct Alternative {
     pub source: EntryRef,
     pub name: String,
@@ -397,6 +398,20 @@ impl Alternative {
         self.detail["ability"].as_str()
     }
 
+    pub(super) fn uses_wielder_ability(&self) -> bool {
+        self.item.is_some() && self.detail["abilitySource"] == "wielder"
+    }
+
+    pub(super) fn with_wielder_ability(&self, character: Uuid, ability: &str) -> Self {
+        let mut profile = self.clone();
+        profile.detail["ability"] = json!(ability);
+        profile.grant_choice = Some(grant_choice_id(
+            character,
+            &format!("item-wielder/{ability}"),
+        ));
+        profile
+    }
+
     pub(super) fn focus_tags(&self) -> Vec<String> {
         self.detail["focusTags"]
             .as_array()
@@ -481,7 +496,11 @@ impl Alternative {
                 .filter(|n| n.is_finite() && n.fract() == 0.0 && n.abs() < 10000.0)
                 .map(|n| n as i32)
         };
-        let modifier = ability.and_then(|a| value(&format!("ability.{a}.modifier")));
+        let modifier = if ability.is_none() && self.uses_wielder_ability() {
+            Some(0)
+        } else {
+            ability.and_then(|a| value(&format!("ability.{a}.modifier")))
+        };
         let bonus = modifier.zip(value("proficiency.bonus")).map(|(a, b)| a + b);
         let edition = serde_json::from_value(self.detail["edition"].clone())
             .map_err(|_| Problem::internal())?;
@@ -554,6 +573,7 @@ impl Alternative {
                     required_focus: None,
                     component_exceptions: Vec::new(),
                     target_limit: None,
+                    requires_no_casting_ability_attestation: false,
                     target_scope: (self.detail["targetScope"] == "self").then_some("self"),
                     compatible_metamagic: Vec::new(),
                 }

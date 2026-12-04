@@ -54,6 +54,11 @@ pub(super) async fn evaluate(
             "La motivazione riguarda solo un uso concesso dal Dungeon Master.",
         ));
     }
+    if option.requires_no_casting_ability_attestation && !selection.attestations.no_casting_ability
+    {
+        missing
+            .push("Conferma che la scheda trascritta non possiede una caratteristica di lancio.");
+    }
     if !option.available {
         missing.push("Risorsa insufficiente.");
     }
