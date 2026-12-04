@@ -58,7 +58,7 @@ export type RuntimeActivation = {
   expectedTurn: AbilityTurn | null;
   durationRounds: number | null;
   endsOnTableEvent?: AbilityTableEvent;
-  currentOption?: {key: string; reference: EntryRef; name: string; icon?: string};
+  currentOption?: {key: string; reference: EntryRef; name: string; description?: string; icon?: string};
   contributions: {
     stat: 'armor.class' | 'movement.walk' | 'movement.all' | 'check.acrobatics' | 'save.concentration';
     operation: 'add' | 'advantage';

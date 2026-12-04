@@ -25,10 +25,10 @@ export type PreparationClass = {
 };
 export type PreparationChange = {class:EntryRef; prepared:EntryRef[]};
 export type RestChoiceIcon = 'leaf' | 'snowflake' | 'sprout' | 'sun';
-export type RestChoiceOption = {key: string; reference: EntryRef; name: string; icon?: RestChoiceIcon};
+export type RestChoiceOption = {key: string; reference: EntryRef; name: string; description?: string; icon?: RestChoiceIcon};
 export type RestProficiency = {reference: EntryRef; name: string};
 export type RestChoicePlan = {
-  source: EntryRef; feature: EntryRef; name: string; current: string | null;
+  source: EntryRef; feature: EntryRef; name: string; current: string | null; minimumLevel: number;
   options: RestChoiceOption[]; proficiencyCount: number; candidates: RestProficiency[];
 };
 export type Choice =

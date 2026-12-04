@@ -586,6 +586,12 @@
               </div>
             {/each}
           </dl>
+          {#if activation.currentOption?.description}
+            <details class="option-detail">
+              <summary>Effetto della scelta attuale</summary>
+              <p class="reading-prose">{activation.currentOption.description}</p>
+            </details>
+          {/if}
           {#if activation.blockedReason}
             <p class="support" role="status">{blockedActivation[activation.blockedReason]}</p>
           {/if}

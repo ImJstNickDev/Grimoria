@@ -88,6 +88,7 @@
     {#if canResolve}<label>Risultati dei d20<input type="text" placeholder="Risultati separati da spazi" bind:value={fields.portent} disabled={busy} /></label>{/if}
   {:else if choice.kind === 'restChoice'}
     {@const active = choice.plan.options.find(option => option.key === choice.plan.current)}
+    {@const selected = choice.plan.options.find(option => option.key === (fields.restOption || choice.plan.current))}
     {#if active}<p>Scelta attuale · <strong>{active.name}</strong></p>{/if}
     {#if canResolve}
       <fieldset class="rest-options" disabled={busy}>
@@ -103,6 +104,15 @@
           </label>
         {/each}
       </fieldset>
+    {/if}
+    {#if selected?.description}
+      <details class="rest-effect">
+        <summary>Effetto · {selected.name}</summary>
+        {#if choice.plan.minimumLevel > 1}<p>Dal livello {choice.plan.minimumLevel}</p>{/if}
+        <p>{selected.description}</p>
+      </details>
+    {/if}
+    {#if canResolve}
       {#if choice.plan.proficiencyCount > 0 && choice.plan.candidates.length >= choice.plan.proficiencyCount}
         <fieldset class="rest-training" disabled={busy}>
           <legend>Competenze fino al prossimo riposo lungo</legend>
@@ -154,6 +164,8 @@
     .rest-options,.rest-training {margin:.75rem 0;padding:0;border:0;min-width:0}
   .rest-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.25rem .75rem}
   .rest-options label {justify-content:start}
+  .rest-effect {margin:.75rem 0}
+  .rest-effect p {white-space:pre-line}
   .rest-training select {max-width:100%;margin-inline-start:auto}
   .campaign-actions {margin-top:var(--space-2)}
 </style>

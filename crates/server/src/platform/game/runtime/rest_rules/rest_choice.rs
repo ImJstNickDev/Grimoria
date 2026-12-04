@@ -54,6 +54,7 @@ pub(in crate::platform::game) struct OptionView {
     pub key: String,
     pub reference: EntryRef,
     pub name: String,
+    pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
 }
@@ -72,6 +73,7 @@ pub(in crate::platform::game) struct Plan {
     pub feature: EntryRef,
     pub name: String,
     pub current: Option<String>,
+    pub minimum_level: u8,
     pub options: Vec<OptionView>,
     pub proficiency_count: usize,
     pub candidates: Vec<ProficiencyView>,
@@ -94,6 +96,7 @@ struct Related {
     pack_version: String,
     revision: i32,
     name: String,
+    description: String,
     weapon_category: Option<String>,
     active: bool,
 }
@@ -111,7 +114,6 @@ impl Related {
 
 struct Qualified {
     plan: Plan,
-    minimum_level: u8,
     releases: BTreeMap<EntryRef, Uuid>,
 }
 
@@ -296,6 +298,7 @@ async fn qualified(
                     key: option.id,
                     reference: entry.reference(),
                     name: entry.name.clone(),
+                    description: entry.description.clone(),
                     icon: option.icon,
                 })
             })
@@ -357,11 +360,11 @@ async fn qualified(
                 feature,
                 name: pin.name.clone(),
                 current,
+                minimum_level: definition.minimum_level.unwrap_or(1),
                 options,
                 proficiency_count,
                 candidates,
             },
-            minimum_level: definition.minimum_level.unwrap_or(1),
             releases,
         });
     }
@@ -381,7 +384,7 @@ async fn related(
             SELECT release_id,entry_id FROM grimoria.catalog_visible_entries($1,$2,false)
          )
          SELECT DISTINCT e.release_id,e.entry_id,e.pack_id,e.version AS pack_version,e.revision,
-                t.summary->>'name' AS name,
+                t.summary->>'name' AS name, t.description,
                 CASE WHEN e.kind='weapon' THEN e.entry#>>'{data,category}' END AS weapon_category,
                 v.release_id IS NOT NULL AS active
          FROM grimoria.catalog_relations link
@@ -429,7 +432,7 @@ pub(in crate::platform::game) async fn current_for_feature(
             let plan = qualified.plan;
             (plan.feature == *feature
                 && sheet.state["level"].as_u64().unwrap_or_default()
-                    >= u64::from(qualified.minimum_level))
+                    >= u64::from(plan.minimum_level))
             .then_some(())?;
             let key = plan.current?;
             plan.options.into_iter().find(|option| option.key == key)
@@ -619,10 +622,12 @@ mod tests {
             feature,
             name: "Synthetic".into(),
             current: Some("spring".into()),
+            minimum_level: 3,
             options: vec![OptionView {
                 key: "spring".into(),
                 reference: option.clone(),
                 name: "Spring".into(),
+                description: "Synthetic option".into(),
                 icon: None,
             }],
             proficiency_count: 2,
