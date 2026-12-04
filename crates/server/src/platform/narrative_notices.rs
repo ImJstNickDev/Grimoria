@@ -44,8 +44,15 @@ impl NoticePolicy {
     pub fn validate(&self) -> Result<()> {
         if !matches!(
             self.mode.as_str(),
-            "silent" | "normal" | "important" | "interactive" | "forced_dialog" | "forced_live"
+            "silent"
+                | "normal"
+                | "important"
+                | "interactive"
+                | "forced_dialog"
+                | "forced_live"
+                | "cinematic"
         ) || !(0..=100).contains(&self.priority)
+            || (self.mode == "cinematic" && (self.dismissible || self.deferrable))
         {
             return Err(Problem::bad(
                 "Modalità o priorità della notifica non valida.",
@@ -68,6 +75,11 @@ pub(super) async fn enqueue(
     policy: &NoticePolicy,
 ) -> Result<()> {
     policy.validate()?;
+    if policy.mode == "cinematic" && kind != "publication" {
+        return Err(Problem::bad(
+            "Usa una sequenza per la presentazione cinematografica.",
+        ));
+    }
     let message = match kind {
         "roll" => "Nuova richiesta del Dungeon Master.",
         "publication" => "Nuovo contenuto ricevuto.",
@@ -115,7 +127,7 @@ pub(super) async fn retire(
     sqlx::query(
         "UPDATE grimoria.notifications SET dismissed_at=clock_timestamp()
         WHERE campaign_id=$1 AND recipient_id=$2 AND target_kind=$3 AND target_id=$4 AND dismissed_at IS NULL
-        AND (NOT $5 OR mode IN ('forced_live','forced_dialog'))",
+        AND (NOT $5 OR mode IN ('forced_live','forced_dialog','cinematic'))",
     )
         .bind(campaign)
         .bind(recipient)
@@ -158,7 +170,7 @@ async fn list(
     let sql=concat!("SELECT jsonb_build_object('id',id,'kind',target_kind,'targetId',target_id,'mode',mode,
         'dismissible',dismissible,'deferrable',may_defer,'priority',priority,'createdAt',created_at,'deferred',deferred_at IS NOT NULL,
         'delivered',delivered_at IS NOT NULL,'opened',opened_at IS NOT NULL),count(*) OVER (),count(*) FILTER(WHERE opened_at IS NULL) OVER () ",include_str!("narrative_notice_scope.sql"),"
-        AND dismissed_at IS NULL ORDER BY (deferred_at IS NOT NULL),(mode IN ('forced_live','forced_dialog')) DESC,priority DESC,created_at,id LIMIT 80 OFFSET $3");
+        AND dismissed_at IS NULL ORDER BY (deferred_at IS NOT NULL),(mode='cinematic') DESC,(mode IN ('forced_live','forced_dialog','cinematic')) DESC,priority DESC,created_at,id LIMIT 80 OFFSET $3");
     let rows: Vec<(Value, i64, i64)> = sqlx::query_as(sql)
         .bind(campaign)
         .bind(actor.account_id)
@@ -198,7 +210,10 @@ async fn act(
         "delivered" => {
             "UPDATE grimoria.notifications SET delivered_at=clock_timestamp() WHERE delivered_at IS NULL AND id=$1"
         }
-        "open" if mode == "forced_live" || (mode == "forced_dialog" && kind == "roll") => {
+        "open"
+            if matches!(mode.as_str(), "forced_live" | "cinematic")
+                || (mode == "forced_dialog" && kind == "roll") =>
+        {
             "UPDATE grimoria.notifications SET opened_at=clock_timestamp(),delivered_at=coalesce(delivered_at,clock_timestamp()) WHERE opened_at IS NULL AND id=$1"
         }
         "open" => {
@@ -230,7 +245,7 @@ pub(super) async fn mark_target_read(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE grimoria.notifications SET delivered_at=coalesce(delivered_at,clock_timestamp()),opened_at=coalesce(opened_at,clock_timestamp()),
-        dismissed_at=CASE WHEN mode='forced_live' THEN dismissed_at ELSE clock_timestamp() END
+        dismissed_at=CASE WHEN mode IN ('forced_live','cinematic') THEN dismissed_at ELSE clock_timestamp() END
         WHERE campaign_id=$1 AND recipient_id=$2 AND target_kind=$3 AND target_id=$4 AND dismissed_at IS NULL AND opened_at IS NULL",
     )
         .bind(campaign)

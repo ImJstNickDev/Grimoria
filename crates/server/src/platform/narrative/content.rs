@@ -1,4 +1,8 @@
-use std::collections::BTreeSet;
+mod sequence;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) use sequence::Sequence;
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -15,6 +19,7 @@ pub(super) enum Kind {
     Image,
     Gallery,
     Document,
+    Sequence,
 }
 
 impl Kind {
@@ -25,6 +30,7 @@ impl Kind {
             Self::Image => "image",
             Self::Gallery => "gallery",
             Self::Document => "document",
+            Self::Sequence => "sequence",
         }
     }
 }
@@ -58,6 +64,8 @@ pub(super) struct Content {
     pub asset_ids: Vec<Uuid>,
     #[serde(default)]
     pub references: Vec<Reference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<Sequence>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -67,6 +75,8 @@ struct Asset {
     name: String,
     media_type: String,
     size_bytes: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -84,6 +94,8 @@ pub(super) struct ContentView {
     markdown: String,
     assets: Vec<Asset>,
     references: Vec<Link>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sequence: Option<Sequence>,
 }
 
 impl Content {
@@ -97,7 +109,18 @@ impl Content {
         if self.markdown.contains('\0') || self.markdown.len() > 48_000 {
             return Err(Problem::bad("Il testo supera la dimensione consentita."));
         }
-        if self.asset_ids.len() > 12 || self.references.len() > 12 {
+        match (&self.sequence, self.kind) {
+            (Some(sequence), Kind::Sequence) => {
+                self.asset_ids = sequence.clean()?.into_iter().collect();
+            }
+            (None, Kind::Sequence) | (Some(_), _) => {
+                return Err(Problem::bad("Indica i segmenti soltanto per una sequenza."));
+            }
+            _ => {}
+        }
+        if self.asset_ids.len() > if self.sequence.is_some() { 80 } else { 12 }
+            || self.references.len() > 12
+        {
             return Err(Problem::bad(
                 "Puoi aggiungere fino a 12 allegati e 12 riferimenti.",
             ));
@@ -139,11 +162,14 @@ impl Content {
             if publishing && matches!(self.kind, Kind::Image | Kind::Gallery) {
                 return Err(Problem::bad("Allega un’immagine prima di pubblicare."));
             }
+            if let Some(sequence) = &self.sequence {
+                sequence.validate_assets(&BTreeMap::new(), publishing)?;
+            }
             return Ok(());
         }
         options::require_module_tx(tx, campaign, "campaign-assets").await?;
-        let media_types: Vec<String> = sqlx::query_scalar(
-            "SELECT a.media_type FROM grimoria.assets a
+        let media_rows: Vec<(Uuid,String,Option<i64>)> = sqlx::query_as(
+            "SELECT a.id,a.media_type,a.duration_ms FROM grimoria.assets a
              WHERE a.campaign_id = $1 AND a.id = ANY($2) AND a.audience = 'private'
                AND NOT EXISTS (SELECT FROM grimoria.narrative_chat_uploads u WHERE u.asset_id = a.id)
              ORDER BY a.id FOR SHARE OF a",
@@ -152,13 +178,22 @@ impl Content {
         .bind(&self.asset_ids)
         .fetch_all(&mut **tx)
         .await?;
-        if media_types.len() != self.asset_ids.len() {
+        if media_rows.len() != self.asset_ids.len() {
             return Err(Problem::bad("Usa allegati privati di questa campagna."));
         }
         if matches!(self.kind, Kind::Image | Kind::Gallery)
-            && !media_types.iter().any(|media| media.starts_with("image/"))
+            && !media_rows
+                .iter()
+                .any(|(_, media, _)| media.starts_with("image/"))
         {
             return Err(Problem::bad("Seleziona almeno un PNG, JPEG o WebP."));
+        }
+        if let Some(sequence) = &self.sequence {
+            let media = media_rows
+                .into_iter()
+                .map(|(id, kind, duration)| (id, (kind, duration)))
+                .collect();
+            sequence.validate_assets(&media, publishing)?;
         }
         Ok(())
     }
@@ -174,7 +209,7 @@ impl Content {
             && options::module_available_tx(tx, campaign, "campaign-assets").await?
         {
             sqlx::query_as(
-                "SELECT id, name, media_type, size_bytes FROM grimoria.assets a
+                "SELECT id, name, media_type, size_bytes, duration_ms FROM grimoria.assets a
                  WHERE a.campaign_id = $1 AND a.id = ANY($2) AND a.audience = 'private'
                    AND ($3 OR EXISTS (
                        SELECT FROM grimoria.narrative_asset_grants grant_row
@@ -188,7 +223,11 @@ impl Content {
             .bind(&self.asset_ids)
             .bind(actor.is_dm)
             .bind(actor.account_id)
-            .bind(if details { 12_i64 } else { 1 })
+            .bind(if details {
+                self.asset_ids.len() as i64
+            } else {
+                1
+            })
             .bind(details)
             .fetch_all(&mut **tx)
             .await?
@@ -213,6 +252,7 @@ impl Content {
             },
             assets,
             references,
+            sequence: self.sequence.filter(|_| details),
         })
     }
 }

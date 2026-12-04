@@ -1,3 +1,4 @@
+pub(super) mod playback;
 mod projection;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,7 +96,12 @@ pub(super) async fn publish(
     let program_revision =
         advance_program(&mut tx, campaign, request.expected_program_revision).await?;
     let recipients = resolve_audience(&mut tx, campaign, request.all, &request.recipients).await?;
-    let revision_id = publish_revision(&mut tx, campaign, &actor, &request).await?;
+    let (revision_id, sequence) = publish_revision(&mut tx, campaign, &actor, &request).await?;
+    if request.notice.mode == "cinematic" && sequence.is_none() {
+        return Err(Problem::bad(
+            "Usa una sequenza per la presentazione cinematografica.",
+        ));
+    }
     let publication = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO grimoria.narrative_publications
@@ -111,6 +117,21 @@ pub(super) async fn publish(
     .execute(&mut *tx)
     .await?;
 
+    let playback_id = if let Some(sequence) = sequence {
+        Some(
+            playback::create(
+                &mut tx,
+                campaign,
+                publication,
+                program_revision,
+                sequence.duration_ms(),
+                sequence.ending.holds(),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let accounts: Vec<_> = recipients.iter().map(|target| target.account_id).collect();
     sqlx::query(
         "SELECT account_id FROM grimoria.narrative_targets
@@ -124,13 +145,15 @@ pub(super) async fn publish(
     let active_live = active_forcing_notices(&mut tx, campaign, &accounts).await?;
     let notices: Vec<_> = accounts
         .iter()
-        .map(|account| {
-            if request.notice.mode == "forced_live" {
-                &request.notice
-            } else {
-                active_live.get(account).unwrap_or(&request.notice)
-            }
-        })
+        .map(
+            |account| match (&request.notice.mode[..], active_live.get(account)) {
+                ("cinematic", _) => &request.notice,
+                (_, Some(active)) if playback_id.is_some() && active.mode == "cinematic" => active,
+                ("forced_live", _) => &request.notice,
+                (_, Some(active)) if active.mode == "forced_live" => active,
+                _ => &request.notice,
+            },
+        )
         .collect();
     let replaced: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE grimoria.narrative_targets SET is_current = false
@@ -152,8 +175,8 @@ pub(super) async fn publish(
     let epochs: Vec<_> = recipients.iter().map(|target| target.joined_at).collect();
     sqlx::query(
         "INSERT INTO grimoria.narrative_targets
-             (campaign_id, publication_id, account_id, character_id, joined_at, notice)
-         SELECT $1,$2,p.account,p.character,p.enrollment,p.notice
+             (campaign_id, publication_id, account_id, character_id, joined_at, notice, playback_id)
+         SELECT $1,$2,p.account,p.character,p.enrollment,p.notice,$7
          FROM unnest($3::uuid[],$4::uuid[],$5::timestamptz[],$6::jsonb[])
              AS p(account,character,enrollment,notice)",
     )
@@ -163,6 +186,7 @@ pub(super) async fn publish(
     .bind(&characters)
     .bind(&epochs)
     .bind(notices.iter().copied().map(DbJson).collect::<Vec<_>>())
+    .bind(playback_id)
     .execute(&mut *tx)
     .await?;
     for (recipient, policy) in recipients.iter().zip(notices) {
@@ -202,7 +226,7 @@ pub(super) async fn publish(
             command_id: Some(request.command.command_id),
             before: json!({"programs": previous}),
             after: json!({"publicationId":publication,"documentId":request.document_id,
-            "revisionId":revision_id,"recipients":audience}),
+            "revisionId":revision_id,"recipients":audience,"playbackId":playback_id,"programRevision":program_revision}),
             disclosure: None,
         },
     )
@@ -228,7 +252,7 @@ async fn active_forcing_notices(
              AND n.recipient_id = t.account_id AND n.recipient_joined_at = t.joined_at
              AND n.target_kind = 'publication' AND n.target_id = t.publication_id
          WHERE t.campaign_id = $1 AND t.account_id = ANY($2) AND t.is_current
-           AND n.mode = 'forced_live' AND n.dismissed_at IS NULL AND n.deferred_at IS NULL
+           AND n.mode IN ('forced_live','cinematic') AND n.dismissed_at IS NULL AND n.deferred_at IS NULL
          ORDER BY t.account_id FOR UPDATE OF n",
     )
     .bind(campaign)
@@ -246,7 +270,7 @@ async fn publish_revision(
     campaign: Uuid,
     actor: &Actor,
     request: &Publish,
-) -> Result<Uuid> {
+) -> Result<(Uuid, Option<super::content::Sequence>)> {
     let content = match request.source {
         FromRevision::Published => {
             sqlx::query_scalar(
@@ -274,6 +298,7 @@ async fn publish_revision(
     };
     content.0.validate_assets(tx, campaign, true).await?;
     content.0.validate_references(tx, campaign, actor).await?;
+    let sequence = content.0.sequence.clone();
     if matches!(request.source, FromRevision::Draft) {
         sqlx::query(
             "INSERT INTO grimoria.narrative_revisions (id,campaign_id,document_id,content)
@@ -286,7 +311,7 @@ async fn publish_revision(
         .execute(&mut **tx)
         .await?;
     }
-    Ok(request.revision)
+    Ok((request.revision, sequence))
 }
 
 const AUDIENCE_LIMIT: usize = 200;

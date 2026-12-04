@@ -17,7 +17,9 @@ mod policy;
 mod receipt;
 mod runtime;
 
-pub(crate) use history::{Disclosure, DisclosureAudience, GameEvent, record_event};
+pub(crate) use history::{
+    Disclosure, DisclosureAudience, GameEvent, record_event, record_event_as,
+};
 pub(crate) use receipt::{CommandMeta, complete, reserve};
 
 pub(super) fn routes() -> Router<PgPool> {

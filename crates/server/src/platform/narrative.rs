@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 use super::{Problem, Result, events, game, narrative_notices};
 
+pub use program::playback::work_playback;
+
 pub(super) use content::{compendium_title, publication_title};
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -26,6 +28,19 @@ pub(super) fn routes() -> Router<PgPool> {
     Router::new().nest(
         "/api/v1/campaigns/{campaign}/narrative",
         Router::new()
+            .route("/clock", get(program::playback::clock))
+            .route(
+                "/program/{publication}/playback/{instance}",
+                axum::routing::put(program::playback::control),
+            )
+            .route(
+                "/program/{publication}/playback/{instance}/device",
+                axum::routing::put(program::playback::report),
+            )
+            .route(
+                "/program/{publication}/playback/{instance}/devices",
+                get(program::playback::devices),
+            )
             .route("/program", get(program::overview).post(program::publish))
             .route(
                 "/program/{publication}",
