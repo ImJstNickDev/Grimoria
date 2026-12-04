@@ -3,10 +3,21 @@ export const rollTypes = {
   ability: 'Prova di caratteristica',
   save: 'Tiro salvezza',
   initiative: 'Iniziativa',
+  attack: 'Tiro per colpire',
   custom: 'Tiro personalizzato',
 } as const;
 export type RollKind = keyof typeof rollTypes;
 export const advantages = { normal: 'Normale', advantage: 'Vantaggio', disadvantage: 'Svantaggio' } as const;
+export type AttackTarget = { kind: 'character'; characterId: string }
+  | { kind: 'creature'; encounterId: string; participantId: string };
+export type AttackContext = {
+  target: AttackTarget;
+  withinFiveFeet?: boolean;
+  attackerSeesTarget?: boolean;
+  targetSeesAttacker?: boolean;
+  grappleSource?: 'targetOnly' | 'another';
+};
+export type AttackCircumstances = Omit<AttackContext, 'target'>;
 export type PhysicalDie = {count: number; sides: number; sign: 'add' | 'subtract'};
 export type RollPerson = {
   characterId: string;
@@ -22,6 +33,9 @@ export type RollPerson = {
   mode?: keyof typeof advantages;
   bonusDice?: PhysicalDie[];
   automaticFailure?: boolean;
+  canResolveAttack?: boolean;
+  attackOutcome?: 'miss' | 'hit' | 'critical';
+  attackCriticalCause?: 'condition' | 'declared';
   canConfirmAutomaticFailure?: boolean;
   effectSave?: boolean;
   effectSaveOutcome?: 'ended' | 'retained' | null;
@@ -42,6 +56,8 @@ export type Roll = {
   deadline: string | null;
   createdAt: string;
   reason?: 'concentration';
+  attackContext?: AttackContext;
+  attackTargetName?: string;
   sessionId: string | null;
   recipients: RollPerson[];
 };
