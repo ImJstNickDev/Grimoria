@@ -108,3 +108,6 @@ I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichi
 ### Componenti composte
 
 In `spell.data.components.material`, `parts` descrive fino a dodici parti, di cui almeno una consumata alla conferma. Una parte con `consumed: false` deve essere disponibile e viene conservata. Ciascuna richiede `description` e ammette `item.target`, `quantity` e `cost`. Un riferimento esatto richiede un’istanza autorizzata di Inventory. Il valore minimo si riferisce alla quantità della parte per singolo destinatario. Quando manca un riferimento o il valore non è confrontabile, la parte richiede un’attestazione. Con `perRecipientIncludingCaster: true` il server include il lanciatore e moltiplica le quantità per i singoli destinatari dichiarati. Un eventuale costo riepilogativo alla radice è consultivo. Per una componente singola con `optionalConsumption: true` il consumo differito `effectEnd` o `laterUse` si registra solo quando viene scelto.
+
+
+Una modalità `itemCasting` può fissare `targetScope: "self"`. In quel caso si dichiara come unico destinatario `{"kind":"self"}`. Il vincolo appartiene a quella specifica fonte: le altre fonti dello stesso incantesimo conservano il proprio targeting.

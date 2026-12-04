@@ -123,6 +123,11 @@ pub(super) async fn evaluate(
     if selection.targets.len() > 64 {
         return Err(Problem::bad("Troppi bersagli in questa dichiarazione."));
     }
+    if option.target_scope == Some("self") && selection.targets.as_slice() != [Target::Caster] {
+        return Err(Problem::bad(
+            "Questa fonte consente il lancio solo su chi porta l’oggetto.",
+        ));
+    }
     let limit = option.target_limit.as_ref();
     if let Some(max) = limit.and_then(|l| l["maximum"].as_u64())
         && selection.targets.len() as u64 > max

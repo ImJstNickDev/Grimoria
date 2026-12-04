@@ -299,6 +299,7 @@ pub(super) async fn options(
                 required_focus: required_focus.clone(),
                 component_exceptions: Vec::new(),
                 target_limit: None,
+                target_scope: None,
                 compatible_metamagic: Vec::new(),
             });
         };

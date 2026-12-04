@@ -5469,6 +5469,9 @@
         "consumeItem": {
           "type": "boolean"
         },
+        "targetScope": {
+          "const": "self"
+        },
         "requiresEquipped": {
           "type": "boolean"
         },

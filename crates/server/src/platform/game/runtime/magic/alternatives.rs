@@ -544,6 +544,7 @@ impl Alternative {
                     required_focus: None,
                     component_exceptions: Vec::new(),
                     target_limit: None,
+                    target_scope: (self.detail["targetScope"] == "self").then_some("self"),
                     compatible_metamagic: Vec::new(),
                 }
             })

@@ -142,6 +142,7 @@ pub(super) struct OptionView {
     pub required_focus: Option<grimoria_compendium::magic::RequiredFocus>,
     pub component_exceptions: Vec<String>,
     pub target_limit: Option<Value>,
+    pub target_scope: Option<&'static str>,
     pub compatible_metamagic: Vec<EntryRef>,
 }
 

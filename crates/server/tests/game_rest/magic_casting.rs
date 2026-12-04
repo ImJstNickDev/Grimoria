@@ -1217,3 +1217,55 @@ async fn a_material_bundle_is_paid_once_for_the_caster_and_each_distinct_recipie
     assert_eq!(remaining, Some(2));
     assert_eq!(incomplete["materialBreakdown"][2]["consumed"], false);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 16).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let item = "item.phb-2024.fixture-brooch";
+    let spell = "spell.phb-2024.fixture-lift";
+    let opt = json!({"version":1,"edition":"2024","target":spell,"baseLevel":1,"maxLevel":1,"baseCharges":0,"chargesPerLevel":0,"consumeItem":false,"requiresEquipped":true,"requiresAttuned":false,"components":"none","targetScope":"self"});
+    catalog
+        .entry(&db, item, "item", 1, json!({"itemCasting":[opt]}), true)
+        .await;
+    catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},"components":{},"duration":{"kind":"instantaneous"},"concentration":false}),true).await;
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/itemCasting/0/target',$1,$3)")
+        .bind(catalog.release).bind(item).bind(spell).execute(&db).await.unwrap();
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition,runtime) VALUES ($1,$2,$3,1,$4,$5)")
+        .bind(id).bind(table.campaign).bind(character).bind(json!({"name":"Spilla","reference":reference(item,1),"mechanics":{"releaseId":catalog.release,"kind":"item","data":{"itemCasting":[opt]}}})).bind(json!({"equipped":true})).execute(&db).await.unwrap();
+    let path = format!("/characters/{character}/magic");
+    let (status, opts) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/options"),
+            Some(&json!({"spell":reference(spell,1)})),
+        )
+        .await;
+    assert_eq!(status, 200, "{opts}");
+    assert_eq!(opts["options"][0]["targetScope"], "self", "{opts}");
+    let mut choice = json!({"spell":reference(spell,1),"source":reference(item,1),"mode":"item","level":1,"itemId":id,"targets":[{"kind":"description","text":"Un alleato"}]});
+    let (status, denied) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/preview"),
+            Some(&json!({"selection":choice})),
+        )
+        .await;
+    assert_ne!(status, 200, "{denied}");
+    choice["targets"] = json!([{"kind":"self"}]);
+    let (status, preview) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/preview"),
+            Some(&json!({"selection":choice})),
+        )
+        .await;
+    assert_eq!(status, 200, "{preview}");
+    assert_eq!(preview["ready"], true, "{preview}");
+}
