@@ -1,0 +1,24 @@
+# Qualifica locale di Character Runtime
+
+I percorsi usano l'istanza Web e le API effettive. I personaggi, gli account e i contenuti del Compendium provengono dalle fixture sintetiche del Builder. Il browser usa la stessa dipendenza Playwright degli altri percorsi end to end.
+
+## Preparare la baseline
+
+1. Avviare PostgreSQL dedicato e l'immagine pubblicata di Grimoria v0.5.0 su loopback. Il digest OCI della release è `sha256:b8951b360d73dbe72bee87f2e629995d9432065e7040de17d03021c24149f7a1`.
+2. Impostare `GRIMORIA_PUBLIC_ORIGIN` sull'origin locale, `GRIMORIA_QA_OUT` su una directory locale protetta e `GRIMORIA_BUILDER_TEST_TOKEN` sul token iniziale dell'istanza. Installare le dipendenze in `tests/builder` oppure passare `GRIMORIA_PLAYWRIGHT` con il percorso di `playwright-core/index.mjs`. Impostare `GRIMORIA_QA_CHROMIUM` se si usa un Chromium di sistema.
+3. Eseguire `node tests/runtime/checkpoint-fixture.mjs seed` e `node tests/runtime/checkpoint-caster.mjs`. La prima invocazione crea un personaggio multiclasse trascritto, un personaggio guidato, due giocatori e due Dungeon Master. La seconda aggiunge un'incantatrice guidata con slot derivati e incantesimi versionati.
+4. Esportare un dump di PostgreSQL prima di migrare. Conservare il dump e i file locali di configurazione fuori da pacchetti di evidenze e repository pubblici.
+
+## Eseguire la candidata
+
+Ripristinare una copia della baseline, applicare `grimoria-server migrate` e avviare il server della candidata con il client compilato. Impostare `GRIMORIA_PUBLIC_ORIGIN` per quella copia e mantenere la directory delle evidenze della baseline.
+
+| Comando | Evidenza |
+| --- | --- |
+| `node tests/runtime/checkpoint-fixture.mjs verify` | Sheet identity, revisione, fonti, saldi, storico e visibilità per due giocatori e due Dungeon Master. |
+| `node tests/runtime/checkpoint-browser.mjs candidate` | Cinque sottotab, temi, densità, navigazione da tastiera, cicli sticky, screenshot e consultazione degli incantesimi senza consumo. |
+| `node tests/runtime/checkpoint-pwa.mjs candidate` | Service worker, cache senza API private, accesso offline al guscio, rientro e sessioni WebSocket separate. |
+| `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/checkpoint-commands.mjs` | Operazioni via API, concorrenza e replay, permessi, Ispirazione, PF, tiri contro morte, archiviazione e revoca. |
+| `node tests/runtime/checkpoint-studio.mjs linux percorso.AppImage candidate` | Accesso da Electron, lettura della scheda e navigazione reale dello stesso client sulla build di test. |
+
+Il percorso dei comandi modifica account, sessioni e personaggi sintetici. Eseguirlo su un clone dedicato e ripetibile. La qualifica Studio Linux usa un profilo effimero e Xvfb. La prova Windows nativa segue il workflow `desktop.yml`. I test dei viewport touch in browser documentano l'emulazione e sono distinti dalla verifica su dispositivi fisici.

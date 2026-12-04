@@ -44,6 +44,13 @@ async fn seed_entries(db: &PgPool, fixture: &Fixture) {
     let damage = json!([{"dice":{"count":1,"sides":6},"type":{"target":DAMAGE}}]);
     for (id, kind, name, visibility, data) in [
         (
+            DAMAGE,
+            "damage-type",
+            "Fuoco sintetico",
+            "public",
+            json!({}),
+        ),
+        (
             WEAPON,
             "weapon",
             "Bastone sintetico",
@@ -77,13 +84,6 @@ async fn seed_entries(db: &PgPool, fixture: &Fixture) {
             "Incantesimo di livello uno",
             "public",
             json!({"level":1,"damage":damage}),
-        ),
-        (
-            DAMAGE,
-            "damage-type",
-            "Fuoco sintetico",
-            "public",
-            json!({}),
         ),
         (
             TRAINING,

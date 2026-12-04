@@ -8,7 +8,11 @@ assert.ok(['baseline', 'candidate'].includes(stage), 'Usage: node checkpoint-pwa
 const fixture = await readBaseline();
 const output = join(evidence, stage + '-pwa');
 await mkdir(output, { recursive: true });
-const browser = await playwright.chromium.launch({ executablePath: process.env.GRIMORIA_QA_CHROMIUM });
+const spki = process.env.GRIMORIA_QA_TLS_SPKI;
+const browser = await playwright.chromium.launch({
+  executablePath: process.env.GRIMORIA_QA_CHROMIUM,
+  args: spki ? [`--ignore-certificate-errors-spki-list=${spki}`] : [],
+});
 const tabsName = 'Sezioni della scheda';
 const portrait = fixture.illustration;
 const hpPath = fixture.path + '/characters/' + fixture.sheets.transcribed.id + '/hp';

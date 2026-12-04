@@ -44,9 +44,11 @@ Il browser può richiedere più proiezioni in parallelo e una risposta relativa 
 
 ## Verifiche della build integrata
 
-Lo smoke della correzione PF ha usato il dialogo di Character Runtime. L’anteprima è stata preparata prima del cronometro. Tre gesti dopo un riscaldamento hanno dato 49,6 ms al p95 locale e 42,2 ms al p95 del Dungeon Master. Il peer ha recuperato la revisione 9 dopo il ritorno online. La serie è diagnostica, con un campione ridotto e una build intermedia.
+La correzione PF usa il dialogo di Character Runtime e prepara l’anteprima prima del cronometro. Nel preflight ottimizzato, 30 conferme hanno dato **62,4 ms al p95 locale** e **48,6 ms al p95 del Dungeon Master**. Il p95 dal commit all’inizio della consegna è stato di 0,39 ms. La risposta HTTP ha raggiunto 11,2 ms al p95. Il tratto risposta → aggiornamento visibile sul client di origine ha raggiunto 53,8 ms al p95. Il peer ha recuperato la revisione 65 in 43,5 ms dopo il ritorno online nello scenario separato.
 
-Il test Socket.IO eseguito sul binario integrato e su un database effimero ha superato i quattro controlli di origine, autenticazione, convergenza con consegna privata e revoca. Verifica più dispositivi, replay, accessi dopo un cambio di identità e deduplicazione dei comandi.
+La gestione di Magia consuma uno slot di livello II dal dialogo aperto attraverso i simboli del livello. Nel preflight, 30 conferme hanno dato **106,1 ms al p95 locale** e **56,2 ms al p95 del Dungeon Master**, con un p95 commit → inizio consegna di 0,23 ms. Dopo la riconnessione il peer ha riaperto Magia dalla scheda Generale e ha visto la revisione 65. I 156 ms di questa prova includono il tocco per riaprire la sottotab.
+
+Il test Socket.IO eseguito sul binario integrato e su un database effimero ha superato i quattro controlli di origine, autenticazione, convergenza con consegna privata e revoca. Verifica più dispositivi, replay, accessi dopo un cambio di identità e deduplicazione dei comandi. Il nuovo test PostgreSQL verifica il segnale di una transazione confermata, uno solo per destinatario in presenza di più invalidazioni, e l’assenza di segnale dopo il rollback.
 
 ## Riproduzione
 

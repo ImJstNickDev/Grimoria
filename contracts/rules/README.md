@@ -34,6 +34,14 @@ Il rapporto privato `verifiche/character-runtime-v0.5.1.json` registra manifesti
 
 Eseguire `cargo test --locked -p grimoria-compendium --lib builder::stats::runtime` per i casi sintetici delle statistiche. Il test di integrazione `game_hp_pack_resistance_applies_once_and_its_source_follows_visibility` richiede il PostgreSQL di prova e controlla danno, cumulo, visibilità, override e rimozione della fonte da una revisione successiva della scheda.
 
+## Risorse e Ispirazione eroica
+
+Saldo e capienza degli slot ordinari, di Pact Magic, dei dadi vita per tipo e delle altre risorse vengono dalla scheda persistente. Il Dungeon Master può correggere saldo e capienza. I giocatori con i permessi di campagna registrano consumi, recuperi manuali e conversioni qualificate. La registrazione di un recupero rappresenta una decisione del tavolo. Profilo mostra quantità e tipi di riposo quando disponibili. L’orchestrazione del riposo appartiene alla #102.
+
+Rinascita Selvatica mantiene il limite di una conversione da Forma Selvatica verso uno slot di 1° livello per riposo lungo. Il Dungeon Master registra il ripristino dopo il riposo. Per la direzione da slot a Forma Selvatica gli usi devono essere esauriti e l’utente conferma il rispetto del limite per turno al tavolo. La concessione qualificata di Ispirazione eroica da Intraprendente viene registrata dal Dungeon Master dopo il riposo lungo. La nuova concessione in eccedenza si può assegnare oppure scartare. L’Ispirazione resta binaria e il dado si rilancia fisicamente.
+
+Il rapporto privato `verifiche/character-runtime-uses-v0.5.1.json` identifica dodici riferimenti esatti di risorse, conversioni e Ispirazione eroica nel manuale base 2024. Verifica inoltre digest e dati sulle cariche dei dodici archivi selezionati. Fra le 154 voci con capienza dichiarata, 32 non richiedono sintonia. Il runtime offre un saldo per quelle realmente possedute in un singolo esemplare. Dal repository locale dei manuali riprodurre il rapporto con `python mapping/audit_character_runtime_uses.py`. Eseguire `cargo test --locked -p grimoria-server --test game_hp runtime_ -- --ignored` sul PostgreSQL dedicato alla qualifica.
+
 ## Estensione del registro
 
 Per una nuova meccanica aggiungere un identificatore stabile, le fonti e revisioni, lo stato della meccanica e i casi sintetici eseguibili. Verificare anche la combinazione con le fonti già supportate, i limiti, la modalità assistita e l'override del Dungeon Master. Conservare l'esito sui pack reali nel repository locale e citare il nuovo rapporto dal registro. Se una fonte introduce una condizione che il server non sa valutare, registrare il caso e il percorso manuale. Un nuovo pack può estendere la copertura con dati e condizioni dichiarati.

@@ -35,6 +35,24 @@
   --art-height: 0px;
 }
 
+/* The approved artwork wash already reaches the theme background at its far
+   edge. Cover the rest of the bar there, even before the scroll timeline
+   produces its next clipping sample. Once the portrait has scrolled past,
+   the entire bar can use the backdrop without adding an edge across the art. */
+.game-sheet :where(.pinned.overlay, .companion-page:not(.general) .pinned) .pinned-content::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: max(0px, calc(var(--art-width) - var(--page-left))) calc(-1 * var(--page-right));
+  z-index: -1;
+  pointer-events: none;
+  background: var(--bg);
+}
+
+.game-sheet .pinned.art-above .pinned-content::before {
+  inset-inline-start: calc(-1 * var(--page-left));
+}
+
 .game-sheet .companion-page.no-art .pinned-content .hero.compact {
   margin-inline-start: 0;
 }

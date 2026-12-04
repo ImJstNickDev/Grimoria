@@ -15,6 +15,11 @@
       "revision": "Builder 1.3.0, riferimento alla revisione della singola voce",
       "reference": "../compendium/manual-verification.md",
       "privateEvidence": "verifiche/character-runtime-v0.5.1.json"
+    },
+    "character-runtime-resource-packs": {
+      "revision": "Builder 1.3.0, revisione di ogni voce registrata nel rapporto",
+      "reference": "../compendium/manual-verification.md",
+      "privateEvidence": "verifiche/character-runtime-uses-v0.5.1.json"
     }
   },
   "mechanics": [
@@ -152,6 +157,14 @@
       "tests": []
     },
     {
+      "id": "character.offensive-favorites",
+      "state": "interactive",
+      "sources": ["character-runtime-table-packs"],
+      "behavior": "Preferiti privati inizialmente vuoti. Il server ammette armi possedute, trucchetti offensivi acquisiti e capacità con azioni offensive tipizzate, secondo riferimento esatto e visibilità. La scheda indica formule di base e mostra bonus o CD solo se qualificati.",
+      "tests": ["offense_reports_only_visible_typed_dice_and_fixed_damage", "offense_weapon_needs_known_attack_mode_and_effective_stat"],
+      "integrationTests": ["runtime_favorites_persist_only_for_accessible_owned_offense"]
+    },
+    {
       "id": "character.fundamental-statistics",
       "state": "automatic",
       "sources": ["core-2024", "character-runtime-table-packs"],
@@ -171,6 +184,43 @@
       "sources": ["character-runtime-table-packs"],
       "tests": ["runtime_defenses_require_qualified_revisions_and_apply_through_hit_points"],
       "limit": "Il corpus contiene capacità espresse solo in descrizioni. Compatibilità, variante o revisione nuova richiedono qualifica esplicita, anche se la voce è consultabile."
+    },
+    {
+      "id": "character.resource-use-and-manual-recovery",
+      "state": "interactive",
+      "sources": ["core-2024", "character-runtime-resource-packs"],
+      "behavior": "Saldo persistente separato per cerchia, Pact Magic, dado vita, risorsa di classe e utilizzo dichiarato. Consumo e recupero manuale verificano i saldi. I massimi sono correggibili dal Dungeon Master. Le viste e gli eventi seguono la visibilità della scheda e dei contenuti.",
+      "integrationTests": ["runtime_resource_ledger_is_private_bounded_and_idempotent"]
+    },
+    {
+      "id": "character.resource-item-charges",
+      "state": "interactive",
+      "sources": ["character-runtime-resource-packs"],
+      "behavior": "Un singolo oggetto posseduto senza sintonia, con capienza dichiarata, espone un saldo persistente. Una carica dichiarata non ricaricabile richiede una correzione autorizzata per aumentare il saldo. Un recupero al riposo mostra la quantità se dichiarata.",
+      "integrationTests": ["runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources"],
+      "limit": "Le pile, la sintonia e l'applicazione automatica delle ricariche dipendono dalle relative operazioni di inventario o di riposo."
+    },
+    {
+      "id": "character.resource-wild-resurgence",
+      "state": "assisted",
+      "sources": ["character-runtime-resource-packs"],
+      "behavior": "Dal quinto livello da Druido, uno slot può restituire un uso se non restano usi di Forma Selvatica. Un uso può creare uno slot di 1° livello una volta per riposo lungo. Il Dungeon Master registra il ripristino dopo il riposo.",
+      "integrationTests": ["runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources"],
+      "limit": "La persona conferma al tavolo il limite di una conversione da slot per turno. Il server valida acquisizione, saldi e limite dell'altra conversione."
+    },
+    {
+      "id": "character.heroic-inspiration",
+      "state": "interactive",
+      "sources": ["core-2024", "character-runtime-resource-packs"],
+      "behavior": "Disponibilità binaria, concessione del Dungeon Master o registrazione del recupero del tratto Umano qualificato, spesa per il rilancio fisico e scelta di assegnare la nuova concessione in eccedenza a un personaggio attivo idoneo. La transazione aggiorna entrambe le schede e lo storico.",
+      "integrationTests": ["runtime_inspiration_excess_is_atomic_and_does_not_disclose_a_private_identity", "runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources"],
+      "limit": "Dadi, completamento del riposo ed eventuali concessioni di altre capacità non ancora qualificate restano al tavolo."
+    },
+    {
+      "id": "character.resource-extra-conditional-operations",
+      "state": "manual-uncovered",
+      "sources": ["character-runtime-resource-packs"],
+      "limit": "Le altre conversioni e le capacità che dipendono da stato di combattimento, dadi, sintonia, riposi o una scelta non rappresentata usano le operazioni manuali autorizzate quando applicabili."
     }
   ]
 }

@@ -1045,7 +1045,7 @@ async fn runtime_resource_ledger_is_private_bounded_and_idempotent(db: PgPool) {
     let dice = Uuid::new_v4();
     sqlx::query("UPDATE grimoria.character_sheets SET state = state || $2 WHERE character_id = $1")
         .bind(t.character)
-        .bind(json!({"resources":[
+        .bind(json!({"level":2,"resources":[
             {"id":ordinary,"kind":"spellSlot","slotLevel":1,"current":3,"maximum":3},
             {"id":pact,"kind":"pactSlot","slotLevel":1,"current":1,"maximum":1},
             {"id":dice,"key":"hit-dice.d8","kind":"custom","name":"hit-dice.d8","current":1,"maximum":2}
@@ -1116,6 +1116,20 @@ async fn runtime_resource_ledger_is_private_bounded_and_idempotent(db: PgPool) {
     let dm_view = t.get(&t.second_dm, &path).await;
     t.post(&t.second_dm, &path, command(&dm_view, correct))
         .await;
+    let dm_view = t.get(&t.second_dm, &path).await;
+    let excessive_dice =
+        json!({"kind":"correctResource","resourceId":dice,"current":1,"maximum":3});
+    assert_eq!(
+        t.request(
+            &t.second_dm,
+            Method::POST,
+            &path,
+            command(&dm_view, excessive_dice),
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT,
+    );
     let updated = t.get(&t.player, &path).await;
     let recover = json!({"kind":"recoverResource","resourceId":ordinary,"amount":2});
     assert_eq!(
@@ -1289,7 +1303,12 @@ async fn runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources(db:
             3,
             json!({}),
         ),
-        ("trait.phb-2024.human-xphb-resourceful", "trait", json!({})),
+        (
+            "trait.phb-2024.human-xphb-resourceful",
+            "trait",
+            1,
+            json!({}),
+        ),
         (
             "magic-item.runtime.ember-lantern",
             "magic-item",
@@ -1326,6 +1345,7 @@ async fn runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources(db:
         )
         .bind(pack)
         .bind(entry)
+        .bind(revision)
         .execute(&db)
         .await
         .unwrap();

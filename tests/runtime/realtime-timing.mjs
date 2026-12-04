@@ -133,7 +133,7 @@ function installTimingProbe() {
 
 async function launch() {
   const spki = process.env.GRIMORIA_QA_TLS_SPKI;
-  const executablePath = process.env.GRIMORIA_CHROMIUM;
+  const executablePath = process.env.GRIMORIA_QA_CHROMIUM;
   return chromium.launch({
     ...(executablePath ? { executablePath } : {}),
     args: spki ? [`--ignore-certificate-errors-spki-list=${spki}`] : [],
@@ -160,7 +160,7 @@ async function openSheet(browser, actor, viewport, isDm) {
 
 function valueOn(page, current) {
   if (slots) {
-    return page.getByRole('button', { name: new RegExp(`^Gestisci Livello 2, ${current} di`, 'u') });
+    return page.getByRole('button', { name: new RegExp(`^Gestisci Livello II, ${current} di`, 'u') });
   }
   const text = new RegExp(`^${current}\\s*/\\s*52$`, 'u');
   const label = new RegExp(`^Punti ferita\\. ${current} su 52`, 'u');
@@ -226,7 +226,7 @@ try {
   const initialValue = slots ? 1 : 31;
   const measuredValue = slots ? 0 : 30;
   const reconnectValue = slots ? 1 : 29;
-  const measurement = expected => ({ commandPath: apiPath, expected, slotLevel: slots ? 2 : null });
+  const measurement = expected => ({ commandPath: apiPath, expected, slotLevel: slots ? 'II' : null });
   const { value: session } = await dm.request(path + '/sessions', { method: 'POST', body: {} });
   const slot = slots ? (await player.request(commandPath)).value.resources.find(
     resource => resource.kind === 'spellSlot' && resource.slotLevel === 2,
@@ -357,6 +357,15 @@ try {
   assert.equal(await valueOn(peer.page, reconnectValue).count(), 0);
   await peer.page.evaluate(options => window.grimoriaRuntimeProbe.begin(options), measurement(reconnectValue));
   await peer.context.setOffline(false);
+  let reopenedMagic = false;
+  if (slots) {
+    const magic = peer.page.getByRole('tab', { name: 'Magia', exact: true });
+    await magic.waitFor();
+    if (await magic.getAttribute('aria-selected') !== 'true') {
+      reopenedMagic = true;
+      await magic.click();
+    }
+  }
   const resumed = await probeResult(peer.page);
   assert.ok(resumed.reads.some(read => read.revision === changedOffline.revision));
   assert.deepEqual(errors, []);
@@ -376,7 +385,10 @@ try {
     host: { kernel: release(), cpu: cpus()[0]?.model, logicalCpus: cpus().length, ramBytes: totalmem() },
     operation: expectedOperation.kind,
     trials, warmup, metrics, samples: measured, warmupSamples: allSamples.slice(0, warmup),
-    reconnect: { verifiedRevision: changedOffline.revision, onlineToRenderMs: resumed.visibleAt - resumed.click },
+    reconnect: {
+      verifiedRevision: changedOffline.revision, reopenedMagic,
+      onlineToRenderMs: resumed.visibleAt - resumed.click,
+    },
   };
   await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
   console.log(JSON.stringify({ metrics, reconnect: report.reconnect }));

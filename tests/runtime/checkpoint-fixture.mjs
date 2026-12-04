@@ -10,7 +10,11 @@ import {
 
 export const origin = process.env.GRIMORIA_PUBLIC_ORIGIN ?? 'http://127.0.0.1:8511';
 export const evidence = process.env.GRIMORIA_QA_OUT;
-assert.match(origin, /^http:\/\/127\.0\.0\.1:[0-9]+$/u, 'Use an isolated local instance');
+const originUrl = new URL(origin);
+const local = originUrl.protocol === 'http:' && originUrl.hostname === '127.0.0.1';
+const isolatedLan = originUrl.protocol === 'https:' && originUrl.hostname === '192.168.77.1'
+  && process.env.GRIMORIA_QA_TLS_SPKI;
+assert.ok((local || isolatedLan) && originUrl.origin === origin, 'Use an isolated local instance');
 assert.ok(evidence, 'Set GRIMORIA_QA_OUT to the local evidence directory');
 const playwrightPath = process.env.GRIMORIA_PLAYWRIGHT;
 export const playwright = playwrightPath

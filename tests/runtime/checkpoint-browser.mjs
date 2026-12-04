@@ -78,7 +78,8 @@ async function screenshot(page, name, options, { fullPage = false } = {}) {
   assert.ok(actual.width <= options.width + 1, `${name} overflow: ${actual.width} / ${options.width}`);
   assert.ok(actual.viewport <= options.width, `${name} viewport expanded: ${actual.viewport} / ${options.width}`);
   const file = name + '.png';
-  await page.screenshot({ path: join(output, file), animations: 'disabled', fullPage });
+  // The sticky sheet uses scroll-linked transforms to clip content behind its artwork.
+  await page.screenshot({ path: join(output, file), fullPage });
   screenshots.push({ file, fullPage, ...options });
 }
 

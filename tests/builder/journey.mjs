@@ -155,8 +155,9 @@ async function inspectLayout(page, label, capture) {
     controls: [...document.querySelectorAll('main button, main select, main input, main textarea, main dialog[open]')]
       .filter(el => el.getClientRects().length && !el.closest('nav.campaign-navigation'))
       .flatMap(el => {
-        // Only the stepper rail scrolls sideways. Its visible bounds must fit the page.
-        const bounds = el.closest('[data-wizard-steps]') ?? el;
+        // Confined horizontal rails may clip individual tabs, but the rail must fit the viewport.
+        const rail = el.closest('[data-wizard-steps], .sheet-tabs[role="tablist"]');
+        const bounds = rail && ['auto', 'scroll'].includes(getComputedStyle(rail).overflowX) ? rail : el;
         const { left, right } = bounds.getBoundingClientRect();
         return left < -1 || right > document.documentElement.clientWidth + 1
           ? [{ label: el.textContent.trim() || el.id || el.tagName, left, right }] : [];

@@ -85,6 +85,8 @@
   let lifeHeading = $state<HTMLHeadingElement>();
   let rest = $state<RuntimeRest | null>(null);
   let collapsed = $state(false);
+  let artAboveHeader = $state(false);
+  let bodyArt = $state<HTMLDivElement>();
   let marker = $state<HTMLElement>();
   let bar = $state<HTMLDivElement>();
   let content = $state<HTMLDivElement>();
@@ -281,15 +283,20 @@
     const layer = bar;
     const sheetContent = content;
     const thresholdMarker = marker;
+    const artwork = bodyArt;
     const general = activeTab === 'general';
     if (!layer || !sheetContent || (general && !thresholdMarker)) return;
     const nativeClip = CSS.supports('animation-range: exit-crossing');
     let threshold = 0;
+    let artEdge = 0;
     let pending = 0;
     const update = () => {
       pending = 0;
-      const next = general && window.scrollY >= threshold;
+      const scroll = window.scrollY;
+      const next = general && scroll >= threshold;
+      const artAbove = scroll >= artEdge;
       if (collapsed !== next) collapsed = next;
+      if (artAboveHeader !== artAbove) artAboveHeader = artAbove;
       if (!nativeClip) {
         const clip = !general || next ? Math.max(0, layer.getBoundingClientRect().bottom - sheetContent.getBoundingClientRect().top) : 0;
         sheetContent.style.clipPath = clip > 0 ? `inset(${clip}px -8px -8px)` : '';
@@ -297,12 +304,14 @@
     };
     const measure = () => {
       if (thresholdMarker) threshold = thresholdMarker.getBoundingClientRect().bottom + window.scrollY;
+      artEdge = artwork?.offsetHeight ? artwork.getBoundingClientRect().bottom + window.scrollY : 0;
       sheetContent.style.setProperty('--sheet-bar-height', layer.offsetHeight + 'px');
       update();
     };
     const schedule = () => { if (!pending) pending = window.requestAnimationFrame(update); };
     const observer = new ResizeObserver(measure);
     observer.observe(layer);
+    if (artwork) observer.observe(artwork);
     if (thresholdMarker?.previousElementSibling) observer.observe(thresholdMarker.previousElementSibling);
     untrack(measure);
     window.addEventListener('scroll', schedule, {passive: true});
@@ -502,7 +511,7 @@
     <div class="companion-page" class:peril={down} class:general={activeTab === 'general'} class:down
       class:no-art={!portrait} style:--companion-art={portrait ? `url("${encodeURI(portrait)}")` : undefined}>
       {#if portrait}
-        <div class="body-art" aria-hidden="true"><img src={portrait} width="480" height="640" alt="" fetchpriority="high"
+        <div class="body-art" aria-hidden="true" bind:this={bodyArt}><img src={portrait} width="480" height="640" alt="" fetchpriority="high"
           onerror={() => { portraitFailed = true; }} /></div>
         <div class="sheet-fade" aria-hidden="true"></div>
       {/if}
@@ -520,7 +529,7 @@
         </div>
         <div class="compact-threshold" bind:this={marker}></div>
       {/if}
-      <div class="pinned" class:overlay={collapsed && activeTab === 'general'}>
+      <div class="pinned" class:overlay={collapsed && activeTab === 'general'} class:art-above={artAboveHeader}>
         <div class="pinned-content" bind:this={bar}>
           {#if compact}{@render hero(true)}{/if}
           <div class="tab-shell" bind:this={tabsShell}>
