@@ -119,8 +119,49 @@ pub(super) struct Alternative {
     pub base_level: i32,
     detail: Value,
     item: Option<Uuid>,
+    grant_choice: Option<Uuid>,
     pool: Option<(Uuid, u64)>,
     uses_item: bool,
+}
+
+/// The opaque selection distinguishes repeated acquisitions without disclosing nested Builder paths.
+fn selected_abilities(
+    report: &Value,
+    character: Uuid,
+    source: &EntryRef,
+    local_id: &str,
+) -> Vec<(Uuid, String)> {
+    use sha2::{Digest, Sha256};
+    let mut results = Vec::new();
+    for group in resources::rows(&report["choices"]) {
+        let Some(id) = group["id"].as_str() else {
+            continue;
+        };
+        if id.rsplit('/').next() != Some(local_id)
+            || resources::read_reference(&group["source"]).as_ref() != Some(source)
+        {
+            continue;
+        }
+        let Some([selected]) = report["retainedChoices"][id].as_array().map(Vec::as_slice) else {
+            continue;
+        };
+        let Ok(ability) =
+            serde_json::from_value::<grimoria_compendium::builder::Ability>(selected.clone())
+        else {
+            continue;
+        };
+        if !resources::rows(&group["options"]).any(|option| option["id"] == *selected) {
+            continue;
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"grimoria.magic.grant-choice.v1");
+        hash.update(character.as_bytes());
+        hash.update(id.as_bytes());
+        let mut key = [0; 16];
+        key.copy_from_slice(&hash.finalize()[..16]);
+        results.push((Uuid::from_bytes(key), ability.key().to_owned()));
+    }
+    results
 }
 
 /// Resolve the exact edge published by the granting release, including cross-pack
@@ -238,6 +279,7 @@ pub(super) async fn available(
                     spell_name: edge.spell_name.clone(),
                     detail: edge.definition.clone(),
                     item: Some(item.id),
+                    grant_choice: None,
                     pool,
                     uses_item: edge.definition["consumeItem"] == true,
                 });
@@ -252,18 +294,34 @@ pub(super) async fn available(
                 .zip(edge.cost_entry)
                 .and_then(|(id, entry)| find_resource(pins, pools, id, &entry))
                 .map(|p| (p.id, p.current));
-            out.push(Alternative {
-                source: resources::entry_reference(src),
-                name: src.name.clone(),
-                spell,
-                release: edge.target_release_id,
-                base_level: edge.base_level,
-                spell_name: edge.spell_name,
-                detail: edge.definition,
-                item: None,
-                pool,
-                uses_item: false,
-            });
+            let source = resources::entry_reference(src);
+            let choices = if let Some(group) = edge.definition["abilityChoice"].as_str() {
+                selected_abilities(&sheet.report, sheet.character_id, &source, group)
+                    .into_iter()
+                    .map(|(key, ability)| (Some(key), Some(ability)))
+                    .collect()
+            } else {
+                vec![(None, None)]
+            };
+            for (grant_choice, ability) in choices {
+                let mut detail = edge.definition.clone();
+                if let Some(ability) = ability {
+                    detail["ability"] = json!(ability);
+                }
+                out.push(Alternative {
+                    source: source.clone(),
+                    name: src.name.clone(),
+                    spell: spell.clone(),
+                    release: edge.target_release_id,
+                    base_level: edge.base_level,
+                    spell_name: edge.spell_name.clone(),
+                    detail,
+                    item: None,
+                    grant_choice,
+                    pool,
+                    uses_item: false,
+                });
+            }
         }
     }
     Ok(out)
@@ -390,6 +448,7 @@ impl Alternative {
                     edition,
                     resource_id: pool.map(|p| p.0),
                     item_id: self.item,
+                    grant_choice_id: self.grant_choice,
                     cost,
                     remaining: pool.map(|p| p.1),
                     available: pool.is_none_or(|p| p.1 >= u64::from(cost)),

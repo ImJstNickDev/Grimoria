@@ -119,3 +119,17 @@ fn registered_domain_adapters_point_to_existing_pack_contracts() {
         }
     }
 }
+
+#[test]
+fn an_acquired_grant_can_bind_one_local_choice_of_casting_ability() {
+    let mut feat = json!({"abilityOptions":[{"abilities":["int","wis","cha"],"choose":1,"increase":1}],
+        "spellGrants":[{"version":1,"target":"spell.prism-ray","minLevel":1,"edition":"2014",
+            "abilityChoice":"ability-increase-1","castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"}]});
+    let valid = validate_data("feat", &feat, "/data");
+    assert!(valid.is_empty(), "{valid:?}");
+    feat["spellGrants"][0]["abilityChoice"] = json!("missing");
+    assert!(!validate_data("feat", &feat, "/data").is_empty());
+    feat["spellGrants"][0]["abilityChoice"] = json!("ability-increase-1");
+    feat["abilityOptions"][0]["choose"] = json!(2);
+    assert!(!validate_data("feat", &feat, "/data").is_empty());
+}

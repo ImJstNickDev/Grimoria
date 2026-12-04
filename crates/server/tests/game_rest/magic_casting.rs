@@ -741,3 +741,89 @@ async fn physical_casting_restrictions_spend_once_and_finish_the_exact_delayed_s
         assert_eq!(held, 0);
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn repeated_grants_use_the_ability_selected_for_that_specific_acquisition(db: PgPool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 22).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let source = "feat.phb-2024.fixture-study";
+    let spell = "spell.phb-2024.fixture-note";
+    let pick = reference(source, 1);
+    let note = reference(spell, 1);
+    catalog.entry(&db,source,"feat",1,json!({"spellGrants":[{"version":1,"target":spell,"minLevel":1,"edition":"2024",
+        "abilityChoice":"study","castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"}]}),true).await;
+    catalog
+        .entry(
+            &db,
+            spell,
+            "spell",
+            1,
+            json!({"level":0,"castingTime":{"amount":1,"unit":"action"},"components":{},
+        "range":{"kind":"self"},"duration":{"kind":"instantaneous"}}),
+            true,
+        )
+        .await;
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/spellGrants/0/target',$1,$3)")
+        .bind(catalog.release).bind(source).bind(spell).execute(&db).await.unwrap();
+    catalog.pin(&db, &table, character, source, 1).await;
+    let group =
+        |id: &str, src: Value| json!({"id":id,"source":src,"options":[{"id":"int"},{"id":"wis"}]});
+    let report = json!({"grants":[{"benefit":{"kind":"entry","entry":pick}}],
+        "choices":[group("private/level4/study",pick.clone()),group("private/level8/study",pick.clone()),
+                   group("private/other/study",reference(source,2))],
+        "retainedChoices":{"private/level4/study":["int"],"private/level8/study":["wis"],"private/other/study":["int"]}});
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET evaluation=$2,state=state||$3 WHERE character_id=$1",
+    )
+    .bind(character)
+    .bind(report)
+    .bind(json!({"level":8,"abilityScores":{"intelligence":18,"wisdom":12}}))
+    .execute(&db)
+    .await
+    .unwrap();
+    let path = format!("/characters/{character}/magic");
+    let (status, result) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/options"),
+            Some(&json!({"spell":note})),
+        )
+        .await;
+    assert_eq!(status, 200, "{result}");
+    let options = result["options"].as_array().unwrap();
+    assert_eq!(options.len(), 2, "{result}");
+    assert_ne!(options[0]["grantChoiceId"], options[1]["grantChoiceId"]);
+    assert!(!result.to_string().contains("private/"));
+    let mut keys = std::collections::BTreeSet::new();
+    for option in options {
+        keys.insert(option["ability"].as_str().unwrap());
+        let choice = json!({"spell":note,"source":pick,"mode":"cantrip","level":0,"grantChoiceId":option["grantChoiceId"]});
+        let (status, preview) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("{path}/preview"),
+                Some(&json!({"selection":choice})),
+            )
+            .await;
+        assert_eq!(status, 200, "{preview}");
+        assert_eq!(preview["option"]["ability"], option["ability"]);
+    }
+    assert_eq!(keys, std::collections::BTreeSet::from(["int", "wis"]));
+    let forged = json!({"spell":note,"source":pick,"mode":"cantrip","level":0,"grantChoiceId":Uuid::new_v4()});
+    assert_ne!(
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("{path}/preview"),
+                Some(&json!({"selection":forged}))
+            )
+            .await
+            .0,
+        200
+    );
+}

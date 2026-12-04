@@ -60,7 +60,57 @@ fn validator(kind: &str) -> Option<&'static Validator> {
     }))
 }
 
+fn casting_choice_exists(data: &Value, id: &str) -> bool {
+    let explicit = data["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|group| group["id"] == id);
+    let mut matching = explicit.collect::<Vec<_>>();
+    let generated = id
+        .strip_prefix("ability-increase-")
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| id == format!("ability-increase-{n}"))
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|n| data["abilityOptions"].get(n));
+    if let Some(increase) = generated {
+        return matching.is_empty() && increase["choose"] == 1;
+    }
+    let Some(group) = matching.pop() else {
+        return false;
+    };
+    let Some(options) = group["options"].as_array() else {
+        return false;
+    };
+    let ids = options
+        .iter()
+        .filter_map(|o| serde_json::from_value::<crate::builder::Ability>(o["id"].clone()).ok())
+        .map(|ability| ability.key())
+        .collect::<std::collections::BTreeSet<_>>();
+    matching.is_empty()
+        && group["min"] == 1
+        && group["max"] == 1
+        && !ids.is_empty()
+        && ids.len() == options.len()
+}
+
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    for (index, grant) in data["spellGrants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(id) = grant["abilityChoice"].as_str()
+            && !casting_choice_exists(data, id)
+        {
+            return vec![ValidationError::new(
+                format!("{path}/spellGrants/{index}/abilityChoice"),
+                "invalid_casting_choice",
+                "La concessione richiede una scelta della stessa fonte con una sola caratteristica selezionabile.",
+            )];
+        }
+    }
     for (index, option) in data["itemCasting"]
         .as_array()
         .into_iter()

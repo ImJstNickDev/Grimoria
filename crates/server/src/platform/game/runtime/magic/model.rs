@@ -82,6 +82,7 @@ pub(super) struct Selection {
     pub level: u8,
     pub resource_id: Option<Uuid>,
     pub item_id: Option<Uuid>,
+    pub grant_choice_id: Option<Uuid>,
     #[serde(default)]
     pub targets: Vec<Target>,
     #[serde(default)]
@@ -114,6 +115,7 @@ pub(super) struct OptionView {
     pub edition: Edition,
     pub resource_id: Option<Uuid>,
     pub item_id: Option<Uuid>,
+    pub grant_choice_id: Option<Uuid>,
     pub cost: u32,
     pub consume_item: bool,
     pub remaining: Option<u64>,
@@ -150,6 +152,7 @@ impl OptionView {
             && self.mode == chosen.mode
             && self.resource_id == chosen.resource_id
             && self.item_id == chosen.item_id
+            && self.grant_choice_id == chosen.grant_choice_id
     }
 
     pub fn turn_pool(&self) -> Option<&'static str> {

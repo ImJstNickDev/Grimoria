@@ -270,6 +270,7 @@ pub(super) async fn options(
                 edition: policy.edition,
                 resource_id: pool.map(|p| p.id),
                 item_id: None,
+                grant_choice_id: None,
                 consume_item: false,
                 cost: u32::from(pool.is_some()),
                 remaining: pool.map(|p| p.current),
