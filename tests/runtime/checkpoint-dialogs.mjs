@@ -132,8 +132,14 @@ async function reopenDuringPermissionRead(actor, before) {
   const stallRead = async route => {
     const method = route.request().method();
     if (method === 'POST') wrote = true;
-    if (wrote && method === 'GET') await gate.promise;
-    await route.continue();
+    const held = wrote && method === 'GET';
+    if (held) await gate.promise;
+    try {
+      await route.continue();
+    } catch (error) {
+      // A newer refresh can cancel a held request before the test releases it.
+      if (!held || !String(error).includes('Route is already handled!')) throw error;
+    }
   };
   await page.route(endpoint, stallRead);
   const started = page.waitForRequest(request => wrote && request.url() === endpoint && request.method() === 'GET');
