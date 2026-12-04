@@ -39,7 +39,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   dependsOnConcentration?: boolean;
   edition?: '2014' | '2024';
   condition?: string | null;
-  endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'};
+  endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'; available: boolean};
   physicalRollBonus?: {scopes: ('attack' | 'save')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
 export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};

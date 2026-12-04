@@ -822,3 +822,160 @@ async fn a_cast_relation_applies_a_condition_and_a_confirmed_save_ends_only_its_
         "expectedRevision":1,"action":"answer","total":20
     })).await.0, StatusCode::CONFLICT);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    reaction::start(&t).await;
+    let source = enter(
+        &db,
+        release,
+        "vincolo-di-turno",
+        json!({
+            "version":1,"condition":{"kind":"paralyzed","edition":"2024"},
+            "endOnSave":{"ability":"wis","when":"endOfTargetTurn"}
+        }),
+    )
+    .await;
+    let sheet = format!("/characters/{}/effects", t.character);
+    let dm = t.get(&t.dm, &sheet).await;
+    let creature_row = |view: &Value| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Gufo")
+            .unwrap()
+            .clone()
+    };
+    let creature = creature_row(&t.get(&t.dm, "/combat").await)["id"].clone();
+    let effect =
+        json!({"name":"","description":"","reference":source,"modifiers":[],"concentration":false});
+    t.post(
+        &t.dm,
+        &sheet,
+        command(&dm, json!({"kind":"apply","effect":effect})),
+    )
+    .await;
+    for payload in [
+        effect,
+        json!({"name":"Altro effetto","condition":"invisible"}),
+    ] {
+        reaction::combat(
+            &t,
+            "condition",
+            json!({"participantId":creature,
+            "operation":"apply", "effect":payload}),
+        )
+        .await;
+    }
+    let dm_effects = t.get(&t.dm, &sheet).await;
+    let id = dm_effects["effects"][0]["id"].clone();
+    assert_eq!(dm_effects["effects"][0]["endOnSave"]["available"], false);
+    let save_request = || {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedSessionId":dm["sessionId"],"expectedMembershipEpoch":dm["membershipEpoch"],
+            "recipients":[t.character],"label":"Tiro sintetico","kind":"save","stat":"wis",
+            "mode":"normal","dc":15,"endEffectId":id
+        })
+    };
+    assert_eq!(
+        t.request(&t.dm, Method::POST, "/narrative/rolls", save_request())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    assert_eq!(
+        t.get(&t.dm, &sheet).await["effects"][0]["endOnSave"]["available"],
+        true
+    );
+    assert!(
+        creature_row(&t.get(&t.dm, "/combat").await)
+            .get("effectSaves")
+            .is_none()
+    );
+    let request = save_request();
+    let first = t.post(&t.dm, "/narrative/rolls", request.clone()).await;
+    assert_eq!(t.post(&t.dm, "/narrative/rolls", request).await, first);
+    assert_eq!(
+        t.request(&t.dm, Method::POST, "/narrative/rolls", save_request())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    let combat = t.get(&t.dm, "/combat").await;
+    let window = creature_row(&combat)["effectSaves"][0].clone();
+    assert_eq!(window["ability"], "wis");
+    let creature_save = |view: &Value, window: &Value, total: i32| {
+        json!({
+            "commandId":Uuid::new_v4(),"protocolVersion":1,"kind":"resolveCreatureEffectSave",
+            "expectedRevision":view["active"]["revision"],"encounterId":view["active"]["id"],
+            "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"],
+            "payload":{"participantId":creature,"opportunityId":window["id"],"dc":15,"total":total}
+        })
+    };
+    let mut forbidden = creature_save(&combat, &window, 20);
+    forbidden["expectedMembershipEpoch"] =
+        t.get(&t.player, &sheet).await["membershipEpoch"].clone();
+    assert_eq!(
+        t.request(&t.player, Method::POST, "/combat/commands", forbidden)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let fail = creature_save(&combat, &window, 14);
+    let receipt = t.post(&t.dm, "/combat/commands", fail.clone()).await;
+    assert_eq!(t.post(&t.dm, "/combat/commands", fail).await, receipt);
+    let after = creature_row(&t.get(&t.dm, "/combat").await);
+    assert!(after.get("effectSaves").is_none());
+    assert_eq!(after["effects"].as_array().unwrap().len(), 2);
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    let path = format!("/narrative/rolls/{}", first["id"].as_str().unwrap());
+    assert_eq!(
+        t.get(&t.player, &path).await["recipients"][0]["status"],
+        "expired"
+    );
+    let second = t.post(&t.dm, "/narrative/rolls", save_request()).await;
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    let combat = t.get(&t.dm, "/combat").await;
+    let next = creature_row(&combat)["effectSaves"][0].clone();
+    assert_ne!(window["id"], next["id"]);
+    assert_eq!(
+        t.request(
+            &t.dm,
+            Method::POST,
+            "/combat/commands",
+            creature_save(&combat, &window, 20)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let success = creature_save(&combat, &next, 15);
+    let receipt = t.post(&t.dm, "/combat/commands", success.clone()).await;
+    assert_eq!(t.post(&t.dm, "/combat/commands", success).await, receipt);
+    let after = creature_row(&t.get(&t.dm, "/combat").await);
+    assert_eq!(after["effects"].as_array().unwrap().len(), 1);
+    assert_eq!(after["effects"][0]["condition"], "invisible");
+    let path = format!("/narrative/rolls/{}", second["id"].as_str().unwrap());
+    let pending = t.get(&t.player, &path).await;
+    assert_eq!(pending["recipients"][0]["status"], "pending");
+    let player = t.get(&t.player, &sheet).await;
+    let target = format!("{path}/{}", t.character);
+    assert_eq!(t.request(&t.player, Method::PUT, &target, json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+        "expectedRevision":pending["recipients"][0]["revision"],"action":"answer","total":15
+    })).await.0, StatusCode::OK);
+    let answered = t.get(&t.dm, &path).await;
+    let result = t.request(&t.dm, Method::PUT, &target, json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":dm["membershipEpoch"],
+        "expectedRevision":answered["recipients"][0]["revision"],"action":"resolveEffectSave"
+    })).await;
+    assert_eq!(result.0, StatusCode::OK, "{}", result.1);
+    assert_eq!(result.1["effectSaveOutcome"], "ended");
+    assert_eq!(t.get(&t.player, &sheet).await["effects"], json!([]));
+}

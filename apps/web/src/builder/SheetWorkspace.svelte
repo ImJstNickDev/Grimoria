@@ -647,7 +647,7 @@
       </div>
     </div>
     {#if down}<div class="death-save-vignette" aria-hidden="true"></div>{/if}
-    <SheetEffects {campaignId} {characterId} {revision} {onUpdate} bind:count={effectCount} open={effectsOpen} onclose={() => { effectsOpen = false; }} />
+    <SheetEffects {campaignId} {characterId} {revision} {combatRevision} {onUpdate} bind:count={effectCount} open={effectsOpen} onclose={() => { effectsOpen = false; }} />
     <RuntimeVitals {campaignId} {characterId} {revision} {onUpdate} healthOpen={dialog === 'hp'}
       deathOpen={dialog === 'death' || dialog === 'death-correction'} preferDeathCorrection={dialog === 'death-correction'} inspirationOpen={dialog === 'inspiration'} onClose={closeVitals}
       onVitals={(state) => { vitals = state; }} inspiration={runtime?.inspiration} canGrantResourceful={runtime?.canGrantResourceful}

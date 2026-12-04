@@ -494,21 +494,28 @@ impl Effects {
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::platform) struct EffectSave {
-    effect_id: Uuid,
+    pub(in crate::platform) effect_id: Uuid,
     reference: EntryRef,
     release: Option<Uuid>,
     pub(in crate::platform) ability: grimoria_compendium::builder::Ability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::platform) window: Option<Uuid>,
 }
 
 impl Effects {
-    fn save_for(&self, id: Uuid) -> Option<EffectSave> {
+    pub(in crate::platform) fn save_for(&self, id: Uuid) -> Option<EffectSave> {
         let effect = self.0.iter().find(|effect| effect.id == id)?;
         Some(EffectSave {
             effect_id: id,
             reference: effect.reference.clone()?,
             release: effect.source_release_id,
             ability: effect.lifecycle.as_ref()?.end_on_save?.ability,
+            window: None,
         })
+    }
+
+    pub(in crate::platform) fn turn_saves(&self) -> impl Iterator<Item = EffectSave> + '_ {
+        self.0.iter().filter_map(|effect| self.save_for(effect.id))
     }
 }
 
@@ -523,7 +530,10 @@ pub(in crate::platform) async fn prepare_effect_save(
         .pop()
         .filter(|target| target.playable)
         .ok_or_else(Problem::missing)?;
-    target.effects.save_for(id).ok_or_else(stale_effect_save)
+    let mut link = target.effects.save_for(id).ok_or_else(stale_effect_save)?;
+    link.window =
+        crate::platform::combat::effect_saves::claim(tx, campaign, character, &link).await?;
+    Ok(link)
 }
 
 pub(in crate::platform) fn stale_effect_save() -> Problem {
@@ -559,8 +569,19 @@ pub(in crate::platform) async fn resolve_effect_save(
     .pop()
     .filter(|target| target.playable)
     .ok_or_else(stale_effect_save)?;
-    if target.effects.save_for(result.linked.effect_id).as_ref() != Some(result.linked) {
+    let mut expected = result.linked.clone();
+    expected.window = None;
+    if target.effects.save_for(result.linked.effect_id).as_ref() != Some(&expected) {
         return Err(stale_effect_save());
+    }
+    if let Some(window) = result.linked.window {
+        crate::platform::combat::effect_saves::consume_character(
+            tx,
+            result.campaign,
+            result.character,
+            window,
+        )
+        .await?;
     }
     if result.success {
         let change = target

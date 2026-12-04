@@ -822,6 +822,18 @@ async fn view(
     } else {
         Vec::new()
     };
+    let turn_saves = if actor.is_dm
+        && effects.iter().any(|effect| {
+            effect
+                .lifecycle
+                .as_ref()
+                .is_some_and(|rule| rule.end_on_save.is_some())
+        }) {
+        crate::platform::combat::effect_saves::available_character(&mut tx, campaign, character)
+            .await?
+    } else {
+        None
+    };
     let concentration = if concentration_id.is_some() {
         let target = super::policy::CharacterAccess {
             id: character,
@@ -854,6 +866,7 @@ async fn view(
             }
             if actor.is_dm && let Some(save) = effect.lifecycle.as_ref().and_then(|rule| rule.end_on_save) {
                 view["endOnSave"] = json!(save);
+                view["endOnSave"]["available"] = json!(turn_saves.as_ref().is_none_or(|ids| ids.contains(&effect.id)));
             }
             if let Some(id) = effect.concentration_id {
                 view["dependsOnConcentration"] = json!(true);

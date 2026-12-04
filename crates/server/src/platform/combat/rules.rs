@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::Tx;
+use super::{Tx, effect_saves};
 use crate::platform::{
     Problem, Result,
     builder::storage::{CombatRuntime, combat_runtime},
@@ -91,6 +91,15 @@ struct LifeInput {
     participant_id: Uuid,
     dead: bool,
     reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreatureEffectSaveInput {
+    participant_id: Uuid,
+    opportunity_id: Uuid,
+    dc: i32,
+    total: i32,
 }
 
 #[derive(Deserialize)]
@@ -219,6 +228,35 @@ pub(super) async fn command(
             advance_action_revision(participant)?;
             Ok(json!({"before":{"dead":was_dead,"hitPoints":before},
                 "after":{"dead":input.dead,"hitPoints":health::points(participant)?},"reason":reason}))
+        }
+        "resolveCreatureEffectSave" => {
+            let input: CreatureEffectSaveInput = decode(payload)?;
+            let participant =
+                &mut participants[participant_index(participants, input.participant_id)?];
+            if uid(participant, "characterId").is_some() || is_dead(participant) || !context.running
+            {
+                return Err(Problem::conflict(
+                    "Il tiro della creatura non è disponibile.",
+                ));
+            }
+            let effects = Effects::read(participant.get("ruleEffects"))?;
+            let id = effect_saves::consume_creature(
+                tx,
+                context.encounter,
+                input.participant_id,
+                input.opportunity_id,
+                &effects,
+                (input.dc, input.total),
+            )
+            .await?;
+            let success = input.total >= input.dc;
+            if success {
+                edit_effect(tx, context, participant, Edit::End(id), None).await?;
+            }
+            Ok(
+                json!({"participantId":input.participant_id,"opportunityId":input.opportunity_id,
+                "effectId":id,"dc":input.dc,"total":input.total,"success":success,"_dmDetails":true}),
+            )
         }
         "condition" => {
             let input: ConditionInput = decode(payload)?;
@@ -616,6 +654,10 @@ pub(super) async fn boundaries(
         )
         .await?;
     }
+    if boundary == Boundary::End {
+        let members: Vec<_> = members.iter().copied().collect();
+        effect_saves::record_boundary(tx, context, participants, &members).await?;
+    }
     Ok(())
 }
 
@@ -629,7 +671,8 @@ pub(super) async fn suspend(
         effects.suspend(context.encounter, removed == Some(id), removed)
     })
     .await?;
-    game::concentration::suspend(tx, context.campaign, context.encounter, removed).await
+    game::concentration::suspend(tx, context.campaign, context.encounter, removed).await?;
+    effect_saves::close(tx, context, removed).await
 }
 
 fn creature_consequence_duration(
@@ -924,6 +967,17 @@ pub(super) async fn project(
         } else if uid(participant, "characterId").is_none() {
             fields["hpRules"] = json!(health::rules(participant)?);
             fields["dead"] = json!(is_dead(participant));
+            if context.running
+                && !is_dead(participant)
+                && let Some(id) = uid(participant, "id")
+            {
+                let windows =
+                    effect_saves::creature_windows(tx, context.encounter, id, &mechanics.effects)
+                        .await?;
+                if !windows.is_empty() {
+                    fields["effectSaves"] = json!(windows);
+                }
+            }
         }
     }
     Ok(fields)

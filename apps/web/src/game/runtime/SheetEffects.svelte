@@ -12,8 +12,8 @@
   import EffectSource from './EffectSource.svelte';
   import { companionEffect, effectDurationLabel } from './effect-model';
 
-  let {campaignId, characterId, revision, open, onclose, onUpdate, count = $bindable(0)}: {
-    campaignId: string; characterId: string; revision: number; open: boolean; count?: number;
+  let {campaignId, characterId, revision, combatRevision = 0, open, onclose, onUpdate, count = $bindable(0)}: {
+    campaignId: string; characterId: string; revision: number; combatRevision?: number; open: boolean; count?: number;
     onclose: () => void; onUpdate: (clear?: boolean) => void;
   } = $props();
   const reads = latestRequest();
@@ -60,6 +60,7 @@
 
   $effect(() => {
     void campaignId; void characterId; void revision;
+    if (open) void combatRevision;
     untrack(() => void refresh());
     return () => reads.cancel();
   });
@@ -165,7 +166,7 @@
       <div class="effect-actions">
         <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
         <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
-        {#if effect?.endOnSave && view.sessionId}
+        {#if effect?.endOnSave?.available && view.sessionId}
           <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('requestSave', id)}>Richiedi tiro salvezza</button>
         {/if}
       </div>

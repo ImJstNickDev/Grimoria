@@ -632,6 +632,9 @@ async fn change(
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = begin(&db, &headers, campaign).await?;
     game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    if input.action == "resolveEffectSave" && actor.is_dm {
+        game::concentration::lock(&mut tx, campaign).await?;
+    }
     let concentration = game::concentration::lock_roll(&mut tx, campaign, id, character).await?;
     let encounter = super::combat::lock_roll(&mut tx, campaign, id).await?;
     let source = super::narrative::lock_roll_run(&mut tx, campaign, id, character).await?;
@@ -690,6 +693,16 @@ async fn change(
             || status != "answered"
             || effect_save_success.is_some()
         {
+            return Err(stale_effect_save());
+        }
+        let active: bool = sqlx::query_scalar("SELECT grimoria.effect_save_active($1,$2,$3,$4)")
+            .bind(campaign)
+            .bind(character)
+            .bind(session)
+            .bind(DbJson(linked))
+            .fetch_one(&mut *tx)
+            .await?;
+        if !active {
             return Err(stale_effect_save());
         }
         let success = match (total, dc) {
@@ -784,6 +797,12 @@ async fn change(
         "answered"
     };
     store_result(&mut tx, campaign, id, character, owner, input.total, next).await?;
+    if input.action == "cancel"
+        && let Some(window) = effect_save.as_deref().and_then(|link| link.window)
+    {
+        sqlx::query("UPDATE grimoria.effect_turn_saves SET status='open' WHERE id=$1 AND character_id=$2 AND status='requested'")
+            .bind(window).bind(character).execute(&mut *tx).await?;
+    }
     if input.action == "correct" && automatic_failure {
         sqlx::query("UPDATE grimoria.narrative_roll_targets SET automatic_failure=false WHERE roll_id=$1 AND character_id=$2")
             .bind(id).bind(character).execute(&mut *tx).await?;

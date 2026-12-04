@@ -1,6 +1,7 @@
 //! An encounter owns initiative and creature instances. Character state stays in its domain.
 mod activation;
 mod commands;
+pub(in crate::platform) mod effect_saves;
 mod initiative;
 mod library;
 mod model;
