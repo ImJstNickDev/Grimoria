@@ -29,6 +29,9 @@
     <label>Cerca <input type="search" id="search" placeholder="Obbligo, manuale o issue"></label>
     <label>Primitiva <select id="primitive"></select></label>
     <label>Dominio <select id="domain"></select></label>
+    <label>Famiglia <select id="family"></select></label>
+    <label>Livello <select id="level"></select></label>
+    <label>Modalità <select id="mode"></select></label>
     <label>Manuale <select id="manual"></select></label>
     <label>Edizione <select id="edition"></select></label>
     <label>Issue <select id="issue"></select></label>
@@ -79,7 +82,8 @@
   const find = id => document.getElementById(id);
   const control = {
     snapshot: find('snapshot'), comparison: find('comparison'), search: find('search'), primitive: find('primitive'),
-    domain: find('domain'), manual: find('manual'), edition: find('edition'), issue: find('issue'), gap: find('gap-type'),
+    domain: find('domain'), family: find('family'), level: find('level'), mode: find('mode'),
+    manual: find('manual'), edition: find('edition'), issue: find('issue'), gap: find('gap-type'),
   };
   const modes = {automatic: 'Automatica', interactive: 'Interattiva', assisted: 'Assistita',
     'manual-uncovered': 'Manuale · da coprire', 'not-applicable': 'Fuori dal perimetro'};
@@ -140,6 +144,9 @@
     const term = normalize(control.search.value.trim());
     options(control.primitive, report.obligations.flatMap(obligation => obligation.primitives));
     options(control.domain, report.obligations.map(obligation => obligation.domain));
+    options(control.family, report.obligations.map(obligation => obligation.family));
+    options(control.level, report.obligations.map(obligation => obligation.level));
+    options(control.mode, report.obligations.map(obligation => obligation.mode), modes);
     const manualNames = Object.fromEntries(report.packs.map(pack => [pack.id, pack.name]));
     options(control.manual, report.packs.map(pack => pack.id), manualNames);
     options(control.edition, allEntities.map(entity => entity.edition));
@@ -150,12 +157,14 @@
     const obligations = report.obligations.filter(obligation => searchText(obligation).includes(term)
       && (!control.primitive.value || obligation.primitives.includes(control.primitive.value))
       && (!control.issue.value || obligation.issues.includes(Number(control.issue.value)))
-      && matches(control.domain, obligation.domain)
+      && matches(control.domain, obligation.domain) && matches(control.family, obligation.family)
+      && matches(control.level, obligation.level) && matches(control.mode, obligation.mode)
       && obligation.references.some(ref => matches(control.manual, ref.pack)
         && matches(control.edition, byEntry.get(ref.entry)?.edition)
         && matches(control.gap, byEntry.get(ref.entry)?.status)));
     const activeObligations = new Set(obligations.map(row => row.id));
-    const needsObligation = control.domain.value || control.primitive.value || control.issue.value;
+    const needsObligation = [control.domain, control.family, control.level, control.mode, control.primitive, control.issue]
+      .some(field => field.value);
     const entities = allEntities.filter(entity => matches(control.manual, entity.pack) && matches(control.edition, entity.edition)
       && matches(control.gap, entity.status) && searchText([entity.title, entity.entry, entity.pack, entity.families, entity.declaredShapes]).includes(term)
       && (!needsObligation || entity.obligations.some(id => activeObligations.has(id))));
@@ -179,7 +188,7 @@
     find('entities').replaceChildren(...active.map(item => row([item.title, `${manualNames[item.pack] ?? item.pack} · ${item.edition}`, gapStatuses[item.status],
       Object.entries(item.families).map(([family, type]) => `${families[family]}${type === 'textual' ? ' · testo' : ''}`).join(', '),
       details('Mostra riscontri', [item.entry, `${item.version} r${item.revision}`, `SHA-256 · ${item.digest}`,
-        ...item.declaredShapes, ...item.obligations, ...(item.reason ? [item.reason] : [])]),
+        ...(item.declaredShapes ?? []), ...item.obligations, ...(item.reason ? [item.reason] : [])]),
     ])));
     find('previous').disabled = page === 0;
     find('next').disabled = page + 1 >= pageCount;
