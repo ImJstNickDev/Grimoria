@@ -124,6 +124,11 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/metamagic",
       "owner": "Magic"
     },
+    "materialComponents": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/components",
+      "owner": "Magic and Inventory"
+    },
     "componentException": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castingException",

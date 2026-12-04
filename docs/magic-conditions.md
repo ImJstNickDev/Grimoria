@@ -22,6 +22,9 @@ Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel
 
 Per un materiale consumato al termine dell’effetto o in un uso successivo, il registro conserva quantità e istanza scelte anche nella sessione seguente. Quando avviene l’evento, apri il lancio e conferma il consumo. Il server verifica la disponibilità attuale e registra una sola spesa. Per un rituale ripetuto il cui materiale si consuma al termine dell’intera sequenza, attesta il completamento soltanto all’ultimo lancio. La disponibilità del materiale viene controllata a ogni lancio.
 
+Quando l’incantesimo richiede più materiali, il dettaglio mostra il valore e la quantità di ciascuno. Un lancio con materiali per destinatario comprende già il lanciatore. Aggiungi ogni altra persona singolarmente. Per esempio, con due destinatari e due componenti diverse servono due esemplari di ciascuna. Seleziona le istanze collegate all’inventario e attesta al tavolo le parti prive di un riferimento. Il server ricontrolla tutte le quantità prima di consumare materiali e slot. Un consumo facoltativo a fine effetto compare nel registro solo se scelto al lancio.
+
+
 Un privilegio che fa scegliere sia gli incantesimi sia la caratteristica conserva il legame con la singola acquisizione. Se due acquisizioni dello stesso talento consentono lo stesso incantesimo, il dialogo di lancio mostra le rispettive caratteristiche e modalità.
 
 ## Registrare un lancio prolungato

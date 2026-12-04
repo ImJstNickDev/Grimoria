@@ -196,3 +196,35 @@ fn an_armor_floor_is_a_bounded_effect_contribution() {
     spell["rules"]["contributions"][0]["stat"] = json!("movement.all");
     assert!(!validate_data("spell", &spell, "/data").is_empty());
 }
+
+#[test]
+fn material_parts_and_optional_timing_are_limited_to_executable_combinations() {
+    let mut spell = json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
+        "components":{},"duration":{"kind":"instantaneous"},"concentration":false});
+    for (material, valid) in [
+        (
+            json!({"description":"Vetro e resina","parts":[{"description":"vetro","item":{"target":"item.test.glass"}},{"description":"resina"}],"perRecipientIncludingCaster":true,"consumed":true}),
+            true,
+        ),
+        (
+            json!({"description":"resina","consumed":true,"optionalConsumption":true,"consumptionTiming":"effectEnd"}),
+            true,
+        ),
+        (
+            json!({"description":"resina","consumed":true,"optionalConsumption":true,"consumptionTiming":"sequenceCompletion"}),
+            false,
+        ),
+        (
+            json!({"description":"vetro","consumed":true,"perRecipientIncludingCaster":true}),
+            false,
+        ),
+        (
+            json!({"description":"vetro","parts":[{"description":"vetro"}],"consumed":true,"consumptionTiming":"laterUse"}),
+            false,
+        ),
+    ] {
+        spell["components"]["material"] = material;
+        let errors = validate_data("spell", &spell, "/data");
+        assert_eq!(errors.is_empty(), valid, "{spell}: {errors:?}");
+    }
+}

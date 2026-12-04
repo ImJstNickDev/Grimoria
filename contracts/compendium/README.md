@@ -103,3 +103,8 @@ Le proprietà opzionali dei domini permettono di definire categorie locali, comp
 ## Estensioni per il lancio e gli effetti
 
 I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichiarano la propria versione nel campo della voce. Il resolver fissa i riferimenti meccanici alle release del pack importato. Il registro identifica il dominio che applica ciascun contratto. [Registro operativo](../rules/registry.v1.json) · [Guida alle definizioni](../../docs/declarative-rules-engine.md#adattatori-della-magia)
+
+
+### Componenti composte
+
+In `spell.data.components.material`, `parts` descrive fino a dodici parti consumate alla conferma. Ciascuna richiede `description` e ammette `item.target`, `quantity` e `cost`. Un riferimento esatto richiede un’istanza autorizzata di Inventory. Il valore minimo si riferisce alla quantità della parte per singolo destinatario. Quando manca un riferimento o il valore non è confrontabile, la parte richiede un’attestazione. Con `perRecipientIncludingCaster: true` il server include il lanciatore e moltiplica le quantità per i singoli destinatari dichiarati. Un eventuale costo riepilogativo alla radice è consultivo. Per una componente singola con `optionalConsumption: true` il consumo differito `effectEnd` o `laterUse` si registra solo quando viene scelto.

@@ -6,6 +6,7 @@ mod consequences;
 mod health;
 pub(in crate::platform) use health::{CastResultLink, HealthDecision, HealthRecipient};
 mod long_cast;
+mod materials;
 mod metamagic;
 pub(in crate::platform::game) use long_cast::interrupt_casting_for_focus;
 mod model;
@@ -91,7 +92,7 @@ async fn options(
     let current = concentration::current(&mut tx, campaign, character).await?;
     let view = json!({"revision":sheet.revision,"sessionId":rights.session_id,"membershipEpoch":actor.membership_epoch,
         "expectedTurn":combat.as_ref().map(AbilityCombat::turn),"concentrationId":current,
-        "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"requiresInventoryMaterial":opts.materials_required.is_some(),"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
+        "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"materialPartItems":opts.material_part_items,"requiresInventoryMaterial":opts.materials_required,"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
     tx.commit().await?;
     Ok(Json(view))
 }
@@ -936,6 +937,17 @@ async fn character_casts(
                     cast["selection"][field] = Value::Null;
                     if field == "materialId" {
                         cast["preview"]["materialCost"] = Value::Null;
+                    }
+                }
+            }
+            if let Some(parts) = cast["selection"]["materialParts"].as_array_mut() {
+                for part in parts {
+                    if part["itemId"]
+                        .as_str()
+                        .and_then(|s| Uuid::parse_str(s).ok())
+                        .is_some_and(|id| !owned_items.contains(&id))
+                    {
+                        part["itemId"] = Value::Null;
                     }
                 }
             }

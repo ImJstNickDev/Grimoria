@@ -8,7 +8,7 @@ pub(super) struct Preview {
     pub release: Uuid,
     pub extra_cost: Vec<(Uuid, u32)>,
     pub save_advantage: bool,
-    pub material_cost: Option<(Uuid, i64)>,
+    pub material_costs: BTreeMap<Uuid, i64>,
     pub turn: Option<(Uuid, i32, TurnCast)>,
     pub concentration: Option<Uuid>,
     pub ready: bool,
@@ -213,7 +213,7 @@ pub(super) async fn evaluate(
             "Questa componente non prevede una sequenza di lanci.",
         ));
     }
-    let deferred = matches!(timing, Some("effectEnd" | "laterUse"));
+    let deferred = consume && matches!(timing, Some("effectEnd" | "laterUse"));
     let pay_at_cast =
         consume && !deferred && (timing != Some("sequenceCompletion") || attest.sequence_complete);
     let quantity = material["quantity"].as_i64().unwrap_or(1);
@@ -221,6 +221,13 @@ pub(super) async fn evaluate(
         json!({"status":"pending","timing":timing,"quantity":quantity,
         "fromInventory":selection.material_id.is_some()})
     });
+    let (mut material_costs, material_breakdown) = materials::bundle(
+        material,
+        selection,
+        sheet.character_id,
+        &opts.material_part_items,
+        &mut missing,
+    )?;
     if selection.material_id.is_some() && material.is_null() {
         return Err(Problem::bad("Questa modalità non richiede un materiale."));
     }
@@ -275,10 +282,11 @@ pub(super) async fn evaluate(
             material_cost = Some((id, quantity));
         }
     } else if !material.is_null()
+        && material.get("parts").is_none()
         && !substitutes
-        && (opts.materials_required.is_some() || !attest.material)
+        && (opts.materials_required || !attest.material)
     {
-        missing.push(if opts.materials_required.is_some() {
+        missing.push(if opts.materials_required {
             "Seleziona il materiale richiesto nell’inventario."
         } else {
             "Attesta il materiale specificato, il valore e l’eventuale consumo al tavolo."
@@ -392,9 +400,12 @@ pub(super) async fn evaluate(
     {
         missing.push("Conferma di aver completato il tempo di lancio al tavolo.");
     }
+    if let Some((id, quantity)) = material_cost {
+        material_costs.insert(id, quantity);
+    }
     let ready = missing.is_empty();
     let view = json!({"coreEdition":core_edition,"deferredMaterial":deferred_material,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
-        "materialCost":material_cost.map(|(id,quantity)|json!({"id":id,"quantity":quantity})),
+        "materialBreakdown":material_breakdown,"materialCost":material_cost.map(|(id,quantity)|json!({"id":id,"quantity":quantity})),
         "expectedTurn":combat.as_deref().map(AbilityCombat::turn),"concentrationId":concentration,
         "replacesConcentration":(option.concentration || requires_continuous_casting) && concentration.is_some(),
         "revision":sheet.revision});
@@ -405,7 +416,7 @@ pub(super) async fn evaluate(
         extra_cost,
         save_advantage,
         release: opts.spell_release,
-        material_cost,
+        material_costs,
         turn,
         concentration,
         ready,

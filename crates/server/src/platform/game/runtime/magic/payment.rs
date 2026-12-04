@@ -27,7 +27,7 @@ pub(super) async fn apply(
     if plan.option.consume_item {
         quantities.insert(plan.option.item_id.ok_or_else(Problem::internal)?, 1);
     }
-    if let Some((id, count)) = plan.material_cost {
+    for (&id, &count) in &plan.material_costs {
         *quantities.entry(id).or_default() += count;
     }
     for (id, count) in quantities {
@@ -38,7 +38,7 @@ pub(super) async fn apply(
             inventory::consume_for_cast(tx, campaign, character, id, count).await?;
         ledger.push(json!({"kind":"inventory","id":id,"before":before,"after":after}));
     }
-    if plan.material_cost.is_some() || plan.option.item_id.is_some() {
+    if !plan.material_costs.is_empty() || plan.option.item_id.is_some() {
         changed_for_character(tx, campaign, sheet.account_id, "inventory.changed").await?;
     }
     if let Some(window) = combat

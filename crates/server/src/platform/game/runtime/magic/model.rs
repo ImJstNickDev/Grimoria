@@ -65,6 +65,15 @@ pub(super) struct MetaChoices {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct MaterialPartSelection {
+    pub index: usize,
+    pub item_id: Option<Uuid>,
+    #[serde(default)]
+    pub attested: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Selection {
     pub spell: EntryRef,
     pub source: EntryRef,
@@ -79,6 +88,8 @@ pub(super) struct Selection {
     pub allocations: Vec<u16>,
     pub focus_id: Option<Uuid>,
     pub material_id: Option<Uuid>,
+    #[serde(default)]
+    pub material_parts: Vec<MaterialPartSelection>,
     #[serde(default)]
     pub consume_optional_material: bool,
     #[serde(default)]

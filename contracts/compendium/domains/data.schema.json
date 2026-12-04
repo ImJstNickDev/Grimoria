@@ -2608,6 +2608,19 @@
             "consumptionTiming": {
               "enum": ["effectEnd", "laterUse", "sequenceCompletion"]
             },
+            "parts": {
+              "type": "array", "minItems": 1, "maxItems": 12,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["description"],
+                "properties": {
+                  "description": {"type":"string","minLength":1,"maxLength":500},
+                  "quantity": {"type":"integer","minimum":1,"maximum":10000},
+                  "item": {"$ref":"#/$defs/components/properties/material/properties/item"},
+                  "cost": {"$ref":"#/$defs/cost"}
+                }
+              }
+            },
+            "perRecipientIncludingCaster": {"const":true},
             "optionalConsumption": {
               "const": true
             }
@@ -2619,10 +2632,20 @@
           "allOf": [
             {
               "if": {"required":["consumptionTiming"]},
-              "then": {"required":["consumed"], "properties":{"consumed":{"const":true}}, "not":{"required":["optionalConsumption"]}}
+              "then": {"required":["consumed"], "properties":{"consumed":{"const":true}}}
+            },
+            {
+              "if": {"required":["parts"]},
+              "then": {"required":["consumed"],"properties":{"consumed":{"const":true}},
+                "not":{"anyOf":[{"required":["item"]},{"required":["quantity"]},{"required":["optionalConsumption"]},{"required":["consumptionTiming"]}]}}
+            },
+            {
+              "if": {"properties":{"consumptionTiming":{"const":"sequenceCompletion"}},"required":["consumptionTiming"]},
+              "then": {"not":{"required":["optionalConsumption"]}}
             }
           ],
           "dependentRequired": {
+            "perRecipientIncludingCaster": ["parts"],
             "quantity": [
               "item"
             ],

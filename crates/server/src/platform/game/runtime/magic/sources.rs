@@ -86,7 +86,8 @@ pub(super) struct Options {
     pub targets: Vec<Value>,
     pub metamagic: Vec<alternatives::Meta>,
     pub materials: Vec<Value>,
-    pub materials_required: Option<(Uuid, String)>,
+    pub materials_required: bool,
+    pub material_part_items: Vec<Vec<Value>>,
     pub spell_release: Uuid,
     pub data: Value,
     pub character_level: u8,
@@ -423,56 +424,25 @@ pub(super) async fn options(
     if let Some(window) = combat {
         targets.extend(window.casting_targets(actor, sheet.character_id));
     }
-    let material: Option<(Uuid, String)> = if data.pointer("/components/material/item").is_some() {
-        Some(sqlx::query_as("SELECT target_release_id,target_entry_id FROM grimoria.catalog_relations WHERE release_id=$1 AND entry_id=$2 AND kind='/components/material/item/target'")
-            .bind(release).bind(&spell.entry_id).fetch_one(&mut **tx).await?)
-    } else {
-        None
+    let material = &data["components"]["material"];
+    let materials_required = material.get("item").is_some();
+    let mut parts = materials::InventoryMaterials {
+        tx,
+        campaign,
+        actor,
+        inventory: &inventory,
+        release,
+        spell_id: &spell.entry_id,
     };
-    let mut materials = Vec::new();
-    let spell_release_id = release;
-    if let Some((release, entry)) = &material {
-        let wanted: EntryRef = {
-            let (pack_id,pack_version,revision):(String,String,i32)=sqlx::query_as("SELECT pack_id,version,revision FROM grimoria.catalog_entry_details WHERE release_id=$1 AND entry_id=$2")
-                .bind(release).bind(entry).fetch_one(&mut **tx).await?;
-            EntryRef {
-                pack_id,
-                pack_version,
-                revision,
-                entry_id: entry.clone(),
-            }
-        };
-        // A declared price is comparable only when both values use the same
-        // exact currency. PostgreSQL numeric preserves fractional coin amounts.
-        let meets_value:Option<bool>=sqlx::query_scalar("SELECT CASE
-            WHEN sp.entry#>'{data,components,material,cost}' IS NULL THEN true
-            WHEN (a.target_release_id,a.target_entry_id)=(b.target_release_id,b.target_entry_id)
-            THEN (mat.entry#>>'{data,cost,amount}')::numeric * COALESCE((sp.entry#>>'{data,components,material,quantity}')::integer,1)
-                >= (sp.entry#>>'{data,components,material,cost,amount}')::numeric END
-            FROM grimoria.catalog_entry_details sp JOIN grimoria.catalog_entry_details mat ON mat.release_id=$3 AND mat.entry_id=$4
-            LEFT JOIN grimoria.catalog_relations a ON a.release_id=sp.release_id AND a.entry_id=sp.entry_id AND a.kind='/components/material/cost/currency/target'
-            LEFT JOIN grimoria.catalog_relations b ON b.release_id=mat.release_id AND b.entry_id=mat.entry_id AND b.kind='/cost/currency/target'
-            WHERE sp.release_id=$1 AND sp.entry_id=$2").bind(spell_release_id).bind(&spell.entry_id).bind(release).bind(entry)
-            .fetch_one(&mut **tx).await?;
-        use crate::platform::game::inventory::{self, Field};
-        for item in inventory.owned() {
-            if resources::read_reference(&item.definition["reference"]).as_ref() != Some(&wanted)
-                || !inventory::definition_visible(tx, campaign, actor, item).await?
-                || !inventory::has_property_access(tx, campaign, actor, item, Field::Reference)
-                    .await?
-            {
-                continue;
-            }
-            let view = inventory::view_item(tx, campaign, actor, item).await?;
-            let valuation =
-                if inventory::has_property_access(tx, campaign, actor, item, Field::Mechanics)
-                    .await?
-                {
-                    meets_value
-                } else {
-                    None
-                };
-            materials.push(json!({"id":item.id,"quantity":item.quantity,"name":view["name"],"meetsValue":valuation}));
+    let materials = parts.candidates(material, "/components/material").await?;
+    let mut material_part_items = Vec::new();
+    if let Some(definitions) = material["parts"].as_array() {
+        for (index, definition) in definitions.iter().enumerate() {
+            material_part_items.push(
+                parts
+                    .candidates(definition, &format!("/components/material/parts/{index}"))
+                    .await?,
+            );
         }
     }
     Ok(Options {
@@ -480,7 +450,8 @@ pub(super) async fn options(
         targets,
         materials,
         metamagic,
-        materials_required: material,
+        materials_required,
+        material_part_items,
         spell_release: release,
         character_level: char_level,
         data,

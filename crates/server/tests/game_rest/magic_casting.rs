@@ -1101,3 +1101,118 @@ async fn later_material_use_survives_the_session_and_only_spends_the_chosen_item
         409
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_material_bundle_is_paid_once_for_the_caster_and_each_distinct_recipient(db: PgPool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 16).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let class = "class.phb-2024.fixture-caster";
+    let spell = "spell.phb-2024.fixture-marker";
+    let material = "item.phb-2024.fixture-stone";
+    let cls = reference(class, 1);
+    let mark = reference(spell, 1);
+    catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
+    catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"touch"},"components":{"material":{"description":"Pietra di prova","consumed":true,"perRecipientIncludingCaster":true,"parts":[{"description":"Pietra","item":{"target":material}},{"description":"Polvere di prova"}]}},
+        "duration":{"kind":"instantaneous"}}),true).await;
+    catalog
+        .entry(&db, material, "item", 1, json!({}), true)
+        .await;
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/components/material/parts/0/item/target',$1,$3)")
+        .bind(catalog.release).bind(spell).bind(material).execute(&db).await.unwrap();
+    for entry in [class, spell] {
+        catalog.pin(&db, &table, character, entry, 1).await;
+    }
+    let item = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition) VALUES ($1,$2,$3,2,$4)")
+        .bind(item).bind(table.campaign).bind(character).bind(json!({"name":"Pietra","reference":reference(material,1),"mechanics":{"releaseId":catalog.release,"kind":"item","data":{}}})).execute(&db).await.unwrap();
+    let slot = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+        .bind(character).bind(json!({"classes":[cls]})).bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[mark]}}))
+        .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]})).execute(&db).await.unwrap();
+    let path = format!("/characters/{character}/magic");
+    let commands = format!("{path}/commands");
+    let (status, opts) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{path}/options"),
+            Some(&json!({"spell":mark})),
+        )
+        .await;
+    assert_eq!(status, 200, "{opts}");
+    let cmd = |rev: &Value, op: Value| {
+        json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"expectedRevision":rev,
+        "expectedSessionId":table.session,"expectedMembershipEpoch":opts["membershipEpoch"],"operation":op})
+    };
+
+    assert_eq!(opts["materialPartItems"][0][0]["id"], item.to_string());
+    let mut choice = json!({"spell":mark,"source":cls,"mode":"slot","level":1,"resourceId":slot,"targets":[{"kind":"self"},{"kind":"description","text":"Una guida"}],"materialParts":[{"index":0,"itemId":item},{"index":1,"attested":true}],"attestations":{"hands":true}});
+    let prepare = |choice: &Value| {
+        cmd(
+            &json!(1),
+            json!({"kind":"prepare","selection":choice,"expectedTurn":null,"expectedConcentrationId":null}),
+        )
+    };
+    let preview = format!("{path}/preview");
+    choice["materialParts"][1]["attested"] = json!(false);
+    let (status, incomplete) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &preview,
+            Some(&json!({"selection":choice})),
+        )
+        .await;
+    assert_eq!(status, 200, "{incomplete}");
+    assert_eq!(incomplete["ready"], false);
+    choice["materialParts"][1]["attested"] = json!(true);
+    choice["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"description","text":"Un terzo"}));
+    let (_, too_many) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &preview,
+            Some(&json!({"selection":choice})),
+        )
+        .await;
+    assert_eq!(too_many["ready"], false, "{too_many}");
+    choice["targets"].as_array_mut().unwrap().pop();
+    let (status, draft) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &commands,
+            Some(&prepare(&choice)),
+        )
+        .await;
+    assert_eq!(status, 200, "{draft}");
+    assert_eq!(incomplete["materialBreakdown"][1]["quantity"], 2);
+    let confirm = cmd(
+        &json!(1),
+        json!({"kind":"confirm","intentId":draft["intentId"],"intentRevision":1}),
+    );
+    let (status, receipt) = table
+        .request(&table.player, Method::POST, &commands, Some(&confirm))
+        .await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(
+        table
+            .request(&table.player, Method::POST, &commands, Some(&confirm))
+            .await
+            .1,
+        receipt
+    );
+    let remaining: Option<i64> =
+        sqlx::query_scalar("SELECT quantity FROM grimoria.inventory_items WHERE id=$1")
+            .bind(item)
+            .fetch_optional(&db)
+            .await
+            .unwrap();
+    assert_eq!(remaining.unwrap_or(0), 0);
+}
