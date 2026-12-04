@@ -77,3 +77,7 @@ La Diretta è stata pubblicata tramite il Program effettivo, con un MP4 H.264/AA
 | WebKitGTK MiniBrowser 2.54.3, Linux, 820 × 1142 | Il primo autoplay MP4 ha richiesto il pulsante di avvio in Grimoria. Il video è ripartito da 8,1 s. Il WebM è ripartito da 8,0 s al cambio di segmento. I due screenshot dopo il caricamento mostrano fotogrammi leggibili con timecode a circa 8,8 s e 8,7 s. |
 
 Queste verifiche osservano `currentTime`, avanzamento e fotogrammi catturati negli screenshot. La prova WebKitGTK riguarda il motore Linux e i suoi decoder. Safari su iPad fisico richiede un collaudo dedicato.
+
+## Revoca nel player
+
+Una prova su Chromium 158 su Linux ha pubblicato due volte la stessa revisione per lo stesso giocatore. Con il service worker attivo e la seconda presentazione in riproduzione, la revoca della prima ha conservato sia il player attivo sia la risposta HTTP 206 alla richiesta dell'intervallo. Revocando anche la seconda, il player ha messo in pausa l'elemento video e ne ha rimosso la sorgente. In questa singola prova su loopback sono trascorsi circa 58 ms dall'invio del comando di revoca alla verifica dell'elemento fermato. File intero e Range hanno poi risposto entrambi 404, senza `Content-Range`. La Cache Storage del browser non conteneva il file.
