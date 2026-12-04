@@ -40,6 +40,10 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
+      - name: Installa il validatore dei video
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Testa le integrazioni PostgreSQL
         env:
           DATABASE_URL: postgresql://grimoria:grimoria_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/grimoria_test

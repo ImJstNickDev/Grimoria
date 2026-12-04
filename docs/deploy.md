@@ -1,6 +1,6 @@
 # Deploy di Grimoria
 
-Il Compose usa `ghcr.io/imjstnickdev/grimoria:latest`. Il proxy dell'host raggiunge il servizio `grimoria` sulla porta `8080` attraverso la rete Docker esterna `prod-frontend`. PostgreSQL e il servizio di migrazione usano la rete interna del progetto. PostgreSQL conserva i dati nel volume `postgres-data`.
+Il Compose usa `ghcr.io/imjstnickdev/grimoria:latest`. Il proxy dell'host raggiunge il servizio `grimoria` sulla porta `8080` attraverso la rete Docker esterna `prod-frontend`. PostgreSQL e il servizio di migrazione usano la rete interna del progetto. PostgreSQL conserva i dati nel volume `postgres-data`. Dalla v0.5.4 i video persistono nel volume `media-data`.
 
 ## Prima installazione
 
@@ -8,7 +8,7 @@ L'immagine pubblicata su GHCR è per Linux amd64 (x86-64). Per compilare l'immag
 
 Configurare sul proxy un’origine HTTPS attendibile dai browser, da Studio e dai tablet del gruppo. Il proxy termina TLS e inoltra a `http://grimoria:8080` sulla rete esterna, preservando l’header `Host`, il percorso delle richieste e l’upgrade WebSocket su `/socket.io/`. Le richieste di polling Socket.IO usano lo stesso percorso. In LAN il nome del server deve risolversi sui tablet e il suo certificato deve essere attendibile dai dispositivi.
 
-Se il proxy limita il corpo delle richieste, riservare almeno 8 MiB per gli allegati di campagna fino a 5 MiB. Per le route di importazione dei manuali consentire almeno 44 MiB per un archivio ZIP da 32 MiB codificato in Base64.
+Se il proxy limita il corpo delle richieste, riservare almeno 8 MiB per gli allegati di campagna fino a 5 MiB. Per le route di importazione dei manuali consentire almeno 44 MiB per un archivio ZIP da 32 MiB codificato in Base64. Per i video applicare [i limiti e le impostazioni del proxy dedicati](media.md#configurazione).
 
 ```sh
 docker network inspect prod-frontend
@@ -97,6 +97,20 @@ docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
 ```
 
 Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
+
+### Aggiornare alla v0.5.4
+
+Prima di aggiornare dalla v0.5.3, fermare il servizio `grimoria` e salvare un dump di PostgreSQL insieme alla configurazione del deploy. Verificare che il dump sia leggibile con `pg_restore --list`. Aggiornare il file Compose del deploy alla versione v0.5.4, che aggiunge il volume nominato `media-data`. Con un tag fisso impostare `GRIMORIA_IMAGE=ghcr.io/imjstnickdev/grimoria:0.5.4`.
+
+```sh
+docker compose pull
+docker compose up -d --wait
+docker compose ps -a
+```
+
+Controllare l'uscita a zero di `migrate`, lo stato `healthy` di `db` e `grimoria` e la versione restituita da `/api/v1/status`. La migrazione conserva riferimenti, autorizzazioni e byte degli allegati esistenti in PostgreSQL. Aprire un allegato già presente e verificare caricamento e anteprima di un video privato. Verificare dal dispositivo di un destinatario che la barra del video possa raggiungere un punto successivo al primo segmento scaricato.
+
+Da questo momento salvare e ripristinare insieme PostgreSQL e il volume dei media. Per tornare alla v0.5.3 usare l'immagine precedente e il dump preso prima della migrazione in un progetto separato. Conservare il progetto v0.5.4 con entrambi i volumi. [Backup, ripristino e configurazione del volume](media.md#backup-e-ripristino)
 
 ### Aggiornare alla v0.5.3
 

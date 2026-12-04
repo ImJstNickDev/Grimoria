@@ -34,15 +34,18 @@ LABEL org.opencontainers.image.title="Grimoria" \
       org.opencontainers.image.revision="$REVISION"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0700 -o 65532 -g 65532 /var/lib/grimoria/media
 
 COPY --from=server /build/target/release/grimoria-server /usr/local/bin/grimoria-server
 COPY --from=server /build/target/release/grimoria-compendium /usr/local/bin/grimoria-compendium
 COPY --from=web /build/apps/web/dist /opt/grimoria/web
 
 ENV GRIMORIA_BIND=0.0.0.0:8080 \
-    GRIMORIA_WEB_DIR=/opt/grimoria/web
+    GRIMORIA_WEB_DIR=/opt/grimoria/web \
+    GRIMORIA_MEDIA_DIR=/var/lib/grimoria/media
+VOLUME /var/lib/grimoria/media
 EXPOSE 8080
 USER 65532:65532
 

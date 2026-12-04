@@ -9,6 +9,12 @@ services:
     environment:
       <<: *grimoria-database
       GRIMORIA_PUBLIC_ORIGIN:
+      GRIMORIA_MEDIA_DIR: /var/lib/grimoria/media
+      GRIMORIA_MEDIA_FILE_MIB: ${GRIMORIA_MEDIA_FILE_MIB:-256}
+      GRIMORIA_MEDIA_QUOTA_MIB: ${GRIMORIA_MEDIA_QUOTA_MIB:-8192}
+      GRIMORIA_MEDIA_UPLOADS: ${GRIMORIA_MEDIA_UPLOADS:-2}
+    volumes:
+      - media-data:/var/lib/grimoria/media
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -51,6 +57,7 @@ services:
 
 volumes:
   postgres-data:
+  media-data:
 
 networks:
   prod-frontend:

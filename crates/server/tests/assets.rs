@@ -509,3 +509,268 @@ async fn json_body(response: Response) -> Value {
     let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
     serde_json::from_slice(&body).unwrap()
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases and ffprobe"]
+async fn validates_streamed_videos_and_limits_ranges_to_current_grants(db: PgPool) {
+    use axum::Extension;
+    use grimoria_server::platform::assets::MediaStore;
+
+    const MP4: &[u8] = include_bytes!("../../../tools/studio-probe/assets/probe.mp4");
+    const WEBM: &[u8] = include_bytes!("../../../tools/studio-probe/assets/probe.webm");
+    let fixture = Fixture::new(&db).await;
+    let directory = tempfile::tempdir().unwrap();
+    let media = MediaStore::new(directory.path().to_owned(), 100_000, 135_000, 2).unwrap();
+    let app = fixture.app(&db).layer(Extension(media.clone()));
+    let base = fixture.assets_path();
+    let upload = |cookie: &str, name: &str, size: usize, bytes: &'static [u8]| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("{base}/video"))
+                .header(header::HOST, "grimoria.test")
+                .header(header::ORIGIN, "https://grimoria.test")
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .header("x-grimoria-filename", name)
+                .header("x-grimoria-size", size)
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+    };
+
+    for (status, cookie, name, size, bytes) in [
+        (
+            StatusCode::FORBIDDEN,
+            &fixture.player,
+            "clip.mp4",
+            MP4.len(),
+            MP4,
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            &fixture.dm,
+            "clip.mp4",
+            MP4.len(),
+            &MP4[..128],
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            &fixture.dm,
+            "clip.mp4",
+            WEBM.len(),
+            WEBM,
+        ),
+        (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &fixture.dm,
+            "clip.mp4",
+            100_001,
+            MP4,
+        ),
+    ] {
+        assert_eq!(
+            upload(cookie, name, size, bytes).await.unwrap().status(),
+            status
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    // Both transfers fit independently, but only one can commit under the shared quota.
+    let clients = tokio::join!(
+        upload(&fixture.dm, "Sequenza%20privata.mp4", MP4.len(), MP4),
+        upload(&fixture.dm, "Sequenza%20privata.mp4", MP4.len(), MP4),
+    );
+    let (a, b) = (clients.0.unwrap(), clients.1.unwrap());
+    let (response, rejected) = if a.status() == StatusCode::CREATED {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(rejected.status(), StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    let clip = json_body(response).await;
+    assert_eq!(clip["sizeBytes"], MP4.len());
+    assert_eq!(clip["mediaType"], "video/mp4");
+    assert_eq!(clip["audience"], "private");
+    assert_eq!(clip["name"], "Sequenza privata.mp4");
+    assert!(clip["durationMs"].as_i64().unwrap() >= 1_000);
+
+    let response = upload(&fixture.dm, "clip.webm", WEBM.len(), WEBM)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let second = json_body(response).await;
+    assert_eq!(second["mediaType"], "video/webm");
+    assert_eq!(
+        upload(&fixture.dm, "second.mp4", MP4.len(), MP4)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::INSUFFICIENT_STORAGE
+    );
+    let response = call(&app, Method::GET, &base, &fixture.player, None).await;
+    assert_eq!(json_body(response).await, json!({"assets":[]}));
+
+    let id = Uuid::parse_str(clip["id"].as_str().unwrap()).unwrap();
+    let clip_path = format!("{base}/{id}/content");
+    let range = |app: &Router, method: Method, cookie: &str, range: &str| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(&clip_path)
+                .header(header::HOST, "grimoria.test")
+                .header(header::COOKIE, cookie)
+                .header(header::RANGE, range)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let response = range(&app, Method::GET, &fixture.player, "bytes=17-24")
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(!response.headers().contains_key(header::CONTENT_RANGE));
+
+    let doc = Uuid::new_v4();
+    let revision = Uuid::new_v4();
+    let actor: Uuid = sqlx::query_scalar("SELECT uploaded_by FROM grimoria.assets WHERE id=$1")
+        .bind(id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let content = json!({"assetIds":[id]});
+    sqlx::query("INSERT INTO grimoria.narrative_documents (id,campaign_id,author_id,draft_revision,content) VALUES ($1,$2,$3,$4,$5)")
+        .bind(doc).bind(fixture.campaign).bind(actor).bind(revision).bind(&content)
+        .execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.narrative_revisions (id,campaign_id,document_id,content) VALUES ($1,$2,$3,$4)")
+        .bind(revision).bind(fixture.campaign).bind(doc).bind(&content)
+        .execute(&db).await.unwrap();
+    let publications = [Uuid::new_v4(), Uuid::new_v4()];
+    for publication in publications {
+        sqlx::query("INSERT INTO grimoria.narrative_publications (id,campaign_id,revision_id,author_id,notice) VALUES ($1,$2,$3,$4,'{}')")
+            .bind(publication).bind(fixture.campaign).bind(revision).bind(actor)
+            .execute(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO grimoria.narrative_targets (publication_id,campaign_id,account_id,joined_at,notice,is_current)
+             SELECT $1,campaign_id,account_id,joined_at,'{}',false
+             FROM grimoria.memberships WHERE (campaign_id,account_id)=($2,$3)",
+        )
+        .bind(publication).bind(fixture.campaign).bind(fixture.player_id)
+        .execute(&db).await.unwrap();
+    }
+
+    let response = range(&app, Method::GET, &fixture.other_player, "bytes=999999-")
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(!response.headers().contains_key(header::CONTENT_RANGE));
+    let response = range(&app, Method::GET, &fixture.player, "bytes=999999-")
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        response.headers()[header::CONTENT_RANGE],
+        format!("bytes */{}", MP4.len())
+    );
+    let response = range(&app, Method::HEAD, &fixture.player, "bytes=17-24")
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.headers()[header::CONTENT_LENGTH], "8");
+    assert!(to_bytes(response.into_body(), 8).await.unwrap().is_empty());
+
+    assert_eq!(
+        call(
+            &app,
+            Method::DELETE,
+            &format!("{base}/{id}"),
+            &fixture.dm,
+            None
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let fresh_media = MediaStore::new(directory.path().to_owned(), 100_000, 135_000, 2).unwrap();
+    let restarted = fixture.app(&db).layer(Extension(fresh_media));
+    for (index, publication) in publications.into_iter().enumerate() {
+        sqlx::query(
+            "UPDATE grimoria.narrative_targets SET revoked_at=now() WHERE publication_id=$1",
+        )
+        .bind(publication)
+        .execute(&db)
+        .await
+        .unwrap();
+        let response = range(&restarted, Method::GET, &fixture.player, "bytes=17-24")
+            .await
+            .unwrap();
+        if index == 0 {
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(
+                response.headers()[header::CONTENT_RANGE],
+                format!("bytes 17-24/{}", MP4.len())
+            );
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "video/mp4");
+            assert!(
+                response.headers()[header::CACHE_CONTROL]
+                    .to_str()
+                    .unwrap()
+                    .contains("no-store")
+            );
+            assert_eq!(
+                to_bytes(response.into_body(), 8).await.unwrap(),
+                &MP4[17..25]
+            );
+        } else {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+    }
+
+    let unused = second["id"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &app,
+            Method::DELETE,
+            &format!("{base}/{unused}"),
+            &fixture.dm,
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(!directory.path().join(format!("{unused}.media")).exists());
+    let referenced = directory.path().join(format!("{id}.media"));
+    assert!(referenced.exists());
+
+    let orphan = directory.path().join(format!("{}.media", Uuid::new_v4()));
+    let interrupted = directory.path().join(format!("{}.part", Uuid::new_v4()));
+    let recent = directory.path().join(format!("{}.part", Uuid::new_v4()));
+    for path in [&orphan, &interrupted, &recent] {
+        std::fs::write(path, b"test file").unwrap();
+    }
+    let old = std::fs::FileTimes::new()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 60 * 60));
+    for path in [&orphan, &interrupted, &referenced] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(old)
+            .unwrap();
+    }
+
+    let cleanup = tokio::spawn(media.maintain(db.clone()));
+    let result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while orphan.exists() || interrupted.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    cleanup.abort();
+    result.expect("Expired orphan and incomplete upload were not collected");
+    assert!(referenced.exists());
+    assert!(recent.exists());
+}

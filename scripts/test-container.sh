@@ -88,6 +88,7 @@ docker inspect "$app_id" "$db_id" "$migrate_id" |
     (.[1].HostConfig.PortBindings // {} | length) == 0 and
     (.[2].NetworkSettings.Networks | keys) == [$backend] and
     .[2].State.Status == "exited" and .[2].State.ExitCode == 0 and
+    (.[0].Mounts | any(.Type == "volume" and .Destination == "/var/lib/grimoria/media" and .RW)) and
     (.[0].Config.Env | index("PGPASSWORD=" + $password)) != null and
     (.[0].Config.Env | index("GRIMORIA_PUBLIC_ORIGIN=" + $origin)) != null and
     (.[1].Config.Env | index("POSTGRES_PASSWORD=" + $password)) != null and
@@ -197,6 +198,26 @@ check_owner_session() {
 
 check_owner_session
 
+campaign=$(get /api/v1/campaigns --header "Host: ${origin#https://}" --header "Origin: $origin" \
+  --header "Cookie: $session_cookie" --header 'Content-Type: application/json' \
+  --data '{"name":"Collaudo media"}' | jq -er .id)
+video="$root/tools/studio-probe/assets/probe.mp4"
+video_size=$(wc -c < "$video" | tr -d '[:space:]')
+video_path="/api/v1/campaigns/$campaign/assets"
+clip=$(docker run --rm -i --network "$frontend" --entrypoint curl "$image" \
+  --noproxy '*' --fail --silent --show-error --max-time 10 --request PUT \
+  --header "Host: ${origin#https://}" --header "Origin: $origin" --header "Cookie: $session_cookie" \
+  --header 'Content-Type: application/octet-stream' --header 'X-Grimoria-Filename: collaudo.mp4' \
+  --header "X-Grimoria-Size: $video_size" --data-binary @- "http://grimoria:8080$video_path/video" < "$video" |
+  jq -er 'select(.durationMs > 0 and .audience == "private") | .id')
+clip_path="$video_path/$clip/content"
+check_video() {
+  get "$clip_path" --header "Cookie: $session_cookie" | cmp - "$video"
+  get "$clip_path" --header "Cookie: $session_cookie" --header 'Range: bytes=17-24' |
+    cmp - <(dd if="$video" bs=1 skip=17 count=8 status=none)
+}
+check_video
+
 await_healthy() {
   local attempt
   for ((attempt = 0; attempt < 30; attempt++)); do
@@ -228,6 +249,10 @@ await_healthy "$app_id"
 get /health/ready >/dev/null
 [[ $(query 'SELECT marker FROM grimoria.smoke_restart') == persisted ]]
 [[ $(query "$history_query") == "$history_before" ]]
+
+"${compose[@]}" up --detach --force-recreate --no-deps --wait --wait-timeout 60 grimoria
+check_video
+
 check_owner_session
 
 if auth_error=$("${compose[@]}" run --rm --no-deps --entrypoint timeout \
