@@ -42,3 +42,5 @@ export function createBackdropDismissal() {
     },
   };
 }
+
+export const campaignOverlays = createOverlaySession();

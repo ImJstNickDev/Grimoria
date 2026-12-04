@@ -28,7 +28,7 @@ const MAX_BYTES: usize = 5 * 1024 * 1024;
 pub(super) const MAX_UPLOAD_BODY: usize = MAX_BYTES.div_ceil(3) * 4 + 4096;
 const MAX_IMAGE_DIMENSION: u32 = 4096;
 
-static UPLOAD_SLOTS: Semaphore = Semaphore::const_new(2);
+pub(super) static UPLOAD_SLOTS: Semaphore = Semaphore::const_new(2);
 
 pub fn routes() -> Router<PgPool> {
     Router::new()
@@ -114,8 +114,11 @@ async fn list(
     let actor = authorize(&mut tx, &headers, campaign, false).await?;
     let assets = sqlx::query_as(
         "SELECT id, name, media_type, size_bytes, audience, character_id
-         FROM grimoria.readable_assets
+         FROM grimoria.readable_assets asset
          WHERE campaign_id = $1 AND account_id = $2
+           AND NOT EXISTS (
+               SELECT FROM grimoria.narrative_chat_uploads upload WHERE upload.asset_id = asset.id
+           )
          ORDER BY created_at DESC, id",
     )
     .bind(campaign)
@@ -257,6 +260,14 @@ async fn set_audience(
         tx.commit().await?;
         return Ok(Json(old));
     }
+    if old.audience.as_deref() == Some("private")
+        && input.audience != Audience::Private
+        && narrative_attachment(&mut tx, campaign, id).await?
+    {
+        return Err(Problem::conflict(
+            "Gestisci il pubblico di questo allegato attraverso il contenuto RTDungeon.",
+        ));
+    }
     let old_account = asset_character_account(&mut tx, campaign, old.character_id).await?;
     let updated = sqlx::query_as(
         "UPDATE grimoria.assets SET audience = $1, character_id = $2
@@ -288,6 +299,8 @@ async fn remove(
 ) -> Result<StatusCode> {
     let mut tx = db.begin().await?;
     let actor = authorize(&mut tx, &headers, campaign, true).await?;
+    lock_asset(&mut tx, campaign, id).await?;
+    let mut recipients = narrative_asset_recipients(&mut tx, campaign, id).await?;
     let old: (String, Option<Uuid>) = sqlx::query_as(
         "DELETE FROM grimoria.assets WHERE campaign_id = $1 AND id = $2
          RETURNING audience, character_id",
@@ -297,11 +310,58 @@ async fn remove(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(Problem::missing)?;
-    let old_account = asset_character_account(&mut tx, campaign, old.1).await?;
+    recipients.extend(asset_character_account(&mut tx, campaign, old.1).await?);
     audit(&mut tx, actor, Some(campaign), "asset.delete", id).await?;
-    invalidate_change(&mut tx, campaign, old.0 == "campaign", [old_account]).await?;
+    invalidate_change(
+        &mut tx,
+        campaign,
+        old.0 == "campaign",
+        recipients.into_iter().map(Some),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn narrative_attachment(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    asset: Uuid,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM grimoria.narrative_documents d
+             WHERE d.campaign_id = $1 AND (d.content -> 'assetIds') ? $2::uuid::text
+         ) OR EXISTS (
+             SELECT FROM grimoria.narrative_revisions r
+             WHERE r.campaign_id = $1 AND (r.content -> 'assetIds') ? $2::uuid::text
+         ) OR EXISTS (
+             SELECT FROM grimoria.narrative_chat_attachments c WHERE c.asset_id = $2 AND c.grant_access
+         )",
+    )
+    .bind(campaign)
+    .bind(asset)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+async fn narrative_asset_recipients(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    asset: Uuid,
+) -> Result<Vec<Uuid>> {
+    if !super::options::module_available_tx(tx, campaign, "rtdungeon").await? {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT account_id FROM grimoria.narrative_asset_grants WHERE campaign_id = $1 AND asset_id = $2
+         UNION
+         SELECT account_id FROM grimoria.chat_asset_grants WHERE campaign_id = $1 AND asset_id = $2",
+    )
+    .bind(campaign)
+    .bind(asset)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 
 async fn authorize(
@@ -322,7 +382,12 @@ async fn authorize(
 async fn lock_asset(tx: &mut Transaction<'_, Postgres>, campaign: Uuid, id: Uuid) -> Result<Asset> {
     sqlx::query_as(
         "SELECT id, name, media_type, size_bytes, audience, character_id
-         FROM grimoria.assets WHERE campaign_id = $1 AND id = $2 FOR UPDATE",
+         FROM grimoria.assets asset
+         WHERE campaign_id = $1 AND id = $2
+           AND NOT EXISTS (
+               SELECT FROM grimoria.narrative_chat_uploads upload WHERE upload.asset_id = asset.id
+           )
+         FOR UPDATE",
     )
     .bind(campaign)
     .bind(id)
@@ -419,7 +484,7 @@ fn bad_json(error: JsonRejection) -> Problem {
     Problem::bad("Dati dell’asset non validi.")
 }
 
-fn validate_upload(
+pub(super) fn validate_upload(
     name: String,
     media_type: String,
     encoded: String,

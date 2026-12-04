@@ -6,6 +6,8 @@
   import Assets from '../assets/Assets.svelte';
   import { getInstallContext } from '../install-context';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
+  import {createNarrativeSession, narrativeSessionKey} from '../narrative/drafts';
+  import NarrativeWorkspace from '../narrative/NarrativeWorkspace.svelte';
   import NotificationInbox from '../live/NotificationInbox.svelte';
   import type { LiveCheckpoint, LiveClient, LiveState } from '../live/client';
   import Settings from '../settings/Settings.svelte';
@@ -49,6 +51,7 @@
   const returnToCharacters = $derived(currentPage === 'characters' ? charactersWorkspace?.sheetReturnAction() : undefined);
   let preferActiveSheet = $state(true);
   let revision = $state(0);
+  let narrativeRevision = $state(0);
   let loadError = $state('');
   let problem = $state('');
   let writing = $state(false);
@@ -77,6 +80,8 @@
   let readySessionId: string | null | undefined;
   let focusedTitle = false;
   let openingCheckpoint: LiveCheckpoint | undefined;
+  const narrativeSession = createNarrativeSession();
+  setContext(narrativeSessionKey, narrativeSession);
   const requests = latestRequest();
   const profileDrafts = createProfileDraftStore(() => campaign?.role === 'player' && people?.activeCharacterId
     ? {campaignId, accountId: people.viewerAccountId, characterId: people.activeCharacterId}
@@ -117,6 +122,7 @@
   }
 
   function revoke() {
+    narrativeSession.clear();
     builderSession = newBuilderSession();
     clearProjection();
     onBack(true);
@@ -187,7 +193,8 @@
       builderSession.provisional = null;
       return true;
     }
-    const pendingPage = currentPage !== 'live' && pageOutlet?.querySelector('[data-pwa-update-blocked]:not([hidden])');
+    const pendingPage = currentPage !== 'live' && Array.from(pageOutlet?.querySelectorAll<HTMLElement>('[data-pwa-update-blocked]') ?? [])
+      .some(element => element.checkVisibility() && !(next && element.closest('.n-workspace')));
     if (currentPage === 'compendium' && pendingPage) {
       return window.confirm('Vuoi uscire dal Compendium e scartare le modifiche non salvate?');
     }
@@ -236,7 +243,7 @@
   }
 
   function beforeUnload(event: BeforeUnloadEvent) {
-    if (builderDirty || characterPanel?.querySelector('[data-builder-writing], [data-builder-dirty]')) {
+    if (builderDirty || characterPanel?.querySelector('[data-builder-writing], [data-builder-dirty]') || workspace?.querySelector('.n-workspace [data-pwa-update-blocked]')) {
       event.preventDefault();
       event.returnValue = true;
     }
@@ -289,7 +296,7 @@
       readySessionId = undefined;
       untrack(() => {
         builderSession.needsReferenceCheck = true;
-        clearProjection();
+        clearProjection(Boolean(narrativeSession.active().returnPoint));
       });
     } else if (state.status !== 'reconnecting') {
       wasReconnecting = false;
@@ -305,14 +312,15 @@
         openingCheckpoint = undefined;
         return;
       }
-      if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed')) {
+      if (invalidation.kinds.some(kind => kind.startsWith('narrative.'))) untrack(() => narrativeRevision++);
+      if (invalidation.reset || invalidation.kinds.some(kind => kind !== 'notifications.changed' && !kind.startsWith('narrative.'))) {
         untrack(() => {
           const concealed = invalidation.kinds.includes('catalog.concealed');
           const membershipRevoked = invalidation.kinds.includes('membership.revoked');
           if (concealed || invalidation.reset) builderSession.needsReferenceCheck = true;
           // A session transition still clears all server projections. The local
           // typed patch is usable only after the new profile and epoch are read.
-          updated(invalidation.reset || membershipRevoked || concealed, sessionChanged && !membershipRevoked && !concealed);
+          updated(invalidation.reset || membershipRevoked || concealed, (sessionChanged || Boolean(narrativeSession.active().returnPoint)) && !membershipRevoked && !concealed);
         });
       }
     }
@@ -372,6 +380,7 @@
     window.addEventListener('online', foreground);
     return () => {
       disposed = true;
+      narrativeSession.clear();
       profileDrafts.clear();
       builderFocused = false;
       requests.cancel();
@@ -462,6 +471,11 @@
         {/if}
         {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
       {/if}
+    {/if}
+    {#if campaign && people && navigation?.pages.some(p => p.id === 'rtdungeon')}
+      {#key [campaignId,campaign.role,people.viewerAccountId,people.activeCharacterId].join('/')}
+        <NarrativeWorkspace {campaignId} isDm={campaign.role === 'dm'} accountId={people.viewerAccountId} revision={revision + narrativeRevision} page={currentPage} onNavigate={navigate}/>
+      {/key}
     {/if}
     {#if matchedLiveState}
       <LiveWorkspace {live} state={matchedLiveState} {campaignId}

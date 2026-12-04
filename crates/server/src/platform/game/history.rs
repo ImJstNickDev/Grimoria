@@ -194,7 +194,8 @@ pub(super) async fn list(
     let mut rows = sqlx::query_as::<_, HistoryRow>(
         r#"
         WITH eligible AS NOT MATERIALIZED (
-            SELECT e.*, ($3 OR c.account_id IS NOT DISTINCT FROM $2) AS full_view
+            SELECT e.*, ($3 OR (c.account_id IS NOT DISTINCT FROM $2
+                AND e.kind NOT LIKE 'narrative.%')) AS full_view
             FROM grimoria.game_events e
             LEFT JOIN grimoria.characters c ON c.campaign_id = e.campaign_id AND c.id = e.character_id
             WHERE e.campaign_id = $1 AND ($4::uuid IS NULL OR e.character_id = $4)

@@ -1,0 +1,533 @@
+use super::{
+    Problem, Result, builder, game,
+    narrative_notices::{self as notices, NoticePolicy, Tx, begin},
+    options,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    routing::{get, put},
+};
+use grimoria_compendium::builder::ProficiencyRank;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new()
+        .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls",
+            get(list).post(create),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/{id}",
+            get(detail),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/{id}/receipt",
+            put(read_receipt),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/{id}/{character}",
+            put(change),
+        )
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewRoll {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_membership_epoch: Uuid,
+    recipients: Vec<Uuid>,
+    kind: String,
+    stat: Option<String>,
+    label: String,
+    #[serde(default)]
+    instructions: String,
+    mode: String,
+    dc: Option<i32>,
+    #[serde(default)]
+    public_dc: bool,
+    #[serde(default)]
+    adjustment: i32,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    deadline: Option<OffsetDateTime>,
+    #[serde(default)]
+    notice: NoticePolicy,
+}
+
+fn stat_key(kind: &str, stat: Option<&str>) -> Result<Option<String>> {
+    let stat = stat.unwrap_or("");
+    let key = match kind {
+        "ability" => format!(
+            "ability.{}.modifier",
+            stat.strip_prefix("ability.")
+                .unwrap_or(stat)
+                .trim_end_matches(".modifier")
+        ),
+        "save" => format!(
+            "saving-throw.{}",
+            stat.strip_prefix("saving-throw.").unwrap_or(stat)
+        ),
+        "skill" => format!("skill.{}", stat.strip_prefix("skill.").unwrap_or(stat)),
+        "initiative" if stat.is_empty() || stat == "initiative" => {
+            return Ok(Some("initiative".into()));
+        }
+        "custom" if stat.is_empty() => return Ok(None),
+        _ => {
+            return Err(Problem::bad(
+                "Scegli il tipo di tiro e la statistica pertinente.",
+            ));
+        }
+    };
+    let valid = if kind == "ability" {
+        matches!(
+            key.as_str(),
+            "ability.str.modifier"
+                | "ability.dex.modifier"
+                | "ability.con.modifier"
+                | "ability.int.modifier"
+                | "ability.wis.modifier"
+                | "ability.cha.modifier"
+        )
+    } else {
+        ProficiencyRank::None.valid_for(&key)
+    };
+    valid
+        .then_some(Some(key))
+        .ok_or_else(|| Problem::bad("Statistica sconosciuta."))
+}
+
+async fn modifier(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    owner: Uuid,
+    character: Uuid,
+    key: Option<&str>,
+    adjustment: i32,
+) -> Result<(Option<i32>, Option<f64>)> {
+    let Some(key) = key else {
+        return Ok((None, Some(f64::from(adjustment))));
+    };
+    // A missing sheet or an unavailable builder leaves the roll usable as a physical declaration.
+    if let Err(e) = options::require_module_tx(tx, campaign, "character-builder").await {
+        if e.status.as_u16() == 404 {
+            return Ok((None, None));
+        }
+        return Err(e);
+    }
+    let row: Option<(i32, String, Value, Value, Option<Value>)> = sqlx::query_as(
+        "SELECT revision,mode,build,state,evaluation FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2 FOR SHARE",
+    )
+        .bind(campaign)
+        .bind(character)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some((revision, mode, build, state, evaluation)) = row else {
+        return Ok((None, None));
+    };
+    let refs = builder::storage::sheet_references(tx, campaign, owner, false, character).await?;
+    let mut stats =
+        builder::runtime_statistics::project(&mode, &build, &state, evaluation.as_ref(), &refs);
+    game::effects::apply_statistics(&mut stats, &state, &refs)?;
+    let value = stats
+        .values
+        .get(key)
+        .filter(|_| !stats.unverified_checks.contains(key))
+        .map(|v| v.value + f64::from(adjustment));
+    Ok((Some(revision), value))
+}
+
+async fn create(
+    State(db): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+    Json(input): Json<NewRoll>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    input.notice.validate()?;
+    if input.label.trim().is_empty()
+        || input.label.chars().count() > 160
+        || input.instructions.chars().count() > 4000
+        || !matches!(input.mode.as_str(), "normal" | "advantage" | "disadvantage")
+        || input.recipients.is_empty()
+        || input.recipients.len() > 100
+    {
+        return Err(Problem::bad(
+            "Verifica titolo, istruzioni, modalità e destinatari del tiro.",
+        ));
+    }
+    let key = stat_key(&input.kind, input.stat.as_deref())?;
+    let meta = game::CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    if let Some(done) = game::reserve(
+        &mut tx,
+        campaign,
+        &actor,
+        &meta,
+        "narrative.roll.create",
+        &input,
+    )
+    .await?
+    {
+        return Ok(Json(done));
+    }
+    if input
+        .deadline
+        .is_some_and(|until| until <= OffsetDateTime::now_utc())
+    {
+        return Err(Problem::bad("La scadenza deve essere futura."));
+    }
+    notices::allow_communication(&mut tx, campaign).await?;
+    let mut ids = input.recipients.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() != input.recipients.len() {
+        return Err(Problem::bad("Destinatario duplicato."));
+    }
+    let session = game::live_session(&mut tx, campaign).await?;
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.narrative_rolls(id,campaign_id,session_id,author_id,kind,stat,label,instructions,mode,dc,public_dc,adjustment,deadline)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+    )
+        .bind(id)
+        .bind(campaign)
+        .bind(session)
+        .bind(actor.account_id)
+        .bind(&input.kind)
+        .bind(&key)
+        .bind(input.label.trim())
+        .bind(input.instructions.trim())
+        .bind(&input.mode)
+        .bind(input.dc)
+        .bind(input.public_dc)
+        .bind(input.adjustment)
+        .bind(input.deadline)
+        .execute(&mut *tx)
+        .await?;
+    let mut recipients = Vec::new();
+    for character in ids {
+        let (owner,name,joined):(Uuid,String,OffsetDateTime)=sqlx::query_as(
+        "SELECT c.account_id,c.name,m.joined_at
+        FROM grimoria.characters c
+        JOIN grimoria.memberships m ON m.account_id=c.account_id AND m.campaign_id=c.campaign_id
+        JOIN grimoria.accounts a ON a.id=m.account_id
+        WHERE c.id=$1 AND c.campaign_id=$2 AND c.status='active' AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended
+        FOR SHARE OF c,m,a",
+    )
+            .bind(character)
+            .bind(campaign)
+            .fetch_one(&mut *tx)
+            .await?;
+        let (revision, modifier) = modifier(
+            &mut tx,
+            campaign,
+            owner,
+            character,
+            key.as_deref(),
+            input.adjustment,
+        )
+        .await?;
+        sqlx::query(
+        "INSERT INTO grimoria.narrative_roll_targets(campaign_id,roll_id,character_id,account_id,joined_at,name,sheet_revision,modifier)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+    )
+            .bind(campaign)
+            .bind(id)
+            .bind(character)
+            .bind(owner)
+            .bind(joined)
+            .bind(name)
+            .bind(revision)
+            .bind(modifier)
+            .execute(&mut *tx)
+            .await?;
+        notices::enqueue(
+            &mut tx,
+            campaign,
+            session,
+            actor.account_id,
+            owner,
+            Some(character),
+            "roll",
+            id,
+            &input.notice,
+        )
+        .await?;
+        recipients.push(owner);
+    }
+    if let Some(deadline) = input.deadline {
+        sqlx::query(
+        "UPDATE grimoria.notifications SET deadline=$3 WHERE campaign_id=$1 AND target_kind='roll' AND target_id=$2",
+    )
+        .bind(campaign)
+        .bind(id)
+        .bind(deadline)
+        .execute(&mut *tx)
+        .await?;
+    }
+    game::record_event(
+        &mut tx,
+        campaign,
+        &actor,
+        game::GameEvent {
+            kind: "narrative.roll.requested",
+            session_id: session,
+            character_id: None,
+            command_id: Some(meta.command_id),
+            before: Value::Null,
+            after: json!({"rollId":id,"characters":input.recipients}),
+            disclosure: None,
+        },
+    )
+    .await?;
+    let outcome = json!({"id":id});
+    game::complete(&mut tx, campaign, &actor, &meta, &outcome).await?;
+    super::narrative::changed(&mut tx, campaign, &recipients, "narrative.rolls").await?;
+    tx.commit().await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Page {
+    before: Option<Uuid>,
+    limit: Option<i64>,
+    pending: Option<bool>,
+    answered: Option<bool>,
+}
+async fn projected(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    id: Option<Uuid>,
+    query: &Page,
+) -> Result<Value> {
+    let limit = query.limit.unwrap_or(35).clamp(1, 80);
+    let mut items:Vec<Value>=sqlx::query_scalar(
+        r#"WITH visible AS NOT MATERIALIZED (
+        SELECT t.*,n.delivered_at,n.opened_at,CASE WHEN t.status='pending' AND r.deadline<=now() THEN 'expired' ELSE t.status END effective_status
+        FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
+        LEFT JOIN grimoria.notifications n ON n.campaign_id=t.campaign_id
+          AND n.recipient_id=t.account_id
+          AND n.target_kind='roll'
+          AND n.target_id=t.roll_id
+          AND n.character_id=t.character_id
+        WHERE t.campaign_id=$1 AND ($3 OR (t.account_id=$2 AND t.joined_at=$4 AND EXISTS(
+          SELECT 1 FROM grimoria.characters c WHERE c.id=t.character_id AND c.account_id=$2 AND c.status='active')))
+    ) SELECT jsonb_build_object('id',r.id,'kind',r.kind,'stat',r.stat,'label',r.label,'instructions',r.instructions,'mode',r.mode,
+        'publicDc',r.public_dc,'deadline',r.deadline,'createdAt',r.created_at,'sessionId',r.session_id,'adjustment',r.adjustment,'recipients',targets.rows)
+        || CASE WHEN $3 OR r.public_dc THEN jsonb_build_object('dc',r.dc) ELSE '{}'::jsonb END
+      FROM grimoria.narrative_rolls r CROSS JOIN LATERAL (
+        SELECT jsonb_agg(jsonb_build_object('characterId',t.character_id,'name',t.name,'revision',t.revision,'modifier',t.modifier,
+            'deliveredAt',t.delivered_at,'readAt',t.opened_at,'sheetRevision',t.sheet_revision,'status',t.effective_status,'total',t.total) ||
+            CASE WHEN $3
+              AND t.total IS NOT NULL
+              AND t.status='answered'
+              AND r.dc IS NOT NULL THEN jsonb_build_object('suggestedSuccess',t.total>=r.dc) ELSE '{}'::jsonb END
+            ORDER BY t.name,t.character_id) rows,
+            bool_or(t.effective_status='pending') pending, bool_or(t.effective_status='answered') answered
+            FROM visible t
+            WHERE t.roll_id=r.id
+      ) targets
+        WHERE r.campaign_id=$1 AND targets.rows IS NOT NULL AND ($5::uuid IS NULL OR r.id=$5) AND (NOT $7 OR targets.pending) AND (NOT $9 OR targets.answered)
+        AND ($6::uuid IS NULL OR (r.created_at,r.id)<(SELECT b.created_at,b.id
+        FROM grimoria.narrative_rolls b
+        WHERE b.id=$6 AND EXISTS(SELECT 1
+        FROM visible t
+        WHERE t.roll_id=b.id)))
+      ORDER BY r.created_at DESC,r.id DESC LIMIT $8"#,
+    )
+        .bind(campaign)
+        .bind(actor.account_id)
+        .bind(actor.is_dm)
+        .bind(actor.joined_at)
+        .bind(id)
+        .bind(query.before)
+        .bind(query.pending.unwrap_or(false))
+        .bind(limit+1)
+        .bind(query.answered.unwrap_or(false))
+        .fetch_all(&mut **tx)
+        .await?;
+    let next = if items.len() > limit as usize {
+        items.pop();
+        items.last().map(|r| r["id"].clone())
+    } else {
+        None
+    };
+    if id.is_some() {
+        return items.pop().ok_or_else(Problem::missing);
+    }
+    Ok(json!({"items":items,"nextCursor":next}))
+}
+async fn list(
+    State(db): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+    Query(query): Query<Page>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    Ok(Json(
+        projected(&mut tx, campaign, &actor, None, &query).await?,
+    ))
+}
+async fn detail(
+    State(db): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    Ok(Json(
+        projected(&mut tx, campaign, &actor, Some(id), &Page::default()).await?,
+    ))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Change {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_membership_epoch: Uuid,
+    expected_revision: i32,
+    action: String,
+    total: Option<i32>,
+}
+
+async fn change(
+    State(db): State<PgPool>,
+    Path((campaign, id, character)): Path<(Uuid, Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<Change>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    let (owner,status,total,revision,expired):(Uuid,String,Option<i32>,i32,bool)=sqlx::query_as(
+        "SELECT t.account_id,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false)
+        FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id JOIN grimoria.characters c ON c.id=t.character_id
+        WHERE t.campaign_id=$1 AND t.roll_id=$2 AND t.character_id=$3 AND ($4 OR (t.account_id=$5 AND t.joined_at=$6 AND c.status='active' AND c.account_id=$5))
+        FOR UPDATE OF t FOR SHARE OF c")
+            .bind(campaign)
+            .bind(id)
+            .bind(character)
+            .bind(actor.is_dm)
+            .bind(actor.account_id)
+            .bind(actor.joined_at)
+            .fetch_one(&mut *tx)
+            .await?;
+    match input.action.as_str() {
+        "answer" if !actor.is_dm && input.total.is_some() => (),
+        "correct" if actor.is_dm && input.total.is_some() => (),
+        "cancel" if actor.is_dm && input.total.is_none() => (),
+        _ => return Err(Problem::forbidden()),
+    }
+    let meta = game::CommandMeta {
+        command_id: input.command_id,
+        protocol_version: input.protocol_version,
+    };
+    if let Some(done) = game::reserve(
+        &mut tx,
+        campaign,
+        &actor,
+        &meta,
+        "narrative.roll.change",
+        &(id, character, &input),
+    )
+    .await?
+    {
+        return Ok(Json(done));
+    }
+    if input.action == "answer" {
+        notices::allow_communication(&mut tx, campaign).await?;
+    }
+    if input.expected_revision != revision
+        || (input.action == "answer" && (status != "pending" || expired))
+        || status == "cancelled"
+    {
+        return Err(Problem::conflict(
+            "La richiesta è cambiata o è scaduta. Aggiorna la vista.",
+        ));
+    }
+    let next = if input.action == "cancel" {
+        "cancelled"
+    } else {
+        "answered"
+    };
+    sqlx::query(
+        "UPDATE grimoria.narrative_roll_targets SET total=$3,status=$4,revision=revision+1 WHERE roll_id=$1 AND character_id=$2",
+    )
+        .bind(id)
+        .bind(character)
+        .bind(input.total)
+        .bind(next)
+        .execute(&mut *tx)
+        .await?;
+    notices::retire(&mut tx, campaign, owner, "roll", id, false).await?;
+    let session = game::live_session(&mut tx, campaign).await?;
+    let kind = match input.action.as_str() {
+        "answer" => "narrative.roll.answered",
+        "correct" => "narrative.roll.corrected",
+        _ => "narrative.roll.cancelled",
+    };
+    game::record_event(
+        &mut tx,
+        campaign,
+        &actor,
+        game::GameEvent {
+            kind,
+            session_id: session,
+            character_id: Some(character),
+            command_id: Some(meta.command_id),
+            before: json!({"status":status,"total":total}),
+            after: json!({"rollId":id,"status":next,"total":input.total}),
+            disclosure: None,
+        },
+    )
+    .await?;
+    let done = json!({"id":id,"revision":revision+1});
+    game::complete(&mut tx, campaign, &actor, &meta, &done).await?;
+    super::narrative::changed(&mut tx, campaign, &[owner], "narrative.rolls").await?;
+    tx.commit().await?;
+    Ok(Json(done))
+}
+
+async fn read_receipt(
+    State(db): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<axum::http::StatusCode> {
+    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    if actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let actual = projected(&mut tx, campaign, &actor, Some(id), &Page::default()).await?;
+    if actual["recipients"][0]["readAt"].is_null() {
+        let result = sqlx::query(
+        "UPDATE grimoria.notifications SET delivered_at=coalesce(delivered_at,clock_timestamp()),opened_at=clock_timestamp(),
+            dismissed_at=CASE WHEN mode IN ('forced_live','forced_dialog') THEN dismissed_at ELSE coalesce(dismissed_at,clock_timestamp()) END
+            WHERE campaign_id=$1 AND recipient_id=$2 AND recipient_joined_at=$3 AND target_kind='roll' AND target_id=$4 AND opened_at IS NULL",
+    )
+            .bind(campaign)
+            .bind(actor.account_id)
+            .bind(actor.joined_at)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if result.rows_affected() > 0 {
+            super::narrative::changed(&mut tx, campaign, &[actor.account_id], "narrative.rolls")
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}

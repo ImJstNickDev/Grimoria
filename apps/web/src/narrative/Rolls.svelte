@@ -1,0 +1,242 @@
+<script lang="ts">
+  import { getNarrativeDrafts } from './drafts';
+  import { abilityLabels, skillLabels } from '../builder/labels';
+  import Audience from './Audience.svelte';
+  import NoticeFields from './NoticeFields.svelte';
+  import RollResponse from './RollResponse.svelte';
+  import { commandWriter, message, read } from './api';
+  import { defaultNotice, type Person, type Target, type Page } from './model';
+  import { rollTypes, advantages, type RollKind, type Roll } from './rolls';
+  let {
+    campaignId,
+    epoch,
+    people = [],
+    isDm,
+    answered = false,
+    revision,
+    onUpdate,
+  }: {
+    campaignId: string;
+    epoch: string;
+    people?: Person[];
+    isDm: boolean;
+    answered?: boolean;
+    revision: number;
+    onUpdate: () => void;
+  } = $props();
+  const drafts = getNarrativeDrafts(),
+    saved = drafts.roll;
+  let targets = $state<Target[]>(saved?.targets ?? []),
+    kind = $state<RollKind>(saved?.kind ?? 'skill'),
+    ability = $state(saved?.ability ?? 'dex'),
+    skill = $state(saved?.skill ?? 'perception');
+  let label = $state(saved?.label ?? ''),
+    instructions = $state(saved?.instructions ?? ''),
+    mode = $state<keyof typeof advantages>(saved?.mode ?? 'normal'),
+    dc = $state<number | undefined>(saved?.dc),
+    publicDc = $state(saved?.publicDc ?? false),
+    deadline = $state(saved?.deadline ?? ''),
+    adjustment = $state(saved?.adjustment ?? 0),
+    notice = $state(saved?.notice ?? defaultNotice());
+  let rolls = $state<Roll[]>([]),
+    next = $state<string | null>(null),
+    cursor = $state(''),
+    previous = $state<string[]>([]),
+    local = $state(0),
+    open = $state(saved?.open ?? false),
+    busy = $state(false),
+    failed = $state(''),
+    sent = $state(''),
+    listError = $state('');
+  $effect(() => {
+    if (isDm)
+      drafts.roll = {
+        targets: $state.snapshot(targets),
+        kind,
+        ability,
+        skill,
+        label,
+        instructions,
+        mode,
+        dc,
+        publicDc,
+        deadline,
+        adjustment,
+        notice: $state.snapshot(notice),
+        open,
+      };
+  });
+  const write = commandWriter();
+  const stat = $derived(
+    kind === 'skill'
+      ? 'skill.' + skill
+      : kind === 'save'
+        ? 'saving-throw.' + ability
+        : kind === 'ability'
+          ? 'ability.' + ability + '.modifier'
+          : kind === 'initiative'
+            ? 'initiative'
+            : null,
+  );
+  $effect(() => {
+    void revision;
+    void local;
+    const ctl = new AbortController(),
+      params = new URLSearchParams({ limit: '30' });
+    if (cursor) params.set('before', cursor);
+    if (!isDm) params.set(answered ? 'answered' : 'pending', 'true');
+    listError = '';
+    read<Page<Roll>>(campaignId, '/rolls?' + params, ctl.signal)
+      .then((result) => {
+        if (!ctl.signal.aborted) {
+          rolls = result.items;
+          next = result.nextCursor;
+        }
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) {
+          rolls = [];
+          listError = message(e);
+        }
+      });
+    return () => ctl.abort();
+  });
+  $effect(() => {
+    const deadlines = rolls
+      .filter((r) => r.deadline && r.recipients.some((p) => p.status === 'pending'))
+      .map((r) => new Date(r.deadline!).getTime());
+    if (!deadlines.length) return;
+    const until = Math.max(500, Math.min(...deadlines) - Date.now() + 150);
+    const timer = setTimeout(() => local++, Math.min(until, 2147483647));
+    return () => clearTimeout(timer);
+  });
+  async function create() {
+    if (!label.trim() || !targets.length || busy) return;
+    failed = '';
+    sent = '';
+    busy = true;
+    try {
+      await write(campaignId, '/rolls', 'POST', epoch, {
+        kind,
+        stat,
+        label: label.trim(),
+        instructions,
+        mode,
+        dc: dc ?? null,
+        publicDc: dc != null && publicDc,
+        deadline: deadline ? new Date(deadline).toISOString() : null,
+        adjustment,
+        recipients: targets.map((r) => r.characterId),
+        notice,
+      });
+      sent = 'Richiesta inviata.';
+      open = false;
+      label = '';
+      instructions = '';
+      targets = [];
+      cursor = '';
+      previous = [];
+      updated();
+    } catch (e) {
+      failed = message(e);
+    } finally {
+      busy = false;
+    }
+  }
+  function updated() {
+    local++;
+    onUpdate();
+  }
+</script>
+
+<section class="n-rolls">
+  {#if !answered}<header class="n-heading">
+      <h3>{isDm ? 'Richieste di tiri fisici' : 'Richieste pendenti'}</h3>
+      {#if isDm}<button type="button" class="n-primary" aria-expanded={open} onclick={() => (open = !open)}>
+          {open ? 'Chiudi compositore' : 'Nuova richiesta'}
+        </button>{/if}
+    </header>{/if}
+  {#if isDm && open}
+    <form
+      class="n-roll-form"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void create();
+      }}
+      data-pwa-update-blocked={label || instructions ? '' : undefined}
+    >
+      <Audience {people} bind:targets charactersOnly />
+      <fieldset class="n-stack" disabled={busy}>
+        <div class="n-fields">
+          <label>
+            Tipo di tiro<select bind:value={kind}>
+              {#each Object.entries(rollTypes) as [key, title]}<option value={key}>{title}</option>{/each}
+            </select>
+          </label>
+          {#if kind === 'skill'}<label>
+              Abilità<select bind:value={skill}>
+                {#each skillLabels as [key, , title]}<option value={key}>{title}</option>{/each}
+              </select>
+            </label>
+          {:else if kind === 'ability' || kind === 'save'}<label>
+              Caratteristica<select bind:value={ability}>
+                {#each Object.entries(abilityLabels) as [key, title]}<option value={key}>{title}</option>{/each}
+              </select>
+            </label>{/if}
+        </div>
+        <label>Titolo della richiesta<input required maxlength="160" bind:value={label} /></label>
+        <label>Istruzioni<textarea rows="3" maxlength="4000" bind:value={instructions}></textarea></label>
+        <div class="n-fields">
+          <label>
+            Modalità<select bind:value={mode}>
+              {#each Object.entries(advantages) as [key, title]}<option value={key}>{title}</option>{/each}
+            </select>
+          </label>
+          <label>Modificatore aggiuntivo<input type="number" step="1" required bind:value={adjustment} /></label>
+        </div>
+        <div class="n-fields">
+          <label>Classe difficoltà (facoltativa)<input type="number" step="1" bind:value={dc} /></label>
+          <label>Scadenza (facoltativa)<input type="datetime-local" bind:value={deadline} /></label>
+        </div>
+        <label class="n-check">
+          <input type="checkbox" disabled={dc == null} bind:checked={publicDc} />Mostra la CD ai destinatari
+        </label>
+        <NoticeFields bind:value={notice} />
+        <div class="n-actions">
+          <button type="submit" class="n-primary" disabled={!targets.length || !label.trim()}>
+            Invia richiesta
+          </button>
+        </div>
+        {#if failed}<p class="campaign-problem" role="alert">{failed}</p>{/if}
+      </fieldset>
+    </form>
+  {/if}
+  {#if sent}<p role="status">{sent}</p>{/if}
+  {#each rolls.filter((r) => isDm || r.recipients.some((v) => v.status === (answered ? 'answered' : 'pending'))) as roll (roll.id)}
+    <RollResponse {campaignId} {epoch} {roll} {isDm} onUpdate={updated} />
+  {:else}{#if !listError}<p class="n-empty">
+        Nessuna richiesta {isDm ? 'registrata' : answered ? 'con risposta' : 'in attesa di risposta'}.
+      </p>{/if}{/each}
+  {#if listError}<p class="campaign-problem" role="alert">{listError}</p>{/if}
+  {#if previous.length || next}<nav class="n-actions" aria-label="Pagine delle richieste">
+      <button
+        type="button"
+        disabled={!previous.length}
+        onclick={() => {
+          cursor = previous.at(-1) ?? '';
+          previous = previous.slice(0, -1);
+        }}
+      >
+        Precedente
+      </button><button
+        type="button"
+        disabled={!next}
+        onclick={() => {
+          previous = [...previous, cursor];
+          cursor = next ?? '';
+        }}
+      >
+        Successiva
+      </button>
+    </nav>{/if}
+</section>

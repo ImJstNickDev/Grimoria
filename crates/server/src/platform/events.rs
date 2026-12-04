@@ -98,7 +98,7 @@ async fn inbox(
            JOIN grimoria.accounts a ON a.id = m.account_id
            JOIN grimoria.game_sessions s ON s.id = n.session_id AND s.campaign_id = n.campaign_id
            WHERE n.campaign_id = $1 AND n.session_id = $2 AND n.recipient_id = $3
-             AND n.dismissed_at IS NULL AND m.role = 'player' AND m.revoked_at IS NULL
+             AND n.target_kind IS NULL AND n.dismissed_at IS NULL AND m.role = 'player' AND m.revoked_at IS NULL
              AND NOT a.suspended AND s.ended_at IS NULL
            ORDER BY n.created_at, n.id"#,
     )
@@ -137,7 +137,7 @@ async fn dismiss(
          FROM grimoria.notifications n JOIN grimoria.memberships m ON m.campaign_id = n.campaign_id
               AND m.account_id = n.recipient_id AND m.joined_at = n.recipient_joined_at
          WHERE n.id = $1 AND n.campaign_id = $2 AND n.session_id = $3 AND n.recipient_id = $4
-           AND m.role = 'player' AND m.revoked_at IS NULL FOR UPDATE OF n",
+           AND n.target_kind IS NULL AND m.role = 'player' AND m.revoked_at IS NULL FOR UPDATE OF n",
     )
     .bind(id)
     .bind(campaign)

@@ -39,6 +39,10 @@ Il Dungeon Master applica, corregge e termina gli effetti nel pannello della sch
 
 Il proprietario gestisce il ritratto e il punto focale in Profilo. Le Rivelazioni regolano chi può vedere l’illustrazione. Dalla scheda la freccia della campagna torna ai personaggi, dall’elenco torna alle campagne. La pubblicazione segue la qualifica integrata e il gate ordinario. [Illustrazione #416](https://github.com/ImJstNickDev/Grimoria/issues/416) · [Navigazione #417](https://github.com/ImJstNickDev/Grimoria/issues/417) · [Qualifica #418](https://github.com/ImJstNickDev/Grimoria/issues/418)
 
+## Quarta release · v0.5.3 Narrative Foundation
+
+La Diretta, la Libreria privata del Dungeon Master, l’Inventario narrativo e la Chat arrivano nella shell della campagna. Live condivide il Program della Diretta. Le richieste di tiri fisici conservano destinatari, modificatore e risposta quando il Program cambia. La milestone comprende #117, #391, #120, #123, #122, #121, #116 e la qualifica #426. La #276 resta nella pool per il completamento della shell. [Contratto RTDungeon](rtdungeon.md) · [Milestone v0.5.3](https://github.com/ImJstNickDev/Grimoria/milestone/21)
+
 ## Contratti trasversali
 
 - Tutti i dadi sono fisici. Il giocatore sceglie azioni e bersagli e risolve gli attacchi al tavolo. Il Dungeon Master decide esiti, eccezioni e danni applicati. La scheda rende consultabili armi e maestrie. La futura [economia del turno](#combattimento) può tracciare azione, azione bonus e reazione.
@@ -84,7 +88,7 @@ La Chat privata riunisce un giocatore e tutti i Dungeon Master autorizzati, cias
 
 Diretta: bozze e contenuti riutilizzabili, revisioni immutabili pubblicate, anteprime private, invio a singolo/multiplo/globale; due Dungeon Master con revisioni e conflitti espliciti. Inventario narrativo conserva ciò che il destinatario ha ricevuto/visto e può consultare, salvo nascondimento o revoca da parte del Dungeon Master; stati di reveal/risposta per destinatario, ricerca e riferimenti. Nessun accesso a contenuti esclusi, bloccati o futuri rami prima dell'autorizzazione. Ricevute sent/delivered/read/revealed/answered dove pertinenti, senza confondere consegna con lettura.
 
-Notifiche: silenziosa, normale, importante persistente, interattiva, Forced Dialog centrale, Forced Live. Il Dungeon Master decide se il destinatario può chiudere o rimandare la notifica; una sola superficie forzata attiva per destinatario, coda e priorità deterministiche, non perdere risposte né bozze. Niente testo segreto nelle anteprime di notifica. Le presentazioni bloccanti hanno precedenza e accodano notifiche; quando terminano ritorno alla pagina precedente alla prima presentazione anche dopo sostituzioni. Reconnect recupera Program corrente e richieste autorizzate, non rigioca gli effetti già completati. Il blocco riguarda la UI, non i controlli OS. Prima di navigare per Forced Live, il client chiude tutte le superfici transitorie attraverso il percorso condiviso, conserva il punto e le coordinate di ritorno e mantiene esito e idempotenza dei comandi già confermati. Il prototipo approvato simula la transizione. La consegna operativa resta nella pool. [Forced Live #122](https://github.com/ImJstNickDev/Grimoria/issues/122) · [Presentazioni forzate #134](https://github.com/ImJstNickDev/Grimoria/issues/134)
+Notifiche: silenziosa, normale, importante persistente, interattiva, Forced Dialog centrale, Forced Live. Il Dungeon Master decide se il destinatario può chiudere o rimandare la notifica; una sola superficie forzata attiva per destinatario, coda e priorità deterministiche, non perdere risposte né bozze. Niente testo segreto nelle anteprime di notifica. Le presentazioni bloccanti hanno precedenza e accodano notifiche; quando terminano ritorno alla pagina precedente alla prima presentazione anche dopo sostituzioni. Reconnect recupera Program corrente e richieste autorizzate, non rigioca gli effetti già completati. Il blocco riguarda la UI, non i controlli OS. Prima di navigare per Forced Live, il client chiude tutte le superfici transitorie attraverso il percorso condiviso, conserva il punto e le coordinate di ritorno e mantiene esito e idempotenza dei comandi già confermati. La v0.5.3 collega la transizione alle pubblicazioni autorizzate. [Forced Live #122](https://github.com/ImJstNickDev/Grimoria/issues/122) · [Presentazioni forzate #134](https://github.com/ImJstNickDev/Grimoria/issues/134)
 
 ### Media e sincronizzazione — trasferiti dalla v0.6 al ciclo v0.5.x
 
@@ -159,19 +163,19 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | CMB | [#114](https://github.com/ImJstNickDev/Grimoria/issues/114) · Mantiene il titolo precedente | Pool |
 | CMB | [#115](https://github.com/ImJstNickDev/Grimoria/issues/115) · Combat · Public, Discover, Hidden e stato qualitativo dei nemici | Pool |
 | CMB | [#390](https://github.com/ImJstNickDev/Grimoria/issues/390) · Combat · Workspace DM e barra contestuale player | Pool |
-| RTD | [#116](https://github.com/ImJstNickDev/Grimoria/issues/116) · RTDungeon · Chat privata con i Dungeon Master | Pool |
-| RTD | [#117](https://github.com/ImJstNickDev/Grimoria/issues/117) · RTDungeon · Diretta a destinatari scelti e Live Program | Pool |
+| RTD | [#116](https://github.com/ImJstNickDev/Grimoria/issues/116) · RTDungeon · Chat privata con i Dungeon Master | v0.5.3 |
+| RTD | [#117](https://github.com/ImJstNickDev/Grimoria/issues/117) · RTDungeon · Diretta a destinatari scelti e Live Program | v0.5.3 |
 | RTD | [#118](https://github.com/ImJstNickDev/Grimoria/issues/118) · RTDungeon · Segreti e reveal configurabili | Pool |
-| RTD | [#120](https://github.com/ImJstNickDev/Grimoria/issues/120) · RTDungeon · Allegati, documenti e riferimenti autorizzati | Pool |
-| RTD | [#121](https://github.com/ImJstNickDev/Grimoria/issues/121) · RTDungeon · Richieste tipizzate di tiri fisici | Pool |
-| RTD | [#122](https://github.com/ImJstNickDev/Grimoria/issues/122) · RTDungeon · Notifiche, Forced Dialog e Forced Live | Pool |
-| RTD | [#123](https://github.com/ImJstNickDev/Grimoria/issues/123) · RTDungeon · Ricevute e richieste pendenti per destinatario | Pool |
+| RTD | [#120](https://github.com/ImJstNickDev/Grimoria/issues/120) · RTDungeon · Allegati, documenti e riferimenti autorizzati | v0.5.3 |
+| RTD | [#121](https://github.com/ImJstNickDev/Grimoria/issues/121) · RTDungeon · Richieste tipizzate di tiri fisici | v0.5.3 |
+| RTD | [#122](https://github.com/ImJstNickDev/Grimoria/issues/122) · RTDungeon · Notifiche, Forced Dialog e Forced Live | v0.5.3 |
+| RTD | [#123](https://github.com/ImJstNickDev/Grimoria/issues/123) · RTDungeon · Ricevute e richieste pendenti per destinatario | v0.5.3 |
 | RTD | [#124](https://github.com/ImJstNickDev/Grimoria/issues/124) · RTDungeon · Scelte, votazioni e interazioni di gruppo | Pool |
 | RTD | [#133](https://github.com/ImJstNickDev/Grimoria/issues/133) · Live · Preparare sequenze multimediali e anteprima privata | Pool |
 | RTD | [#134](https://github.com/ImJstNickDev/Grimoria/issues/134) · Live · Presentazioni forzate, priorità e ritorno alla vista precedente | Pool |
 | RTD | [#135](https://github.com/ImJstNickDev/Grimoria/issues/135) · Live · Sincronizzazione realtime di video, animazioni e sequenze | Pool |
 | RTD | [#136](https://github.com/ImJstNickDev/Grimoria/issues/136) · Live · Autoplay, client non pronti e stato effettivo di riproduzione | Pool |
-| RTD | [#391](https://github.com/ImJstNickDev/Grimoria/issues/391) · RTDungeon · Libreria narrativa, bozze e inventario del giocatore | Pool |
+| RTD | [#391](https://github.com/ImJstNickDev/Grimoria/issues/391) · RTDungeon · Libreria narrativa, bozze e inventario del giocatore | v0.5.3 |
 | RTD | [#392](https://github.com/ImJstNickDev/Grimoria/issues/392) · Live · Asset narrativi e multimediali autorizzati | Pool |
 | RTD | [#393](https://github.com/ImJstNickDev/Grimoria/issues/393) · RTDungeon · Runtime dichiarativo delle interazioni narrative | Pool |
 | RTD | [#394](https://github.com/ImJstNickDev/Grimoria/issues/394) · RTDungeon · Registro esteso e non ridondante di blocchi e nodi | Pool |

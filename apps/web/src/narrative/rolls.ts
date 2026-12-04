@@ -1,0 +1,35 @@
+export const rollTypes = {
+  skill: 'Prova di abilità',
+  ability: 'Prova di caratteristica',
+  save: 'Tiro salvezza',
+  initiative: 'Iniziativa',
+  custom: 'Tiro personalizzato',
+} as const;
+export type RollKind = keyof typeof rollTypes;
+export const advantages = { normal: 'Normale', advantage: 'Vantaggio', disadvantage: 'Svantaggio' } as const;
+export type RollPerson = {
+  characterId: string;
+  name: string;
+  revision: number;
+  modifier: number | null;
+  sheetRevision: number | null;
+  status: 'pending' | 'answered' | 'cancelled' | 'expired';
+  total: number | null;
+  deliveredAt?: string | null;
+  readAt?: string | null;
+  suggestedSuccess?: boolean | null;
+};
+export type Roll = {
+  id: string;
+  kind: RollKind;
+  stat: string | null;
+  label: string;
+  instructions: string;
+  mode: keyof typeof advantages;
+  dc?: number | null;
+  publicDc: boolean;
+  deadline: string | null;
+  createdAt: string;
+  sessionId: string | null;
+  recipients: RollPerson[];
+};
