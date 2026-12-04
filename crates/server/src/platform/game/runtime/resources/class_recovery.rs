@@ -30,7 +30,7 @@ pub(super) fn qualified_recoveries(
         _ => return &[],
     }
     let Some(reference) = reference.filter(|reference| {
-        Some(reference.entry_id.as_str()) == key && reference.pack_version == "1.3.0"
+        Some(reference.entry_id.as_str()) == key && reference.legacy_revision().is_some()
     }) else {
         return &[];
     };
@@ -49,7 +49,7 @@ pub(super) fn qualified_recoveries(
             &[FULL_LONG]
         };
     }
-    if reference.revision != 1 {
+    if reference.legacy_revision() != Some(1) {
         return &[];
     }
     if pack == "official.phb-2014" && reference.entry_id == LEGACY_SORCERY_POINTS {

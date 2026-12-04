@@ -246,8 +246,7 @@ pub(super) fn edition_for_sheet(configured: Option<&str>, sheet: &LockedSheet) -
             && classes.all(|class| {
                 read_reference(class).is_some_and(|reference| {
                     reference.pack_id == "official.phb-2014"
-                        && reference.pack_version == "1.3.0"
-                        && reference.revision == 3
+                        && reference.legacy_revision() == Some(3)
                         && reference.entry_id.starts_with("class.phb-2014.")
                 })
             })

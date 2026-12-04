@@ -305,7 +305,6 @@ async fn guided_resolution_loads_only_lore_linked_to_mechanics(db: PgPool) {
     assert!(historical.find(&link).is_none());
     link.entry_id = "lore.test.hidden".into();
     assert!(historical.find(&link).is_none());
-
 }
 
 #[sqlx::test(migrations = false)]
