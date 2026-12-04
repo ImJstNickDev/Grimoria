@@ -10,9 +10,10 @@
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
 
-  let { snapshot, busy, problem, onclose, onadmin, preview, submit }: {
+  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit }: {
     snapshot: HitPointView;
     busy: boolean;
+    checking: boolean;
     problem: string;
     onclose: () => void;
     onadmin?: () => void;
@@ -80,7 +81,7 @@
   });
 
   const result = $derived(accepted && previewMatches(accepted.input, snapshot, requested) ? accepted.reply : null);
-  const ready = $derived(!!result?.resolution && !busy && (operation !== 'damage' || incompleteCount === 0));
+  const ready = $derived(!!result?.resolution && !busy && !checking && (operation !== 'damage' || incompleteCount === 0));
 
   onMount(() => {
     const opener = document.activeElement;
@@ -93,7 +94,7 @@
 
   $effect(() => {
     const requestedOperation = requested;
-    const input = requestedOperation ? prepareHitPointOperation(snapshot, requestedOperation) : null;
+    const input = !checking && requestedOperation ? prepareHitPointOperation(snapshot, requestedOperation) : null;
     previewProblem = '';
     if (!input) {
       preparing = false;
@@ -170,7 +171,7 @@
     void submit(prepareHitPointOperation(snapshot, command));
   }
 </script>
-<dialog class="health-dialog" bind:this={dialog} aria-label="Punti ferita" onclose={onclose} data-pwa-update-blocked
+<dialog class="health-dialog" bind:this={dialog} aria-label="Punti ferita" aria-busy={checking || busy} onclose={onclose} data-pwa-update-blocked
   oncancel={(event) => { if (busy) event.preventDefault(); }}>
   <form onsubmit={apply}>
     <header class="dialog-bar">

@@ -201,11 +201,11 @@
       <HitPointForm snapshot={visible} disabled={!ready} {problem} {preview} {submit} administrativeOnly />
     </CompanionDialog>
   {:else if canManage}
-    <CompanionHealthDialog snapshot={visible} busy={saving} {problem} onclose={close} {preview} {submit}
+    <CompanionHealthDialog snapshot={visible} busy={saving} checking={!ready} {problem} onclose={close} {preview} {submit}
       onadmin={canAdmin ? () => { admin = true; problem = ''; } : undefined} />
   {/if}
 {:else if deathOpen && visible && canDeath}
-  <CompanionDeathDialog snapshot={visible} preferCorrection={preferDeathCorrection} busy={saving} {problem} onclose={close} {preview} {submit} />
+  <CompanionDeathDialog snapshot={visible} preferCorrection={preferDeathCorrection} busy={saving} checking={!ready} {problem} onclose={close} {preview} {submit} />
 {:else if inspirationOpen}
   <CompanionDialog title="Ispirazione eroica" onclose={close} busy={inspirationBusy}>
     {#if inspiration}

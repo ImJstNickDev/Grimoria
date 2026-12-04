@@ -115,7 +115,7 @@
   const hp = $derived(vitals.view?.hitPoints ?? sheet?.state.hitPoints);
   const canOpenHealth = $derived.by(() => {
     const cap = vitals.view?.capabilities;
-    return !!(vitals.ready && cap && (cap.applyDamage || cap.applyHealing || cap.grantTemporary
+    return !!(cap && (cap.applyDamage || cap.applyHealing || cap.grantTemporary
       || cap.editCurrent || cap.editMaximum || cap.editTemporary || cap.configureRules));
   });
   const compact = $derived(activeTab !== 'general' || collapsed);
@@ -520,9 +520,9 @@
           {@render hero(false)}
           {#if lifeStatus && life}
             <LifeState status={lifeStatus} successes={life.successes} failures={life.failures}
-              canInspect={vitals.ready && !!vitals.view?.capabilities.recordDeathSave}
+              canInspect={!!vitals.view?.capabilities.recordDeathSave}
               oninspect={inspect} bind:heading={lifeHeading} />
-            {#if vitals.ready && vitals.view?.capabilities.correctDeathSaves && (life.state === 'dying' || life.state === 'stable')}
+            {#if vitals.view?.capabilities.correctDeathSaves && (life.state === 'dying' || life.state === 'stable')}
               <button type="button" class="shell-button shell-plain" onclick={() => { dialog = 'death-correction'; }}>Correggi tiri contro morte</button>
             {/if}
           {/if}

@@ -18,7 +18,7 @@ const checks = [];
 const errors = [];
 
 async function actor(kind, viewport, theme, density, touch = false) {
-  const context = await browser.newContext({ baseURL: origin, viewport, hasTouch: touch, isMobile: touch, locale: 'it-IT' });
+  const context = await browser.newContext({ baseURL: origin, viewport, hasTouch: touch, isMobile: touch, locale: 'it-IT', serviceWorkers: 'block' });
   await context.addInitScript(theme => localStorage.setItem('grimoria.theme', theme), theme);
   const api = await signIn(context, fixture.actors[kind]);
   await api('/settings/me', { method: 'PUT', body: { density } });
@@ -123,6 +123,39 @@ async function temp(actor, amount, replace, expected) {
   assert.equal((await values(actor)).hitPoints.temporary, expected);
 }
 
+async function reopenDuringPermissionRead(actor, before) {
+  const page = actor.page;
+  const endpoint = origin + '/api/v1' + hpPath;
+  const gate = Promise.withResolvers();
+  let wrote = false;
+  // Delay transport only. Release every request to the migrated server.
+  const stallRead = async route => {
+    const method = route.request().method();
+    if (method === 'POST') wrote = true;
+    if (wrote && method === 'GET') await gate.promise;
+    await route.continue();
+  };
+  await page.route(endpoint, stallRead);
+  const started = page.waitForRequest(request => wrote && request.url() === endpoint && request.method() === 'GET');
+  try {
+    await temp(actor, 3, false, before);
+    await started;
+    await openHealth(page);
+    const opened = dialog(page);
+    assert.equal(await opened.getAttribute('aria-busy'), 'true');
+    await opened.getByRole('tab', { name: 'PF Temporanei' }).click();
+    await digits(opened, 7);
+    await opened.getByRole('radio', { name: 'Sostituisci con 7' }).check();
+    assert.ok(await button(opened, 'Concedi PF temporanei').isDisabled());
+    await opened.getByRole('button', { name: 'Chiudi punti ferita' }).click();
+    await opened.waitFor({ state: 'hidden' });
+    assert.equal((await values(actor)).hitPoints.temporary, before);
+  } finally {
+    gate.resolve();
+    await page.unroute(endpoint, stallRead);
+  }
+}
+
 async function roll(actor, natural, total, expected, photo) {
   const page = actor.page;
   await button(page, 'Registra tiro salvezza').click();
@@ -179,7 +212,8 @@ try {
 
   await mutate(dm, hpPath, { kind: 'configureRules', mode: 'automatic', defenses: [{ type: 'fire', kind: 'resistance', applicability: 'always' }] });
   await enter(secondDm, true);
-  await temp(secondDm, 3, false, old.temporary);
+  await reopenDuringPermissionRead(secondDm, old.temporary);
+  checks.push('Durante la rilettura dei permessi è possibile riaprire e chiudere il dialogo PF. L’invio resta bloccato fino alla verifica del contesto.');
   await temp(secondDm, 8, true, 8);
   checks.push('La concessione di PF temporanei conserva 5 o li sostituisce con 8 senza sommarli.');
 

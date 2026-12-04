@@ -7,10 +7,11 @@
   import NumberKeypad from './NumberKeypad.svelte';
   import CompanionDialog from './CompanionDialog.svelte';
 
-  let { snapshot, busy, problem, onclose, preview, submit, preferCorrection = false }: {
+  let { snapshot, busy, checking, problem, onclose, preview, submit, preferCorrection = false }: {
     snapshot: HitPointView;
     preferCorrection?: boolean;
     busy: boolean;
+    checking: boolean;
     problem: string;
     onclose: () => void;
     preview: (operation: PreparedOperation, signal: AbortSignal) => Promise<HitPointPreview>;
@@ -45,7 +46,7 @@
   const negative = $derived(result && !correction && result.life.failures > snapshot.life.failures);
 
   $effect(() => {
-    const input = command ? prepareHitPointOperation(snapshot, command) : null;
+    const input = !checking && command ? prepareHitPointOperation(snapshot, command) : null;
     previewProblem = '';
     if (!input) return;
     const request = previews.begin();
@@ -62,12 +63,12 @@
 
   function apply(event: SubmitEvent) {
     event.preventDefault();
-    if (command && result && !busy) void submit(prepareHitPointOperation(snapshot, command));
+    if (command && result && !busy && !checking) void submit(prepareHitPointOperation(snapshot, command));
   }
 </script>
 
 <CompanionDialog title="Tiro salvezza contro morte" {onclose} {busy} --review-title-size="clamp(1.75rem, 3vw, 2rem)">
-  <form onsubmit={apply}>
+  <form onsubmit={apply} aria-busy={checking || busy}>
     <dl class="tracks" aria-label="Anteprima dei tiri contro morte" aria-live="polite">
       <div>
         <dt>Successi</dt>
@@ -110,7 +111,7 @@
     {#if result?.life.state === 'pending'}<p role="status">Esito in attesa del Dungeon Master.</p>{/if}
     <footer>
       <button class="shell-button shell-plain" type="button" disabled={busy} onclick={onclose}>Annulla</button>
-      <button class="shell-button shell-primary" type="submit" disabled={!result || busy}>{correction ? 'Salva correzione' : 'Registra il tiro'}</button>
+      <button class="shell-button shell-primary" type="submit" disabled={!result || busy || checking}>{correction ? 'Salva correzione' : 'Registra il tiro'}</button>
     </footer>
   </form>
 </CompanionDialog>
