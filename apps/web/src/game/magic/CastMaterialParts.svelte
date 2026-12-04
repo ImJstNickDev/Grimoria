@@ -14,10 +14,11 @@
     {@const choice = selected.find(row => row.index === index)}
     {@const options = items[index] ?? []}
     {@const item = options.find(row => row.id === choice?.itemId)}
-    {@const quantity = breakdown.find(row => row.index === index)?.quantity ?? (part.quantity ?? 1) * recipients}
+    {@const lotSize = part.quantity ?? 1}
+    {@const quantity = breakdown.find(row => row.index === index)?.quantity ?? lotSize * recipients}
     <fieldset>
       <legend>{part.description} <strong>× {quantity}</strong></legend>
-      {#if part.cost}<p>Valore minimo per unità · {formatCoins({[part.cost.currency]: part.cost.amount})}</p>{/if}
+      {#if part.cost}<p>Valore minimo {lotSize === 1 ? 'per unità' : `per ${lotSize} unità`} · {formatCoins({[part.cost.currency]: part.cost.amount})}</p>{/if}
       {#if part.item}
         <label>Unità dall’inventario
           <select aria-label={'Inventario per ' + part.description} value={choice?.itemId ?? ''}
@@ -35,7 +36,7 @@
         {:else if item && part.cost && item.meetsValue == null}
           <label class="check"><input type="checkbox" checked={choice?.attested ?? false}
             onchange={event => onchange({index, itemId: item.id, attested: event.currentTarget.checked})} />
-            Confermo che ogni unità raggiunge il valore richiesto.
+            Confermo il valore richiesto {lotSize === 1 ? 'per ogni unità' : `per ogni gruppo di ${lotSize} unità`}.
           </label>
         {/if}
       {:else}
