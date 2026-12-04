@@ -5775,6 +5775,7 @@
           "additionalProperties": false
         },
         "endOnDamage": {"const": true},
+        "preventHealing": {"const": true},
         "condition": {
           "type": "object",
           "properties": {
