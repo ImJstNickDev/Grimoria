@@ -25,3 +25,16 @@ Ripristinare una copia della baseline, applicare `grimoria-server migrate` e avv
 | `node tests/runtime/checkpoint-studio.mjs linux percorso.AppImage candidate` | Accesso da Electron, lettura della scheda e navigazione reale dello stesso client sulla build di test. |
 
 Il percorso dei comandi modifica account, sessioni e personaggi sintetici. Eseguirlo su un clone dedicato e ripetibile. La qualifica Studio Linux usa un profilo effimero e Xvfb. La prova Windows nativa segue il workflow `desktop.yml`. I test dei viewport touch in browser documentano l'emulazione e sono distinti dalla verifica su dispositivi fisici.
+
+## Qualifica integrata di Rest & Recovery
+
+Avviare il server dal tag `v0.5.1` su un database sintetico vuoto. Con le stesse variabili descritte per la baseline, eseguire `GRIMORIA_QA_BASELINE_RELEASE=0.5.1 node tests/runtime/checkpoint-fixture.mjs seed`. La scheda trascritta parte con PF, slot e riserve di Dadi Vita parzialmente consumati. Esportare il database e ripristinarlo in una copia dedicata prima di migrare alla candidata.
+
+Con la candidata avviata e `GRIMORIA_QA_OUT` puntato alla cartella che contiene la fixture generata, eseguire in ordine:
+
+```sh
+node tests/runtime/checkpoint-fixture.mjs verify
+GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/rest-recovery.mjs
+```
+
+Il test apre quattro sessioni Chromium indipendenti a 1280 × 800, 820 × 1180, 1180 × 820 e 390 × 844. Verifica navigazione, riposi e riapertura delle scelte, effetti con ricalcolo e aggiornamento realtime, modifica e revoca delle illustrazioni. I PNG e il risultato JSON vengono salvati in `rest-recovery-web`.

@@ -2,7 +2,7 @@ import { referenceKey, type EntryRef, type Sheet, type SheetReference } from '..
 import { resourceLabel } from '../../builder/labels';
 import type { TranscribedItem } from '../../builder/transcription';
 import type { IconName } from '../../ui/Icon.svelte';
-import type { RuntimeFavorite, RuntimeResource, RuntimeRest } from '../runtime-api';
+import type { RuntimeFavorite, RuntimeResource, RuntimeRest, RuntimeView } from '../runtime-api';
 
 export type RuntimePage = 'resources' | 'magic' | 'inventory' | 'profile';
 export const restNames: Record<RuntimeRest, string> = { short: 'Riposo breve', long: 'Riposo lungo' };
@@ -103,12 +103,14 @@ export function resourcesFor(sheet: Sheet, resources: RuntimeResource[], favorit
   return {tracked, groups: [...groups.values()].filter(group => group.entries.length)};
 }
 
-export type SpellEntry = PageEntry & {level?: number; pact: boolean; ordinary: boolean};
-export function spellsFor(sheet: Sheet, favorites: RuntimeFavorite[]): SpellEntry[] {
+export type SpellEntry = PageEntry & {level?: number; pact: boolean; ordinary: boolean; canUseSlot: boolean};
+export function spellsFor(sheet: Sheet, favorites: RuntimeFavorite[], preparations: RuntimeView['preparedSpells'] = []): SpellEntry[] {
   const pins = referenceIndex(sheet);
   const favoriteEntries = favoriteIndex(favorites);
   const grantSources = new Map<string, Set<SheetReference>>();
+  const alwaysPrepared = new Set<string>();
   const prepared = new Set<string>();
+  const changedClasses = new Set(preparations.map(row => referenceKey(row.class)));
   function add(spell: EntryRef, source: EntryRef) {
     const pinned = pins.get(referenceKey(source));
     if (!pinned) return;
@@ -118,11 +120,21 @@ export function spellsFor(sheet: Sheet, favorites: RuntimeFavorite[]): SpellEntr
     grantSources.set(key, sources);
   }
   for (const grant of sheet.evaluation?.grants ?? []) {
-    if (grant.benefit.kind === 'entry' && grant.benefit.entry) add(grant.benefit.entry, grant.source);
+    if (grant.benefit.kind === 'entry' && grant.benefit.entry) {
+      add(grant.benefit.entry, grant.source);
+      for (const other of grant.alsoGrantedBy ?? []) add(grant.benefit.entry, other.source);
+    }
   }
+  for (const spell of sheet.evaluation?.grantedSpells ?? []) add(spell.entry, spell.source);
   for (const spell of sheet.evaluation?.alwaysPreparedSpells ?? []) {
-    prepared.add(referenceKey(spell.entry));
+    alwaysPrepared.add(referenceKey(spell.entry));
     add(spell.entry, spell.class);
+  }
+  for (const row of preparations) {
+    for (const spell of row.prepared) {
+      prepared.add(referenceKey(spell));
+      add(spell, row.class);
+    }
   }
   function castingSources(sources: SheetReference[]) {
     const found = new Set<SheetReference>();
@@ -143,7 +155,12 @@ export function spellsFor(sheet: Sheet, favorites: RuntimeFavorite[]): SpellEntr
     const pact = casting.some(source => source.castingPact);
     const ordinary = !pact || casting.some(source => !source.castingPact);
     const entry = pageEntry(pin, favoriteEntries, sources.map(source => source.name).filter(Boolean).join(' · ') || pin.sourceName);
-    return {...entry, level: pin.spellLevel, pact, ordinary, summary: prepared.has(key) ? 'Sempre preparato' : undefined};
+    const canUseSlot = pin.spellLevel === 0 || alwaysPrepared.has(key) || prepared.has(key)
+      || (!sources.length && (sheet.mode !== 'guided' || !changedClasses.size))
+      || sources.some(source => !changedClasses.has(referenceKey(source)));
+    const summary = alwaysPrepared.has(key) ? 'Sempre preparato' : prepared.has(key) ? 'Preparato'
+      : !canUseSlot ? 'Non preparato' : undefined;
+    return {...entry, level: pin.spellLevel, pact, ordinary, summary, canUseSlot};
   }).sort((a, b) => a.name.localeCompare(b.name, 'it'));
 }
 

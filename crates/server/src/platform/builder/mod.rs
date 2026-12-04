@@ -8,6 +8,7 @@ mod performance;
 mod policy;
 pub(super) mod profile;
 mod projection;
+pub(in crate::platform) mod rest_preparation;
 pub(in crate::platform) mod runtime_statistics;
 pub(in crate::platform) mod storage;
 mod transcription;

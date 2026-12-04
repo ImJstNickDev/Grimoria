@@ -11,22 +11,25 @@
   import { readEntry, type CatalogDetail } from '../catalog/api';
   import EntryFacts from '../catalog/EntryFacts.svelte';
   import Icon from '../ui/Icon.svelte';
+  import CharacterIllustration from './CharacterIllustration.svelte';
   import CharacterDisclosures from './CharacterDisclosures.svelte';
   import CharacterProfileEditor from './CharacterProfileEditor.svelte';
-  import { type HitPointValues } from './hp-model';
+  import Balances from './rest/Balances.svelte';
+  import ChoiceForm from './rest/ChoiceForm.svelte';
+  import type { CharacterRests } from './rest/model';
   import type { RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
   import FavoriteToggle from './runtime/FavoriteToggle.svelte';
   import PoolCounter from './runtime/PoolCounter.svelte';
   import Resources from './runtime/Resources.svelte';
   import {
-    equipmentFor, hitDie, isSlot, levelLabel, pageEntry, recoverable, referenceIndex, resourceName, resourcesFor, restNames, sourceName,
+    equipmentFor, hitDie, isSlot, levelLabel, pageEntry, referenceIndex, resourceName, resourcesFor, restNames, sourceName,
     spellsFor, type PageEntry, type RuntimePage, type SpellEntry,
   } from './runtime/pages-model';
 
   let {
     page, campaignId, characterId, revision, sheet, portrait, people, isDm, isOwner, runtime, onCommand,
-    rest = null, onRest, hitPoints, onUpdate,
+    illustrationShortcut = 0, rest = null, onRest, restView, onUpdate,
   }: {
     page: RuntimePage;
     campaignId: string;
@@ -34,6 +37,7 @@
     revision: number;
     sheet: Sheet;
     portrait?: string | null;
+    illustrationShortcut?: number;
     people: People;
     isDm: boolean;
     isOwner: boolean;
@@ -41,7 +45,7 @@
     onCommand: (operation: RuntimeOperation) => Promise<void>;
     rest?: RuntimeRest | null;
     onRest: (rest: RuntimeRest) => void;
-    hitPoints?: HitPointValues | null;
+    restView: CharacterRests | null;
     onUpdate: (clear?: boolean) => void;
   } = $props();
 
@@ -57,7 +61,7 @@
   const favoriteIds = $derived(new Set(runtime?.favorites.map(favorite => favorite.id)));
   const canFavorite = $derived(Boolean(runtime?.capabilities.setFavorite));
   const resourceView = $derived(resourcesFor(sheet, resources, eligible));
-  const spells = $derived(spellsFor(sheet, eligible));
+  const spells = $derived(spellsFor(sheet, eligible, runtime?.preparedSpells));
   const ordinarySlots = $derived(resources.filter(item => item.kind === 'spellSlot'));
   const pactSlots = $derived(resources.filter(item => item.kind === 'pactSlot'));
   const ordinaryLevels = $derived([...new Set([
@@ -82,7 +86,6 @@
     return name ? `${name} ${row.level}` : null;
   }).filter(Boolean).join(' · '));
   const level = $derived(sheet.state.level ?? sheet.evaluation?.levels.length);
-  const hp = $derived(hitPoints ?? sheet.state.hitPoints);
   let localRest = $state<RuntimeRest>('short');
   let recoveryHeading = $state<HTMLHeadingElement>();
   let restSection = $state<HTMLElement>();
@@ -251,7 +254,7 @@
         {@const favorite = spell.favorite}
         <li class="lookup-row">
           <button type="button" class="lookup" aria-haspopup="dialog"
-            onclick={event => openDetail(spell, event.currentTarget, undefined, pool)}>
+            onclick={event => openDetail(spell, event.currentTarget, undefined, spell.canUseSlot ? pool : undefined)}>
             <span class="lookup-icon"><Icon name={spell.icon} size={19} /></span>
             <span class="lookup-main"><span class="lookup-name">{spell.name}</span>{#if spell.source}<small>{spell.source}</small>{/if}</span>
             {#if spell.summary}<span class="lookup-note">{spell.summary}</span>{/if}
@@ -283,70 +286,27 @@
         </button>
       </div>
     </div>
-    <div class="rest-layout">
-      <section class="rest-ledger" aria-labelledby={uid + '-automatic-recovery'}>
-        <h3 id={uid + '-automatic-recovery'}>Recuperi automatici</h3>
-        <dl class="recoveries">
+    {#if restView}
+      <div class="rest-layout">
+        <section class="rest-ledger"><h3>Recuperi previsti</h3>
+          <Balances changes={restView[localRest].changes} {resources} />
           {#each resources as pool (pool.id)}
-            {@const amount = recoverable(pool, localRest)}
-            {#if amount !== null}
-              <div class="recovery-row">
-                <dt>{resourceName(pool)}{#if pool.sources?.length}
-                  {@const sources = pool.sources.map(ref => sourceName(ref, references)).filter(Boolean).join(' · ')}
-                  {#if sources}<small>{sources}</small>{/if}
-                {/if}</dt>
-                <dd>{#if amount > 0}<strong>+{amount}</strong> <span>{pool.current + amount}/{pool.maximum}</span>{:else}<span>Al massimo</span>{/if}</dd>
-              </div>
+            {@const recovery = pool.recoveries?.find(item => item.rest === localRest)}
+            {#if recovery}
+              <p>{resourceName(pool)} · {recovery.kind === 'full' ? 'Recupero completo' : '+' + recovery.amount}
+                {#each pool.sources ?? [] as ref}<small> · {sourceName(ref, references) ?? ref.entryId}</small>{/each}</p>
             {/if}
           {/each}
-          {#if localRest === 'long' && hp && hp.current > 0}
-            <div class="recovery-row"><dt>Punti Ferita<small>Riposo lungo</small></dt><dd>
-              {#if hp.current < hp.maximum}<strong>+{hp.maximum - hp.current}</strong> <span>{hp.maximum}/{hp.maximum}</span>{:else}<span>Al massimo</span>{/if}
-            </dd></div>
-          {/if}
-        </dl>
-        {#if !resources.some(pool => recoverable(pool, localRest) !== null) && (localRest !== 'long' || !hp || hp.current === 0)}
-          <p class="support">Nessun recupero automatico disponibile.</p>
-        {/if}
-      </section>
-      <section class="rest-options" aria-labelledby={uid + '-optional-recovery'}>
-        <h3 id={uid + '-optional-recovery'}>Scelte facoltative</h3>
-        {#if localRest === 'short' && resources.some(hitDie)}
-          <details class="option-detail">
-            <summary><Icon name="hit-die-d8" size={18} /><span>Dadi Vita</span></summary>
-            {#each resources.filter(hitDie) as pool (pool.id)}
-              <button type="button" class="slot-counter" aria-haspopup="dialog"
-                onclick={event => openResource(pool, event.currentTarget)}>
-                <span>{hitDie(pool)}</span>
-                <PoolCounter pool={{max: pool.maximum}} current={pool.current} icon={hitDie(pool) === 'd10' ? 'hit-die-d10' : 'hit-die-d8'} />
-              </button>
-            {/each}
-            <p>I dadi si tirano al tavolo dopo la dichiarazione del riposo.</p>
-          </details>
-        {/if}
-        {#if conversions.length || runtime?.canResetConversion}
-          <details class="option-detail">
-            <summary><Icon name="refresh-cw" size={17} /><span>Conversioni</span></summary>
-            {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId)}
-              {@const source = sourceName(operation.source, references)}
-              <p>{#if source}<strong>{source}</strong> · {/if}{resourceName(from)} → {resourceName(to)}</p>
-              {#if runtime?.capabilities.convert}
-                <button type="button" class="shell-button" disabled={writing}
-                  onclick={event => convert(operation, from, to, event.currentTarget)}>
-                  {operation.id === 'slotToWildShape' ? 'Converti lo slot' : 'Converti un uso'}
-                </button>
-              {/if}
-            {/each}
-            {#if localRest === 'long' && runtime?.canResetConversion}
-              <button type="button" class="shell-button" disabled={writing}
-                onclick={() => command({kind: 'resetConversion'})}>Ripristina l’uso della conversione</button>
-            {/if}
-          </details>
-        {:else if localRest !== 'short' || !resources.some(hitDie)}
-          <p class="support">Nessuna scelta facoltativa disponibile.</p>
-        {/if}
-      </section>
-    </div>
+        </section>
+        <section class="rest-options"><h3>Scelte facoltative</h3>
+          {#each restView[localRest].choices as choice}
+            <ChoiceForm {choice} {resources} sourceLabel={ref => sourceName(ref, references) ?? ref.entryId} />
+          {:else}<p class="support">Nessuna scelta facoltativa disponibile.</p>{/each}
+        </section>
+      </div>
+      {#each restView.attestations[localRest] as text}<p class="support">{text}</p>{/each}
+      {#each restView.requirements[localRest] as rule}<p class="support">{rule.message}</p>{/each}
+    {:else}<p class="support">Anteprima del riposo non disponibile.</p>{/if}
     <p class="rest-authority"><Icon name="info" size={16} />Il Dungeon Master dichiara il riposo.</p>
   </section>
 {/snippet}
@@ -354,6 +314,26 @@
 {#if page === 'resources'}
   <Resources tracked={resourceView.tracked} groups={resourceView.groups} {favoriteIds} {canFavorite}
     oninspect={openDetail} onrest={onRest} ontogglefavorite={favoriteClick} />
+  {#if runtime?.portent?.length}
+    <section class="rest-options"><h3>Portento</h3><p>Risultati registrati · {runtime.portent.join(' · ')}</p></section>
+  {/if}
+  {#if conversions.length || runtime?.canResetConversion}
+    <section class="rest-options"><h3>Conversioni</h3>
+      {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId)}
+        <p>{resourceName(from)} → {resourceName(to)}</p>
+        {#if runtime?.capabilities.convert}
+          <button type="button" class="shell-button" disabled={writing}
+            onclick={event => convert(operation, from, to, event.currentTarget)}>
+            {operation.id === 'slotToWildShape' ? 'Converti lo slot' : 'Converti un uso'}
+          </button>
+        {/if}
+      {/each}
+      {#if runtime?.canResetConversion}
+        <button type="button" class="shell-button" disabled={writing}
+          onclick={() => command({kind: 'resetConversion'})}>Ripristina l’uso della conversione</button>
+      {/if}
+    </section>
+  {/if}
 {:else if page === 'magic'}
   <section class="sheet-domain magic-domain" aria-labelledby={uid + '-magic'}>
     <div class="chapter-opening"><h2 class="chapter-title" id={uid + '-magic'}>Magia</h2></div>
@@ -536,6 +516,7 @@
       <CharacterProfileEditor {campaignId} {characterId} {revision} {onUpdate} />
     {/if}
     {#if isOwner && sheet.status === 'active'}
+      <CharacterIllustration {campaignId} {characterId} {portrait} {revision} shortcut={illustrationShortcut} {onUpdate} />
       <CharacterDisclosures {campaignId} {characterId} {revision} {people} {onUpdate} />
     {/if}
     {#if isDm}
@@ -766,24 +747,12 @@
   .segments button:hover { color: var(--ink); }
   .segments button[aria-pressed='true'] { background: var(--selection); color: var(--on-selection); }
   .rest-layout { padding-block-start: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .recoveries { margin: var(--space-2) 0 0; }
   .recovery-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); align-items: center; padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
   .recovery-row dt { font-weight: var(--weight-medium); }
-  .recovery-row small { display: block; color: var(--muted); font-size: var(--caption-size); margin-block-start: .12rem; }
   .recovery-row dd { margin: 0; color: var(--ink); text-align: end; font-variant-numeric: var(--numeric); }
-  .recovery-row dd span { color: var(--muted); font-size: var(--caption-size); }
-  .recovery-row dd strong { padding-inline-end: var(--space-1); color: var(--positive, var(--accent)); }
   .identity .recovery-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
   .identity dt { color: var(--muted); }
-  .option-detail { margin: var(--space-2) 0 0; border-block-end: 1px solid var(--border); padding-block-end: var(--space-2); }
-  .option-detail summary { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-min); font-weight: var(--weight-medium); cursor: pointer; }
-  .option-detail summary::after { content: '+'; margin-inline-start: auto; color: var(--accent); }
   .option-detail[open] summary::after { content: '−'; }
-  .option-detail summary :global(svg) { color: var(--accent); }
-  .option-detail p { margin-block: var(--space-2); font-size: var(--control-size); }
-  .die-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); align-items: center; margin-block: var(--space-2); }
-  .die-choices label { font-size: var(--control-size); }
-  .die-choices input { padding: var(--space-1) var(--space-2); min-height: var(--control-min); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg); color: var(--ink); }
   .rest-authority { display: flex; align-items: start; gap: var(--space-2); margin: var(--space-4) 0 0; padding-block-start: var(--space-2); color: var(--muted); font-size: var(--control-size); }
   .rest-authority :global(svg) { flex-shrink: 0; margin-top: .13rem; }
   @media (max-width: 48rem) {

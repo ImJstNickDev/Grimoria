@@ -27,9 +27,17 @@ La [milestone v0.5.1](https://github.com/ImJstNickDev/Grimoria/milestone/19) sel
 | [#412](https://github.com/ImJstNickDev/Grimoria/issues/412) | [Misura della latenza](realtime-character-runtime.md) dal comando al render sui due client. |
 | [#413](https://github.com/ImJstNickDev/Grimoria/issues/413) | Qualifica integrata, migrazione da v0.5.0 e evidenza A10 approvata e accettazione della build al checkpoint B. |
 
-Le altre issue non selezionate restano nella [pool del ciclo](https://github.com/ImJstNickDev/Grimoria/milestone/5). Tra queste, l’orchestrazione dei riposi #102, il sistema generale di effetti e condizioni #103, il lancio degli incantesimi, le operazioni complete di inventario, il combattimento, RTDungeon, Live, Game Clock e la qualifica dell’intero corpus #387.
+Le altre issue non selezionate restano nella [pool del ciclo](https://github.com/ImJstNickDev/Grimoria/milestone/5). Fra quelle rimaste dopo v0.5.2, il sistema generale di effetti e condizioni #103, il lancio degli incantesimi, le operazioni complete di inventario, il combattimento, RTDungeon, Live, Game Clock e la qualifica dell’intero corpus #387.
 
-Nico ha approvato il [checkpoint A10 e la build integrata del checkpoint B](game-ui-design.md#checkpoint-ed-evidenze) e ha autorizzato la pubblicazione della v0.5.1. La [qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413) raccoglie i risultati. La prossima selezione dalla Development Pool spetta al proprietario dopo la valutazione della release.
+Nico ha approvato il [checkpoint A10 e la build integrata del checkpoint B](game-ui-design.md#checkpoint-ed-evidenze) e ha autorizzato la pubblicazione della v0.5.1. La [qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413) raccoglie i risultati.
+
+## Terza release: v0.5.2 — Rest & Recovery
+
+La [milestone v0.5.2](https://github.com/ImJstNickDev/Grimoria/milestone/20) comprende cinque issue. Il Dungeon Master dichiara una volta il riposo breve o lungo per tutti i personaggi attivi o un sottoinsieme. I recuperi indipendenti sono immediati. Ciascun giocatore può riprendere le proprie scelte, riferire i tiri fisici o saltare un’opportunità. I recuperi dipendenti seguono la decisione del singolo personaggio. Le scorciatoie in Profilo rimandano alle informazioni personali. [Riposi #102](https://github.com/ImJstNickDev/Grimoria/issues/102)
+
+Il Dungeon Master applica, corregge e termina gli effetti nel pannello della scheda. I contributi qualificati vengono ricalcolati. Le regole di concentrazione e il conteggio dei turni restano nei rispettivi domini. La scadenza degli effetti è indipendente dal Game Clock. [Effetti operativi #415](https://github.com/ImJstNickDev/Grimoria/issues/415) · [Sistema generale #103](https://github.com/ImJstNickDev/Grimoria/issues/103)
+
+Il proprietario gestisce il ritratto e il punto focale in Profilo. Le Rivelazioni regolano chi può vedere l’illustrazione. Dalla scheda la freccia della campagna torna ai personaggi, dall’elenco torna alle campagne. La pubblicazione segue la qualifica integrata e il gate ordinario. [Illustrazione #416](https://github.com/ImJstNickDev/Grimoria/issues/416) · [Navigazione #417](https://github.com/ImJstNickDev/Grimoria/issues/417) · [Qualifica #418](https://github.com/ImJstNickDev/Grimoria/issues/418)
 
 ## Contratti trasversali
 
@@ -52,7 +60,7 @@ Magia distingue consultazione e lancio. La consultazione affianca gli slot ordin
 
 Concentrazione: avviso prima di sostituirla, interruzione volontaria, TS suggerito/automaticamente richiesto a seguito di danni secondo regole applicabili; tiro fisico, esito e correzione del Dungeon Master. Rimuovere effetti collegati coerentemente. Effetti applicabili a sé dal player se autorizzato, effetti sugli altri secondo permessi e autorità del Dungeon Master.
 
-Le scorciatoie **Riposo breve** e **Riposo lungo** aprono le due sezioni informative di Profilo per il personaggio. Le icone sulle risorse indicano passivamente il recupero. Nel futuro flusso operativo il Dungeon Master dichiara il riposo una volta per i personaggi scelti, senza comando finale. Recuperi deterministici automatici; opportunità facoltative antecedenti al recupero dipendente vanno presentate prima di applicarlo, poi scelta o salto del player completa la parte dipendente. Dadi vita, conversioni Forma Selvatica/slot secondo privilegi e limiti, Portento, preparazione incantesimi e altre scelte suggerite restano interattive. Idempotenza, rientro e nessuna doppia concessione. Il modello non forza una sequenza sbagliata per classi diverse.
+Le scorciatoie **Riposo breve** e **Riposo lungo** aprono le due sezioni informative di Profilo per il personaggio. Le icone sulle risorse indicano passivamente il recupero. Nel flusso operativo v0.5.2 il Dungeon Master dichiara il riposo una volta per i personaggi scelti, senza comando finale. Recuperi deterministici automatici; opportunità facoltative antecedenti al recupero dipendente vanno presentate prima di applicarlo, poi scelta o salto del player completa la parte dipendente. Dadi vita, conversioni Forma Selvatica/slot secondo privilegi e limiti, Portento, preparazione incantesimi e altre scelte suggerite restano interattive. Idempotenza, rientro e nessuna doppia concessione. Il modello non forza una sequenza sbagliata per classi diverse.
 
 ## Inventario, equipaggiamento ed economia
 
@@ -128,7 +136,7 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | RUL | [#99](https://github.com/ImJstNickDev/Grimoria/issues/99) · Magia · Comunicare al DM lancio, bersagli scelti e risultati | Pool |
 | RUL | [#100](https://github.com/ImJstNickDev/Grimoria/issues/100) · Magia · Lancio confermato, slot, upcast e modalità alternative | Pool |
 | RUL | [#101](https://github.com/ImJstNickDev/Grimoria/issues/101) · Rules · Motore risorse, consumi, recuperi e conversioni | Pool |
-| RUL | [#102](https://github.com/ImJstNickDev/Grimoria/issues/102) · Rules · Riposi dichiarati dal DM, recuperi e scelte contestuali | Pool |
+| RUL | [#102](https://github.com/ImJstNickDev/Grimoria/issues/102) · Rules · Riposi dichiarati dal DM, recuperi e scelte contestuali | v0.5.2 |
 | RUL | [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Rules · Effetti e condizioni con modificatori effettivi | Pool |
 | RUL | [#104](https://github.com/ImJstNickDev/Grimoria/issues/104) · Rules · Scadenze degli effetti legate ai turni | Pool |
 | RUL | [#381](https://github.com/ImJstNickDev/Grimoria/issues/381) · Rules · Fondare il registro verificabile di copertura | v0.5.0 |

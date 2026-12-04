@@ -16,6 +16,7 @@ mod progression;
 mod shop;
 mod stats;
 
+pub use dynamic_choices::{PreparationOptions, preparation_options};
 pub use mechanics::{Ability, Modifier, ModifierOperation, Prerequisite, Target};
 pub use origin::guided_background_issue;
 pub use origin_abilities::{
@@ -427,6 +428,8 @@ pub struct BuilderResult {
     pub species_sizes: Vec<String>,
     pub choices: Vec<ChoiceView>,
     pub retained_choices: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub spell_selection_tracks: BTreeMap<String, BTreeSet<EntryRef>>,
     pub replacements: Vec<ReplacementView>,
     pub applied_replacements: Vec<AppliedReplacement>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

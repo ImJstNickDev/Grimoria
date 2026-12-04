@@ -4,11 +4,19 @@
   import { latestRequest } from '../campaigns/view';
   import { ApiError, api, errorMessage } from '../ui/api';
   import { damageTypes, defenseKinds, hpInteger, ruleModes } from './hp-model';
-  import type { DamageResolution, DefenseKind, HitPointValues, RuleMode } from './hp-model';
+  import type { DamageResolution, DefenseKind, RuleMode } from './hp-model';
 
-  type ResourceBalance = {resourceId: string; current: number; maximum: number};
-  type HistoryState = {
-    hitPoints?: HitPointValues;
+  import Balances from './rest/Balances.svelte';
+  import { choiceName, restName, type Delta, type RestKind } from './rest/model';
+  import type { RuntimeResource } from './runtime-api';
+
+  type HistoryState = Delta & {
+    name?: string | null;
+    restKind?: RestKind;
+    pendingChoices?: number;
+    overrideReason?: string;
+    resolution?: {kind: keyof typeof choiceName | 'skip'; classesChanged?:number; results?:number[]; rolls?:{result:number}[]};
+
     mode?: RuleMode;
     field?: string;
     amount?: number;
@@ -24,7 +32,6 @@
     resourceId?: string;
     current?: number;
     maximum?: number;
-    resources?: ResourceBalance[];
     available?: boolean;
     excess?: boolean;
   };
@@ -39,7 +46,7 @@
     after?: HistoryState;
   };
   type Page = {events: Entry[]; nextCursor: string | null};
-  let {campaignId, characterId, revision}: {campaignId: string; characterId: string; revision: number} = $props();
+  let {campaignId, characterId, revision, resources = []}: {campaignId: string; characterId: string; revision: number; resources?:RuntimeResource[]} = $props();
   let open = $state(false);
   let loading = $state(false);
   let entries = $state.raw<Entry[]>([]);
@@ -49,6 +56,9 @@
   const ready = $derived(loaded?.campaignId === campaignId && loaded?.characterId === characterId && loaded?.revision === revision);
   const requests = latestRequest();
   const eventLabels: Record<string, string> = {
+    'rest.declared': 'Riposo dichiarato',
+    'rest.choice_resolved': 'Scelta di riposo completata',
+    'rest.choice_skipped': 'Scelta di riposo saltata',
     'hp.current_corrected': 'PF correnti corretti',
     'hp.maximum_corrected': 'PF massimi corretti',
     'hp.temporary_corrected': 'PF temporanei corretti',
@@ -65,6 +75,7 @@
     'character.disclosure.granted': 'Dato divulgato',
     'character.disclosure.revoked': 'Divulgazione revocata',
     'character.illustration.updated': 'Illustrazione della scheda aggiornata',
+    'character.illustration.reframed': 'Punto focale dell’illustrazione aggiornato',
     'character.illustration.removed': 'Illustrazione della scheda rimossa',
     'character.resource_spent': 'Risorsa utilizzata',
     'character.resource_recovered': 'Risorsa recuperata',
@@ -76,6 +87,9 @@
     'character.inspiration_assigned': 'Ispirazione in eccedenza assegnata',
     'character.inspiration_received': 'Ispirazione eroica ricevuta',
     'character.inspiration_discarded': 'Ispirazione in eccedenza scartata',
+    'character.effect_applied': 'Effetto applicato',
+    'character.effect_corrected': 'Effetto corretto',
+    'character.effect_ended': 'Effetto terminato',
     'character.favorite_changed': 'Preferito offensivo aggiornato',
   };
   const lifeLabels = {
@@ -205,6 +219,19 @@
                 {#if after.absorbedTemporary}<p>{after.absorbedTemporary} danni assorbiti dai PF temporanei</p>{/if}
                 {#if after.excessDamage}<p>{after.excessDamage} danni eccedenti</p>{/if}
               {/if}
+            {:else if entry.schemaVersion === 1 && entry.kind.startsWith('rest.') && entry.after?.restKind}
+              {@const after = entry.after}
+              <p>{restName[entry.after.restKind]}{#if after.pendingChoices !== undefined} · {after.pendingChoices ? 'Scelte in sospeso: ' + after.pendingChoices : 'Completato'}{/if}</p>
+              {#if after.overrideReason}<p>Deroga · {after.overrideReason}</p>{/if}
+              {#if after.resolution && after.resolution.kind !== 'skip'}
+                <p>{choiceName[after.resolution.kind]}
+                  {#if after.resolution.classesChanged} · Classi aggiornate {after.resolution.classesChanged}{/if}
+                  {#if after.resolution.rolls?.length} · Risultati {after.resolution.rolls.map(roll => roll.result).join(' · ')}{/if}
+                </p>
+              {/if}
+              {#if entry.before && (after.hitPoints || after.resources?.length || after.portent || after.inspiration || after.wildShapeToSlotUsed != null)}
+                <Balances changes={{before:entry.before, after}} {resources} />
+              {/if}
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.disclosure.') && entry.after?.field && Object.hasOwn(disclosureLabels, entry.after.field)}
               <p>{disclosureLabels[entry.after.field]}</p>
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.resource_')}
@@ -216,6 +243,9 @@
                   {#if after}<p>{before.current} / {before.maximum} → {after.current} / {after.maximum}</p>{/if}
                 {/each}
               {/if}
+            {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.effect_')}
+              {@const name = entry.kind === 'character.effect_ended' ? entry.before?.name : entry.after?.name}
+              {#if name}<p>{name}</p>{/if}
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.inspiration_') && entry.after}
               <p>{entry.after.available ? 'Disponibile' : 'Assente'}{entry.after.excess ? ' · Concessione in eccedenza' : ''}</p>
             {/if}

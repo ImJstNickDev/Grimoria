@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::{Problem, Result, auth, campaigns, events};
 
+pub(in crate::platform) mod effects;
 mod history;
 mod hp;
 mod policy;
@@ -23,6 +24,7 @@ pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/api/v1/campaigns/{campaign}/history", get(history::list))
         .merge(hp::routes())
+        .merge(effects::routes())
         .merge(policy::routes())
         .merge(runtime::routes())
 }

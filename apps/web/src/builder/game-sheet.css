@@ -17,9 +17,8 @@
   gap: 0;
 }
 
-.runtime-sheet-back {
-  display: flex;
-  justify-content: flex-end;
+.campaign-workspace.sheet-open > :is(.campaign-header, .campaign-dm-navigation) {
+  margin-block-end: 0;
 }
 
 .game-sheet .companion-page {

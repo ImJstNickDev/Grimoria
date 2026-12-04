@@ -1,4 +1,7 @@
-use grimoria_compendium::builder::{DerivedResource, EntryRef};
+use grimoria_compendium::{
+    builder::{DerivedResource, EntryRef},
+    rests::RestKind,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -6,17 +9,14 @@ use uuid::Uuid;
 
 use crate::platform::{Problem, Result, builder::storage::SheetReference};
 
+mod class_recovery;
+pub(super) use class_recovery::legacy_ki;
+use class_recovery::qualified_recoveries;
+
 pub(super) const WILD_SHAPE: &str = "resource.phb-2024.druid-wild-shape-1-1";
 pub(super) const WILD_RESURGENCE: &str =
     "feature.phb-2024.classfeature-druid-xphb-5-wild-resurgence";
 pub(super) const RESOURCEFUL: &str = "trait.phb-2024.human-xphb-resourceful";
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-enum Rest {
-    Short,
-    Long,
-}
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -28,21 +28,21 @@ enum RecoveryKind {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Recovery {
-    rest: Rest,
+    rest: RestKind,
     #[serde(flatten)]
     kind: RecoveryKind,
 }
 
 const FULL_SHORT: Recovery = Recovery {
-    rest: Rest::Short,
+    rest: RestKind::Short,
     kind: RecoveryKind::Full,
 };
 const FULL_LONG: Recovery = Recovery {
-    rest: Rest::Long,
+    rest: RestKind::Long,
     kind: RecoveryKind::Full,
 };
 const ONE_SHORT: Recovery = Recovery {
-    rest: Rest::Short,
+    rest: RestKind::Short,
     kind: RecoveryKind::Fixed { amount: 1 },
 };
 
@@ -70,12 +70,42 @@ pub(super) struct Pool {
 }
 
 impl Pool {
+    pub(super) fn derives_from(&self, source: &SheetReference) -> bool {
+        self.key.as_deref() == Some(source.entry_id.as_str())
+            && self
+                .reference
+                .as_ref()
+                .is_some_and(|entry| same_reference(source, entry))
+    }
+
     fn slot(&self) -> bool {
         matches!(self.kind.as_str(), "spellSlot" | "pactSlot") && self.slot_level.is_some()
     }
 
     fn first_level_slot(&self) -> bool {
         self.kind == "spellSlot" && self.slot_level == Some(1)
+    }
+
+    pub(super) fn hit_die_faces(&self) -> Option<u8> {
+        self.key
+            .as_deref()?
+            .strip_prefix("hit-dice.d")?
+            .parse()
+            .ok()
+            .filter(|faces| matches!(faces, 6 | 8 | 10 | 12))
+    }
+
+    pub(super) fn rest_recovery(&self, rest: RestKind) -> u64 {
+        if self.hit_die_faces().is_some() {
+            return 0;
+        }
+        self.recoveries
+            .iter()
+            .find(|rule| rule.rest == rest)
+            .map_or(0, |rule| match rule.kind {
+                RecoveryKind::Full => self.recoverable,
+                RecoveryKind::Fixed { amount } => self.recoverable.min(u64::from(amount)),
+            })
     }
 }
 
@@ -91,18 +121,44 @@ pub(super) fn active_capability<'a>(
     references: &'a [SheetReference],
     entry_id: &str,
 ) -> Option<&'a SheetReference> {
-    let source = references.iter().find(|reference| {
-        reference.entry_id == entry_id
-            && reference.pack_id == "official.phb-2024"
-            && matches!(
-                (
-                    entry_id,
-                    reference.pack_version.as_str(),
-                    reference.revision
-                ),
-                (WILD_RESURGENCE, "1.3.0", 3) | (RESOURCEFUL, "1.3.0", 1)
-            )
-    })?;
+    let revision = match entry_id {
+        WILD_RESURGENCE => 3,
+        RESOURCEFUL => 1,
+        _ => return None,
+    };
+    acquired(
+        pack_reference(references, "official.phb-2024", entry_id, revision)?,
+        report,
+    )
+}
+
+pub(super) fn pack_reference<'a>(
+    references: &'a [SheetReference],
+    pack: &str,
+    entry: &str,
+    revision: i32,
+) -> Option<&'a SheetReference> {
+    references.iter().find(|reference| {
+        reference.entry_id == entry
+            && reference.pack_id == pack
+            && reference.pack_version == "1.3.0"
+            && reference.revision == revision
+    })
+}
+
+pub(super) fn entry_reference(source: &SheetReference) -> EntryRef {
+    EntryRef {
+        entry_id: source.entry_id.clone(),
+        pack_id: source.pack_id.clone(),
+        pack_version: source.pack_version.clone(),
+        revision: source.revision,
+    }
+}
+
+pub(super) fn acquired<'a>(
+    source: &'a SheetReference,
+    report: &Value,
+) -> Option<&'a SheetReference> {
     // Require the precise acquired grant, not merely a pinned catalog entry.
     rows(&report["grants"]).find_map(|grant| {
         let benefit = &grant["benefit"];
@@ -115,7 +171,7 @@ pub(super) fn rows(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
-fn read_reference(value: &Value) -> Option<EntryRef> {
+pub(super) fn read_reference(value: &Value) -> Option<EntryRef> {
     Some(EntryRef {
         entry_id: value["entryId"].as_str()?.to_owned(),
         pack_id: value["packId"].as_str()?.to_owned(),
@@ -177,7 +233,8 @@ pub(super) fn visible_pools(
                 .as_ref()
                 .and_then(|entry| references.iter().find(|known| same_reference(known, entry)));
             let declared_recovery = definition.and_then(|entry| entry.recovery.clone());
-            let recoveries = qualified_recoveries(key.as_deref(), kind, reference.as_ref());
+            let recoveries =
+                qualified_recoveries(key.as_deref(), kind, reference.as_ref(), report, references);
             let current = row["current"].as_u64()?;
             let maximum = row["maximum"].as_u64()?;
             let extra_capacity = row["extraCapacity"].as_u64().unwrap_or_default();
@@ -203,8 +260,8 @@ pub(super) fn visible_pools(
                     if recoveries.len() == 1 {
                         Some(
                             match recoveries[0].rest {
-                                Rest::Short => "short-rest",
-                                Rest::Long => "long-rest",
+                                RestKind::Short => "short-rest",
+                                RestKind::Long => "long-rest",
                             }
                             .into(),
                         )
@@ -270,8 +327,8 @@ fn item_charge_pool(
         .unwrap_or(maximum);
     let recovery = charge["recharge"].as_str().map(str::to_owned);
     let rest = match recovery.as_deref() {
-        Some("short-rest") => Some(Rest::Short),
-        Some("long-rest") => Some(Rest::Long),
+        Some("short-rest") => Some(RestKind::Short),
+        Some("long-rest") => Some(RestKind::Long),
         _ => None,
     };
     let recoveries = rest
@@ -315,40 +372,6 @@ fn charge_id(item: Uuid) -> Uuid {
     let mut output = [0; 16];
     output.copy_from_slice(&hash.finalize()[..16]);
     Uuid::from_bytes(output)
-}
-
-fn qualified_recoveries(
-    key: Option<&str>,
-    kind: &str,
-    reference: Option<&EntryRef>,
-) -> &'static [Recovery] {
-    match kind {
-        "pactSlot" => return &[FULL_SHORT, FULL_LONG],
-        "spellSlot" | "hitDie" => return &[FULL_LONG],
-        _ => {}
-    }
-    let official = reference.is_some_and(|reference| {
-        reference.pack_id == "official.phb-2024"
-            && reference.pack_version == "1.3.0"
-            && reference.revision == 1
-    });
-    match key.filter(|_| official) {
-        Some(
-            WILD_SHAPE
-            | "resource.phb-2024.barbarian-rages-1-1"
-            | "resource.phb-2024.fighter-second-wind-1-1"
-            | "resource.phb-2024.cleric-channel-divinity-1-1"
-            | "resource.phb-2024.paladin-channel-divinity-1-1",
-        ) => &[ONE_SHORT, FULL_LONG],
-        Some("resource.phb-2024.monk-focus-points-1-2") => &[FULL_SHORT, FULL_LONG],
-        Some(
-            "resource.phb-2024.sorcerer-sorcery-points-1-1"
-            | "resource.phb-2024.ranger-favored-enemy-1-1",
-        ) => &[FULL_LONG],
-        // The resource schema records when it refreshes, but does not encode how
-        // much it restores. Only project a quantity for a qualified rule.
-        _ => &[],
-    }
 }
 
 pub(super) fn update_balance(
@@ -397,8 +420,8 @@ pub(super) fn update_balance(
             row["extraUnspent"] = json!(unspent.saturating_sub(u64::from(amount)));
         }
         BalanceChange::CreateTemporarySlot => {
-            row["extraCapacity"] = json!(1);
-            row["extraUnspent"] = json!(1);
+            row["extraCapacity"] = json!(row["extraCapacity"].as_u64().unwrap_or_default() + 1);
+            row["extraUnspent"] = json!(row["extraUnspent"].as_u64().unwrap_or_default() + 1);
         }
         BalanceChange::Correct { .. } => {
             let row = row.as_object_mut().ok_or_else(Problem::internal)?;
@@ -463,25 +486,19 @@ fn resource_row<'a>(state: &'a mut Value, pool: &Pool) -> Result<&'a mut Value> 
     rows.last_mut().ok_or_else(Problem::internal)
 }
 
-pub(super) fn remove_temporary_slot(state: &mut Value) -> Option<(Value, Value)> {
-    let row = state["resources"]
-        .as_array_mut()?
-        .iter_mut()
-        .find(|row| row["extraCapacity"] == 1)?;
-    let before =
-        json!({"resourceId":row["id"], "current":row["current"], "maximum":row["maximum"]});
-    let maximum = row["maximum"].as_u64()?.saturating_sub(1);
-    let current = row["current"]
-        .as_u64()?
-        .saturating_sub(row["extraUnspent"].as_u64()?)
-        .min(maximum);
-    row["maximum"] = json!(maximum);
-    row["current"] = json!(current);
-    let after = json!({"resourceId":row["id"], "current":current, "maximum":maximum});
-    let row = row.as_object_mut()?;
-    row.remove("extraCapacity");
-    row.remove("extraUnspent");
-    Some((before, after))
+pub(super) fn settle_created_slots(state: &mut Value) -> Vec<(Value, Value)> {
+    state["resources"].as_array_mut().into_iter().flatten().filter_map(|row| {
+        let capacity = row["extraCapacity"].as_u64()?;
+        let unspent = row["extraUnspent"].as_u64()?;
+        let spent = capacity.checked_sub(unspent).filter(|spent| *spent > 0)?;
+        let maximum = row["maximum"].as_u64()?.checked_sub(spent)?;
+        let balance = |maximum| json!({"resourceId":row["id"],"current":row["current"],"maximum":maximum});
+        let before = balance(row["maximum"].clone());
+        let after = balance(json!(maximum));
+        row["maximum"] = json!(maximum);
+        row["extraCapacity"] = json!(unspent);
+        Some((before, after))
+    }).collect()
 }
 
 pub(super) enum BalanceChange {
@@ -498,13 +515,13 @@ pub(super) enum ConversionId {
     WildShapeToSlot,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Conversion {
-    id: ConversionId,
-    source: EntryRef,
-    from_resource_id: Uuid,
-    to_resource_id: Uuid,
+    pub id: ConversionId,
+    pub source: EntryRef,
+    pub from_resource_id: Uuid,
+    pub to_resource_id: Uuid,
 }
 
 impl Conversion {
@@ -538,12 +555,7 @@ pub(super) fn conversions(
     else {
         return Vec::new();
     };
-    let source = EntryRef {
-        entry_id: source.entry_id.clone(),
-        pack_id: source.pack_id.clone(),
-        pack_version: source.pack_version.clone(),
-        revision: source.revision,
-    };
+    let source = entry_reference(source);
     if wild_shape.current == 0 && wild_shape.maximum > 0 {
         return pools
             .iter()

@@ -1,17 +1,21 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import Icon from '../../ui/Icon.svelte';
   import { createBackdropDismissal } from '../../ui/overlay-session';
   import type { CompanionEffect } from './model';
 
   let {
-    open, effects, combat = false, onclose, restoreFocus = () => true,
+    open, effects, combat = false, onclose, restoreFocus = () => true, management, actions, editing = false, ready = true,
   }: {
     open: boolean;
     effects: readonly CompanionEffect[];
     combat?: boolean;
     onclose: () => void;
     restoreFocus?: () => boolean;
+    management?: Snippet;
+    actions?: Snippet<[string]>;
+    editing?: boolean;
+    ready?: boolean;
   } = $props();
 
   const uid = $props.id();
@@ -52,8 +56,8 @@
 
   function cycleFocus(event: KeyboardEvent) {
     if (event.key !== 'Tab' || !dialog || !closeButton) return;
-    const summaries = dialog.querySelectorAll('summary');
-    const last = summaries[summaries.length - 1] ?? closeButton;
+    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), summary, input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')].filter(el => el.checkVisibility());
+    const last = controls.at(-1) ?? closeButton;
     if ((event.shiftKey && document.activeElement === closeButton) ||
         (!event.shiftKey && document.activeElement === last)) {
       event.preventDefault();
@@ -67,7 +71,7 @@
   <ul class="effects-list">
     {#each entries as effect (effect.id)}
       {@const status = combat && effect.rounds != null ? `${effect.rounds} round` : 'Attivo'}
-      <li>
+      <li data-effect-id={effect.id}>
         <details class:concentration={effect.concentration}>
           <summary aria-label={`${effect.name}, ${effect.source}, ${status}`}>
             <span class="effect-symbol">
@@ -81,13 +85,15 @@
             <span class="expand"><Icon name="chevron-right" size={15} /></span>
           </summary>
           <div class="effect-description">
-            <p class="reading-prose">{effect.description}</p>
+            {#if effect.description}<p class="reading-prose">{effect.description}</p>{/if}
+            {#if effect.ruling}<p>{effect.ruling}</p>{/if}
             {#if effect.modifiers.length}
               <h4>Modificatori</h4>
               <ul>
                 {#each effect.modifiers as modifier}<li>{modifier}</li>{/each}
               </ul>
             {/if}
+            {@render actions?.(effect.id)}
           </div>
         </details>
       </li>
@@ -120,11 +126,14 @@
         </button>
       </header>
       <div class="drawer-scroll">
-        {#if concentrationEffects.length}{@render effectList('Concentrazione', concentrationEffects)}{/if}
-        {#if otherEffects.length}{@render effectList('Altri effetti', otherEffects)}{/if}
-        {#if !effects.length}
-          <p class="empty">Nessun effetto attivo.</p>
+        {#if !editing}
+          {#if concentrationEffects.length}{@render effectList('Concentrazione', concentrationEffects)}{/if}
+          {#if otherEffects.length}{@render effectList('Altri effetti', otherEffects)}{/if}
+          {#if ready && !effects.length}
+            <p class="empty">Nessun effetto attivo.</p>
+          {/if}
         {/if}
+        {@render management?.()}
       </div>
     </div>
   </dialog>

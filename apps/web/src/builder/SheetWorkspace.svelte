@@ -7,6 +7,8 @@
   import GameHistory from '../game/GameHistory.svelte';
   import GameplayPolicyForm from '../game/GameplayPolicyForm.svelte';
   import RuntimeSheetPages from '../game/RuntimeSheetPages.svelte';
+  import CharacterRestPanel from '../game/rest/CharacterRestPanel.svelte';
+  import type { CharacterRests } from '../game/rest/model';
   import RuntimeVitals from '../game/runtime/RuntimeVitals.svelte';
   import { newCommandId } from '../game/command';
   import { lostHitPointAccess, uncertainHitPointResult } from '../game/hp-api';
@@ -14,14 +16,15 @@
   import { profileDraftContext, type ProfileDraftStore } from '../game/profile-draft';
   import { applyRuntime, readRuntime, type RuntimeOperation, type RuntimeResource, type RuntimeRest, type RuntimeView } from '../game/runtime-api';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
-  import EffectHud from '../game/runtime/EffectHud.svelte';
+  import SheetEffects from '../game/runtime/SheetEffects.svelte';
   import Hero from '../game/runtime/Hero.svelte';
   import LifeState from '../game/runtime/LifeState.svelte';
   import SecondarySections from '../game/runtime/SecondarySections.svelte';
   import Stats from '../game/runtime/Stats.svelte';
   import type { AttackFavorite } from '../game/runtime/model';
-  import { hitDice, offensiveFavorite, sheetCompetences, sheetEffects, sheetStatistics } from '../game/runtime/sheet-model';
+  import { hitDice, offensiveFavorite, sheetCompetences, sheetStatistics } from '../game/runtime/sheet-model';
   import Icon from '../ui/Icon.svelte';
+  import Pencil from '@lucide/svelte/icons/pencil';
   import { api } from '../ui/api';
   import { builderError, readCatalogKinds, readSheet, referenceKey, type CatalogOption, type EntryRef, type Sheet } from './api';
   import AdvancementBuilder from './AdvancementBuilder.svelte';
@@ -31,14 +34,13 @@
   import './game-sheet.css';
   import '../game/runtime/companion.css';
 
-  let {campaignId, characterId, accountId, isDm, revision, people, onBack, onUpdate}: {
+  let {campaignId, characterId, accountId, isDm, revision, people, onUpdate}: {
     campaignId: string;
     characterId: string;
     accountId: string;
     isDm: boolean;
     revision: number;
     people: People;
-    onBack: () => void;
     onUpdate: (clear?: boolean) => void;
   } = $props();
   const uid = $props.id();
@@ -69,12 +71,14 @@
   const scrollByTab: Partial<Record<Tab, number>> = {};
   let theme = $state<'light' | 'dark'>('dark');
   let runtime = $state.raw<RuntimeView | null>(null);
+  let restView = $state.raw<CharacterRests | null>(null);
   let runtimeProblem = $state('');
   let runtimeLoading = $state(true);
   let writing = $state(false);
   let retry: { key: string; id: string; context: RuntimeView } | null = null;
   let vitals = $state<VitalsState>({view: null, ready: false, problem: ''});
   let dialog = $state<'hp' | 'death' | 'death-correction' | 'inspiration' | null>(null);
+  let resumeRest: (() => void) | undefined;
   let effectsOpen = $state(false);
   let statDetail = $state('');
   let resourceDetail = $state<string>();
@@ -99,13 +103,18 @@
   const level = $derived(sheet?.state.level ?? sheet?.evaluation?.levels?.length ?? sheet?.build.classes?.length);
   const isOwner = $derived(!isDm && accountId === sheet?.accountId);
   const lifecycle = $derived(sheet?.lifecycle);
-  const activePortrait = $derived(people.people.find(person => person.activeCharacterId === characterId)?.characterIllustrationUrl);
+  const portraitOwner = $derived(people.people.find(person => person.activeCharacterId === characterId));
+  const activePortrait = $derived(portraitOwner?.characterIllustrationUrl);
+  let retainedFocus = $state<[number,number] | null>(null);
+  const focalPoint = $derived(sheet?.status === 'active' ? portraitOwner?.characterIllustrationFocus : retainedFocus);
+  let illustrationShortcut = $state(0);
+
   const canReadRetainedPortrait = $derived(Boolean(sheet && sheet.status !== 'active' && (isOwner || isDm)));
   const portrait = $derived(portraitFailed ? null : sheet?.status === 'active' ? activePortrait : retainedPortrait);
   const referenceMap = $derived(new Map(sheet?.references.map(pin => [referenceKey(pin), pin])));
   const stats = $derived(sheetStatistics(sheet));
   const competences = $derived(sheetCompetences(sheet));
-  const effects = $derived(sheetEffects(sheet));
+  let effectCount = $state(0);
   const favorites = $derived(runtime?.favorites.map(offensiveFavorite) ?? []);
   const dice = $derived(hitDice(runtime?.resources ?? []));
   const selectedResource = $derived(runtime?.resources.find(resource => resource.id === resourceDetail));
@@ -121,6 +130,9 @@
   const compact = $derived(activeTab !== 'general' || collapsed);
   const historyLabel: Record<string, string> = {
     activated: 'Scheda attivata',
+    'character.effect_applied': 'Effetto applicato',
+    'character.effect_corrected': 'Effetto corretto',
+    'character.effect_ended': 'Effetto terminato',
     'character.death.declare': 'Esito di morte registrato',
     'character.death.reverse': 'Esito di morte revocato',
     'character.death.finalize': 'Morte confermata, scheda archiviata',
@@ -180,9 +192,9 @@
     const request = portraitRequests.begin();
     const campaign = campaignPath(campaignId);
     try {
-      const result = await api<{url: string | null}>(`${campaign}/characters/${encodeURIComponent(characterId)}/illustration`,
+      const result = await api<{url: string | null; focalPoint: [number,number] | null}>(`${campaign}/characters/${encodeURIComponent(characterId)}/illustration`,
         {signal: request.signal});
-      if (request.current() && result.url?.startsWith(`/api/v1${campaign}/people/illustrations/`)) retainedPortrait = result.url;
+      if (request.current() && result.url?.startsWith(`/api/v1${campaign}/people/illustrations/`)) { retainedPortrait = result.url; retainedFocus = result.focalPoint; }
     } catch {
       // The authorized profile remains readable when its optional image is unavailable.
     }
@@ -364,7 +376,13 @@
 
   async function closeVitals() {
     const wasDeath = dialog === 'death' || dialog === 'death-correction';
+    const resume = dialog === 'inspiration' ? resumeRest : undefined;
+    resumeRest = undefined;
     dialog = null;
+    if (resume) {
+      await tick();
+      resume();
+    }
     if (!wasDeath) return;
     await tick();
     if (document.activeElement === document.body || !workspace?.contains(document.activeElement)) {
@@ -375,6 +393,7 @@
   }
 
   function closeOverlays() {
+    resumeRest = undefined;
     dialog = null;
     effectsOpen = false;
     statDetail = '';
@@ -472,12 +491,6 @@
     document.getElementById(uid + '-tab-' + id)?.focus();
   }
 
-  function leave() {
-    if (workspace?.querySelector('[data-builder-writing], [data-pwa-update-blocked] [aria-busy="true"]')) return;
-    if (workspace?.querySelector('[data-pwa-update-blocked]') && !window.confirm('Vuoi tornare all’elenco e scartare le modifiche non salvate?')) return;
-    onBack();
-  }
-
   onDestroy(() => {
     sheetRequests.cancel();
     catalogRequests.cancel();
@@ -499,9 +512,6 @@
 <section class="builder-workspace game-sheet" aria-labelledby={uid + '-title'} bind:this={workspace}
   data-builder-writing={writing ? '' : undefined}>
   <h2 class="sheet-sr-only game-sheet-title" id={uid + '-title'} tabindex="-1" bind:this={heading}>Scheda personaggio</h2>
-  <div class="runtime-sheet-back">
-    <button type="button" class="campaign-back" onclick={leave}><span aria-hidden="true">←</span> Tutti i personaggi</button>
-  </div>
   {#if failure}
     <p class="campaign-problem" role="alert">{failure}</p>
     <div class="campaign-actions"><button type="button" onclick={load}>Riprova</button></div>
@@ -509,11 +519,15 @@
     <p class="campaign-muted" role="status">Apertura scheda…</p>
   {:else}
     <div class="companion-page" class:peril={down} class:general={activeTab === 'general'} class:down
-      class:no-art={!portrait} style:--companion-art={portrait ? `url("${encodeURI(portrait)}")` : undefined}>
+      class:no-art={!portrait} style:--portrait-focus={focalPoint ? `${focalPoint[0]}% ${focalPoint[1]}%` : undefined} style:--companion-art={portrait ? `url("${encodeURI(portrait)}")` : undefined}>
       {#if portrait}
         <div class="body-art" aria-hidden="true" bind:this={bodyArt}><img src={portrait} width="480" height="640" alt="" fetchpriority="high"
           onerror={() => { portraitFailed = true; }} /></div>
         <div class="sheet-fade" aria-hidden="true"></div>
+        {#if isOwner && sheet.status === 'active'}
+          <button type="button" class="portrait-edit" aria-label="Modifica illustrazione" title="Modifica illustrazione"
+            onclick={async () => { await showTab('profile'); illustrationShortcut++; }}><Pencil size={16} aria-hidden="true" /></button>
+        {/if}
       {/if}
       {#if activeTab === 'general'}
         <div class="hero-extended" inert={collapsed} aria-hidden={collapsed}>
@@ -546,10 +560,10 @@
                 <Icon name={tabAtEnd ? 'chevron-left' : 'chevron-right'} size={18}/></button>
             {/if}
             <button type="button" class="effects-command" data-effects-trigger
-              aria-haspopup="dialog" aria-expanded={effectsOpen} aria-label={`Effetti attivi, ${effects.length}`}
+              aria-haspopup="dialog" aria-expanded={effectsOpen} aria-label={`Effetti attivi, ${effectCount}`}
               title="Effetti attivi" onclick={(event) => { event.currentTarget.focus({preventScroll: true}); effectsOpen = true; }}>
               <Icon name="effects" size={23} />
-              {#if effects.length}<span>{effects.length}</span>{/if}
+              {#if effectCount}<span>{effectCount}</span>{/if}
             </button>
           </div>
         </div>
@@ -557,6 +571,11 @@
       <div class="companion-sheet-content" bind:this={content}>
         <div class="sheet-window">
           <div class="sheet-paper">
+            <CharacterRestPanel {campaignId} {characterId} {revision} {onUpdate} bind:view={restView}
+              inspirationFull={runtime ? runtime.inspiration.available && runtime.inspiration.excess : undefined}
+              onManageInspiration={runtime?.capabilities.assignInspiration || runtime?.capabilities.spendInspiration
+                ? resume => {resumeRest = resume; dialog = 'inspiration';} : undefined}
+              resources={runtime?.resources ?? []} sourceLabel={ref => referenceName(ref) ?? ref.entryId} />
             {#if runtimeProblem}<p class="campaign-problem" role="alert">{runtimeProblem}</p>
               <button type="button" class="shell-button" onclick={refreshRuntime}>Ricarica risorse</button>
             {/if}
@@ -602,11 +621,11 @@
                           </ol>
                         </details>
                       {/if}
-                      <GameHistory {campaignId} {characterId} {revision} />
+                      <GameHistory {campaignId} {characterId} {revision} resources={runtime?.resources ?? []} />
                     </div>
                   {:else}
-                    <RuntimeSheetPages page={tab.id} {campaignId} {characterId} {revision} {sheet} {portrait} {people} {isDm}
-                      {isOwner} {onUpdate} {runtime} onCommand={issueRuntimeCommand} {rest} onRest={openRest} hitPoints={hp} />
+                    <RuntimeSheetPages page={tab.id} {illustrationShortcut} {campaignId} {characterId} {revision} {sheet} {portrait} {people} {isDm}
+                      {isOwner} {onUpdate} {runtime} onCommand={issueRuntimeCommand} {rest} onRest={openRest} {restView} />
                   {/if}
                 {/if}
               </div>
@@ -616,7 +635,7 @@
       </div>
     </div>
     {#if down}<div class="death-save-vignette" aria-hidden="true"></div>{/if}
-    <EffectHud open={effectsOpen} {effects} onclose={() => { effectsOpen = false; }} />
+    <SheetEffects {campaignId} {characterId} {revision} {onUpdate} bind:count={effectCount} open={effectsOpen} onclose={() => { effectsOpen = false; }} />
     <RuntimeVitals {campaignId} {characterId} {revision} {onUpdate} healthOpen={dialog === 'hp'}
       deathOpen={dialog === 'death' || dialog === 'death-correction'} preferDeathCorrection={dialog === 'death-correction'} inspirationOpen={dialog === 'inspiration'} onClose={closeVitals}
       onVitals={(state) => { vitals = state; }} inspiration={runtime?.inspiration} canGrantResourceful={runtime?.canGrantResourceful}

@@ -1,0 +1,790 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::http::StatusCode;
+use grimoria_compendium::{
+    builder::EntryRef,
+    hit_points::HitPoints,
+    rests::{hit_die_healing, long_rest_hit_points},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{
+    InspirationGrant, InspirationOrigin, LockedSheet, PrivateState,
+    resources::{
+        self, BalanceChange, Conversion, ConversionId, Pool, RESOURCEFUL, WILD_RESURGENCE,
+        acquired, active_capability, entry_reference, pack_reference, read_reference, rows,
+        same_reference,
+    },
+};
+use crate::platform::{
+    Problem, Result,
+    builder::{runtime_statistics, storage::SheetReference},
+};
+
+pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
+
+mod preparation;
+mod sorcery;
+mod traits;
+pub(super) use preparation::{
+    PreparedSpells, prepare_choices, prepared_spells, refresh_preparation_choice,
+    validate_preparation,
+};
+pub(super) use traits::portent_count;
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(super) enum Choice {
+    SpendHitDice {
+        constitution_modifier: i32,
+        dice: Vec<DiePool>,
+    },
+    RecoverHitDice {
+        limit: u64,
+        dice: Vec<DiePool>,
+    },
+    MeditateForKi {
+        resource_id: Uuid,
+        amount: u64,
+        source: EntryRef,
+    },
+    ConvertWildShape {
+        conversions: Vec<Conversion>,
+        deferred: BTreeSet<Uuid>,
+    },
+    RecoverSorceryPoints {
+        source: EntryRef,
+        resource_id: Uuid,
+        limit: u32,
+    },
+    RecordPortent {
+        count: usize,
+        source: EntryRef,
+    },
+    GrantResourceful {
+        source: EntryRef,
+    },
+    PrepareSpells {
+        classes: Vec<preparation::PreparationPlan>,
+    },
+    AcknowledgePreparation {
+        sources: Vec<PreparationSource>,
+    },
+}
+
+impl Choice {
+    pub(super) fn retain_resources(&mut self, resources: &BTreeSet<Uuid>) -> bool {
+        match self {
+            Self::RecoverSorceryPoints { resource_id, .. }
+            | Self::MeditateForKi { resource_id, .. } => resources.contains(resource_id),
+            Self::SpendHitDice { dice, .. } | Self::RecoverHitDice { dice, .. } => {
+                dice.retain(|die| resources.contains(&die.resource_id));
+                !dice.is_empty()
+            }
+            Self::ConvertWildShape { conversions, .. } => {
+                conversions.retain(|conversion| {
+                    resources.contains(&conversion.from_resource_id)
+                        && resources.contains(&conversion.to_resource_id)
+                });
+                !conversions.is_empty()
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn blocks_next_rest(&self) -> bool {
+        matches!(
+            self,
+            Self::ConvertWildShape { .. }
+                | Self::RecoverHitDice { .. }
+                | Self::SpendHitDice { .. }
+                | Self::RecoverSorceryPoints { .. }
+                | Self::MeditateForKi { .. }
+        )
+    }
+
+    pub(super) fn retain_visible(&mut self, references: &[SheetReference]) -> bool {
+        let visible = |source: &EntryRef| {
+            references
+                .iter()
+                .any(|reference| same_reference(reference, source))
+        };
+        match self {
+            Self::ConvertWildShape { conversions, .. } => {
+                conversions.retain(|conversion| visible(&conversion.source));
+                !conversions.is_empty()
+            }
+            Self::RecordPortent { source, .. }
+            | Self::GrantResourceful { source }
+            | Self::RecoverSorceryPoints { source, .. }
+            | Self::MeditateForKi { source, .. } => visible(source),
+            Self::PrepareSpells { classes } => {
+                classes.retain(|class| visible(&class.class));
+                !classes.is_empty()
+            }
+            Self::AcknowledgePreparation { sources } => {
+                sources.retain(|source| visible(&source.reference));
+                !sources.is_empty()
+            }
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DiePool {
+    pub resource_id: Uuid,
+    pub faces: u8,
+    pub current: u64,
+    pub maximum: u64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PreparationSource {
+    reference: EntryRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(super) enum Resolution {
+    Skip,
+    SpendHitDice {
+        rolls: Vec<DieRoll>,
+    },
+    RecoverHitDice {
+        allocations: Vec<DieAllocation>,
+    },
+    MeditateForKi,
+    ConvertWildShape {
+        conversion_id: ConversionId,
+        from_resource_id: Uuid,
+        #[serde(default)]
+        confirm_turn: bool,
+    },
+    RecoverSorceryPoints {
+        amount: u32,
+    },
+    RecordPortent {
+        results: Vec<u8>,
+    },
+    GrantResourceful,
+    PrepareSpells {
+        changes: Vec<preparation::PreparedSpells>,
+    },
+    AcknowledgePreparation,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct DieRoll {
+    resource_id: Uuid,
+    result: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct DieAllocation {
+    resource_id: Uuid,
+    amount: u32,
+}
+
+pub(super) struct Outcome {
+    pub pending: Vec<Choice>,
+    pub before: Value,
+    pub after: Value,
+}
+
+impl Outcome {
+    pub(super) fn revived(&self) -> bool {
+        self.before["hitPoints"]["current"] == 0
+            && self.after["hitPoints"]["current"]
+                .as_u64()
+                .is_some_and(|hp| hp > 0)
+    }
+}
+
+pub(super) fn edition_for_sheet(configured: Option<&str>, sheet: &LockedSheet) -> RestEdition {
+    if configured.is_none() {
+        let mut classes = rows(&sheet.build["classes"]).peekable();
+        if classes.peek().is_some()
+            && classes.all(|class| {
+                read_reference(class).is_some_and(|reference| {
+                    reference.pack_id == "official.phb-2014"
+                        && reference.pack_version == "1.3.0"
+                        && reference.revision == 3
+                        && reference.entry_id.starts_with("class.phb-2014.")
+                })
+            })
+        {
+            return RestEdition::Legacy;
+        }
+    }
+    RestEdition::parse(configured)
+}
+
+fn hit_points(state: &Value) -> Result<HitPoints> {
+    serde_json::from_value(state["hitPoints"].clone())
+        .map_err(|_| Problem::conflict("I punti ferita della scheda richiedono una verifica."))
+}
+
+fn constitution(sheet: &LockedSheet, references: &[SheetReference]) -> Option<i32> {
+    let stats = runtime_statistics::project(
+        &sheet.mode,
+        &sheet.build,
+        &sheet.state,
+        Some(&sheet.report),
+        references,
+    );
+    let value = stats.values.get("ability.con.modifier")?.value;
+    (value.fract() == 0.0 && (i32::MIN as f64..=i32::MAX as f64).contains(&value))
+        .then_some(value as i32)
+}
+
+pub(super) fn requirements(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &LockedSheet,
+) -> Result<()> {
+    if edition.requires_positive_hp(kind) && hit_points(&sheet.state)?.current == 0 {
+        Err(Problem::new(
+            StatusCode::CONFLICT,
+            "rest_minimum_hp",
+            "Per iniziare questo riposo serve almeno 1 punto ferita.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn dice(pools: &[Pool]) -> impl Iterator<Item = DiePool> {
+    pools.iter().filter_map(|pool| {
+        Some(DiePool {
+            resource_id: pool.id,
+            faces: pool.hit_die_faces()?,
+            current: pool.current,
+            maximum: pool.maximum,
+        })
+    })
+}
+
+fn recover(state: &mut Value, pools: &[Pool], pool: &Pool, amount: u64) -> Result<()> {
+    if amount > 0 {
+        let amount = u32::try_from(amount).map_err(|_| Problem::internal())?;
+        resources::update_balance(pools, state, pool.id, BalanceChange::Recover(amount))?;
+    }
+    Ok(())
+}
+
+fn refresh(
+    kind: RestKind,
+    sheet: &mut LockedSheet,
+    references: &[SheetReference],
+    select: impl Fn(Uuid) -> bool,
+) -> Result<()> {
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+    for pool in pools.iter().filter(|pool| select(pool.id)) {
+        recover(&mut sheet.state, &pools, pool, pool.rest_recovery(kind))?;
+    }
+    Ok(())
+}
+
+fn long_rest_dice(
+    edition: RestEdition,
+    sheet: &mut LockedSheet,
+    pools: &[Pool],
+) -> Result<Option<Choice>> {
+    let dice: Vec<_> = dice(pools)
+        .filter(|pool| pool.maximum > pool.current)
+        .collect();
+    let spent = dice
+        .iter()
+        .map(|pool| pool.maximum - pool.current)
+        .sum::<u64>();
+    let level = sheet.state["level"]
+        .as_u64()
+        .and_then(|level| u32::try_from(level).ok());
+    let Some(limit) = edition
+        .recovered_hit_dice(level, spent)
+        .filter(|&limit| limit > 0)
+    else {
+        return Ok(None);
+    };
+    if limit < spent && dice.len() > 1 {
+        return Ok(Some(Choice::RecoverHitDice { limit, dice }));
+    }
+    for pool in pools.iter().filter(|pool| pool.hit_die_faces().is_some()) {
+        recover(
+            &mut sheet.state,
+            pools,
+            pool,
+            limit.min(pool.maximum.saturating_sub(pool.current)),
+        )?;
+    }
+    Ok(None)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Balance {
+    resource_id: Uuid,
+    current: u64,
+    maximum: u64,
+}
+
+struct Snapshot {
+    points: HitPoints,
+    balances: BTreeMap<Uuid, (u64, u64)>,
+    converted: bool,
+    inspiration: Value,
+    portent: Vec<u8>,
+}
+
+impl Snapshot {
+    fn new(sheet: &LockedSheet, private: &PrivateState, pools: &[Pool]) -> Result<Self> {
+        Ok(Self {
+            points: hit_points(&sheet.state)?,
+            balances: pools
+                .iter()
+                .map(|pool| (pool.id, (pool.current, pool.maximum)))
+                .collect(),
+            converted: private.wild_shape_to_slot_used,
+            inspiration: private.inspiration_history(),
+            portent: private.portent.clone(),
+        })
+    }
+
+    fn changes(&self, other: &Self) -> Value {
+        let resources: Vec<_> = self
+            .balances
+            .iter()
+            .filter(|(id, balance)| other.balances.get(id) != Some(balance))
+            .map(|(&resource_id, &(current, maximum))| Balance {
+                resource_id,
+                current,
+                maximum,
+            })
+            .collect();
+        let mut summary = json!({"resources": resources});
+        if self.points != other.points {
+            summary["hitPoints"] = json!(self.points);
+        }
+        if self.converted != other.converted {
+            summary["wildShapeToSlotUsed"] = json!(self.converted);
+        }
+        if self.inspiration != other.inspiration {
+            summary["inspiration"] = self.inspiration.clone();
+        }
+        if self.portent != other.portent {
+            summary["portent"] = json!(self.portent);
+        }
+        summary
+    }
+
+    fn outcome(self, other: Self, pending: Vec<Choice>) -> Outcome {
+        Outcome {
+            pending,
+            before: self.changes(&other),
+            after: other.changes(&self),
+        }
+    }
+}
+
+pub(super) fn begin(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &mut LockedSheet,
+    private: &mut PrivateState,
+    references: &[SheetReference],
+) -> Result<Outcome> {
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+    let before = Snapshot::new(sheet, private, &pools)?;
+    let mut pending = Vec::new();
+
+    if let Some((pool, source, amount)) = resources::legacy_ki(&sheet.report, references, &pools) {
+        pending.push(Choice::MeditateForKi {
+            resource_id: pool.id,
+            amount,
+            source: entry_reference(source),
+        });
+    }
+
+    let conversions = active_capability(&sheet.report, references, WILD_RESURGENCE)
+        .map(|source| resources::conversions(&pools, source, private.wild_shape_to_slot_used))
+        .unwrap_or_default();
+    let deferred: BTreeSet<_> = conversions
+        .iter()
+        .flat_map(|conversion| [conversion.from_resource_id, conversion.to_resource_id])
+        .collect();
+    if !conversions.is_empty() {
+        pending.push(Choice::ConvertWildShape {
+            conversions,
+            deferred: deferred.clone(),
+        });
+    }
+
+    if kind == RestKind::Short
+        && let Some(choice) = sorcery::offer(sheet, private, references, &pools)
+    {
+        pending.push(choice);
+    }
+    match kind {
+        RestKind::Short if before.points.current < before.points.maximum => {
+            let dice: Vec<_> = dice(&pools).filter(|pool| pool.current > 0).collect();
+            if !dice.is_empty()
+                && let Some(constitution_modifier) = constitution(sheet, references)
+            {
+                pending.push(Choice::SpendHitDice {
+                    constitution_modifier,
+                    dice,
+                });
+            }
+        }
+        RestKind::Short => {}
+        RestKind::Long => {
+            private.sorcerous_restoration_used = false;
+            sheet.state["hitPoints"] = json!(long_rest_hit_points(before.points));
+            if let Some(choice) = long_rest_dice(edition, sheet, &pools)? {
+                pending.push(choice);
+            }
+            if let Some((count, source)) = traits::portent(sheet, references) {
+                pending.push(Choice::RecordPortent {
+                    count,
+                    source: entry_reference(source),
+                });
+            }
+            private.portent.clear();
+            if let Some(source) = active_capability(&sheet.report, references, RESOURCEFUL) {
+                let source = entry_reference(source);
+                if private.inspiration.is_some() && private.excess_inspiration.is_some() {
+                    pending.push(Choice::GrantResourceful { source });
+                } else {
+                    private.grant(InspirationGrant {
+                        origin: InspirationOrigin::Resourceful,
+                        reference: Some(source),
+                    })?;
+                }
+            }
+            if deferred.is_empty() {
+                finish_long_conversion(sheet, private);
+            }
+        }
+    }
+    let sources = traits::preparation_sources(kind, sheet, references);
+    if !sources.is_empty() {
+        pending.push(Choice::AcknowledgePreparation { sources });
+    }
+    refresh(kind, sheet, references, |id| !deferred.contains(&id))?;
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+    Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, pending))
+}
+
+fn finish_long_conversion(sheet: &mut LockedSheet, private: &mut PrivateState) {
+    resources::settle_created_slots(&mut sheet.state);
+    private.wild_shape_to_slot_used = false;
+}
+
+pub(super) fn preview(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &LockedSheet,
+    private: &PrivateState,
+    references: &[SheetReference],
+) -> Result<Outcome> {
+    let sheet = &mut LockedSheet {
+        character_id: sheet.character_id,
+        account_id: sheet.account_id,
+        active: sheet.active,
+        mode: sheet.mode.clone(),
+        revision: sheet.revision,
+        build: sheet.build.clone(),
+        state: sheet.state.clone(),
+        report: sheet.report.clone(),
+    };
+    let private = &mut PrivateState {
+        inspiration: private.inspiration.clone(),
+        excess_inspiration: private.excess_inspiration.clone(),
+        wild_shape_to_slot_used: private.wild_shape_to_slot_used,
+        sorcerous_restoration_used: private.sorcerous_restoration_used,
+        portent: private.portent.clone(),
+        favorites: Default::default(),
+    };
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+    let before = Snapshot::new(sheet, private, &pools)?;
+    let Outcome { pending, .. } = begin(kind, edition, sheet, private, references)?;
+    for choice in pending
+        .iter()
+        .filter(|choice| matches!(choice, Choice::ConvertWildShape { .. }))
+    {
+        resolve(
+            kind,
+            edition,
+            sheet,
+            private,
+            references,
+            choice,
+            Resolution::Skip,
+        )?;
+    }
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+    Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, pending))
+}
+
+pub(super) fn resolve(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &mut LockedSheet,
+    private: &mut PrivateState,
+    references: &[SheetReference],
+    choice: &Choice,
+    resolution: Resolution,
+) -> Result<Outcome> {
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+    let before = Snapshot::new(sheet, private, &pools)?;
+    match (choice, resolution) {
+        (Choice::ConvertWildShape { deferred, .. }, Resolution::Skip) => {
+            if kind == RestKind::Long {
+                finish_long_conversion(sheet, private);
+            }
+            refresh(kind, sheet, references, |id| deferred.contains(&id))?;
+        }
+        (
+            Choice::ConvertWildShape {
+                conversions,
+                deferred,
+            },
+            Resolution::ConvertWildShape {
+                conversion_id,
+                from_resource_id,
+                confirm_turn,
+            },
+        ) => {
+            if conversion_id == ConversionId::SlotToWildShape && !confirm_turn {
+                return Err(Problem::bad(
+                    "Conferma il limite di una conversione in questo turno.",
+                ));
+            }
+            let source = active_capability(&sheet.report, references, WILD_RESURGENCE)
+                .ok_or_else(Problem::missing)?;
+            let allowed = conversions
+                .iter()
+                .any(|row| row.matches(conversion_id, from_resource_id));
+            let current = resources::conversions(&pools, source, private.wild_shape_to_slot_used);
+            current
+                .iter()
+                .find(|row| allowed && row.matches(conversion_id, from_resource_id))
+                .ok_or_else(|| {
+                    Problem::conflict("La conversione non è disponibile con questi saldi.")
+                })?
+                .apply(&pools, &mut sheet.state)?;
+            if conversion_id == ConversionId::WildShapeToSlot {
+                private.wild_shape_to_slot_used = true;
+            }
+            if kind == RestKind::Long {
+                finish_long_conversion(sheet, private);
+            }
+            refresh(kind, sheet, references, |id| deferred.contains(&id))?;
+        }
+        (Choice::SpendHitDice { dice, .. }, Resolution::SpendHitDice { rolls }) => {
+            spend_dice(
+                edition,
+                sheet,
+                references,
+                &pools,
+                dice,
+                rolls,
+                before.points,
+            )?;
+        }
+        (Choice::RecoverHitDice { limit, dice }, Resolution::RecoverHitDice { allocations }) => {
+            allocate_dice(sheet, &pools, dice, *limit, allocations)?;
+        }
+        (
+            Choice::MeditateForKi {
+                resource_id,
+                amount,
+                source,
+            },
+            Resolution::MeditateForKi,
+        ) => {
+            let (pool, feature, recoverable) =
+                resources::legacy_ki(&sheet.report, references, &pools)
+                    .ok_or_else(Problem::missing)?;
+            if *resource_id != pool.id || !same_reference(feature, source) {
+                return Err(Problem::missing());
+            }
+            recover(&mut sheet.state, &pools, pool, recoverable.min(*amount))?;
+        }
+        (
+            Choice::RecoverSorceryPoints {
+                resource_id, limit, ..
+            },
+            Resolution::RecoverSorceryPoints { amount },
+        ) if kind == RestKind::Short => {
+            sorcery::apply(
+                sheet,
+                private,
+                references,
+                &pools,
+                *resource_id,
+                *limit,
+                amount,
+            )?;
+        }
+        (Choice::RecordPortent { count, source }, Resolution::RecordPortent { results }) => {
+            let qualified =
+                traits::portent(sheet, references).is_some_and(|(current_count, pin)| {
+                    current_count == *count && same_reference(pin, source)
+                });
+            if !qualified
+                || results.len() != *count
+                || !results.iter().all(|result| (1..=20).contains(result))
+            {
+                return Err(Problem::bad(
+                    "Registra tutti i risultati naturali dei d20 di Portento.",
+                ));
+            }
+            private.portent = results;
+        }
+        (Choice::GrantResourceful { source }, Resolution::GrantResourceful)
+            if kind == RestKind::Long =>
+        {
+            let pin = active_capability(&sheet.report, references, RESOURCEFUL)
+                .filter(|pin| same_reference(pin, source))
+                .ok_or_else(Problem::missing)?;
+            private.grant(InspirationGrant {
+                origin: InspirationOrigin::Resourceful,
+                reference: Some(entry_reference(pin)),
+            })?;
+        }
+        (Choice::PrepareSpells { classes }, Resolution::PrepareSpells { changes }) => {
+            preparation::apply(sheet, classes, changes)?;
+        }
+        (Choice::AcknowledgePreparation { .. }, Resolution::AcknowledgePreparation)
+        | (_, Resolution::Skip) => {}
+        _ => {
+            return Err(Problem::bad(
+                "La risposta non corrisponde alla scelta del riposo.",
+            ));
+        }
+    }
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+    Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, Vec::new()))
+}
+
+fn spend_dice(
+    edition: RestEdition,
+    sheet: &mut LockedSheet,
+    references: &[SheetReference],
+    pools: &[Pool],
+    offered: &[DiePool],
+    rolls: Vec<DieRoll>,
+    mut points: HitPoints,
+) -> Result<()> {
+    let constitution = constitution(sheet, references).ok_or_else(|| {
+        Problem::conflict("Il modificatore di Costituzione richiede una verifica.")
+    })?;
+    if rolls.is_empty() || rolls.len() > 20 {
+        return Err(Problem::bad(
+            "Registra almeno un tiro dei dadi vita disponibili.",
+        ));
+    }
+    let available: BTreeMap<_, _> = dice(pools).map(|pool| (pool.resource_id, pool)).collect();
+    let mut costs = BTreeMap::<Uuid, u32>::new();
+    for roll in rolls {
+        let pool = available
+            .get(&roll.resource_id)
+            .filter(|pool| {
+                offered
+                    .iter()
+                    .any(|die| die.resource_id == pool.resource_id && die.faces == pool.faces)
+            })
+            .ok_or_else(|| Problem::conflict("Il dado vita selezionato non è disponibile."))?;
+        let spent = costs.entry(pool.resource_id).or_default();
+        *spent += 1;
+        if u64::from(*spent) > pool.current {
+            return Err(Problem::conflict(
+                "I dadi vita disponibili sono insufficienti.",
+            ));
+        }
+        let healing =
+            hit_die_healing(edition, pool.faces, roll.result, constitution).ok_or_else(|| {
+                Problem::bad("Il risultato fisico non rientra nelle facce del dado vita.")
+            })?;
+        points.current = points.current.saturating_add(healing).min(points.maximum);
+    }
+    for (resource_id, amount) in costs {
+        resources::update_balance(
+            pools,
+            &mut sheet.state,
+            resource_id,
+            BalanceChange::Spend(amount),
+        )?;
+    }
+    sheet.state["hitPoints"] = json!(points);
+    Ok(())
+}
+
+fn allocate_dice(
+    sheet: &mut LockedSheet,
+    pools: &[Pool],
+    offered: &[DiePool],
+    limit: u64,
+    allocations: Vec<DieAllocation>,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    let mut total = 0;
+    let amounts: Vec<_> = allocations
+        .into_iter()
+        .map(|row| {
+            let pool = pools
+                .iter()
+                .find(|pool| {
+                    pool.id == row.resource_id
+                        && pool.hit_die_faces().is_some()
+                        && offered.iter().any(|die| {
+                            die.resource_id == pool.id && Some(die.faces) == pool.hit_die_faces()
+                        })
+                })
+                .ok_or_else(|| Problem::conflict("Il dado vita selezionato non è disponibile."))?;
+            let amount = u64::from(row.amount);
+            total += amount;
+            if !seen.insert(pool.id)
+                || amount == 0
+                || amount > pool.maximum.saturating_sub(pool.current)
+                || total > limit
+            {
+                return Err(Problem::bad(
+                    "La distribuzione supera i dadi vita recuperabili.",
+                ));
+            }
+            Ok((pool, amount))
+        })
+        .collect::<Result<_>>()?;
+    if amounts.is_empty() {
+        return Err(Problem::bad(
+            "Indica i dadi vita da recuperare oppure salta la scelta.",
+        ));
+    }
+    for (pool, amount) in amounts {
+        recover(&mut sheet.state, pools, pool, amount)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

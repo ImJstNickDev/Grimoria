@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { declarationParticipants, physicalRolls } from '../src/game/rest/model.ts';
+
+const row = (characterId, short = []) => ({characterId, name: characterId, revision: 3, short, long: []});
+const roster = [row('A'), row('B', [{message: 'Requisito mancante', canOverride: true}]), row('C', [{canOverride: false}])];
+
+test('the declaration uses current participants and only sends a reason where required', () => {
+  assert.deepEqual(declarationParticipants(roster, 'short', ['A','B','removed'], {A:'old',B:' scelta del tavolo '}), [
+    {characterId:'A', expectedRevision:3}, {characterId:'B', expectedRevision:3, overrideReason:'scelta del tavolo'},
+  ]);
+  assert.equal(declarationParticipants(roster, 'short', ['A','B'], {}), null);
+  assert.equal(declarationParticipants(roster, 'short', ['A','C'], {C:'permesso'}), null);
+  assert.equal(declarationParticipants(roster, 'short', [], {}), null);
+});
+
+test('physical dice preserve order and validate the printed faces and available count', () => {
+  assert.deepEqual(physicalRolls(' 1, 8  3 ', 8, 3), [1,8,3]);
+  for (const invalid of ['0','9','3.5','2e1','1 -2','1 2 3 4','x']) {
+    assert.equal(physicalRolls(invalid, 8, 3), null);
+  }
+  assert.deepEqual(physicalRolls('', 8, 3), []);
+});
+
+test('hit dice form preserves each physical result and validates a multiclass recovery budget', async () => {
+  const {choiceResolution} = await import('../src/game/rest/model.ts');
+  const dice = [{resourceId:'wizard',faces:6,current:1,maximum:3},{resourceId:'fighter',faces:10,current:2,maximum:4}];
+  const spend = {kind:'spendHitDice', dice, constitutionModifier:-1};
+  assert.deepEqual(choiceResolution(spend,{wizard:'5',fighter:'8 10'}), {kind:'spendHitDice',rolls:[
+    {resourceId:'wizard',result:5},{resourceId:'fighter',result:8},{resourceId:'fighter',result:10},
+  ]});
+  assert.equal(choiceResolution(spend,{wizard:'7'}), null);
+  const recover = {kind:'recoverHitDice', dice, limit:2};
+  assert.equal(choiceResolution(recover,{wizard:'2',fighter:'1'}), null);
+  assert.deepEqual(choiceResolution(recover,{wizard:'1',fighter:'1'}), {kind:'recoverHitDice',allocations:[
+    {resourceId:'wizard',amount:1},{resourceId:'fighter',amount:1},
+  ]});
+});
+
+test('Portent requires exactly the physical d20 results qualified for this character', async () => {
+  const {choiceResolution} = await import('../src/game/rest/model.ts');
+  const choice = {kind:'recordPortent',count:3};
+  assert.equal(choiceResolution(choice,{portent:'17 19'}), null);
+  assert.equal(choiceResolution(choice,{portent:'17 19 21'}), null);
+  assert.deepEqual(choiceResolution(choice,{portent:'17 19 17'}),{kind:'recordPortent',results:[17,19,17]});
+});
+
+test('the conversion choice requires turn confirmation only when spending a slot', async () => {
+  const {choiceResolution} = await import('../src/game/rest/model.ts');
+  const choice = {kind:'convertWildShape',conversions:[{id:'slotToWildShape',fromResourceId:'slot',toResourceId:'wild'}]};
+  assert.equal(choiceResolution(choice,{from:'slot'}),null);
+  assert.deepEqual(choiceResolution(choice,{from:'slot'},true),
+    {kind:'convertWildShape',conversionId:'slotToWildShape',fromResourceId:'slot',confirmTurn:true});
+  assert.equal(choiceResolution(choice,{from:'removed'},true),null);
+});
+
+test('spell changes respect both class capacity and the one-spell replacement limit', async () => {
+  const {validPreparation} = await import('../src/game/rest/model.ts');
+  assert.equal(validPreparation(['a','b'],['b'],2,1),false);
+  assert.equal(validPreparation(['a','b'],['b','c'],2,1),true);
+  assert.equal(validPreparation(['a','b'],['c','d'],2,1),false);
+  assert.equal(validPreparation(['a','b'],['a','b','c'],2,1),false);
+  assert.equal(validPreparation(['a','b'],['c','d'],2),true);
+});
+
+test('a table exception applies an explicit reason to every selected character', () => {
+  assert.deepEqual(declarationParticipants(roster,'short',['A','B'],{},'Deroga di durata'), [
+    {characterId:'A', expectedRevision:3, overrideReason:'Deroga di durata'},
+    {characterId:'B', expectedRevision:3, overrideReason:'Deroga di durata'},
+  ]);
+  assert.equal(declarationParticipants(roster,'short',['C'],{},'Deroga di durata'),null);
+});
+
+test('Sorcerous Restoration accepts a positive integer within the remaining entitlement', async () => {
+  const {choiceResolution} = await import('../src/game/rest/model.ts');
+  const choice = {kind:'recoverSorceryPoints',limit:3,resourceId:'sorcery'};
+  for (const amount of ['','0','4','1.5']) assert.equal(choiceResolution(choice,{amount}),null);
+  assert.deepEqual(choiceResolution(choice,{amount:'3'}),{kind:'recoverSorceryPoints',amount:3});
+});
+
+test('meditation confirmation has no editable balance or die roll', async () => {
+  const {choiceResolution} = await import('../src/game/rest/model.ts');
+  assert.deepEqual(choiceResolution({kind:'meditateForKi',amount:3,resourceId:'ki'},{amount:'99'}),{kind:'meditateForKi'});
+});
+
+test('Resourceful requests only the authoritative rest grant', async () => {
+  const {choiceResolution} = await import('../src/game/rest/model.ts');
+  assert.deepEqual(choiceResolution({kind:'grantResourceful'},{}),{kind:'grantResourceful'});
+});

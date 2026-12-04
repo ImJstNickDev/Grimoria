@@ -1,0 +1,595 @@
+use std::collections::BTreeSet;
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode},
+    routing::get,
+};
+use grimoria_compendium::{
+    builder::{Contribution, EntryRef, ModifierOperation, RuntimeStatistics},
+    hit_points::{Applicability, DamageType, Defense, DefenseKind},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{PgPool, types::Json as DbJson};
+use uuid::Uuid;
+
+use super::{
+    CommandMeta, GameActor, GameEvent, Tx, begin, changed_for_character, complete, live_session,
+    record_event, require_enrollment, require_session, reserve,
+};
+use crate::platform::{
+    Problem, Result,
+    builder::storage::{SheetReference, append_history, pin_reference, sheet_references},
+    options::require_module_tx,
+};
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new().route(
+        "/api/v1/campaigns/{campaign}/characters/{character}/effects",
+        get(view).post(command),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Modifier {
+    ArmorClass { amount: i32 },
+    Initiative { amount: i32 },
+    Walk { amount: i32 },
+    Speed { amount: i32 },
+    SpeedCap { amount: i32 },
+    Resistance { damage_type: Option<DamageType> },
+    Immunity { damage_type: Option<DamageType> },
+    Vulnerability { damage_type: Option<DamageType> },
+}
+
+impl Modifier {
+    fn valid_declaration(self) -> bool {
+        match self {
+            Self::ArmorClass { amount } | Self::Initiative { amount } => {
+                (-20..=20).contains(&amount) && amount != 0
+            }
+            Self::Walk { amount } => (-300..=300).contains(&amount) && amount != 0,
+            Self::Speed { .. } | Self::SpeedCap { .. } => false,
+            Self::Resistance { .. } | Self::Immunity { .. } | Self::Vulnerability { .. } => true,
+        }
+    }
+
+    fn damage_defense(self) -> Option<Defense> {
+        let (kind, damage_type) = match self {
+            Self::Resistance { damage_type } => (DefenseKind::Resistance, damage_type),
+            Self::Immunity { damage_type } => (DefenseKind::Immunity, damage_type),
+            Self::Vulnerability { damage_type } => (DefenseKind::Vulnerability, damage_type),
+            _ => return None,
+        };
+        Some(Defense {
+            kind,
+            damage_type,
+            applicability: Applicability::Applies,
+        })
+    }
+
+    fn stat_adjustment(self, key: &str) -> Option<(ModifierOperation, i32)> {
+        use ModifierOperation::{Add, Maximum};
+        match self {
+            Self::ArmorClass { amount } if key == "armor.class" => Some((Add, amount)),
+            Self::Initiative { amount } if key == "initiative" => Some((Add, amount)),
+            Self::Walk { amount } if key == "movement.walk" => Some((Add, amount)),
+            Self::Speed { amount } if key.starts_with("movement.") => Some((Add, amount)),
+            Self::SpeedCap { amount } if key.starts_with("movement.") => Some((Maximum, amount)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum QualifiedRule {
+    Shield,
+    Longstrider,
+    Grappled,
+    Restrained,
+}
+
+impl QualifiedRule {
+    fn for_reference(reference: &EntryRef) -> Option<Self> {
+        let edition = match reference.pack_id.as_str() {
+            "official.phb-2014" if reference.pack_version == "1.3.0" => "phb-2014",
+            "official.phb-2024" if reference.pack_version == "1.3.0" => "phb-2024",
+            _ => return None,
+        };
+        let (kind, id) = reference.entry_id.split_once('.')?;
+        let (namespace, slug) = id.split_once('.')?;
+        if namespace != edition {
+            return None;
+        }
+        match (kind, slug, reference.revision) {
+            ("spell", "n-1-shield", 3) => Some(Self::Shield),
+            ("spell", "n-1-longstrider", 3) => Some(Self::Longstrider),
+            ("condition", "condition-grappled", 3) if edition == "phb-2014" => Some(Self::Grappled),
+            ("condition", "condition-grappled", 1) if edition == "phb-2024" => Some(Self::Grappled),
+            ("condition", "condition-restrained", 1) => Some(Self::Restrained),
+            _ => None,
+        }
+    }
+
+    fn modifier(self) -> Modifier {
+        match self {
+            Self::Shield => Modifier::ArmorClass { amount: 5 },
+            Self::Longstrider => Modifier::Speed { amount: 10 },
+            Self::Grappled | Self::Restrained => Modifier::SpeedCap { amount: 0 },
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Effect {
+    id: Uuid,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference: Option<EntryRef>,
+    // Legacy transcription records remain manual until Il Dungeon Master
+    // explicitly applies or corrects the entry as an operational effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    operational: bool,
+    #[serde(default)]
+    concentration: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    declared_modifiers: Vec<Modifier>,
+}
+
+impl Effect {
+    fn rule(&self) -> Option<QualifiedRule> {
+        if !self.operational {
+            return None;
+        }
+        QualifiedRule::for_reference(self.reference.as_ref()?)
+    }
+
+    fn visible_reference<'a>(&self, pins: &'a [SheetReference]) -> Option<&'a SheetReference> {
+        let r = self.reference.as_ref()?;
+        pins.iter().find(|pin| {
+            (
+                pin.pack_id.as_str(),
+                pin.pack_version.as_str(),
+                pin.entry_id.as_str(),
+                pin.revision,
+            ) == (
+                r.pack_id.as_str(),
+                r.pack_version.as_str(),
+                r.entry_id.as_str(),
+                r.revision,
+            )
+        })
+    }
+
+    fn title(&self, pin: Option<&SheetReference>) -> String {
+        if self.reference.is_some() && pin.is_none() {
+            "Effetto riservato".to_owned()
+        } else if !self.name.is_empty() {
+            self.name.clone()
+        } else {
+            pin.map_or_else(|| "Effetto".to_owned(), |pin| pin.name.clone())
+        }
+    }
+
+    fn view(&self, pins: &[SheetReference], active_rules: &mut BTreeSet<QualifiedRule>) -> Value {
+        let pin = self.visible_reference(pins);
+        let hidden = self.reference.is_some() && pin.is_none();
+        let rule = self.rule();
+        let counted = rule.filter(|rule| active_rules.insert(*rule));
+        let modifiers = self
+            .declared_modifiers
+            .iter()
+            .copied()
+            .chain(counted.map(QualifiedRule::modifier));
+        json!({
+            "id":self.id,
+            "name":self.title(pin),
+            "description": if hidden { "" } else { self.description.as_str() },
+            "reference":pin.and(self.reference.as_ref()),
+            "source":pin.map(|pin| format!("{} · {}",pin.source_name,pin.pack_version)),
+            "concentration":self.concentration,
+            "declaredModifiers":self.declared_modifiers,
+            "modifiers":modifiers.collect::<Vec<_>>(),
+            "qualified":rule.is_some(),
+            "qualifiedContributionSuppressed":rule.is_some() && counted.is_none(),
+        })
+    }
+
+    // Public references can later become restricted. The game log records the
+    // movement without catalog labels. Versioned details stay in sheet history.
+    fn event_snapshot(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.reference.is_none().then_some(&self.name),
+            "concentration": self.concentration,
+            "modifiers": self.declared_modifiers.iter().copied()
+                .chain(self.rule().map(QualifiedRule::modifier))
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn decode_effects(effects: Option<&Value>) -> Result<Vec<Effect>> {
+    match effects {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| Problem::internal()),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Vec<Defense>> {
+    Ok(decode_effects(effects)?
+        .iter()
+        .flat_map(|effect| effect.declared_modifiers.iter())
+        .filter_map(|modifier| modifier.damage_defense())
+        .collect())
+}
+
+pub(in crate::platform) fn apply_statistics(
+    statistics: &mut RuntimeStatistics,
+    state: &Value,
+    pins: &[SheetReference],
+) -> Result<()> {
+    let effects = decode_effects(state.get("effects"))?;
+    if effects.is_empty() {
+        return Ok(());
+    }
+
+    for (key, value) in &mut statistics.values {
+        let mut rules = BTreeSet::new();
+        let mut caps = Vec::new();
+        for effect in &effects {
+            let rule = effect.rule().filter(|rule| rules.insert(*rule));
+            let pin = effect.visible_reference(pins);
+            for modifier in effect
+                .declared_modifiers
+                .iter()
+                .copied()
+                .chain(rule.map(QualifiedRule::modifier))
+            {
+                if let Some((operation, amount)) = modifier.stat_adjustment(key) {
+                    let change = Contribution {
+                        source: pin.and(effect.reference.as_ref()).cloned(),
+                        level: None,
+                        operation,
+                        amount: f64::from(amount),
+                        description: effect.title(pin),
+                        applied: true,
+                    };
+                    if operation == ModifierOperation::Maximum {
+                        // Speed caps apply after speed bonuses regardless of application order.
+                        caps.push(change);
+                    } else {
+                        value.apply_runtime_contribution(change);
+                    }
+                }
+            }
+        }
+        for cap in caps {
+            value.apply_runtime_contribution(cap);
+        }
+        if key.starts_with("movement.") && value.value < 0.0 && value.override_value.is_none() {
+            value.apply_runtime_contribution(Contribution {
+                source: None,
+                level: None,
+                operation: ModifierOperation::Minimum,
+                amount: 0.0,
+                description: "Velocità minima".into(),
+                applied: true,
+            });
+        }
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct Sheet {
+    revision: i32,
+    account_id: Uuid,
+    state: Value,
+    playable: bool,
+}
+
+async fn load(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    campaign: Uuid,
+    character: Uuid,
+    write: bool,
+) -> Result<Sheet> {
+    require_module_tx(tx, campaign, "character-builder").await?;
+    let sql = "SELECT s.revision, s.account_id, s.state,
+            c.status='active' AND COALESCE(l.death_state='alive',true) AS playable
+         FROM grimoria.character_sheets s
+         JOIN grimoria.characters c ON (c.campaign_id,c.id)=(s.campaign_id,s.character_id)
+         LEFT JOIN grimoria.character_sheet_lifecycle l ON l.character_id=c.id
+         WHERE s.campaign_id=$1 AND c.id=$2 AND ($3 OR s.account_id=$4)";
+    let lock = if write {
+        " FOR UPDATE OF c,s"
+    } else {
+        " FOR SHARE OF c,s"
+    };
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{sql}{lock}")))
+        .bind(campaign)
+        .bind(character)
+        .bind(actor.is_dm)
+        .bind(actor.account_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(Problem::missing)?)
+}
+
+async fn view(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let sheet = load(&mut tx, &actor, campaign, character, false).await?;
+    let effects = decode_effects(sheet.state.get("effects"))?;
+    let references = if effects.iter().any(|effect| effect.reference.is_some()) {
+        sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?
+    } else {
+        Vec::new()
+    };
+    let session_id = live_session(&mut tx, campaign).await?;
+    let mut active_rules = BTreeSet::new();
+    let response = json!({
+        "revision":sheet.revision,
+        "membershipEpoch":actor.membership_epoch,
+        "sessionId":session_id,
+        "canManage":actor.is_dm && sheet.playable,
+        "effects":effects.iter().map(|effect| effect.view(&references, &mut active_rules)).collect::<Vec<_>>(),
+    });
+    tx.commit().await?;
+    Ok(Json(response))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EffectInput {
+    name: String,
+    description: String,
+    reference: Option<EntryRef>,
+    concentration: bool,
+    modifiers: Vec<Modifier>,
+}
+
+impl EffectInput {
+    fn effect(self, id: Uuid) -> Result<Effect> {
+        let name = self.name.trim().to_owned();
+        let description = self.description.trim().to_owned();
+        let duplicate = self.modifiers.iter().enumerate().any(|(index, modifier)| {
+            self.modifiers[..index].iter().any(|other| {
+                other == modifier
+                    || (std::mem::discriminant(other) == std::mem::discriminant(modifier)
+                        && modifier.damage_defense().is_none())
+            })
+        });
+        if (name.is_empty() && self.reference.is_none())
+            || name.chars().count() > 160
+            || description.chars().count() > 8_000
+            || duplicate
+            || self
+                .modifiers
+                .iter()
+                .any(|modifier| !modifier.valid_declaration())
+        {
+            return Err(Problem::bad(
+                "Nome, descrizione o modificatori dell’effetto non validi.",
+            ));
+        }
+        Ok(Effect {
+            id,
+            name,
+            description,
+            reference: self.reference,
+            operational: true,
+            concentration: self.concentration,
+            declared_modifiers: self.modifiers,
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Operation {
+    Apply {
+        effect: EffectInput,
+    },
+    Correct {
+        effect_id: Uuid,
+        effect: EffectInput,
+    },
+    End {
+        effect_id: Uuid,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Command {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_revision: i32,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_session_id: Option<Uuid>,
+    expected_membership_epoch: Uuid,
+    operation: Operation,
+}
+
+async fn bind_source(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    owner: Uuid,
+    character: Uuid,
+    before: Option<&Effect>,
+    after: &Effect,
+) -> Result<()> {
+    let Some(reference) = after.reference.as_ref() else {
+        return Ok(());
+    };
+    let existing = before.is_some_and(|effect| effect.reference.as_ref() == Some(reference));
+    if existing {
+        return Ok(());
+    }
+    let release: Uuid = sqlx::query_scalar(
+        "SELECT e.release_id FROM grimoria.campaign_catalog_entries e
+         WHERE e.campaign_id=$1
+           AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
+           AND e.kind IN ('spell','condition','feat','feature','trait','effect')
+           AND NOT EXISTS (
+               SELECT FROM grimoria.catalog_references p JOIN grimoria.catalog_releases r
+                 ON r.id=p.release_id
+               WHERE p.campaign_id=$1 AND p.character_id=$6
+                 AND (r.pack_id,r.version,p.entry_id,p.revision)=($2,$3,$4,$5)
+                 AND p.release_id<>e.release_id
+           )",
+    )
+    .bind(campaign)
+    .bind(&reference.pack_id)
+    .bind(&reference.pack_version)
+    .bind(&reference.entry_id)
+    .bind(reference.revision)
+    .bind(character)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| Problem::bad("Fonte dell’effetto non disponibile."))?;
+    pin_reference(tx, campaign, owner, character, release, reference).await
+}
+
+async fn command(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<Command>, JsonRejection>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let Json(input) = input.map_err(|_| Problem::bad("Comando effetti non valido."))?;
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    let sheet = load(&mut tx, &actor, campaign, character, true).await?;
+    if !sheet.playable {
+        return Err(Problem::forbidden());
+    }
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    if let Some(outcome) = reserve(
+        &mut tx,
+        campaign,
+        &actor,
+        &meta,
+        "character.effects",
+        &(character, &input),
+    )
+    .await?
+    {
+        tx.commit().await?;
+        return Ok(Json(outcome));
+    }
+    let session_id = require_session(&mut tx, campaign, input.expected_session_id).await?;
+    if input.expected_revision != sheet.revision {
+        return Err(Problem::new(
+            StatusCode::CONFLICT,
+            "revision_conflict",
+            "La scheda è cambiata. Aggiorna gli effetti e riprova.",
+        ));
+    }
+    let mut effects = decode_effects(sheet.state.get("effects"))?;
+    let (kind, previous, next) = match input.operation {
+        Operation::Apply { effect } => {
+            let effect = effect.effect(Uuid::new_v4())?;
+            effects.push(effect.clone());
+            ("character.effect_applied", None, Some(effect))
+        }
+        Operation::Correct { effect_id, effect } => {
+            let current = effects
+                .iter_mut()
+                .find(|row| row.id == effect_id)
+                .ok_or_else(Problem::missing)?;
+            let effect = effect.effect(effect_id)?;
+            let previous = std::mem::replace(current, effect.clone());
+            ("character.effect_corrected", Some(previous), Some(effect))
+        }
+        Operation::End { effect_id } => {
+            let index = effects
+                .iter()
+                .position(|row| row.id == effect_id)
+                .ok_or_else(Problem::missing)?;
+            ("character.effect_ended", Some(effects.remove(index)), None)
+        }
+    };
+    if let Some(next) = &next {
+        bind_source(
+            &mut tx,
+            campaign,
+            sheet.account_id,
+            character,
+            previous.as_ref(),
+            next,
+        )
+        .await?;
+    }
+    let revision: i32 = sqlx::query_scalar(
+        "UPDATE grimoria.character_sheets
+         SET state=jsonb_set(state,'{effects}',$3), revision=revision+1, updated_at=clock_timestamp()
+         WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",
+    )
+    .bind(campaign).bind(character).bind(DbJson(&effects)).fetch_one(&mut *tx).await?;
+    let event_id = record_event(
+        &mut tx,
+        campaign,
+        &actor,
+        GameEvent {
+            kind,
+            session_id,
+            character_id: Some(character),
+            command_id: Some(meta.command_id),
+            before: json!(previous.as_ref().map(Effect::event_snapshot)),
+            after: json!(next.as_ref().map(Effect::event_snapshot)),
+            disclosure: None,
+        },
+    )
+    .await?;
+    append_history(
+        &mut tx,
+        campaign,
+        character,
+        revision,
+        actor.account_id,
+        kind,
+        json!({"before": previous, "after": next, "gameEventId": event_id}),
+    )
+    .await?;
+    let outcome = json!({"commandId":meta.command_id,"revision":revision,"eventId":event_id});
+    complete(&mut tx, campaign, &actor, &meta, &outcome).await?;
+    changed_for_character(
+        &mut tx,
+        campaign,
+        sheet.account_id,
+        "character.sheet_changed",
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(outcome))
+}

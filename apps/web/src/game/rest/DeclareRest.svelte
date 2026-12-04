@@ -1,0 +1,106 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { latestRequest } from '../../campaigns/view';
+  import { readRoster, restError, restWriter } from './api';
+  import { declarationParticipants, restName, type Roster, type RestKind } from './model';
+  let {campaignId, revision, onUpdate}: {campaignId:string; revision:number; onUpdate:()=>void} = $props();
+  const requests = latestRequest();
+  const writer = restWriter();
+  let roster = $state.raw<Roster | null>(null);
+  let kind = $state<RestKind>('short');
+  let selected = $state<string[]>([]);
+  let reasons = $state<Record<string,string>>({});
+  let confirmed = $state(false);
+  let tableReason = $state('');
+  let busy = $state(false);
+  let loading = $state(false);
+  let problem = $state('');
+  let receipt = $state('');
+  const participants = $derived(declarationParticipants(roster?.participants ?? [], kind, selected, reasons, confirmed ? '' : tableReason));
+  async function load() {
+    const request = requests.begin();
+    loading = true;
+    try {
+      const result = await readRoster(campaignId, request.signal);
+      if (request.current()) roster = result;
+    } catch (error) {
+      if (request.current()) { roster = null; problem = restError(error); }
+    } finally { if (request.current()) loading = false; }
+  }
+  $effect(() => {
+    void revision; void campaignId;
+    untrack(() => void load());
+    return requests.cancel;
+  });
+  async function declare() {
+    if (!roster || !participants || busy || loading || (!confirmed && !tableReason.trim())) return;
+    busy = true;
+    problem = ''; receipt = '';
+    try {
+      const result = await writer.declare(campaignId, roster, kind, participants, confirmed);
+      const n = result.participants.length;
+      receipt = restName[kind] + ' dichiarato per ' + n + (n === 1 ? ' personaggio.' : ' personaggi.');
+      selected = []; reasons = {}; confirmed = false; tableReason = '';
+      onUpdate();
+    } catch (error) { problem = restError(error); await load(); }
+    finally { busy = false; }
+  }
+</script>
+
+<section class="campaign-panel campaign-stack" aria-label="Dichiara un riposo" data-pwa-update-blocked={busy ? '' : undefined}>
+  <h3>Dichiara un riposo</h3>
+  {#if roster}
+    <form class="campaign-stack" aria-busy={busy} onsubmit={event => {event.preventDefault(); void declare();}}>
+      <fieldset disabled={busy}>
+        <legend>Tipo di riposo</legend>
+        <div class="campaign-actions">
+          {#each ['short','long'] as option}
+            <label><input type="radio" name="rest-kind" value={option} bind:group={kind}
+              onchange={() => {confirmed = false; reasons = {}; tableReason = '';}} />{restName[option as RestKind]}</label>
+          {/each}
+        </div>
+      </fieldset>
+      <fieldset disabled={busy}>
+        <legend>Personaggi</legend>
+        {#if roster.participants.length}
+          <div class="campaign-actions">
+            <button type="button" onclick={() => selected = roster!.participants.filter(p => p[kind].every(rule => rule.canOverride)).map(p => p.characterId)}>Seleziona tutti</button>
+            {#if selected.length}<button type="button" onclick={() => selected = []}>Deseleziona tutti</button>{/if}
+          </div>
+          {#each roster.participants as p (p.characterId)}
+            <div class="participant">
+              <label><input type="checkbox" value={p.characterId} bind:group={selected}
+                disabled={p[kind].some(rule => !rule.canOverride) && !selected.includes(p.characterId)} />{p.name}</label>
+              {#each p[kind] as rule}<p class="campaign-muted">{rule.message}</p>{/each}
+              {#if selected.includes(p.characterId) && p[kind].length && p[kind].every(rule => rule.canOverride) && (confirmed || !tableReason.trim())}
+                <label class="reason">Motivo della deroga per {p.name}<input type="text" maxlength="500" required bind:value={reasons[p.characterId]} /></label>
+              {/if}
+            </div>
+          {/each}
+        {:else}<p>Nessun personaggio attivo disponibile.</p>{/if}
+      </fieldset>
+      {#if roster.attestations[kind].length}
+        <ul>{#each roster.attestations[kind] as text}<li>{text}</li>{/each}</ul>
+      {/if}
+      <label><input type="checkbox" disabled={busy} bind:checked={confirmed} />Confermo i requisiti del riposo</label>
+      {#if !confirmed}
+        <label class="reason">Motivo della deroga ai requisiti del tavolo
+          <input type="text" maxlength="500" disabled={busy} bind:value={tableReason} />
+        </label>
+      {/if}
+      <div class="campaign-actions"><button class="campaign-primary" disabled={busy || loading || !participants || (!confirmed && !tableReason.trim())}>Dichiara riposo</button></div>
+    </form>
+  {:else if loading}<p role="status">Caricamento dei partecipanti…</p>
+  {:else}<button type="button" onclick={load}>Ricarica partecipanti</button>{/if}
+  {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+  {#if receipt}<p role="status">{receipt}</p>{/if}
+</section>
+<style>
+  fieldset {border:0; margin:0; padding:0; min-width:0}
+  legend {font-weight:var(--weight-medium); margin-block-end:var(--space-2)}
+  label {display:inline-flex; gap:var(--space-2); align-items:center; min-height:var(--control-min)}
+  input[type='checkbox'],input[type='radio'] {accent-color:var(--accent); width:1.15rem; height:1.15rem}
+  .participant {padding-block:var(--space-1); border-bottom:1px solid var(--border)}
+  .participant p {margin:0 0 var(--space-2)}
+  .reason {display:grid; justify-items:start; margin-bottom:var(--space-2)}
+</style>

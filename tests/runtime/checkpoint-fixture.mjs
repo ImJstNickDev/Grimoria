@@ -22,6 +22,7 @@ export const playwright = playwrightPath
   : await import('../builder/node_modules/playwright-core/index.mjs');
 
 const fixturePath = join(evidence, 'migration-v050.json');
+const baselineRelease = process.env.GRIMORIA_QA_BASELINE_RELEASE ?? '0.5.0';
 
 export async function readBaseline() {
   return JSON.parse(await readFile(fixturePath, 'utf8'));
@@ -62,6 +63,12 @@ async function transcribe(actor, path, ref) {
   transcription.resources.push(
     { id: randomUUID(), kind: 'spellSlot', slotLevel: 1, current: 3, maximum: 4 },
   );
+  if (baselineRelease === '0.5.1') {
+    transcription.resources.push(
+      { id: randomUUID(), kind: 'hitDie', die: 'd8', current: 2, maximum: 5 },
+      { id: randomUUID(), kind: 'hitDie', die: 'd6', current: 1, maximum: 2 },
+    );
+  }
   transcription.references.push(ref(content.pageLight), ref(content.fold), ref('spell.atlante.storm'));
   const ready = await saveDraft(actor, path, draft, {
     name: 'Iria Valcorvo', targetLevel: transcription.level, transcription,
@@ -90,6 +97,11 @@ function requestContext(contexts) {
 }
 
 async function seed(clients) {
+  if (baselineRelease === '0.5.1') {
+    const request = api(await clients.newContext({ baseURL: origin }));
+    const { value: status } = await request('/status');
+    assert.match(status.release.version, /^0\.5\.1(?:$|[-+])/u, 'Use the v0.5.1 server to seed this fixture');
+  }
   const { path, owner, dm, player: transcribed, reconstruction: guided, ref } = await provision(clients, { published: true });
   const secondDm = { username: 'dm-secondo-qa', request: api(await clients.newContext({ baseURL: origin })) };
   secondDm.id = await invite(owner, secondDm.request, path, secondDm.username, 'Il Dungeon Master del Faro', 'dm');
@@ -124,7 +136,7 @@ async function seed(clients) {
   };
   const baseline = { path, campaignName, actors: names, sheets, history, illustration: illustration.url };
   await writeFile(fixturePath, JSON.stringify(baseline, null, 2), { mode: 0o600, flag: 'wx' });
-  console.log('Baseline v0.5.0 acquisita con due schede private, due Dungeon Master e cronologia PF.');
+  console.log(`Baseline v${baselineRelease} acquisita con due schede private, due Dungeon Master e cronologia PF.`);
   await verify(clients);
 }
 
@@ -175,6 +187,7 @@ const action = process.argv[2];
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   assert.ok(process.env.GRIMORIA_PUBLIC_ORIGIN, 'Set GRIMORIA_PUBLIC_ORIGIN for Builder test support');
   assert.ok(['seed', 'verify'].includes(action), 'Usage: node checkpoint-fixture.mjs seed|verify');
+  assert.ok(['0.5.0', '0.5.1'].includes(baselineRelease), 'Use baseline release 0.5.0 or 0.5.1');
   const contexts = [];
   try {
     await (action === 'seed' ? seed : verify)(requestContext(contexts));

@@ -138,6 +138,45 @@ fn spell_list<'a>(
         .collect()
 }
 
+pub struct PreparationOptions<'a> {
+    pub capacity: u64,
+    pub candidates: Vec<(&'a CatalogEntry, u8)>,
+}
+
+/// Use the same scoped catalog list and slot progression used at character creation.
+pub fn preparation_options<'a>(
+    entries: &'a [CatalogEntry],
+    class: &EntryRef,
+    class_level: u8,
+    spellbook: Option<&BTreeSet<EntryRef>>,
+) -> Option<PreparationOptions<'a>> {
+    let catalog = Catalog::new(entries);
+    let owner = catalog.get(class)?;
+    let casting = &owner.data["spellcasting"];
+    let capacity = track_maximum(&catalog, owner, &casting["prepared"], class_level);
+    let ceiling = spell_ceiling(&catalog, owner, casting, class_level);
+    if capacity == 0 || ceiling == 0 {
+        return None;
+    }
+    let book = if casting.get("spellbook").is_some() {
+        Some(spellbook?)
+    } else {
+        None
+    };
+    let candidates = spell_list(&catalog, owner, &casting["list"])
+        .into_iter()
+        .filter(|entry| book.map_or(entry.selectable, |book| book.contains(&entry.reference)))
+        .filter_map(|entry| {
+            let level = spell_level(entry)?;
+            (level > 0 && u64::from(level) <= ceiling).then_some((entry, level))
+        })
+        .collect();
+    Some(PreparationOptions {
+        capacity,
+        candidates,
+    })
+}
+
 pub(super) fn declared_book_choices<'a>(
     catalog: &Catalog<'a>,
     owner: &CatalogEntry,

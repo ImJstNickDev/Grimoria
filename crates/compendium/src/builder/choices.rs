@@ -2236,6 +2236,13 @@ impl<'a> Evaluation<'a> {
             class_levels,
             choices: self.choice_views,
             retained_choices: self.retained,
+            spell_selection_tracks: self
+                .tracks
+                .into_iter()
+                .filter(|(track, _)| {
+                    track.ends_with("/spellbook") || track.ends_with("/spells-prepared")
+                })
+                .collect(),
             replacements: self.replacement_views,
             applied_replacements: self.applied_replacements,
             always_prepared_spells: self

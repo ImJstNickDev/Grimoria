@@ -255,6 +255,22 @@ fn state_reference_paths(state: &Value) -> Vec<String> {
             paths.extend((0..rows.len()).map(|index| format!("/{field}/{index}{suffix}")));
         }
     }
+    for (index, preparation) in state["restPreparedSpells"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        paths.push(format!("/restPreparedSpells/{index}/class"));
+        for field in ["prepared", "baseline"] {
+            if let Some(spells) = preparation[field].as_array() {
+                paths.extend(
+                    (0..spells.len())
+                        .map(|spell| format!("/restPreparedSpells/{index}/{field}/{spell}")),
+                );
+            }
+        }
+    }
     paths
 }
 
