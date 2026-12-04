@@ -283,6 +283,18 @@ pub(super) async fn save_run(
 
 pub(super) type Cursor = (bool, time::OffsetDateTime, Uuid);
 
+#[derive(FromRow)]
+struct StaffRunView {
+    id: Uuid,
+    title: String,
+    revision: i64,
+    revision_id: Option<Uuid>,
+    state: DbJson<Machine>,
+    recipients: Vec<Value>,
+    effects: Vec<Value>,
+    graph: Option<Value>,
+}
+
 pub(super) async fn cursor(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -332,24 +344,42 @@ pub(super) async fn views(
         }
         return Ok(views);
     }
-    let rows:Vec<(Uuid,String,i64,Option<Uuid>,DbJson<Machine>,Vec<Value>,Vec<Value>)>=sqlx::query_as(
-        "SELECT r.id,r.title,r.revision,r.revision_id,r.state,
+    let rows:Vec<StaffRunView>=sqlx::query_as(
+        "SELECT r.id,r.title,r.revision,r.revision_id,
+         CASE WHEN $2 IS NULL THEN r.state - 'trace' ELSE r.state END AS state,
          ARRAY(SELECT jsonb_build_object('participantId',m.character_id,'name',c.name,'revoked',m.revoked)
               FROM grimoria.narrative_run_members m JOIN grimoria.characters c ON c.id=m.character_id
-              WHERE m.run_id=r.id ORDER BY c.name,m.character_id),
+              WHERE m.run_id=r.id ORDER BY c.name,m.character_id) AS recipients,
          CASE WHEN r.simulation_graph IS NOT NULL THEN
              ARRAY(SELECT detail FROM grimoria.narrative_simulation_effects WHERE run_id=r.id ORDER BY position DESC LIMIT 100)
          ELSE ARRAY(SELECT jsonb_build_object('activationId',activation_id,'kind',kind,'outputId',output_id,
                     'recipients',jsonb_agg(character_id ORDER BY character_id)) FROM grimoria.narrative_run_effects
               WHERE run_id=r.id GROUP BY effect_id,activation_id,kind,output_id ORDER BY max(applied_at) DESC LIMIT 100)
-         END FROM grimoria.narrative_runs r
-         WHERE campaign_id=$1 AND ($2::uuid IS NULL OR r.id=$2) AND (simulation_graph IS NULL OR (author_id=$3 AND author_epoch=$4))
+         END AS effects,
+         CASE WHEN $2 IS NOT NULL THEN coalesce(r.simulation_graph,v.content->'experience') END AS graph
+         FROM grimoria.narrative_runs r
+         LEFT JOIN grimoria.narrative_revisions v ON $2 IS NOT NULL AND v.id=r.revision_id
+         WHERE r.campaign_id=$1 AND ($2::uuid IS NULL OR r.id=$2) AND (r.simulation_graph IS NULL OR (r.author_id=$3 AND r.author_epoch=$4))
          AND ($5::boolean IS NULL OR (NOT r.finished,r.created_at,r.id)<($5,$6,$7))
-         ORDER BY finished,created_at DESC,r.id DESC LIMIT $8").bind(campaign).bind(selected).bind(actor.account_id).bind(actor.membership_epoch)
+         ORDER BY r.finished,r.created_at DESC,r.id DESC LIMIT $8").bind(campaign).bind(selected).bind(actor.account_id).bind(actor.membership_epoch)
          .bind(cursor.map(|c|c.0)).bind(cursor.map(|c|c.1)).bind(cursor.map(|c|c.2)).bind(limit).fetch_all(&mut **tx).await?;
     let mut views = Vec::new();
-    for (id, title, revision, source, state, mut recipients, effects) in rows {
+    for StaffRunView {
+        id,
+        title,
+        revision,
+        revision_id: source,
+        state,
+        mut recipients,
+        effects,
+        graph,
+    } in rows
+    {
         let mut view = state.staff_view();
+        if selected.is_some() {
+            view["trace"] = state.staff_trace();
+            view["graph"] = json!(graph);
+        }
         if source.is_none() {
             recipients = state
                 .participants()

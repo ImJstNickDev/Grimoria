@@ -27,6 +27,14 @@ type Actor = game::GameActor;
 const PROGRAM_CHANGED: &str = "narrative.program";
 const LIBRARY_CHANGED: &str = "narrative.library";
 
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
 pub(super) fn routes() -> Router<PgPool> {
     Router::new().nest(
         "/api/v1/campaigns/{campaign}/narrative",

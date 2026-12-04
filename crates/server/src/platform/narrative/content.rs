@@ -1,7 +1,9 @@
+mod editor_layout;
 mod sequence;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) use editor_layout::EditorLayout;
 pub(super) use sequence::Sequence;
 
 use serde::{Deserialize, Serialize};
@@ -70,6 +72,8 @@ pub(super) struct Content {
     pub sequence: Option<Sequence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experience: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_layout: Option<EditorLayout>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -102,6 +106,8 @@ pub(super) struct ContentView {
     sequence: Option<Sequence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     experience: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editor_layout: Option<EditorLayout>,
 }
 
 impl Content {
@@ -140,6 +146,14 @@ impl Content {
             return Err(Problem::bad(
                 "Il grafo richiede una definizione di tipo esperienza.",
             ));
+        }
+        if let Some(layout) = &self.editor_layout {
+            if self.kind != Kind::Experience {
+                return Err(Problem::bad(
+                    "La disposizione richiede una definizione di tipo esperienza.",
+                ));
+            }
+            layout.validate()?;
         }
         match (&self.sequence, self.kind) {
             (Some(sequence), Kind::Sequence) => {
@@ -290,6 +304,7 @@ impl Content {
             references,
             sequence,
             experience: self.experience.filter(|_| actor.is_dm && details),
+            editor_layout: self.editor_layout.filter(|_| actor.is_dm && details),
         })
     }
 }

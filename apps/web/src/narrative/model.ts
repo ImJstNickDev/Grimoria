@@ -37,6 +37,7 @@ export type Content = {
   kind: Kind;
   sequence?: Sequence;
   experience?: Graph;
+  editorLayout?: import('./engine/studio/canvas-model').StudioLayout;
   markdown: string;
   assets: Asset[];
   references: Reference[];
@@ -111,7 +112,7 @@ export type Notice = NoticePolicy & {
 export type Subtab = 'diretta' | 'inventory' | 'chat' | 'library' | 'interactions';
 export function contentPayload(content: Content) {
   if (content.kind === 'experience') {
-    return { title: content.title.trim(), kind: content.kind, experience: content.experience, markdown: '', assetIds: [], references: [] };
+    return { title: content.title.trim(), kind: content.kind, experience: content.experience, ...(content.editorLayout ? { editorLayout: content.editorLayout } : {}), markdown: '', assetIds: [], references: [] };
   }
   return {
     title: content.title.trim(),

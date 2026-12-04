@@ -1,6 +1,6 @@
 # Registro delle primitive narrative v0.5.5
 
-Il [registro v1](../contracts/narrative/registry.v1.json) guida il Block Editor e il validatore del server. Ogni blocco produce un nodo con identificativo stabile, versione della primitiva e parametri. Le uscite sono connessioni nominate. Lo stesso grafo alimenta l’esecuzione reale e la simulazione privata. La matrice copre il registro iniziale. Il lavoro sulla libreria estesa e sulle ulteriori conseguenze resta nelle [issue #394](https://github.com/ImJstNickDev/Grimoria/issues/394) e [#397](https://github.com/ImJstNickDev/Grimoria/issues/397).
+Il [registro v1](../contracts/narrative/registry.v1.json) guida le modalità Blocchi e Nodi e il validatore del server. Ogni blocco produce un nodo con identificativo stabile, versione della primitiva e parametri. Le uscite sono connessioni nominate. Lo stesso grafo alimenta l’esecuzione reale e la simulazione privata. La matrice copre il registro iniziale. Il lavoro sulla libreria estesa e sulle ulteriori conseguenze resta nelle [issue #394](https://github.com/ImJstNickDev/Grimoria/issues/394) e [#397](https://github.com/ImJstNickDev/Grimoria/issues/397).
 
 | Blocco v1 | Categoria | Parametri e ingressi | Uscite e comportamento | Scenari e limiti |
 | --- | --- | --- | --- | --- |
@@ -46,3 +46,16 @@ Il [registro v1](../contracts/narrative/registry.v1.json) guida il Block Editor 
 ## Evidenza nel runtime
 
 I [test del motore](../crates/server/src/platform/narrative/engine/machine/tests.rs) eseguono il compilatore e l’interprete usati dal server. Coprono risposte individuali e convergenza, rivelazione mirata, totale del tiro e CD privata, riconnessione tramite serializzazione dello stato, scadenza e pausa, pareggio e correzione, sostituzione parziale di una sequenza, revoca, espressioni tipizzate e retry. La [prova HTTP sul database migrato](../tests/runtime/narrative-consequence.mjs) verifica l’Ispirazione reale e simulata, il consumo del beneficio, il replay e il recupero di una ricevuta di rivelazione fuori dall’inventario. La qualifica integrata verifica separatamente l’autorizzazione dei comandi, le pubblicazioni reali, i client e la persistenza del server.
+
+## Preset e modelli della v0.5.6
+
+Le dodici primitive restano alla versione 1. I preset seguenti inizializzano parametri modificabili. La matrice dei sette modelli e le istruzioni per provarli si trovano nella [guida a Narrative Studio](narrative-studio.md#iniziare-da-una-storia).
+
+| Primitiva | Preset | Configurazione iniziale |
+| --- | --- | --- |
+| roll | Prova di Percezione, Tiro salvezza su Saggezza | Abilità Percezione CD 15 o salvezza Saggezza CD 13, tiro fisico e CD privata. |
+| prompt | Scelta individuale, Votazione privata | Due strade, avanzamento individuale o voto di gruppo privato modificabile. |
+| reveal | Sigillo arcano, Reveal del Dungeon Master | Messaggio aperto dal giocatore o identità sbloccata dal Dungeon Master. |
+| wait | Conferma del Dungeon Master | Ripresa dal monitor. |
+| publish | Attendi la presentazione, Visione cinematografica | Riferimento da scegliere in Libreria, attesa della timeline, eventuale Live cinematografico. |
+| branch | Confronta il totale del tiro | Confronto con una soglia, variabile di tiro da selezionare. |

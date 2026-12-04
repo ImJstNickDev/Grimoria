@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "grimoria-compendium"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "hex",
  "image",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "grimoria-protocol"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "grimoria-server"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "argon2",
  "axum",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "grimoria-storage"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "sqlx",
  "thiserror",

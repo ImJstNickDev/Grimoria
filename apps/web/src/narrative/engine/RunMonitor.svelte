@@ -12,6 +12,9 @@
     onEarlier?: () => Promise<void>; earlierBusy?: boolean; earlierError?: string;
   } = $props();
   const write = commandWriter();
+  let graphFor = $state('');
+  let graphModule = $state<typeof import('./studio/RunGraph.svelte')>();
+  $effect(() => { if (graphFor && !graphModule) import('./studio/RunGraph.svelte').then(component => graphModule = component); });
   const resolutionLabels: Record<string, string> = { tie: 'Votazione in parità', insufficientVotes: 'Voti validi insufficienti', insufficientParticipants: 'Quorum di partecipazione insufficiente', timeout: 'Tempo scaduto' };
   const waitingLabels: Record<string, string> = { dm: 'Conferma del Dungeon Master', prompt: 'Risposte', reveal: 'Rivelazione', roll: 'Tiri fisici', sequence: 'Riproduzione', effect: 'Conseguenza in corso', duration: 'Timer', event: 'Segnale', condition: 'Condizione', sync: 'Ricongiungimento' };
   const available = $derived(runs.filter((run) => !!run.simulation === simulation));
@@ -105,6 +108,8 @@
           {#if active}<button type="button" disabled={busy} onclick={() => act('cancel')}>Interrompi</button>{/if}
           {#if run.nextWakeAtMs}<span class="ne-clock"><Icon name="activity" size={16} />{new Date(run.nextWakeAtMs).toLocaleTimeString('it')}</span>{/if}
         </div>
+        <button type="button" class="n-link" aria-expanded={graphFor === run.id} onclick={() => graphFor = graphFor === run.id ? '' : run.id}><Icon name="activity" size={17} />{graphFor === run.id ? 'Chiudi grafo' : 'Osserva il grafo'}</button>
+        {#if graphFor === run.id && graphModule}<graphModule.default {campaignId} {run}/>{/if}
         {#if run.paths?.length}
           <ul class="ne-paths">
             {#each run.paths as path (path.id)}

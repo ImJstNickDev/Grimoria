@@ -1,5 +1,6 @@
 mod actions;
 mod projection;
+mod trace;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -414,6 +415,8 @@ pub struct State {
     variables: BTreeMap<String, Value>,
     applied_effects: BTreeSet<String>,
     error: Option<Value>,
+    #[serde(default)]
+    trace: trace::Trace,
     #[serde(skip)]
     events: Vec<Event>,
 }
@@ -481,6 +484,7 @@ impl State {
             variables: initials(Scope::Group),
             applied_effects: BTreeSet::new(),
             error: None,
+            trace: trace::Trace::new(),
             events: Vec::new(),
         };
         state.record("started", None, None, json!({"participants":recipients}));
@@ -829,7 +833,10 @@ impl State {
                 );
                 return;
             }
-            Operation::End => Waiting::Ended,
+            Operation::End => {
+                self.trace.record(&self.paths[&id], None);
+                Waiting::Ended
+            }
         };
         self.paths.get_mut(&id).unwrap().waiting = waiting;
     }
@@ -876,22 +883,22 @@ impl State {
             );
             return;
         };
-        let target = node.ports.get(port).or_else(|| {
+        let target = node.ports.get_key_value(port).or_else(|| {
             if matches!(port, "timeout" | "cancelled")
                 && matches!(node.operation, Operation::Roll(_))
             {
                 node.ports
-                    .get("timeout")
-                    .or_else(|| node.ports.get("failure"))
+                    .get_key_value("timeout")
+                    .or_else(|| node.ports.get_key_value("failure"))
             } else if matches!(port, "timeout" | "abstained" | "declined" | "cancelled")
                 || port.starts_with("option:")
             {
-                node.ports.get("next")
+                node.ports.get_key_value("next")
             } else {
                 None
             }
         });
-        let Some(target) = target else {
+        let Some((actual_port, target)) = target else {
             self.terminal_error(
                 "missing_port",
                 "L’uscita del blocco non è collegata.",
@@ -899,6 +906,7 @@ impl State {
             );
             return;
         };
+        self.trace.record(path, Some((actual_port, target)));
         self.record(
             "advanced",
             Some(id),

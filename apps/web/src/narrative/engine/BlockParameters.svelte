@@ -8,8 +8,8 @@
   import Icon from '../../ui/Icon.svelte';
   import RevealArt from './RevealArt.svelte';
   import { blockOptions, choiceOptions, initialValue, slotTarget, type Block, type Condition, type Graph, type Parameter, type Primitive } from './graph';
-  let { campaignId, graph, people, block, description, onChange }: {
-    campaignId: string; graph: Graph; people: Person[]; block: Block; description: Primitive; onChange: (patch: Record<string, unknown>) => void;
+  let { campaignId, graph, people, block, description, advanced = false, onChange }: {
+    campaignId: string; graph: Graph; people: Person[]; block: Block; description: Primitive; advanced?: boolean; onChange: (patch: Record<string, unknown>) => void;
   } = $props();
   const choiceKinds = ['choice', 'multiple', 'vote'];
   const stats = { ability: abilityLabels, skill: Object.fromEntries(skillLabels.map(([id, , label]) => [id, label])) };
@@ -66,6 +66,7 @@
 
 {#each description.parameters.filter(visible) as field (field.id)}
   {@const value = block.params[field.id] ?? field.default}
+  <div data-parameter={field.id} class="ns-parameter">
   {#if field.type === 'document'}
     <BlockDocument {campaignId} params={block.params} {onChange} />
   {:else if field.type === 'characters'}
@@ -95,7 +96,7 @@
       {#each options as option, index (option.id)}
         {@const populated = slotTarget(graph, { from: block.id, port: 'option:' + option.id })}
         <div class="ne-option-field"><label>Opzione {index + 1}<input maxlength="160" value={option.label} oninput={(event) => updateOption(option.id, event.currentTarget.value)} /></label>
-          <button type="button" aria-label={'Rimuovi opzione ' + (index + 1)} title={populated ? 'Sposta o rimuovi prima il ramo' : 'Rimuovi opzione'} disabled={!!populated} onclick={() => onChange({ options: options.filter((item) => item.id !== option.id) })}><Icon name="x" size={16} /></button>
+          <button type="button" aria-label={'Rimuovi opzione ' + (index + 1)} title={populated ? (advanced ? 'Conserva il ramo come collegamento da riparare' : 'Sposta o rimuovi prima il ramo') : 'Rimuovi opzione'} disabled={!!populated && !advanced} onclick={() => onChange({ options: options.filter((item) => item.id !== option.id) })}><Icon name="x" size={16} /></button>
         </div>
       {/each}
       <button type="button" class="n-link" onclick={() => onChange({ options: [...options, { id: 'opzione-' + newCommandId(), label: '' }] })}><Icon name="plus" size={16} />Aggiungi opzione</button>
@@ -127,5 +128,5 @@
     <label>{field.label}<textarea rows="3" maxlength={field.maxLength} value={typeof value === 'string' ? value : ''} oninput={(event) => onChange({ [field.id]: event.currentTarget.value })}></textarea></label>
   {:else if field.type === 'text'}
     <label>{field.label}<input type="text" maxlength={field.maxLength} value={typeof value === 'string' ? value : ''} oninput={(event) => onChange({ [field.id]: event.currentTarget.value })} /></label>
-  {/if}
+  {/if}</div>
 {/each}
