@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::{Problem, Result, auth, campaigns, events};
 
+pub(in crate::platform) mod concentration;
 pub(in crate::platform) mod effects;
 mod history;
 pub(in crate::platform) mod hp;

@@ -1495,8 +1495,16 @@ async fn runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources(db:
 #[path = "game_hp/offense.rs"]
 mod offense;
 
+#[path = "game_hp/concentration.rs"]
+mod concentration;
 #[path = "game_hp/effects.rs"]
 mod effects;
 
 #[path = "game_hp/equipment.rs"]
 mod equipment;
+#[path = "game_hp/reaction.rs"]
+mod reaction;
+#[path = "game_hp/exhaustion.rs"]
+mod exhaustion;
+#[path = "game_hp/lifecycle.rs"]
+mod lifecycle;

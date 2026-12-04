@@ -95,8 +95,12 @@ pub(crate) struct Duration {
 
 impl Duration {
     pub(crate) fn unanchored(character: Uuid, rounds_remaining: u32) -> Self {
+        Self::unanchored_at(character, Anchor::ActivatorReturn, rounds_remaining)
+    }
+
+    pub(crate) fn unanchored_at(character: Uuid, anchor: Anchor, rounds_remaining: u32) -> Self {
         Self {
-            anchor: Anchor::ActivatorReturn,
+            anchor,
             anchor_participant_id: Uuid::nil(),
             anchor_character_id: Some(character),
             encounter_id: Uuid::nil(),

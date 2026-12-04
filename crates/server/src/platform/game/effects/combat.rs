@@ -66,6 +66,7 @@ impl Effects {
                     tags.no_movement |= condition.blocks_movement();
                     tags.prone |= condition == Condition::Prone;
                 }
+                QualifiedRule::Incapacitated2024 => tags.no_actions = true,
                 QualifiedRule::Stunned2014 => {
                     tags.no_actions = true;
                     tags.no_movement = true;
@@ -75,7 +76,46 @@ impl Effects {
                 _ => {}
             }
         }
+        if self
+            .0
+            .iter()
+            .any(|effect| effect.restrict_movement_and_actions)
+        {
+            tags.no_actions = true;
+            tags.no_movement = true;
+        }
         tags
+    }
+
+    pub(crate) fn breaks_concentration(&self) -> bool {
+        self.0
+            .iter()
+            .filter_map(Effect::rule)
+            .filter_map(QualifiedRule::condition)
+            .any(Condition::prevents_actions)
+    }
+
+    pub(crate) async fn on_ended(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        character: Uuid,
+        changes: &[Change],
+        at_start: bool,
+    ) -> Result<()> {
+        lifecycle::on_end(
+            tx,
+            campaign,
+            character,
+            &mut self.0,
+            changes
+                .iter()
+                .filter(|change| change.kind == "character.effect_ended")
+                .filter_map(|change| change.previous.as_ref())
+                .collect(),
+            at_start,
+        )
+        .await
     }
 
     pub(crate) fn statistics(
@@ -137,7 +177,14 @@ impl Effects {
         let kind = match edit {
             Edit::Correct(_, input) => {
                 let mut after = declared(input, affected)?;
+                if current.exhaustion.is_some() {
+                    return Err(Problem::bad(
+                        "Correggi l’Esaurimento dalla scheda del personaggio.",
+                    ));
+                }
                 after.duration = current.duration.clone();
+                after.concentration_id = current.concentration_id;
+                after.concentration |= after.concentration_id.is_some();
                 *current = after;
                 "character.effect_corrected"
             }
@@ -163,6 +210,11 @@ impl Effects {
                 "character.effect_resumed"
             }
             Edit::End(_) => {
+                if current.exhaustion.is_some() {
+                    return Err(Problem::bad(
+                        "Termina l’Esaurimento dalla scheda del personaggio.",
+                    ));
+                }
                 self.0.remove(index);
                 return Ok(Change {
                     kind: "character.effect_ended",
@@ -190,12 +242,23 @@ impl Effects {
         let mut primary = self.edit(edit)?;
         if changes_definition && let Some(next) = primary.next.as_mut() {
             declarative::hydrate(tx, campaign, character, primary.previous.as_ref(), next).await?;
+            if next
+                .lifecycle
+                .as_ref()
+                .is_some_and(lifecycle::Lifecycle::requires_unarmored)
+            {
+                return Err(Problem::bad(
+                    "Applica la formula di Classe Armatura dalla scheda del bersaglio.",
+                ));
+            }
             let applied = self
                 .0
                 .iter_mut()
                 .find(|e| e.id == next.id)
                 .ok_or_else(Problem::internal)?;
             applied.definition = next.definition.clone();
+            applied.lifecycle = next.lifecycle.clone();
+            applied.restrict_movement_and_actions = next.restrict_movement_and_actions;
         }
         let mut changes = vec![primary];
         changes.extend(
@@ -207,6 +270,10 @@ impl Effects {
                     next: None,
                 }),
         );
+        if let Some(character) = character {
+            self.on_ended(tx, campaign, character, &changes, false)
+                .await?;
+        }
         Ok(changes)
     }
 
@@ -284,6 +351,11 @@ fn declared(mut input: Value, id: Uuid) -> Result<Effect> {
     fields.entry("name").or_insert(json!(""));
     let input: EffectInput =
         serde_json::from_value(input).map_err(|_| Problem::bad("Effetto non valido."))?;
+    if input.exhaustion_level.is_some() || input.concentration_id.is_some() {
+        return Err(Problem::bad(
+            "Applica legami di concentrazione ed Esaurimento dalla scheda.",
+        ));
+    }
     input.effect(id)
 }
 

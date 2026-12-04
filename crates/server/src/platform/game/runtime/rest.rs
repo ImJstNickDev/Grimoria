@@ -24,7 +24,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::storage::{SheetReference, sheet_references},
-    game::{live_session, require_session},
+    game::{effects::exhaustion, live_session, require_session},
     options::require_module_tx,
 };
 
@@ -164,6 +164,7 @@ struct Participant {
     name: String,
     revision: i32,
     edition: RestEdition,
+    needs_exhaustion_recovery_confirmation: bool,
     short: Vec<Requirement>,
     long: Vec<Requirement>,
 }
@@ -217,6 +218,7 @@ async fn roster(
             name: candidate.name,
             revision: sheet.revision,
             edition,
+            needs_exhaustion_recovery_confirmation: exhaustion::needs_sustenance(&sheet.state)?,
             short: checks.short,
             long: checks.long,
         });
@@ -266,6 +268,8 @@ struct ParticipantInput {
     character_id: Uuid,
     expected_revision: i32,
     override_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    exhaustion_recovery_confirmed: bool,
 }
 
 #[derive(Serialize)]
@@ -386,7 +390,14 @@ async fn declare(
         if let Some(legacy_items) = legacy.get("items") {
             sheet.state["items"] = legacy_items.clone();
         }
-        let mut outcome = rest_rules::begin(input.kind, edition, sheet, &mut private, &references)?;
+        let mut outcome = rest_rules::begin_attested(
+            input.kind,
+            edition,
+            sheet,
+            &mut private,
+            &references,
+            selection.exhaustion_recovery_confirmed,
+        )?;
         if let Some(items) = original_items {
             sheet.state["items"] = items;
         }
@@ -443,6 +454,7 @@ async fn declare(
                     json!({
                         "restId":rest_id, "restKind":input.kind, "edition":edition,
                         "requirementsConfirmed":input.requirements_confirmed, "overrideReason":override_reason,
+                        "exhaustionRecoveryConfirmed":selection.exhaustion_recovery_confirmed,
                         "pendingChoices":pending_choices.len(), "expiredChoices":expired_choices,
                     }),
                 )?,

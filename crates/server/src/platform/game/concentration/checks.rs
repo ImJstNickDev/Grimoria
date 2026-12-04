@@ -1,0 +1,319 @@
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn damage_difficulty_is_floored_and_revision_controls_the_upper_bound() {
+        for (edition, damage, expected) in [
+            ("2014", 1, 10),
+            ("2014", 45, 22),
+            ("2014", 87, 43),
+            ("2024", 87, 30),
+            ("2024", 0, 10),
+        ] {
+            assert_eq!(dc(edition, damage), expected);
+        }
+    }
+}
+
+use grimoria_compendium::{
+    builder::{EntryRef, ModifierOperation},
+    hit_points::Mode,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::{End, GameActor, Result, Tx, current, finish, lock};
+use crate::platform::{
+    builder,
+    game::{
+        effects::{BonusDie, CheckScope, bonus_dice},
+        live_session,
+    },
+    narrative_rolls,
+};
+
+fn dc(edition: &str, damage: u64) -> i32 {
+    let difficulty = (damage / 2).max(10);
+    if edition == "2024" {
+        difficulty.min(30) as i32
+    } else {
+        i32::try_from(difficulty).unwrap_or(i32::MAX)
+    }
+}
+
+pub(in crate::platform) struct Damage {
+    pub campaign: Uuid,
+    pub character: Uuid,
+    pub session: Option<Uuid>,
+    pub command: Uuid,
+    pub total: u64,
+    pub incapacitated: bool,
+    pub mode: Mode,
+}
+
+pub(in crate::platform) async fn after_hit_points(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    damage: Damage,
+) -> Result<()> {
+    if damage.total == 0 && !damage.incapacitated {
+        return Ok(());
+    }
+    let Some((id, edition, save_advantage)): Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id,edition,save_advantage FROM grimoria.character_concentrations
+         WHERE campaign_id=$1 AND character_id=$2 AND ended_at IS NULL",
+    )
+    .bind(damage.campaign)
+    .bind(damage.character)
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(());
+    };
+    if damage.incapacitated {
+        finish(
+            tx,
+            actor,
+            End {
+                campaign: damage.campaign,
+                character: damage.character,
+                id,
+                session: damage.session,
+                command: damage.command,
+                reason: "incapacitated",
+                bump_caster: false,
+            },
+        )
+        .await?;
+        return Ok(());
+    }
+    let facts = facts(tx, damage.campaign, damage.character, save_advantage).await?;
+    let Some(roll) = narrative_rolls::request_concentration(
+        tx,
+        actor,
+        narrative_rolls::ConcentrationRoll {
+            campaign: damage.campaign,
+            character: damage.character,
+            session: damage.session,
+            dc: dc(&edition, damage.total),
+            modifier: facts.modifier,
+            mode: facts.mode,
+            bonus_dice: facts.bonus_dice,
+        },
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO grimoria.concentration_checks
+         (campaign_id,character_id,concentration_id,roll_id,damage_command_id,resolution_mode)
+         VALUES($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(damage.campaign)
+    .bind(damage.character)
+    .bind(id)
+    .bind(roll)
+    .bind(damage.command)
+    .bind(match damage.mode {
+        Mode::Automatic => "automatic",
+        Mode::Assisted => "assisted",
+        Mode::Manual => "manual",
+    })
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(in crate::platform) use Damage as ConcentrationDamage;
+
+struct SaveFacts {
+    modifier: Option<f64>,
+    mode: &'static str,
+    bonus_dice: Vec<BonusDie>,
+}
+
+async fn facts(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    mut advantage: bool,
+) -> Result<SaveFacts> {
+    let (owner, mode, build, state, report): (Uuid, String, Value, Value, Option<Value>) =
+        sqlx::query_as(
+            "SELECT account_id,mode,build,state,evaluation
+             FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+        )
+        .bind(campaign)
+        .bind(character)
+        .fetch_one(&mut **tx)
+        .await?;
+    let pins = builder::storage::sheet_references(tx, campaign, owner, false, character).await?;
+    if let Some(report) = &report {
+        advantage |= report["grants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|grant| {
+                let Some(entry): Option<EntryRef> =
+                    serde_json::from_value(grant["benefit"]["entry"].clone()).ok()
+                else {
+                    return false;
+                };
+                grant["benefit"]["kind"] == "entry"
+                    && entry.revision == 1
+                    && matches!(
+                        (entry.pack_id.as_str(), entry.entry_id.as_str()),
+                        ("official.phb-2014", "feat.phb-2014.war-caster")
+                            | ("official.phb-2024", "feat.phb-2024.war-caster")
+                            | ("official.phb-2024", "option.phb-2024.eldritch-mind")
+                            | ("official.tasha", "option.tasha.eldritch-mind")
+                    )
+                    && pins.iter().any(|pin| {
+                        pin.pack_id == entry.pack_id
+                            && pin.pack_version == entry.pack_version
+                            && pin.entry_id == entry.entry_id
+                            && pin.revision == entry.revision
+                    })
+            });
+    }
+    let mut stats =
+        builder::runtime_statistics::project(&mode, &build, &state, report.as_ref(), &pins);
+    super::super::effects::apply_statistics(&mut stats, &state, &pins)?;
+    let base = stats.values.get("saving-throw.con");
+    let situational = stats.values.get("save.concentration");
+    let mut disadvantage = false;
+    for change in base
+        .into_iter()
+        .chain(situational)
+        .flat_map(|stat| &stat.contributions)
+    {
+        if change.applied {
+            advantage |= change.operation == ModifierOperation::Advantage;
+            disadvantage |= change.operation == ModifierOperation::Disadvantage;
+        }
+    }
+    let modifier = base
+        .filter(|_| !stats.unverified_checks.contains("saving-throw.con"))
+        .map(|value| value.value + situational.map_or(0.0, |bonus| bonus.value));
+    Ok(SaveFacts {
+        modifier,
+        bonus_dice: bonus_dice(&state, CheckScope::Save)?,
+        mode: match (advantage, disadvantage) {
+            (true, false) => "advantage",
+            (false, true) => "disadvantage",
+            _ => "normal",
+        },
+    })
+}
+
+/// Take the same lock as damage and termination before taking the roll row.
+pub(in crate::platform) async fn lock_roll(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    roll: Uuid,
+    character: Uuid,
+) -> Result<bool> {
+    let concentration: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.concentration_checks
+         WHERE campaign_id=$1 AND roll_id=$2 AND character_id=$3)",
+    )
+    .bind(campaign)
+    .bind(roll)
+    .bind(character)
+    .fetch_one(&mut **tx)
+    .await?;
+    if concentration {
+        lock(tx, campaign).await?;
+    }
+    Ok(concentration)
+}
+
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform) enum Decision {
+    Retained,
+    Lost,
+}
+
+pub(in crate::platform) struct RollResult {
+    pub campaign: Uuid,
+    pub roll: Uuid,
+    pub character: Uuid,
+    pub command: Uuid,
+    pub total: Option<i32>,
+    pub decision: Option<Decision>,
+    pub was_answered: bool,
+}
+
+pub(in crate::platform) async fn apply_roll(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    answer: RollResult,
+) -> Result<()> {
+    let (id, mode, difficulty, session): (Uuid, String, i32, Option<Uuid>) = sqlx::query_as(
+        "SELECT c.concentration_id,c.resolution_mode,r.dc,r.session_id
+         FROM grimoria.concentration_checks c
+         JOIN grimoria.narrative_rolls r ON (r.campaign_id,r.id)=(c.campaign_id,c.roll_id)
+         WHERE c.campaign_id=$1 AND c.roll_id=$2 AND c.character_id=$3",
+    )
+    .bind(answer.campaign)
+    .bind(answer.roll)
+    .bind(answer.character)
+    .fetch_one(&mut **tx)
+    .await?;
+    let active = current(tx, answer.campaign, answer.character).await? == Some(id);
+    let same_session = live_session(tx, answer.campaign).await? == session;
+    if !active || !same_session {
+        // Il Dungeon Master may correct the historical total, but a historical
+        // change never affects a replacement cast or resurrects ended effects.
+        return if actor.is_dm
+            && answer.was_answered
+            && answer.decision.is_none()
+            && answer.total.is_some()
+        {
+            Ok(())
+        } else {
+            Err(super::stale())
+        };
+    }
+    let decision = answer.decision.or_else(|| match answer.total {
+        None => Some(Decision::Retained), // Il Dungeon Master dismisses the check.
+        Some(total) if mode == "automatic" => Some(if total >= difficulty {
+            Decision::Retained
+        } else {
+            Decision::Lost
+        }),
+        Some(_) => None,
+    });
+    let outcome = decision.map(|decision| match decision {
+        Decision::Retained => "retained",
+        Decision::Lost => "lost",
+    });
+    sqlx::query(
+        "UPDATE grimoria.concentration_checks SET outcome=$3 WHERE roll_id=$1 AND character_id=$2",
+    )
+    .bind(answer.roll)
+    .bind(answer.character)
+    .bind(outcome)
+    .execute(&mut **tx)
+    .await?;
+    if matches!(decision, Some(Decision::Lost)) {
+        finish(
+            tx,
+            actor,
+            End {
+                campaign: answer.campaign,
+                character: answer.character,
+                id,
+                session,
+                command: answer.command,
+                reason: "failedSave",
+                bump_caster: true,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}

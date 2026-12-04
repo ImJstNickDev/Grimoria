@@ -45,6 +45,17 @@ I due obblighi L4 riguardano il contributo numerico di Scudo e il contributo all
 
 Su un clone di prova con i dodici pack del Builder già installati, l’Owner ha installato entrambi i Ravenloft e Il Dungeon Master ha selezionato il lock a quattordici release. Il collaudo ha controllato la ripetizione dell’importazione, il rifiuto del lock senza una dipendenza, la consultazione delle voci pubbliche, il fallback inglese e l’accesso alle voci riservate. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
 
+## Qualifica delle nuove primitive Magia e Condizioni
+
+| Famiglia | Percorso verificato con fixture sintetiche | Casi ancora al tavolo |
+| --- | --- | --- |
+| Concentrazione | Evento di danno, CD per edizione, PF temporanei, scadenza durante turni effettivi, sospensione e rimozione selettiva | Fenomeni ambientali e durate senza conversione qualificata |
+| Reazione prima dei PF | Attesa persistente, dado fisico o dimezzamento dichiarato, costo di reazione e danno residuo atomici | Eventuali rilanci o effetti successivi che richiedono altre risorse o un bersaglio |
+| Effetti | Modificatori numerici, modi di tiro per destinatario, dadi fisici additivi e sottrattivi, conseguenza alla fine | Condizioni che dipendono da distanza, percezione e altre circostanze dichiarate dal tavolo |
+| Esaurimento | Livelli, PF massimi effettivi 2014, penalità 2024, conferma di cibo e acqua 2014 e recupero idempotente | Eccezioni dovute a malattie e incantesimi di resurrezione |
+
+Le prove di runtime sintetiche verificano il comportamento attraverso scheda, combattimento, riposo e RTDungeon. Il rapporto del corpus associa a ogni obbligo il livello dimostrabile per le revisioni e i digest verificati. [Magia e condizioni](magic-conditions.md) · [Test PF e runtime](../crates/server/tests/game_hp.rs)
+
 ## Riprodurre l’audit
 
 Serve Python 3.11 o successivo e la CLI `grimoria-compendium` compilata con `cargo build --locked -p grimoria-compendium --bin grimoria-compendium`. Lo script pubblico accetta gli indici con i percorsi relativi alla radice degli archivi, la configurazione secondo lo schema v1 e le prove secondo `#/$defs/proofs`. `--artifact-root` indica la radice locale degli artefatti di qualifica e dell’inventario legacy. I file sono risolti sotto questa radice e verificati col digest del manifest. Accetta `--index` più volte per indici complementari nello stesso lock. `--history` aggiunge una fotografia precedente alla dashboard; si può ripetere per più fotografie. Gli input con la stessa fotografia, configurazione, evidenza e storico producono gli stessi file. [Audit v1](../scripts/rules_coverage.py)

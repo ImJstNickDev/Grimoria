@@ -10,6 +10,42 @@ Quando una circostanza si verifica al tavolo, il giocatore può attestarla. Un m
 
 Il giocatore può indicare sé stesso, un partecipante visibile o una descrizione del tavolo. Il Dungeon Master riceve un riepilogo privato, che raccoglie i risultati fisici man mano che arrivano. Il Dungeon Master applica danni, cure ed effetti con i rispettivi comandi. Un incantesimo con più bersagli può mantenere più effetti attraverso un’unica concentrazione.
 
+## Dal libro alla risoluzione
+
+1. Apri **Magia** sulla scheda e scegli l’incantesimo. Nel dettaglio trovi la fonte, le componenti, il tempo di lancio, la portata e la durata.
+2. Scegli **Lancia incantesimo**. I modi proposti dipendono dalle acquisizioni e dalla preparazione di quella scheda. Due fonti possono usare saldi o caratteristiche differenti per il medesimo incantesimo. Lo slot ordinario si sceglie per cerchia. La Pact Magic conserva la propria riserva.
+3. Controlla la formula, il costo e il saldo previsto. Puoi indicare un personaggio conosciuto, una creatura dell’incontro visibile, un’area o una descrizione del tavolo. Per una componente specifica registrata nell’inventario, scegli l’istanza che intendi usare. Un focus equipaggiato può sostituire i materiali previsti dalla fonte. L’uso effettivo della mano e della voce si attesta al tavolo.
+4. Annulla, salva la bozza o conferma. Una bozza conserva la scelta per la riconnessione. Alla conferma il server controlla di nuovo fonte, saldi, inventario, turno e concentrazione. Una scelta divenuta obsoleta richiede una nuova anteprima.
+5. Tira fisicamente i dadi e comunica il risultato. Il Dungeon Master può aprire il riepilogo privato del lancio, decidere l’esito e usare il comando di danno, cura o applicazione di un effetto sul bersaglio.
+
+Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel libro anche quando la preparazione ordinaria non lo comprende. Il giocatore attesta il tempo aggiuntivo trascorso al tavolo. Una bacchetta con cariche proprie indica i livelli autorizzati e i rispettivi costi. I materiali con valore minimo si verificano sul bene, senza addebitare quel valore al portamonete.
+
+## Intervento prima della risoluzione
+
+Un lancio che richiede una finestra di intervento passa dalla bozza all’annuncio. L’annuncio impegna il lancio, il costo del turno e le risorse. Il Dungeon Master indica sulla scheda del possibile reagente l’evento osservato. Per un lancio digitale seleziona l’intenzione annunciata. Per un lancio avvenuto al tavolo indica il livello originario.
+
+Il giocatore riceve un’opportunità privata, può rinunciare oppure scegliere la modalità del proprio incantesimo di reazione. Un intervento alla CA applica l’effetto con la sua fonte fino all’inizio del prossimo turno dell’attivatore. Un’interruzione può avvenire per livello, prova di caratteristica o tiro salvezza del bersaglio. Il Dungeon Master registra il totale fisico nel caso che richiede un tiro. Il costo del lancio originario segue il profilo della reazione acquisita. Un’opportunità rimasta senza risposta scade dopo cinque minuti. Il Dungeon Master può ritirarla prima per proseguire.
+
+Per un colpo fisico già deciso al tavolo, Il Dungeon Master può registrare direttamente il danno finale. Il percorso assistito conserva il danno originario e l’opportunità di ridurlo prima dei PF. Un nuovo invio con lo stesso identificatore rilegge l’esito consolidato.
+
+## Concentrazione, effetti e danno
+
+La concentrazione conserva l’identità del lancio, la fonte fissata e l’edizione applicabile. La sostituzione richiede conferma. Il giocatore può terminarla dalla scheda secondo i permessi di campagna. Il Dungeon Master può collegare più effetti alla stessa concentrazione, anche su bersagli diversi. La fine della concentrazione rimuove solo le istanze collegate. La fine o la correzione di una singola istanza lascia attive quelle indipendenti.
+
+Un evento di danno genera un tiro salvezza fisico di Costituzione su RTDungeon quando rimane un danno positivo dopo riduzioni e difese. Il totale include la parte assorbita dai PF temporanei. Più componenti dello stesso evento concorrono a un’unica CD. La CD è il maggiore valore tra 10 e metà del danno arrotondata per difetto, con un tetto di 30 nel profilo 2024. Il Dungeon Master vede la CD e l’esito suggerito. In modalità automatica il fallimento termina la concentrazione. Nelle modalità assistita e manuale l’esito resta una decisione del Dungeon Master. Una correzione storica del totale non riattiva gli effetti terminati. Le richieste appartengono alla sessione e all’istanza del lancio che le ha generate.
+
+Il conteggio delle durate convertibili in round segue il ritorno del personaggio nel combattimento. La fine dell’incontro sospende il residuo. Il Dungeon Master può riprenderlo nel turno del personaggio. Le durate contestuali e quelle senza conversione qualificata dipendono dalla decisione al tavolo.
+
+Il Dungeon Master può proporre una reazione qualificata prima di applicare il danno. L’offerta conserva evento, sessione, revisione della scheda e disponibilità del turno. Il destinatario può rinunciare o dichiarare il totale fisico pertinente. Chi accetta paga una sola reazione e applica il danno residuo nella stessa transazione. La riduzione segue l’ordine dei componenti dichiarati dal Dungeon Master, poi si applicano le difese e si aggiornano i PF. L’attesa lascia i PF invariati. Sessione, turno, revisione e scadenza rendono inutilizzabili le offerte obsolete. Quando il danno scende a zero, la capacità può indicare una conseguenza successiva da verificare al tavolo.
+
+Gli effetti operativi possono contribuire alle statistiche, vincolare azioni e movimento, aggiungere dadi fisici al tiro o lasciare una conseguenza alla fine. Le formule alternative di CA rispettano la condizione di applicazione della fonte e lo scudo. Un effetto che richiede assenza di armatura termina quando il bersaglio ne indossa una. Il Dungeon Master gestisce le condizioni che dipendono dalla percezione di un bersaglio, dal tipo di attacco o da un altro fatto al tavolo.
+
+## Esaurimento e riposo
+
+L’Esaurimento opera dalla fonte di condizione qualificata e da un livello esplicito da 1 a 6. Il profilo 2014 applica progressivamente svantaggio, riduzione delle velocità e dimezzamento dei PF massimi. Il profilo 2024 riduce i modificatori dei tiri d20 e la velocità. Il livello 6 apre il percorso di morte della scheda. Il Dungeon Master corregge i livelli dalla scheda, anche durante la verifica della morte.
+
+Il riposo lungo riduce di uno il livello qualificato. Il profilo 2014 richiede la conferma di cibo e acqua per il singolo partecipante. Il livello precedente resta valido quando la conferma manca. Il recupero conserva i PF massimi di base e ricalcola il limite effettivo dopo la variazione. I vecchi effetti trascritti acquistano meccanica quando Il Dungeon Master seleziona la fonte qualificata e registra un livello. I casi che dipendono da malattie, resurrezione e condizioni specifiche del tavolo restano nel registro delle eccezioni.
+
 ## Qualifica della selezione
 
 Il censimento verifica le singole revisioni dei quattordici pack. Le prove dei manuali restano nel repository privato. Ogni nuova primitiva richiede una ricerca sistematica degli altri contenuti applicabili, la codifica dei casi verificati e la registrazione delle eccezioni. Il confronto storico separa il riesame delle entità dalla maturità dei loro obblighi. [Milestone Magic & Conditions](https://github.com/ImJstNickDev/Grimoria/milestone/28)

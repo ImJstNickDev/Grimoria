@@ -7,6 +7,7 @@ export const rollTypes = {
 } as const;
 export type RollKind = keyof typeof rollTypes;
 export const advantages = { normal: 'Normale', advantage: 'Vantaggio', disadvantage: 'Svantaggio' } as const;
+export type PhysicalDie = {count: number; sides: number; sign: 'add' | 'subtract'};
 export type RollPerson = {
   characterId: string;
   name: string;
@@ -18,6 +19,10 @@ export type RollPerson = {
   deliveredAt?: string | null;
   readAt?: string | null;
   suggestedSuccess?: boolean | null;
+  mode?: keyof typeof advantages;
+  bonusDice?: PhysicalDie[];
+  concentrationOutcome?: 'retained' | 'lost' | null;
+  concentrationActive?: boolean;
 };
 export type Roll = {
   id: string;
@@ -30,6 +35,7 @@ export type Roll = {
   publicDc: boolean;
   deadline: string | null;
   createdAt: string;
+  reason?: 'concentration';
   sessionId: string | null;
   recipients: RollPerson[];
 };

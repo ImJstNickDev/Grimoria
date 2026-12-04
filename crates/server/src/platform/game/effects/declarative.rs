@@ -200,10 +200,14 @@ pub(in crate::platform) fn attach_activation(
         reference: Some(reference.clone()),
         operational: true,
         concentration: false,
+        concentration_id: None,
         declared_modifiers: vec![],
         condition: None,
         duration,
         definition: Some(definition.clone()),
+        exhaustion: None,
+        lifecycle: None,
+        restrict_movement_and_actions: false,
     });
     state["effects"] = json!(effects);
     Ok(id)
@@ -240,7 +244,11 @@ pub(in crate::platform) fn active_activations(
 }
 
 pub(in crate::platform) fn activation_incapacitated(state: &Value) -> Result<bool> {
-    Ok(incapacitated(&decode_effects(state.get("effects"))?))
+    let effects = decode_effects(state.get("effects"))?;
+    Ok(incapacitated(&effects)
+        || effects
+            .iter()
+            .any(|effect| effect.restrict_movement_and_actions))
 }
 
 fn incapacitated(effects: &[Effect]) -> bool {
@@ -271,6 +279,18 @@ pub(super) fn end_incompatible(effects: &mut Vec<Effect>) -> Vec<Effect> {
     ended
 }
 
+pub(super) fn applied_definition(data: Value) -> Result<Definition> {
+    let definition: Definition = serde_json::from_value(data)
+        .map_err(|_| Problem::bad("Definizione di regola non valida."))?;
+    definition.validate().map_err(Problem::bad)?;
+    if definition.trigger != Trigger::EffectApplied {
+        return Err(Problem::bad(
+            "Questa capacità richiede il comando di attivazione.",
+        ));
+    }
+    Ok(definition)
+}
+
 pub(super) async fn hydrate(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -284,31 +304,26 @@ pub(super) async fn hydrate(
     let previous = before.filter(|old| old.reference.as_ref() == Some(reference));
     if let Some(old) = previous.filter(|old| old.operational) {
         next.definition = old.definition.clone();
+        next.lifecycle = old.lifecycle.clone();
+        next.restrict_movement_and_actions = old.restrict_movement_and_actions;
     } else {
         // A transcribed effect becomes operational on confirmation, possibly after its pack
         // has left the campaign lock. In that case the existing sheet pin selects the release.
         let pinned_character = previous.and(character);
-        let data:Option<Value>=sqlx::query_scalar(
+        let data: Option<(Option<Value>,Option<Value>)> = sqlx::query_as(
             "WITH source AS (
                 SELECT e.release_id, 1 AS priority FROM grimoria.campaign_catalog_entries e
                 WHERE e.campaign_id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
                 UNION ALL
                 SELECT p.release_id, 0 FROM grimoria.catalog_references p JOIN grimoria.catalog_releases r ON r.id=p.release_id
                 WHERE p.campaign_id=$1 AND p.character_id=$6 AND (r.pack_id,r.version,p.entry_id,p.revision)=($2,$3,$4,$5)
-            ) SELECT e.entry->'data'->'rules' FROM source s JOIN grimoria.catalog_entry_details e
+            ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}' FROM source s JOIN grimoria.catalog_entry_details e
               ON e.release_id=s.release_id AND e.entry_id=$4 AND e.revision=$5 ORDER BY s.priority LIMIT 1")
             .bind(campaign).bind(&reference.pack_id).bind(&reference.pack_version).bind(&reference.entry_id)
-            .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?.flatten();
-        if let Some(data) = data {
-            let definition: Definition = serde_json::from_value(data)
-                .map_err(|_| Problem::bad("Definizione di regola non valida."))?;
-            definition.validate().map_err(Problem::bad)?;
-            if definition.trigger != Trigger::EffectApplied {
-                return Err(Problem::bad(
-                    "Questa capacità richiede il comando di attivazione.",
-                ));
-            }
-            next.definition = Some(definition);
+            .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?;
+        if let Some((rules, effect)) = data {
+            next.definition = rules.map(applied_definition).transpose()?;
+            next.lifecycle = effect.map(lifecycle::definition).transpose()?;
         }
     }
     if next.definition.is_some() && next.condition.is_some() {

@@ -11,6 +11,7 @@
   let selected = $state<string[]>([]);
   let reasons = $state<Record<string,string>>({});
   let confirmed = $state(false);
+  let sustained = $state<Record<string, boolean>>({});
   let tableReason = $state('');
   let busy = $state(false);
   let loading = $state(false);
@@ -37,10 +38,12 @@
     busy = true;
     problem = ''; receipt = '';
     try {
-      const result = await writer.declare(campaignId, roster, kind, participants, confirmed);
+      const members = participants.map(selection => kind === 'long' && sustained[selection.characterId]
+        ? {...selection, exhaustionRecoveryConfirmed: true} : selection);
+      const result = await writer.declare(campaignId, roster, kind, members, confirmed);
       const n = result.participants.length;
       receipt = restName[kind] + ' dichiarato per ' + n + (n === 1 ? ' personaggio.' : ' personaggi.');
-      selected = []; reasons = {}; confirmed = false; tableReason = '';
+      selected = []; reasons = {}; confirmed = false; sustained = {}; tableReason = '';
       onUpdate();
     } catch (error) { problem = restError(error); await load(); }
     finally { busy = false; }
@@ -56,7 +59,7 @@
         <div class="campaign-actions">
           {#each ['short','long'] as option}
             <label><input type="radio" name="rest-kind" value={option} bind:group={kind}
-              onchange={() => {confirmed = false; reasons = {}; tableReason = '';}} />{restName[option as RestKind]}</label>
+              onchange={() => {confirmed = false; reasons = {}; sustained = {}; tableReason = '';}} />{restName[option as RestKind]}</label>
           {/each}
         </div>
       </fieldset>
@@ -72,6 +75,10 @@
               <label><input type="checkbox" value={p.characterId} bind:group={selected}
                 disabled={p[kind].some(rule => !rule.canOverride) && !selected.includes(p.characterId)} />{p.name}</label>
               {#each p[kind] as rule}<p class="campaign-muted">{rule.message}</p>{/each}
+              {#if kind === 'long' && selected.includes(p.characterId) && p.needsExhaustionRecoveryConfirmation}
+                <label><input type="checkbox" bind:checked={sustained[p.characterId]} />
+                  Ha mangiato e bevuto · riduci l’Esaurimento 2014</label>
+              {/if}
               {#if selected.includes(p.characterId) && p[kind].length && p[kind].every(rule => rule.canOverride) && (confirmed || !tableReason.trim())}
                 <label class="reason">Motivo della deroga per {p.name}<input type="text" maxlength="500" required bind:value={reasons[p.characterId]} /></label>
               {/if}

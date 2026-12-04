@@ -73,8 +73,10 @@
     cancelled: 'Annullata',
     expired: 'Scaduta',
   };
-  async function submit(action: 'answer' | 'correct' | 'cancel', r: RollPerson) {
-    if (busy || (action !== 'cancel' && !Number.isSafeInteger(value))) return;
+  async function submit(action: 'answer' | 'correct' | 'cancel', r: RollPerson,
+      concentrationOutcome?: 'retained' | 'lost') {
+    const total = concentrationOutcome && active !== r.characterId ? r.total : value;
+    if (busy || (action !== 'cancel' && !Number.isSafeInteger(total))) return;
     if (action === 'cancel' && !window.confirm('Annullare la richiesta per ' + r.name + '?')) return;
     busy = true;
     error = '';
@@ -83,7 +85,8 @@
       await write(campaignId, '/rolls/' + roll.id + '/' + r.characterId, 'PUT', epoch, {
         expectedRevision: r.revision,
         action,
-        total: action === 'cancel' ? undefined : value,
+        total: action === 'cancel' ? undefined : total,
+        concentrationOutcome,
       });
       clear();
       status = action === 'cancel' ? 'Richiesta annullata.' : 'Totale registrato.';
@@ -106,7 +109,7 @@
   </header>
   {#if roll.instructions}<p class="n-prose n-plain">{roll.instructions}</p>{/if}
   <p class="n-roll-mode">
-    {advantages[roll.mode]}{roll.dc != null ? ' · CD ' + roll.dc : ''}{roll.deadline
+    {#if roll.recipients.every(r => !r.mode)}{advantages[roll.mode]}{/if}{roll.dc != null ? ' · CD ' + roll.dc : ''}{roll.deadline
       ? ' · Scade ' + campaignDate.format(new Date(roll.deadline))
       : ''}
   </p>
@@ -114,6 +117,15 @@
     <div class="n-roll-recipient">
       {#if isDm}<strong>{r.name}</strong>{/if}
       <p>{states[r.status]}{r.total != null ? ' · Totale ' + r.total : ''}</p>
+      {#if roll.recipients.some(person => person.mode)}<small>{advantages[r.mode ?? roll.mode]}</small>{/if}
+      {#if r.concentrationOutcome}<small>{r.concentrationOutcome === 'retained'
+        ? 'Concentrazione mantenuta' : 'Concentrazione interrotta'}</small>{/if}
+      {#if isDm && r.status === 'answered' && r.concentrationActive && active !== r.characterId}
+        <div class="n-actions">
+          <button type="button" disabled={busy} onclick={() => submit('correct', r, 'retained')}>Mantieni la concentrazione</button>
+          <button type="button" disabled={busy} onclick={() => submit('correct', r, 'lost')}>Interrompi la concentrazione</button>
+        </div>
+      {/if}
       {#if isDm && r.status === 'pending'}<small>
           {r.readAt ? 'Aperta' : r.deliveredAt ? 'Consegnata' : 'Inviata'}
         </small>{/if}
@@ -121,6 +133,9 @@
         Modificatore {#if r.modifier == null}da verificare al tavolo{:else}<strong>
             {signed(r.modifier)}
           </strong>{/if}
+        {#each r.bonusDice ?? [] as die}
+          <strong>{die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}</strong>
+        {/each}
       </div>
       {#if isDm && typeof r.suggestedSuccess === 'boolean'}<small>
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
@@ -148,7 +163,7 @@
         </div>
       {:else}
         <div class="n-actions">
-          {#if (!isDm && r.status === 'pending') || (isDm && r.status === 'answered')}<button
+          {#if (!isDm && r.status === 'pending') || (isDm && (r.status === 'answered' || (r.status === 'pending' && roll.reason === 'concentration')))}<button
               type="button"
               onclick={() => edit(r)}
             >

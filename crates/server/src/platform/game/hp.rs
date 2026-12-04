@@ -24,6 +24,8 @@ use super::{
 };
 use crate::platform::{Problem, Result, options::require_module_tx};
 
+mod reaction;
+
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route(
@@ -34,6 +36,7 @@ pub(super) fn routes() -> Router<PgPool> {
             "/api/v1/campaigns/{campaign}/characters/{character}/hp/preview",
             post(preview),
         )
+        .merge(reaction::routes())
 }
 
 #[derive(Serialize)]
@@ -264,6 +267,8 @@ struct HpContext<'a> {
     character: CharacterAccess,
     revision: i32,
     hit_points: HitPoints,
+    base_maximum: u32,
+    effect_rows: Option<Value>,
     life: Life,
     rules: Rules,
 }
@@ -278,14 +283,28 @@ impl<'a> HpContext<'a> {
     ) -> Result<Self> {
         let (mut tx, actor) = begin_mechanics(pool, headers, campaign).await?;
         require_module_tx(&mut tx, campaign, "character-builder").await?;
+        if write {
+            super::concentration::lock(&mut tx, campaign).await?;
+        }
+        Self::with_actor(tx, actor, campaign, character, write).await
+    }
+
+    async fn with_actor(
+        mut tx: Transaction<'a, Postgres>,
+        actor: GameActor,
+        campaign: Uuid,
+        character: Uuid,
+        write: bool,
+    ) -> Result<Self> {
         let lock = if write {
             "FOR UPDATE OF c, s"
         } else {
             "FOR SHARE OF c, s"
         };
-        let (account_id, active, revision, DbJson(hit_points)): (Uuid, bool, i32, DbJson<HitPoints>) =
-            sqlx::query_as(AssertSqlSafe(format!(
-                "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints'
+        let (account_id, active, revision, DbJson(mut hit_points), effect_rows): (
+            Uuid, bool, i32, DbJson<HitPoints>, Option<Value>,
+        ) = sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints', s.state -> 'effects'
                  FROM grimoria.characters c
                  JOIN grimoria.character_sheets s ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
                  WHERE c.campaign_id = $1 AND c.id = $2 AND ($3 OR c.account_id = $4)
@@ -319,6 +338,10 @@ impl<'a> HpContext<'a> {
         .bind(campaign)
         .fetch_one(&mut *tx)
         .await?;
+        let base_maximum = hit_points.maximum;
+        hit_points.maximum =
+            super::effects::exhaustion::maximum(base_maximum, effect_rows.as_ref())?;
+        hit_points.current = hit_points.current.min(hit_points.maximum);
         let life = Life::from_status(hit_points, &status, stable, successes as u8, failures as u8);
         Ok(Self {
             tx,
@@ -332,6 +355,8 @@ impl<'a> HpContext<'a> {
             },
             revision,
             hit_points,
+            base_maximum,
+            effect_rows,
             life,
             rules: rules.map(|DbJson(rules)| rules).unwrap_or_default(),
         })
@@ -404,6 +429,15 @@ impl<'a> HpContext<'a> {
                     .correct(*successes, *failures, *stable)
                     .map_err(life_problem)?;
                 return Ok((None, life));
+            }
+            Operation::SetMaximum { maximum } if *maximum > 0 => {
+                let effective =
+                    super::effects::exhaustion::maximum(*maximum, self.effect_rows.as_ref())?;
+                Operation::SetMaximum { maximum: effective }.resolve(
+                    self.hit_points,
+                    &self.rules,
+                    &[],
+                )?
             }
             _ => {
                 let defenses = if matches!(
@@ -501,6 +535,13 @@ impl<'a> HpContext<'a> {
         } else {
             (None, 0)
         };
+        let stored_points = resolution.map(|value| HitPoints {
+            maximum: match operation {
+                Operation::SetMaximum { maximum } => *maximum,
+                _ => self.base_maximum,
+            },
+            ..value.after
+        });
         let revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets
              SET state = state
@@ -514,7 +555,7 @@ impl<'a> HpContext<'a> {
         )
         .bind(self.campaign)
         .bind(self.character.id)
-        .bind(resolution.map(|value| DbJson(&value.after)))
+        .bind(stored_points.map(DbJson))
         .bind(effects)
         .fetch_one(&mut *self.tx)
         .await?;
@@ -619,20 +660,81 @@ async fn command(
         return Ok(Json(result));
     }
     context.require_revision(input.expected_revision)?;
-    let (resolution, life) = context.resolve(&input.operation).await?;
-    if input.operation.needs_confirmation(context.rules.mode) && !input.operation.confirmed() {
+    let result = apply(
+        &mut context,
+        &input.operation,
+        session_id,
+        meta.command_id,
+        None,
+    )
+    .await?;
+    complete(&mut context.tx, campaign, &context.actor, &meta, &result).await?;
+    super::super::runtime_timing::command(
+        "outbox_started",
+        meta.command_id,
+        result["revision"].as_i64().map(|value| value as i32),
+    );
+    changed_for_character(
+        &mut context.tx,
+        campaign,
+        context.character.account_id,
+        "character.sheet_changed",
+    )
+    .await?;
+    super::super::runtime_timing::command(
+        "commit_started",
+        meta.command_id,
+        result["revision"].as_i64().map(|value| value as i32),
+    );
+    context.tx.commit().await?;
+    super::super::runtime_timing::command(
+        "committed",
+        meta.command_id,
+        result["revision"].as_i64().map(|value| value as i32),
+    );
+    Ok(Json(result))
+}
+
+async fn apply(
+    context: &mut HpContext<'_>,
+    operation: &Operation,
+    session_id: Option<Uuid>,
+    command_id: Uuid,
+    reaction: Option<Value>,
+) -> Result<Value> {
+    let campaign = context.campaign;
+    let character = context.character.id;
+    let kind = operation.kind();
+    let (resolution, life) = context.resolve(operation).await?;
+    if operation.needs_confirmation(context.rules.mode) && !operation.confirmed() {
         return Err(conflict(
             "confirmation_required",
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
-    let (revision, abilities_ended) = context
-        .save(&input.operation, resolution.as_ref(), life)
-        .await?;
-    let (mut before, mut after) = input
-        .operation
-        .history(context.rules.mode, resolution.as_ref());
-    if resolution.is_some() || !matches!(input.operation, Operation::ConfigureRules { .. }) {
+    let (revision, abilities_ended) = context.save(operation, resolution.as_ref(), life).await?;
+    super::concentration::after_hit_points(
+        &mut context.tx,
+        &context.actor,
+        super::concentration::ConcentrationDamage {
+            campaign,
+            character,
+            session: session_id,
+            command: command_id,
+            total: resolution.as_ref().map_or(0, |result| result.total_damage),
+            incapacitated: matches!(
+                life.state,
+                life::State::Dying | life::State::Stable | life::State::Pending
+            ),
+            mode: context.rules.mode,
+        },
+    )
+    .await?;
+    let (mut before, mut after) = operation.history(context.rules.mode, resolution.as_ref());
+    if let Some(reaction) = reaction {
+        after["damageReaction"] = reaction;
+    }
+    if resolution.is_some() || !matches!(operation, Operation::ConfigureRules { .. }) {
         before["life"] = json!(context.life);
         after["life"] = json!(life);
     }
@@ -647,7 +749,7 @@ async fn command(
             kind,
             session_id,
             character_id: Some(character),
-            command_id: Some(meta.command_id),
+            command_id: Some(command_id),
             before,
             after,
             disclosure: None,
@@ -655,26 +757,14 @@ async fn command(
     )
     .await?;
     let result = serde_json::to_value(CommandOutput {
-        command_id: meta.command_id,
+        command_id,
         event_id,
         revision,
         resolution,
         life,
     })
     .map_err(|_| Problem::internal())?;
-    complete(&mut context.tx, campaign, &context.actor, &meta, &result).await?;
-    super::super::runtime_timing::command("outbox_started", meta.command_id, Some(revision));
-    changed_for_character(
-        &mut context.tx,
-        campaign,
-        context.character.account_id,
-        "character.sheet_changed",
-    )
-    .await?;
-    super::super::runtime_timing::command("commit_started", meta.command_id, Some(revision));
-    context.tx.commit().await?;
-    super::super::runtime_timing::command("committed", meta.command_id, Some(revision));
-    Ok(Json(result))
+    Ok(result)
 }
 
 impl Operation {
@@ -977,8 +1067,7 @@ pub(super) async fn apply_item_healing(
     state: &mut Value,
     amount: u32,
 ) -> Result<(Value, Value)> {
-    let before: HitPoints =
-        serde_json::from_value(state["hitPoints"].clone()).map_err(|_| Problem::internal())?;
+    let before = super::effects::exhaustion::hit_points(state)?;
     let rules: Option<DbJson<Rules>> = sqlx::query_scalar(
         "SELECT configuration FROM grimoria.character_hp_rules WHERE campaign_id=$1 AND character_id=$2",
     ).bind(campaign).bind(character).fetch_optional(&mut **tx).await?;
@@ -999,14 +1088,6 @@ pub(super) async fn apply_item_healing(
         .execute(&mut **tx)
         .await?;
     }
-    let points = state["hitPoints"]
-        .as_object_mut()
-        .ok_or_else(Problem::internal)?;
-    points.extend(
-        json!(result.after)
-            .as_object()
-            .ok_or_else(Problem::internal)?
-            .clone(),
-    );
+    state["hitPoints"]["current"] = json!(result.after.current);
     Ok((json!(before), json!(result.after)))
 }
