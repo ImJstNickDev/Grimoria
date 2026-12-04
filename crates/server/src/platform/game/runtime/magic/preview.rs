@@ -71,6 +71,10 @@ pub(super) async fn evaluate(
     } else if option.armor_training.is_none() && !selection.attestations.armor_training {
         missing.push("Attesta l’addestramento richiesto dall’equipaggiamento indossato.");
     }
+    if option.components["material"]["optionalConsumption"] == true {
+        // Component exceptions (including Subtle Spell) apply to this casting.
+        option.components["material"]["consumed"] = json!(selection.consume_optional_material);
+    }
     let mut extra_cost = Vec::new();
     let mut save_advantage = false;
     let mut quickened_revised = false;

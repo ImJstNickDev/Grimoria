@@ -2634,7 +2634,7 @@
           "allOf": [
             {
               "if": {"required":["consumptionTiming"]},
-              "then": {"required":["consumed"], "properties":{"consumed":{"const":true}}}
+              "then": {"required":["consumed"], "anyOf":[{"properties":{"consumed":{"const":true}}},{"required":["optionalConsumption"]}]}
             },
             {
               "if": {"required":["parts"]},
@@ -3949,6 +3949,35 @@
         "attunementRequirement": {
           "type": "string",
           "minLength": 1
+        },
+        "attunementGate": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "version": { "const": 1 },
+                "kind": { "const": "class" },
+                "classIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" }
+                }
+              },
+              "required": ["version", "kind", "classIds"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "version": { "const": 1 },
+                "kind": { "const": "spellcaster" }
+              },
+              "required": ["version", "kind"],
+              "additionalProperties": false
+            }
+          ]
         },
         "semanticTags": {
           "type": "array",
