@@ -41,6 +41,7 @@
     createNarrativeSession();
   setContext(narrativeSessionKey, session);
   let validatedScope = '';
+  let displaying = $state(false);
   let historyOpen = $state(false);
   const tabs = $derived(
     isDm
@@ -57,6 +58,7 @@
         ] as const),
   );
   const visible = $derived(page === 'rtdungeon' || page === 'program');
+  const playerVisible = $derived(visible && (page === 'program' || tab === 'diretta'));
   const currentRevision = $derived(revision + local);
   $effect(() => {
     const id = campaignId;
@@ -120,8 +122,16 @@
 
 {#if program}
   {#key [campaignId, isDm, accountId, program.membershipEpoch, program.activeCharacterId ?? ''].join('/')}
-    <Notices {campaignId} {program} {isDm} revision={currentRevision} onChat={chat} onUpdate={updated} />
-    {#if activated}
+    <Notices
+      bind:displaying
+      {campaignId}
+      {program}
+      {isDm}
+      revision={currentRevision}
+      onChat={chat}
+      onUpdate={updated}
+    />
+    {#if activated || (!isDm && program.current?.content.kind === 'sequence')}
       <section class="narrative n-workspace" hidden={!visible} aria-label="Spazio narrativo">
         {#if page === 'rtdungeon'}
           <HorizontalNavigation
@@ -138,6 +148,7 @@
           {#if isDm}
             <div hidden={page !== 'rtdungeon' || tab !== 'diretta'} data-narrative-form>
               <Composer
+                active={page === 'rtdungeon' && tab === 'diretta'}
                 bind:this={composer}
                 {campaignId}
                 {program}
@@ -146,20 +157,23 @@
                 bind:targets
               />
             </div>
-          {:else if visible && (page === 'program' || tab === 'diretta')}
-            <LiveDocument
-              {campaignId}
-              epoch={program.membershipEpoch}
-              publication={program.current}
-              revision={currentRevision}
-            />
-            <Rolls
-              {campaignId}
-              epoch={program.membershipEpoch}
-              {isDm}
-              revision={currentRevision}
-              onUpdate={updated}
-            />
+          {:else if !displaying && (playerVisible || program.current?.content.kind === 'sequence')}
+            <div hidden={!playerVisible}>
+              <LiveDocument
+                {campaignId}
+                epoch={program.membershipEpoch}
+                publication={program.current}
+                active={playerVisible}
+                revision={currentRevision}
+              />
+              {#if playerVisible}<Rolls
+                  {campaignId}
+                  epoch={program.membershipEpoch}
+                  {isDm}
+                  revision={currentRevision}
+                  onUpdate={updated}
+                />{/if}
+            </div>
           {/if}
           {#if page === 'rtdungeon' && (tab === 'inventory' || tab === 'library')}
             <Archive {campaignId} {isDm} {program} revision={currentRevision} onDraft={draft} onUpdate={updated} />

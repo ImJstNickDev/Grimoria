@@ -8,6 +8,7 @@
   import { forcedNotice, noticeModes, type Notice, type Program, type Publication } from './model';
   import type { Roll } from './rolls';
   import NoticeDialog from './NoticeDialog.svelte';
+  import DocumentReader from './DocumentReader.svelte';
   import LiveDocument from './LiveDocument.svelte';
   import Rolls from './Rolls.svelte';
   import RollResponse from './RollResponse.svelte';
@@ -15,6 +16,7 @@
     campaignId,
     program,
     isDm,
+    displaying = $bindable(false),
     revision,
     onChat,
     onUpdate,
@@ -22,6 +24,7 @@
     campaignId: string;
     program: Program;
     isDm: boolean;
+    displaying?: boolean;
     revision: number;
     onChat: (accountId: string) => Promise<boolean>;
     onUpdate: () => void;
@@ -40,13 +43,30 @@
     total = $state(0),
     pageItems = $state<Notice[]>([]);
   let loadedTarget = '';
-  const forced = $derived(forcedNotice(items));
-  const shown = $derived(forced ?? manual);
+  const forced = $derived(
+    forcedNotice(
+      items.filter(
+        (n) =>
+          n.mode !== 'cinematic' ||
+          (program.current?.id === n.targetId && program.current.playbacks?.some((p) => p.status !== 'ended')),
+      ),
+    ),
+  );
+  const currentCinema = $derived(
+    !isDm &&
+      program.current?.notice.mode === 'cinematic' &&
+      program.current.playbacks?.some((p) => p.status !== 'ended'),
+  );
+  const shown = $derived(currentCinema ? undefined : (forced ?? manual));
+  const immersive = $derived(shown?.mode === 'forced_live' || shown?.mode === 'cinematic');
+  $effect(() => {
+    displaying = !!currentCinema || !!shown;
+  });
   const drafts = getNarrativeDrafts();
   let validated = $state(false);
   $effect(() => {
     const visible = shown;
-    if (visible || !validated || !drafts.returnPoint) return;
+    if (currentCinema || visible || !validated || !drafts.returnPoint) return;
     const point = drafts.returnPoint;
     drafts.returnPoint = undefined;
     const ctl = new AbortController();
@@ -251,64 +271,72 @@
     {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
   </section>
 {/if}
-{#if shown}
+{#if currentCinema || shown}
   <NoticeDialog
-    full={shown.mode === 'forced_live'}
-    title={shown.mode === 'forced_live' ? 'Live' : labels[shown.kind]}
+    full={!!currentCinema || immersive}
+    title={currentCinema || immersive || !shown ? 'Live' : labels[shown.kind]}
     onEscape={() => {
       if (shown?.dismissible) void action(shown, 'dismiss');
     }}
   >
-    {#if shown.mode === 'forced_live' && shown.kind === 'roll'}
+    {#if currentCinema && program.current}
       <LiveDocument {campaignId} epoch={program.membershipEpoch} publication={program.current} {revision} />
+    {:else if shown}
+      {#if shown.mode === 'forced_live' && shown.kind === 'roll'}
+        <LiveDocument {campaignId} epoch={program.membershipEpoch} publication={program.current} {revision} />
+      {/if}
+      {#if roll}
+        <RollResponse
+          {campaignId}
+          epoch={program.membershipEpoch}
+          {roll}
+          {isDm}
+          onUpdate={() => {
+            manual = undefined;
+            local++;
+            onUpdate();
+          }}
+        />
+      {:else if immersive && program.current?.id === shown.targetId}
+        <LiveDocument {campaignId} epoch={program.membershipEpoch} publication={program.current} {revision} />
+      {:else if publication && publication.content.kind === 'sequence'}
+        <DocumentReader {campaignId} content={publication.content} {revision} />
+      {:else if publication}
+        <LiveDocument
+          {campaignId}
+          epoch={program.membershipEpoch}
+          {publication}
+          {revision}
+          acknowledge={shown.mode === 'forced_live'}
+        />
+      {:else if detailError}<p class="campaign-problem" role="alert">{detailError}</p>
+      {:else if shown.kind !== 'chat'}<p role="status">Apertura in corso…</p>{/if}
+      {#if shown.mode === 'forced_live' && shown.kind === 'publication' && !isDm}
+        <Rolls {campaignId} epoch={program.membershipEpoch} {isDm} {revision} {onUpdate} />
+      {/if}
+      <div class="n-actions n-submit">
+        {#if shown.kind === 'publication' && !immersive}<button
+            class="n-primary"
+            type="button"
+            disabled={busy}
+            onclick={() => action(shown!, 'open')}
+          >
+            Conferma lettura
+          </button>{/if}
+        {#if shown.dismissible}<button type="button" disabled={busy} onclick={() => action(shown!, 'dismiss')}>
+            Chiudi
+          </button>{/if}
+        {#if shown.deferrable}<button type="button" disabled={busy} onclick={() => action(shown!, 'defer')}>
+            Rimanda
+          </button>{/if}
+        {#if !forced && !shown.dismissible && !shown.deferrable && shown.kind === 'roll'}<button
+            type="button"
+            onclick={() => (manual = undefined)}
+          >
+            Torna alla pagina
+          </button>{/if}
+      </div>
+      {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
     {/if}
-    {#if roll}
-      <RollResponse
-        {campaignId}
-        epoch={program.membershipEpoch}
-        {roll}
-        {isDm}
-        onUpdate={() => {
-          manual = undefined;
-          local++;
-          onUpdate();
-        }}
-      />
-    {:else if publication}
-      <LiveDocument
-        {campaignId}
-        epoch={program.membershipEpoch}
-        {publication}
-        {revision}
-        acknowledge={shown.mode === 'forced_live'}
-      />
-    {:else if detailError}<p class="campaign-problem" role="alert">{detailError}</p>
-    {:else if shown.kind !== 'chat'}<p role="status">Apertura in corso…</p>{/if}
-    {#if shown.mode === 'forced_live' && shown.kind === 'publication' && !isDm}
-      <Rolls {campaignId} epoch={program.membershipEpoch} {isDm} {revision} {onUpdate} />
-    {/if}
-    <div class="n-actions n-submit">
-      {#if shown.kind === 'publication' && shown.mode !== 'forced_live'}<button
-          class="n-primary"
-          type="button"
-          disabled={busy}
-          onclick={() => action(shown!, 'open')}
-        >
-          Conferma lettura
-        </button>{/if}
-      {#if shown.dismissible}<button type="button" disabled={busy} onclick={() => action(shown!, 'dismiss')}>
-          Chiudi
-        </button>{/if}
-      {#if shown.deferrable}<button type="button" disabled={busy} onclick={() => action(shown!, 'defer')}>
-          Rimanda
-        </button>{/if}
-      {#if !forced && !shown.dismissible && !shown.deferrable && shown.kind === 'roll'}<button
-          type="button"
-          onclick={() => (manual = undefined)}
-        >
-          Torna alla pagina
-        </button>{/if}
-    </div>
-    {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
   </NoticeDialog>
 {/if}

@@ -73,6 +73,12 @@ pub(in crate::platform::narrative) struct Sequence {
 }
 
 impl Sequence {
+    pub fn project_assets(&mut self, authorized: &BTreeSet<Uuid>) {
+        for segment in &mut self.segments {
+            segment.asset_id = segment.asset_id.filter(|id| authorized.contains(id));
+        }
+    }
+
     pub fn clean(&self) -> Result<BTreeSet<Uuid>> {
         if self.segments.len() > 80 {
             return Err(Problem::bad("Puoi aggiungere fino a 80 segmenti."));

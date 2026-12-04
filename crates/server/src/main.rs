@@ -1,5 +1,6 @@
 use std::{env, error::Error, path::PathBuf};
 
+use axum::Extension;
 use grimoria_protocol::ReleaseInfo;
 use grimoria_server::{
     application::StatusService,
@@ -68,15 +69,27 @@ async fn serve(database_url: &str) -> Result<(), Box<dyn Error>> {
     };
     let db = pool(database_url)?;
     let app = router(StatusService::new(release), db.clone(), &web_dir);
+    let (app, media_worker) = match grimoria_server::platform::assets::MediaStore::from_env()? {
+        Some(store) => (
+            app.layer(Extension(store.clone())),
+            Some(tokio::spawn(store.maintain(db.clone()))),
+        ),
+        None => (app, None),
+    };
     let listener = TcpListener::bind(bind).await?;
     println!("Grimoria listening on {}", listener.local_addr()?);
     let maintenance = tokio::spawn(maintain_import_batches(db.clone()));
+    let playback_worker = tokio::spawn(grimoria_server::platform::work_playback(db.clone()));
     let catalog_worker = tokio::spawn(work_import_batches(db));
     let server = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await;
     maintenance.abort();
     catalog_worker.abort();
+    playback_worker.abort();
+    if let Some(worker) = media_worker {
+        worker.abort();
+    }
     server?;
     Ok(())
 }

@@ -242,6 +242,10 @@ impl Content {
                 }
             }
         }
+        let mut sequence = self.sequence.filter(|_| details);
+        if let Some(sequence) = sequence.as_mut() {
+            sequence.project_assets(&assets.iter().map(|asset: &Asset| asset.id).collect());
+        }
         Ok(ContentView {
             title: self.title,
             kind: self.kind,
@@ -252,7 +256,7 @@ impl Content {
             },
             assets,
             references,
-            sequence: self.sequence.filter(|_| details),
+            sequence,
         })
     }
 }

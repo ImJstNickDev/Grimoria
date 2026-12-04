@@ -22,6 +22,8 @@ La v0.5.2 **Rest & Recovery** introduce i riposi dichiarati dal Dungeon Master, 
 
 La v0.5.3 **Narrative Foundation** attiva RTDungeon e Live. Il Dungeon Master può preparare una lettera, pubblicarla a destinatari scelti, chiedere un tiro fisico e consultare le risposte. [Guida a RTDungeon](rtdungeon.md) · [Aggiornare alla v0.5.3](deploy.md#aggiornare-alla-v053)
 
+La v0.5.4 **Synchronized Live** aggiunge le sequenze multimediali, la regia per destinatario e la presentazione cinematografica. [Sequenze e timeline](synchronized-live.md) · [Qualifica integrata #428](https://github.com/ImJstNickDev/Grimoria/issues/428)
+
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
@@ -57,6 +59,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.5.1](https://github.com/ImJstNickDev/Grimoria/milestone/19) | Character Runtime: Generale, statistiche e difese, risorse, Ispirazione eroica, vita e morte, realtime e qualifica con checkpoint A e B. |
 | [v0.5.2](https://github.com/ImJstNickDev/Grimoria/milestone/20) | Rest & Recovery · Riposi, effetti operativi, punto focale del ritratto e navigazione della scheda. |
 | [v0.5.3](https://github.com/ImJstNickDev/Grimoria/milestone/21) | Diretta individuale, Libreria, Inventario narrativo, richieste e Chat privata. |
+| [v0.5.4](https://github.com/ImJstNickDev/Grimoria/milestone/22) | Sequenze narrative, media autorizzati e riproduzione sincronizzata. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, scene, Preview/Program, Take e Cue multi-modulo; integra Live/RTDungeon già disponibili. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |
 | [v0.8](https://github.com/ImJstNickDev/Grimoria/milestone/8) | Mappe, movimento, visibilità, token e incantesimi sul VTT. |

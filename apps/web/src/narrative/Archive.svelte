@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NarrativeMedia from '../assets/NarrativeMedia.svelte';
   import { getNarrativeDrafts } from './drafts';
   import { campaignDate, campaignPath } from '../campaigns/api';
   import { observeReading } from './reading';
@@ -343,6 +344,9 @@
 {:else}
   <section class="n-stack" bind:this={listPanel} tabindex="-1">
     <header class="n-heading"><h3>{isDm ? 'Libreria narrativa' : 'Inventario narrativo'}</h3></header>
+    {#if isDm}<details class="n-tools">
+        <summary>Media della libreria</summary><NarrativeMedia {campaignId} invalidation={revision} />
+      </details>{/if}
     <div class="n-filters">
       <label>
         Cerca<input

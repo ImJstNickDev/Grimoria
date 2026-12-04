@@ -74,7 +74,7 @@ Le Browser Sources possono mostrare mappa, stato autorizzato di gruppo, video, a
 
 ## Media e presentazioni
 
-Le presentazioni e la riproduzione sincronizzata di Live appartengono al ciclo v0.5.x. Il Director della v0.6 riusa quei servizi per coordinare scene e Cue. [Media e sincronizzazione](session-cycle-v05.md#media-e-sincronizzazione--trasferiti-dalla-v06-al-ciclo-v05x)
+La v0.5.4 collega la [timeline multimediale](synchronized-live.md) al Program individuale di RTDungeon. Il Director della v0.6 riusa quei servizi per coordinare scene e Cue. [Media e sincronizzazione](session-cycle-v05.md#media-e-sincronizzazione--trasferiti-dalla-v06-al-ciclo-v05x)
 
 ## Motore audio del progetto
 

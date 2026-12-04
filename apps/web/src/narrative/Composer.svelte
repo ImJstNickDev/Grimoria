@@ -7,6 +7,7 @@
   import { api } from '../ui/api';
   import { editBackstory, type BackstoryCommand } from '../builder/profile-markdown';
   import Icon from '../ui/Icon.svelte';
+  import SequenceEditor from './SequenceEditor.svelte';
   import Audience from './Audience.svelte';
   import ContentAttachments from './ContentAttachments.svelte';
   import DocumentReader from './DocumentReader.svelte';
@@ -30,12 +31,14 @@
     program,
     onUpdate,
     revision,
+    active = true,
     targets = $bindable([]),
   }: {
     campaignId: string;
     program: Program;
     onUpdate: () => void;
     revision: number;
+    active?: boolean;
     targets?: Target[];
   } = $props();
   const drafts = getNarrativeDrafts();
@@ -103,16 +106,21 @@
       saved,
     };
   });
+  $effect(() => {
+    if (!active) preview = false;
+  });
   const write = commandWriter();
   const valid = $derived(
     !!content.title.trim() &&
-      (content.kind === 'image'
-        ? content.assets.some((a) => a.mediaType.startsWith('image/'))
-        : content.kind === 'gallery'
+      (content.kind === 'sequence'
+        ? !!content.sequence?.segments.length
+        : content.kind === 'image'
           ? content.assets.some((a) => a.mediaType.startsWith('image/'))
-          : content.kind === 'document'
-            ? !!content.assets.length
-            : !!(content.markdown.trim() || content.assets.length || content.references.length)),
+          : content.kind === 'gallery'
+            ? content.assets.some((a) => a.mediaType.startsWith('image/'))
+            : content.kind === 'document'
+              ? !!content.assets.length
+              : !!(content.markdown.trim() || content.assets.length || content.references.length)),
   );
   const fingerprint = $derived(JSON.stringify(contentPayload(content)));
   const dirty = $derived(
@@ -178,7 +186,10 @@
       const submitted = contentPayload($state.snapshot(content));
       const submittedFingerprint = JSON.stringify(submitted);
       const recipients = $state.snapshot(targets);
-      const policy = $state.snapshot(notice);
+      const policy =
+        notice.mode === 'cinematic' && content.kind === 'sequence'
+          ? { ...notice, dismissible: false, deferrable: false }
+          : { ...notice, mode: notice.mode === 'cinematic' ? 'normal' : notice.mode };
       const historical = publish && publishedVersion && documentId && saved === submittedFingerprint;
       const doc = historical
         ? { id: documentId!, revision: publishedVersion! }
@@ -204,12 +215,25 @@
   }
 </script>
 
-<div class="n-studio" data-pwa-update-blocked={dirty || busy ? '' : undefined}>
-  <aside class="n-studio-audience"><Audience people={program.recipients ?? []} bind:targets bind:all /></aside>
+{#snippet saveButton()}
+  <button type="button" disabled={busy || restoring || !content.title.trim()} onclick={() => submit(false)}>
+    {publishedVersion ? 'Salva come bozza corrente' : 'Salva bozza'}
+  </button>
+{/snippet}
+
+<div
+  class="n-studio"
+  class:n-sequence-studio={content.kind === 'sequence'}
+  data-pwa-update-blocked={dirty || busy ? '' : undefined}
+>
+  {#if content.kind !== 'sequence'}<aside class="n-studio-audience">
+      <Audience people={program.recipients ?? []} bind:targets bind:all />
+    </aside>{/if}
   <section class="n-composer" aria-label="Compositore della diretta" aria-busy={busy}>
     <header class="n-heading">
       <h3>{publishedVersion ? 'Revisione pubblicata' : documentId ? 'Modifica bozza' : 'Nuovo contenuto'}</h3>
       <div class="n-actions">
+        {#if content.kind === 'sequence'}{@render saveButton()}{/if}
         {#if documentId || dirty}<button class="n-link" type="button" disabled={busy} onclick={newDraft}>
             <Icon name="plus" />Nuova bozza
           </button>{/if}
@@ -230,37 +254,45 @@
             />
           </label>
           <label>
-            Tipo<select bind:value={content.kind}>
+            Tipo<select
+              aria-label="Tipo"
+              value={content.kind}
+              onchange={(e) => {
+                content.kind = e.currentTarget.value as typeof content.kind;
+                if (content.kind === 'sequence') content.sequence ??= { segments: [], ending: 'end' };
+                else if (notice.mode === 'cinematic') notice.mode = 'normal';
+              }}
+            >
               {#each Object.entries(contentKinds) as [key, label]}<option value={key}>{label}</option>{/each}
             </select>
           </label>
         </div>
-        <label for="n-body">Testo</label>
-        <div class="n-editor">
-          <div class="n-format" role="group" aria-label="Formattazione">
-            {#each formatting as [cmd, label, glyph]}<button
-                type="button"
-                aria-label={label}
-                title={label}
-                onclick={() => format(cmd)}
-              >
-                {glyph}
-              </button>{/each}
+        {#if content.kind === 'sequence'}<SequenceEditor {campaignId} bind:content {revision} />{:else}
+          <label for="n-body">Testo</label>
+          <div class="n-editor">
+            <div class="n-format" role="group" aria-label="Formattazione">
+              {#each formatting as [cmd, label, glyph]}<button
+                  type="button"
+                  aria-label={label}
+                  title={label}
+                  onclick={() => format(cmd)}
+                >
+                  {glyph}
+                </button>{/each}
+            </div>
+            <textarea
+              id="n-body"
+              bind:this={area}
+              bind:value={content.markdown}
+              rows="8"
+              placeholder="Scrivi il contenuto da condividere…"></textarea>
           </div>
-          <textarea
-            id="n-body"
-            bind:this={area}
-            bind:value={content.markdown}
-            rows="8"
-            placeholder="Scrivi il contenuto da condividere…"></textarea>
-        </div>
-        <ContentAttachments isDm {campaignId} bind:content {revision} />
-        <NoticeFields bind:value={notice} />
+          <ContentAttachments isDm {campaignId} bind:content {revision} />{/if}
+        {#if content.kind === 'sequence'}<Audience people={program.recipients ?? []} bind:targets bind:all />{/if}
+        <NoticeFields cinematic={content.kind === 'sequence'} bind:value={notice} />
       </fieldset>{/if}
     <div class="n-actions n-submit">
-      <button type="button" disabled={busy || restoring || !content.title.trim()} onclick={() => submit(false)}>
-        {publishedVersion ? 'Salva come bozza corrente' : 'Salva bozza'}
-      </button><button
+      {#if content.kind !== 'sequence'}{@render saveButton()}{/if}<button
         type="button"
         class="n-primary"
         disabled={busy || restoring || !valid || !targets.length}
@@ -273,16 +305,16 @@
         {status}
       </p>{/if}
   </section>
-  <aside class="n-monitor">
-    <h3>In diretta</h3>
-    {#each (program.programs ?? []).filter( (p) => p.recipients?.some((r) => r.current) ) as publication (publication.id)}
-      <ProgramReceipts
-        {campaignId}
-        epoch={program.membershipEpoch}
-        programRevision={program.programRevision}
-        {publication}
-        {onUpdate}
-      />
-    {:else}<p class="n-empty">Nessun contenuto in diretta.</p>{/each}
-  </aside>
+  {#if active}<aside class="n-monitor">
+      <h3>In diretta</h3>
+      {#each (program.programs ?? []).filter( (p) => p.recipients?.some((r) => r.current) ) as publication (publication.id)}
+        <ProgramReceipts
+          {campaignId}
+          epoch={program.membershipEpoch}
+          programRevision={program.programRevision}
+          {publication}
+          {onUpdate}
+        />
+      {:else}<p class="n-empty">Nessun contenuto in diretta.</p>{/each}
+    </aside>{/if}
 </div>

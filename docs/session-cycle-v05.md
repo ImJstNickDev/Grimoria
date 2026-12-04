@@ -43,6 +43,10 @@ Il proprietario gestisce il ritratto e il punto focale in Profilo. Le Rivelazion
 
 La Diretta, la Libreria privata del Dungeon Master, l’Inventario narrativo e la Chat arrivano nella shell della campagna. Live condivide il Program della Diretta. Le richieste di tiri fisici conservano destinatari, modificatore e risposta quando il Program cambia. La milestone comprende #117, #391, #120, #123, #122, #121, #116 e la qualifica #426. La #276 resta nella pool per il completamento della shell. [Contratto RTDungeon](rtdungeon.md) · [Milestone v0.5.3](https://github.com/ImJstNickDev/Grimoria/milestone/21)
 
+## Quinta release · v0.5.4 Synchronized Live
+
+Il Dungeon Master prepara una sequenza lineare nella Libreria e pubblica una revisione immutabile a destinatari scelti. La timeline per istanza usa tempo reale. Il perimetro comprende #392, #133, #135, #136, #134 e la qualifica #428. La #134 estende il Forced Live di #122. Il completamento della shell #276 resta nella pool. [Contratto multimediale](synchronized-live.md) · [Milestone v0.5.4](https://github.com/ImJstNickDev/Grimoria/milestone/22)
+
 ## Contratti trasversali
 
 - Tutti i dadi sono fisici. Il giocatore sceglie azioni e bersagli e risolve gli attacchi al tavolo. Il Dungeon Master decide esiti, eccezioni e danni applicati. La scheda rende consultabili armi e maestrie. La futura [economia del turno](#combattimento) può tracciare azione, azione bonus e reazione.
@@ -171,12 +175,12 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | RTD | [#122](https://github.com/ImJstNickDev/Grimoria/issues/122) · RTDungeon · Notifiche, Forced Dialog e Forced Live | v0.5.3 |
 | RTD | [#123](https://github.com/ImJstNickDev/Grimoria/issues/123) · RTDungeon · Ricevute e richieste pendenti per destinatario | v0.5.3 |
 | RTD | [#124](https://github.com/ImJstNickDev/Grimoria/issues/124) · RTDungeon · Scelte, votazioni e interazioni di gruppo | Pool |
-| RTD | [#133](https://github.com/ImJstNickDev/Grimoria/issues/133) · Live · Preparare sequenze multimediali e anteprima privata | Pool |
-| RTD | [#134](https://github.com/ImJstNickDev/Grimoria/issues/134) · Live · Presentazioni forzate, priorità e ritorno alla vista precedente | Pool |
-| RTD | [#135](https://github.com/ImJstNickDev/Grimoria/issues/135) · Live · Sincronizzazione realtime di video, animazioni e sequenze | Pool |
-| RTD | [#136](https://github.com/ImJstNickDev/Grimoria/issues/136) · Live · Autoplay, client non pronti e stato effettivo di riproduzione | Pool |
+| RTD | [#133](https://github.com/ImJstNickDev/Grimoria/issues/133) · Live · Preparare sequenze multimediali e anteprima privata | v0.5.4 |
+| RTD | [#134](https://github.com/ImJstNickDev/Grimoria/issues/134) · Live · Presentazioni forzate, priorità e ritorno alla vista precedente | v0.5.4 |
+| RTD | [#135](https://github.com/ImJstNickDev/Grimoria/issues/135) · Live · Sincronizzazione realtime di video, animazioni e sequenze | v0.5.4 |
+| RTD | [#136](https://github.com/ImJstNickDev/Grimoria/issues/136) · Live · Autoplay, client non pronti e stato effettivo di riproduzione | v0.5.4 |
 | RTD | [#391](https://github.com/ImJstNickDev/Grimoria/issues/391) · RTDungeon · Libreria narrativa, bozze e inventario del giocatore | v0.5.3 |
-| RTD | [#392](https://github.com/ImJstNickDev/Grimoria/issues/392) · Live · Asset narrativi e multimediali autorizzati | Pool |
+| RTD | [#392](https://github.com/ImJstNickDev/Grimoria/issues/392) · Live · Asset narrativi e multimediali autorizzati | v0.5.4 |
 | RTD | [#393](https://github.com/ImJstNickDev/Grimoria/issues/393) · RTDungeon · Runtime dichiarativo delle interazioni narrative | Pool |
 | RTD | [#394](https://github.com/ImJstNickDev/Grimoria/issues/394) · RTDungeon · Registro esteso e non ridondante di blocchi e nodi | Pool |
 | RTD | [#395](https://github.com/ImJstNickDev/Grimoria/issues/395) · RTDungeon · Block Editor guidato | Pool |
