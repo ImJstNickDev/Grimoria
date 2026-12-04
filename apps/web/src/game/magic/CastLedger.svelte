@@ -8,6 +8,7 @@
 
   const active = $derived(casts.filter(record => record.status !== 'cancelled'));
   const drafts = $derived(active.filter(record => record.status === 'prepared').length);
+  const underway = $derived(active.filter(record => record.status === 'casting' || record.status === 'delayed').length);
 </script>
 
 {#if active.length}
@@ -15,6 +16,7 @@
     <summary>
       Lanci della sessione
       {#if drafts}<span>{drafts} {drafts === 1 ? 'bozza' : 'bozze'}</span>{/if}
+      {#if underway}<span>{underway} in corso</span>{/if}
     </summary>
     <ul class="ledger-list">
       {#each active as record (record.id)}

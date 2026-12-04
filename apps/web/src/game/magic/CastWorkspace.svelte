@@ -55,10 +55,12 @@
   let consumeOptionalMaterial = $state(false);
   let attestations = $state<Attestations>({voice: false, hands: false, material: false, ritualTime: false, tableTurn: false});
   let replaceConcentration = $state(false);
+  let replaceForLongCast = $state(false);
+  let elapsedAttested = $state(false);
   let castingDie = $state<number | undefined>();
   let nextTurnAttested = $state(false);
-  let delayedAction = $state<string | undefined>();
-  let recordedDelayedAction = $state<string | undefined>();
+  let finalAction = $state<string | undefined>();
+  let recordedFinalAction = $state<string | undefined>();
   let concentrationName = $state('');
   let result = $state<number | undefined>();
   let error = $state('');
@@ -93,13 +95,16 @@
   const materials = $derived(requiresMaterial ? options?.materials ?? [] : []);
   const selectedMaterial = $derived(materials.find(row => component === 'material/' + row.id));
   const movement = $derived(preview?.option.castingTime.unit ?? chosen?.castingTime.unit);
-  const extraCastingTime = $derived(activeOption?.additionalCastingMinutes);
+  const castingTimeLabel = $derived([castTime(activeOption?.castingTime), activeOption?.additionalCastingMinutes
+    ? `${activeOption.additionalCastingMinutes} min` : ''].filter(Boolean).join(' + '));
   const attestCastingTime = $derived(activeOption?.requiresCastingTimeAttestation);
+  const attestArmorTraining = $derived(activeOption?.armorTraining === null);
   const targetRows = $derived(options?.targets ?? []);
   const castingCheck = $derived(preview?.castingCheck);
   const castingCheckReady = $derived(!castingCheck || (Number.isInteger(castingDie) && castingDie! >= 1 && castingDie! <= castingCheck.sides));
   const mightReplaceConcentration = $derived(Boolean(preview?.replacesConcentration
     || (castingCheck?.mayReplaceConcentration && preview?.concentrationId)));
+  const longReplacementConfirmed = $derived(mightReplaceConcentration ? replaceConcentration : replaceForLongCast);
   const selectedTargets = $derived.by<CastTarget[]>(() => {
     const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
     const value = described.trim();
@@ -142,6 +147,7 @@
         toolProficiency: attestations.toolProficiency || undefined,
         ownFocusWork: attestations.ownFocusWork || undefined,
         castingTime: attestations.castingTime || undefined,
+        armorTraining: attestations.armorTraining || undefined,
       },
       focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
       materialId: component.startsWith('material/') ? component.slice(9) : undefined,
@@ -167,6 +173,7 @@
     turnPool = undefined;
     consumeOptionalMaterial = false;
     replaceConcentration = false;
+    replaceForLongCast = false;
     castingDie = undefined;
   }
 
@@ -184,6 +191,7 @@
     turnPool = undefined;
     consumeOptionalMaterial = false;
     replaceConcentration = false;
+    replaceForLongCast = false;
     castingDie = undefined;
   }
 
@@ -321,7 +329,7 @@
     const normalize = (value: CastSelection) =>
       JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
         Boolean(value.consumeOptionalMaterial),
-        (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork', 'castingTime'] as const)
+        (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork', 'castingTime', 'armorTraining'] as const)
           .map(key => Boolean(value.attestations[key])),
         value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
         value.metaChoices?.fromDamage ?? null, value.metaChoices?.toDamage ?? null,
@@ -339,12 +347,16 @@
     return castCommand(campaignId, characterId, context, operation, id);
   }
 
-  async function store(action: 'prepare' | 'confirm' | 'announce') {
+  async function store(action: 'prepare' | 'confirm' | 'announce' | 'beginLongCast') {
     const context = options;
     const current = preview;
     const chosen = selection;
     if (busy || !context || !current || !chosen || !context.canCast) return;
-    if (action !== 'prepare' && (missingAllocation || !castingCheckReady || !current.ready || (current.replacesConcentration && !replaceConcentration))) return;
+    if (action === 'beginLongCast') {
+      if (missingAllocation || !current.longCasting?.canBegin
+        || (current.longCasting.replacesConcentration && !longReplacementConfirmed)) return;
+    } else if (action !== 'prepare' && (missingAllocation || !castingCheckReady || !current.ready
+      || (current.replacesConcentration && !replaceConcentration))) return;
     busy = true;
     error = '';
     try {
@@ -370,8 +382,10 @@
         onExit();
         return;
       }
-      const receipt = await send({kind: action, intentId: saved.id, intentRevision: saved.intentRevision,
-        replaceConcentration, castingDie:current.castingCheck ? castingDie : undefined}, current.revision);
+      const step = {intentId: saved.id, intentRevision: saved.intentRevision};
+      const receipt = await send(action === 'beginLongCast'
+        ? {kind: action, ...step, replaceConcentration: longReplacementConfirmed}
+        : {kind: action, ...step, replaceConcentration, castingDie:current.castingCheck ? castingDie : undefined}, current.revision);
       record = {...saved, intentRevision: receipt.intentRevision, status: receipt.status, preview: current};
       onCommitted();
       await tick();
@@ -390,29 +404,40 @@
   $effect(() => {
     const current = record;
     const context = options;
-    recordedDelayedAction = undefined;
-    if (current?.status !== 'delayed' || !context?.expectedTurn) return;
+    recordedFinalAction = undefined;
+    if ((current?.status !== 'delayed' && current?.status !== 'casting') || !context?.expectedTurn) return;
     const ctl = new AbortController();
     void previewCast(campaignId, characterId, current.selection, ctl.signal).then(result => {
-      if (!ctl.signal.aborted) recordedDelayedAction = result.payment?.recorded ?? undefined;
+      if (!ctl.signal.aborted) recordedFinalAction = result.payment?.recorded ?? undefined;
     }).catch(() => { /* The server can still validate a fresh action. */ });
     return () => ctl.abort();
   });
 
-  async function finishDelayed(abandon: boolean) {
+  async function finishCasting(abandon: boolean) {
     const current = record;
     const context = options ?? runtime;
-    if (busy || !context || current?.status !== 'delayed') return;
+    if (busy || !context || (current?.status !== 'delayed' && current?.status !== 'casting')) return;
     busy = true;
     error = '';
     try {
       options = await readCastOptions(campaignId, characterId, spell);
-      const receipt = await send({kind:'finishDelayed', intentId:current.id, intentRevision:current.intentRevision,
-        abandon, nextTurnAttested, recordedAction:abandon ? undefined : delayedAction}, options.revision);
+      const finish = {intentId:current.id, intentRevision:current.intentRevision,
+        abandon, recordedAction:abandon ? undefined : finalAction};
+      const receipt = await send(current.status === 'casting' ? {kind:'finishLongCast', ...finish, elapsedAttested}
+        : {kind:'finishDelayed', ...finish, nextTurnAttested}, options.revision);
       record = {...current, status:receipt.status, intentRevision:receipt.intentRevision};
       onCommitted();
+      const currentCast = await readMagicSheet(campaignId, characterId).then(view => view.casts.find(cast => cast.id === current.id))
+        .catch(() => undefined);
+      if (currentCast && currentCast.intentRevision >= receipt.intentRevision) record = currentCast;
     } catch (cause) {
-      error = detail(cause, 'Impossibile aggiornare il lancio ritardato.');
+      error = detail(cause, 'Impossibile aggiornare il lancio in corso.');
+      if (cause instanceof ApiError && cause.status === 409) {
+        try {
+          const latest = (await readMagicSheet(campaignId, characterId)).casts.find(cast => cast.id === current.id);
+          if (latest) record = latest;
+        } catch { /* Continue showing the server conflict. */ }
+      }
     } finally {
       busy = false;
     }
@@ -544,24 +569,39 @@
 
 {#if record && record.status !== 'prepared'}
   <div class="resolution">
-    <h3 tabindex="-1" bind:this={focusedHeading}>{record.status === 'interrupted' ? 'Lancio interrotto' : record.status === 'announced' ? 'Lancio annunciato' : record.status === 'delayed' ? 'Lancio ritardato' : 'Lancio confermato'}</h3>
-    <CastSummary preview={record.preview} {record} />
-    {#if record.status === 'announced'}
+    <h3 tabindex="-1" bind:this={focusedHeading}>{record.status === 'interrupted' ? 'Lancio interrotto'
+      : record.status === 'announced' ? 'Lancio annunciato' : record.status === 'delayed' ? 'Lancio ritardato'
+      : record.status === 'casting' ? 'Lancio in corso' : 'Lancio confermato'}</h3>
+    {#if record.status !== 'casting'}<CastSummary preview={record.preview} {record} />{/if}
+    {#if record.status === 'casting'}
+      <p class="support">Mantieni la concentrazione e segui il tempo e le azioni richiesti al tavolo. Puoi riaprire questo lancio dal registro della sessione.</p>
+      <label class="check"><input type="checkbox" bind:checked={elapsedAttested} /> Confermo di aver completato il tempo e le azioni richiesti mantenendo la concentrazione.</label>
+      {#if recordedFinalAction}
+        <label class="check"><input type="checkbox" checked={Boolean(finalAction)}
+          onchange={event => { finalAction = event.currentTarget.checked ? recordedFinalAction : undefined; }} />
+          Associa l’azione già registrata nel turno finale.</label>
+      {/if}
+      <div class="actions">
+        <button type="button" class="shell-button" disabled={busy} onclick={() => finishCasting(true)}>Interrompi</button>
+        <button type="button" class="shell-button shell-primary" disabled={busy || !elapsedAttested} onclick={() => finishCasting(false)}>Completa lancio</button>
+      </div>
+      <CastSummary preview={record.preview} {record} />
+    {:else if record.status === 'announced'}
       <p class="support">Il costo è stato registrato. Completa il lancio quando il Dungeon Master ha risolto le eventuali reazioni.</p>
       <button type="button" class="shell-button shell-primary" disabled={busy} onclick={completeAnnounced}>Completa lancio</button>
     {:else if record.status === 'delayed'}
       <p class="support">Il costo iniziale è registrato. Completa con l’azione al prossimo turno oppure abbandona il lancio.</p>
       {#if !options?.expectedTurn}
         <label class="check"><input type="checkbox" bind:checked={nextTurnAttested} /> Il tavolo conferma che è iniziato il mio prossimo turno.</label>
-      {:else if recordedDelayedAction}
-        <label class="check"><input type="checkbox" checked={Boolean(delayedAction)}
-          onchange={event => { delayedAction = event.currentTarget.checked ? recordedDelayedAction : undefined; }} />
+      {:else if recordedFinalAction}
+        <label class="check"><input type="checkbox" checked={Boolean(finalAction)}
+          onchange={event => { finalAction = event.currentTarget.checked ? recordedFinalAction : undefined; }} />
           Associa l’azione registrata in questo turno.</label>
       {/if}
       <div class="actions">
-        <button type="button" class="shell-button" disabled={busy} onclick={() => finishDelayed(true)}>Abbandona</button>
+        <button type="button" class="shell-button" disabled={busy} onclick={() => finishCasting(true)}>Abbandona</button>
         <button type="button" class="shell-button shell-primary" disabled={busy || (!options?.expectedTurn && !nextTurnAttested)}
-          onclick={() => finishDelayed(false)}>Completa lancio</button>
+          onclick={() => finishCasting(false)}>Completa lancio</button>
       </div>
     {:else if record.status === 'confirmed'}
       {@const formula = record.preview.option.formula}
@@ -735,7 +775,7 @@
             </label>
           </div>
         {/if}
-        {#if castingTerms(components ?? {}) || canWildShape || chosen.mode === 'ritual' || movement === 'reaction' || attestCastingTime}
+        {#if castingTerms(components ?? {}) || canWildShape || chosen.mode === 'ritual' || movement === 'reaction' || attestCastingTime || attestArmorTraining}
           <section class="attestations" aria-label="Requisiti al tavolo">
             <h4>Requisiti al tavolo{#if castingTerms(components ?? {})}<small>{castingTerms(components ?? {})}</small>{/if}</h4>
             {#if components?.verbal}
@@ -746,6 +786,9 @@
             {/if}
             {#if occupiedHands}
               <label class="check"><input type="checkbox" bind:checked={attestations.occupiedByWeaponOrShield} /> Uso la capacità acquisita per gestire le componenti somatiche con arma o scudo in mano.</label>
+            {/if}
+            {#if attestArmorTraining}
+              <label class="check"><input type="checkbox" bind:checked={attestations.armorTraining} /> Confermo l’addestramento richiesto per l’equipaggiamento che sto usando.</label>
             {/if}
             {#if canWildShape}
               <label class="check"><input type="checkbox" checked={attestations.wildShape ?? false} onchange={chooseWildShape} /> Lancio in Forma Selvatica.</label>
@@ -795,10 +838,10 @@
                 Consuma la componente.</label>
             {/if}
             {#if chosen.mode === 'ritual'}
-              <p class="support">Tempo di lancio · {castTime(activeOption?.castingTime ?? chosen.castingTime)}{#if extraCastingTime} + {extraCastingTime} min{/if}</p>
+              <p class="support">Tempo di lancio · {castingTimeLabel}</p>
               <label class="check"><input type="checkbox" bind:checked={attestations.ritualTime} /> Confermo il tempo richiesto per il rituale.</label>
             {:else if attestCastingTime}
-              <p class="support">Tempo di lancio · {castTime(activeOption?.castingTime ?? chosen.castingTime)}</p>
+              <p class="support">Tempo di lancio · {castingTimeLabel}</p>
               <label class="check"><input type="checkbox" bind:checked={attestations.castingTime} /> Confermo che è trascorso il tempo di lancio richiesto.</label>
             {/if}
             {#if movement === 'reaction' && !options.expectedTurn && !reactionId}
@@ -848,6 +891,18 @@
       {/if}
       {#if previewError}<p class="campaign-problem" role="alert">{previewError}</p>{/if}
       {#if !options.canCast}<p class="support">Il lancio richiede il permesso di utilizzare le capacità della scheda.</p>{/if}
+      {#if preview?.longCasting}
+        <details class="cast-window">
+          <summary>Registra il lancio dall’inizio</summary>
+          <p>All’inizio prendi la concentrazione. Le risorse del lancio si consumano quando lo completi.</p>
+          {#if preview.longCasting.replacesConcentration && !mightReplaceConcentration}
+            <label class="check"><input type="checkbox" bind:checked={replaceForLongCast} /> Confermo che iniziare il lancio terminerà la concentrazione attuale.</label>
+          {/if}
+          <button type="button" class="shell-button" disabled={busy || readingPreview || !options.canCast || missingAllocation
+            || !preview.longCasting.canBegin || (preview.longCasting.replacesConcentration && !longReplacementConfirmed)}
+            onclick={() => store('beginLongCast')}>Inizia e registra</button>
+        </details>
+      {/if}
       {#if options.sessionId && !reactionId && movement !== 'reaction'}
         <details class="cast-window">
           <summary>Finestra per una reazione</summary>

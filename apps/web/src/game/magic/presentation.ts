@@ -6,7 +6,7 @@ const modes: Record<CastMode, string> = {
 };
 
 const statuses: Record<CastRecord['status'], string> = {
-  prepared: 'Bozza', delayed:'Lancio ritardato', announced: 'In attesa di risoluzione', confirmed: 'Lanciato al tavolo', resolved: 'Risultato comunicato',
+  prepared: 'Bozza', casting: 'Lancio in corso', delayed:'Lancio ritardato', announced: 'In attesa di risoluzione', confirmed: 'Lanciato al tavolo', resolved: 'Risultato comunicato',
   interrupted: 'Interrotto', cancelled: 'Annullato',
 };
 

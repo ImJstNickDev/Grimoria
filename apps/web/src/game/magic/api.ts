@@ -41,6 +41,7 @@ export type CastOption = {
   concentration: boolean; components: SpellComponents;
   focuses: {id: string; name: string; proof?: 'trained' | 'toolProficiency' | 'ownFocusWork'}[];
   componentExceptions?: string[];
+  armorTraining?: boolean | null;
   requiredFocus?: {proficientTool: true; alternative?: 'infusedItem' | 'replicatedWandOrWeapon'} | null;
 };
 
@@ -52,7 +53,8 @@ export type Metamagic = {
 
 export type Attestations = {
   voice: boolean; hands: boolean; material: boolean; ritualTime: boolean; tableTurn: boolean;
-  wildShape?: boolean; occupiedByWeaponOrShield?: boolean; toolProficiency?: boolean; ownFocusWork?: boolean; castingTime?: boolean;
+  wildShape?: boolean; occupiedByWeaponOrShield?: boolean; toolProficiency?: boolean; ownFocusWork?: boolean;
+  castingTime?: boolean; armorTraining?: boolean;
 };
 
 export type CastSelection = {
@@ -83,6 +85,7 @@ export type CastPreview = {
     fromDamage?: string; toDamage?: string; effectiveLevel?: number} | null;
   postRollOptions?: PostRollOption[];
   castingCheck?: {sides:20|4; outcome:'delay'|'failure'; mayReplaceConcentration:boolean} | null;
+  longCasting?: {canBegin: boolean; replacesConcentration: boolean} | null;
   missing: string[];
   ready: boolean;
   payment: {pool?: string; available?: boolean; recorded?: string | null; recordedOptions?: {id: string; name?: string}[]} | null;
@@ -112,7 +115,7 @@ export type CastRecord = {
   intentRevision: number;
   characterId: string;
   characterName: string;
-  status: 'prepared' | 'delayed' | 'announced' | 'confirmed' | 'resolved' | 'cancelled' | 'interrupted';
+  status: 'prepared' | 'casting' | 'delayed' | 'announced' | 'confirmed' | 'resolved' | 'cancelled' | 'interrupted';
   selection: CastSelection;
   preview: CastPreview;
   result: CastResult | null;
@@ -129,6 +132,8 @@ export type MagicSheet = {
 export type CastOperation =
   | {kind: 'prepare'; selection: CastSelection; expectedTurn: Turn | null; expectedConcentrationId: string | null}
   | {kind: 'confirm' | 'announce'; intentId: string; intentRevision: number; replaceConcentration: boolean; castingDie?:number}
+  | {kind: 'beginLongCast'; intentId: string; intentRevision: number; replaceConcentration: boolean}
+  | {kind: 'finishLongCast'; intentId: string; intentRevision: number; elapsedAttested: boolean; abandon: boolean; recordedAction?: string}
   | {kind: 'finishDelayed'; intentId: string; intentRevision: number; abandon: boolean;
     nextTurnAttested: boolean; recordedAction?: string}
   | {kind: 'cancel'; intentId: string; intentRevision: number}

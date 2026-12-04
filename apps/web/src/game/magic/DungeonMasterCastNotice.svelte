@@ -39,6 +39,7 @@
   {/if}
   {#if cast.status === 'confirmed' && !cast.result}<p class="help">Risultato fisico da comunicare.</p>{/if}
   {#if cast.status === 'announced'}<p class="help">Lancio annunciato. Valuta al tavolo le opportunità di reazione.</p>{/if}
+  {#if cast.status === 'casting'}<p class="help">Lancio in corso. Il costo si registra al completamento.</p>{/if}
 {:else if error}
   <p class="campaign-problem" role="alert">{error}</p>
 {:else if loading}
