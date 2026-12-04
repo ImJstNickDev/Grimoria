@@ -291,3 +291,32 @@ fn material_parts_and_optional_timing_are_limited_to_executable_combinations() {
         assert_eq!(errors.is_empty(), valid, "{spell}: {errors:?}");
     }
 }
+
+#[test]
+fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
+    use grimoria_compendium::domain_schema::{references, validate_data};
+    let definition = |rule| json!({"concentrationCheck": rule});
+    let passive = json!({"version":1,"on":"damage","benefit":"maintain","spell":{"target":"spell.demo.beacon"}});
+    for kind in ["feature", "feat", "option", "trait"] {
+        let data = definition(passive.clone());
+        assert!(validate_data(kind, &data, "/data").is_empty(), "{kind}");
+        assert_eq!(references(&data).len(), 1);
+    }
+    for rule in [
+        json!({"version":1,"on":"damage","benefit":"advantage"}),
+        json!({"version":1,"on":"anySave","benefit":"advantage"}),
+        json!({"version":1,"on":"damage","benefit":"maintain","school":"conjuration"}),
+    ] {
+        assert!(validate_data("feat", &definition(rule), "/data").is_empty());
+    }
+    for rule in [
+        json!({"version":1,"on":"anySave","benefit":"maintain","school":"conjuration"}),
+        json!({"version":1,"on":"damage","benefit":"maintain"}),
+        json!({"version":2,"on":"damage","benefit":"advantage"}),
+        json!({"version":1,"on":"damage","benefit":"maintain","school":"CON"}),
+        json!({"version":1,"on":"damage","benefit":"maintain","spell":{"target":"feat.demo.other"}}),
+        json!({"version":1,"on":"damage","benefit":"maintain","spell":{"target":"spell.demo.beacon"},"school":"illusion"}),
+    ] {
+        assert!(!validate_data("feat", &definition(rule), "/data").is_empty());
+    }
+}

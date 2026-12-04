@@ -156,6 +156,11 @@
       "physicalRequest": "concentration",
       "documentation": "../../docs/magic-conditions.md"
     },
+    "concentrationCheck": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/concentrationCheck",
+      "owner": "Effects and RTDungeon"
+    },
     "preparedFormula": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting",

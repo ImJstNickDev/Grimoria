@@ -421,3 +421,116 @@ async fn concentration_counts_real_turns_and_explicitly_resumes_suspended_durati
         "counting"
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn acquired_homebrew_concentration_rules_filter_school_spell_and_trigger(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    let spell = "spell.phb-2024.n-1-shield";
+    let entry = "feat.demo.private-ward";
+    let reference =
+        json!({"packId":"official.phb-2024","packVersion":"1.3.0","entryId":entry,"revision":2});
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+        SELECT pack_key,$2,2,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+    )
+    .bind(release)
+    .bind(entry)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+        SELECT $1,pack_key,$2,'synthetic','feat',2,'synthetic','public',$3 FROM grimoria.catalog_releases WHERE id=$1")
+        .bind(release).bind(entry).bind(json!({"data":{"concentrationCheck":{"version":1,"benefit":"maintain","on":"damage","school":"conjuration"}}})).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases) VALUES ($1,$2,'en','Ward','Fixture','{}')")
+        .bind(release).bind(entry).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_references(id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision) VALUES(gen_random_uuid(),$1,$2,$3,'test',$4,$5,2)")
+        .bind(t.campaign).bind(t.player.id).bind(t.character).bind(release).bind(entry).execute(&db).await.unwrap();
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data}', $3) WHERE release_id=$1 AND entry_id=$2").bind(release).bind(spell).bind(json!({"school":"conjuration"})).execute(&db).await.unwrap();
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let concentration = start(&db, &t, release, "2024").await;
+    let count = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM grimoria.concentration_checks WHERE concentration_id=$1",
+        )
+        .bind(concentration)
+        .fetch_one(&db)
+    };
+    let damage = || async {
+        let q = command(
+            &t.get(&t.dm, &t.hp()).await,
+            json!({"kind":"damage","basis":"final","parts":[{"type":"generic","amount":1}]}),
+        );
+        let result = t.post(&t.dm, &t.hp(), q.clone()).await;
+        assert_eq!(t.post(&t.dm, &t.hp(), q).await, result);
+    };
+    damage().await;
+    assert_eq!(
+        count().await.unwrap(),
+        1,
+        "a pin alone does not grant the benefit"
+    );
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+        .bind(t.character)
+        .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference}}]}))
+        .execute(&db)
+        .await
+        .unwrap();
+    damage().await;
+    assert_eq!(
+        count().await.unwrap(),
+        1,
+        "a qualified damage event maintains the matching school"
+    );
+    let effects = format!("/characters/{}/effects", t.character);
+    t.post(
+        &t.dm,
+        &effects,
+        command(
+            &t.get(&t.dm, &effects).await,
+            json!({"kind":"requestConcentrationCheck","concentrationId":concentration,
+        "dc":16,"circumstance":"Ambiente sintetico"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        count().await.unwrap(),
+        2,
+        "environmental requests remain eligible"
+    );
+    let change = |rule: Value| {
+        sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,concentrationCheck}',$3) WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(entry).bind(rule).execute(&db)
+    };
+    change(json!({"version":1,"benefit":"maintain","on":"damage","school":"illusion"}))
+        .await
+        .unwrap();
+    damage().await;
+    assert_eq!(count().await.unwrap(), 3);
+    change(json!({"version":1,"benefit":"maintain","on":"damage","spell":{"target":spell}}))
+        .await
+        .unwrap();
+    damage().await;
+    assert_eq!(
+        count().await.unwrap(),
+        4,
+        "an unresolved exact spell reference cannot protect the cast"
+    );
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES($1,$2,'/concentrationCheck/spell/target',$1,$3)")
+        .bind(release).bind(entry).bind(spell).execute(&db).await.unwrap();
+    damage().await;
+    assert_eq!(count().await.unwrap(), 4);
+    change(json!({"version":1,"benefit":"advantage","on":"anySave"}))
+        .await
+        .unwrap();
+    damage().await;
+    let rolls = t.get(&t.dm, "/narrative/rolls?pending=true").await;
+    assert!(
+        rolls["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["mode"] == "advantage")
+    );
+}

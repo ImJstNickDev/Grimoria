@@ -15,6 +15,8 @@ mod tests {
     }
 }
 
+use std::collections::BTreeSet;
+
 use grimoria_compendium::{
     builder::{EntryRef, ModifierOperation},
     hit_points::Mode,
@@ -179,14 +181,9 @@ pub(in crate::platform) async fn after_hit_points(
 }
 
 async fn request(tx: &mut Tx<'_>, actor: &GameActor, check: Check) -> Result<Option<Uuid>> {
-    let facts = facts(
-        tx,
-        check.campaign,
-        check.character,
-        check.source_advantage,
-        check.trigger,
-    )
-    .await?;
+    let Some(facts) = facts(tx, &check).await? else {
+        return Ok(None);
+    };
     let Some(roll) = narrative_rolls::request_concentration(
         tx,
         actor,
@@ -233,13 +230,8 @@ struct SaveFacts {
     bonus_dice: Vec<BonusDie>,
 }
 
-async fn facts(
-    tx: &mut Tx<'_>,
-    campaign: Uuid,
-    character: Uuid,
-    mut advantage: bool,
-    trigger: Trigger,
-) -> Result<SaveFacts> {
+async fn facts(tx: &mut Tx<'_>, check: &Check) -> Result<Option<SaveFacts>> {
+    let (campaign, character) = (check.campaign, check.character);
     let (owner, mode, build, state, report): (Uuid, String, Value, Value, Option<Value>) =
         sqlx::query_as(
             "SELECT account_id,mode,build,state,evaluation
@@ -250,34 +242,43 @@ async fn facts(
         .fetch_one(&mut **tx)
         .await?;
     let pins = builder::storage::sheet_references(tx, campaign, owner, false, character).await?;
-    if let Some(report) = &report {
-        advantage |= report["grants"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|grant| {
-                let Some(entry): Option<EntryRef> =
-                    serde_json::from_value(grant["benefit"]["entry"].clone()).ok()
-                else {
-                    return false;
-                };
-                grant["benefit"]["kind"] == "entry"
-                    && entry.revision == 1
-                    && (matches!(
-                        (entry.pack_id.as_str(), entry.entry_id.as_str()),
-                        ("official.phb-2024", "feat.phb-2024.war-caster")
-                            | ("official.phb-2024", "option.phb-2024.eldritch-mind")
-                            | ("official.tasha", "option.tasha.eldritch-mind")
-                    ) || (matches!(trigger, Trigger::Damage)
-                        && entry.pack_id == "official.phb-2014"
-                        && entry.entry_id == "feat.phb-2014.war-caster"))
-                    && pins.iter().any(|pin| {
-                        pin.pack_id == entry.pack_id
-                            && pin.pack_version == entry.pack_version
-                            && pin.entry_id == entry.entry_id
-                            && pin.revision == entry.revision
-                    })
-            });
+    let acquired: BTreeSet<EntryRef> = report
+        .as_ref()
+        .and_then(|value| value["grants"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|grant| grant["benefit"]["kind"] == "entry")
+        .filter_map(|grant| serde_json::from_value(grant["benefit"]["entry"].clone()).ok())
+        .collect();
+    let mut advantage = check.source_advantage;
+    let (releases, entries): (Vec<_>, Vec<_>) = pins
+        .iter()
+        .filter(|pin| matches!(pin.kind.as_str(), "feature" | "trait" | "feat" | "option"))
+        .filter(|pin| {
+            acquired.contains(&EntryRef {
+                pack_id: pin.pack_id.clone(),
+                pack_version: pin.pack_version.clone(),
+                entry_id: pin.entry_id.clone(),
+                revision: pin.revision,
+            })
+        })
+        .map(|pin| (pin.release_id, pin.entry_id.as_str()))
+        .unzip();
+    if !entries.is_empty() {
+        let (maintained, passive_advantage): (bool, bool) =
+            sqlx::query_as(include_str!("passive_checks.sql"))
+                .bind(releases)
+                .bind(entries)
+                .bind(campaign)
+                .bind(character)
+                .bind(check.concentration)
+                .bind(matches!(check.trigger, Trigger::Damage))
+                .fetch_one(&mut **tx)
+                .await?;
+        if maintained {
+            return Ok(None);
+        }
+        advantage |= passive_advantage;
     }
     let mut stats =
         builder::runtime_statistics::project(&mode, &build, &state, report.as_ref(), &pins);
@@ -300,7 +301,7 @@ async fn facts(
     let modifier = base
         .filter(|_| !stats.unverified_checks.contains("saving-throw.con"))
         .map(|value| value.value + situational.map_or(0.0, |bonus| bonus.value));
-    Ok(SaveFacts {
+    Ok(Some(SaveFacts {
         modifier,
         bonus_dice: bonus_dice(&state, CheckScope::Save)?,
         mode: match (advantage, disadvantage) {
@@ -308,7 +309,7 @@ async fn facts(
             (false, true) => "disadvantage",
             _ => "normal",
         },
-    })
+    }))
 }
 
 /// Take the same lock as damage and termination before taking the roll row.

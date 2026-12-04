@@ -1226,11 +1226,11 @@ async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
     let catalog = Catalog::install(&db, &table).await;
     let item = "item.phb-2024.fixture-brooch";
     let spell = "spell.phb-2024.fixture-lift";
-    let opt = json!({"version":1,"edition":"2024","target":spell,"baseLevel":1,"maxLevel":1,"baseCharges":0,"chargesPerLevel":0,"consumeItem":false,"requiresEquipped":true,"requiresAttuned":false,"components":"none","targetScope":"self","abilitySource":"wielder"});
+    let opt = json!({"version":1,"edition":"2024","target":spell,"baseLevel":1,"maxLevel":1,"baseCharges":0,"chargesPerLevel":0,"consumeItem":false,"requiresEquipped":true,"requiresAttuned":false,"components":"without-material","targetScope":"self","abilitySource":"wielder"});
     catalog
         .entry(&db, item, "item", 1, json!({"itemCasting":[opt]}), true)
         .await;
-    catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},"components":{},"duration":{"kind":"instantaneous"},"concentration":false}),true).await;
+    catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},"components":{"somatic":true,"material":{"description":"inchiostro","consumed":true}},"duration":{"kind":"instantaneous"},"concentration":false}),true).await;
     sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/itemCasting/0/target',$1,$3)")
         .bind(catalog.release).bind(item).bind(spell).execute(&db).await.unwrap();
     let id = Uuid::new_v4();
@@ -1273,7 +1273,9 @@ async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
         incomplete["option"]["requiresNoCastingAbilityAttestation"], true,
         "{incomplete}"
     );
-    choice["attestations"] = json!({"noCastingAbility":true});
+    assert_eq!(incomplete["option"]["components"]["somatic"], true);
+    assert!(incomplete["option"]["components"].get("material").is_none());
+    choice["attestations"] = json!({"noCastingAbility":true,"hands":true});
     let (status, preview) = table
         .request(
             &table.player,
@@ -1324,7 +1326,7 @@ async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
             other => panic!("Unexpected ability {other:?}"),
         };
         assert_eq!(profile["saveDc"], dc);
-        choice["attestations"] = json!({});
+        choice["attestations"] = json!({"hands":true});
         choice["grantChoiceId"] = profile["grantChoiceId"].clone();
         let (code, chosen) = table
             .request(

@@ -1668,6 +1668,9 @@
         },
         "castingException": {
           "$ref": "#/$defs/castingException"
+        },
+        "concentrationCheck": {
+          "$ref": "#/$defs/concentrationCheck"
         }
       },
       "additionalProperties": false
@@ -1712,6 +1715,9 @@
         },
         "castingException": {
           "$ref": "#/$defs/castingException"
+        },
+        "concentrationCheck": {
+          "$ref": "#/$defs/concentrationCheck"
         }
       },
       "additionalProperties": false
@@ -1759,6 +1765,9 @@
         },
         "castingException": {
           "$ref": "#/$defs/castingException"
+        },
+        "concentrationCheck": {
+          "$ref": "#/$defs/concentrationCheck"
         }
       },
       "additionalProperties": false
@@ -2408,6 +2417,9 @@
         },
         "castingException": {
           "$ref": "#/$defs/castingException"
+        },
+        "concentrationCheck": {
+          "$ref": "#/$defs/concentrationCheck"
         }
       },
       "additionalProperties": false
@@ -5485,7 +5497,8 @@
         "components": {
           "enum": [
             "normal",
-            "none"
+            "none",
+            "without-material"
           ]
         },
         "ability": {
@@ -6031,6 +6044,29 @@
       ],
       "additionalProperties": false,
       "minProperties": 2
+    },
+    "concentrationCheck": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "on": {"enum": ["damage", "anySave"]},
+        "benefit": {"enum": ["advantage", "maintain"]},
+        "school": {"enum": ["abjuration", "conjuration", "divination", "enchantment", "evocation", "illusion", "necromancy", "transmutation"]},
+        "spell": {
+          "type": "object",
+          "properties": {"target": {"type": "string", "pattern": "^spell\\.", "x-target-kinds": ["spell"]}},
+          "required": ["target"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["version", "on", "benefit"],
+      "additionalProperties": false,
+      "not": {"required": ["school", "spell"]},
+      "if": {"properties": {"benefit": {"const": "maintain"}}},
+      "then": {
+        "properties": {"on": {"const": "damage"}},
+        "anyOf": [{"required": ["school"]}, {"required": ["spell"]}]
+      }
     },
     "castingException": {
       "type": "object",

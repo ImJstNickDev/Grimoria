@@ -18,6 +18,13 @@ Per i valori numerici sono disponibili `constant`, `abilityModifier`, `maximum` 
 
 `armor.class` e `movement.walk` accettano bonus additivi. `movement.all` agisce sulle velocità presenti. `check.acrobatics` registra il vantaggio alla prova pertinente. `save.concentration` registra il bonus situazionale utilizzabile quando il tavolo risolve il tiro di mantenimento. La richiesta fisica dopo un evento di danno legge questo contributo dalla concentrazione corrente e lo applica una volta. Le operazioni disponibili e le famiglie ancora aperte sono nel [registro delle primitive](../contracts/rules/registry.v1.json).
 
+Una capacità acquisita può dichiarare `concentrationCheck` versione 1. Il trigger `damage` considera ogni evento di danno effettivo, mentre `anySave` comprende anche la richiesta ambientale del Dungeon Master. Il beneficio `advantage` entra nel normale confronto con lo svantaggio. Il beneficio `maintain` evita il tiro per danno e richiede una scuola oppure il riferimento a un singolo incantesimo. Il server confronta la fonte della concentrazione con la release fissata e conserva le altre cause di cessazione, inclusa l’incapacitazione. Per esempio, un privilegio Homebrew può proteggere soltanto l’invocazione acquisita dal suo pack.
+
+```json
+{"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain","spell":{"target":"spell.homebrew.lanterna"}}}
+```
+
+
 La valutazione usa le caratteristiche correnti e applica i contributi temporanei alla statistica derivata. I bonus precedono i fattori e i limiti di velocità. Le correzioni finali del Dungeon Master hanno precedenza. Due istanze della stessa fonte versionata forniscono una sola volta il contributo automatico. I contributi migrati che risultavano già equivalenti nelle due edizioni conservano il gruppo di cumulo storico. Il possesso di più oggetti della stessa categoria conserva le loro identità distinte. [Tag e profili](semantic-tags.md)
 
 ## Comandi, persistenza e proiezioni
