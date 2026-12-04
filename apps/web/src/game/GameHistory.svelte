@@ -8,6 +8,8 @@
 
   import Balances from './rest/Balances.svelte';
   import { choiceName, restName, type Delta, type RestKind } from './rest/model';
+  import type { ExhaustionCause, ExhaustionExposure } from './effects-api';
+  import { exhaustionCauseLabels, exhaustionExposureLabels } from './runtime/effect-model';
   import type { RuntimeResource } from './runtime-api';
 
   type HistoryState = Delta & {
@@ -32,6 +34,7 @@
     circumstance?: string;
     dc?: number;
     exhaustionLevel?: number | null;
+    attribution?: {exposure?: ExhaustionExposure; resolvedCause?: ExhaustionCause; physicalTotal?: number | null};
     resourceId?: string;
     current?: number;
     maximum?: number;
@@ -76,6 +79,8 @@
     'character.death.reverse': 'Dichiarazione di morte revocata',
     'character.death.finalize': 'Morte confermata e personaggio archiviato',
     'character.resurrected': 'Resurrezione registrata',
+    'character.exhaustion_exposure_recorded': 'Circostanza di Esaurimento registrata',
+    'character.exhaustion_cause_resolved': 'Causa di Esaurimento risolta',
     'narrative.roll.concentration_environment': 'Tiro ambientale di concentrazione',
     'character.hit_dice.transcribed': 'Dadi vita trascritti',
     'hp.temporary_granted': 'PF temporanei concessi',
@@ -235,6 +240,14 @@
                 <p>Esaurimento {entry.before?.exhaustionLevel ?? 0} → {entry.after.exhaustionLevel ?? 0}</p>
               {/if}
               {#if entry.after.circumstance}<p>{entry.after.circumstance}</p>{/if}
+            {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.exhaustion_') && entry.after?.attribution}
+              {@const {exposure, resolvedCause, physicalTotal} = entry.after.attribution}
+              {#if exposure && Object.hasOwn(exhaustionExposureLabels, exposure)}<p>{exhaustionExposureLabels[exposure]}</p>{/if}
+              {#if resolvedCause && Object.hasOwn(exhaustionCauseLabels, resolvedCause)}<p>{exhaustionCauseLabels[resolvedCause]}</p>{/if}
+              {#if physicalTotal != null}<p>Totale fisico · {physicalTotal}</p>{/if}
+              {#if (entry.before?.exhaustionLevel ?? 0) !== (entry.after.exhaustionLevel ?? 0)}
+                <p>Esaurimento {entry.before?.exhaustionLevel ?? 0} → {entry.after.exhaustionLevel ?? 0}</p>
+              {/if}
             {:else if entry.schemaVersion === 1 && entry.kind === 'narrative.roll.concentration_environment' && entry.after?.dc}
               <p>CD {entry.after.dc}</p>
               {#if entry.after.circumstance}<p>{entry.after.circumstance}</p>{/if}

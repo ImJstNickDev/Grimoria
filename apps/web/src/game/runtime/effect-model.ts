@@ -1,10 +1,18 @@
-import type { EffectDuration, EffectModifier, RuntimeEffect } from '../effects-api';
+import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, RuntimeEffect } from '../effects-api';
 import { damageTypes, defenseKinds } from '../hp-model.ts';
 import type { CompanionEffect } from './model';
 
 export const effectModifierLabels = {
   armorClass: 'Classe Armatura', initiative: 'Iniziativa', walk: 'Velocità a piedi', ...defenseKinds,
 };
+export const exhaustionCauseLabels = {
+  dehydration: 'Disidratazione', malnutrition: 'Denutrizione', suffocation: 'Soffocamento',
+} satisfies Record<ExhaustionCause, string>;
+export const exhaustionCauseKeys = Object.keys(exhaustionCauseLabels) as ExhaustionCause[];
+export const exhaustionExposureLabels = {
+  dehydration: 'Acqua insufficiente', halfWater: 'Metà dell’acqua richiesta', malnutrition: 'Privazione di cibo',
+  limitedFood: 'Cibo in quantità limitata', suffocation: 'Soffocamento',
+} satisfies Record<ExhaustionExposure, string>;
 
 export function describeEffectModifier(mod: EffectModifier) {
   if (mod.kind === 'advantage') return 'Vantaggio all’iniziativa';

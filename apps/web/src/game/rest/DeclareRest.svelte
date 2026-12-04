@@ -38,7 +38,9 @@
     busy = true;
     problem = ''; receipt = '';
     try {
-      const members = participants.map(selection => kind === 'long' && sustained[selection.characterId]
+      const needsRecoveryCheck = new Set(roster.participants.filter(p =>
+        p.needsExhaustionRecoveryConfirmation && !p.exhaustionRecoveryBlocked).map(p => p.characterId));
+      const members = participants.map(selection => kind === 'long' && sustained[selection.characterId] && needsRecoveryCheck.has(selection.characterId)
         ? {...selection, exhaustionRecoveryConfirmed: true} : selection);
       const result = await writer.declare(campaignId, roster, kind, members, confirmed);
       const n = result.participants.length;
@@ -75,9 +77,13 @@
               <label><input type="checkbox" value={p.characterId} bind:group={selected}
                 disabled={p[kind].some(rule => !rule.canOverride) && !selected.includes(p.characterId)} />{p.name}</label>
               {#each p[kind] as rule}<p class="campaign-muted">{rule.message}</p>{/each}
-              {#if kind === 'long' && selected.includes(p.characterId) && p.needsExhaustionRecoveryConfirmation}
-                <label><input type="checkbox" bind:checked={sustained[p.characterId]} />
-                  Ha mangiato e bevuto · riduci l’Esaurimento 2014</label>
+              {#if kind === 'long' && selected.includes(p.characterId)}
+                {#if p.exhaustionRecoveryBlocked}
+                  <p class="campaign-muted">Prima di recuperare Esaurimento, verifica le cause nel pannello Effetti.</p>
+                {:else if p.needsExhaustionRecoveryConfirmation}
+                  <label><input type="checkbox" bind:checked={sustained[p.characterId]} />
+                    Ha mangiato e bevuto · riduci l’Esaurimento 2014</label>
+                {/if}
               {/if}
               {#if selected.includes(p.characterId) && p[kind].length && p[kind].every(rule => rule.canOverride) && (confirmed || !tableReason.trim())}
                 <label class="reason">Motivo della deroga per {p.name}<input type="text" maxlength="500" required bind:value={reasons[p.characterId]} /></label>

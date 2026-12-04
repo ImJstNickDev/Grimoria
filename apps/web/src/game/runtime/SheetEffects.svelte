@@ -10,7 +10,8 @@
   import EffectEditor from './EffectEditor.svelte';
   import EffectHud from './EffectHud.svelte';
   import EffectSource from './EffectSource.svelte';
-  import { companionEffect, effectDurationLabel } from './effect-model';
+  import ExhaustionCauseEditor from './ExhaustionCauseEditor.svelte';
+  import { companionEffect, effectDurationLabel, exhaustionCauseKeys, exhaustionCauseLabels } from './effect-model';
 
   let {campaignId, characterId, revision, combatRevision = 0, open, onclose, onUpdate, count = $bindable(0)}: {
     campaignId: string; characterId: string; revision: number; combatRevision?: number; open: boolean; count?: number;
@@ -27,7 +28,9 @@
   let saveDc = $state<number | undefined>();
   let circumstance = $state('');
   type EditAction = {
-    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'; context: EffectView; effect?: RuntimeEffect;
+    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'
+      | 'recordExhaustionCause' | 'resolveExhaustionCause';
+    context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
   };
   let action = $state.raw<EditAction | null>(null);
@@ -35,7 +38,15 @@
   let confirmEnd = $state<HTMLButtonElement>();
   const effects = $derived((view?.effects ?? []).map(companionEffect));
   const sources = $derived(new Map(view?.effects.map(effect => [effect.id, effect.reference])));
+  const canResolveExhaustion = $derived(Boolean(view?.canResolveExhaustion ?? view?.canManage));
+  const hasExhaustion = $derived(view?.effects.some(effect => effect.exhaustionLevel != null));
   $effect(() => { count = effects.length + Number(!!view?.concentration); });
+
+  function canAct(kind: EditAction['kind'], current: EffectView) {
+    if (kind === 'endConcentration') return current.concentration?.canEnd;
+    if (kind === 'resolveExhaustionCause') return current.canResolveExhaustion ?? current.canManage;
+    return current.canManage;
+  }
 
   async function refresh(preserveUncertainAttempt = false) {
     const req = reads.begin();
@@ -45,7 +56,7 @@
       const current = await readEffects(campaignId, characterId, req.signal);
       if (req.current()) {
         view = current;
-        if (!current.canManage && !current.concentration?.canEnd) action = null;
+        if (action && !canAct(action.kind, current)) action = null;
       }
     } catch (error) {
       if (!req.current()) return;
@@ -71,7 +82,7 @@
   onDestroy(() => writes.cancel());
 
   async function begin(kind: EditAction['kind'], id?: string) {
-    if (!view || loading || busy || !(kind === 'endConcentration' ? view.concentration?.canEnd : view.canManage)) return;
+    if (!view || loading || busy || !canAct(kind, view)) return;
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     problem = '';
     feedback = '';
@@ -98,8 +109,7 @@
   }
 
   async function commit(operation: EffectOperation | {kind: 'requestSave'; effect: RuntimeEffect; dc: number}) {
-    if (!view || !action || busy || loading
-      || !(operation.kind === 'endConcentration' ? view.concentration?.canEnd : view.canManage)) return;
+    if (!view || !action || busy || loading || !canAct(operation.kind, view)) return;
     const key = JSON.stringify(operation);
     const edit = action;
     const attempt = edit.retry?.key === key ? edit.retry : {key, id: newCommandId()};
@@ -115,6 +125,8 @@
       if (!req.current()) return;
       if (operation.kind === 'requestSave') feedback = 'Tiro salvezza inviato su RTDungeon.';
       if (operation.kind === 'requestConcentrationCheck') feedback = 'Tiro ambientale inviato su RTDungeon.';
+      if (operation.kind === 'recordExhaustionCause') feedback = 'Circostanza registrata.';
+      if (operation.kind === 'resolveExhaustionCause') feedback = 'Risoluzione della causa registrata.';
       onUpdate();
       await refresh();
       await finish();
@@ -168,13 +180,40 @@
   {#snippet actions(id: string)}
     {@const reference = sources.get(id)}
     {@const effect = view?.effects.find(row => row.id === id)}
+    {@const causes = effect?.exhaustionCauses}
+    {@const causeKeys = exhaustionCauseKeys.filter(key => (causes?.[key]?.levels ?? 0) > 0)}
+    {@const hasLockedCause = causeKeys.some(key => causes?.[key]?.locked)}
     {#if reference}<EffectSource {campaignId} {reference} {revision} />{/if}
-    {#if view?.canManage}
+    {#if causeKeys.length}
+      <h4>Cause di Esaurimento</h4>
+      <ul class="exhaustion-causes">
+        {#each causeKeys as key (key)}
+          {@const cause = causes?.[key]}
+          {#if cause}
+            <li>{exhaustionCauseLabels[key]} · {cause.levels} {cause.levels === 1 ? 'livello' : 'livelli'}
+              {#if cause.locked}
+                <small>Recupero sospeso{cause.lockedLevels != null
+                  ? ` per ${cause.lockedLevels} ${cause.lockedLevels === 1 ? 'livello' : 'livelli'}` : ''}</small>
+              {/if}
+            </li>
+          {/if}
+        {/each}
+      </ul>
+    {/if}
+    {#if view?.canManage || canResolveExhaustion && hasLockedCause}
       <div class="effect-actions">
-        <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
-        <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
-        {#if effect?.endOnSave?.available && view.sessionId}
-          <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('requestSave', id)}>Richiedi tiro salvezza</button>
+        {#if view?.canManage}
+          <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
+          <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
+          {#if effect?.endOnSave?.available && view.sessionId}
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('requestSave', id)}>Richiedi tiro salvezza</button>
+          {/if}
+          {#if effect?.exhaustionLevel != null && view.sessionId}
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('recordExhaustionCause', id)}>Registra una causa</button>
+          {/if}
+        {/if}
+        {#if canResolveExhaustion && view?.sessionId && hasLockedCause}
+          <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('resolveExhaustionCause', id)}>Risolvi una causa</button>
         {/if}
       </div>
     {/if}
@@ -215,6 +254,9 @@
           <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
         </div>
       </form>
+    {:else if view && action && (action.kind === 'recordExhaustionCause' || action.kind === 'resolveExhaustionCause') && canAct(action.kind, view)}
+      <ExhaustionCauseEditor kind={action.kind} effect={action.effect} sources={view.exhaustionSources ?? []}
+        busy={busy || loading} oncancel={finish} onapply={commit} />
     {:else if view?.canManage}
       {#if action?.kind === 'end' && action.effect}
         {@const effectId = action.effect.id}
@@ -244,7 +286,12 @@
           concentrationTargets={view.concentrationTargets} exhaustionSources={view.exhaustionSources}
           onapply={(effect) => commit(action?.effect ? {kind: 'correct', effectId: action.effect.id, effect} : {kind: 'apply', effect})} />
       {:else}
-        <div class="effect-actions"><button type="button" class="shell-button" data-add-effect disabled={busy || loading} onclick={() => begin('apply')}>Applica effetto</button></div>
+        <div class="effect-actions">
+          <button type="button" class="shell-button" data-add-effect disabled={busy || loading} onclick={() => begin('apply')}>Applica effetto</button>
+          {#if !hasExhaustion && view.sessionId && view.exhaustionSources?.length}
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('recordExhaustionCause')}>Registra causa di Esaurimento</button>
+          {/if}
+        </div>
       {/if}
     {/if}
   {/snippet}
@@ -256,5 +303,6 @@
   .active-concentration h3{margin:0;color:var(--concentration);font:625 var(--label-size)/1.2 var(--sans)}
   .active-concentration p{margin:0;font:1.24rem/1.2 var(--heading)}
   .active-concentration button{justify-self:start}
+  .exhaustion-causes small{display:block;color:var(--muted)}
   .effect-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block: var(--space-3); }
 </style>

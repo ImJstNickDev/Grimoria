@@ -16,6 +16,9 @@ export type EffectDuration = {
   anchor: 'activatorReturn' | 'turnStart' | 'turnEnd';
   roundsRemaining: number;
 };
+export type ExhaustionCause = 'dehydration' | 'malnutrition' | 'suffocation';
+export type ExhaustionExposure = ExhaustionCause | 'halfWater' | 'limitedFood';
+export type ExhaustionCauses = Partial<Record<ExhaustionCause, {levels: number; locked: boolean; lockedLevels?: number}>>;
 
 export type EffectInput = {
   name: string;
@@ -38,6 +41,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   duration?: EffectDuration;
   dependsOnConcentration?: boolean;
   edition?: '2014' | '2024';
+  exhaustionCauses?: ExhaustionCauses;
   condition?: string | null;
   endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'; available: boolean; opportunityId?: string};
   physicalRollBonus?: {scopes: ('attack' | 'save')[]; count: number; sides: number; sign: 'add' | 'subtract'};
@@ -48,6 +52,7 @@ export type ExhaustionSource = {reference: EntryRef; title: string; edition: '20
 export type EffectView = HitPointContext & {
   canManage: boolean; effects: RuntimeEffect[]; concentration?: Concentration | null;
   canRequestConcentrationCheck?: boolean;
+  canResolveExhaustion?: boolean;
   concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
 };
 export type EffectOperation =
@@ -55,6 +60,8 @@ export type EffectOperation =
   | {kind: 'correct'; effectId: string; effect: EffectInput}
   | {kind: 'end'; effectId: string}
   | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string}
+  | {kind: 'recordExhaustionCause'; effectId?: string; reference?: EntryRef; exposure: ExhaustionExposure; total?: number}
+  | {kind: 'resolveExhaustionCause'; effectId: string; cause: ExhaustionCause}
   | {kind: 'requestConcentrationCheck'; concentrationId: string; dc: number; circumstance: string};
 
 const path = (campaignId: string, characterId: string) =>

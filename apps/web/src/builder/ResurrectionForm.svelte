@@ -20,7 +20,8 @@
   let circumstance = $state('');
   let attempt = $state<{context: HitPointView; result: Resurrection; commandId: string} | null>(null);
   const capacity = $derived(view?.resurrection);
-  const valid = $derived(!!capacity && hpInteger(amount, 1) && amount <= capacity.maximum && !!circumstance.trim());
+  const canResurrect = $derived(Boolean(capacity && !capacity.blockedByExhaustion));
+  const valid = $derived(canResurrect && !!capacity && hpInteger(amount, 1) && amount <= capacity.maximum && !!circumstance.trim());
 
   $effect(() => {
     if (!opened) return;
@@ -76,7 +77,9 @@
 {#if opened}
   <form class="dm-editor" onsubmit={save} data-pwa-update-blocked={saving || attempt ? '' : undefined}>
     {#if loading}<p class="campaign-muted" role="status">Caricamento dei PF di ritorno…</p>{/if}
-    {#if capacity}
+    {#if capacity?.blockedByExhaustion}
+      <p class="campaign-muted" role="status">Attesta in Effetti la risoluzione di una causa che sospende il recupero dall’Esaurimento.</p>
+    {:else if capacity}
       <label class="shell-field">PF di ritorno
         <input bind:this={amountField} type="number" min="1" max={capacity.maximum} step="1" required
           aria-describedby={maximumHint} bind:value={amount} disabled={saving || !!attempt} />
@@ -93,7 +96,7 @@
     {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
     <div class="campaign-actions">
       <button type="button" disabled={saving} onclick={close}>Annulla</button>
-      {#if capacity}
+      {#if canResurrect}
         <button type="submit" class="campaign-primary" disabled={saving || !valid}>
           {attempt && !saving ? 'Riprova la registrazione' : 'Conferma resurrezione'}
         </button>
