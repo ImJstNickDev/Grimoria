@@ -467,6 +467,14 @@ pub(super) async fn move_item(
     if item.quantity < count {
         return Err(Problem::conflict("La quantità disponibile è cambiata."));
     }
+    if matches!(target, Location::Character(_)) {
+        let provenance = if item.definition.pointer("/mechanics/releaseId").is_some() {
+            &item.definition["mechanics"]
+        } else {
+            &item.definition
+        };
+        crate::platform::catalog::provenance::ensure_snapshot(tx, campaign, provenance).await?;
+    }
     let mut runtime = item.runtime.clone();
     if let Some(fields) = runtime.as_object_mut() {
         fields.remove("equipped");

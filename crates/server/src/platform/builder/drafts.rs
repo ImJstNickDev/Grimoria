@@ -545,6 +545,7 @@ async fn preview(
     Json(mut input): Json<Update>,
 ) -> Result<Response> {
     let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    crate::platform::catalog::provenance::ensure_safe(&mut tx, campaign).await?;
     let mut draft = get_draft(&mut tx, campaign, viewer.account, false, id, false).await?;
     prepare_update(&mut draft, &mut input)?;
     let evaluation = if draft.mode != "guided" {
@@ -621,6 +622,7 @@ async fn save(
     Json(mut input): Json<Update>,
 ) -> Result<Json<Draft>> {
     let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    crate::platform::catalog::provenance::ensure_safe(&mut tx, campaign).await?;
     let mut draft = get_draft(&mut tx, campaign, viewer.account, false, id, true).await?;
     prepare_update(&mut draft, &mut input)?;
     let evaluation = if draft.mode == "guided" {
@@ -733,6 +735,7 @@ async fn activate(
     Json(input): Json<Activate>,
 ) -> Result<(StatusCode, Json<storage::Sheet>)> {
     let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    crate::platform::catalog::provenance::ensure_safe(&mut tx, campaign).await?;
     if viewer.is_dm {
         return Err(Problem::forbidden());
     }

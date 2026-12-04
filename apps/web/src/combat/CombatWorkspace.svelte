@@ -51,9 +51,14 @@
     placement="top" onNavigate={navigate} />
   <div class="cb-workspace-panel" id={panelId}>
     <CombatCommandStatus {session} onresolved={() => library?.resolvePending()} />
+    {#if session.view?.mechanicsSuspended}
+      <p class="shell-alert" role="status">Meccaniche sospese durante la verifica delle origini nel Compendium.</p>
+    {/if}
     {#if tab === 'library'}
-      <EncounterLibrary {campaignId} {people} {session} {compendiumAvailable} bind:this={library}
-        onstart={() => chosen = 'active'} />
+      {#if !session.view?.mechanicsSuspended}
+        <EncounterLibrary {campaignId} {people} {session} {compendiumAvailable} bind:this={library}
+          onstart={() => chosen = 'active'} />
+      {/if}
       {#if session.view?.concluded?.length}
         <details class="cb-historical">
           <summary>Ultimi incontri conclusi</summary>
@@ -70,7 +75,7 @@
       {#key session.view.active.id}
         <CombatEncounter {campaignId} encounter={session.view.active} {session} {people} {compendiumAvailable} {revision} {rollsRevision} />
       {/key}
-    {:else}
+    {:else if !session.view?.mechanicsSuspended}
       <div class="cb-empty">
         <p>{session.view ? 'Nessun incontro in corso.' : 'Caricamento dell’incontro…'}</p>
         <button type="button" class="shell-button shell-plain" onclick={() => chosen = 'library'}>Apri la libreria</button>

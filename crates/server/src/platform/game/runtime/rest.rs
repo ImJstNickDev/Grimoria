@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, LockedSheet, RuntimeAction, Tx, begin,
+    CommandMeta, GameActor, GameEvent, LockedSheet, RuntimeAction, Tx, begin_mechanics,
     changed_for_character, complete, lock_sheets, policy, read_private, record_event,
     require_enrollment, reserve,
     resources::{self, WILD_RESURGENCE, active_capability},
@@ -182,7 +182,7 @@ async fn roster(
     Path(campaign): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Json<Roster>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
@@ -290,7 +290,7 @@ async fn declare(
     input: std::result::Result<Json<DeclareInput>, JsonRejection>,
 ) -> Result<Json<Value>> {
     let Json(input) = input.map_err(|_| Problem::bad("Controlla i dati del riposo."))?;
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
@@ -757,7 +757,7 @@ async fn character_view(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<CharacterView>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
     sheet.state = super::equipment::legacy_pool_state(&mut tx, character, &sheet.state).await?;
@@ -947,7 +947,7 @@ async fn resolve(
 ) -> Result<Json<Value>> {
     let Json(input) =
         input.map_err(|_| Problem::bad("Controlla i dati della scelta di riposo."))?;
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
     let access = sheet.playable(&mut tx).await?;

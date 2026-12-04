@@ -124,6 +124,7 @@ export type Encounter = {
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {
+  mechanicsSuspended?: boolean;
   membershipEpoch: string; sessionId: string | null; definitions?: Definition[];
   concluded?: EncounterSummary[]; active: Encounter | null;
 };

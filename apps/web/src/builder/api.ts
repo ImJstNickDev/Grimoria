@@ -149,6 +149,8 @@ export type SheetSpellcasting = {
   attackBonus?: number; saveDc?: number;
 };
 export type Sheet = {
+  mechanicsSuspended?: boolean;
+  canArchiveForCatalogReview?: boolean;
   id: string; accountId: string; name: string; status: Character['status']; mode: DraftMode;
   revision: number; build: BuildInput; state: SheetState; evaluation?: Evaluation | null; references: SheetReference[];
   runtimeStatistics?: RuntimeStatistics;

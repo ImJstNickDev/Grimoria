@@ -13,7 +13,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, Tx, begin, changed_for_character, complete, equipment,
+    CommandMeta, GameActor, GameEvent, Tx, begin_mechanics, changed_for_character, complete,
+    equipment,
     policy::{self, CharacterAccess},
     record_event, require_enrollment, reserve,
 };
@@ -314,7 +315,7 @@ async fn view(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     sheet(&mut tx, campaign, character, &actor).await?;
     lock_campaign(&mut tx, campaign, false).await?;

@@ -70,6 +70,7 @@ impl Command<'_> {
         input: &AdvanceInput,
         advancement: Advancement,
     ) -> Result<AdvancementWork> {
+        crate::platform::catalog::provenance::ensure_safe(&mut self.tx, self.campaign).await?;
         let previous = &self.sheet.build.0;
         let mut build = input.build.clone();
         let catalog = catalog::with_pins(

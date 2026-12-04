@@ -1,11 +1,13 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { errorStatus } from '../campaigns/api';
+  import { campaignPath, errorStatus } from '../campaigns/api';
+  import { api } from '../ui/api';
   import { changeDeath, dmError, unlockLevel } from './dm-api';
   import type { AdvancementWindow, DeathAction, DeathState } from './dm-api';
   import './dm-controls.css';
 
-  let {campaignId, characterId, revision, deathState, advancement, status, isDm, isOwner, canAdvance, onUpdate}: {
+  let {campaignId, characterId, revision, deathState, advancement, status, isDm, isOwner, canAdvance,
+    mechanicsSuspended = false, canArchiveForCatalogReview = false, onUpdate}: {
     campaignId: string;
     characterId: string;
     revision: number;
@@ -15,6 +17,8 @@
     isDm: boolean;
     isOwner: boolean;
     canAdvance: boolean;
+    mechanicsSuspended?: boolean;
+    canArchiveForCatalogReview?: boolean;
     onUpdate: () => void;
   } = $props();
 
@@ -25,7 +29,7 @@
   let actionRevision = $state<number | null>(null);
   let problem = $state('');
   let notice = $state('');
-  const confirming = $derived(confirmArchive && deathState === 'pending' && actionRevision === revision);
+  const confirming = $derived(confirmArchive && (deathState === 'pending' || canArchiveForCatalogReview) && actionRevision === revision);
 
   async function setConfirmation(next: boolean) {
     confirmArchive = next;
@@ -34,13 +38,18 @@
     (next ? cancelButton : archiveButton)?.focus();
   }
 
-  async function perform(action: DeathAction | 'unlock') {
-    if (writing || !isDm || status !== 'active' || (action === 'finalize' && !confirming)) return;
+  async function perform(action: DeathAction | 'unlock' | 'archiveForReview') {
+    if (writing || !isDm || status !== 'active'
+      || ((action === 'finalize' || action === 'archiveForReview') && !confirming)) return;
     writing = true;
     problem = '';
     notice = '';
     try {
-      if (action === 'unlock') {
+      if (action === 'archiveForReview') {
+        await api(`${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/archive`,
+          {method: 'POST', body: {}});
+        notice = 'Scheda archiviata e consultabile nello storico.';
+      } else if (action === 'unlock') {
         await unlockLevel(campaignId, characterId, revision);
         notice = 'Il prossimo livello è disponibile per il giocatore.';
       } else {
@@ -72,7 +81,15 @@
     data-pwa-update-blocked={writing || confirming ? '' : undefined}>
     <h3 id="character-lifecycle-heading">Stato e avanzamento</h3>
 
-    {#if deathState === 'finalized'}
+    {#if canArchiveForCatalogReview}
+      <p class="campaign-muted">Questa scheda conserva un’origine Homebrew da riconciliare.</p>
+      <div class="campaign-actions">
+        <button type="button" class="campaign-danger" disabled={writing || confirming} aria-expanded={confirming}
+          bind:this={archiveButton} onclick={() => setConfirmation(true)}>Archivia la scheda</button>
+      </div>
+    {:else if mechanicsSuspended}
+      <p class="campaign-muted">Il Dungeon Master può verificare le origini nel Compendium.</p>
+    {:else if deathState === 'finalized'}
       <p class="campaign-muted">Scheda archiviata dopo la conferma della morte.</p>
     {:else if deathState === 'pending'}
       <p class="campaign-muted">Esito di morte in attesa di conferma. La scheda è ancora attiva.</p>
@@ -91,15 +108,18 @@
 
     {#if confirming && isDm}
       <div class="campaign-inline">
-        <p>Confermi la morte? La scheda resterà consultabile e il giocatore potrà attivarne un’altra.</p>
+        <p>{canArchiveForCatalogReview
+          ? 'La scheda resterà consultabile con i dati acquisiti. Confermi l’archiviazione?'
+          : 'Confermi la morte? La scheda resterà consultabile e il giocatore potrà attivarne un’altra.'}</p>
         <div class="campaign-actions">
           <button type="button" disabled={writing} onclick={() => setConfirmation(false)} bind:this={cancelButton}>Annulla</button>
-          <button type="button" class="campaign-danger" disabled={writing} onclick={() => perform('finalize')}>Conferma archiviazione</button>
+          <button type="button" class="campaign-danger" disabled={writing}
+            onclick={() => perform(canArchiveForCatalogReview ? 'archiveForReview' : 'finalize')}>Conferma archiviazione</button>
         </div>
       </div>
     {/if}
 
-    {#if status === 'active' && deathState === 'alive'}
+    {#if status === 'active' && deathState === 'alive' && !mechanicsSuspended}
       {#if advancement}
         <p class="campaign-muted">Livello {advancement.toLevel} sbloccato.</p>
       {:else if isDm && canAdvance}

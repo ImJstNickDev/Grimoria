@@ -44,13 +44,18 @@ async fn view(conn: &mut PgConnection, campaign: Uuid, viewer: &Viewer) -> Resul
                     FROM grimoria.catalog_dependencies d WHERE d.release_id=r.id ORDER BY d.dependency_release_id))
              FROM grimoria.catalog_releases r WHERE r.campaign_id IS NULL OR r.campaign_id=$1
              ORDER BY lower(r.name),r.pack_id,r.installed_at DESC,r.id"
-        ).bind(campaign).fetch_all(conn).await?
+        ).bind(campaign).fetch_all(&mut *conn).await?
     } else {
         vec![]
     };
-    Ok(Json(
-        json!({"ruleset":"2024","releaseIds":release_ids,"available":available}),
-    ))
+    let mut result = json!({"ruleset":"2024","releaseIds":release_ids,"available":available});
+    if viewer.dm {
+        let conflicts = super::super::provenance::conflicts(conn, campaign).await?;
+        if !conflicts.is_empty() {
+            result["mechanicsConflicts"] = json!(conflicts);
+        }
+    }
+    Ok(Json(result))
 }
 
 pub(super) async fn get(

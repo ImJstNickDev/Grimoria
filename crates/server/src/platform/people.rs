@@ -362,19 +362,27 @@ async fn transition(
     let role = role_in(&mut tx, campaign, actor.id).await?;
     let builder_handles_activation =
         next_status == "active" && builder_handles_creation(&mut tx, campaign).await?;
+    let archive_for_catalog_review = next_status == "archived"
+        && role == "dm"
+        && crate::platform::catalog::provenance::conflicts(&mut tx, campaign)
+            .await?
+            .iter()
+            .any(|row| row.character_id == Some(character));
     let mut character: Character = sqlx::query_as(
         "SELECT c.id, c.account_id, c.name, c.status, false AS sheet_backed
         FROM grimoria.characters c
-        JOIN grimoria.memberships m ON m.campaign_id = c.campaign_id
+        LEFT JOIN grimoria.memberships m ON m.campaign_id = c.campaign_id
             AND m.account_id = c.account_id AND m.role = 'player' AND m.revoked_at IS NULL
-        JOIN grimoria.accounts a ON a.id = c.account_id AND NOT a.suspended
-        WHERE c.campaign_id = $1 AND c.id = $2 AND ($3 = 'dm' OR c.account_id = $4)
+        LEFT JOIN grimoria.accounts a ON a.id = c.account_id AND NOT a.suspended
+        WHERE c.campaign_id = $1 AND c.id = $2
+          AND ($5 OR (m.account_id IS NOT NULL AND a.id IS NOT NULL AND ($3 = 'dm' OR c.account_id = $4)))
         FOR UPDATE OF c",
     )
     .bind(campaign)
     .bind(character)
     .bind(&role)
     .bind(actor.id)
+    .bind(archive_for_catalog_review)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(Problem::missing)?;
@@ -390,7 +398,7 @@ async fn transition(
         tx.commit().await?;
         return Ok(character);
     }
-    if character.sheet_backed {
+    if character.sheet_backed && !archive_for_catalog_review {
         return Err(Problem::conflict(
             "Gestisci lo stato del personaggio dalla sua scheda.",
         ));
@@ -428,6 +436,16 @@ async fn transition(
         invalidate(&mut tx, campaign).await?;
     } else {
         invalidate_character_lists(&mut tx, campaign, character.account_id).await?;
+    }
+    if archive_for_catalog_review {
+        crate::platform::events::audit(
+            &mut tx,
+            actor.id,
+            Some(campaign),
+            "builder.sheet.archived_for_catalog_review",
+            character.id,
+        )
+        .await?;
     }
     tx.commit().await?;
     character.status = next_status.into();

@@ -196,6 +196,7 @@ pub(in crate::platform) async fn validate_reward_references(
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
+    crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     reward.validate()?;
     match reward {
         InventoryReward::GrantItem { item, .. } => {
@@ -226,6 +227,7 @@ pub(in crate::platform) async fn grant_narrative_reward(
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
+    crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     require_module_tx(tx, campaign, "character-builder").await?;
     let recipients = normalize(recipients)?;
     lock_campaign(tx, campaign, true).await?;

@@ -19,6 +19,10 @@ L’importatore rifiuta nomi non definiti, namespace occupati, definizioni dupli
 
 Il namespace `official.*` è riservato ai pack importati dall’Owner. Per sostituire una vecchia release Homebrew con questo prefisso, rimuovila dalla selezione e ripubblica le varianti con un identificatore del tavolo. Le definizioni storiche e i riferimenti già acquisiti restano archiviati con la loro provenienza.
 
+In **Compendium → Manuali della campagna**, Il Dungeon Master può verificare se una vecchia release Homebrew nel namespace riservato è ancora selezionata o compare nelle schede, negli inventari o nell’incontro attivi. In questi casi la campagna sospende le operazioni meccaniche e conserva la consultazione delle schede, dei manuali e dello storico.
+
+Rimuovi o sostituisci le release segnalate. La selezione aggiornata vale per le nuove acquisizioni. Controlla a parte i riferimenti conservati dalle schede esistenti. Se una scheda deve uscire dal gioco, Il Dungeon Master può archiviarla dal pannello **Stato e avanzamento** quando figura tra quelle da verificare. Se la verifica segnala un incontro attivo, concludi la sessione per conservarlo nello storico. Riapri **Manuali della campagna** per controllare che le segnalazioni siano state risolte.
+
 ## Esempio verificabile
 
 La fixture Atelier contiene uno scudo di bronzo con bonus +3, una categoria locale, una risorsa e una classe che acquisisce un privilegio. Per provarla offline eseguire il comando dal repository. [Pack sintetico completo](../contracts/rules/fixtures/resonance.json)

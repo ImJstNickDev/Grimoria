@@ -115,6 +115,8 @@ Verifica l’uscita 0 di `migrate`, lo stato su `/health/ready` e la versione su
 
 Dopo l’aggiornamento del server, l’Owner può installare gli ZIP privati verificati in **Manuali**. Carica insieme gli archivi e le dipendenze esatte del nuovo indice. Il Dungeon Master sceglie le release disponibili nella campagna. Per aggiornare una scheda esistente apri l’anteprima di migrazione, confronta le revisioni e applica soltanto le sostituzioni autorizzate. Una capacità attiva con definizione incompatibile deve essere terminata prima della sostituzione. [Contratto di importazione](../contracts/compendium/import.md)
 
+Se il Compendium segnala vecchie release Homebrew nel namespace riservato `official.*`, verifica le origini nella singola campagna interessata. [Verifica delle origini Homebrew](semantic-tags.md#categorie-del-pack)
+
 ### Aggiornare alla v0.5.8
 
 Ferma il servizio applicativo e salva insieme dump PostgreSQL, volume `media-data` e configurazione Compose. Conserva una copia verificata del backup v0.5.7. [Procedura di backup e ripristino](media.md#backup-e-ripristino)

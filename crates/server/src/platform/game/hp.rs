@@ -18,7 +18,7 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, begin, changed_for_character, complete,
+    CommandMeta, GameActor, GameEvent, begin_mechanics, changed_for_character, complete,
     policy::{self, CharacterAccess, HitPointAction},
     record_event, require_enrollment, reserve,
 };
@@ -276,7 +276,7 @@ impl<'a> HpContext<'a> {
         character: Uuid,
         write: bool,
     ) -> Result<Self> {
-        let (mut tx, actor) = begin(pool, headers, campaign).await?;
+        let (mut tx, actor) = begin_mechanics(pool, headers, campaign).await?;
         require_module_tx(&mut tx, campaign, "character-builder").await?;
         let lock = if write {
             "FOR UPDATE OF c, s"

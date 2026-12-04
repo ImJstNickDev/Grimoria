@@ -16,8 +16,8 @@ use sqlx::{PgPool, types::Json as DbJson};
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, Tx, begin, changed_for_character, complete, live_session,
-    record_event, require_enrollment, require_session, reserve,
+    CommandMeta, GameActor, GameEvent, Tx, begin_mechanics, changed_for_character, complete,
+    live_session, record_event, require_enrollment, require_session, reserve,
 };
 use crate::platform::{
     Problem, Result,
@@ -475,7 +475,7 @@ async fn view(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     let sheet = load(&mut tx, &actor, campaign, character, false).await?;
     let effects = decode_effects(sheet.state.get("effects"))?;
     let references = if effects.iter().any(|effect| effect.reference.is_some()) {
@@ -625,7 +625,7 @@ async fn command(
     headers: HeaderMap,
     input: std::result::Result<Json<Command>, JsonRejection>,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }

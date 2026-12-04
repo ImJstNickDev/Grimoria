@@ -13,7 +13,7 @@ use sqlx::{AssertSqlSafe, PgPool, types::Json as DbJson};
 use uuid::Uuid;
 
 use super::{
-    CommandMeta, GameActor, GameEvent, Tx, begin, changed_for_character, complete,
+    CommandMeta, GameActor, GameEvent, Tx, begin, begin_mechanics, changed_for_character, complete,
     policy::{self, CharacterAccess, RuntimeAction},
     record_event, require_enrollment, reserve,
 };
@@ -284,7 +284,7 @@ async fn view(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<View>> {
-    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
     let access = sheet.playable(&mut tx).await?;
@@ -554,6 +554,7 @@ async fn command_tx(
     actor: &GameActor,
     input: CommandInput,
 ) -> Result<Value> {
+    crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     require_module_tx(tx, campaign, "character-builder").await?;
     let combat = if matches!(input.operation, Operation::ActivateAbility { .. }) {
         crate::platform::combat::AbilityCombat::read(tx, campaign, character, actor, true).await?

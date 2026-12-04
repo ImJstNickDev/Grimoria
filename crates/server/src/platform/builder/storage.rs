@@ -51,6 +51,10 @@ pub(super) struct Sheet {
     pub build: Value,
     pub state: Value,
     pub evaluation: Option<Value>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mechanics_suspended: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_archive_for_catalog_review: bool,
     pub runtime_statistics: RuntimeStatistics,
     spellcasting: Vec<Spellcasting>,
     pub references: Vec<SheetReference>,
@@ -225,18 +229,24 @@ pub(super) async fn sheet(
     }
     let profile = super::profile::take_from_build(&mut build);
     let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
+    let conflicts = crate::platform::catalog::provenance::conflicts(tx, campaign).await?;
+    let mechanics_suspended = !conflicts.is_empty();
     let inventory = crate::platform::game::equipment::sheet_items(tx, campaign, character).await?;
-    let (inventory_active, gear) = crate::platform::game::equipment::combat_items(
-        tx,
-        campaign,
-        &viewer,
-        character,
-        &state,
-        &build,
-        &references,
-        &inventory,
-    )
-    .await?;
+    let (inventory_active, gear) = if mechanics_suspended {
+        (false, Vec::new())
+    } else {
+        crate::platform::game::equipment::combat_items(
+            tx,
+            campaign,
+            &viewer,
+            character,
+            &state,
+            &build,
+            &references,
+            &inventory,
+        )
+        .await?
+    };
     crate::platform::game::equipment::project_owned_items(
         tx, campaign, &viewer, character, &mut state, &inventory,
     )
@@ -254,16 +264,23 @@ pub(super) async fn sheet(
         &references,
     )
     .await?;
-    let mut runtime_statistics = statistics_with_gear(
-        &mode,
-        &build,
-        &state,
-        evaluation.as_ref(),
-        &references,
-        inventory_active,
-        &gear,
-    );
-    crate::platform::game::effects::apply_statistics(&mut runtime_statistics, &state, &references)?;
+    let mut runtime_statistics = RuntimeStatistics::default();
+    if !mechanics_suspended {
+        runtime_statistics = statistics_with_gear(
+            &mode,
+            &build,
+            &state,
+            evaluation.as_ref(),
+            &references,
+            inventory_active,
+            &gear,
+        );
+        crate::platform::game::effects::apply_statistics(
+            &mut runtime_statistics,
+            &state,
+            &references,
+        )?;
+    }
     if let Some(applied) = evaluation
         .as_mut()
         .and_then(|report| report.pointer_mut("/armorClassPolicy/appliedValue"))
@@ -330,6 +347,11 @@ pub(super) async fn sheet(
         build,
         state,
         evaluation,
+        mechanics_suspended,
+        can_archive_for_catalog_review: is_dm
+            && conflicts
+                .iter()
+                .any(|row| row.character_id == Some(character)),
         runtime_statistics,
         spellcasting,
         references,
