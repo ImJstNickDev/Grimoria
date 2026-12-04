@@ -415,6 +415,7 @@ pub(in crate::platform::narrative) async fn inventory(
     let search = search_text(filters.q.as_deref())?;
     // The cursor itself must still be visible to this player.
     let sql = concat!(include_str!("publications.sql"), "
+         AND p.archived_by_default
          AND ($5::text IS NULL OR r.content->>'kind' = $5)
          AND ($6 = '' OR
               strpos(lower(concat_ws(' ',r.content->>'title',r.content->>'markdown')), lower($6)) > 0)

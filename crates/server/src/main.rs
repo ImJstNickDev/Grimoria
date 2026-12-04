@@ -79,6 +79,7 @@ async fn serve(database_url: &str) -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(bind).await?;
     println!("Grimoria listening on {}", listener.local_addr()?);
     let maintenance = tokio::spawn(maintain_import_batches(db.clone()));
+    let engine_worker = tokio::spawn(grimoria_server::platform::work_engine(db.clone()));
     let playback_worker = tokio::spawn(grimoria_server::platform::work_playback(db.clone()));
     let catalog_worker = tokio::spawn(work_import_batches(db));
     let server = axum::serve(listener, app)
@@ -87,6 +88,7 @@ async fn serve(database_url: &str) -> Result<(), Box<dyn Error>> {
     maintenance.abort();
     catalog_worker.abort();
     playback_worker.abort();
+    engine_worker.abort();
     if let Some(worker) = media_worker {
         worker.abort();
     }

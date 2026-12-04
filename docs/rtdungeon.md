@@ -66,3 +66,7 @@ Il Dungeon Master può mettere in pausa, spostare la posizione o terminare la ri
 ## Estensioni successive
 
 Definizione, revisione, pubblicazione, destinatario e risposta sono entità separate. Un futuro runtime può riferirsi a queste identità per proseguire una sequenza. Votazioni, reveal interattivi, nodi, blocchi, conseguenze automatiche rimangono nel rispettivo ambito del ciclo. La Mappa resta riservata al VTT. [Contratto del ciclo](session-cycle-v05.md)
+
+## Esperienze interattive
+
+In Libreria il Dungeon Master sceglie **Nuova esperienza**, compone i blocchi e avvia una simulazione privata. In esecuzione ogni personaggio riceve i contenuti e le richieste del proprio percorso in Diretta. Il monitor permette di seguire risposte, tiri fisici, scadenze, votazioni e reveal, o di assumere la conduzione di un’esperienza sospesa. [Guida al Narrative Engine](narrative-engine.md) · [Esempi per il tavolo](narrative-primitives.md#esempi-nel-block-editor)

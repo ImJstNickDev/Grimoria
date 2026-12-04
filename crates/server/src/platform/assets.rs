@@ -371,10 +371,10 @@ async fn narrative_attachment(
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT FROM grimoria.narrative_documents d
-             WHERE d.campaign_id = $1 AND (d.content -> 'assetIds') ? $2::uuid::text
+             WHERE d.campaign_id = $1 AND ((d.content -> 'assetIds') ? $2::uuid::text OR jsonb_path_exists(d.content->'experience', '$.nodes[*].params.** ? (@ == $asset)',jsonb_build_object('asset',$2::uuid::text)))
          ) OR EXISTS (
              SELECT FROM grimoria.narrative_revisions r
-             WHERE r.campaign_id = $1 AND (r.content -> 'assetIds') ? $2::uuid::text
+             WHERE r.campaign_id = $1 AND ((r.content -> 'assetIds') ? $2::uuid::text OR jsonb_path_exists(r.content->'experience', '$.nodes[*].params.** ? (@ == $asset)',jsonb_build_object('asset',$2::uuid::text)))
          ) OR EXISTS (
              SELECT FROM grimoria.narrative_chat_attachments c WHERE c.asset_id = $2
          )",

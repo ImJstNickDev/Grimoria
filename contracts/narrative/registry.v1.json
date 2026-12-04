@@ -1,0 +1,1197 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "presentation",
+      "label": "Contenuti e rivelazioni"
+    },
+    {
+      "id": "interaction",
+      "label": "Interazioni"
+    },
+    {
+      "id": "logic",
+      "label": "Logica e sequenze"
+    },
+    {
+      "id": "control",
+      "label": "Controllo della storia"
+    },
+    {
+      "id": "consequence",
+      "label": "Conseguenze"
+    }
+  ],
+  "primitives": [
+    {
+      "id": "publish",
+      "version": 1,
+      "label": "Pubblica in Diretta",
+      "description": "Mostra contenuti e allegati incorporati, un documento della Libreria o una sequenza sincronizzata.",
+      "category": "presentation",
+      "parameters": [
+        {
+          "id": "document",
+          "label": "Contenuto",
+          "type": "document",
+          "description": "Contenuto Live incorporato, con eventuali riferimenti autorizzati del Compendium."
+        },
+        {
+          "id": "documentId",
+          "label": "Documento della Libreria",
+          "type": "uuid"
+        },
+        {
+          "id": "versionId",
+          "label": "Versione del documento",
+          "type": "uuid"
+        },
+        {
+          "id": "forced",
+          "label": "Presentazione a schermo intero",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "id": "persist",
+          "label": "Conserva nell’inventario narrativo",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "id": "waitForCompletion",
+          "label": "Attendi la fine della riproduzione",
+          "type": "boolean",
+          "default": false
+        }
+      ],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        },
+        {
+          "id": "interrupted",
+          "label": "Riproduzione interrotta",
+          "type": "flow"
+        }
+      ],
+      "conditionalPorts": [
+        {
+          "id": "interrupted",
+          "parameter": "waitForCompletion",
+          "equals": true,
+          "required": true
+        }
+      ],
+      "presentation": {
+        "icon": "live"
+      },
+      "execution": "Pubblica tramite il Program per i destinatari del percorso. Una sequenza delega la riproduzione a Synchronized Live.",
+      "awaits": [
+        "Conferma della pubblicazione",
+        "Esito autorevole della sequenza se configurato"
+      ],
+      "authorization": "Il Dungeon Master con accesso alla Libreria, agli asset e ai riferimenti autorizzati.",
+      "example": {
+        "document": {
+          "kind": "markdown",
+          "title": "Il molo al tramonto",
+          "markdown": "Le lanterne si accendono lungo il molo."
+        }
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "reveal",
+      "version": 1,
+      "label": "Rivela un segreto",
+      "description": "Rivela testo, codice, identità o immagine solo al pubblico autorizzato nel momento scelto.",
+      "category": "presentation",
+      "parameters": [
+        {
+          "id": "title",
+          "label": "Titolo",
+          "type": "text",
+          "required": true,
+          "maxLength": 160
+        },
+        {
+          "id": "description",
+          "label": "Descrizione",
+          "type": "markdown",
+          "maxLength": 4000
+        },
+        {
+          "id": "mode",
+          "label": "Attivazione",
+          "type": "enum",
+          "values": [
+            {
+              "id": "player",
+              "label": "Il giocatore rivela"
+            },
+            {
+              "id": "dm",
+              "label": "Il Dungeon Master rivela"
+            },
+            {
+              "id": "immediate",
+              "label": "Immediata"
+            }
+          ],
+          "default": "player"
+        },
+        {
+          "id": "kind",
+          "label": "Tipo di segreto",
+          "type": "enum",
+          "values": [
+            {
+              "id": "text",
+              "label": "Testo"
+            },
+            {
+              "id": "code",
+              "label": "Codice"
+            },
+            {
+              "id": "identity",
+              "label": "Identità"
+            },
+            {
+              "id": "image",
+              "label": "Immagine"
+            },
+            {
+              "id": "document",
+              "label": "Documento narrativo"
+            }
+          ],
+          "default": "text"
+        },
+        {
+          "id": "secret",
+          "label": "Contenuto segreto",
+          "type": "text",
+          "maxLength": 4000
+        },
+        {
+          "id": "documentId",
+          "label": "Documento della Libreria",
+          "type": "uuid"
+        },
+        {
+          "id": "versionId",
+          "label": "Versione del documento",
+          "type": "uuid"
+        },
+        {
+          "id": "surface",
+          "label": "Resa",
+          "type": "enum",
+          "values": [
+            {
+              "id": "card",
+              "label": "Scheda"
+            },
+            {
+              "id": "overlay",
+              "label": "Sovrimpressione"
+            },
+            {
+              "id": "fullscreen",
+              "label": "Schermo intero"
+            }
+          ],
+          "default": "card"
+        },
+        {
+          "id": "animation",
+          "label": "Animazione",
+          "type": "enum",
+          "values": [
+            {
+              "id": "none",
+              "label": "Nessuna"
+            },
+            {
+              "id": "fade",
+              "label": "Dissolvenza delle ombre"
+            },
+            {
+              "id": "flip",
+              "label": "Decifrazione"
+            },
+            {
+              "id": "unfold",
+              "label": "Pergamena"
+            },
+            {
+              "id": "runes",
+              "label": "Sigillo arcano"
+            },
+            {
+              "id": "shatter",
+              "label": "Rivelazione luminosa"
+            }
+          ],
+          "default": "fade"
+        },
+        {
+          "id": "persist",
+          "label": "Conserva nell’inventario narrativo",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "id": "durationMs",
+          "label": "Durata della transizione (ms)",
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 10000
+        }
+      ],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "hidden"
+      },
+      "execution": "Conserva il segreto sul server fino allo sblocco e alla conferma della pubblicazione per il pubblico autorizzato.",
+      "awaits": [
+        "Rivelazione del destinatario o del Dungeon Master",
+        "Conferma della pubblicazione"
+      ],
+      "authorization": "Il Dungeon Master può sbloccare per il pubblico del percorso. Il destinatario può sbloccare la propria rivelazione quando consentito.",
+      "example": {
+        "title": "Il messaggio sigillato",
+        "kind": "code",
+        "secret": "ALBA",
+        "mode": "player",
+        "surface": "overlay",
+        "animation": "runes"
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "prompt",
+      "version": 1,
+      "label": "Chiedi una risposta",
+      "description": "Raccoglie input, conferme, scelte singole o multiple e voti.",
+      "category": "interaction",
+      "parameters": [
+        {
+          "id": "title",
+          "label": "Titolo",
+          "type": "text",
+          "required": true,
+          "maxLength": 160
+        },
+        {
+          "id": "description",
+          "label": "Descrizione",
+          "type": "markdown",
+          "maxLength": 4000
+        },
+        {
+          "id": "kind",
+          "label": "Tipo di risposta",
+          "type": "enum",
+          "values": [
+            {
+              "id": "text",
+              "label": "Testo"
+            },
+            {
+              "id": "number",
+              "label": "Numero"
+            },
+            {
+              "id": "confirm",
+              "label": "Conferma"
+            },
+            {
+              "id": "choice",
+              "label": "Scelta singola"
+            },
+            {
+              "id": "multiple",
+              "label": "Scelta multipla"
+            },
+            {
+              "id": "vote",
+              "label": "Votazione"
+            }
+          ],
+          "default": "choice"
+        },
+        {
+          "id": "options",
+          "label": "Opzioni",
+          "type": "options"
+        },
+        {
+          "id": "mode",
+          "label": "Avanzamento",
+          "type": "enum",
+          "values": [
+            {
+              "id": "individual",
+              "label": "Individuale"
+            },
+            {
+              "id": "group",
+              "label": "Quando tutti rispondono"
+            },
+            {
+              "id": "dm",
+              "label": "Il Dungeon Master decide"
+            },
+            {
+              "id": "timed",
+              "label": "Alla scadenza"
+            }
+          ],
+          "default": "individual"
+        },
+        {
+          "id": "editable",
+          "label": "Permetti modifiche fino alla chiusura",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "id": "visibility",
+          "label": "Visibilità dei voti",
+          "type": "enum",
+          "values": [
+            {
+              "id": "private",
+              "label": "Privati"
+            },
+            {
+              "id": "aggregate",
+              "label": "Risultato aggregato"
+            },
+            {
+              "id": "individual",
+              "label": "Singole risposte"
+            }
+          ],
+          "default": "private"
+        },
+        {
+          "id": "timeoutMs",
+          "label": "Tempo disponibile (ms)",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 604800000
+        },
+        {
+          "id": "variable",
+          "label": "Salva il risultato nella variabile",
+          "type": "variable"
+        },
+        {
+          "id": "allowAbstain",
+          "label": "Consenti astensione",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "id": "allowDecline",
+          "label": "Consenti rifiuto",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "id": "quorum",
+          "label": "Quorum di risposte o rinunce",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        {
+          "id": "minVotes",
+          "label": "Voti validi richiesti",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        {
+          "id": "condition",
+          "label": "Condizione collettiva di chiusura",
+          "type": "condition"
+        },
+        {
+          "id": "timeoutPolicy",
+          "label": "Alla scadenza",
+          "type": "enum",
+          "default": "received",
+          "values": [
+            {
+              "id": "dm",
+              "label": "Attendi Il Dungeon Master"
+            },
+            {
+              "id": "received",
+              "label": "Elabora le risposte ricevute"
+            },
+            {
+              "id": "default",
+              "label": "Adotta l’opzione dichiarata"
+            },
+            {
+              "id": "cancel",
+              "label": "Annulla l’interazione"
+            }
+          ]
+        },
+        {
+          "id": "defaultOption",
+          "label": "Identificativo dell’opzione alla scadenza",
+          "type": "text",
+          "maxLength": 80
+        },
+        {
+          "id": "minSelections",
+          "label": "Numero minimo di scelte",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        {
+          "id": "maxSelections",
+          "label": "Numero massimo di scelte",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        }
+      ],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        },
+        {
+          "id": "timeout",
+          "label": "Scadenza",
+          "type": "flow"
+        },
+        {
+          "id": "abstained",
+          "label": "Astensione",
+          "type": "flow"
+        },
+        {
+          "id": "declined",
+          "label": "Rifiuto",
+          "type": "flow"
+        },
+        {
+          "id": "cancelled",
+          "label": "Interazione annullata",
+          "type": "flow"
+        }
+      ],
+      "dynamicPorts": {
+        "parameter": "options",
+        "prefix": "option:",
+        "when": {
+          "kind": [
+            "choice",
+            "vote"
+          ]
+        }
+      },
+      "conditionalPorts": [
+        {
+          "id": "timeout",
+          "parameter": "timeoutMs",
+          "required": false
+        },
+        {
+          "id": "abstained",
+          "parameter": "allowAbstain",
+          "equals": true,
+          "required": false
+        },
+        {
+          "id": "declined",
+          "parameter": "allowDecline",
+          "equals": true,
+          "required": false
+        }
+      ],
+      "optionalPorts": [
+        "cancelled"
+      ],
+      "presentation": {
+        "icon": "input"
+      },
+      "execution": "Raccoglie e consolida le risposte secondo la configurazione individuale o collettiva, poi segue l’uscita configurata.",
+      "awaits": [
+        "Risposte dei destinatari",
+        "Scadenza o intervento del Dungeon Master quando previsto"
+      ],
+      "authorization": "Partecipanti autorizzati per le proprie risposte. Il Dungeon Master può esaminare e chiudere.",
+      "example": {
+        "title": "Attraversate il ponte o cercate un guado?",
+        "kind": "vote",
+        "mode": "timed",
+        "timeoutMs": 30000,
+        "timeoutPolicy": "received",
+        "options": [
+          {
+            "id": "ponte",
+            "label": "Ponte"
+          },
+          {
+            "id": "guado",
+            "label": "Guado"
+          }
+        ]
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "roll",
+      "version": 1,
+      "label": "Richiedi un tiro fisico",
+      "description": "Usa il servizio dei tiri fisici e instrada l’esito secondo il totale confermato.",
+      "category": "interaction",
+      "parameters": [
+        {
+          "id": "title",
+          "label": "Titolo",
+          "type": "text",
+          "required": true,
+          "maxLength": 160
+        },
+        {
+          "id": "description",
+          "label": "Descrizione",
+          "type": "markdown",
+          "maxLength": 4000
+        },
+        {
+          "id": "rollKind",
+          "label": "Tipo di tiro",
+          "type": "enum",
+          "values": [
+            {
+              "id": "custom",
+              "label": "Personalizzato"
+            },
+            {
+              "id": "ability",
+              "label": "Caratteristica"
+            },
+            {
+              "id": "save",
+              "label": "Tiro salvezza"
+            },
+            {
+              "id": "skill",
+              "label": "Abilità"
+            },
+            {
+              "id": "initiative",
+              "label": "Iniziativa"
+            }
+          ],
+          "default": "custom"
+        },
+        {
+          "id": "stat",
+          "label": "Statistica",
+          "type": "text"
+        },
+        {
+          "id": "modifier",
+          "label": "Modificatore alla richiesta",
+          "type": "integer",
+          "default": 0,
+          "minimum": -30,
+          "maximum": 30
+        },
+        {
+          "id": "advantage",
+          "label": "Modalità",
+          "type": "enum",
+          "values": [
+            {
+              "id": "normal",
+              "label": "Normale"
+            },
+            {
+              "id": "advantage",
+              "label": "Vantaggio"
+            },
+            {
+              "id": "disadvantage",
+              "label": "Svantaggio"
+            }
+          ],
+          "default": "normal"
+        },
+        {
+          "id": "dc",
+          "label": "Classe Difficoltà",
+          "type": "integer",
+          "required": true,
+          "minimum": 1,
+          "maximum": 50
+        },
+        {
+          "id": "dcVisibility",
+          "label": "Visibilità della Classe Difficoltà",
+          "type": "enum",
+          "values": [
+            {
+              "id": "private",
+              "label": "Il Dungeon Master"
+            },
+            {
+              "id": "public",
+              "label": "Pubblica"
+            }
+          ],
+          "default": "private"
+        },
+        {
+          "id": "timeoutMs",
+          "label": "Tempo disponibile (ms)",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 604800000
+        },
+        {
+          "id": "variable",
+          "label": "Salva il risultato nella variabile",
+          "type": "variable"
+        },
+        {
+          "id": "resolution",
+          "label": "Conferma dell’esito",
+          "type": "enum",
+          "default": "automatic",
+          "values": [
+            {
+              "id": "automatic",
+              "label": "Diramazione automatica"
+            },
+            {
+              "id": "dm",
+              "label": "Conferma del Dungeon Master"
+            }
+          ]
+        }
+      ],
+      "ports": [
+        {
+          "id": "success",
+          "label": "Successo",
+          "type": "flow"
+        },
+        {
+          "id": "failure",
+          "label": "Fallimento",
+          "type": "flow"
+        },
+        {
+          "id": "timeout",
+          "label": "Scadenza",
+          "type": "flow"
+        },
+        {
+          "id": "cancelled",
+          "label": "Tiro annullato",
+          "type": "flow"
+        }
+      ],
+      "conditionalPorts": [
+        {
+          "id": "timeout",
+          "parameter": "timeoutMs",
+          "required": false
+        }
+      ],
+      "optionalPorts": [
+        "cancelled"
+      ],
+      "presentation": {
+        "icon": "roll"
+      },
+      "execution": "Richiede un tiro fisico e confronta il totale confermato con la Classe Difficoltà. Il totale include già il modificatore applicato al tavolo.",
+      "awaits": [
+        "Risultato del servizio dei tiri fisici",
+        "Conferma del Dungeon Master se configurata"
+      ],
+      "authorization": "Il Dungeon Master può richiedere o correggere. Il destinatario risponde attraverso il servizio dei tiri fisici.",
+      "example": {
+        "title": "Il sigillo del corvo",
+        "rollKind": "skill",
+        "stat": "arcana",
+        "dc": 15,
+        "dcVisibility": "private"
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "set",
+      "version": 1,
+      "label": "Imposta una variabile",
+      "description": "Assegna un valore tipizzato a un partecipante o al gruppo.",
+      "category": "logic",
+      "parameters": [
+        {
+          "id": "variable",
+          "label": "Variabile",
+          "type": "variable",
+          "required": true
+        },
+        {
+          "id": "value",
+          "label": "Valore",
+          "type": "value",
+          "required": true
+        },
+        {
+          "id": "operation",
+          "label": "Operazione",
+          "type": "enum",
+          "default": "assign",
+          "values": [
+            {
+              "id": "assign",
+              "label": "Imposta"
+            },
+            {
+              "id": "increment",
+              "label": "Incrementa"
+            },
+            {
+              "id": "decrement",
+              "label": "Decrementa"
+            }
+          ]
+        }
+      ],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "variable"
+      },
+      "execution": "Assegna un valore tipizzato oppure incrementa o decrementa una variabile numerica.",
+      "awaits": [],
+      "authorization": "Definizione pubblicata dal Dungeon Master. Solo le variabili dichiarate sono scrivibili.",
+      "example": {
+        "variable": "indizi",
+        "operation": "increment",
+        "value": 1
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "audience",
+      "version": 1,
+      "label": "Seleziona i personaggi",
+      "description": "Instrada i personaggi scelti e gli altri partecipanti su due percorsi distinti.",
+      "category": "logic",
+      "parameters": [
+        {
+          "id": "characters",
+          "label": "Personaggi scelti",
+          "type": "characters",
+          "required": true
+        }
+      ],
+      "ports": [
+        {
+          "id": "yes",
+          "label": "Personaggi scelti",
+          "type": "flow"
+        },
+        {
+          "id": "no",
+          "label": "Altri destinatari",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "group"
+      },
+      "execution": "Interseca i personaggi scelti con il pubblico del percorso corrente e conserva i gruppi risultanti.",
+      "awaits": [],
+      "authorization": "La selezione del blocco può restringere solo il pubblico autorizzato dell’esecuzione.",
+      "example": {
+        "characters": [
+          "00000000-0000-4000-8000-000000000001"
+        ]
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "branch",
+      "version": 1,
+      "label": "Valuta una condizione",
+      "description": "Seleziona un ramo in base ai valori correnti delle variabili.",
+      "category": "logic",
+      "parameters": [
+        {
+          "id": "condition",
+          "label": "Condizione",
+          "type": "condition",
+          "required": true
+        }
+      ],
+      "ports": [
+        {
+          "id": "yes",
+          "label": "Condizione soddisfatta",
+          "type": "flow"
+        },
+        {
+          "id": "no",
+          "label": "Condizione non soddisfatta",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "branch"
+      },
+      "execution": "Valuta un’espressione dichiarativa e sceglie una delle due uscite.",
+      "awaits": [],
+      "authorization": "Definizione pubblicata dal Dungeon Master. L’espressione resta nel runtime.",
+      "example": {
+        "condition": {
+          "variable": "indizi",
+          "operator": "gte",
+          "value": 2
+        }
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "wait",
+      "version": 1,
+      "label": "Attendi",
+      "description": "Attende una durata reale, un segnale del Dungeon Master o una condizione.",
+      "category": "control",
+      "parameters": [
+        {
+          "id": "kind",
+          "label": "Tipo di attesa",
+          "type": "enum",
+          "values": [
+            {
+              "id": "duration",
+              "label": "Durata reale"
+            },
+            {
+              "id": "event",
+              "label": "Segnale"
+            },
+            {
+              "id": "condition",
+              "label": "Condizione"
+            },
+            {
+              "id": "dm",
+              "label": "Conferma del Dungeon Master"
+            }
+          ],
+          "default": "duration"
+        },
+        {
+          "id": "durationMs",
+          "label": "Durata reale (ms)",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 604800000
+        },
+        {
+          "id": "event",
+          "label": "Nome del segnale",
+          "type": "text",
+          "maxLength": 80
+        },
+        {
+          "id": "condition",
+          "label": "Condizione",
+          "type": "condition"
+        }
+      ],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "wait"
+      },
+      "execution": "Sospende il percorso per tempo reale, condizione, segnale o conferma esplicita.",
+      "awaits": [
+        "Durata reale, segnale, condizione o intervento"
+      ],
+      "authorization": "Il Dungeon Master può inviare il segnale configurato, confermare le attese dedicate o aggiornare una variabile semplice citata in una condizione in attesa.",
+      "example": {
+        "kind": "event",
+        "event": "varco-aperto"
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "sync",
+      "version": 1,
+      "label": "Riunisci il pubblico",
+      "description": "Riunisce al medesimo blocco i percorsi attivi del pubblico.",
+      "category": "control",
+      "parameters": [],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "sync"
+      },
+      "execution": "Riunisce i percorsi attivi al punto di convergenza comune.",
+      "awaits": [
+        "Arrivo del pubblico ancora in esecuzione"
+      ],
+      "authorization": "I partecipanti conservano le autorizzazioni e le variabili individuali.",
+      "example": {},
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "endProgram",
+      "version": 1,
+      "label": "Concludi la presentazione",
+      "description": "Ferma la presentazione pubblicata da questa esecuzione per il pubblico corrente.",
+      "category": "presentation",
+      "parameters": [],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "live"
+      },
+      "execution": "Conclude la pubblicazione Program di questa esecuzione per il pubblico corrente.",
+      "awaits": [
+        "Conferma del Program"
+      ],
+      "authorization": "Il comando delegato verifica l’autorità del Dungeon Master e la pubblicazione corrente.",
+      "example": {},
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "gameAction",
+      "version": 1,
+      "label": "Applica una conseguenza",
+      "description": "Esegue un comando Character autorizzato e tracciato.",
+      "category": "consequence",
+      "parameters": [
+        {
+          "id": "operation",
+          "label": "Azione",
+          "type": "enum",
+          "required": true,
+          "values": [
+            {
+              "id": "grantHeroicInspiration",
+              "label": "Assegna Ispirazione Eroica"
+            }
+          ]
+        }
+      ],
+      "ports": [
+        {
+          "id": "next",
+          "label": "Prosegui",
+          "type": "flow"
+        }
+      ],
+      "presentation": {
+        "icon": "effect"
+      },
+      "execution": "Invoca un comando Character Runtime qualificato e registra l’esito prima di avanzare.",
+      "awaits": [
+        "Conferma del comando di dominio"
+      ],
+      "authorization": "Autorizzazione del Dungeon Master rivalutata nel Character Runtime per ogni destinatario.",
+      "example": {
+        "operation": "grantHeroicInspiration"
+      },
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    },
+    {
+      "id": "end",
+      "version": 1,
+      "label": "Concludi il percorso",
+      "description": "Completa l’esecuzione per i partecipanti che raggiungono questo blocco.",
+      "category": "control",
+      "parameters": [],
+      "ports": [],
+      "presentation": {
+        "icon": "finish"
+      },
+      "execution": "Conclude il percorso corrente e, se tutti i percorsi sono conclusi, l’istanza.",
+      "awaits": [],
+      "authorization": "Opera esclusivamente sul percorso dell’esperienza.",
+      "example": {},
+      "compatibility": {
+        "graphVersion": 1,
+        "registryVersion": 1
+      }
+    }
+  ],
+  "variableTypes": [
+    {
+      "id": "boolean",
+      "label": "Booleano"
+    },
+    {
+      "id": "integer",
+      "label": "Intero"
+    },
+    {
+      "id": "number",
+      "label": "Numero"
+    },
+    {
+      "id": "text",
+      "label": "Testo"
+    },
+    {
+      "id": "choice",
+      "label": "Scelta singola"
+    },
+    {
+      "id": "choiceSet",
+      "label": "Insieme di scelte"
+    },
+    {
+      "id": "rollResult",
+      "label": "Risultato di tiro"
+    },
+    {
+      "id": "reference",
+      "label": "Riferimento tipizzato"
+    }
+  ],
+  "variableScopes": [
+    {
+      "id": "group",
+      "label": "Istanza condivisa"
+    },
+    {
+      "id": "player",
+      "label": "Destinatario"
+    }
+  ],
+  "conditionOperators": [
+    {
+      "id": "eq",
+      "label": "è uguale a"
+    },
+    {
+      "id": "ne",
+      "label": "è diverso da"
+    },
+    {
+      "id": "lt",
+      "label": "è minore di"
+    },
+    {
+      "id": "lte",
+      "label": "è minore o uguale a"
+    },
+    {
+      "id": "gt",
+      "label": "è maggiore di"
+    },
+    {
+      "id": "gte",
+      "label": "è maggiore o uguale a"
+    },
+    {
+      "id": "contains",
+      "label": "contiene"
+    },
+    {
+      "id": "in",
+      "label": "appartiene a"
+    },
+    {
+      "id": "exists",
+      "label": "ha un valore"
+    },
+    {
+      "id": "missing",
+      "label": "è senza valore"
+    },
+    {
+      "id": "and",
+      "label": "Tutte le condizioni"
+    },
+    {
+      "id": "or",
+      "label": "Almeno una condizione"
+    }
+  ]
+}

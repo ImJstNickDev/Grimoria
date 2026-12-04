@@ -13,6 +13,7 @@
     people = [],
     isDm,
     answered = false,
+    hideEmpty = false,
     revision,
     onUpdate,
   }: {
@@ -21,6 +22,7 @@
     people?: Person[];
     isDm: boolean;
     answered?: boolean;
+    hideEmpty?: boolean;
     revision: number;
     onUpdate: () => void;
   } = $props();
@@ -149,7 +151,7 @@
   }
 </script>
 
-<section class="n-rolls">
+<section class="n-rolls" hidden={hideEmpty && !rolls.length && !listError}>
   {#if !answered}<header class="n-heading">
       <h3>{isDm ? 'Richieste di tiri fisici' : 'Richieste pendenti'}</h3>
       {#if isDm}<button type="button" class="n-primary" aria-expanded={open} onclick={() => (open = !open)}>

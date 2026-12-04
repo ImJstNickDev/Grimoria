@@ -24,6 +24,8 @@ La v0.5.3 **Narrative Foundation** attiva RTDungeon e Live. Il Dungeon Master pu
 
 La v0.5.4 **Synchronized Live** aggiunge le sequenze multimediali, la regia per destinatario e la presentazione cinematografica. [Sequenze e timeline](synchronized-live.md) · [Qualifica integrata #428](https://github.com/ImJstNickDev/Grimoria/issues/428)
 
+Con la v0.5.5 **Narrative Engine** si possono comporre esperienze interattive in Libreria, simularle in privato e condurle dalla regia di RTDungeon. Il contratto condiviso di editor, runtime e proiezioni è nella [specifica Narrative Engine](narrative-engine.md). [Milestone e qualifica](https://github.com/ImJstNickDev/Grimoria/milestone/23)
+
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |

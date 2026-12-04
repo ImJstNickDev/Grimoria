@@ -1,6 +1,6 @@
 <script lang="ts">
   import { noticeModes, type NoticePolicy } from './model';
-  let { value = $bindable(), cinematic = false }: { value: NoticePolicy; cinematic?: boolean } = $props();
+  let { value = $bindable(), cinematic = false, experience = false }: { value: NoticePolicy; cinematic?: boolean; experience?: boolean } = $props();
 </script>
 
 <fieldset class="n-policy">
@@ -8,7 +8,7 @@
   <div class="n-fields">
     <label>
       Modalità<select bind:value={value.mode}>
-        {#each Object.entries(noticeModes).filter(([k]) => cinematic || k !== 'cinematic') as [key, label]}<option
+        {#each Object.entries(noticeModes).filter(([k]) => (cinematic || k !== 'cinematic') && (!experience || k !== 'forced_live')) as [key, label]}<option
             value={key}
           >
             {label}

@@ -156,7 +156,7 @@ async function createObserver(owner, dm) {
 
 try {
     const status = await value('/status');
-    assert.equal(status.release.version, '0.5.3');
+    assert.equal(status.release.version, process.env.GRIMORIA_QA_RELEASE ?? '0.5.3');
     const [owner, dm, codm, a, b] = await Promise.all([
         'owner-synthetic', actors.dm.username, actors.secondDm.username,
         actors.guided.username, actors.transcribed.username,
@@ -356,14 +356,17 @@ try {
     await value(bytes, b, { binary: true });
 
     const pageRows = 144;
+    const series = randomUUID();
+    const libraryTitle = 'Annotazione lunga ' + series;
+    const chatPrefix = 'Conversazione estesa ' + series;
     const narrativeText = 'Abbiamo attraversato il ponte di legno quando si è alzata la marea. '.repeat(24);
     for (let index = 0; index < pageRows; index++) {
-        await makeDraft(dm, 'Annotazione lunga ' + index, narrativeText);
-        await chatMessage(a, `Conversazione estesa ${index}. ${narrativeText}`);
+        await makeDraft(dm, libraryTitle + ' ' + index, narrativeText);
+        await chatMessage(a, `${chatPrefix} ${index}. ${narrativeText}`);
     }
     const paging = {
-        library: await pageThrough(codm, '/library?limit=24&q=Annotazione%20lunga', pageRows),
-        chat: await pageThrough(a, '/chat/' + a.id + '?limit=24&q=Conversazione%20estesa', pageRows),
+        library: await pageThrough(codm, '/library?limit=24&q=' + encodeURIComponent(libraryTitle), pageRows),
+        chat: await pageThrough(a, '/chat/' + a.id + '?limit=24&q=' + encodeURIComponent(chatPrefix), pageRows),
     };
 
     const measurements = samples.slice(warmup);

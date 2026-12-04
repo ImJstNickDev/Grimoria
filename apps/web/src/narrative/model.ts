@@ -1,7 +1,9 @@
 import type { Playback, Sequence } from './timeline';
 import type { Asset } from '../assets/assets';
+import type { Graph } from './engine/graph';
 
 export const contentKinds = {
+  experience: 'Esperienza interattiva',
   sequence: 'Sequenza multimediale',
   text: 'Testo',
   markdown: 'Documento Markdown',
@@ -34,6 +36,7 @@ export type Content = {
   title: string;
   kind: Kind;
   sequence?: Sequence;
+  experience?: Graph;
   markdown: string;
   assets: Asset[];
   references: Reference[];
@@ -98,7 +101,7 @@ export type DocumentView = {
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type Notice = NoticePolicy & {
   id: string;
-  kind: 'roll' | 'publication' | 'chat';
+  kind: 'roll' | 'publication' | 'chat' | 'experience';
   targetId: string;
   createdAt: string;
   deferred?: boolean;
@@ -107,6 +110,9 @@ export type Notice = NoticePolicy & {
 };
 export type Subtab = 'diretta' | 'inventory' | 'chat' | 'library' | 'interactions';
 export function contentPayload(content: Content) {
+  if (content.kind === 'experience') {
+    return { title: content.title.trim(), kind: content.kind, experience: content.experience, markdown: '', assetIds: [], references: [] };
+  }
   return {
     title: content.title.trim(),
     kind: content.kind,

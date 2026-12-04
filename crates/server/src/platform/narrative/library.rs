@@ -113,7 +113,7 @@ pub(super) async fn list(
     let limit = page_limit(filters.limit)?;
     let mut rows: Vec<DraftRow> = sqlx::query_as(
         "SELECT id, draft_revision AS revision, updated_at,
-                content - 'markdown' - 'references' AS content
+                content - 'markdown' - 'references' - 'experience' AS content
          FROM grimoria.narrative_documents d
          WHERE campaign_id = $1 AND ($2::text IS NULL OR content->>'kind' = $2)
            AND ($3 = '' OR
@@ -165,7 +165,7 @@ pub(super) async fn detail(
     let mut view = project_draft(&mut tx, campaign, &actor, row, true).await?;
     let mut revisions: Vec<RevisionRow> = sqlx::query_as(
         "SELECT id, content, created_at FROM grimoria.narrative_revisions r
-         WHERE campaign_id = $1 AND document_id = $2 AND ($3::uuid IS NULL OR (created_at,id) < (
+         WHERE campaign_id = $1 AND document_id = $2 AND NOT engine_output AND ($3::uuid IS NULL OR (created_at,id) < (
              SELECT cursor.created_at,cursor.id FROM grimoria.narrative_revisions cursor
              WHERE cursor.campaign_id = r.campaign_id AND cursor.document_id = r.document_id
                AND cursor.id = $3

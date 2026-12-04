@@ -24,16 +24,16 @@ pub(super) use projection::{inventory, overview, publication, publications, rece
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Audience {
-    account_id: Uuid,
-    character_id: Option<Uuid>,
+pub(super) struct Audience {
+    pub(super) account_id: Uuid,
+    pub(super) character_id: Option<Uuid>,
 }
 
 #[derive(FromRow)]
-struct Recipient {
-    account_id: Uuid,
-    character_id: Option<Uuid>,
-    joined_at: OffsetDateTime,
+pub(super) struct Recipient {
+    pub(super) account_id: Uuid,
+    pub(super) character_id: Option<Uuid>,
+    pub(super) joined_at: OffsetDateTime,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -64,8 +64,8 @@ pub(super) struct Publish {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Mutation {
-    id: Uuid,
-    program_revision: i64,
+    pub(super) id: Uuid,
+    pub(super) program_revision: i64,
 }
 
 pub(super) async fn publish(
@@ -77,26 +77,37 @@ pub(super) async fn publish(
     let (mut tx, actor) = narrative_notices::begin(&pool, &headers, campaign).await?;
     super::require_dm(&actor)?;
     let request = input(body)?;
-    game::require_enrollment(&actor, request.expected_membership_epoch)?;
+    let result = publish_tx(&mut tx, campaign, &actor, request).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}
+
+pub(in crate::platform::narrative) async fn publish_tx(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &Actor,
+    request: Publish,
+) -> Result<Mutation> {
+    super::require_dm(actor)?;
+    game::require_enrollment(actor, request.expected_membership_epoch)?;
     request.notice.validate()?;
     if let Some(result) = game::reserve(
-        &mut tx,
+        tx,
         campaign,
-        &actor,
+        actor,
         &request.command,
         "narrative.program.publish",
         &request,
     )
     .await?
     {
-        return stored(result);
+        return stored(result).map(|Json(value)| value);
     }
-    narrative_notices::allow_communication(&mut tx, campaign).await?;
-    let session_id = game::live_session(&mut tx, campaign).await?;
-    let program_revision =
-        advance_program(&mut tx, campaign, request.expected_program_revision).await?;
-    let recipients = resolve_audience(&mut tx, campaign, request.all, &request.recipients).await?;
-    let (revision_id, sequence) = publish_revision(&mut tx, campaign, &actor, &request).await?;
+    narrative_notices::allow_communication(tx, campaign).await?;
+    let session_id = game::live_session(tx, campaign).await?;
+    let program_revision = advance_program(tx, campaign, request.expected_program_revision).await?;
+    let recipients = resolve_audience(tx, campaign, request.all, &request.recipients).await?;
+    let (revision_id, sequence) = publish_revision(tx, campaign, actor, &request).await?;
     if request.notice.mode == "cinematic" && sequence.is_none() {
         return Err(Problem::bad(
             "Usa una sequenza per la presentazione cinematografica.",
@@ -114,13 +125,13 @@ pub(super) async fn publish(
     .bind(session_id)
     .bind(actor.account_id)
     .bind(DbJson(&request.notice))
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
 
     let playback_id = if let Some(sequence) = sequence {
         Some(
             playback::create(
-                &mut tx,
+                tx,
                 campaign,
                 publication,
                 program_revision,
@@ -140,9 +151,9 @@ pub(super) async fn publish(
     )
     .bind(campaign)
     .bind(&accounts)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    let active_live = active_forcing_notices(&mut tx, campaign, &accounts).await?;
+    let active_live = active_forcing_notices(tx, campaign, &accounts).await?;
     let notices: Vec<_> = accounts
         .iter()
         .map(
@@ -162,11 +173,10 @@ pub(super) async fn publish(
     )
     .bind(campaign)
     .bind(&accounts)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     for (account, previous) in &replaced {
-        narrative_notices::retire(&mut tx, campaign, *account, "publication", *previous, true)
-            .await?;
+        narrative_notices::retire(tx, campaign, *account, "publication", *previous, true).await?;
     }
     let characters: Vec<_> = recipients
         .iter()
@@ -187,11 +197,11 @@ pub(super) async fn publish(
     .bind(&epochs)
     .bind(notices.iter().copied().map(DbJson).collect::<Vec<_>>())
     .bind(playback_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     for (recipient, policy) in recipients.iter().zip(notices) {
         narrative_notices::enqueue(
-            &mut tx,
+            tx,
             campaign,
             session_id,
             actor.account_id,
@@ -212,9 +222,9 @@ pub(super) async fn publish(
         })
         .collect();
     game::record_event(
-        &mut tx,
+        tx,
         campaign,
-        &actor,
+        actor,
         game::GameEvent {
             kind: if previous.is_empty() {
                 "narrative.program.published"
@@ -235,10 +245,9 @@ pub(super) async fn publish(
         id: publication,
         program_revision,
     };
-    game::complete(&mut tx, campaign, &actor, &request.command, &result).await?;
-    changed(&mut tx, campaign, &accounts, PROGRAM_CHANGED).await?;
-    tx.commit().await?;
-    Ok(Json(result))
+    game::complete(tx, campaign, actor, &request.command, &result).await?;
+    changed(tx, campaign, &accounts, PROGRAM_CHANGED).await?;
+    Ok(result)
 }
 
 async fn active_forcing_notices(
@@ -298,6 +307,9 @@ async fn publish_revision(
     };
     content.0.validate_assets(tx, campaign, true).await?;
     content.0.validate_references(tx, campaign, actor).await?;
+    if content.0.kind == super::content::Kind::Experience {
+        return Err(Problem::bad("Avvia questa revisione dal Block Editor."));
+    }
     let sequence = content.0.sequence.clone();
     if matches!(request.source, FromRevision::Draft) {
         sqlx::query(
@@ -316,7 +328,7 @@ async fn publish_revision(
 
 const AUDIENCE_LIMIT: usize = 200;
 
-async fn resolve_audience(
+pub(super) async fn resolve_audience(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     all: bool,
@@ -429,18 +441,31 @@ pub(super) async fn change(
     let (mut tx, actor) = narrative_notices::begin(&pool, &headers, campaign).await?;
     super::require_dm(&actor)?;
     let request = input(body)?;
-    game::require_enrollment(&actor, request.expected_membership_epoch)?;
+    let result = change_tx(&mut tx, campaign, publication, &actor, request).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}
+
+pub(in crate::platform::narrative) async fn change_tx(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    publication: Uuid,
+    actor: &Actor,
+    request: Change,
+) -> Result<Mutation> {
+    super::require_dm(actor)?;
+    game::require_enrollment(actor, request.expected_membership_epoch)?;
     if let Some(result) = game::reserve(
-        &mut tx,
+        tx,
         campaign,
-        &actor,
+        actor,
         &request.command,
         "narrative.program.change",
         &(publication, &request),
     )
     .await?
     {
-        return stored(result);
+        return stored(result).map(|Json(value)| value);
     }
     if request
         .recipients
@@ -456,17 +481,16 @@ pub(super) async fn change(
     )
     .bind(campaign)
     .bind(publication)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    let program_revision =
-        advance_program(&mut tx, campaign, request.expected_program_revision).await?;
+    let program_revision = advance_program(tx, campaign, request.expected_program_revision).await?;
     let original: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "SELECT account_id,character_id FROM grimoria.narrative_targets
          WHERE campaign_id = $1 AND publication_id = $2 ORDER BY account_id",
     )
     .bind(campaign)
     .bind(publication)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let original: BTreeSet<_> = original
         .into_iter()
@@ -488,12 +512,11 @@ pub(super) async fn change(
         None => original,
     };
     let accounts: Vec<_> = selected.iter().map(|row| row.account_id).collect();
-    let (kind, result) =
-        apply_action(&mut tx, campaign, publication, request.action, &accounts).await?;
+    let (kind, result) = apply_action(tx, campaign, publication, request.action, &accounts).await?;
     if !matches!(request.action, Action::Show) {
         for account in &result {
             narrative_notices::retire(
-                &mut tx,
+                tx,
                 campaign,
                 *account,
                 "publication",
@@ -508,8 +531,8 @@ pub(super) async fn change(
             .into_iter()
             .filter(|row| result.contains(&row.account_id))
             .collect();
-        let session_id = game::live_session(&mut tx, campaign).await?;
-        game::record_event(&mut tx, campaign, &actor, game::GameEvent {
+        let session_id = game::live_session(tx, campaign).await?;
+        game::record_event(tx, campaign, actor, game::GameEvent {
             kind,
             session_id,
             character_id: None,
@@ -523,10 +546,9 @@ pub(super) async fn change(
         id: publication,
         program_revision,
     };
-    game::complete(&mut tx, campaign, &actor, &request.command, &result).await?;
-    changed(&mut tx, campaign, &accounts, PROGRAM_CHANGED).await?;
-    tx.commit().await?;
-    Ok(Json(result))
+    game::complete(tx, campaign, actor, &request.command, &result).await?;
+    changed(tx, campaign, &accounts, PROGRAM_CHANGED).await?;
+    Ok(result)
 }
 
 async fn apply_action(
@@ -568,4 +590,43 @@ fn stored(result: Value) -> Result<Json<Mutation>> {
     Ok(Json(
         serde_json::from_value(result).map_err(|_| Problem::internal())?,
     ))
+}
+pub(super) async fn revoke_run_publications(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    account: Uuid,
+    publications: &[Uuid],
+) -> Result<()> {
+    let current = super::engine::persistence_revision(tx, campaign).await?;
+    advance_program(tx, campaign, current).await?;
+    for publication in publications {
+        apply_action(tx, campaign, *publication, Action::Revoke, &[account]).await?;
+        narrative_notices::retire(tx, campaign, account, "publication", *publication, false)
+            .await?;
+    }
+    changed(tx, campaign, &[account], PROGRAM_CHANGED).await?;
+    Ok(())
+}
+
+/// Ending an execution releases only the Program still owned by that execution.
+pub(super) async fn end_run_publications(tx: &mut Tx<'_>, campaign: Uuid, run: Uuid) -> Result<()> {
+    let owned:Vec<(Uuid,Vec<Uuid>)>=sqlx::query_as(
+        "SELECT t.publication_id,array_agg(t.account_id ORDER BY t.account_id) FROM grimoria.narrative_targets t
+         JOIN grimoria.narrative_run_effects e ON (e.output_id,e.character_id)=(t.publication_id,t.character_id)
+         WHERE e.run_id=$1 AND e.kind='publish' AND t.campaign_id=$2 AND t.is_current GROUP BY t.publication_id ORDER BY t.publication_id")
+        .bind(run).bind(campaign).fetch_all(&mut **tx).await?;
+    if owned.is_empty() {
+        return Ok(());
+    }
+    let revision = super::engine::persistence_revision(tx, campaign).await?;
+    advance_program(tx, campaign, revision).await?;
+    for (publication, accounts) in owned {
+        let (_, ended) = apply_action(tx, campaign, publication, Action::End, &accounts).await?;
+        for account in &ended {
+            narrative_notices::retire(tx, campaign, *account, "publication", publication, true)
+                .await?;
+        }
+        changed(tx, campaign, &ended, PROGRAM_CHANGED).await?;
+    }
+    Ok(())
 }

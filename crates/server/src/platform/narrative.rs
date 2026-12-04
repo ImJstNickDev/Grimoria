@@ -1,5 +1,8 @@
 //! RTDungeon's library, individual Program, inventory, and publication receipts.
 mod content;
+mod engine;
+pub use engine::work_engine;
+pub(super) use engine::{PhysicalResult, apply_physical_result, lock_roll_run};
 mod library;
 mod program;
 
@@ -28,6 +31,7 @@ pub(super) fn routes() -> Router<PgPool> {
     Router::new().nest(
         "/api/v1/campaigns/{campaign}/narrative",
         Router::new()
+            .merge(engine::routes())
             .route("/clock", get(program::playback::clock))
             .route(
                 "/program/{publication}/playback/{instance}",

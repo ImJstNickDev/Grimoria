@@ -1,0 +1,380 @@
+{
+  "conditions": {
+    "api": "Rust debug, PostgreSQL 18, real HTTP and Socket.IO loopback",
+    "processor": "Intel Core Ultra 9 275HX",
+    "clients": "2 Dungeon Master, 2 giocatori; suite di autorizzazione separata con 3 giocatori",
+    "unit": "ms",
+    "percentile": "nearest rank",
+    "network": "host Linux; nessuna stima WAN"
+  },
+  "engine": {
+    "startHttp": {
+      "n": 30,
+      "p50": 20.75,
+      "p95": 37.53,
+      "max": 126.49
+    },
+    "startToPlayerProjection": {
+      "n": 30,
+      "p50": 29.7,
+      "p95": 48.27,
+      "max": 148.62
+    },
+    "responseHttp": {
+      "n": 30,
+      "p50": 16.75,
+      "p95": 35.24,
+      "max": 35.7
+    },
+    "responseToCoDmProjection": {
+      "n": 30,
+      "p50": 26.33,
+      "p95": 42.46,
+      "max": 51.84
+    },
+    "closeVoteToNextBlock": {
+      "n": 30,
+      "p50": 25.08,
+      "p95": 40.43,
+      "max": 41.61
+    },
+    "revealToPlayerProjection": {
+      "n": 30,
+      "p50": 33.54,
+      "p95": 60.06,
+      "max": 70.62
+    },
+    "reconnectAndRecover": {
+      "n": 8,
+      "p50": 11.02,
+      "p95": 15.43,
+      "max": 15.43
+    }
+  },
+  "engineDuringWorkspaceBuild": {
+    "startHttp": {
+      "n": 30,
+      "p50": 25.07,
+      "p95": 95.5,
+      "max": 209.98
+    },
+    "startToPlayerProjection": {
+      "n": 30,
+      "p50": 34.44,
+      "p95": 173.67,
+      "max": 457.49
+    },
+    "responseHttp": {
+      "n": 30,
+      "p50": 19.55,
+      "p95": 323.38,
+      "max": 1313.89
+    },
+    "responseToCoDmProjection": {
+      "n": 30,
+      "p50": 30.8,
+      "p95": 521.99,
+      "max": 1324.32
+    },
+    "closeVoteToNextBlock": {
+      "n": 30,
+      "p50": 30.04,
+      "p95": 103.7,
+      "max": 487.87
+    },
+    "revealToPlayerProjection": {
+      "n": 30,
+      "p50": 44.25,
+      "p95": 316.2,
+      "max": 430.62
+    },
+    "reconnectAndRecover": {
+      "n": 8,
+      "p50": 12.14,
+      "p95": 149.57,
+      "max": 149.57
+    }
+  },
+  "restart": {
+    "concurrent": 24,
+    "parallelStarts": 23,
+    "burstMs": 502.1885870000001,
+    "rssKiB": {
+      "afterWarmup": 68864,
+      "allWaiting": 73620,
+      "afterRestart": 36884
+    },
+    "processReadinessMs": 224.07690999999977,
+    "expiredTimerToProjectionFromSpawnMs": 590.601052,
+    "restoredPending": 23,
+    "answerRetrySameReceipt": true,
+    "revealAfterSecondRestart": 1
+  },
+  "persistedWaitBytes": 1032,
+  "migration": {
+    "tablesCompared": 72,
+    "rowsPerTable": {
+      "account_settings": 0,
+      "accounts": 16,
+      "assets": 3,
+      "audit_entries": 69,
+      "builder_drafts": 3,
+      "builder_overrides": 0,
+      "builder_policies": 0,
+      "campaign_catalog_locks": 1,
+      "campaign_catalog_packs": 5,
+      "campaign_invites": 15,
+      "campaign_modules": 0,
+      "campaign_settings": 0,
+      "campaigns": 1,
+      "catalog_assets": 0,
+      "catalog_dependencies": 3,
+      "catalog_entries": 47,
+      "catalog_entry_revelations": 0,
+      "catalog_import_batches": 0,
+      "catalog_import_files": 0,
+      "catalog_import_progress": 0,
+      "catalog_language_preferences": 0,
+      "catalog_packs": 5,
+      "catalog_references": 15,
+      "catalog_relations": 54,
+      "catalog_releases": 5,
+      "catalog_revisions": 47,
+      "catalog_sources": 7,
+      "catalog_translations": 94,
+      "character_disclosure_recipients": 0,
+      "character_disclosures": 0,
+      "character_hp_rules": 0,
+      "character_illustrations": 1,
+      "character_rest_progress": 0,
+      "character_rests": 0,
+      "character_runtime_state": 0,
+      "character_sheet_history": 2,
+      "character_sheet_lifecycle": 0,
+      "character_sheets": 2,
+      "characters": 3,
+      "command_receipts": 0,
+      "game_campaign_policies": 0,
+      "game_character_policies": 0,
+      "game_command_receipts": 437,
+      "game_events": 110,
+      "game_sessions": 1,
+      "homebrew_drafts": 0,
+      "instance_invites": 15,
+      "instance_modules": 0,
+      "instance_settings": 1,
+      "instance_setup": 1,
+      "login_attempts": 6,
+      "memberships": 16,
+      "module_configuration": 1,
+      "narrative_chat_attachments": 0,
+      "narrative_chat_reads": 0,
+      "narrative_chat_uploads": 0,
+      "narrative_documents": 180,
+      "narrative_messages": 147,
+      "narrative_playback_devices": 2,
+      "narrative_playbacks": 1,
+      "narrative_program_revisions": 1,
+      "narrative_publications": 35,
+      "narrative_revisions": 35,
+      "narrative_roll_targets": 33,
+      "narrative_rolls": 33,
+      "narrative_targets": 37,
+      "notification_revisions": 0,
+      "notifications": 511,
+      "outbox_clocks": 1,
+      "outbox_events": 1783,
+      "public_identities": 0,
+      "sessions": 33
+    },
+    "oldMigration": "41",
+    "newMigration": "42",
+    "restoredMediaBytes": 87784915
+  },
+  "consequence": {
+    "release": "0.5.5",
+    "simulationAppliedOnlyInPreview": true,
+    "assignedByCharacterRuntime": true,
+    "grantsAfterConcurrentReplay": 1,
+    "excludedCharacterUnchanged": true,
+    "spendSucceeded": true,
+    "retryAfterSpendDidNotGrantAgain": true,
+    "transientRevealReceiptSurvivedProgramReplacement": true,
+    "transientRevealAbsentFromInventory": true
+  },
+  "live": {
+    "publishMs": 26.32765399999971,
+    "preparationMs": 163.1436590000003,
+    "firstFramesMs": 954.9921949999998,
+    "frameSkew": {
+      "p50": 0,
+      "p95": 40,
+      "max": 40
+    },
+    "absoluteErrorP95": 112.818115234375
+  },
+  "v054Narrative": {
+    "publishSocketMs": {
+      "count": 30,
+      "p50": 16.4,
+      "p95": 26.9,
+      "min": 12.7,
+      "max": 27
+    },
+    "publishVisibleMs": {
+      "count": 30,
+      "p50": 26.3,
+      "p95": 37.6,
+      "min": 21.4,
+      "max": 38.6
+    },
+    "noticeAvailableMs": {
+      "count": 30,
+      "p50": 20.8,
+      "p95": 32.1,
+      "min": 15.8,
+      "max": 33.3
+    },
+    "receiptSocketMs": {
+      "count": 30,
+      "p50": 12.6,
+      "p95": 18.3,
+      "min": 10.3,
+      "max": 23.9
+    },
+    "receiptVisibleMs": {
+      "count": 30,
+      "p50": 22.5,
+      "p95": 29.3,
+      "min": 19.6,
+      "max": 32.8
+    },
+    "rollSocketMs": {
+      "count": 30,
+      "p50": 17.7,
+      "p95": 22.1,
+      "min": 14.5,
+      "max": 26.2
+    },
+    "rollVisibleMs": {
+      "count": 30,
+      "p50": 21.6,
+      "p95": 27,
+      "min": 18,
+      "max": 29.5
+    },
+    "responseSocketMs": {
+      "count": 30,
+      "p50": 13.4,
+      "p95": 18.8,
+      "min": 9.7,
+      "max": 26.1
+    },
+    "responseVisibleMs": {
+      "count": 30,
+      "p50": 16.9,
+      "p95": 23.3,
+      "min": 12.8,
+      "max": 28.8
+    }
+  },
+  "v055Narrative": {
+    "publishSocketMs": {
+      "count": 30,
+      "p50": 22.4,
+      "p95": 32.1,
+      "min": 16.3,
+      "max": 32.2
+    },
+    "publishVisibleMs": {
+      "count": 30,
+      "p50": 33.7,
+      "p95": 44.7,
+      "min": 25.3,
+      "max": 45.3
+    },
+    "noticeAvailableMs": {
+      "count": 30,
+      "p50": 29.5,
+      "p95": 39.9,
+      "min": 22.8,
+      "max": 41.2
+    },
+    "receiptSocketMs": {
+      "count": 30,
+      "p50": 16.4,
+      "p95": 22.9,
+      "min": 12.7,
+      "max": 23.9
+    },
+    "receiptVisibleMs": {
+      "count": 30,
+      "p50": 28.1,
+      "p95": 34.2,
+      "min": 22.8,
+      "max": 34.6
+    },
+    "rollSocketMs": {
+      "count": 30,
+      "p50": 24.8,
+      "p95": 30,
+      "min": 20.2,
+      "max": 32
+    },
+    "rollVisibleMs": {
+      "count": 30,
+      "p50": 32.7,
+      "p95": 39.2,
+      "min": 27.3,
+      "max": 41.7
+    },
+    "responseSocketMs": {
+      "count": 30,
+      "p50": 19.5,
+      "p95": 30.2,
+      "min": 14.2,
+      "max": 37.2
+    },
+    "responseVisibleMs": {
+      "count": 30,
+      "p50": 24.4,
+      "p95": 35.3,
+      "min": 18.5,
+      "max": 42.6
+    }
+  },
+  "character": {
+    "hp": {
+      "localMs": {
+        "count": 30,
+        "p50": 27.5,
+        "p95": 40.1,
+        "min": 23.4,
+        "max": 45.4
+      },
+      "peerMs": {
+        "count": 30,
+        "p50": 86.6,
+        "p95": 109.2,
+        "min": 55.9,
+        "max": 121.4
+      }
+    },
+    "slot": {
+      "localMs": {
+        "count": 30,
+        "p50": 89.7,
+        "p95": 156.7,
+        "min": 62.9,
+        "max": 271
+      },
+      "peerMs": {
+        "count": 30,
+        "p50": 85.2,
+        "p95": 155,
+        "min": 59.5,
+        "max": 236.4
+      }
+    }
+  }
+}

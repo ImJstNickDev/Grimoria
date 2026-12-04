@@ -12,6 +12,7 @@
     onUpload,
     stagingPath,
     isDm = false,
+    compendiumOnly = false,
   }: {
     campaignId: string;
     content: Content;
@@ -19,6 +20,7 @@
     onUpload?: (file: File) => Promise<Asset>;
     stagingPath?: string;
     isDm?: boolean;
+    compendiumOnly?: boolean;
   } = $props();
   let expanded = $state(false);
   let assets = $state<Asset[]>([]);
@@ -164,12 +166,12 @@
             <span>{a.name}</span><button type="button" onclick={() => removeAsset(a.id)}> Rimuovi </button>
           </li>{/each}
       </ul>{/if}
-    <label>
+    {#if !compendiumOnly}<label>
       Riferimento<select bind:value={kind}>
         <option value="compendium">Compendium</option><option value="publication">Inventario narrativo</option>
       </select>
-    </label>
-    <label>Cerca riferimento<input type="search" bind:value={search} /></label>
+    </label>{/if}
+    <label>Cerca {compendiumOnly ? 'nel Compendium' : 'riferimento'}<input type="search" bind:value={search} /></label>
     {#each matches as item}<button
         class="n-result"
         type="button"

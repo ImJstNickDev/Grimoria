@@ -12,9 +12,12 @@
   import LiveDocument from './LiveDocument.svelte';
   import Rolls from './Rolls.svelte';
   import RollResponse from './RollResponse.svelte';
+  import EnginePlayer from './engine/EnginePlayer.svelte';
+  import { playerView, type Run } from './engine/engine-api';
   let {
     campaignId,
     program,
+    runs = [],
     isDm,
     displaying = $bindable(false),
     revision,
@@ -23,6 +26,7 @@
   }: {
     campaignId: string;
     program: Program;
+    runs?: Run[];
     isDm: boolean;
     displaying?: boolean;
     revision: number;
@@ -58,6 +62,8 @@
       program.current.playbacks?.some((p) => p.status !== 'ended'),
   );
   const shown = $derived(currentCinema ? undefined : (forced ?? manual));
+  const experience = $derived(shown?.kind === 'experience' ? runs.find((run) => run.id === shown?.targetId) : undefined);
+  const experienceView = $derived(experience ? playerView(experience) : undefined);
   const immersive = $derived(shown?.mode === 'forced_live' || shown?.mode === 'cinematic');
   $effect(() => {
     displaying = !!currentCinema || !!shown;
@@ -77,7 +83,7 @@
     restoreReturnPoint(point, ctl.signal);
     return () => ctl.abort();
   });
-  const labels = { roll: 'Richiesta di tiro', publication: 'Contenuto narrativo', chat: 'Messaggio privato' };
+  const labels = { roll: 'Richiesta di tiro', publication: 'Contenuto narrativo', chat: 'Messaggio privato', experience: 'Interazione narrativa' };
   const delivered = new Set<string>();
   let faded = $state<string[]>([]);
   const recent = $derived(
@@ -304,6 +310,11 @@
             onUpdate();
           }}
         />
+      {:else if shown.kind === 'experience'}
+        {#if experience && experienceView}
+          <EnginePlayer {campaignId} epoch={program.membershipEpoch} run={experience} view={experienceView} {onUpdate} onSuccess={() => { if (shown) void action(shown, 'open'); }} standalone />
+          {#if !experienceView.interaction}<p class="n-empty">Questa interazione non richiede una risposta.</p>{/if}
+        {:else}<p class="n-empty">L’interazione non è più disponibile.</p>{/if}
       {:else if immersive && program.current?.id === shown.targetId}
         <LiveDocument {campaignId} epoch={program.membershipEpoch} publication={program.current} {revision} />
       {:else if publication && publication.content.kind === 'sequence'}
@@ -330,6 +341,7 @@
           >
             Conferma lettura
           </button>{/if}
+        {#if shown.kind === 'experience' && !experienceView?.interaction}<button type="button" class="n-primary" disabled={busy} onclick={() => action(shown!, 'open')}>Torna alla pagina</button>{/if}
         {#if shown.dismissible}<button type="button" disabled={busy} onclick={() => action(shown!, 'dismiss')}>
             Chiudi
           </button>{/if}

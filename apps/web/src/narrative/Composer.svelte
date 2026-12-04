@@ -30,6 +30,7 @@
     campaignId,
     program,
     onUpdate,
+    onExperience,
     revision,
     active = true,
     targets = $bindable([]),
@@ -37,6 +38,7 @@
     campaignId: string;
     program: Program;
     onUpdate: () => void;
+    onExperience: () => void;
     revision: number;
     active?: boolean;
     targets?: Target[];
@@ -134,7 +136,7 @@
     ['list', 'Elenco', 'Elenco'],
   ];
   export function openDraft(doc: DocumentView, duplicate = false, prior?: Revision) {
-    if (busy || (dirty && !window.confirm('Scartare le modifiche a questa bozza?'))) return false;
+    if ((prior?.content ?? doc.content).kind === 'experience' || busy || (dirty && !window.confirm('Scartare le modifiche a questa bozza?'))) return false;
     publishedVersion = duplicate ? undefined : prior?.id;
     content = structuredClone($state.snapshot(prior?.content ?? doc.content));
     documentId = duplicate ? undefined : doc.id;
@@ -233,6 +235,7 @@
     <header class="n-heading">
       <h3>{publishedVersion ? 'Revisione pubblicata' : documentId ? 'Modifica bozza' : 'Nuovo contenuto'}</h3>
       <div class="n-actions">
+        <button type="button" class="n-link" onclick={onExperience}><Icon name="plus" size={17} />Esperienza</button>
         {#if content.kind === 'sequence'}{@render saveButton()}{/if}
         {#if documentId || dirty}<button class="n-link" type="button" disabled={busy} onclick={newDraft}>
             <Icon name="plus" />Nuova bozza
@@ -263,7 +266,7 @@
                 else if (notice.mode === 'cinematic') notice.mode = 'normal';
               }}
             >
-              {#each Object.entries(contentKinds) as [key, label]}<option value={key}>{label}</option>{/each}
+              {#each Object.entries(contentKinds).filter(([id]) => id !== 'experience') as [key, label]}<option value={key}>{label}</option>{/each}
             </select>
           </label>
         </div>

@@ -149,3 +149,7 @@ Il primo [Grimoria Studio](studio.md) usa Electron 45.5.0. Il [confronto dei run
 La qualifica estesa copre la latenza fino all’uscita, i [display secondari](https://github.com/ImJstNickDev/Grimoria/issues/180), la [selezione delle uscite audio fisiche in Studio](https://github.com/ImJstNickDev/Grimoria/issues/179), l’accelerazione del VTT e OBS sulle macchine di gioco. La sonda CPAL ha separato stream nativi sintetici su Linux. Il trasferimento dei bus del grafo Web Audio al motore nativo richiede una prova dedicata.
 
 Per estendere la piattaforma restano da definire le politiche di conservazione per replay e cache di gioco, le credenziali e il protocollo degli output, i codec da supportare in produzione, il routing del motore audio definitivo e le soglie di qualifica. Usare la tabella per verificare i contratti delle prossime integrazioni e aggiornare qui le scelte confermate.
+
+## Runtime delle esperienze narrative
+
+Il server compila la revisione del grafo e conserva in PostgreSQL istanze, attivazioni e ricevute. Il Block Editor e il futuro Node Editor condividono il registro e il formato versionato. I comandi usano i punti di ingresso dei rispettivi domini per pubblicare, controllare Live, richiedere tiri e assegnare Ispirazione. La proiezione per personaggio è calcolata prima della consegna. [Contratto del runtime e degli editor](narrative-engine.md)

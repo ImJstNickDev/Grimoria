@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isGraphShape } from './engine/graph';
   import LocalSequence from './LocalSequence.svelte';
   import { tick } from 'svelte';
   import DocumentReader from './DocumentReader.svelte';
@@ -97,6 +98,9 @@
     <span class="n-meta">{contentKinds[content.kind]}</span>
     <h2>{content.title || 'Senza titolo'}</h2>
   </header>
+  {#if content.kind === 'experience' && isGraphShape(content.experience)}
+    <p class="n-meta">{content.experience.nodes.length} {content.experience.nodes.length === 1 ? 'blocco' : 'blocchi'} · Registro v{content.experience.registryVersion}</p>
+  {/if}
   {#if content.kind === 'sequence' && content.sequence}<LocalSequence
       {campaignId}
       sequence={content.sequence}
