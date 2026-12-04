@@ -29,7 +29,7 @@ La [milestone v0.5.1](https://github.com/ImJstNickDev/Grimoria/milestone/19) sel
 
 Le altre issue non selezionate restano nella [pool del ciclo](https://github.com/ImJstNickDev/Grimoria/milestone/5). Tra queste, l’orchestrazione dei riposi #102, il sistema generale di effetti e condizioni #103, il lancio degli incantesimi, le operazioni complete di inventario, il combattimento, RTDungeon, Live, Game Clock e la qualifica dell’intero corpus #387.
 
-Nico ha approvato il [checkpoint A10](game-ui-design.md#checkpoint-ed-evidenze). Le iterazioni precedenti restano disponibili per confronto. Il checkpoint B richiede a Nico la revisione dell’app integrata con evidenze funzionali e schermate reali. Registrare le due approvazioni in [#413](https://github.com/ImJstNickDev/Grimoria/issues/413). Il workflow pubblica dopo il checkpoint B, con milestone completata e controlli superati, sul commit qualificato di `main`.
+Nico ha approvato il [checkpoint A10 e la build integrata del checkpoint B](game-ui-design.md#checkpoint-ed-evidenze) e ha autorizzato la pubblicazione della v0.5.1. La [qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413) raccoglie i risultati. La prossima selezione dalla Development Pool spetta al proprietario dopo la valutazione della release.
 
 ## Contratti trasversali
 

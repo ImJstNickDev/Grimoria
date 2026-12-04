@@ -18,7 +18,7 @@ La v0.4.6 applica [Arcane Editorial](design-system.md) al Web, alla PWA e al lau
 
 La v0.5.0 **Character First** apre la scheda attiva e introduce permessi di campagna e individuali, divulgazioni volontarie, PF interattivi e storico delle operazioni. Il [registro di copertura](../contracts/rules/README.md) identifica le meccaniche PF qualificate e i casi affidati al tavolo. [Aggiornare alla v0.5.0](deploy.md#aggiornare-alla-v050)
 
-Il [contratto del ciclo v0.5.x](session-cycle-v05.md) comprende RTDungeon, Live, Rules Engine, combattimento, economia e Game Clock. La [v0.5.1 Character Runtime](session-cycle-v05.md#seconda-release-v051--character-runtime) è la selezione corrente dalla [Development Pool](https://github.com/ImJstNickDev/Grimoria/milestone/5). Nico ha approvato il [prototipo A10](game-ui-design.md#checkpoint-ed-evidenze). Il lavoro corrente è l’integrazione sul server autorevole e il collaudo della build per il checkpoint B. [Qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413)
+Il [contratto del ciclo v0.5.x](session-cycle-v05.md) comprende RTDungeon, Live, Rules Engine, combattimento, economia e Game Clock. La [v0.5.1 Character Runtime](session-cycle-v05.md#seconda-release-v051--character-runtime) è la selezione corrente dalla [Development Pool](https://github.com/ImJstNickDev/Grimoria/milestone/5). Nico ha approvato il [prototipo A10](game-ui-design.md#checkpoint-ed-evidenze). La qualifica della build reale è conclusa e Nico ha autorizzato la pubblicazione. La prossima selezione dalla pool attende la valutazione della release. [Qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413)
 
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
