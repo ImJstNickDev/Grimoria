@@ -185,7 +185,24 @@ pub(super) async fn command(
             let input: HealthInput = decode(payload)?;
             let participant =
                 &mut participants[participant_index(participants, input.participant_id)?];
-            health::apply(participant, &health::decode(input.operation)?)
+            let mut outcome = health::apply(participant, &health::decode(input.operation)?)?;
+            if outcome["after"]["totalDamage"]
+                .as_u64()
+                .is_some_and(|total| total > 0)
+            {
+                let mut effects = Effects::read(participant.get("ruleEffects"))?;
+                let ended = effects.end_on_damage_creature(&creature_consequence_duration(
+                    context,
+                    input.participant_id,
+                    false,
+                ));
+                if ended > 0 {
+                    participant["ruleEffects"] = effects.value();
+                    advance_action_revision(participant)?;
+                    outcome["after"]["effectsEndedOnDamage"] = json!(ended);
+                }
+            }
+            Ok(outcome)
         }
         "creatureLife" => {
             let input: LifeInput = decode(payload)?;

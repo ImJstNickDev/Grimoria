@@ -2,30 +2,46 @@ use super::*;
 
 async fn enter(db: &PgPool, release: Uuid, slug: &str, mechanics: Value) -> Value {
     let entry = format!("spell.synthetic.{slug}");
+    enter_exact(db, release, &entry, "spell", slug, mechanics).await
+}
+
+async fn enter_exact(
+    db: &PgPool,
+    release: Uuid,
+    entry: &str,
+    kind: &str,
+    title: &str,
+    mechanics: Value,
+) -> Value {
     sqlx::query(
         "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
         SELECT pack_key,$2,1,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
     )
     .bind(release)
-    .bind(&entry)
+    .bind(entry)
     .execute(db)
     .await
     .unwrap();
     sqlx::query(
         "INSERT INTO grimoria.catalog_entries
         (release_id,pack_key,entry_id,revision,fingerprint,visibility,source_id,kind,entry)
-        SELECT id,pack_key,$2,1,'synthetic','public','synthetic','spell',$3
+        SELECT id,pack_key,$2,1,'synthetic','public','synthetic',$3,$4
         FROM grimoria.catalog_releases WHERE id=$1",
     )
     .bind(release)
-    .bind(&entry)
-    .bind(json!({"data":{"effectLifecycle": mechanics}}))
+    .bind(entry)
+    .bind(kind)
+    .bind(if mechanics.is_null() {
+        json!({"data":{}})
+    } else {
+        json!({"data":{"effectLifecycle": mechanics}})
+    })
     .execute(db)
     .await
     .unwrap();
     sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
         VALUES($1,$2,'en',$3,'Fixture','{}')")
-        .bind(release).bind(&entry).bind(slug).execute(db).await.unwrap();
+        .bind(release).bind(entry).bind(title).execute(db).await.unwrap();
     json!({"packId":"official.phb-2024","packVersion":"1.3.0","entryId":entry,"revision":1})
 }
 
@@ -341,6 +357,11 @@ async fn area_attestation_and_disease_rules_are_active_only_for_the_recorded_sub
     }
     let view = t.get(&t.player, &effects).await;
     assert_eq!(view["effects"][0]["condition"], "deafened");
+    assert!(view["effects"][0].get("wholeTargetInside").is_none());
+    assert_eq!(
+        t.get(&t.dm, &effects).await["effects"][0]["wholeTargetInside"],
+        true
+    );
     let hp = t.hp();
     let view = t.get(&t.dm, &hp).await;
     let damage = t
@@ -361,4 +382,248 @@ async fn area_attestation_and_disease_rules_are_active_only_for_the_recorded_sub
         "participants":[{"characterId":t.character,"expectedRevision":roster["participants"][0]["revision"]}]});
     t.post(&t.dm, "/rests", rest).await;
     assert_eq!(t.get(&t.player, &hp).await["hitPoints"]["current"], 12);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn damage_through_temporary_points_ends_only_waking_effects(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30,"temporary":5})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    reaction::start(&t).await;
+    let source = enter(
+        &db,
+        release,
+        "sonno-sintetico",
+        json!({"version":1,"endOnDamage":true}),
+    )
+    .await;
+    let sleep = json!({"name":"", "description":"", "reference":source, "modifiers":[],
+        "concentration":false,"condition":"unconscious"});
+    let unrelated = json!({"name":"Vincolo", "description":"", "modifiers":[],
+        "concentration":false,"condition":"grappled"});
+    let path = format!("/characters/{}/effects", t.character);
+    let combat = t.get(&t.dm, "/combat").await;
+    let creature = combat["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "Gufo")
+        .unwrap()["id"]
+        .clone();
+    for effect in [sleep, unrelated] {
+        let view = t.get(&t.dm, &path).await;
+        t.post(
+            &t.dm,
+            &path,
+            command(&view, json!({"kind":"apply","effect":effect})),
+        )
+        .await;
+        reaction::combat(
+            &t,
+            "condition",
+            json!({"participantId":creature,
+            "operation":"apply", "effect":effect}),
+        )
+        .await;
+    }
+    for (damage, effects_after) in [(0, 2), (3, 1)] {
+        let operation = json!({"kind":"damage","basis":"final",
+            "parts":[{"type":"generic","amount":damage}]});
+        let view = t.get(&t.dm, &t.hp()).await;
+        t.post(&t.dm, &t.hp(), command(&view, operation.clone()))
+            .await;
+        reaction::combat(
+            &t,
+            "creatureHp",
+            json!({"participantId":creature,
+            "operation":operation}),
+        )
+        .await;
+        let effects = t.get(&t.player, &path).await;
+        assert_eq!(effects["effects"].as_array().unwrap().len(), effects_after);
+        let combat = t.get(&t.dm, "/combat").await;
+        let creature_view = combat["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == creature)
+            .unwrap();
+        assert_eq!(
+            creature_view["effects"].as_array().unwrap().len(),
+            effects_after
+        );
+        assert!(
+            creature_view["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|effect| effect["condition"] == "grappled")
+        );
+    }
+    let hp = t.get(&t.player, &t.hp()).await;
+    assert_eq!(hp["hitPoints"]["current"], 30);
+    assert_eq!(hp["hitPoints"]["temporary"], 2);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn the_dm_can_record_an_automatic_failure_without_a_physical_total(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let effects = format!("/characters/{}/effects", t.character);
+    let profile = t.get(&t.dm, &effects).await;
+    t.post(&t.dm, &effects, command(&profile, json!({"kind":"apply","effect":{
+        "name":"Blocco","description":"","modifiers":[],"concentration":false,"condition":"paralyzed"
+    }}))).await;
+    let dm = t.get(&t.dm, &t.hp()).await;
+    let another_dm = t.get(&t.second_dm, &t.hp()).await;
+    let owner = t.get(&t.player, &t.hp()).await;
+    let roll = t
+        .post(
+            &t.dm,
+            "/narrative/rolls",
+            json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+         "expectedMembershipEpoch":dm["membershipEpoch"],"recipients":[t.character],
+         "label":"Salvezza sintetica","kind":"save","stat":"dex","mode":"normal","dc":18}),
+        )
+        .await;
+    let roll_path = format!("/narrative/rolls/{}", roll["id"].as_str().unwrap());
+    let pending = t.get(&t.player, &roll_path).await;
+    assert!(pending.get("dc").is_none());
+    assert_eq!(pending["recipients"][0]["automaticFailure"], true);
+    assert_eq!(pending["recipients"][0]["canConfirmAutomaticFailure"], true);
+    let change = format!("{roll_path}/{}", t.character);
+    let attempt = |profile: &Value, action: &str, total: Option<i32>| {
+        json!({"protocolVersion":1,
+        "commandId":Uuid::new_v4(),"expectedMembershipEpoch":profile["membershipEpoch"],
+        "expectedRevision":pending["recipients"][0]["revision"],"action":action,"total":total})
+    };
+    assert_eq!(
+        t.request(
+            &t.player,
+            Method::PUT,
+            &change,
+            attempt(&owner, "confirmFailure", None)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        t.request(
+            &t.player,
+            Method::PUT,
+            &change,
+            attempt(&owner, "answer", Some(20))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let confirmation = attempt(&another_dm, "confirmFailure", None);
+    let result = t
+        .request(&t.second_dm, Method::PUT, &change, confirmation.clone())
+        .await;
+    assert_eq!(result.0, StatusCode::OK, "{}", result.1);
+    assert_eq!(
+        t.request(&t.second_dm, Method::PUT, &change, confirmation)
+            .await,
+        result
+    );
+    let answered = t.get(&t.dm, &roll_path).await;
+    assert_eq!(answered["recipients"][0]["status"], "answered");
+    assert!(answered["recipients"][0]["total"].is_null());
+    assert_eq!(answered["recipients"][0]["suggestedSuccess"], false);
+    let player_answered = t.get(&t.player, &roll_path).await;
+    assert!(
+        player_answered["recipients"][0]
+            .get("suggestedSuccess")
+            .is_none()
+    );
+    assert!(player_answered.get("dc").is_none());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn revised_initiative_conditions_cancel_each_other_on_the_same_request(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let path = format!("/characters/{}/effects", t.character);
+    for (name, slug, code, expected, end_after) in [
+        (
+            "Sorpreso",
+            "status-surprised",
+            None,
+            Some("disadvantage"),
+            true,
+        ),
+        (
+            "Invisibile",
+            "condition-invisible",
+            Some("invisible"),
+            Some("advantage"),
+            false,
+        ),
+        (
+            "Stordito",
+            "condition-stunned",
+            Some("stunned"),
+            None,
+            false,
+        ),
+    ] {
+        let source = enter_exact(
+            &db,
+            release,
+            &format!("condition.phb-2024.{slug}"),
+            "condition",
+            name,
+            Value::Null,
+        )
+        .await;
+        let view = t.get(&t.dm, &path).await;
+        t.post(
+            &t.dm,
+            &path,
+            command(
+                &view,
+                json!({"kind":"apply", "effect":{
+                    "name":"","description":"","reference":source,"modifiers":[],
+                    "concentration":false,"condition":code
+                }}),
+            ),
+        )
+        .await;
+        let roll = t
+            .post(
+                &t.dm,
+                "/narrative/rolls",
+                json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+         "expectedMembershipEpoch":view["membershipEpoch"],"recipients":[t.character],
+         "label":"Iniziativa sintetica","kind":"initiative","mode":"normal"}),
+            )
+            .await;
+        let result = t
+            .get(
+                &t.player,
+                &format!("/narrative/rolls/{}", roll["id"].as_str().unwrap()),
+            )
+            .await;
+        assert_eq!(result["recipients"][0]["mode"].as_str(), expected);
+        if end_after {
+            let view = t.get(&t.dm, &path).await;
+            t.post(
+                &t.dm,
+                &path,
+                command(
+                    &view,
+                    json!({"kind":"end",
+                "effectId":view["effects"][0]["id"]}),
+                ),
+            )
+            .await;
+        }
+    }
 }

@@ -480,7 +480,7 @@ impl<'a> HpContext<'a> {
         operation: &Operation,
         resolution: Option<&Resolution>,
         life: Life,
-    ) -> Result<(i32, usize)> {
+    ) -> Result<(i32, usize, usize, bool)> {
         let previous_stable = self.life.state == life::State::Stable;
         let stable = life.state == life::State::Stable;
         let pending = life.state == life::State::Pending;
@@ -520,20 +520,38 @@ impl<'a> HpContext<'a> {
             .execute(&mut *self.tx)
             .await?;
         }
-        let (effects, ended) = if self.life.state == life::State::Healthy
-            && matches!(life.state, life::State::Dying | life::State::Pending)
+        let incapacitated = self.life.state == life::State::Healthy
+            && matches!(life.state, life::State::Dying | life::State::Pending);
+        let damaged = resolution.is_some_and(|value| value.total_damage > 0);
+        let (effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
+            &self.effect_rows
+            && (incapacitated || damaged)
         {
-            let mut state: Value = sqlx::query_scalar(
-                "SELECT state FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+            let mut state = json!({"effects":rows});
+            let (damage_ended, consequence_incapacitated) = if damaged {
+                super::effects::end_on_damage(
+                    &mut self.tx,
+                    self.campaign,
+                    self.character.id,
+                    &mut state,
+                )
+                .await?
+            } else {
+                (0, false)
+            };
+            let ended = if incapacitated || consequence_incapacitated {
+                super::runtime::activation::end_on_incapacitation(&mut state)?
+            } else {
+                0
+            };
+            (
+                (ended > 0 || damage_ended > 0).then(|| state["effects"].clone()),
+                ended,
+                damage_ended,
+                consequence_incapacitated,
             )
-            .bind(self.campaign)
-            .bind(self.character.id)
-            .fetch_one(&mut *self.tx)
-            .await?;
-            let ended = super::runtime::activation::end_on_incapacitation(&mut state)?;
-            ((ended > 0).then(|| state["effects"].clone()), ended)
         } else {
-            (None, 0)
+            (None, 0, 0, false)
         };
         let stored_points = resolution.map(|value| HitPoints {
             maximum: match operation {
@@ -559,7 +577,7 @@ impl<'a> HpContext<'a> {
         .bind(effects)
         .fetch_one(&mut *self.tx)
         .await?;
-        Ok((revision, ended))
+        Ok((revision, ended, damage_ended, consequence_incapacitated))
     }
 }
 
@@ -712,7 +730,8 @@ async fn apply(
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
-    let (revision, abilities_ended) = context.save(operation, resolution.as_ref(), life).await?;
+    let (revision, abilities_ended, damage_ended, consequence_incapacitated) =
+        context.save(operation, resolution.as_ref(), life).await?;
     super::concentration::after_hit_points(
         &mut context.tx,
         &context.actor,
@@ -722,10 +741,11 @@ async fn apply(
             session: session_id,
             command: command_id,
             total: resolution.as_ref().map_or(0, |result| result.total_damage),
-            incapacitated: matches!(
-                life.state,
-                life::State::Dying | life::State::Stable | life::State::Pending
-            ),
+            incapacitated: consequence_incapacitated
+                || matches!(
+                    life.state,
+                    life::State::Dying | life::State::Stable | life::State::Pending
+                ),
             mode: context.rules.mode,
         },
     )
@@ -740,6 +760,9 @@ async fn apply(
     }
     if abilities_ended > 0 {
         after["abilitiesEnded"] = json!(abilities_ended);
+    }
+    if damage_ended > 0 {
+        after["effectsEndedOnDamage"] = json!(damage_ended);
     }
     let event_id = record_event(
         &mut context.tx,

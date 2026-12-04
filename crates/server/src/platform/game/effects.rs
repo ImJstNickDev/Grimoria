@@ -68,6 +68,7 @@ enum Modifier {
     Immunity { damage_type: Option<DamageType> },
     Vulnerability { damage_type: Option<DamageType> },
     Disadvantage { scope: RollScope },
+    Advantage { scope: RollScope },
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -104,7 +105,8 @@ impl Modifier {
             Self::Speed { .. }
             | Self::SpeedCap { .. }
             | Self::SpeedFactor { .. }
-            | Self::Disadvantage { .. } => false,
+            | Self::Disadvantage { .. }
+            | Self::Advantage { .. } => false,
             Self::Resistance { .. } | Self::Immunity { .. } | Self::Vulnerability { .. } => true,
         }
     }
@@ -124,9 +126,10 @@ impl Modifier {
     }
 
     fn stat_adjustment(self, key: &str) -> Option<(ModifierOperation, f64)> {
-        use ModifierOperation::{Add, Disadvantage, Maximum, Multiply};
+        use ModifierOperation::{Add, Advantage, Disadvantage, Maximum, Multiply};
         match self {
             Self::Disadvantage { scope } if scope.matches(key) => Some((Disadvantage, 0.0)),
+            Self::Advantage { scope } if scope.matches(key) => Some((Advantage, 0.0)),
             Self::ArmorClass { amount } if key == "armor.class" => Some((Add, f64::from(amount))),
             Self::Initiative { amount } if key == "initiative" => Some((Add, f64::from(amount))),
             Self::Walk { amount } if key == "movement.walk" => Some((Add, f64::from(amount))),
@@ -151,7 +154,9 @@ enum QualifiedRule {
     Haste,
     Slow,
     Stunned2014,
-    Incapacitated2024,
+    Incapacitated2024(Condition),
+    Invisible2024,
+    Surprised2024,
     Condition(Condition),
 }
 
@@ -179,8 +184,11 @@ impl QualifiedRule {
             ("condition", "condition-stunned", 1) if edition == "phb-2014" => {
                 Some(Self::Stunned2014)
             }
-            ("condition", "condition-incapacitated", 1) if edition == "phb-2024" => {
-                Some(Self::Incapacitated2024)
+            ("condition", "condition-invisible", 1) if edition == "phb-2024" => {
+                Some(Self::Invisible2024)
+            }
+            ("condition", "status-surprised", 1) if edition == "phb-2024" => {
+                Some(Self::Surprised2024)
             }
             ("condition", slug, 1) => {
                 let code = slug.strip_prefix("condition-")?;
@@ -189,7 +197,13 @@ impl QualifiedRule {
                 }
                 serde_json::from_value::<Condition>(json!(code))
                     .ok()
-                    .map(Self::Condition)
+                    .map(|condition| {
+                        if edition == "phb-2024" && condition.prevents_actions() {
+                            Self::Incapacitated2024(condition)
+                        } else {
+                            Self::Condition(condition)
+                        }
+                    })
             }
             _ => None,
         }
@@ -199,7 +213,8 @@ impl QualifiedRule {
         match self {
             Self::Condition(condition) => Some(condition),
             Self::Stunned2014 => Some(Condition::Stunned),
-            Self::Incapacitated2024 => Some(Condition::Incapacitated),
+            Self::Incapacitated2024(condition) => Some(condition),
+            Self::Invisible2024 => Some(Condition::Invisible),
             _ => None,
         }
     }
@@ -224,7 +239,23 @@ impl QualifiedRule {
                 Modifier::SpeedFactor { amount: 50 },
             ],
             Self::Stunned2014 => &[Modifier::SpeedCap { amount: 0 }],
-            Self::Incapacitated2024 => &[Modifier::Disadvantage {
+            Self::Incapacitated2024(Condition::Petrified) => &[
+                Modifier::Disadvantage {
+                    scope: RollScope::Initiative,
+                },
+                Modifier::SpeedCap { amount: 0 },
+                Modifier::Resistance { damage_type: None },
+            ],
+            Self::Incapacitated2024(condition) if condition.blocks_movement() => &[
+                Modifier::Disadvantage {
+                    scope: RollScope::Initiative,
+                },
+                Modifier::SpeedCap { amount: 0 },
+            ],
+            Self::Incapacitated2024(_) | Self::Surprised2024 => &[Modifier::Disadvantage {
+                scope: RollScope::Initiative,
+            }],
+            Self::Invisible2024 => &[Modifier::Advantage {
                 scope: RollScope::Initiative,
             }],
             Self::Condition(Condition::Blinded | Condition::Prone) => &[Modifier::Disadvantage {
@@ -302,7 +333,7 @@ struct Effect {
 impl Effect {
     fn rule(&self) -> Option<QualifiedRule> {
         if self.operational && self.forced_incapacitation {
-            return Some(QualifiedRule::Incapacitated2024);
+            return Some(QualifiedRule::Incapacitated2024(Condition::Incapacitated));
         }
         if !self.operational || self.definition.is_some() || self.restrict_movement_and_actions {
             return None;
@@ -310,11 +341,21 @@ impl Effect {
         if self.area_consequences().is_some_and(|area| area.deafened) {
             return Some(QualifiedRule::Condition(Condition::Deafened));
         }
-        self.condition.map(QualifiedRule::Condition).or_else(|| {
-            self.reference
-                .as_ref()
-                .and_then(QualifiedRule::for_reference)
+        let attributed = self
+            .reference
+            .as_ref()
+            .and_then(QualifiedRule::for_reference);
+        self.condition.map_or(attributed, |condition| {
+            attributed
+                .filter(|rule| rule.condition() == Some(condition))
+                .or(Some(QualifiedRule::Condition(condition)))
         })
+    }
+
+    fn ends_on_damage(&self) -> bool {
+        self.lifecycle
+            .as_ref()
+            .is_some_and(|definition| definition.end_on_damage)
     }
 
     fn area_consequences(&self) -> Option<lifecycle::AreaConsequences> {
@@ -486,6 +527,67 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
         })
         .filter_map(Modifier::damage_defense)
         .collect())
+}
+
+pub(super) async fn end_on_damage(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    state: &mut Value,
+) -> Result<(usize, bool)> {
+    let (ended, mut kept): (Vec<_>, Vec<_>) = decode_effects(state.get("effects"))?
+        .into_iter()
+        .partition(Effect::ends_on_damage);
+    if ended.is_empty() {
+        return Ok((0, false));
+    }
+    let breaks_concentration = lifecycle::on_end(
+        tx,
+        campaign,
+        character,
+        &mut kept,
+        ended.iter().collect(),
+        false,
+    )
+    .await?;
+    state["effects"] = json!(kept);
+    Ok((ended.len(), breaks_concentration))
+}
+
+pub(in crate::platform) fn automatic_save_failure(state: &Value, key: &str) -> Result<bool> {
+    if !matches!(key, "saving-throw.str" | "saving-throw.dex") {
+        return Ok(false);
+    }
+    Ok(decode_effects(state.get("effects"))?
+        .iter()
+        .filter_map(Effect::rule)
+        .filter_map(QualifiedRule::condition)
+        .any(|condition| {
+            matches!(
+                condition,
+                Condition::Paralyzed
+                    | Condition::Petrified
+                    | Condition::Stunned
+                    | Condition::Unconscious
+            )
+        }))
+}
+
+pub(in crate::platform) fn roll_condition_modes(state: &Value, key: &str) -> Result<(bool, bool)> {
+    let effects = decode_effects(state.get("effects"))?;
+    let mut advantage = false;
+    let mut disadvantage = false;
+    for (operation, _) in effects
+        .iter()
+        .filter_map(Effect::rule)
+        .flat_map(QualifiedRule::modifiers)
+        .filter_map(|modifier| modifier.stat_adjustment(key))
+        .chain(exhaustion::active(&effects).and_then(|value| value.adjust(key)))
+    {
+        advantage |= operation == ModifierOperation::Advantage;
+        disadvantage |= operation == ModifierOperation::Disadvantage;
+    }
+    Ok((advantage, disadvantage))
 }
 
 pub(super) fn concentration_incapacitated(state: &Value) -> Result<bool> {
@@ -724,6 +826,11 @@ async fn view(
         "exhaustionSources":exhaustion_sources,
         "effects":effects.iter().map(|effect| {
             let mut view = effect.view(&references, &mut active_rules, false);
+            if actor.is_dm && effect.visible_reference(&references).is_some()
+                && effect.lifecycle.as_ref().and_then(lifecycle::Lifecycle::area_consequences).is_some()
+            {
+                view["wholeTargetInside"] = json!(effect.whole_target_inside);
+            }
             if let Some(id) = effect.concentration_id {
                 view["dependsOnConcentration"] = json!(true);
                 if actor.is_dm {

@@ -18,6 +18,8 @@ pub(super) struct Lifecycle {
     casting_restriction: Option<CastingRestriction>,
     recovery_restriction: Option<RecoveryRestriction>,
     whole_target_inside: Option<AreaConsequences>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) end_on_damage: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -170,7 +172,8 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && definition.physical_roll_bonus.is_none()
             && definition.casting_restriction.is_none()
             && definition.recovery_restriction.is_none()
-            && definition.whole_target_inside.is_none())
+            && definition.whole_target_inside.is_none()
+            && !definition.end_on_damage)
         || definition
             .armor_class
             .as_ref()
@@ -251,11 +254,15 @@ pub(in crate::platform) fn remove_unarmored_formulas(state: &mut Value) -> Resul
 pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Result<Vec<BonusDie>> {
     let effects = decode_effects(state.get("effects"))?;
     let mut counted = std::collections::BTreeSet::new();
-    Ok(effects
+    let mut dice: Vec<_> = effects
         .iter()
+        .rev()
         .filter_map(|effect| {
             let dice = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
-            if !dice.scopes.contains(&scope) || !counted.insert(effect.reference.as_ref()?) {
+            let reference = effect.reference.as_ref()?;
+            if !dice.scopes.contains(&scope)
+                || !counted.insert((&reference.pack_id, &reference.entry_id))
+            {
                 return None;
             }
             Some(BonusDie {
@@ -264,7 +271,9 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
                 sign: dice.sign,
             })
         })
-        .collect())
+        .collect();
+    dice.reverse();
+    Ok(dice)
 }
 
 pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effect> {

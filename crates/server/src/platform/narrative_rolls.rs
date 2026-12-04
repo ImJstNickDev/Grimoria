@@ -108,6 +108,7 @@ struct RollStatistics {
     modifier: Option<f64>,
     mode: Option<&'static str>,
     bonus_dice: Vec<BonusDie>,
+    automatic_failure: bool,
 }
 
 impl RollStatistics {
@@ -117,6 +118,7 @@ impl RollStatistics {
             modifier,
             mode: None,
             bonus_dice: Vec::new(),
+            automatic_failure: false,
         }
     }
 }
@@ -156,8 +158,9 @@ async fn modifier(
         builder::runtime_statistics::project(&mode, &build, &state, evaluation.as_ref(), &refs);
     game::effects::apply_statistics(&mut stats, &state, &refs)?;
     let stat = stats.values.get(key);
-    let mut advantage = requested_mode == "advantage";
-    let mut disadvantage = requested_mode == "disadvantage";
+    let (mut advantage, mut disadvantage) = game::effects::roll_condition_modes(&state, key)?;
+    advantage |= requested_mode == "advantage";
+    disadvantage |= requested_mode == "disadvantage";
     for contribution in stat
         .into_iter()
         .flat_map(|stat| &stat.contributions)
@@ -190,6 +193,7 @@ async fn modifier(
         } else {
             Vec::new()
         },
+        automatic_failure: game::effects::automatic_save_failure(&state, key)?,
     })
 }
 
@@ -296,8 +300,8 @@ pub(super) async fn create_tx(
         )
         .await?;
         sqlx::query(
-        "INSERT INTO grimoria.narrative_roll_targets(campaign_id,roll_id,character_id,account_id,joined_at,name,sheet_revision,modifier,effective_mode,bonus_dice)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        "INSERT INTO grimoria.narrative_roll_targets(campaign_id,roll_id,character_id,account_id,joined_at,name,sheet_revision,modifier,effective_mode,bonus_dice,automatic_failure)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
             .bind(campaign)
             .bind(id)
@@ -309,6 +313,7 @@ pub(super) async fn create_tx(
             .bind(stats.modifier)
             .bind(stats.mode)
             .bind(DbJson(stats.bonus_dice))
+            .bind(stats.automatic_failure)
             .execute(&mut **tx)
             .await?;
         notices::enqueue(
@@ -456,6 +461,10 @@ async fn projected(
         SELECT t.*,n.delivered_at,n.opened_at,q.outcome concentration_outcome,q.roll_id IS NOT NULL concentration,
           q.roll_id IS NOT NULL AND source.ended_at IS NULL AND r.session_id IS NOT DISTINCT FROM
             (SELECT id FROM grimoria.game_sessions WHERE campaign_id=$1 AND ended_at IS NULL) concentration_active,
+          CASE WHEN t.automatic_failure THEN NOT EXISTS (
+            SELECT FROM grimoria.narrative_run_effects e
+            WHERE e.kind='roll' AND (e.output_id,e.character_id)=(t.roll_id,t.character_id)
+          ) ELSE false END can_confirm_automatic_failure,
           CASE
             WHEN t.status='pending' AND (r.deadline<=now() OR (q.roll_id IS NOT NULL AND
                 r.session_id IS DISTINCT FROM (SELECT id FROM grimoria.game_sessions
@@ -484,8 +493,11 @@ async fn projected(
             'deliveredAt',t.delivered_at,'readAt',t.opened_at,'sheetRevision',t.sheet_revision,'status',t.effective_status,'total',t.total)
             || CASE WHEN t.effective_mode IS NOT NULL THEN jsonb_build_object('mode',t.effective_mode) ELSE '{}'::jsonb END
             || CASE WHEN t.bonus_dice <> '[]'::jsonb THEN jsonb_build_object('bonusDice',t.bonus_dice) ELSE '{}'::jsonb END
+            || CASE WHEN t.automatic_failure THEN jsonb_build_object('automaticFailure',true,
+              'canConfirmAutomaticFailure',t.can_confirm_automatic_failure AND t.effective_status='pending') ELSE '{}'::jsonb END
             || CASE WHEN t.concentration THEN jsonb_build_object('concentrationOutcome',t.concentration_outcome,'concentrationActive',t.concentration_active) ELSE '{}'::jsonb END ||
-            CASE WHEN $3
+            CASE WHEN $3 AND t.status='answered' AND t.can_confirm_automatic_failure THEN jsonb_build_object('suggestedSuccess',false)
+            WHEN $3
               AND t.total IS NOT NULL
               AND t.status='answered'
               AND r.dc IS NOT NULL THEN jsonb_build_object('suggestedSuccess',t.total>=r.dc) ELSE '{}'::jsonb END
@@ -571,8 +583,8 @@ async fn change(
     let concentration = game::concentration::lock_roll(&mut tx, campaign, id, character).await?;
     let encounter = super::combat::lock_roll(&mut tx, campaign, id).await?;
     let source = super::narrative::lock_roll_run(&mut tx, campaign, id, character).await?;
-    let (owner,status,total,revision,expired,observed_ms):(Uuid,String,Option<i32>,i32,bool,i64)=sqlx::query_as(
-        "SELECT t.account_id,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false),floor(extract(epoch FROM clock_timestamp())*1000)::bigint
+    let (owner,status,total,revision,expired,observed_ms,automatic_failure):(Uuid,String,Option<i32>,i32,bool,i64,bool)=sqlx::query_as(
+        "SELECT t.account_id,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false),floor(extract(epoch FROM clock_timestamp())*1000)::bigint,t.automatic_failure
         FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id JOIN grimoria.characters c ON c.id=t.character_id
         WHERE t.campaign_id=$1 AND t.roll_id=$2 AND t.character_id=$3 AND ($4 OR (t.account_id=$5 AND t.joined_at=$6 AND c.status='active' AND c.account_id=$5))
         FOR UPDATE OF t FOR SHARE OF c")
@@ -588,6 +600,7 @@ async fn change(
         "answer" if !actor.is_dm && input.total.is_some() => (),
         "correct" if actor.is_dm && input.total.is_some() => (),
         "cancel" if actor.is_dm && input.total.is_none() => (),
+        "confirmFailure" if actor.is_dm && input.total.is_none() => (),
         _ => return Err(Problem::forbidden()),
     }
     if input.concentration_outcome.is_some()
@@ -611,6 +624,14 @@ async fn change(
     {
         return Ok(Json(done));
     }
+    let confirm_failure = input.action == "confirmFailure";
+    let can_confirm =
+        automatic_failure && source.is_none() && encounter.is_none() && !concentration;
+    if confirm_failure && !can_confirm || input.action == "answer" && can_confirm {
+        return Err(Problem::conflict(
+            "Verifica con Il Dungeon Master l’esito di questo tiro salvezza.",
+        ));
+    }
     if input.action == "answer" {
         let blocked: bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM grimoria.narrative_run_effects e JOIN grimoria.narrative_runs r ON r.id=e.run_id
             LEFT JOIN grimoria.narrative_run_audience m ON (m.run_id,m.character_id)=(e.run_id,e.character_id)
@@ -625,7 +646,7 @@ async fn change(
         notices::allow_communication(&mut tx, campaign).await?;
     }
     if input.expected_revision != revision
-        || (input.action == "answer" && (status != "pending" || expired))
+        || ((input.action == "answer" || confirm_failure) && (status != "pending" || expired))
         || status == "cancelled"
     {
         return Err(Problem::conflict(
@@ -638,6 +659,10 @@ async fn change(
         "answered"
     };
     store_result(&mut tx, campaign, id, character, owner, input.total, next).await?;
+    if input.action == "correct" && automatic_failure {
+        sqlx::query("UPDATE grimoria.narrative_roll_targets SET automatic_failure=false WHERE roll_id=$1 AND character_id=$2")
+            .bind(id).bind(character).execute(&mut *tx).await?;
+    }
     if concentration {
         game::concentration::apply_roll(
             &mut tx,
@@ -658,6 +683,7 @@ async fn change(
     let kind = match input.action.as_str() {
         "answer" => "narrative.roll.answered",
         "correct" => "narrative.roll.corrected",
+        "confirmFailure" => "narrative.roll.automatic_failure",
         _ => "narrative.roll.cancelled",
     };
     game::record_event(
@@ -670,7 +696,11 @@ async fn change(
             character_id: Some(character),
             command_id: Some(meta.command_id),
             before: json!({"status":status,"total":total}),
-            after: json!({"rollId":id,"status":next,"total":input.total}),
+            after: if confirm_failure {
+                json!({"rollId":id,"status":next,"automaticFailure":true})
+            } else {
+                json!({"rollId":id,"status":next,"total":input.total})
+            },
             disclosure: None,
         },
     )

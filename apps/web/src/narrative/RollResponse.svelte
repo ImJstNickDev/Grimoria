@@ -73,10 +73,11 @@
     cancelled: 'Annullata',
     expired: 'Scaduta',
   };
-  async function submit(action: 'answer' | 'correct' | 'cancel', r: RollPerson,
+  async function submit(action: 'answer' | 'correct' | 'cancel' | 'confirmFailure', r: RollPerson,
       concentrationOutcome?: 'retained' | 'lost') {
     const total = concentrationOutcome && active !== r.characterId ? r.total : value;
-    if (busy || (action !== 'cancel' && !Number.isSafeInteger(total))) return;
+    const needsTotal = action === 'answer' || action === 'correct';
+    if (busy || (needsTotal && !Number.isSafeInteger(total))) return;
     if (action === 'cancel' && !window.confirm('Annullare la richiesta per ' + r.name + '?')) return;
     busy = true;
     error = '';
@@ -85,11 +86,12 @@
       await write(campaignId, '/rolls/' + roll.id + '/' + r.characterId, 'PUT', epoch, {
         expectedRevision: r.revision,
         action,
-        total: action === 'cancel' ? undefined : total,
+        total: needsTotal ? total : undefined,
         concentrationOutcome,
       });
       clear();
-      status = action === 'cancel' ? 'Richiesta annullata.' : 'Totale registrato.';
+      status = action === 'cancel' ? 'Richiesta annullata.'
+        : action === 'confirmFailure' ? 'Fallimento automatico registrato.' : 'Totale registrato.';
       onUpdate();
     } catch (e) {
       error = message(e);
@@ -120,6 +122,11 @@
       {#if roll.recipients.some(person => person.mode)}<small>{advantages[r.mode ?? roll.mode]}</small>{/if}
       {#if r.concentrationOutcome}<small>{r.concentrationOutcome === 'retained'
         ? 'Concentrazione mantenuta' : 'Concentrazione interrotta'}</small>{/if}
+      {#if r.automaticFailure && (r.status === 'pending' || r.status === 'answered')}
+        <small>{r.canConfirmAutomaticFailure || (r.status === 'answered' && r.total === null)
+          ? 'Fallimento automatico'
+          : 'La condizione causa un fallimento automatico. Consulta Il Dungeon Master.'}</small>
+      {/if}
       {#if isDm && r.status === 'answered' && r.concentrationActive && active !== r.characterId}
         <div class="n-actions">
           <button type="button" disabled={busy} onclick={() => submit('correct', r, 'retained')}>Mantieni la concentrazione</button>
@@ -140,7 +147,7 @@
       {#if isDm && typeof r.suggestedSuccess === 'boolean'}<small>
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
         </small>{/if}
-      {#if active === r.characterId && (r.status === 'pending' || (isDm && r.status === 'answered'))}
+      {#if active === r.characterId && ((r.status === 'pending' && (isDm || !r.canConfirmAutomaticFailure)) || (isDm && r.status === 'answered'))}
         <div class="n-answer" data-pwa-update-blocked>
           <NumberKeypad
             label="Totale del tiro fisico, modificatori inclusi"
@@ -163,11 +170,19 @@
         </div>
       {:else}
         <div class="n-actions">
-          {#if (!isDm && r.status === 'pending') || (isDm && (r.status === 'answered' || (r.status === 'pending' && roll.reason === 'concentration')))}<button
+          {#if (!isDm && r.status === 'pending' && !r.canConfirmAutomaticFailure) || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.canConfirmAutomaticFailure))))}<button
               type="button"
               onclick={() => edit(r)}
             >
               {isDm ? 'Correggi totale' : 'Inserisci totale'}
+            </button>{/if}
+          {#if isDm && r.canConfirmAutomaticFailure}<button
+              type="button"
+              class="n-primary"
+              disabled={busy}
+              onclick={() => submit('confirmFailure', r)}
+            >
+              Conferma fallimento automatico
             </button>{/if}
           {#if isDm && r.status === 'pending'}<button
               disabled={busy}

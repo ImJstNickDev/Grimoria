@@ -21,6 +21,8 @@ export type RollPerson = {
   suggestedSuccess?: boolean | null;
   mode?: keyof typeof advantages;
   bonusDice?: PhysicalDie[];
+  automaticFailure?: boolean;
+  canConfirmAutomaticFailure?: boolean;
   concentrationOutcome?: 'retained' | 'lost' | null;
   concentrationActive?: boolean;
 };

@@ -124,13 +124,12 @@ impl Effects {
     pub(crate) fn tags(&self) -> Tags {
         let mut tags = Tags::default();
         for rule in self.0.iter().filter_map(Effect::rule) {
+            if let Some(condition) = rule.condition() {
+                tags.no_actions |= condition.prevents_actions();
+                tags.no_movement |= condition.blocks_movement();
+                tags.prone |= condition == Condition::Prone;
+            }
             match rule {
-                QualifiedRule::Condition(condition) => {
-                    tags.no_actions |= condition.prevents_actions();
-                    tags.no_movement |= condition.blocks_movement();
-                    tags.prone |= condition == Condition::Prone;
-                }
-                QualifiedRule::Incapacitated2024 => tags.no_actions = true,
                 QualifiedRule::Stunned2014 => {
                     tags.no_actions = true;
                     tags.no_movement = true;
@@ -181,6 +180,19 @@ impl Effects {
         )
         .await?;
         Ok(())
+    }
+
+    pub(crate) fn end_on_damage_creature(&mut self, duration: &Duration) -> usize {
+        let (ended, mut kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(Effect::ends_on_damage);
+        kept.extend(
+            ended
+                .iter()
+                .filter_map(|effect| lifecycle::consequence(effect, duration.clone())),
+        );
+        self.0 = kept;
+        ended.len()
     }
 
     pub(crate) fn on_ended_creature(&mut self, changes: &[Change], duration: &Duration) {
