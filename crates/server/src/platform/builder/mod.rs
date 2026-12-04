@@ -8,7 +8,8 @@ mod performance;
 mod policy;
 pub(super) mod profile;
 mod projection;
-mod storage;
+pub(in crate::platform) mod runtime_statistics;
+pub(in crate::platform) mod storage;
 mod transcription;
 
 use axum::{

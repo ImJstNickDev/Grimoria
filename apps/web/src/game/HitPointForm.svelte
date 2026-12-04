@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { latestRequest } from '../campaigns/view';
   import Icon from '../ui/Icon.svelte';
   import { hitPointError } from './hp-api';
@@ -7,10 +7,11 @@
   import { damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches, ruleModes } from './hp-model';
   import type { DamageBasis, DamageDraftPart, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from './hp-model';
 
-  type Action = 'damage' | 'heal' | 'grantTemporary' | 'setMaximum' | 'setTemporary' | 'configureRules';
+  type Action = 'setCurrent' | 'damage' | 'heal' | 'grantTemporary' | 'setMaximum' | 'setTemporary' | 'configureRules';
   type Row = DamageDraftPart & {id: number};
-  let {snapshot, disabled, problem, preview, submit}: {
+  let {snapshot, disabled, problem, preview, submit, administrativeOnly = false}: {
     snapshot: HitPointView;
+    administrativeOnly?: boolean;
     disabled: boolean;
     problem: string;
     preview: (operation: PreparedOperation, signal: AbortSignal) => Promise<HitPointPreview>;
@@ -20,14 +21,16 @@
     {kind: 'damage', label: 'Danno', permission: 'applyDamage'},
     {kind: 'heal', label: 'Cura', permission: 'applyHealing'},
     {kind: 'grantTemporary', label: 'Concedi PF temporanei', permission: 'grantTemporary'},
+    {kind: 'setCurrent', label: 'Correggi PF correnti', permission: 'editCurrent'},
     {kind: 'setMaximum', label: 'Correggi PF massimi', permission: 'editMaximum'},
     {kind: 'setTemporary', label: 'Correggi PF temporanei', permission: 'editTemporary'},
     {kind: 'configureRules', label: 'Calcolo e difese', permission: 'configureRules'},
   ];
-  const allowed = $derived(actions.filter(action => snapshot.capabilities[action.permission]));
+  const allowed = $derived(actions.filter(action => snapshot.capabilities[action.permission] &&
+    (!administrativeOnly || !['damage', 'heal', 'grantTemporary'].includes(action.kind))));
   const uid = $props.id();
   const previews = latestRequest();
-  let selection = $state<Action>('damage');
+  let selection = $state<Action>(untrack(() => administrativeOnly ? 'setCurrent' : 'damage'));
   let action = $derived(allowed.some(({kind}) => kind === selection) ? selection : allowed[0]?.kind);
   let selectedBasis = $state<DamageBasis>();
   let basis = $derived(selectedBasis ?? (snapshot.mode === 'manual' ? 'final' : 'original'));
@@ -40,23 +43,24 @@
   let preparing = $state(false);
   let accepted = $state.raw<{input: PreparedOperation; result: HitPointPreview} | null>(null);
   let previewPanel = $state<HTMLDivElement>();
-  const needsPreview = $derived(action === 'damage' || action === 'grantTemporary' || action === 'setMaximum');
+  const needsPreview = $derived(action === 'damage' || action === 'grantTemporary' || action === 'setMaximum' || action === 'setCurrent');
   const operation = $derived.by((): HitPointOperation | null => {
     if (action === 'damage') {
       if (basis === 'original' && snapshot.mode === 'manual' && !override) return null;
       return damageDraft(basis, rows, basis === 'original' && override && snapshot.capabilities.overrideDamage);
     }
-    if (!hpInteger(amount, action === 'setTemporary' ? 0 : 1)) return null;
+    if (!hpInteger(amount, action === 'setTemporary' || action === 'setCurrent' ? 0 : 1)) return null;
     switch (action) {
       case 'heal': return {kind: action, amount};
       case 'grantTemporary': return {kind: action, amount, replace};
+      case 'setCurrent': return amount === snapshot.hitPoints.current || amount > snapshot.hitPoints.maximum ? null : {kind: action, current: amount};
       case 'setMaximum': return amount === snapshot.hitPoints.maximum ? null : {kind: action, maximum: amount};
       case 'setTemporary': return amount === snapshot.hitPoints.temporary ? null : {kind: action, temporary: amount};
       default: return null;
     }
   });
 
-  const prepared = $derived(accepted && previewMatches(accepted.input, snapshot, operation)
+  const prepared = $derived(accepted?.result.resolution && previewMatches(accepted.input, snapshot, operation)
     ? accepted.result : null);
 
   onDestroy(previews.cancel);
@@ -71,7 +75,7 @@
   function selectAction(event: Event) {
     if (!(event.currentTarget instanceof HTMLSelectElement)) return;
     selection = event.currentTarget.value as Action;
-    amount = selection === 'setMaximum' ? snapshot.hitPoints.maximum
+    amount = selection === 'setCurrent' ? snapshot.hitPoints.current : selection === 'setMaximum' ? snapshot.hitPoints.maximum
       : selection === 'setTemporary' ? snapshot.hitPoints.temporary : undefined;
     replace = false;
     clearPreview();
@@ -94,7 +98,7 @@
 
   function switchOverride(event: Event) {
     if (!(event.currentTarget instanceof HTMLInputElement)) return;
-    if (event.currentTarget.checked && prepared) {
+    if (event.currentTarget.checked && prepared?.resolution) {
       for (const [index, row] of rows.entries()) row.finalAmount = prepared.resolution.parts[index]?.finalAmount;
     }
     override = event.currentTarget.checked;
@@ -205,6 +209,13 @@
         {#if rows.length < damageTypeKeys.length}
           <button type="button" class="shell-button shell-plain" onclick={addRow}>Aggiungi tipo di danno</button>
         {/if}
+      {:else if action === 'setCurrent'}
+        <label class="hp-field hp-amount" for={uid + '-amount'}>Correzione PF correnti
+          <input id={uid + '-amount'} type="range" min="0" max={snapshot.hitPoints.maximum}
+            step="1" value={amount ?? snapshot.hitPoints.current} aria-valuetext={`${amount ?? snapshot.hitPoints.current} PF`}
+            oninput={event => { amount = event.currentTarget.valueAsNumber; clearPreview(); }} />
+        </label>
+        <output for={uid + '-amount'}>{amount ?? snapshot.hitPoints.current} PF</output>
       {:else}
         <label class="hp-field hp-amount" for={uid + '-amount'}>
           {action === 'setMaximum' ? 'PF massimi' : action === 'setTemporary' ? 'PF temporanei' : 'Quantità'}
@@ -217,7 +228,7 @@
         {/if}
       {/if}
       {#if previewProblem}<p class="hp-problem" role="alert">{previewProblem}</p>{/if}
-      {#if prepared}
+      {#if prepared?.resolution}
         {@const result = prepared.resolution}
         <div class="hp-preview" bind:this={previewPanel} tabindex="-1" role="group" aria-labelledby={uid + '-preview'}>
           <strong id={uid + '-preview'}>Risultato previsto</strong>
@@ -259,6 +270,7 @@
   .hp-field { display: grid; gap: var(--space-1); font-size: var(--label-size); }
   .hp-action { margin-block-end: var(--space-2); }
   .hp-amount { inline-size: min(100%, 12rem); }
+  .hp-amount input[type='range'] { min-block-size: var(--control-min); margin: 0; accent-color: var(--accent); }
   input:not([type='checkbox'], [type='radio']), select { inline-size: 100%; box-sizing: border-box; min-block-size: var(--control-min); border: 1px solid var(--border-strong); border-radius: var(--radius-control); padding: var(--space-1) var(--space-2); background: var(--bg); color: var(--ink); font: inherit; }
   .hp-options { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); padding: 0; border: 0; margin: 0; font-size: var(--label-size); }
   .hp-options label, .hp-check { display: flex; align-items: center; gap: var(--space-1); min-block-size: var(--control-min); }

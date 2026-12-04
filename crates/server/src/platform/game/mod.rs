@@ -14,6 +14,7 @@ mod history;
 mod hp;
 mod policy;
 mod receipt;
+mod runtime;
 
 pub(crate) use history::{Disclosure, DisclosureAudience, GameEvent, record_event};
 pub(crate) use receipt::{CommandMeta, complete, reserve};
@@ -23,6 +24,7 @@ pub(super) fn routes() -> Router<PgPool> {
         .route("/api/v1/campaigns/{campaign}/history", get(history::list))
         .merge(hp::routes())
         .merge(policy::routes())
+        .merge(runtime::routes())
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -61,7 +63,7 @@ pub(crate) async fn begin_dm_write<'a>(
     Ok((tx, actor))
 }
 
-async fn enroll(
+pub(crate) async fn enroll(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     account_id: Uuid,

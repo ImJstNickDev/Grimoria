@@ -1,0 +1,573 @@
+use grimoria_compendium::builder::{DerivedResource, EntryRef};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::platform::{Problem, Result, builder::storage::SheetReference};
+
+pub(super) const WILD_SHAPE: &str = "resource.phb-2024.druid-wild-shape-1-1";
+pub(super) const WILD_RESURGENCE: &str =
+    "feature.phb-2024.classfeature-druid-xphb-5-wild-resurgence";
+pub(super) const RESOURCEFUL: &str = "trait.phb-2024.human-xphb-resourceful";
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Rest {
+    Short,
+    Long,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum RecoveryKind {
+    Full,
+    Fixed { amount: u32 },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Recovery {
+    rest: Rest,
+    #[serde(flatten)]
+    kind: RecoveryKind,
+}
+
+const FULL_SHORT: Recovery = Recovery {
+    rest: Rest::Short,
+    kind: RecoveryKind::Full,
+};
+const FULL_LONG: Recovery = Recovery {
+    rest: Rest::Long,
+    kind: RecoveryKind::Full,
+};
+const ONE_SHORT: Recovery = Recovery {
+    rest: Rest::Short,
+    kind: RecoveryKind::Fixed { amount: 1 },
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Pool {
+    pub id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    kind: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slot_level: Option<u8>,
+    pub current: u64,
+    pub maximum: u64,
+    recoverable: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<EntryRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<String>,
+    recoveries: Vec<Recovery>,
+    sources: Vec<EntryRef>,
+    #[serde(skip)]
+    charge_item: Option<Uuid>,
+}
+
+impl Pool {
+    fn slot(&self) -> bool {
+        matches!(self.kind.as_str(), "spellSlot" | "pactSlot") && self.slot_level.is_some()
+    }
+
+    fn first_level_slot(&self) -> bool {
+        self.kind == "spellSlot" && self.slot_level == Some(1)
+    }
+}
+
+pub(super) fn same_reference(known: &SheetReference, reference: &EntryRef) -> bool {
+    known.entry_id == reference.entry_id
+        && known.pack_id == reference.pack_id
+        && known.pack_version == reference.pack_version
+        && known.revision == reference.revision
+}
+
+pub(super) fn active_capability<'a>(
+    report: &Value,
+    references: &'a [SheetReference],
+    entry_id: &str,
+) -> Option<&'a SheetReference> {
+    let source = references.iter().find(|reference| {
+        reference.entry_id == entry_id
+            && reference.pack_id == "official.phb-2024"
+            && matches!(
+                (
+                    entry_id,
+                    reference.pack_version.as_str(),
+                    reference.revision
+                ),
+                (WILD_RESURGENCE, "1.3.0", 3) | (RESOURCEFUL, "1.3.0", 1)
+            )
+    })?;
+    // Require the precise acquired grant, not merely a pinned catalog entry.
+    rows(&report["grants"]).find_map(|grant| {
+        let benefit = &grant["benefit"];
+        let entry = read_reference(&benefit["entry"])?;
+        (benefit["kind"] == "entry" && same_reference(source, &entry)).then_some(source)
+    })
+}
+
+pub(super) fn rows(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn read_reference(value: &Value) -> Option<EntryRef> {
+    Some(EntryRef {
+        entry_id: value["entryId"].as_str()?.to_owned(),
+        pack_id: value["packId"].as_str()?.to_owned(),
+        pack_version: value["packVersion"].as_str()?.to_owned(),
+        revision: i32::try_from(value["revision"].as_i64()?).ok()?,
+    })
+}
+
+pub(super) fn visible_pools(
+    state: &Value,
+    report: &Value,
+    references: &[SheetReference],
+) -> Vec<Pool> {
+    let definitions: Vec<DerivedResource> = rows(&report["stats"]["resources"])
+        .filter_map(|row| serde_json::from_value(row.clone()).ok())
+        .collect();
+    let balances: Vec<_> = rows(&state["resources"]).collect();
+    let mut pools: Vec<_> = balances
+        .iter()
+        .filter_map(|row| {
+            if !row["itemChargeFor"].is_null() {
+                return None;
+            }
+            let id = Uuid::parse_str(row["id"].as_str()?).ok()?;
+            let key = row["key"].as_str().map(str::to_owned);
+            let hit_die = key
+                .as_deref()
+                .and_then(|key| key.strip_prefix("hit-dice."))
+                .filter(|die| matches!(*die, "d6" | "d8" | "d10" | "d12"));
+            let kind = if hit_die.is_some() {
+                "hitDie"
+            } else {
+                row["kind"].as_str()?
+            };
+            let slot_level = row["slotLevel"]
+                .as_u64()
+                .and_then(|value| u8::try_from(value).ok());
+            let reference = read_reference(&row["reference"]);
+            let definition = definitions
+                .iter()
+                .find(|entry| Some(&entry.key) == key.as_ref());
+            let visible = |reference: &EntryRef| {
+                references
+                    .iter()
+                    .any(|known| same_reference(known, reference))
+            };
+            if reference.as_ref().is_some_and(|entry| !visible(entry))
+                || definition.is_some_and(|definition| {
+                    definition
+                        .entry
+                        .as_ref()
+                        .is_some_and(|entry| !visible(entry))
+                        || definition.sources.iter().any(|source| !visible(source))
+                })
+            {
+                return None;
+            }
+            let localized = reference
+                .as_ref()
+                .and_then(|entry| references.iter().find(|known| same_reference(known, entry)));
+            let declared_recovery = definition.and_then(|entry| entry.recovery.clone());
+            let recoveries = qualified_recoveries(key.as_deref(), kind, reference.as_ref());
+            let current = row["current"].as_u64()?;
+            let maximum = row["maximum"].as_u64()?;
+            let extra_capacity = row["extraCapacity"].as_u64().unwrap_or_default();
+            let extra_unspent = row["extraUnspent"].as_u64().unwrap_or_default();
+            let name = hit_die
+                .or_else(|| localized.map(|row| row.name.as_str()))
+                .or_else(|| row["name"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            Some(Pool {
+                id,
+                key,
+                kind: kind.into(),
+                name,
+                slot_level,
+                current,
+                maximum,
+                recoverable: maximum
+                    .saturating_sub(current)
+                    .saturating_sub(extra_capacity.saturating_sub(extra_unspent)),
+                reference,
+                recovery: declared_recovery.or_else(|| {
+                    if recoveries.len() == 1 {
+                        Some(
+                            match recoveries[0].rest {
+                                Rest::Short => "short-rest",
+                                Rest::Long => "long-rest",
+                            }
+                            .into(),
+                        )
+                    } else {
+                        None
+                    }
+                }),
+                recoveries: recoveries.to_vec(),
+                sources: definition
+                    .map(|definition| definition.sources.clone())
+                    .unwrap_or_default(),
+                charge_item: None,
+            })
+        })
+        .collect();
+    pools.extend(
+        rows(&state["items"]).filter_map(|item| item_charge_pool(item, &balances, references)),
+    );
+    pools
+}
+
+fn item_charge_pool(
+    item: &Value,
+    balances: &[&Value],
+    references: &[SheetReference],
+) -> Option<Pool> {
+    // A stack lacks per-instance ownership and attunement has its own lifecycle.
+    if item["quantity"].as_u64() != Some(1) {
+        return None;
+    }
+    let item_id = Uuid::parse_str(item["id"].as_str()?).ok()?;
+    let reference = read_reference(&item["reference"])?;
+    let definition = references
+        .iter()
+        .find(|row| same_reference(row, &reference))?;
+    let charge = definition.unattuned_item_charges.as_ref()?;
+    let source_maximum = u64::from(u32::try_from(charge["maximum"].as_u64()?).ok()?);
+    if source_maximum == 0 {
+        return None;
+    }
+    let id = charge_id(item_id);
+    let existing = balances.iter().find(|row| {
+        row["itemChargeFor"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            == Some(item_id)
+    });
+    if existing.is_none()
+        && balances.iter().any(|row| {
+            row["id"]
+                .as_str()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                == Some(id)
+        })
+    {
+        return None;
+    }
+    let maximum = existing
+        .and_then(|row| row["maximum"].as_u64())
+        .unwrap_or(source_maximum);
+    let current = existing
+        .and_then(|row| row["current"].as_u64())
+        .unwrap_or(maximum);
+    let recovery = charge["recharge"].as_str().map(str::to_owned);
+    let rest = match recovery.as_deref() {
+        Some("short-rest") => Some(Rest::Short),
+        Some("long-rest") => Some(Rest::Long),
+        _ => None,
+    };
+    let recoveries = rest
+        .zip(
+            charge["amount"]
+                .as_u64()
+                .and_then(|amount| u32::try_from(amount).ok()),
+        )
+        .filter(|&(_, amount)| amount > 0)
+        .map(|(rest, amount)| Recovery {
+            rest,
+            kind: RecoveryKind::Fixed { amount },
+        })
+        .into_iter()
+        .collect();
+    Some(Pool {
+        id,
+        key: Some(format!("item-charge.{item_id}")),
+        kind: "custom".into(),
+        name: definition.name.clone(),
+        slot_level: None,
+        current,
+        maximum,
+        recoverable: if recovery.as_deref() == Some("none") {
+            0
+        } else {
+            maximum.saturating_sub(current)
+        },
+        reference: Some(reference.clone()),
+        recovery,
+        recoveries,
+        sources: vec![reference],
+        charge_item: Some(item_id),
+    })
+}
+
+fn charge_id(item: Uuid) -> Uuid {
+    let mut hash = Sha256::new();
+    hash.update(b"grimoria.item-charge.v1\0");
+    hash.update(item.as_bytes());
+    let mut output = [0; 16];
+    output.copy_from_slice(&hash.finalize()[..16]);
+    Uuid::from_bytes(output)
+}
+
+fn qualified_recoveries(
+    key: Option<&str>,
+    kind: &str,
+    reference: Option<&EntryRef>,
+) -> &'static [Recovery] {
+    match kind {
+        "pactSlot" => return &[FULL_SHORT, FULL_LONG],
+        "spellSlot" | "hitDie" => return &[FULL_LONG],
+        _ => {}
+    }
+    let official = reference.is_some_and(|reference| {
+        reference.pack_id == "official.phb-2024"
+            && reference.pack_version == "1.3.0"
+            && reference.revision == 1
+    });
+    match key.filter(|_| official) {
+        Some(
+            WILD_SHAPE
+            | "resource.phb-2024.barbarian-rages-1-1"
+            | "resource.phb-2024.fighter-second-wind-1-1"
+            | "resource.phb-2024.cleric-channel-divinity-1-1"
+            | "resource.phb-2024.paladin-channel-divinity-1-1",
+        ) => &[ONE_SHORT, FULL_LONG],
+        Some("resource.phb-2024.monk-focus-points-1-2") => &[FULL_SHORT, FULL_LONG],
+        Some(
+            "resource.phb-2024.sorcerer-sorcery-points-1-1"
+            | "resource.phb-2024.ranger-favored-enemy-1-1",
+        ) => &[FULL_LONG],
+        // The resource schema records when it refreshes, but does not encode how
+        // much it restores. Only project a quantity for a qualified rule.
+        _ => &[],
+    }
+}
+
+pub(super) fn update_balance(
+    pools: &[Pool],
+    state: &mut Value,
+    id: Uuid,
+    change: BalanceChange,
+) -> Result<(Value, Value)> {
+    let pool = pools
+        .iter()
+        .find(|pool| pool.id == id)
+        .ok_or_else(Problem::missing)?;
+    if let BalanceChange::Correct { maximum, .. } = change
+        && pool.kind == "hitDie"
+    {
+        validate_hit_dice_limit(state, pool.id, maximum)?;
+    }
+    let next = match change {
+        BalanceChange::Spend(amount) if amount > 0 && u64::from(amount) <= pool.current => {
+            (pool.current - u64::from(amount), pool.maximum)
+        }
+        BalanceChange::Recover(amount) if amount > 0 && u64::from(amount) <= pool.recoverable => {
+            (pool.current + u64::from(amount), pool.maximum)
+        }
+        BalanceChange::Correct { current, maximum } if current <= maximum => {
+            (u64::from(current), u64::from(maximum))
+        }
+        BalanceChange::CreateTemporarySlot
+            if pool.first_level_slot() && pool.maximum < u64::from(u32::MAX) =>
+        {
+            (pool.current + 1, pool.maximum + 1)
+        }
+        _ => {
+            return Err(Problem::conflict(
+                "L’operazione supera il saldo o la capacità della risorsa.",
+            ));
+        }
+    };
+
+    let row = resource_row(state, pool)?;
+    row["current"] = json!(next.0);
+    row["maximum"] = json!(next.1);
+    match change {
+        BalanceChange::Spend(amount) if !row["extraUnspent"].is_null() => {
+            let unspent = row["extraUnspent"].as_u64().unwrap_or_default();
+            row["extraUnspent"] = json!(unspent.saturating_sub(u64::from(amount)));
+        }
+        BalanceChange::CreateTemporarySlot => {
+            row["extraCapacity"] = json!(1);
+            row["extraUnspent"] = json!(1);
+        }
+        BalanceChange::Correct { .. } => {
+            let row = row.as_object_mut().ok_or_else(Problem::internal)?;
+            row.remove("extraCapacity");
+            row.remove("extraUnspent");
+        }
+        _ => {}
+    }
+    // Keep confidential catalog sources out of persisted generic game history.
+    Ok((
+        json!({"resourceId":pool.id,"current":pool.current,"maximum":pool.maximum}),
+        json!({"resourceId":pool.id,"current":next.0,"maximum":next.1}),
+    ))
+}
+
+fn validate_hit_dice_limit(state: &Value, id: Uuid, replacement: u32) -> Result<()> {
+    let total = rows(&state["resources"])
+        .filter(|row| {
+            row["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("hit-dice."))
+        })
+        .map(|row| {
+            if row["id"]
+                .as_str()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                == Some(id)
+            {
+                u64::from(replacement)
+            } else {
+                row["maximum"].as_u64().unwrap_or_default()
+            }
+        })
+        .fold(0, u64::saturating_add);
+    if state["level"].as_u64().is_some_and(|level| total <= level) {
+        Ok(())
+    } else {
+        Err(Problem::conflict(
+            "I dadi vita totali non possono superare il livello del personaggio.",
+        ))
+    }
+}
+
+fn resource_row<'a>(state: &'a mut Value, pool: &Pool) -> Result<&'a mut Value> {
+    if state["resources"].is_null() {
+        state["resources"] = json!([]);
+    }
+    let rows = state["resources"]
+        .as_array_mut()
+        .ok_or_else(Problem::internal)?;
+    if let Some(index) = rows
+        .iter()
+        .position(|row| row["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()) == Some(pool.id))
+    {
+        return Ok(&mut rows[index]);
+    }
+    let item = pool.charge_item.ok_or_else(Problem::internal)?;
+    rows.push(json!({
+        "id":pool.id, "itemChargeFor":item, "key":pool.key, "kind":pool.kind,
+        "name":pool.name, "reference":pool.reference,
+    }));
+    rows.last_mut().ok_or_else(Problem::internal)
+}
+
+pub(super) fn remove_temporary_slot(state: &mut Value) -> Option<(Value, Value)> {
+    let row = state["resources"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|row| row["extraCapacity"] == 1)?;
+    let before =
+        json!({"resourceId":row["id"], "current":row["current"], "maximum":row["maximum"]});
+    let maximum = row["maximum"].as_u64()?.saturating_sub(1);
+    let current = row["current"]
+        .as_u64()?
+        .saturating_sub(row["extraUnspent"].as_u64()?)
+        .min(maximum);
+    row["maximum"] = json!(maximum);
+    row["current"] = json!(current);
+    let after = json!({"resourceId":row["id"], "current":current, "maximum":maximum});
+    let row = row.as_object_mut()?;
+    row.remove("extraCapacity");
+    row.remove("extraUnspent");
+    Some((before, after))
+}
+
+pub(super) enum BalanceChange {
+    Spend(u32),
+    Recover(u32),
+    Correct { current: u32, maximum: u32 },
+    CreateTemporarySlot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum ConversionId {
+    SlotToWildShape,
+    WildShapeToSlot,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Conversion {
+    id: ConversionId,
+    source: EntryRef,
+    from_resource_id: Uuid,
+    to_resource_id: Uuid,
+}
+
+impl Conversion {
+    pub fn matches(&self, id: ConversionId, from_resource_id: Uuid) -> bool {
+        self.id == id && self.from_resource_id == from_resource_id
+    }
+
+    pub fn apply(&self, pools: &[Pool], state: &mut Value) -> Result<(Value, Value)> {
+        let (old_cost, new_cost) =
+            update_balance(pools, state, self.from_resource_id, BalanceChange::Spend(1))?;
+        let gain = match self.id {
+            ConversionId::SlotToWildShape => BalanceChange::Recover(1),
+            ConversionId::WildShapeToSlot => BalanceChange::CreateTemporarySlot,
+        };
+        let (old_gain, new_gain) = update_balance(pools, state, self.to_resource_id, gain)?;
+        Ok((
+            json!({"conversion":self.id,"resources":[old_cost,old_gain]}),
+            json!({"conversion":self.id,"resources":[new_cost,new_gain]}),
+        ))
+    }
+}
+
+pub(super) fn conversions(
+    pools: &[Pool],
+    source: &SheetReference,
+    wild_shape_to_slot_used: bool,
+) -> Vec<Conversion> {
+    let Some(wild_shape) = pools
+        .iter()
+        .find(|pool| pool.key.as_deref() == Some(WILD_SHAPE))
+    else {
+        return Vec::new();
+    };
+    let source = EntryRef {
+        entry_id: source.entry_id.clone(),
+        pack_id: source.pack_id.clone(),
+        pack_version: source.pack_version.clone(),
+        revision: source.revision,
+    };
+    if wild_shape.current == 0 && wild_shape.maximum > 0 {
+        return pools
+            .iter()
+            .filter(|pool| pool.slot() && pool.current > 0)
+            .map(|pool| Conversion {
+                id: ConversionId::SlotToWildShape,
+                source: source.clone(),
+                from_resource_id: pool.id,
+                to_resource_id: wild_shape.id,
+            })
+            .collect();
+    }
+    if wild_shape.current > 0
+        && !wild_shape_to_slot_used
+        && let Some(slot) = pools
+            .iter()
+            .find(|pool| pool.first_level_slot() && pool.maximum < u64::from(u32::MAX))
+    {
+        return vec![Conversion {
+            id: ConversionId::WildShapeToSlot,
+            source,
+            from_resource_id: wild_shape.id,
+            to_resource_id: slot.id,
+        }];
+    }
+    Vec::new()
+}

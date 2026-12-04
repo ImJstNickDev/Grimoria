@@ -18,11 +18,14 @@ La v0.4.6 applica [Arcane Editorial](design-system.md) al Web, alla PWA e al lau
 
 La v0.5.0 **Character First** apre la scheda attiva e introduce permessi di campagna e individuali, divulgazioni volontarie, PF interattivi e storico delle operazioni. Il [registro di copertura](../contracts/rules/README.md) identifica le meccaniche PF qualificate e i casi affidati al tavolo. [Aggiornare alla v0.5.0](deploy.md#aggiornare-alla-v050)
 
-Il [contratto del ciclo v0.5.x](session-cycle-v05.md) comprende RTDungeon, Live, Rules Engine, combattimento, economia e Game Clock. La prossima selezione dalla [Development Pool](https://github.com/ImJstNickDev/Grimoria/milestone/5) avverrà con Nico dopo la valutazione di Character First. La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
+Il [contratto del ciclo v0.5.x](session-cycle-v05.md) comprende RTDungeon, Live, Rules Engine, combattimento, economia e Game Clock. La [v0.5.1 Character Runtime](session-cycle-v05.md#seconda-release-v051--character-runtime) è la selezione corrente dalla [Development Pool](https://github.com/ImJstNickDev/Grimoria/milestone/5). Nico ha approvato il [prototipo A10](game-ui-design.md#checkpoint-ed-evidenze). La qualifica della build reale è conclusa e Nico ha autorizzato la pubblicazione. La prossima selezione dalla pool attende la valutazione della release. [Qualifica #413](https://github.com/ImJstNickDev/Grimoria/issues/413)
+
+La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
 | --- | --- | --- |
 | Temi, tipografia, componenti e navigazione per ruolo | [Design system Arcane Editorial](design-system.md) | Web, PWA e launcher usano gli stessi ruoli visivi. |
+| Scheda di gioco, testata, statistiche, risorse e accessibilità | [RPG Companion](game-ui-design.md) | La UI usa proiezioni autorizzate e distingue consultazione e comandi. |
 | Studio, launcher e pacchetti desktop | [Grimoria Studio](studio.md) | Launcher locale, client web condiviso e separazione delle API native. |
 | Account, campagne, realtime e PWA | [Platform Core](platform-core.md) | Il server valida i comandi e costruisce la vista autorizzata per ciascun destinatario. |
 | Piattaforme client, integrazione OBS e sviluppi successivi | [Architettura](architettura.md) | Client web, app desktop e runtime locale cooperano attraverso interfacce definite. |
@@ -49,6 +52,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.4.6](https://github.com/ImJstNickDev/Grimoria/milestone/17) | Arcane Editorial, temi locali, shell per ruolo, stepper del Builder e revisione del launcher Studio. |
 | [Ciclo v0.5.x](https://github.com/ImJstNickDev/Grimoria/milestone/5) | Pool non versionata: [contratto e selezione delle release](session-cycle-v05.md). |
 | [v0.5.0](https://github.com/ImJstNickDev/Grimoria/milestone/18) | Character First: scheda, privacy, permessi, PF e fondamenta condivise. |
+| [v0.5.1](https://github.com/ImJstNickDev/Grimoria/milestone/19) | Character Runtime: Generale, statistiche e difese, risorse, Ispirazione eroica, vita e morte, realtime e qualifica con checkpoint A e B. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, scene, Preview/Program, Take e Cue multi-modulo; integra Live/RTDungeon già disponibili. |
 | [v0.7](https://github.com/ImJstNickDev/Grimoria/milestone/7) | Audio adattivo, motore a grafo, editor e routing. |
 | [v0.8](https://github.com/ImJstNickDev/Grimoria/milestone/8) | Mappe, movimento, visibilità, token e incantesimi sul VTT. |

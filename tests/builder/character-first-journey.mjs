@@ -6,6 +6,7 @@ const origin = process.env.GRIMORIA_PUBLIC_ORIGIN;
 const button = (parent, name) => parent.getByRole('button', { name, exact: true });
 const heading = (page, name) => page.getByRole('heading', { name, exact: true });
 const tabs = page => page.getByRole('tablist', { name: 'Sezioni della scheda', exact: true });
+const health = (page, current) => page.getByRole('button', { name: new RegExp(`^Punti ferita\\. ${current} su 52`, 'u') });
 const correction = page => page.getByRole('slider', { name: 'Correzione PF correnti', exact: true });
 
 async function openCampaign(page) {
@@ -68,14 +69,17 @@ export async function characterFirstJourney(browser, { owner, dm, path, player, 
       await button(page, `Apri scheda di ${legacy.name}`).click();
       await tabs(page).waitFor();
     }
+    await health(ownerPage, 31).tap();
+    if (!await correction(ownerPage).isVisible()) await button(ownerPage, 'Correzioni').tap();
     await correction(ownerPage).waitFor();
     const { value: { sync: checkpoint } } = await peerRequest(`${path}/sync`);
     await correction(ownerPage).press('ArrowLeft');
     assert.equal((await playerRequest(hpPath)).value.hitPoints.current, 31);
-    await button(ownerPage, 'Correggi').tap();
-    await ownerPage.getByRole('status').filter({ hasText: 'PF correnti corretti' }).waitFor();
+    await button(ownerPage, 'Calcola anteprima').tap();
+    await button(ownerPage, 'Applica').tap();
+    await health(ownerPage, 30).waitFor();
     for (const page of [dmPage, secondDmPage]) {
-      await page.getByText('30 / 52', { exact: true }).waitFor();
+      await health(page, 30).waitFor();
     }
 
     await ownerContext.setOffline(true);
@@ -104,7 +108,7 @@ export async function characterFirstJourney(browser, { owner, dm, path, player, 
     assert.equal(await heading(peerPage, legacy.name).count(), 0);
 
     await ownerContext.setOffline(false);
-    await ownerPage.getByText(`${finalPoints} / 52`, { exact: true }).waitFor();
+    await health(ownerPage, finalPoints).waitFor();
     await ownerPage.getByText('Cronologia di gioco', { exact: true }).tap();
     await ownerPage.getByText('PF correnti corretti', { exact: true }).first().waitFor();
     const { value: { events } } = await playerRequest(historyPath);

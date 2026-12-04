@@ -109,6 +109,56 @@ async fn submit(db: &PgPool, fixture: &Fixture, command: CommandEnvelope) -> sup
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn outbox_wake_uses_the_committed_recipient_scope(db: PgPool) {
+    use sqlx::postgres::PgListener;
+
+    let fixture = setup(&db).await;
+    let mut listener = PgListener::connect_with(&db).await.unwrap();
+    listener.listen(super::WAKE_CHANNEL).await.unwrap();
+
+    let mut rolled_back = db.begin().await.unwrap();
+    super::changed_for(
+        &mut rolled_back,
+        fixture.campaign,
+        fixture.other,
+        "private.changed",
+    )
+    .await
+    .unwrap();
+    rolled_back.rollback().await.unwrap();
+
+    let mut tx = db.begin().await.unwrap();
+    for _ in 0..2 {
+        super::changed_for(&mut tx, fixture.campaign, fixture.player, "private.changed")
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    // Only the committed recipient is signalled, once per transaction even
+    // when several invalidations for that recipient were written.
+    let wake = tokio::time::timeout(Duration::from_secs(2), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wake.payload(),
+        format!("{}:{}", fixture.campaign, fixture.player)
+    );
+
+    let mut tx = db.begin().await.unwrap();
+    changed(&mut tx, fixture.campaign, "public.changed")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let wake = tokio::time::timeout(Duration::from_secs(2), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(wake.payload(), format!("{}:", fixture.campaign));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn concurrent_commands_have_stable_results_and_private_delivery(db: PgPool) {
     let fixture = setup(&db).await;
     let base = sync(

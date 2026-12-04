@@ -146,6 +146,23 @@ impl Projection {
             || value.as_str().is_some_and(|value| self.hidden_text(value))
     }
 
+    pub(super) fn redact_runtime_statistics(
+        &self,
+        statistics: &mut grimoria_compendium::builder::RuntimeStatistics,
+    ) {
+        statistics
+            .defenses
+            .retain(|entry| !self.inaccessible.contains(&entry.source));
+        for value in statistics.values.values_mut() {
+            value.contributions.retain(|entry| {
+                entry
+                    .source
+                    .as_ref()
+                    .is_none_or(|source| !self.inaccessible.contains(source))
+            });
+        }
+    }
+
     pub(super) fn redact_report(&self, report: &mut Value) {
         if let Some(shop) = report.get("shop")
             && self.restricts_any([shop])

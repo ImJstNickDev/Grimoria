@@ -346,3 +346,107 @@ async fn activation_pins_visible_exact_item_references_and_rejects_a_stale_revis
     assert_eq!(sheet["state"]["items"][0]["name"], "");
     assert_eq!(sheet["state"]["effects"][0]["name"], "");
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn transcription_records_proficiency_and_preserves_partial_unknown_ranks(db: PgPool) {
+    let (_, owner, outsider, base) = fixtures(&db).await;
+    let mut input = wounded_transcription(Uuid::new_v4());
+    input["proficiencyRanks"] = json!({
+        "skill.perception":"expertise",
+        "skill.arcana":"half",
+        "skill.persuasion":"proficient",
+        "skill.insight":"none",
+        "saving-throw.wis":"proficient",
+        "saving-throw.dex":"none"
+    });
+    let (path, saved) = save_draft(&owner, &base, input.clone()).await;
+    for invalid in [
+        json!({"skill.invented":"proficient"}),
+        json!({"saving-throw.con":"expertise"}),
+        json!({"saving-throw.str":"half"}),
+    ] {
+        let mut bad = input.clone();
+        bad["proficiencyRanks"] = invalid;
+        owner
+            .expect(
+                "PUT",
+                &path,
+                json!({
+                    "revision":saved["revision"],"name":saved["name"],"build":saved["build"],
+                    "transcription":bad
+                }),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+    }
+
+    let activation = format!("{path}/activate");
+    let command = json!({"revision":saved["revision"]});
+    let sheet = owner
+        .expect("POST", &activation, command.clone(), StatusCode::CREATED)
+        .await;
+    assert_eq!(
+        sheet["state"]["proficiencyRanks"],
+        input["proficiencyRanks"]
+    );
+    let stats = &sheet["runtimeStatistics"];
+    assert_eq!(
+        stats["values"]["skill.perception"]["value"].as_f64(),
+        Some(8.0)
+    );
+    assert_eq!(
+        stats["values"]["perception.passive"]["value"].as_f64(),
+        Some(18.0)
+    );
+    assert_eq!(stats["proficiencyRanks"]["skill.perception"], "expertise");
+    assert_eq!(stats["values"]["skill.arcana"]["value"].as_f64(), Some(1.0));
+    assert_eq!(
+        stats["values"]["skill.persuasion"]["value"].as_f64(),
+        Some(8.0)
+    );
+    assert_eq!(
+        stats["values"]["skill.insight"]["value"].as_f64(),
+        Some(2.0)
+    );
+    assert_eq!(
+        stats["values"]["saving-throw.wis"]["value"].as_f64(),
+        Some(5.0)
+    );
+    assert_eq!(
+        stats["values"]["saving-throw.dex"]["value"].as_f64(),
+        Some(-1.0)
+    );
+    assert!(
+        stats["values"]["skill.perception"]["contributions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value["description"] == "Trascrizione · Maestria")
+    );
+    assert!(
+        stats["unverifiedChecks"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("skill.stealth"))
+    );
+    assert!(
+        !stats["unverifiedChecks"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("perception.passive"))
+    );
+
+    let sheet_path = format!("{base}/characters/{}/sheet", sheet["id"].as_str().unwrap());
+    let _ = owner.request("POST", &activation, command).await;
+    assert_eq!(
+        owner
+            .expect("GET", &sheet_path, Value::Null, StatusCode::OK)
+            .await,
+        sheet
+    );
+    assert_ne!(
+        outsider.request("GET", &sheet_path, Value::Null).await.0,
+        StatusCode::OK
+    );
+}

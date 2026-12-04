@@ -14,10 +14,17 @@ export type Defense = {type: 'all' | Exclude<DamageType, 'generic'>; kind: Defen
 
 export const maxHitPoints = 4_294_967_295;
 export type HitPointValues = {current: number; maximum: number; temporary: number};
+export type LifeState = {
+  state: 'healthy' | 'dying' | 'stable' | 'pending' | 'finalized';
+  successes: number;
+  failures: number;
+};
+export type VitalsState = {view: HitPointView | null; ready: boolean; problem: string};
 export type HitPointContext = {revision: number; sessionId: string | null; membershipEpoch: string};
 export type HitPointView = HitPointContext & {
   hitPoints: HitPointValues;
   mode: RuleMode;
+  life: LifeState;
   capabilities: {
     editCurrent: boolean;
     applyHealing: boolean;
@@ -27,6 +34,8 @@ export type HitPointView = HitPointContext & {
     grantTemporary: boolean;
     configureRules: boolean;
     overrideDamage: boolean;
+    recordDeathSave: boolean;
+    correctDeathSaves: boolean;
   };
   defenses?: Defense[];
 };
@@ -36,6 +45,7 @@ export type DamageCommand = {
   basis: DamageBasis;
   parts: {type: DamageType; amount: number}[];
   confirmAssisted?: boolean;
+  critical?: boolean;
   overrideFinal?: number[];
 };
 export type HitPointOperation = DamageCommand
@@ -44,6 +54,8 @@ export type HitPointOperation = DamageCommand
   | {kind: 'setTemporary'; temporary: number}
   | {kind: 'heal'; amount: number}
   | {kind: 'grantTemporary'; amount: number; replace: boolean}
+  | {kind: 'deathSave'; natural: number; total: number}
+  | {kind: 'correctDeathSaves'; successes: number; failures: number; stable: boolean}
   | {kind: 'configureRules'; mode: RuleMode; defenses: Defense[]};
 export type DamageResolution = {
   damageType: Exclude<DamageType, 'generic'> | null;
@@ -59,9 +71,9 @@ export type HitPointResolution = {
   absorbedTemporary: number;
   excessDamage: number;
 };
-export type HitPointPreview = {revision: number; requiresConfirmation: boolean; resolution: HitPointResolution};
+export type HitPointPreview = {revision: number; requiresConfirmation: boolean; life: LifeState; resolution: HitPointResolution | null};
 export type PreparedOperation = HitPointContext & {operation: HitPointOperation};
-export type HitPointResult = {revision: number; commandId: string; eventId: string; resolution: HitPointResolution | null};
+export type HitPointResult = {revision: number; commandId: string; eventId: string; life?: LifeState; resolution: HitPointResolution | null};
 export type DamageDraftPart = {type: DamageType; amount?: number; finalAmount?: number};
 
 export function hpInteger(value: unknown, min = 0): value is number {

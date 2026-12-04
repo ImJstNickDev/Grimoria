@@ -1,0 +1,797 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode},
+    routing::get,
+};
+use grimoria_compendium::builder::EntryRef;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, PgPool, types::Json as DbJson};
+use uuid::Uuid;
+
+use super::{
+    CommandMeta, GameActor, GameEvent, Tx, begin, changed_for_character, complete,
+    policy::{self, CharacterAccess, RuntimeAction},
+    record_event, require_enrollment, reserve,
+};
+use crate::platform::{
+    Problem, Result,
+    builder::storage::{SheetReference, sheet_references},
+    options::require_module_tx,
+    people::PersonView,
+    runtime_timing,
+};
+
+mod offense;
+mod resources;
+use offense::Favorite;
+use resources::{BalanceChange, Conversion, ConversionId, Pool, active_capability, same_reference};
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new().route(
+        "/api/v1/campaigns/{campaign}/characters/{character}/runtime",
+        get(view).post(command),
+    )
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum InspirationOrigin {
+    DungeonMaster,
+    Resourceful,
+    Assignment,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InspirationGrant {
+    origin: InspirationOrigin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<EntryRef>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PrivateState {
+    inspiration: Option<InspirationGrant>,
+    excess_inspiration: Option<InspirationGrant>,
+    wild_shape_to_slot_used: bool,
+    favorites: BTreeSet<String>,
+}
+
+impl PrivateState {
+    fn grant(&mut self, grant: InspirationGrant) -> Result<()> {
+        if self.inspiration.is_none() {
+            self.inspiration = Some(grant);
+        } else if self.excess_inspiration.is_none() {
+            self.excess_inspiration = Some(grant);
+        } else {
+            return Err(Problem::conflict(
+                "Assegna o scarta prima l’ispirazione in eccedenza.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn inspiration_history(&self) -> Value {
+        json!({
+            "available":self.inspiration.is_some(),
+            "excess":self.excess_inspiration.is_some(),
+            "origin":self.inspiration.as_ref().map(|grant| grant.origin),
+            "excessOrigin":self.excess_inspiration.as_ref().map(|grant| grant.origin),
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct LockedSheet {
+    character_id: Uuid,
+    account_id: Uuid,
+    active: bool,
+    mode: String,
+    revision: i32,
+    build: Value,
+    state: Value,
+    report: Value,
+}
+
+impl LockedSheet {
+    async fn playable(&self, tx: &mut Tx<'_>) -> Result<CharacterAccess> {
+        let alive = sqlx::query_scalar(
+            "SELECT COALESCE((SELECT death_state = 'alive' FROM grimoria.character_sheet_lifecycle
+                             WHERE character_id = $1), true)",
+        )
+        .bind(self.character_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(CharacterAccess {
+            id: self.character_id,
+            account_id: self.account_id,
+            active: self.active,
+            alive,
+        })
+    }
+}
+
+async fn read_private(tx: &mut Tx<'_>, character: Uuid) -> Result<PrivateState> {
+    let state: Option<DbJson<PrivateState>> = sqlx::query_scalar(
+        "SELECT state FROM grimoria.character_runtime_state WHERE character_id = $1",
+    )
+    .bind(character)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(state.map(|DbJson(state)| state).unwrap_or_default())
+}
+
+async fn save(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    state: Option<&Value>,
+    private: Option<&PrivateState>,
+) -> Result<i32> {
+    if let Some(private) = private {
+        sqlx::query(
+            "INSERT INTO grimoria.character_runtime_state (campaign_id, character_id, state)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (character_id) DO UPDATE SET state = EXCLUDED.state",
+        )
+        .bind(campaign)
+        .bind(character)
+        .bind(DbJson(private))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(sqlx::query_scalar(
+        "UPDATE grimoria.character_sheets
+         SET state = COALESCE($3, state), revision = revision + 1, updated_at = clock_timestamp()
+         WHERE campaign_id = $1 AND character_id = $2 RETURNING revision",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(state)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+async fn lock_sheets(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    actor: &GameActor,
+    recipient: Option<Uuid>,
+    write: bool,
+) -> Result<(LockedSheet, Option<LockedSheet>)> {
+    let lock = if write {
+        "FOR UPDATE OF c, s"
+    } else {
+        "FOR SHARE OF c, s"
+    };
+    // Two-character commands take both sheet locks in the same order, even
+    // when the same players attempt to give inspiration to one another.
+    let mut sheets: Vec<LockedSheet> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT c.id AS character_id, c.account_id, c.status = 'active' AS active, s.mode, s.revision,
+                s.build, s.state, COALESCE(s.evaluation, '{{}}'::jsonb) AS report
+         FROM grimoria.characters c
+         JOIN grimoria.character_sheets s ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
+         LEFT JOIN grimoria.memberships m ON (m.campaign_id, m.account_id) = (c.campaign_id, c.account_id)
+         WHERE c.campaign_id = $1 AND (
+             (c.id = $2 AND ($3 OR c.account_id = $4))
+             OR ($5::uuid IS NOT NULL AND c.id <> $2
+                AND m.role = 'player' AND m.revoked_at IS NULL
+                AND c.status = 'active'
+                AND grimoria.character_reveal_target(c.reveal_target_id, m.joined_at) = $5
+                AND EXISTS (SELECT 1 FROM grimoria.accounts a WHERE a.id = c.account_id AND NOT a.suspended))
+         )
+         ORDER BY c.id {lock}"
+    )))
+    .bind(campaign)
+    .bind(character)
+    .bind(actor.is_dm)
+    .bind(actor.account_id)
+    .bind(recipient)
+    .fetch_all(&mut **tx)
+    .await?;
+    let index = sheets
+        .iter()
+        .position(|sheet| sheet.character_id == character)
+        .ok_or_else(Problem::missing)?;
+    let owner = sheets.swap_remove(index);
+    Ok((owner, sheets.pop()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Recipient {
+    id: Uuid,
+    name: String,
+}
+
+async fn recipients(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    owner: Uuid,
+) -> Result<Vec<Recipient>> {
+    // Reuse the participant projection so suggestions never reveal private names
+    // or the inspiration balance of another character.
+    let people = sqlx::query_as::<_, PersonView>(include_str!("../../people/project.sql"))
+        .bind(campaign)
+        .bind(actor.account_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    Ok(people
+        .into_iter()
+        .filter(|person| person.account_id != owner)
+        .filter_map(|person| {
+            let id = person.reveal_target_id?;
+            Some(Recipient {
+                id,
+                name: person.display_name,
+            })
+        })
+        .collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InspirationView {
+    available: bool,
+    excess: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<EntryRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<InspirationOrigin>,
+    recipients: Vec<Recipient>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    revision: i32,
+    membership_epoch: Uuid,
+    session_id: Option<Uuid>,
+    resources: Vec<Pool>,
+    inspiration: InspirationView,
+    favorites: Vec<Favorite>,
+    eligible_favorites: Vec<Favorite>,
+    conversions: Vec<Conversion>,
+    can_reset_conversion: bool,
+    can_grant_resourceful: bool,
+    capabilities: BTreeMap<RuntimeAction, bool>,
+}
+
+async fn view(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<View>> {
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
+    let access = sheet.playable(&mut tx).await?;
+    let permissions = policy::effective(&mut tx, campaign, &actor, &access).await?;
+    let private = read_private(&mut tx, character).await?;
+    let references =
+        sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?;
+    let resources = resources::visible_pools(&sheet.state, &sheet.report, &references);
+    let eligible_favorites =
+        offense::candidates(&mut tx, campaign, &actor, &sheet, &references).await?;
+    let favorites = eligible_favorites
+        .iter()
+        .filter(|favorite| private.favorites.contains(&favorite.id))
+        .cloned()
+        .collect();
+    let recipients = if private.excess_inspiration.is_some()
+        && permissions.runtime[&RuntimeAction::AssignInspiration]
+    {
+        recipients(&mut tx, campaign, &actor, access.account_id).await?
+    } else {
+        Vec::new()
+    };
+    let wild_resurgence = active_capability(&sheet.report, &references, resources::WILD_RESURGENCE);
+    let conversions = wild_resurgence
+        .filter(|_| permissions.runtime[&RuntimeAction::Convert])
+        .map(|source| resources::conversions(&resources, source, private.wild_shape_to_slot_used))
+        .unwrap_or_default();
+    let has_resourceful =
+        active_capability(&sheet.report, &references, resources::RESOURCEFUL).is_some();
+    let view = View {
+        revision: sheet.revision,
+        membership_epoch: actor.membership_epoch,
+        session_id: permissions.session_id,
+        resources,
+        inspiration: InspirationView {
+            available: private.inspiration.is_some(),
+            excess: private.excess_inspiration.is_some(),
+            source: private
+                .inspiration
+                .as_ref()
+                .and_then(|grant| grant.reference.clone())
+                .filter(|source| {
+                    references
+                        .iter()
+                        .any(|reference| same_reference(reference, source))
+                }),
+            origin: private.inspiration.map(|grant| grant.origin),
+            recipients,
+        },
+        favorites,
+        eligible_favorites,
+        conversions,
+        can_reset_conversion: permissions.runtime[&RuntimeAction::CorrectResource]
+            && wild_resurgence.is_some()
+            && private.wild_shape_to_slot_used,
+        can_grant_resourceful: permissions.runtime[&RuntimeAction::GrantInspiration]
+            && has_resourceful,
+        capabilities: permissions.runtime,
+    };
+    tx.commit().await?;
+    Ok(Json(view))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CommandInput {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_revision: i32,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_session_id: Option<Uuid>,
+    expected_membership_epoch: Uuid,
+    operation: Operation,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Operation {
+    SpendResource {
+        resource_id: Uuid,
+        amount: u32,
+    },
+    RecoverResource {
+        resource_id: Uuid,
+        amount: u32,
+    },
+    CorrectResource {
+        resource_id: Uuid,
+        current: u32,
+        maximum: u32,
+    },
+    Convert {
+        conversion_id: ConversionId,
+        from_resource_id: Uuid,
+        #[serde(default)]
+        confirm_turn: bool,
+    },
+    ResetConversion,
+    GrantInspiration {
+        #[serde(default)]
+        from_resourceful: bool,
+    },
+    SpendInspiration,
+    AssignInspiration {
+        recipient_id: Uuid,
+    },
+    DiscardInspirationExcess,
+    SetFavorite {
+        favorite_id: String,
+        selected: bool,
+    },
+}
+
+impl Operation {
+    fn action(&self) -> RuntimeAction {
+        match self {
+            Self::SpendResource { .. } => RuntimeAction::SpendResource,
+            Self::RecoverResource { .. } => RuntimeAction::RecoverResource,
+            Self::CorrectResource { .. } | Self::ResetConversion => RuntimeAction::CorrectResource,
+            Self::Convert { .. } => RuntimeAction::Convert,
+            Self::GrantInspiration { .. } => RuntimeAction::GrantInspiration,
+            Self::SpendInspiration => RuntimeAction::SpendInspiration,
+            Self::AssignInspiration { .. } | Self::DiscardInspirationExcess => {
+                RuntimeAction::AssignInspiration
+            }
+            Self::SetFavorite { .. } => RuntimeAction::SetFavorite,
+        }
+    }
+
+    fn event_kind(&self) -> &'static str {
+        match self {
+            Self::SpendResource { .. } => "character.resource_spent",
+            Self::RecoverResource { .. } => "character.resource_recovered",
+            Self::CorrectResource { .. } => "character.resource_corrected",
+            Self::Convert { .. } => "character.resource_converted",
+            Self::ResetConversion => "character.resource_conversion_recovered",
+            Self::GrantInspiration { .. } => "character.inspiration_granted",
+            Self::SpendInspiration => "character.inspiration_spent",
+            Self::AssignInspiration { .. } => "character.inspiration_assigned",
+            Self::DiscardInspirationExcess => "character.inspiration_discarded",
+            Self::SetFavorite { .. } => "character.favorite_changed",
+        }
+    }
+}
+
+async fn command(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<CommandInput>, JsonRejection>,
+) -> Result<Json<Value>> {
+    let Json(input) =
+        input.map_err(|_| Problem::bad("Controlla i dati del comando della scheda."))?;
+    runtime_timing::command("received", input.command_id, None);
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    let recipient_id = match &input.operation {
+        Operation::AssignInspiration { recipient_id } => Some(*recipient_id),
+        _ => None,
+    };
+    let (mut sheet, recipient) =
+        lock_sheets(&mut tx, campaign, character, &actor, recipient_id, true).await?;
+    let access = sheet.playable(&mut tx).await?;
+    let session_id = policy::authorize(
+        &mut tx,
+        campaign,
+        &actor,
+        &access,
+        policy::Action::Runtime(input.operation.action()),
+        input.expected_session_id,
+    )
+    .await?;
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    let kind = input.operation.event_kind();
+    if let Some(outcome) =
+        reserve(&mut tx, campaign, &actor, &meta, kind, &(character, &input)).await?
+    {
+        commit(tx, &meta, &outcome).await?;
+        return Ok(Json(outcome));
+    }
+    if sheet.revision != input.expected_revision {
+        return Err(Problem::new(
+            StatusCode::CONFLICT,
+            "revision_conflict",
+            "Le risorse della scheda sono cambiate. Aggiorna i dati e riprova.",
+        ));
+    }
+
+    let mut private = read_private(&mut tx, character).await?;
+    // Only the operation touching two sheets can change another character.
+    // The pair of events keeps both histories private and uses the same receipt.
+    if let Operation::AssignInspiration { .. } = input.operation {
+        let target = recipient.ok_or_else(ineligible_recipient)?;
+        let target_access = target.playable(&mut tx).await?;
+        if !target_access.playable() {
+            return Err(ineligible_recipient());
+        }
+        let mut target_state = read_private(&mut tx, target.character_id).await?;
+        if target_state.inspiration.is_some() {
+            return Err(ineligible_recipient());
+        }
+        let before = target_state.inspiration_history();
+        target_state.inspiration = Some(InspirationGrant {
+            origin: InspirationOrigin::Assignment,
+            reference: None,
+        });
+        let source_before = private.inspiration_history();
+        private.excess_inspiration.take().ok_or_else(no_excess)?;
+        save(
+            &mut tx,
+            campaign,
+            target.character_id,
+            None,
+            Some(&target_state),
+        )
+        .await?;
+        record_event(
+            &mut tx,
+            campaign,
+            &actor,
+            GameEvent {
+                kind: "character.inspiration_received",
+                session_id,
+                character_id: Some(target.character_id),
+                command_id: Some(meta.command_id),
+                before,
+                after: target_state.inspiration_history(),
+                disclosure: None,
+            },
+        )
+        .await?;
+        changed_for_character(
+            &mut tx,
+            campaign,
+            target.account_id,
+            "character.sheet_changed",
+        )
+        .await?;
+        let source_after = private.inspiration_history();
+        let result = finish(
+            &mut tx,
+            campaign,
+            &actor,
+            &sheet,
+            &meta,
+            session_id,
+            kind,
+            Mutation::Private {
+                before: source_before,
+                after: source_after,
+            },
+            &private,
+        )
+        .await?;
+        commit(tx, &meta, &result).await?;
+        return Ok(Json(result));
+    }
+
+    let references =
+        sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?;
+    let change = apply(
+        &mut tx,
+        campaign,
+        &actor,
+        &input.operation,
+        &mut sheet,
+        &mut private,
+        &references,
+    )
+    .await?;
+    let result = finish(
+        &mut tx, campaign, &actor, &sheet, &meta, session_id, kind, change, &private,
+    )
+    .await?;
+    commit(tx, &meta, &result).await?;
+    Ok(Json(result))
+}
+
+async fn commit(tx: Tx<'_>, meta: &CommandMeta, result: &Value) -> Result<()> {
+    let revision = result["revision"]
+        .as_i64()
+        .and_then(|revision| i32::try_from(revision).ok());
+    runtime_timing::command("commit_started", meta.command_id, revision);
+    tx.commit().await?;
+    runtime_timing::command("committed", meta.command_id, revision);
+    Ok(())
+}
+
+fn ineligible_recipient() -> Problem {
+    Problem::conflict("Il destinatario non può ricevere questa concessione.")
+}
+
+fn no_excess() -> Problem {
+    Problem::conflict("Nessuna concessione in eccedenza.")
+}
+
+enum Mutation {
+    Resources {
+        before: Value,
+        after: Value,
+        update_private: bool,
+    },
+    Private {
+        before: Value,
+        after: Value,
+    },
+}
+
+async fn apply(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    operation: &Operation,
+    sheet: &mut LockedSheet,
+    private: &mut PrivateState,
+    references: &[SheetReference],
+) -> Result<Mutation> {
+    let balance = |sheet: &mut LockedSheet, resource_id, change| {
+        let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+        let (before, after) =
+            resources::update_balance(&pools, &mut sheet.state, resource_id, change)?;
+        Ok(Mutation::Resources {
+            before,
+            after,
+            update_private: false,
+        })
+    };
+    match *operation {
+        Operation::SpendResource {
+            resource_id,
+            amount,
+        } => balance(sheet, resource_id, BalanceChange::Spend(amount)),
+        Operation::RecoverResource {
+            resource_id,
+            amount,
+        } => balance(sheet, resource_id, BalanceChange::Recover(amount)),
+        Operation::CorrectResource {
+            resource_id,
+            current,
+            maximum,
+        } => balance(
+            sheet,
+            resource_id,
+            BalanceChange::Correct { current, maximum },
+        ),
+        Operation::Convert {
+            conversion_id,
+            from_resource_id,
+            confirm_turn,
+        } => {
+            // Until the turn tracker exists, the player confirms the real table's
+            // once-per-turn restriction. Balances and rest limits remain authoritative.
+            if conversion_id == ConversionId::SlotToWildShape && !confirm_turn {
+                return Err(Problem::bad(
+                    "Conferma di non aver già effettuato la conversione in questo turno.",
+                ));
+            }
+            let definition =
+                active_capability(&sheet.report, references, resources::WILD_RESURGENCE)
+                    .ok_or_else(Problem::missing)?;
+            let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+            let conversions =
+                resources::conversions(&pools, definition, private.wild_shape_to_slot_used);
+            let conversion = conversions
+                .iter()
+                .find(|row| row.matches(conversion_id, from_resource_id))
+                .ok_or_else(|| {
+                    Problem::conflict("La conversione non è disponibile con questi saldi.")
+                })?;
+            let (before, after) = conversion.apply(&pools, &mut sheet.state)?;
+            let used = matches!(conversion_id, ConversionId::WildShapeToSlot);
+            if used {
+                private.wild_shape_to_slot_used = true;
+            }
+            Ok(Mutation::Resources {
+                before,
+                after,
+                update_private: used,
+            })
+        }
+        Operation::ResetConversion => {
+            if active_capability(&sheet.report, references, resources::WILD_RESURGENCE).is_none() {
+                return Err(Problem::missing());
+            }
+            if !private.wild_shape_to_slot_used {
+                return Err(Problem::conflict("La conversione è già disponibile."));
+            }
+            private.wild_shape_to_slot_used = false;
+            if let Some((before, after)) = resources::remove_temporary_slot(&mut sheet.state) {
+                Ok(Mutation::Resources {
+                    before,
+                    after,
+                    update_private: true,
+                })
+            } else {
+                Ok(Mutation::Private {
+                    before: json!({"wildShapeToSlotUsed":true}),
+                    after: json!({"wildShapeToSlotUsed":false}),
+                })
+            }
+        }
+        Operation::GrantInspiration { from_resourceful } => {
+            let grant = if from_resourceful {
+                let source = active_capability(&sheet.report, references, resources::RESOURCEFUL)
+                    .ok_or_else(Problem::missing)?;
+                InspirationGrant {
+                    origin: InspirationOrigin::Resourceful,
+                    reference: Some(EntryRef {
+                        entry_id: source.entry_id.clone(),
+                        pack_id: source.pack_id.clone(),
+                        pack_version: source.pack_version.clone(),
+                        revision: source.revision,
+                    }),
+                }
+            } else {
+                InspirationGrant {
+                    origin: InspirationOrigin::DungeonMaster,
+                    reference: None,
+                }
+            };
+            let before = private.inspiration_history();
+            private.grant(grant)?;
+            Ok(Mutation::Private {
+                before,
+                after: private.inspiration_history(),
+            })
+        }
+        Operation::SpendInspiration => {
+            let before = private.inspiration_history();
+            private
+                .inspiration
+                .take()
+                .ok_or_else(|| Problem::conflict("Nessuna Ispirazione eroica disponibile."))?;
+            Ok(Mutation::Private {
+                before,
+                after: private.inspiration_history(),
+            })
+        }
+        Operation::DiscardInspirationExcess => {
+            let before = private.inspiration_history();
+            private.excess_inspiration.take().ok_or_else(no_excess)?;
+            Ok(Mutation::Private {
+                before,
+                after: private.inspiration_history(),
+            })
+        }
+        Operation::SetFavorite {
+            ref favorite_id,
+            selected,
+        } => {
+            let eligible = offense::candidates(tx, campaign, actor, sheet, references).await?;
+            if !eligible.iter().any(|row| row.id == *favorite_id) {
+                return Err(Problem::missing());
+            }
+            let was_selected = private.favorites.contains(favorite_id);
+            if selected {
+                private.favorites.insert(favorite_id.clone());
+            } else {
+                private.favorites.remove(favorite_id);
+            }
+            Ok(Mutation::Private {
+                before: json!({"selected":was_selected}),
+                after: json!({"selected":selected}),
+            })
+        }
+        Operation::AssignInspiration { .. } => Err(Problem::internal()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &LockedSheet,
+    meta: &CommandMeta,
+    session_id: Option<Uuid>,
+    kind: &'static str,
+    change: Mutation,
+    private: &PrivateState,
+) -> Result<Value> {
+    let (before, after, state, extension) = match change {
+        Mutation::Resources {
+            before,
+            after,
+            update_private,
+        } => (
+            before,
+            after,
+            Some(&sheet.state),
+            update_private.then_some(private),
+        ),
+        Mutation::Private { before, after } => (before, after, None, Some(private)),
+    };
+    let revision = save(tx, campaign, sheet.character_id, state, extension).await?;
+    let event_id = record_event(
+        tx,
+        campaign,
+        actor,
+        GameEvent {
+            kind,
+            session_id,
+            character_id: Some(sheet.character_id),
+            command_id: Some(meta.command_id),
+            before,
+            after,
+            disclosure: None,
+        },
+    )
+    .await?;
+    let result = json!({"commandId":meta.command_id,"eventId":event_id,"revision":revision});
+    complete(tx, campaign, actor, meta, &result).await?;
+    runtime_timing::command("outbox_started", meta.command_id, Some(revision));
+    changed_for_character(tx, campaign, sheet.account_id, "character.sheet_changed").await?;
+    Ok(result)
+}

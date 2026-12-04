@@ -1,0 +1,818 @@
+<script lang="ts">
+  import Star from '@lucide/svelte/icons/star';
+  import { onDestroy } from 'svelte';
+  import { builderError, referenceKey, type Sheet } from '../builder/api';
+  import Backstory from '../builder/Backstory.svelte';
+  import MigrationControls from '../builder/MigrationControls.svelte';
+  import { formatProfileDetail, profileDetails, profileLocale, profileNotes } from '../builder/profile';
+  import { saveTranscribedDefinition } from '../builder/transcription';
+  import type { People } from '../campaigns/api';
+  import { latestRequest } from '../campaigns/view';
+  import { readEntry, type CatalogDetail } from '../catalog/api';
+  import EntryFacts from '../catalog/EntryFacts.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import CharacterDisclosures from './CharacterDisclosures.svelte';
+  import CharacterProfileEditor from './CharacterProfileEditor.svelte';
+  import { type HitPointValues } from './hp-model';
+  import type { RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
+  import CompanionDialog from './runtime/CompanionDialog.svelte';
+  import FavoriteToggle from './runtime/FavoriteToggle.svelte';
+  import PoolCounter from './runtime/PoolCounter.svelte';
+  import Resources from './runtime/Resources.svelte';
+  import {
+    equipmentFor, hitDie, isSlot, levelLabel, pageEntry, recoverable, referenceIndex, resourceName, resourcesFor, restNames, sourceName,
+    spellsFor, type PageEntry, type RuntimePage, type SpellEntry,
+  } from './runtime/pages-model';
+
+  let {
+    page, campaignId, characterId, revision, sheet, portrait, people, isDm, isOwner, runtime, onCommand,
+    rest = null, onRest, hitPoints, onUpdate,
+  }: {
+    page: RuntimePage;
+    campaignId: string;
+    characterId: string;
+    revision: number;
+    sheet: Sheet;
+    portrait?: string | null;
+    people: People;
+    isDm: boolean;
+    isOwner: boolean;
+    runtime: RuntimeView | null;
+    onCommand: (operation: RuntimeOperation) => Promise<void>;
+    rest?: RuntimeRest | null;
+    onRest: (rest: RuntimeRest) => void;
+    hitPoints?: HitPointValues | null;
+    onUpdate: (clear?: boolean) => void;
+  } = $props();
+
+  const uid = $props.id();
+  const locale = profileLocale();
+  const coins = [['pp', 'Platino'], ['gp', 'Oro'], ['ep', 'Electrum'], ['sp', 'Argento'], ['cp', 'Rame']] as const;
+  const references = $derived(referenceIndex(sheet));
+  const coinState = $derived(sheet.state.coins);
+  const resources: RuntimeResource[] = $derived(runtime?.resources ?? (sheet.state.resources ?? []).map(resource => ({
+    ...resource, name: resource.name ?? resource.key ?? 'Risorsa',
+  })));
+  const eligible = $derived(runtime?.eligibleFavorites ?? []);
+  const favoriteIds = $derived(new Set(runtime?.favorites.map(favorite => favorite.id)));
+  const canFavorite = $derived(Boolean(runtime?.capabilities.setFavorite));
+  const resourceView = $derived(resourcesFor(sheet, resources, eligible));
+  const spells = $derived(spellsFor(sheet, eligible));
+  const ordinarySlots = $derived(resources.filter(item => item.kind === 'spellSlot'));
+  const pactSlots = $derived(resources.filter(item => item.kind === 'pactSlot'));
+  const ordinaryLevels = $derived([...new Set([
+    ...ordinarySlots.flatMap(resource => resource.slotLevel == null ? [] : [resource.slotLevel]),
+    ...spells.flatMap(spell => spell.ordinary && spell.level != null && spell.level > 0 ? [spell.level] : []),
+  ])].sort((a, b) => a - b));
+  const pactSpells = $derived(spells.filter(spell => spell.pact && spell.level != null && spell.level > 0));
+  const equipment = $derived(equipmentFor(sheet, eligible));
+  const weapons = $derived(equipment.filter(entry => entry.pin?.kind === 'weapon'));
+  const gear = $derived(equipment.filter(entry => entry.pin?.kind !== 'weapon'));
+  const spellcasting = $derived(sheet.spellcasting ?? []);
+  const profile = $derived(sheet.build.profile);
+  const notes = $derived(profileNotes.filter(({key}) => profile?.[key]?.trim()));
+  const identity = $derived(profileDetails.flatMap(({key, label}) => {
+    const value = formatProfileDetail(profile?.[key], locale).trim();
+    return value ? [{label, value}] : [];
+  }));
+  const originPins = $derived(sheet.references.filter(pin =>
+    ['class', 'subclass', 'species', 'lineage', 'background'].includes(pin.kind ?? '')));
+  const classSummary = $derived(sheet.evaluation?.classLevels.map(row => {
+    const name = sourceName(row.class, references);
+    return name ? `${name} ${row.level}` : null;
+  }).filter(Boolean).join(' · '));
+  const level = $derived(sheet.state.level ?? sheet.evaluation?.levels.length);
+  const hp = $derived(hitPoints ?? sheet.state.hitPoints);
+  let localRest = $state<RuntimeRest>('short');
+  let recoveryHeading = $state<HTMLHeadingElement>();
+  let restSection = $state<HTMLElement>();
+  let selected = $state<{entry: PageEntry; resourceId?: string; slotId?: string} | null>(null);
+  const selectedResource = $derived(resources.find(resource => resource.id === selected?.resourceId));
+  const selectedSlot = $derived(resources.find(resource => resource.id === selected?.slotId));
+  let detail = $state<CatalogDetail | null>(null);
+  let detailError = $state('');
+  let commandError = $state('');
+  let writing = $state(false);
+  let savedDefinition = $state('');
+  let selectedConversion = $state<RuntimeConversion | null>(null);
+  let correctionCurrent = $state<number | undefined>();
+  let correctionMaximum = $state<number | undefined>();
+  const conversions = $derived((runtime?.conversions ?? []).flatMap(operation => {
+    const from = resources.find(pool => pool.id === operation.fromResourceId);
+    const to = resources.find(pool => pool.id === operation.toResourceId);
+    return from && to ? [{operation, from, to}] : [];
+  }));
+  const details = latestRequest();
+  let definitionRequest: AbortController | null = null;
+
+  $effect(() => {
+    if (page === 'profile' && rest && recoveryHeading) {
+      localRest = rest;
+      recoveryHeading.focus({preventScroll: true});
+      restSection?.scrollIntoView({block: 'nearest', behavior: 'instant'});
+    }
+  });
+
+  $effect(() => {
+    const current = selected;
+    if (current?.entry.pin && !references.has(referenceKey(current.entry.pin))) closeDetail();
+  });
+
+  function validCorrection(current: number | undefined, maximum: number | undefined) {
+    return current !== undefined && maximum !== undefined && Number.isInteger(current) && Number.isInteger(maximum)
+      && current >= 0 && current <= maximum && maximum <= 4_294_967_295;
+  }
+
+  function signed(value: number) {
+    return value < 0 ? `−${-value}` : `+${value}`;
+  }
+
+  async function loadDetail(pin: NonNullable<PageEntry['pin']>) {
+    const request = details.begin();
+    detail = null;
+    detailError = '';
+    try {
+      const result = await readEntry(campaignId, pin, undefined, request.signal);
+      if (!request.current()) return;
+      if (result.id !== pin.entryId || result.releaseId !== pin.releaseId || result.revision !== pin.revision
+        || result.packId !== pin.packId || result.version !== pin.packVersion) {
+        detailError = 'La revisione fissata sulla scheda non è disponibile.';
+        return;
+      }
+      detail = result;
+    } catch (error) {
+      if (request.current()) detailError = builderError(error, 'La voce del Compendium non è disponibile.');
+    }
+  }
+
+  function openDetail(entry: PageEntry, opener: HTMLButtonElement, resource?: RuntimeResource, slot?: RuntimeResource) {
+    opener.focus({preventScroll: true});
+    commandError = '';
+    savedDefinition = '';
+    correctionCurrent = resource?.current;
+    correctionMaximum = resource?.maximum;
+    detailError = '';
+    detail = null;
+    selected = {entry, resourceId: resource?.id, slotId: slot?.id};
+    if (entry.pin) void loadDetail(entry.pin);
+  }
+
+  function closeDetail() {
+    details.cancel();
+    selected = null;
+    selectedConversion = null;
+    detail = null;
+  }
+
+  async function command(operation: RuntimeOperation, dismiss = false) {
+    if (writing) return;
+    writing = true;
+    commandError = '';
+    try {
+      await onCommand(operation);
+      if (dismiss) closeDetail();
+    } catch (error) {
+      commandError = builderError(error, 'Impossibile completare l’operazione.');
+    } finally {
+      writing = false;
+    }
+  }
+
+  function convert(operation: RuntimeConversion, from: RuntimeResource, to: RuntimeResource, opener: HTMLButtonElement) {
+    if (operation.id === 'slotToWildShape') {
+      openDetail({
+        id: from.id, name: 'Converti lo slot', icon: 'spell-slot',
+        summary: `Consuma 1 uso di ${resourceName(from)} per ripristinare 1 uso di ${resourceName(to)}. Puoi usare questa conversione una volta per turno.`,
+      }, opener);
+      selectedConversion = operation;
+    } else {
+      void command({kind: 'convert', conversionId: operation.id, fromResourceId: from.id});
+    }
+  }
+
+  function favoriteClick(entry: PageEntry, opener: HTMLButtonElement) {
+    if (!entry.favorite || !canFavorite) return;
+    if (favoriteIds.has(entry.favorite.id)) openDetail(entry, opener);
+    else void command({kind: 'setFavorite', favoriteId: entry.favorite.id, selected: true});
+  }
+
+  function openResource(resource: RuntimeResource, opener: HTMLButtonElement) {
+    const pin = resource.reference ? references.get(referenceKey(resource.reference)) : undefined;
+    const entry = pin ? {...pageEntry(pin), name: resourceName(resource)} : {
+      id: resource.id, name: resourceName(resource), icon: 'spell-slot' as const,
+    };
+    openDetail(hitDie(resource) ? {...entry, summary: 'Registra il consumo del dado e la cura separatamente. Il dado si tira al tavolo.'} : entry,
+      opener, resource);
+  }
+
+  function itemCharge(entry: PageEntry) {
+    return entry.item ? resources.find(resource => resource.key === `item-charge.${entry.item?.id}`) : undefined;
+  }
+
+  async function saveDefinition(entry: PageEntry) {
+    if (writing || !entry.item || entry.item.reference || !isDm) return;
+    const request = new AbortController();
+    definitionRequest = request;
+    writing = true;
+    commandError = '';
+    try {
+      const result = await saveTranscribedDefinition(campaignId, characterId, entry.item.id, request.signal);
+      if (!request.signal.aborted) savedDefinition = result.created
+        ? 'Definizione salvata. Puoi attivare il manuale che la contiene dal Compendium.'
+        : 'Questa definizione è già disponibile nel Compendium.';
+    } catch (error) {
+      if (!request.signal.aborted) commandError = builderError(error, 'Impossibile salvare la definizione.');
+    } finally {
+      if (!request.signal.aborted) writing = false;
+    }
+  }
+
+  onDestroy(() => {
+    details.cancel();
+    definitionRequest?.abort();
+  });
+</script>
+
+{#snippet levelHeading(pool: RuntimeResource, label: string)}
+  <h3 class="level-bar">
+    <button type="button" class="slot-counter" aria-haspopup="dialog"
+      aria-label={`Gestisci ${label}, ${pool.current} di ${pool.maximum} disponibili`}
+      onclick={event => openResource(pool, event.currentTarget)}>
+      <span>{label}</span>
+      <PoolCounter pool={{max: pool.maximum}} current={pool.current} icon={pool.kind === 'pactSlot' ? 'spell-slot' : 'slot-diamond'} />
+    </button>
+  </h3>
+{/snippet}
+
+{#snippet spellList(entries: SpellEntry[], pool?: RuntimeResource)}
+  {#if entries.length}
+    <ul class="lookup-list">
+      {#each entries as spell (spell.id)}
+        {@const favorite = spell.favorite}
+        <li class="lookup-row">
+          <button type="button" class="lookup" aria-haspopup="dialog"
+            onclick={event => openDetail(spell, event.currentTarget, undefined, pool)}>
+            <span class="lookup-icon"><Icon name={spell.icon} size={19} /></span>
+            <span class="lookup-main"><span class="lookup-name">{spell.name}</span>{#if spell.source}<small>{spell.source}</small>{/if}</span>
+            {#if spell.summary}<span class="lookup-note">{spell.summary}</span>{/if}
+            {#if !favorite || !canFavorite}<Icon name="chevron-right" size={15} />{/if}
+          </button>
+          {#if favorite && canFavorite}
+            <FavoriteToggle opensDetail name={spell.name} active={favoriteIds.has(favorite.id)}
+              ontoggle={opener => favoriteClick(spell, opener)} />
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
+{#snippet recovery()}
+  <section class="recovery" aria-labelledby={uid + '-rest'} bind:this={restSection}>
+    <div class="section-top rest-top">
+      <div>
+        <h2 id={uid + '-rest'} bind:this={recoveryHeading} tabindex="-1">{restNames[localRest]}</h2>
+        <p>Recuperi di {sheet.name}</p>
+      </div>
+      <div class="segments" aria-label="Tipo di riposo">
+        <button type="button" aria-pressed={localRest === 'short'} onclick={() => localRest = 'short'}>
+          <Icon name="rest-short" size={16} /> Breve
+        </button>
+        <button type="button" aria-pressed={localRest === 'long'} onclick={() => localRest = 'long'}>
+          <Icon name="rest-long" size={16} /> Lungo
+        </button>
+      </div>
+    </div>
+    <div class="rest-layout">
+      <section class="rest-ledger" aria-labelledby={uid + '-automatic-recovery'}>
+        <h3 id={uid + '-automatic-recovery'}>Recuperi automatici</h3>
+        <dl class="recoveries">
+          {#each resources as pool (pool.id)}
+            {@const amount = recoverable(pool, localRest)}
+            {#if amount !== null}
+              <div class="recovery-row">
+                <dt>{resourceName(pool)}{#if pool.sources?.length}
+                  {@const sources = pool.sources.map(ref => sourceName(ref, references)).filter(Boolean).join(' · ')}
+                  {#if sources}<small>{sources}</small>{/if}
+                {/if}</dt>
+                <dd>{#if amount > 0}<strong>+{amount}</strong> <span>{pool.current + amount}/{pool.maximum}</span>{:else}<span>Al massimo</span>{/if}</dd>
+              </div>
+            {/if}
+          {/each}
+          {#if localRest === 'long' && hp && hp.current > 0}
+            <div class="recovery-row"><dt>Punti Ferita<small>Riposo lungo</small></dt><dd>
+              {#if hp.current < hp.maximum}<strong>+{hp.maximum - hp.current}</strong> <span>{hp.maximum}/{hp.maximum}</span>{:else}<span>Al massimo</span>{/if}
+            </dd></div>
+          {/if}
+        </dl>
+        {#if !resources.some(pool => recoverable(pool, localRest) !== null) && (localRest !== 'long' || !hp || hp.current === 0)}
+          <p class="support">Nessun recupero automatico disponibile.</p>
+        {/if}
+      </section>
+      <section class="rest-options" aria-labelledby={uid + '-optional-recovery'}>
+        <h3 id={uid + '-optional-recovery'}>Scelte facoltative</h3>
+        {#if localRest === 'short' && resources.some(hitDie)}
+          <details class="option-detail">
+            <summary><Icon name="hit-die-d8" size={18} /><span>Dadi Vita</span></summary>
+            {#each resources.filter(hitDie) as pool (pool.id)}
+              <button type="button" class="slot-counter" aria-haspopup="dialog"
+                onclick={event => openResource(pool, event.currentTarget)}>
+                <span>{hitDie(pool)}</span>
+                <PoolCounter pool={{max: pool.maximum}} current={pool.current} icon={hitDie(pool) === 'd10' ? 'hit-die-d10' : 'hit-die-d8'} />
+              </button>
+            {/each}
+            <p>I dadi si tirano al tavolo dopo la dichiarazione del riposo.</p>
+          </details>
+        {/if}
+        {#if conversions.length || runtime?.canResetConversion}
+          <details class="option-detail">
+            <summary><Icon name="refresh-cw" size={17} /><span>Conversioni</span></summary>
+            {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId)}
+              {@const source = sourceName(operation.source, references)}
+              <p>{#if source}<strong>{source}</strong> · {/if}{resourceName(from)} → {resourceName(to)}</p>
+              {#if runtime?.capabilities.convert}
+                <button type="button" class="shell-button" disabled={writing}
+                  onclick={event => convert(operation, from, to, event.currentTarget)}>
+                  {operation.id === 'slotToWildShape' ? 'Converti lo slot' : 'Converti un uso'}
+                </button>
+              {/if}
+            {/each}
+            {#if localRest === 'long' && runtime?.canResetConversion}
+              <button type="button" class="shell-button" disabled={writing}
+                onclick={() => command({kind: 'resetConversion'})}>Ripristina l’uso della conversione</button>
+            {/if}
+          </details>
+        {:else if localRest !== 'short' || !resources.some(hitDie)}
+          <p class="support">Nessuna scelta facoltativa disponibile.</p>
+        {/if}
+      </section>
+    </div>
+    <p class="rest-authority"><Icon name="info" size={16} />Il Dungeon Master dichiara il riposo.</p>
+  </section>
+{/snippet}
+
+{#if page === 'resources'}
+  <Resources tracked={resourceView.tracked} groups={resourceView.groups} {favoriteIds} {canFavorite}
+    oninspect={openDetail} onrest={onRest} ontogglefavorite={favoriteClick} />
+{:else if page === 'magic'}
+  <section class="sheet-domain magic-domain" aria-labelledby={uid + '-magic'}>
+    <div class="chapter-opening"><h2 class="chapter-title" id={uid + '-magic'}>Magia</h2></div>
+    {#if spellcasting.length}
+      <div class="casting-sources" aria-label="Statistiche di lancio">
+        {#each spellcasting as source (referenceKey(source.reference))}
+          <section class="casting-source" aria-label={`Statistiche di lancio · ${source.name}`}>
+            <div class="casting-heading"><Icon name="spell-slot" size={21} /><h3>{source.name}</h3></div>
+            <dl class="metrics casting-metrics">
+              <div><dt>Caratteristica</dt><dd>{source.abilityName}</dd></div>
+              <div><dt>CD incantesimi</dt><dd>{source.saveDc ?? '—'}</dd></div>
+              <div><dt>Attacco</dt><dd>{source.attackBonus == null ? '—' : signed(source.attackBonus)}</dd></div>
+            </dl>
+          </section>
+        {/each}
+      </div>
+    {/if}
+    {#if spells.length || ordinarySlots.length || pactSlots.length}
+      <div class="spellbook">
+        {#if spells.some(spell => spell.level === 0)}
+          <section class="spell-level" aria-labelledby={uid + '-cantrips'}>
+            <div class="level-bar"><h3 id={uid + '-cantrips'}>Trucchetti</h3></div>
+            {@render spellList(spells.filter(spell => spell.level === 0))}
+          </section>
+        {/if}
+        {#each ordinaryLevels as spellLevel (spellLevel)}
+          {@const pools = ordinarySlots.filter(pool => pool.slotLevel === spellLevel)}
+          <section class="spell-level" aria-label={`Incantesimi di livello ${spellLevel}`}>
+            {#each pools as pool (pool.id)}
+              {@render levelHeading(pool, `Livello ${levelLabel(spellLevel)}`)}
+            {:else}
+              <h3 class="level-bar">Livello {levelLabel(spellLevel)}</h3>
+            {/each}
+            {@render spellList(spells.filter(spell => spell.level === spellLevel && spell.ordinary), pools.find(pool => pool.current > 0) ?? pools[0])}
+          </section>
+        {/each}
+        {#if pactSlots.length || pactSpells.some(spell => !spell.ordinary)}
+          <section class="spell-level pact" aria-label="Magia del Patto">
+            {#each pactSlots as pool (pool.id)}
+              {@render levelHeading(pool, pool.slotLevel ? `Magia del Patto · ${levelLabel(pool.slotLevel)}` : 'Magia del Patto')}
+              {#if pool.recoveries?.length}<p class="support pact-recovery">
+                {#each pool.recoveries as {rest} (rest)}
+                  <Icon name={rest === 'short' ? 'rest-short' : 'rest-long'} size={15} />
+                {/each}
+                Recupero · {pool.recoveries.map(({rest}) => restNames[rest]).join(' · ')}
+              </p>{/if}
+            {:else}
+              <h3 class="level-bar">Magia del Patto</h3>
+            {/each}
+            {#each [...new Set(pactSpells.flatMap(spell => spell.level ?? []))].sort((a, b) => a - b) as spellLevel (spellLevel)}
+              <h4>Livello {levelLabel(spellLevel)}</h4>
+              {@render spellList(pactSpells.filter(spell => spell.level === spellLevel),
+                pactSlots.find(pool => pool.slotLevel != null && pool.slotLevel >= spellLevel))}
+            {/each}
+          </section>
+        {/if}
+        {#if spells.some(spell => spell.level == null)}
+          <section class="spell-level">
+            <h3 class="level-bar">Altri incantesimi</h3>
+            {@render spellList(spells.filter(spell => spell.level == null))}
+          </section>
+        {/if}
+      </div>
+    {:else}
+      <p class="support">Nessun incantesimo collegato alla scheda.</p>
+    {/if}
+  </section>
+{:else if page === 'inventory'}
+  <section class="sheet-domain inventory-domain" aria-labelledby={uid + '-inventory'}>
+    <div class="chapter-opening"><h2 class="chapter-title" id={uid + '-inventory'}>Inventario</h2></div>
+    <aside class="domain-aside" aria-labelledby={uid + '-purse'}>
+      <div class="purse">
+        <div class="casting-heading"><Icon name="currency" size={21} /><h3 id={uid + '-purse'}>Borsa</h3></div>
+        {#if coinState}
+          <dl class="recoveries currency">
+            {#each coins as [key, name] (key)}
+              <div class="recovery-row"><dt>{name}</dt><dd>{coinState[key]}</dd></div>
+            {/each}
+          </dl>
+        {:else}<p class="support">Saldo non disponibile.</p>{/if}
+      </div>
+    </aside>
+    <div class="domain-columns">
+      <section class="weapon" aria-labelledby={uid + '-weapon'}>
+        <div class="level-bar"><h3 id={uid + '-weapon'}>Armi</h3></div>
+        <ul class="weapon-list">
+          {#each weapons as entry (entry.id)}
+            {@const favorite = entry.favorite}
+            <li class="weapon-card">
+              <div class="weapon-title">
+                <button type="button" class="weapon-lookup" aria-haspopup="dialog" onclick={event => openDetail(entry, event.currentTarget, itemCharge(entry))}>
+                  <Icon name={entry.icon} size={21} /><span class="lookup-main"><span class="lookup-name">{entry.name}</span>
+                    {#if entry.source}<small>{entry.source}</small>{/if}</span><Icon name="chevron-right" size={15} />
+                </button>
+                {#if favorite && canFavorite}
+                  <FavoriteToggle opensDetail name={entry.name} active={favoriteIds.has(favorite.id)}
+                    ontoggle={opener => favoriteClick(entry, opener)} />
+                {/if}
+              </div>
+              <dl class="metrics weapon-metrics">
+                {#if favorite?.attackBonus != null}<div><dt>A colpire</dt><dd>{signed(favorite.attackBonus)}</dd></div>{/if}
+                {#if favorite?.damage.length}<div><dt>Danno</dt><dd>{favorite.damage.map(part => `${part.formula} ${part.damageType}`).join(' · ')}</dd></div>{/if}
+                {#each sheet.evaluation?.stats?.weaponMasteries?.filter(mastery => entry.pin && referenceKey(mastery.entry) === referenceKey(entry.pin)) ?? [] as mastery (referenceKey(mastery.mastery))}
+                  {@const name = sourceName(mastery.mastery, references)}
+                  {#if name}<div><dt>Maestria</dt><dd>{name}</dd></div>{/if}
+                {/each}
+                {#if entry.item && entry.item.quantity > 1}<div><dt>Quantità</dt><dd>{entry.item.quantity}</dd></div>{/if}
+                {#if itemCharge(entry)}
+                  {@const charge = itemCharge(entry)!}
+                  <div><dt>Cariche</dt><dd>{charge.current} / {charge.maximum}</dd></div>
+                {/if}
+              </dl>
+            </li>
+          {:else}<li class="support">Nessuna arma registrata.</li>
+          {/each}
+        </ul>
+      </section>
+      <section class="equipment" aria-labelledby={uid + '-equipment'}>
+        <div class="level-bar"><h3 id={uid + '-equipment'}>Equipaggiamento</h3><span class="support">Quantità</span></div>
+        <ul class="lookup-list">
+          {#each gear as item (item.id)}
+            {@const charge = itemCharge(item)}
+            <li class="lookup-row">
+              <button type="button" class="lookup" aria-haspopup="dialog" onclick={event => openDetail(item, event.currentTarget, charge)}>
+                <span class="lookup-icon"><Icon name={item.icon} size={19} /></span>
+                <span class="lookup-main"><span class="lookup-name">{item.name}</span>
+                  {#if charge}<small>Cariche · {charge.current}/{charge.maximum}</small>{/if}
+                  {#if item.summary}<small>{item.summary}</small>{/if}
+                </span>
+                <span class="lookup-note quantity">{item.item?.quantity}</span>
+                <Icon name="chevron-right" size={15} />
+              </button>
+            </li>
+          {:else}<li class="support">Nessun bene registrato.</li>
+          {/each}
+        </ul>
+      </section>
+    </div>
+  </section>
+{:else}
+  <div class="sheet-domain profile-domain">
+    {#if rest}{@render recovery()}{/if}
+    <section aria-labelledby={uid + '-profile'}>
+      <h2 class="chapter-title" id={uid + '-profile'}>Profilo</h2>
+      <div class="profile-layout">
+        <div class="biography">
+          <h3>{sheet.name}</h3>
+          {#if classSummary}<p class="support">{classSummary}</p>{/if}
+          {#if portrait && sheet.status !== 'active'}
+            <img class="game-sheet-portrait" src={portrait} alt={`Illustrazione di ${sheet.name}`} />
+          {/if}
+          {#if profile?.backstory}
+            <section aria-labelledby={uid + '-story'}>
+              <h3 id={uid + '-story'}>Storia</h3>
+              <div class="reading-prose"><Backstory value={profile.backstory} /></div>
+            </section>
+          {/if}
+          {#each notes as {key, label} (key)}
+            <section><h3>{label}</h3><p class="reading-prose">{profile?.[key]}</p></section>
+          {/each}
+        </div>
+        <div class="profile-core">
+          <h3>Identità</h3>
+          <dl class="recoveries identity">
+            {#each originPins as pin (referenceKey(pin))}
+              {@const entry = pageEntry(pin)}
+              <div class="recovery-row">
+                <dt>{{class: 'Classe', subclass: 'Sottoclasse', species: 'Specie', lineage: 'Lignaggio', background: 'Background'}[pin.kind ?? '']}</dt>
+                <dd><button class="source-link" type="button" aria-haspopup="dialog"
+                  onclick={event => openDetail(entry, event.currentTarget)}>{entry.name}</button></dd>
+              </div>
+            {/each}
+            {#if level != null}<div class="recovery-row"><dt>Livello totale</dt><dd>{level}</dd></div>{/if}
+            {#each identity as {label,value} (label)}<div class="recovery-row"><dt>{label}</dt><dd>{value}</dd></div>{/each}
+          </dl>
+        </div>
+      </div>
+    </section>
+    {#if isDm || (isOwner && sheet.status === 'active')}
+      <CharacterProfileEditor {campaignId} {characterId} {revision} {onUpdate} />
+    {/if}
+    {#if isOwner && sheet.status === 'active'}
+      <CharacterDisclosures {campaignId} {characterId} {revision} {people} {onUpdate} />
+    {/if}
+    {#if isDm}
+      <MigrationControls {campaignId} {characterId} revision={sheet.revision} references={sheet.references} {isDm} {onUpdate} />
+    {/if}
+    {#if !rest}{@render recovery()}{/if}
+  </div>
+{/if}
+
+{#if commandError && !selected}
+  <p class="campaign-problem" role="alert">{commandError}</p>
+{/if}
+
+{#if selected}
+  {@const entry = selected.entry}
+  {@const favorite = entry.favorite}
+  <CompanionDialog title={entry.name} onclose={closeDetail} busy={writing}>
+    <div class="detail-content" aria-busy={writing} data-pwa-update-blocked={writing ? '' : undefined}>
+      {#if entry.pin}
+        {#if detailError}
+          <p class="campaign-problem" role="alert">{detailError}</p>
+          <button type="button" class="shell-button" onclick={() => entry.pin && loadDetail(entry.pin)}>Riprova</button>
+        {:else if detail}
+          {#if detail.description}<p class="reading-prose" lang={detail.language}>{detail.description}</p>{/if}
+          {#if Object.keys(detail.data).length}
+            <details class="option-detail detail-catalog">
+              <summary>Dati completi</summary>
+              <EntryFacts data={detail.data} language={detail.language} />
+            </details>
+          {/if}
+        {:else}<p class="support" role="status">Caricamento della voce…</p>{/if}
+        <p class="support">Fonte · {entry.pin.sourceName ?? entry.pin.packId} · {entry.pin.packVersion} · Revisione {entry.pin.revision}</p>
+      {:else if entry.summary}
+        <p class="reading-prose">{entry.summary}</p>
+      {/if}
+      {#if entry.item}
+        <dl class="detail-facts"><div><dt>Quantità</dt><dd>{entry.item.quantity}</dd></div></dl>
+        {#if isDm && sheet.mode === 'transcription' && !entry.item.reference}
+          <button type="button" class="shell-button" disabled={writing || Boolean(savedDefinition)}
+            onclick={() => saveDefinition(entry)}>Salva definizione</button>
+          {#if savedDefinition}<p class="campaign-feedback" role="status">{savedDefinition}</p>{/if}
+        {/if}
+      {/if}
+      {#if selectedResource}
+        {@const pool = selectedResource}
+        <dl class="detail-facts"><div><dt>Disponibili</dt><dd aria-live="polite">{pool.current} / {pool.maximum}</dd></div></dl>
+        <div class="detail-actions">
+          {#if runtime?.capabilities.spendResource}
+            <button type="button" class="shell-button" disabled={writing || pool.current === 0}
+              onclick={() => command({kind: 'spendResource', resourceId: pool.id, amount: 1})}>
+              {isSlot(pool) ? 'Usa uno slot' : 'Consuma un utilizzo'}
+            </button>
+          {/if}
+          {#if runtime?.capabilities.recoverResource}
+            <button type="button" class="shell-button" disabled={writing || (pool.recoverable ?? pool.maximum - pool.current) <= 0}
+              onclick={() => command({kind: 'recoverResource', resourceId: pool.id, amount: 1})}>
+              {isSlot(pool) ? 'Recupera uno slot' : 'Ripristina un utilizzo'}
+            </button>
+          {/if}
+        </div>
+        {#if runtime?.capabilities.correctResource}
+          <details class="option-detail">
+            <summary>Correggi riserva</summary>
+            <div class="die-choices">
+              <label for={uid + '-current'}>Disponibili</label>
+              <input id={uid + '-current'} type="number" min="0" max={correctionMaximum} step="1" bind:value={correctionCurrent} />
+              <label for={uid + '-maximum'}>Massimo</label>
+              <input id={uid + '-maximum'} type="number" min="0" max="4294967295" step="1" bind:value={correctionMaximum} />
+            </div>
+            <button type="button" class="shell-button" disabled={writing || !validCorrection(correctionCurrent, correctionMaximum)}
+              onclick={() => {
+                if (validCorrection(correctionCurrent, correctionMaximum)) {
+                  void command({kind: 'correctResource', resourceId: pool.id, current: correctionCurrent!, maximum: correctionMaximum!});
+                }
+              }}>Salva correzione</button>
+          </details>
+        {/if}
+      {/if}
+      {#if selectedConversion && runtime?.capabilities.convert}
+        {@const conversion = selectedConversion}
+        <button type="button" class="shell-button shell-primary" disabled={writing}
+          onclick={() => command({kind: 'convert', conversionId: conversion.id, fromResourceId: conversion.fromResourceId, confirmTurn: true}, true)}>
+          Conferma conversione per il turno
+        </button>
+      {/if}
+      {#if selectedSlot}
+        {@const pool = selectedSlot}
+        <dl class="detail-facts"><div><dt>{resourceName(pool)}</dt><dd>{pool.current} / {pool.maximum}</dd></div></dl>
+        {#if runtime?.capabilities.spendResource}
+          <button type="button" class="shell-button shell-primary" disabled={writing || pool.current === 0 || !detail}
+            onclick={() => command({kind: 'spendResource', resourceId: pool.id, amount: 1}, true)}>Conferma uso dello slot</button>
+        {/if}
+      {/if}
+      {#if favorite && canFavorite}
+        {@const marked = favoriteIds.has(favorite.id)}
+        <div class="favorite-detail-action">
+          <button type="button" class="favorite-detail-toggle" aria-pressed={marked} disabled={writing}
+            onclick={() => command({kind: 'setFavorite', favoriteId: favorite.id, selected: !marked})}>
+            <Star size={18} fill={marked ? 'currentColor' : 'none'} aria-hidden="true" />
+            {marked ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+          </button>
+        </div>
+      {/if}
+      {#if commandError}<p class="campaign-problem" role="alert">{commandError}</p>{/if}
+    </div>
+  </CompanionDialog>
+{/if}
+
+<style>
+  .sheet-domain { width: min(100%, 70rem); margin-inline-end: auto; }
+  .section-top { padding-block-end: var(--space-3); border-block-end: 1px solid var(--border-strong); }
+  .section-top h2 { margin: 0; font: var(--weight-regular) var(--section-size) / var(--section-line-height) var(--heading); }
+  .section-top p { overflow-wrap: anywhere; margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--control-size); }
+  h3 { margin: 0; font: var(--weight-regular) var(--subsection-size) / var(--subsection-line-height) var(--heading); }
+  .domain-columns, .rest-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(2rem, 5vw, 4.5rem); }
+  .domain-aside, .rest-ledger, .rest-options { min-width: 0; }
+  .domain-aside { padding-block: var(--space-4); }
+  .purse { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; border-block: 1px solid var(--border-strong); padding-block: var(--space-2); }
+  .purse .currency { margin: 0; display: flex; flex: 1; justify-content: space-around; flex-wrap: wrap; gap: var(--space-2); }
+  .currency .recovery-row { display: flex; flex-direction: column-reverse; gap: 0; border: 0; }
+  .currency dt { color: var(--muted); font-size: var(--caption-size); }
+  .currency dd { font-size: 1.4rem; }
+
+  .support { color: var(--muted); font-size: var(--control-size); margin-block: var(--space-2) 0; }
+  .level-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); min-height: 3.2rem; padding-block: var(--space-1); border-block-end: 1px solid var(--border-strong); }
+  .level-bar .support { margin: 0; }
+  .casting-sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: var(--space-3);
+    margin-block-start: var(--space-4);
+  }
+  .casting-source { padding: var(--space-3) 0; border-block: 1px solid var(--border-strong); }
+  .casting-metrics dd { font-size: clamp(1.25rem, 2.5vw, 1.75rem); }
+  .casting-metrics dt { padding-block-end: var(--space-1); }
+  .casting-heading { display: flex; align-items: center; gap: var(--space-2); }
+  .casting-heading :global(svg) { color: var(--accent); }
+  .casting-source .casting-heading :global(svg) { color: var(--magic); }
+  .spellbook { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--space-4) var(--space-6); margin-block-start: var(--space-4); }
+  .spell-level .level-bar { min-height: 3.35rem; }
+  .spell-level h3 { color: var(--accent); }
+  .weapon, .equipment { min-width: 0; }
+  .lookup-list, .weapon-list { list-style: none; margin: 0; padding: 0; }
+  .lookup-row { display: flex; align-items: center; gap: var(--space-1); border-block-end: 1px solid var(--border); }
+  .lookup {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) minmax(0, max-content) auto;
+    gap: var(--space-1) var(--space-2);
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    min-height: var(--control-min);
+    padding: var(--density-padding) var(--space-1);
+    border: 0;
+    border-radius: var(--radius-control);
+    text-align: left;
+    background: transparent;
+    color: var(--muted);
+  }
+  .lookup:hover { background: var(--surface); }
+  .lookup:focus-visible { outline-offset: -2px; }
+  .lookup-icon { color: var(--accent); display: grid; place-items: center; }
+  .magic-domain .lookup-icon { color: var(--magic); }
+  .lookup-main { display: grid; gap: .14rem; min-width: 0; }
+  .lookup-name { color: var(--ink); font: var(--weight-regular) 1.12rem / 1.2 var(--heading); overflow-wrap: anywhere; }
+  .lookup small, .weapon-lookup small, .lookup-note { font-size: var(--caption-size); }
+  .lookup-note { text-align: end; }
+  .quantity { color: var(--ink); font-variant-numeric: var(--numeric); }
+  .slot-counter {
+    --pool-color: var(--magic);
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-min);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+  }
+  .slot-counter:hover { color: var(--ink); }
+  .slot-counter :global(.counter) { font-family: var(--sans); }
+  .pact h4 { margin-block: var(--space-3) 0; color: var(--muted); font-weight: var(--weight-medium); }
+  .magic-domain .lookup > :global(svg), .inventory-domain .lookup > :global(svg) { grid-column: -2; }
+  .pact .level-bar { border-color: color-mix(in srgb, var(--magic) 62%, var(--border)); }
+  .pact-recovery { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+  .metrics { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: var(--space-2) 0 0; }
+  .casting-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+  .weapon-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); }
+  .metrics dt { color: var(--muted); font-size: var(--caption-size); }
+  .metrics dd { margin: 0; font-weight: var(--weight-semibold); font-variant-numeric: var(--numeric); }
+  .weapon-list { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); }
+  .weapon-card { padding-block: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
+  .weapon-metrics dd { font-size: 1.125rem; }
+  .weapon-title { display: flex; align-items: center; gap: var(--space-2); }
+  .weapon-lookup {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    align-items: center;
+    text-align: start;
+    gap: var(--space-2);
+    min-height: var(--control-min);
+    min-width: 0;
+    padding: var(--space-1);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+  }
+  .weapon-lookup:hover { background: var(--raised); }
+  .weapon-lookup > :global(svg:first-child) { color: var(--accent); }
+  .profile-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); margin-block-start: var(--space-5); }
+  .biography > h3 { font-size: clamp(1.75rem, 3vw, 2.5rem); overflow-wrap: anywhere; }
+  .biography section { margin-top: var(--space-5); }
+  .biography .reading-prose { margin: var(--space-2) 0 0; max-width: 52ch; }
+  .biography .reading-prose::first-letter { float: left; padding: .08em .12em 0 0; color: var(--accent); font: 3em/.8 var(--heading); }
+  .profile-core .identity { max-width: 35rem; }
+  .profile-domain > * + * { margin-block-start: clamp(1.5rem, 4vw, 3rem); }
+  .rest-top h2 { scroll-margin-block: 10rem 6rem; }
+  .rest-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: var(--space-3); }
+  .segments { display: flex; gap: var(--space-1); padding: .2rem; border: 1px solid var(--border); border-radius: var(--radius-control); }
+  .segments button { display: flex; gap: var(--space-1); align-items: center; justify-content: center; padding-inline: var(--space-3); min-height: 2rem; background: transparent; color: var(--muted); border: 0; border-radius: var(--radius-control); font: var(--weight-medium) var(--control-size) / var(--control-line-height) var(--sans); }
+  .segments button:hover { color: var(--ink); }
+  .segments button[aria-pressed='true'] { background: var(--selection); color: var(--on-selection); }
+  .rest-layout { padding-block-start: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recoveries { margin: var(--space-2) 0 0; }
+  .recovery-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); align-items: center; padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+  .recovery-row dt { font-weight: var(--weight-medium); }
+  .recovery-row small { display: block; color: var(--muted); font-size: var(--caption-size); margin-block-start: .12rem; }
+  .recovery-row dd { margin: 0; color: var(--ink); text-align: end; font-variant-numeric: var(--numeric); }
+  .recovery-row dd span { color: var(--muted); font-size: var(--caption-size); }
+  .recovery-row dd strong { padding-inline-end: var(--space-1); color: var(--positive, var(--accent)); }
+  .identity .recovery-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+  .identity dt { color: var(--muted); }
+  .option-detail { margin: var(--space-2) 0 0; border-block-end: 1px solid var(--border); padding-block-end: var(--space-2); }
+  .option-detail summary { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-min); font-weight: var(--weight-medium); cursor: pointer; }
+  .option-detail summary::after { content: '+'; margin-inline-start: auto; color: var(--accent); }
+  .option-detail[open] summary::after { content: '−'; }
+  .option-detail summary :global(svg) { color: var(--accent); }
+  .option-detail p { margin-block: var(--space-2); font-size: var(--control-size); }
+  .die-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); align-items: center; margin-block: var(--space-2); }
+  .die-choices label { font-size: var(--control-size); }
+  .die-choices input { padding: var(--space-1) var(--space-2); min-height: var(--control-min); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg); color: var(--ink); }
+  .rest-authority { display: flex; align-items: start; gap: var(--space-2); margin: var(--space-4) 0 0; padding-block-start: var(--space-2); color: var(--muted); font-size: var(--control-size); }
+  .rest-authority :global(svg) { flex-shrink: 0; margin-top: .13rem; }
+  @media (max-width: 48rem) {
+    .domain-columns, .rest-layout, .spellbook { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+    .domain-aside { padding-block-start: 0; }
+  }
+  @media (max-width: 36rem) {
+    .domain-aside .purse { display: block; }
+    .purse .currency { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-block-start: var(--space-2); gap: var(--space-1); }
+    .purse .currency dt { font-size: .75rem; }
+    .profile-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+
+    .lookup { grid-template-columns: 1.5rem minmax(0, 1fr) auto; }
+    .magic-domain .lookup > :global(svg) { grid-row: 1 / span 2; grid-column: 3; }
+    .magic-domain .lookup-note { text-align: start; grid-row: 2; grid-column: 2; }
+    .inventory-domain .lookup { grid-template-columns: 1.5rem minmax(0, 1fr) auto auto; }
+  }
+  @media (pointer: coarse) {
+    .slot-counter, .segments button { min-height: var(--control-min); }
+  }
+
+  .source-link { border: 0; background: transparent; padding: 0; color: var(--accent); text-align: end; }
+  .source-link:hover { text-decoration: underline; }
+  .detail-content { overflow-wrap: anywhere; }
+  .detail-catalog { margin-block: var(--space-3); }
+  .detail-facts, .detail-actions { margin-block: var(--space-3); }
+  .detail-facts div { display: flex; gap: var(--space-2); justify-content: space-between; border-block-end: 1px solid var(--border); }
+  .detail-facts dd { margin: 0; font-variant-numeric: var(--numeric); }
+  .detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .favorite-detail-action { border-block-start: 1px solid var(--border); padding-block-start: var(--space-3); margin-block-start: var(--space-3); }
+  .favorite-detail-toggle { display: inline-flex; gap: var(--space-2); align-items: center; padding: var(--space-1); min-height: var(--control-min); border: 0; background: transparent; color: var(--accent); }
+</style>

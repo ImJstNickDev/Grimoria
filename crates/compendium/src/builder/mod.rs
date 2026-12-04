@@ -24,6 +24,10 @@ pub use origin_abilities::{
 pub use profile::{CharacterProfile, ProfileAlignment, ProfileMeasure, ProfileValue};
 pub use progression::{LevelStep, ReplacementInput};
 pub use shop::{Coin, PurchaseInput, Shop};
+pub use stats::runtime::{
+    ProficiencyRank, QualifiedDefense, RuntimeSources, RuntimeStatistics,
+    derive_runtime_statistics, qualified_defenses,
+};
 pub use stats::{
     AbilityAssignment, AbilityEvaluation, AbilityMethod, Contribution, DerivedResource,
     DerivedStatistics, DerivedValue, PointBuy, Proficiency, WeaponMastery,

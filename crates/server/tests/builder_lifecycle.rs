@@ -2651,3 +2651,179 @@ async fn language_and_proficiency_quotas_survive_save_activation_and_advancement
         json!(["bright", "quiet"])
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn transcription_records_typed_hit_dice_without_guessing_from_custom_names(db: PgPool) {
+    let fixture = Fixture::new(&db).await;
+    let campaign = format!("/api/v1/campaigns/{}", fixture.campaign);
+    let drafts = format!("{campaign}/builder/drafts");
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"transcription","name":"Marea"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_path = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    let first_id = Uuid::new_v4();
+    let custom =
+        json!({"id":Uuid::new_v4(),"kind":"custom","name":"Dadi vita d10","current":1,"maximum":2});
+    let input = |dice| {
+        json!({
+            "revision":draft["revision"],"name":"Marea","build":{},
+            "transcription":{"level":5,"hitPoints":{"current":18,"maximum":35},
+                "resources":[custom.clone(),{"id":first_id,"kind":"hitDie","die":"d8","current":0,"maximum":dice}]}
+        })
+    };
+    let (status, invalid_draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &draft_path,
+        input(6),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{invalid_draft}");
+    let (status, invalid) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{draft_path}/activate"),
+        json!({"revision":invalid_draft["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    let mut valid = input(3);
+    valid["revision"] = invalid_draft["revision"].clone();
+    let (status, saved) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &draft_path,
+        valid,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, active) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{draft_path}/activate"),
+        json!({"revision":saved["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{active}");
+    let character = active["id"].as_str().unwrap();
+    let runtime_path = format!("{campaign}/characters/{character}/runtime");
+    let write_path = format!("{campaign}/characters/{character}/transcription/hit-dice");
+    let (status, runtime) = request(
+        &fixture.app,
+        &fixture.dm,
+        Method::GET,
+        &runtime_path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{runtime}");
+    assert_eq!(runtime["resources"][1]["kind"], "hitDie");
+    assert_eq!(runtime["resources"][1]["key"], "hit-dice.d8");
+    assert_eq!(runtime["resources"][1]["name"], "d8");
+    assert_eq!(runtime["resources"][1]["current"], 0);
+    assert_eq!(runtime["resources"][0]["kind"], "custom");
+    let record = |epoch: &Value, counts: Value| {
+        json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":runtime["revision"],
+            "expectedSessionId":runtime["sessionId"],"expectedMembershipEpoch":epoch,"dice": counts,
+        })
+    };
+    let submitted = json!([{"die":"d10","current":1,"maximum":2}]);
+    let (status, own) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::GET,
+        &runtime_path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let (status, _) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &write_path,
+        record(&own["membershipEpoch"], submitted.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, invalid) = request(
+        &fixture.app,
+        &fixture.dm,
+        Method::POST,
+        &write_path,
+        record(
+            &runtime["membershipEpoch"],
+            json!([{"die":"d10","current":2,"maximum":3}]),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+
+    let command = record(&runtime["membershipEpoch"], submitted);
+    let (status, output) = request(
+        &fixture.app,
+        &fixture.dm,
+        Method::POST,
+        &write_path,
+        command.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{output}");
+    let (status, retry) = request(
+        &fixture.app,
+        &fixture.dm,
+        Method::POST,
+        &write_path,
+        command,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{retry}");
+    assert_eq!(retry, output);
+    let character = Uuid::parse_str(character).unwrap();
+    let read = fixture.read_sheet(character).await;
+    assert_eq!(read["state"]["resources"][0], custom);
+    assert_eq!(read["state"]["resources"][1]["id"], json!(first_id));
+    assert_eq!(read["state"]["resources"][1]["current"], 0);
+    assert_eq!(read["state"]["resources"][2]["die"], "d10");
+    assert_eq!(read["state"]["resources"][2]["current"], 1);
+    assert_eq!(read["state"]["resources"][2]["maximum"], 2);
+    let (status, history) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::GET,
+        &format!("{campaign}/history?characterId={character}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(
+        history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "character.hit_dice.transcribed")
+            .count(),
+        1
+    );
+    let (status, _) = request(
+        &fixture.app,
+        &fixture.other,
+        Method::GET,
+        &runtime_path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

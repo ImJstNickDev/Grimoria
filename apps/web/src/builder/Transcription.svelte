@@ -3,9 +3,10 @@
   import { latestRequest } from '../campaigns/view';
   import { catalogError } from '../catalog/api';
   import { kindLabel } from '../catalog/homebrew/fields/schema';
-  import { abilityLabels } from './labels';
+  import { abilityLabels, skillLabels } from './labels';
   import type { CatalogOption, EntryRef } from './api';
-  import type { Transcription } from './transcription';
+  import { hitDiceTypes } from './transcription';
+  import type { Transcription, TranscribedProficiencyRank } from './transcription';
 
   let {
     value = $bindable(),
@@ -35,6 +36,11 @@
     ['wisdom', abilityLabels.wis],
     ['charisma', abilityLabels.cha],
   ] as const;
+  const rankLabels = {
+    none: 'Senza competenza', half: 'Mezza competenza', proficient: 'Competenza', expertise: 'Maestria',
+  } satisfies Record<TranscribedProficiencyRank, string>;
+  const skillRanks = ['none', 'half', 'proficient', 'expertise'] as const;
+  const savingThrowRanks = ['none', 'proficient'] as const;
   const itemKinds: readonly string[] = ['item', 'equipment', 'weapon', 'armor', 'shield', 'magic-item'];
   const maximumCount = 4_294_967_295;
   const hitPointFields = [
@@ -131,6 +137,13 @@
     focusField('add-abilities');
   }
 
+  function changeProficiency(key: string, rank: TranscribedProficiencyRank | '') {
+    const proficiencyRanks = { ...value.proficiencyRanks };
+    if (rank) proficiencyRanks[key] = rank;
+    else delete proficiencyRanks[key];
+    value = { ...value, proficiencyRanks: Object.keys(proficiencyRanks).length ? proficiencyRanks : undefined };
+  }
+
   function addResource() {
     const id = crypto.randomUUID();
     value = { ...value, resources: [...value.resources, { id, kind: 'custom', name: '', current: 0, maximum: 0 }] };
@@ -141,7 +154,9 @@
     value = { ...value, resources: replaceRow(value.resources, resource.id, {
       kind: next,
       name: next === 'custom' ? '' : undefined,
-      slotLevel: next === 'custom' ? undefined : resource.slotLevel ?? 1,
+      slotLevel: next === 'spellSlot' || next === 'pactSlot' ? resource.slotLevel ?? 1 : undefined,
+      die: next === 'hitDie' ? resource.die ?? hitDiceTypes.find(die =>
+        !value.resources.some(other => other.id !== resource.id && other.kind === 'hitDie' && other.die === die)) : undefined,
     }) };
   }
 
@@ -323,6 +338,27 @@
     {/if}
   </fieldset>
 
+  <details class="transcription-section">
+    <summary>Competenze in abilità e tiri salvezza</summary>
+    <p>Lascia «Non registrata» per le competenze che non puoi verificare sulla scheda.</p>
+    <fieldset class="proficiency-fields">
+      <legend>Tiri salvezza</legend>
+      <div class="field-grid">
+        {#each Object.entries(abilityLabels) as [ability, label] (ability)}
+          {@render proficiencyField(`saving-throw.${ability}`, label, savingThrowRanks)}
+        {/each}
+      </div>
+    </fieldset>
+    <fieldset class="proficiency-fields">
+      <legend>Abilità</legend>
+      <div class="field-grid">
+        {#each skillLabels as [skill, , label] (skill)}
+          {@render proficiencyField(`skill.${skill}`, label, skillRanks)}
+        {/each}
+      </div>
+    </fieldset>
+  </details>
+
   <fieldset class="transcription-section">
     <legend>Risorse</legend>
     {#each value.resources as resource, index (resource.id)}
@@ -335,6 +371,7 @@
               <option value="custom">Risorsa personalizzata</option>
               <option value="spellSlot">Slot incantesimo</option>
               <option value="pactSlot">Slot di Magia del Patto</option>
+              <option value="hitDie">Dadi vita</option>
             </select>
           </label>
           {#if resource.kind === 'custom'}
@@ -342,6 +379,18 @@
               Nome
               <input type="text" autocomplete="off" data-op-ignore required bind:value={() => resource.name,
                 name => value = { ...value, resources: replaceRow(value.resources, resource.id, { name }) }} />
+            </label>
+          {:else if resource.kind === 'hitDie'}
+            <label class="shell-field">
+              Tipo di dado vita
+              <select required bind:value={() => resource.die,
+                die => value = { ...value, resources: replaceRow(value.resources, resource.id, { die }) }}>
+                <option value={undefined} disabled>Scegli un dado</option>
+                {#each hitDiceTypes as die}
+                  <option value={die} disabled={value.resources.some(other =>
+                    other.id !== resource.id && other.kind === 'hitDie' && other.die === die)}>{die}</option>
+                {/each}
+              </select>
             </label>
           {:else}
             <label class="shell-field">
@@ -352,7 +401,7 @@
           {/if}
           <label class="shell-field">
             Massimo
-            <input type="number" min="0" max={maximumCount} required bind:value={() => resource.maximum,
+            <input type="number" min={resource.kind === 'hitDie' ? 1 : 0} max={resource.kind === 'hitDie' ? value.level : maximumCount} required bind:value={() => resource.maximum,
               maximum => value = { ...value, resources: replaceRow(value.resources, resource.id, { maximum }) }} />
           </label>
           <label class="shell-field">
@@ -483,6 +532,17 @@
   </fieldset>
 </fieldset>
 
+{#snippet proficiencyField(key: string, label: string, options: readonly TranscribedProficiencyRank[])}
+  <label class="shell-field">
+    {label}
+    <select value={value.proficiencyRanks?.[key] ?? ''}
+      onchange={event => changeProficiency(key, event.currentTarget.value as TranscribedProficiencyRank | '')}>
+      <option value="">Non registrata</option>
+      {#each options as rank (rank)}<option value={rank}>{rankLabels[rank]}</option>{/each}
+    </select>
+  </label>
+{/snippet}
+
 <style>
   .transcription,
   .transcription-section,
@@ -508,6 +568,25 @@
     padding-inline: .35rem;
     color: var(--ink);
     font-weight: 600;
+  }
+  details summary {
+    color: var(--ink);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  details p {
+    margin: var(--space-2) 0;
+    color: var(--muted);
+  }
+  .proficiency-fields {
+    border: 0;
+    padding: var(--space-2) 0 0;
+    margin: var(--space-3) 0 0;
+    min-width: 0;
+  }
+  .proficiency-fields legend { padding: 0; }
+  .proficiency-fields .field-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   }
   .field-grid {
     display: grid;
