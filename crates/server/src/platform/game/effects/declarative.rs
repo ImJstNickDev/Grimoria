@@ -83,8 +83,12 @@ impl Effect {
         }
         let reference = self.reference.as_ref()?;
         self.definition.as_ref()?;
-        // Cross-edition equivalence is limited to the four reviewed migration rows.
-        if reference.pack_version == "1.4.0" && reference.revision == 4 {
+        // The two migrated releases keep the same numeric contributions on the
+        // four reviewed sources. The casting data added in 1.5.0 is separate.
+        if matches!(
+            (reference.pack_version.as_str(), reference.revision),
+            ("1.4.0", 4) | ("1.5.0", 5)
+        ) {
             for edition in ["2014", "2024"] {
                 if reference.pack_id == format!("official.phb-{edition}") {
                     for (slug, group) in [
@@ -358,26 +362,50 @@ mod tests {
             } else {
                 stat
             };
-            let mut reference = json!({"entryId":format!("spell.phb-2024.n-1-{slug}"),"packId":"official.phb-2024","packVersion":"1.3.0","revision":3});
-            let old = json!({"id":Uuid::new_v4(),"reference":reference,"operational":true});
-            reference["packVersion"] = json!("1.4.0");
-            reference["revision"] = json!(4);
-            let new = json!({"id":Uuid::new_v4(),"reference":reference,"operational":true,
-                "definition":{"version":1,"trigger":"effectApplied","contributions":[{"stat":stat,"operation":"add","value":{"op":"constant","value":amount}}]}});
-            for effects in [
-                json!([old]),
-                json!([new]),
-                json!([old, new]),
-                json!([new, old]),
-            ] {
+            for edition in ["2014", "2024"] {
+                let effect = |version, revision, declared| {
+                    let mut row = json!({"id":Uuid::new_v4(),"operational":true,"reference":{
+                        "entryId":format!("spell.phb-{edition}.n-1-{slug}"),"packId":format!("official.phb-{edition}"),
+                        "packVersion":version,"revision":revision}});
+                    if declared {
+                        row["definition"] = json!({"version":1,"trigger":"effectApplied",
+                            "contributions":[{"stat":stat,"operation":"add","value":{"op":"constant","value":amount}}]});
+                    }
+                    row
+                };
+                let old = effect("1.3.0", 3, false);
+                let migrated = effect("1.4.0", 4, true);
+                let current = effect("1.5.0", 5, true);
+                for effects in [
+                    json!([old]),
+                    json!([migrated]),
+                    json!([current]),
+                    json!([old, migrated]),
+                    json!([migrated, old]),
+                    json!([old, current]),
+                    json!([current, old]),
+                    json!([migrated, current]),
+                    json!([current, migrated]),
+                ] {
+                    let mut stats = RuntimeStatistics::default();
+                    stats.values.insert(key.to_owned(), value(12.0));
+                    apply_statistics(&mut stats, &json!({"effects":effects}), &[]).unwrap();
+                    assert_eq!(
+                        stats.values[key].value,
+                        12.0 + f64::from(amount),
+                        "{edition} {slug}: {effects}"
+                    );
+                    assert!(
+                        stats.values[key].contributions.is_empty(),
+                        "secret origin must remain hidden"
+                    );
+                }
+                let unreviewed = effect("1.5.0", 6, true);
+                let effects = json!({"effects":[old, unreviewed]});
                 let mut stats = RuntimeStatistics::default();
                 stats.values.insert(key.to_owned(), value(12.0));
-                apply_statistics(&mut stats, &json!({"effects":effects}), &[]).unwrap();
-                assert_eq!(stats.values[key].value, 12.0 + f64::from(amount));
-                assert!(
-                    stats.values[key].contributions.is_empty(),
-                    "secret origin must remain hidden"
-                );
+                apply_statistics(&mut stats, &effects, &[]).unwrap();
+                assert_eq!(stats.values[key].value, 12.0 + 2.0 * f64::from(amount));
             }
         }
     }
