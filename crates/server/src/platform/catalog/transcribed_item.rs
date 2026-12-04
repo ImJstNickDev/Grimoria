@@ -16,6 +16,17 @@ pub(in crate::platform) struct Publication {
 }
 
 impl Publication {
+    pub(in crate::platform) fn existing(entry: EntryRef, release_id: Uuid) -> Self {
+        Self {
+            reference: Reference { entry, release_id },
+            created: false,
+        }
+    }
+
+    pub(in crate::platform) fn release_id(&self) -> Uuid {
+        self.reference.release_id
+    }
+
     pub(in crate::platform) fn entry_reference(&self) -> &EntryRef {
         &self.reference.entry
     }

@@ -1983,7 +1983,7 @@ export async function confirmLegacySheet({ transcriber, path, legacy }, draft) {
   }
 }
 
-export async function publishDefinition(dm, characterName, itemName, definitionPath) {
+export async function publishDefinition(dm, characterName, itemName, inventoryPath) {
   const page = await dm.context.newPage();
   try {
     page.setDefaultTimeout(10_000);
@@ -1991,9 +1991,13 @@ export async function publishDefinition(dm, characterName, itemName, definitionP
     await openSheet(page, characterName);
     await sheetTab(page, 'Inventario').click();
     await page.getByRole('region', {name:'Equipaggiamento'}).getByRole('button').filter({hasText:itemName}).click();
-    const definition = await action(page, 'POST', definitionPath, 200,
-      () => button(page.getByRole('dialog'), 'Salva definizione').click());
-    await page.getByText(/^Definizione salvata\./u).waitFor();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText('Gestione del Dungeon Master', { exact: true }).click();
+    await button(dialog, 'Salva definizione').click();
+    await button(dialog, 'Verifica operazione').click();
+    const definition = await action(page, 'POST', inventoryPath, 200,
+      () => button(dialog, 'Conferma').click());
+    await dialog.waitFor({ state: 'hidden' });
     await inspectLayout(page, '07-definizione-dungeon-master-desktop');
     return definition;
   } catch (error) {

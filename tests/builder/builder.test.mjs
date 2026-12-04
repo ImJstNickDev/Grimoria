@@ -190,7 +190,7 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
     const item = state.items[1];
     const definition = `${path}/characters/${sheet.id}/transcription/items/${item.id}/definition`;
     await transcriber.request(definition, { method: 'POST', body: {}, status: [403, 404] });
-    const created = await publishDefinition(dm, sheet.name, item.name, definition);
+    const created = await publishDefinition(dm, sheet.name, item.name, `${path}/characters/${sheet.id}/inventory`);
     const replay = await dm.request(definition, { method: 'POST', body: {} });
     assert.equal(created.created, true);
     assert.equal(replay.value.created, false);

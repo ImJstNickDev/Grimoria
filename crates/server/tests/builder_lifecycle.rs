@@ -958,6 +958,60 @@ async fn advancement_unlock_preserves_spent_slots_and_cannot_be_applied_twice(db
 }
 
 #[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL"]
+async fn advancement_preserves_operational_inventory_after_legacy_import(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let character = f.sheet(&db).await;
+    let bag = format!("{}/{character}/inventory", f.characters());
+    let read = || request(&f.app, &f.dm, Method::GET, &bag, Value::Null);
+    let (status, initial) = read().await;
+    assert_eq!(status, StatusCode::OK, "{initial}");
+    let old = &initial["items"][0];
+    let operations = [
+        json!({"kind":"correctItem","itemId":old["id"],"expectedItemRevision":old["revision"],"quantity":0,"reason":"Oggetto perso prima del passaggio di livello"}),
+        json!({"kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":2,"item":{"name":"Gettone del santuario"},"reason":"Ricompensa prima del passaggio di livello"}}),
+        json!({"kind":"walletEntry","direction":"debit","coins":{"gp":11},"reason":"Spesa prima del passaggio di livello"}),
+    ];
+    for operation in operations {
+        let (_, inventory) = read().await;
+        let command = json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"expectedRevision":inventory["revision"],
+            "expectedSessionId":inventory["sessionId"],"expectedMembershipEpoch":inventory["membershipEpoch"],"operation":operation});
+        let (status, result) = request(&f.app, &f.dm, Method::POST, &bag, command).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+    }
+    let (_, before) = read().await;
+    assert_eq!(before["wallet"]["gp"], 60);
+    assert_eq!(before["items"].as_array().unwrap().len(), 1);
+    assert_eq!(before["items"][0]["quantity"], 2);
+    let (status, unlocked) = f
+        .advance(
+            &f.dm,
+            character,
+            "unlock",
+            json!({"revision":before["revision"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    let mut next = f.build.clone();
+    next["classes"]
+        .as_array_mut()
+        .unwrap()
+        .push(reference("class.lantern.scribe"));
+    next["hpRolls"] = json!({"2":4});
+    let command = json!({"revision":unlocked["revision"], "advancementId":unlocked["lifecycle"]["advancement"]["id"],
+        "build":next,"constitutionModifier":2});
+    let (status, advanced) = f.advance(&f.player, character, "complete", command).await;
+    assert_eq!(status, StatusCode::OK, "{advanced}");
+    assert_eq!(advanced["state"]["level"], 2);
+    let (_, after) = read().await;
+    assert_eq!(after["items"], before["items"]);
+    assert_eq!(after["wallet"], before["wallet"]);
+    let projected = &f.read_sheet(character).await["state"];
+    assert_eq!(projected["items"].as_array().unwrap().len(), 1);
+    assert_eq!(projected["items"][0]["id"], before["items"][0]["id"]);
+}
+
+#[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn a_declared_spell_replacement_preserves_other_choices_and_historical_pins(db: PgPool) {
     let mut fixture = Fixture::new(&db).await;

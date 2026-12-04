@@ -317,7 +317,7 @@
     </div>
     <div class="inv-columns">
       {#each [{ title: 'Armi', items: weapons }, { title: 'Equipaggiamento', items: gear }] as group}
-        <section>
+        <section aria-label={group.title}>
           <div class="inv-bar"><h3>{group.title}</h3></div>
           <ul class="inv-list">
             {#each group.items as row (row.id)}

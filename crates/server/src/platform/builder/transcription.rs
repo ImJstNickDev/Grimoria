@@ -692,32 +692,38 @@ async fn save_definition(
     .bind(character)
     .fetch_one(&mut *tx)
     .await?;
-    let (name, description) =
-        match game::inventory::transcribed_possession(&mut tx, campaign, character, item).await? {
-            Some(published) => published,
-            None => {
-                let item = items
-                    .iter()
-                    .find(|row| row.id == item)
-                    .ok_or_else(Problem::missing)?;
-                if item.reference.is_some() {
-                    return Err(Problem::conflict(
-                        "L’oggetto ha già una definizione del Compendium.",
-                    ));
-                }
-                (item.name.clone(), item.description.clone())
-            }
-        };
-    let definition = publish_definition(
+    let legacy = items
+        .iter()
+        .find(|row| row.id == item)
+        .ok_or_else(Problem::missing)?;
+    if legacy.reference.is_some() {
+        return Err(Problem::conflict(
+            "L’oggetto ha già una definizione del Compendium.",
+        ));
+    }
+    let definition = match game::inventory::publish_transcribed_possession(
         &mut tx,
         campaign,
-        viewer.account,
         character,
         item,
-        &name,
-        &description,
+        viewer.account,
     )
-    .await?;
+    .await?
+    {
+        Some(publication) => publication,
+        None => {
+            publish_definition(
+                &mut tx,
+                campaign,
+                viewer.account,
+                character,
+                item,
+                &legacy.name,
+                &legacy.description,
+            )
+            .await?
+        }
+    };
     tx.commit().await?;
     Ok(Json(definition))
 }

@@ -344,12 +344,13 @@ async fn view(
 
 /// Keep the Builder's publication endpoint compatible with items created before
 /// the inventory table while applying current ownership to seeded items.
-pub(in crate::platform) async fn transcribed_possession(
+pub(in crate::platform) async fn publish_transcribed_possession(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     character: Uuid,
     id: Uuid,
-) -> Result<Option<(String, String)>> {
+    actor: Uuid,
+) -> Result<Option<crate::platform::catalog::transcribed_item::Publication>> {
     let canonical: Option<Item> = sqlx::query_as(
         "SELECT id,character_id,deposit_id,quantity,revision,definition,runtime,secrets,acquired_at
          FROM grimoria.inventory_items WHERE campaign_id=$1 AND id=$2",
@@ -362,22 +363,30 @@ pub(in crate::platform) async fn transcribed_possession(
         if row.character_id != Some(character) || row.quantity == 0 {
             return Err(Problem::missing());
         }
-        if row
+        if let Some(reference) = row
             .definition
             .get("reference")
-            .is_some_and(|reference| !reference.is_null())
+            .filter(|value| !value.is_null())
         {
+            if row.definition["publishedFromPossession"] == true {
+                let entry =
+                    serde_json::from_value(reference.clone()).map_err(|_| Problem::missing())?;
+                let release =
+                    serde_json::from_value(row.definition["publicationReleaseId"].clone())
+                        .map_err(|_| Problem::missing())?;
+                return Ok(Some(
+                    crate::platform::catalog::transcribed_item::Publication::existing(
+                        entry, release,
+                    ),
+                ));
+            }
             return Err(Problem::conflict(
                 "L’oggetto ha già una definizione del Compendium.",
             ));
         }
-        return Ok(Some((
-            row.public_name().to_owned(),
-            row.definition["description"]
-                .as_str()
-                .unwrap_or_default()
-                .into(),
-        )));
+        return Ok(Some(
+            item::publish_custom(tx, campaign, actor, character, &row).await?,
+        ));
     }
     Ok(None)
 }

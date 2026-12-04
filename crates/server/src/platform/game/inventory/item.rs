@@ -8,7 +8,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{GameActor, Problem, Result, Tx, equipment, quantity};
-use crate::platform::catalog::transcribed_item::{PossessionDefinition, publish_possession};
+use crate::platform::catalog::transcribed_item::{
+    PossessionDefinition, Publication, publish_possession,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -547,27 +549,13 @@ pub(super) async fn save_definition(
             "L’oggetto ha già una definizione del Compendium.",
         ));
     }
-    let mechanics = &item.definition["mechanics"];
-    let definition = PossessionDefinition {
-        name: item.public_name(),
-        description: item.definition["description"].as_str().unwrap_or_default(),
-        kind: mechanics["kind"].as_str().unwrap_or("item"),
-        data: mechanics.get("data").cloned().unwrap_or_else(|| json!({})),
-    };
-    let publication = publish_possession(
-        tx,
-        campaign,
-        actor.account_id,
-        character,
-        item.id,
-        definition,
-    )
-    .await?;
+    let publication = publish_custom(tx, campaign, actor.account_id, character, item).await?;
     let mut definition = item.definition.clone();
     definition["reference"] = json!(publication.entry_reference());
     definition["customName"] = json!(true);
     definition["customDescription"] = json!(true);
     definition["publishedFromPossession"] = json!(true);
+    definition["publicationReleaseId"] = json!(publication.release_id());
     sqlx::query(
         "UPDATE grimoria.inventory_items SET definition=$3,revision=revision+1 WHERE campaign_id=$1 AND id=$2",
     )
@@ -640,4 +628,21 @@ pub(super) async fn merge(tx: &mut Tx<'_>, campaign: Uuid, to: &Item, from: &Ite
     set_quantity(tx, campaign, to, count).await?;
     set_quantity(tx, campaign, from, 0).await?;
     Ok(count)
+}
+
+pub(super) async fn publish_custom(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: Uuid,
+    character: Uuid,
+    item: &Item,
+) -> Result<Publication> {
+    let mechanics = &item.definition["mechanics"];
+    let definition = PossessionDefinition {
+        name: item.public_name(),
+        description: item.definition["description"].as_str().unwrap_or_default(),
+        kind: mechanics["kind"].as_str().unwrap_or("item"),
+        data: mechanics.get("data").cloned().unwrap_or_else(|| json!({})),
+    };
+    publish_possession(tx, campaign, actor, character, item.id, definition).await
 }

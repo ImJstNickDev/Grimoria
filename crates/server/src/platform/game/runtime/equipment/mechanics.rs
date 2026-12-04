@@ -6,7 +6,7 @@ use grimoria_compendium::builder::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{attunement_required, seed};
+use super::{SheetItems, attunement_required, seed};
 use crate::platform::game::runtime::resources::{read_reference, rows};
 use crate::platform::{
     Result,
@@ -72,16 +72,21 @@ pub(in crate::platform) async fn combat_items(
     state: &Value,
     build: &Value,
     pins: &[SheetReference],
+    inventory: &SheetItems,
 ) -> Result<(bool, Vec<CombatItem>)> {
-    let seeded = seed::seeded_ids(tx, character).await?;
+    let seeded = &inventory.seeded;
     let mut owned = Vec::new();
-    for item in inventory::items(tx, campaign, character).await? {
-        let public = inventory::definition_visible(tx, campaign, actor, &item).await?;
+    for item in inventory
+        .owned
+        .iter()
+        .filter(|item| item.runtime["equipped"] == true)
+    {
+        let public = inventory::definition_visible(tx, campaign, actor, item).await?;
         let visible = public
-            && inventory::has_property_access(tx, campaign, actor, &item, Field::Mechanics).await?;
-        let mut projected = inventory::view_item(tx, campaign, actor, &item).await?;
+            && inventory::has_property_access(tx, campaign, actor, item, Field::Mechanics).await?;
+        let mut projected = inventory::view_item(tx, campaign, actor, item).await?;
         if kind(&item.definition) == Some("weapon") {
-            super::legacy_caption(tx, campaign, actor, &item, &mut projected).await?;
+            super::legacy_caption(tx, campaign, actor, item, &mut projected).await?;
         }
         let visible_reference = visible && projected.get("reference").is_some();
         let name = projected["name"]
@@ -93,7 +98,7 @@ pub(in crate::platform) async fn combat_items(
             id: item.id,
             canonical: true,
             name,
-            definition: item.definition,
+            definition: item.definition.clone(),
             equipped: item.runtime["equipped"] == true,
             attuned: item.runtime["attuned"] == true,
             visible,
@@ -103,7 +108,11 @@ pub(in crate::platform) async fn combat_items(
     let equipped: BTreeSet<_> = rows(&build["equipped"])
         .filter_map(read_reference)
         .collect();
-    if !equipped.is_empty() {
+    if !equipped.is_empty()
+        && rows(&state["items"])
+            .enumerate()
+            .any(|(index, item)| !seeded.contains(&seed::legacy_id(character, index, item)))
+    {
         let legacy = seed::legacy_definitions(tx, campaign, character, state).await?;
         for (index, item) in rows(&state["items"]).enumerate() {
             if seeded.contains(&seed::legacy_id(character, index, item)) {
@@ -132,7 +141,7 @@ pub(in crate::platform) async fn combat_items(
             });
         }
     }
-    let initialized = !seeded.is_empty() || !owned.is_empty();
+    let initialized = !seeded.is_empty() || !inventory.owned.is_empty() || !owned.is_empty();
     Ok((initialized, owned))
 }
 

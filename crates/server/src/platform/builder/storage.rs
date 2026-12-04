@@ -223,6 +223,7 @@ pub(super) async fn sheet(
     }
     let profile = super::profile::take_from_build(&mut build);
     let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
+    let inventory = crate::platform::game::equipment::sheet_items(tx, campaign, character).await?;
     let (inventory_active, gear) = crate::platform::game::equipment::combat_items(
         tx,
         campaign,
@@ -231,10 +232,11 @@ pub(super) async fn sheet(
         &state,
         &build,
         &references,
+        &inventory,
     )
     .await?;
-    crate::platform::game::equipment::project_sheet_items(
-        tx, campaign, &viewer, character, &mut state,
+    crate::platform::game::equipment::project_owned_items(
+        tx, campaign, &viewer, character, &mut state, &inventory,
     )
     .await?;
     let projection = projection::visible(

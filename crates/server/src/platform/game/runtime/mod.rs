@@ -286,11 +286,12 @@ async fn view(
     let private = read_private(&mut tx, character).await?;
     let references =
         sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?;
-    let legacy = equipment::legacy_pool_state(&mut tx, character, &sheet.state).await?;
+    let inventory = equipment::sheet_items(&mut tx, campaign, character).await?;
+    let legacy = inventory.legacy_state(character, &sheet.state);
     let mut resources = resources::visible_pools(&legacy, &sheet.report, &references);
-    resources.extend(equipment::inventory_pools(&mut tx, campaign, &actor, character).await?);
+    resources.extend(equipment::pools_from(&mut tx, campaign, &actor, inventory.owned()).await?);
     let eligible_favorites =
-        offense::candidates(&mut tx, campaign, &actor, &sheet, &references).await?;
+        offense::candidates(&mut tx, campaign, &actor, &sheet, &references, &inventory).await?;
     let favorites = eligible_favorites
         .iter()
         .filter(|favorite| private.favorites.contains(&favorite.id))
@@ -503,14 +504,8 @@ async fn command_tx(
     input: CommandInput,
 ) -> Result<Value> {
     require_module_tx(tx, campaign, "character-builder").await?;
-    if matches!(
-        input.operation,
-        Operation::SpendResource { .. }
-            | Operation::RecoverResource { .. }
-            | Operation::CorrectResource { .. }
-    ) {
-        super::inventory::lock_campaign(tx, campaign, true).await?;
-    }
+    // Inventory commands also lock the owning sheet before moving or updating
+    // item rows. The sheet lock alone serializes these single-sheet balances.
     let recipient_id = match &input.operation {
         Operation::AssignInspiration { recipient_id } => Some(*recipient_id),
         _ => None,
@@ -703,10 +698,17 @@ async fn apply(
         _ => None,
     };
     if let Some((resource_id, change)) = balance {
-        let canonical =
+        let stored = resources::rows(&sheet.state["resources"]).any(|row| {
+            row["itemChargeFor"].is_null()
+                && row["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()) == Some(resource_id)
+        });
+        let (before, after) = if stored {
+            let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+            resources::update_balance(&pools, &mut sheet.state, resource_id, change)?
+        } else if let Some(values) =
             equipment::apply_balance(tx, campaign, actor, sheet.character_id, resource_id, change)
-                .await?;
-        let (before, after) = if let Some(values) = canonical {
+                .await?
+        {
             values
         } else {
             let legacy = equipment::legacy_pool_state(tx, sheet.character_id, &sheet.state).await?;
@@ -829,7 +831,9 @@ async fn apply(
             ref favorite_id,
             selected,
         } => {
-            let eligible = offense::candidates(tx, campaign, actor, sheet, references).await?;
+            let inventory = equipment::sheet_items(tx, campaign, sheet.character_id).await?;
+            let eligible =
+                offense::candidates(tx, campaign, actor, sheet, references, &inventory).await?;
             let favorite = eligible
                 .iter()
                 .find(|row| row.id == *favorite_id)

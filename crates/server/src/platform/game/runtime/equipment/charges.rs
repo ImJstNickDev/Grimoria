@@ -64,9 +64,19 @@ pub(in crate::platform::game::runtime) async fn inventory_pools(
     actor: &GameActor,
     character: Uuid,
 ) -> Result<Vec<Pool>> {
+    let items = inventory::items(tx, campaign, character).await?;
+    pools_from(tx, campaign, actor, &items).await
+}
+
+pub(in crate::platform::game::runtime) async fn pools_from(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    items: &[Item],
+) -> Result<Vec<Pool>> {
     let mut pools = Vec::new();
-    for item in inventory::items(tx, campaign, character).await? {
-        if let Some(pool) = visible_pool(tx, campaign, actor, &item).await? {
+    for item in items {
+        if let Some(pool) = visible_pool(tx, campaign, actor, item).await? {
             pools.push(pool);
         }
     }
@@ -79,6 +89,14 @@ pub(in crate::platform) async fn legacy_pool_state(
     state: &Value,
 ) -> Result<Value> {
     let seeded = seed::seeded_ids(tx, character).await?;
+    Ok(without_seeded_items(character, state, &seeded))
+}
+
+pub(super) fn without_seeded_items(
+    character: Uuid,
+    state: &Value,
+    seeded: &std::collections::BTreeSet<Uuid>,
+) -> Value {
     let mut projected = state.clone();
     if !seeded.is_empty() {
         projected["items"] = json!(
@@ -89,7 +107,7 @@ pub(in crate::platform) async fn legacy_pool_state(
                 .collect::<Vec<_>>()
         );
     }
-    Ok(projected)
+    projected
 }
 
 pub(super) async fn change_balance(

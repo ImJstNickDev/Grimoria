@@ -59,6 +59,7 @@ export async function characterFirstJourney(browser, { owner, dm, path, player, 
     await playerRequest(hpPath, { method: 'POST', status: 403, body: command(closed, 30) });
     await peerRequest(hpPath, { status: 404 });
     assert.deepEqual((await peerRequest(historyPath)).value.events, []);
+    const earlierEvents = (await playerRequest(historyPath)).value.events;
     assert.equal(await correction(ownerPage).isVisible(), false);
 
     await button(dmPage, 'Avvia sessione').click();
@@ -112,8 +113,9 @@ export async function characterFirstJourney(browser, { owner, dm, path, player, 
     await ownerPage.getByText('Cronologia di gioco', { exact: true }).tap();
     await ownerPage.getByText('PF correnti corretti', { exact: true }).first().waitFor();
     const { value: { events } } = await playerRequest(historyPath);
-    assert.deepEqual(events.map(event => event.kind), ['hp.current_corrected', 'hp.current_corrected']);
-    assert.deepEqual(events.map(event => event.actorId), [winner === 0 ? dm.id : secondDmId, transcriber.id]);
+    assert.deepEqual(events.slice(2), earlierEvents);
+    assert.deepEqual(events.slice(0, 2).map(event => event.kind), ['hp.current_corrected', 'hp.current_corrected']);
+    assert.deepEqual(events.slice(0, 2).map(event => event.actorId), [winner === 0 ? dm.id : secondDmId, transcriber.id]);
     assert.equal(events[0].commandId, commands[winner].commandId);
     assert.equal(events[0].sessionId, current.sessionId);
 

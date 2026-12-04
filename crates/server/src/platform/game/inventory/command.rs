@@ -680,6 +680,7 @@ async fn apply(
             let publication =
                 item::save_definition(tx, campaign, mutation.actor, anchor, &item).await?;
             mutation.set("reference", publication["reference"].clone());
+            mutation.set("created", publication["created"].clone());
             mutation
                 .change(
                     tx,

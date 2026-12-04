@@ -18,7 +18,9 @@ mod tests;
 
 pub(in crate::platform::game) use actions::{Operation, apply, item_views};
 pub(in crate::platform::game) use attunement::attunement_view;
-pub(super) use charges::{apply_balance, inventory_pools, legacy_pool_state, recharge_at_rest};
+pub(super) use charges::{
+    apply_balance, inventory_pools, legacy_pool_state, pools_from, recharge_at_rest,
+};
 pub(in crate::platform) use mechanics::combat_items;
 pub(in crate::platform) use mechanics::{apply_statistics, effective_build};
 pub(in crate::platform::game) use seed::catalog_mechanics;
@@ -155,6 +157,30 @@ pub(in crate::platform::game) fn validate_custom_mechanics(mechanics: &Value) ->
     Ok(())
 }
 
+pub(in crate::platform) struct SheetItems {
+    owned: Vec<super::super::inventory::Item>,
+    seeded: std::collections::BTreeSet<Uuid>,
+}
+
+pub(in crate::platform) async fn sheet_items(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+) -> Result<SheetItems> {
+    let owned = super::super::inventory::items(tx, campaign, character).await?;
+    let seeded = seed::seeded_ids(tx, character).await?;
+    Ok(SheetItems { owned, seeded })
+}
+
+impl SheetItems {
+    pub(super) fn owned(&self) -> &[super::super::inventory::Item] {
+        &self.owned
+    }
+    pub(super) fn legacy_state(&self, character: Uuid, state: &Value) -> Value {
+        charges::without_seeded_items(character, state, &self.seeded)
+    }
+}
+
 /// The Builder retains its original grants for provenance. Active sheet views
 /// recover the current inventory state without restoring spent or moved rows.
 pub(in crate::platform) async fn project_sheet_items(
@@ -164,19 +190,35 @@ pub(in crate::platform) async fn project_sheet_items(
     character: Uuid,
     state: &mut Value,
 ) -> Result<()> {
-    let canonical = super::super::inventory::items(tx, campaign, character).await?;
-    if canonical.is_empty() && seed::seeded_ids(tx, character).await?.is_empty() {
+    let inventory = sheet_items(tx, campaign, character).await?;
+    project_owned_items(tx, campaign, actor, character, state, &inventory).await
+}
+
+pub(in crate::platform) async fn project_owned_items(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &super::super::GameActor,
+    character: Uuid,
+    state: &mut Value,
+    inventory: &SheetItems,
+) -> Result<()> {
+    if inventory.owned.is_empty() && inventory.seeded.is_empty() {
         return Ok(());
     }
-    let legacy = charges::legacy_pool_state(tx, character, state).await?;
+    let legacy = inventory.legacy_state(character, state);
     let mut items: Vec<_> = super::resources::rows(&legacy["items"]).cloned().collect();
     let original: std::collections::BTreeMap<_, _> = super::resources::rows(&state["items"])
         .enumerate()
         .map(|(index, row)| (seed::legacy_id(character, index, row), row))
         .collect();
-    for item in canonical {
-        let public = super::super::inventory::view_item(tx, campaign, actor, &item).await?;
-        if item.definition.get("reference").is_some() && public.get("reference").is_none() {
+    for item in &inventory.owned {
+        let public = super::super::inventory::view_item(tx, campaign, actor, item).await?;
+        // Publishing a possession in the private Compendium preserves the
+        // owner's visible item. Only include its pin when the projection grants it.
+        if item.definition["publishedFromPossession"] != true
+            && item.definition.get("reference").is_some()
+            && public.get("reference").is_none()
+        {
             continue;
         }
         let seed_owner = item.definition["seedOwner"]

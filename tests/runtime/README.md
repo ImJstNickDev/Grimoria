@@ -81,3 +81,7 @@ Su una seconda copia migrata, con porta libera e `GRIMORIA_TEST_SERVER` impostat
 ## Equivalenza fra Blocchi e Nodi
 
 Su una copia locale dedicata con il file della fixture in `GRIMORIA_QA_OUT`, eseguire `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/narrative-studio.mjs` con le stesse impostazioni Chromium. Il test crea *Porta magica* da un modello, confronta le proprietà nei due editor e salva il layout dopo sei cambi di modalità. Due simulazioni sul server ricevono gli stessi totali fisici. Le asserzioni confrontano identificatori, uscite percorse, risposte, variabili ed effetti per partecipante.
+
+## Inventario ed economia
+
+Su una copia migrata v0.5.6 con sessione attiva e la fixture sintetica in `GRIMORIA_QA_OUT`, eseguire `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/inventory-journey.mjs` con le stesse impostazioni Chromium. Il Dungeon Master assegna tre esemplari e ne offre due. Il destinatario apre la notifica recuperabile dall'Inventario, verifica e accetta. Il test confronta quantità su entrambe le schede, ripete il comando, controlla il contenuto della proiezione e accredita una moneta durante la disconnessione. Al rientro verifica sottotab e saldo visibile. [Rapporto e misure per operazione](../../docs/evidenze/v057/README.md)

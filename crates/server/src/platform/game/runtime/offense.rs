@@ -309,6 +309,7 @@ pub(super) async fn candidates(
     actor: &GameActor,
     sheet: &LockedSheet,
     references: &[SheetReference],
+    inventory: &equipment::SheetItems,
 ) -> Result<Vec<Favorite>> {
     let pins: Vec<_> = references
         .iter()
@@ -327,6 +328,7 @@ pub(super) async fn candidates(
         &sheet.state,
         &sheet.build,
         references,
+        inventory,
     )
     .await?;
     let weapons: Vec<_> = items
@@ -361,7 +363,7 @@ pub(super) async fn candidates(
         .iter()
         .map(|m| ((m.release_id, m.entry_id.as_str()), m))
         .collect();
-    let state = equipment::legacy_pool_state(tx, sheet.character_id, &sheet.state).await?;
+    let state = inventory.legacy_state(sheet.character_id, &sheet.state);
     let state = &state;
     let report = &sheet.report;
     let build = active_inventory.then(|| equipment::effective_build(&sheet.build, &items));
@@ -737,6 +739,7 @@ pub(super) async fn inventory_weapon_context(
         sheet.id,
     )
     .await?;
+    let inventory = equipment::sheet_items(tx, campaign, sheet.id).await?;
     let (active, items) = equipment::combat_items(
         tx,
         campaign,
@@ -745,6 +748,7 @@ pub(super) async fn inventory_weapon_context(
         &sheet.state,
         &sheet.build,
         &pins,
+        &inventory,
     )
     .await?;
     let build = active.then(|| equipment::effective_build(&sheet.build, &items));
