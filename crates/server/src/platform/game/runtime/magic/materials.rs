@@ -116,20 +116,25 @@ pub(super) fn bundle(
             }
         }
     }
+    let mut required = BTreeMap::<Uuid, i64>::new();
     for (index, part) in parts.iter().enumerate() {
         let answer = answers.get(&index);
         let id = answer.and_then(|a| a.item_id);
         let attested = answer.is_some_and(|a| a.attested);
         let quantity = part["quantity"].as_i64().unwrap_or(1) * recipients;
+        let consumed = part["consumed"] != false;
         if let Some(id) = id {
             let item = inventory
                 .get(index)
                 .and_then(|rows| rows.iter().find(|r| r["id"] == id.to_string()))
                 .ok_or_else(Problem::missing)?;
-            let total = costs.entry(id).or_default();
+            let total = required.entry(id).or_default();
             *total += quantity;
             if *total > item["quantity"].as_i64().unwrap_or(0) {
                 missing.push("Quantità insufficiente per tutti i destinatari.");
+            }
+            if consumed {
+                *costs.entry(id).or_default() += quantity;
             }
             if part.get("cost").is_some() {
                 match item["meetsValue"].as_bool() {
@@ -145,7 +150,7 @@ pub(super) fn bundle(
         }
         breakdown.push(
             json!({"index":index,"description":part["description"],"quantity":quantity,
-            "recipients":recipients,"fromInventory":id.is_some(),"consumed":true}),
+            "recipients":recipients,"fromInventory":id.is_some(),"consumed":consumed}),
         );
     }
     Ok((costs, breakdown))

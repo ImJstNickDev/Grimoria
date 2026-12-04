@@ -2610,10 +2610,12 @@
             },
             "parts": {
               "type": "array", "minItems": 1, "maxItems": 12,
+              "contains": {"type":"object","properties":{"consumed":{"const":true}}},
               "items": {
                 "type": "object", "additionalProperties": false, "required": ["description"],
                 "properties": {
                   "description": {"type":"string","minLength":1,"maxLength":500},
+                  "consumed": {"type":"boolean"},
                   "quantity": {"type":"integer","minimum":1,"maximum":10000},
                   "item": {"$ref":"#/$defs/components/properties/material/properties/item"},
                   "cost": {"$ref":"#/$defs/cost"}

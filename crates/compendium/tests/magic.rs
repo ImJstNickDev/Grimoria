@@ -203,6 +203,14 @@ fn material_parts_and_optional_timing_are_limited_to_executable_combinations() {
         "components":{},"duration":{"kind":"instantaneous"},"concentration":false});
     for (material, valid) in [
         (
+            json!({"description":"Vetro e resina","parts":[{"description":"vetro","consumed":false},{"description":"resina"}],"consumed":true}),
+            true,
+        ),
+        (
+            json!({"description":"Vetro","parts":[{"description":"vetro","consumed":false}],"consumed":true}),
+            false,
+        ),
+        (
             json!({"description":"Vetro e resina","parts":[{"description":"vetro","item":{"target":"item.test.glass"}},{"description":"resina"}],"perRecipientIncludingCaster":true,"consumed":true}),
             true,
         ),

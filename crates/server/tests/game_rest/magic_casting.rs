@@ -1115,18 +1115,18 @@ async fn a_material_bundle_is_paid_once_for_the_caster_and_each_distinct_recipie
     let mark = reference(spell, 1);
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
     catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
-        "range":{"kind":"touch"},"components":{"material":{"description":"Pietra di prova","consumed":true,"perRecipientIncludingCaster":true,"parts":[{"description":"Pietra","item":{"target":material}},{"description":"Polvere di prova"}]}},
+        "range":{"kind":"touch"},"components":{"material":{"description":"Pietra di prova","consumed":true,"perRecipientIncludingCaster":true,"parts":[{"description":"Pietra","item":{"target":material}},{"description":"Polvere di prova"},{"description":"Pietra di appoggio","item":{"target":material},"consumed":false}]}},
         "duration":{"kind":"instantaneous"}}),true).await;
     catalog
         .entry(&db, material, "item", 1, json!({}), true)
         .await;
-    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/components/material/parts/0/item/target',$1,$3)")
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/components/material/parts/0/item/target',$1,$3),($1,$2,'/components/material/parts/2/item/target',$1,$3)")
         .bind(catalog.release).bind(spell).bind(material).execute(&db).await.unwrap();
     for entry in [class, spell] {
         catalog.pin(&db, &table, character, entry, 1).await;
     }
     let item = Uuid::new_v4();
-    sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition) VALUES ($1,$2,$3,2,$4)")
+    sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition) VALUES ($1,$2,$3,4,$4)")
         .bind(item).bind(table.campaign).bind(character).bind(json!({"name":"Pietra","reference":reference(material,1),"mechanics":{"releaseId":catalog.release,"kind":"item","data":{}}})).execute(&db).await.unwrap();
     let slot = Uuid::new_v4();
     sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
@@ -1149,7 +1149,7 @@ async fn a_material_bundle_is_paid_once_for_the_caster_and_each_distinct_recipie
     };
 
     assert_eq!(opts["materialPartItems"][0][0]["id"], item.to_string());
-    let mut choice = json!({"spell":mark,"source":cls,"mode":"slot","level":1,"resourceId":slot,"targets":[{"kind":"self"},{"kind":"description","text":"Una guida"}],"materialParts":[{"index":0,"itemId":item},{"index":1,"attested":true}],"attestations":{"hands":true}});
+    let mut choice = json!({"spell":mark,"source":cls,"mode":"slot","level":1,"resourceId":slot,"targets":[{"kind":"self"},{"kind":"description","text":"Una guida"}],"materialParts":[{"index":0,"itemId":item},{"index":1,"attested":true},{"index":2,"itemId":item}],"attestations":{"hands":true}});
     let prepare = |choice: &Value| {
         cmd(
             &json!(1),
@@ -1214,5 +1214,6 @@ async fn a_material_bundle_is_paid_once_for_the_caster_and_each_distinct_recipie
             .fetch_optional(&db)
             .await
             .unwrap();
-    assert_eq!(remaining.unwrap_or(0), 0);
+    assert_eq!(remaining, Some(2));
+    assert_eq!(incomplete["materialBreakdown"][2]["consumed"], false);
 }
