@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "release": "0.5.1",
+  "release": "0.5.2",
   "sources": {
     "core-2024": {
       "revision": "SRD 5.2.1",
@@ -20,6 +20,11 @@
       "revision": "Builder 1.3.0, revisione di ogni voce registrata nel rapporto",
       "reference": "../compendium/manual-verification.md",
       "privateEvidence": "verifiche/character-runtime-uses-v0.5.1.json"
+    },
+    "operational-effects-table-packs": {
+      "revision": "Builder 1.3.0, riferimento alla revisione e all'edizione di ogni voce",
+      "reference": "../compendium/manual-verification.md",
+      "privateEvidence": "verifiche/effects-v0.5.2.json"
     }
   },
   "mechanics": [
@@ -222,6 +227,29 @@
       "state": "manual-uncovered",
       "sources": ["character-runtime-resource-packs"],
       "limit": "Le altre conversioni e le capacità che dipendono da stato di combattimento, dadi, sintonia, riposi o una scelta non rappresentata usano le operazioni manuali autorizzate quando applicabili."
+    },
+    {
+      "id": "character.effect-management",
+      "state": "interactive",
+      "sources": [],
+      "conditions": "Un personaggio attivo e una scheda con revisione corrente. Solo Il Dungeon Master applica, corregge e termina. La fonte selezionata è un riferimento versionato del catalogo della campagna.",
+      "behavior": "L'applicazione crea un effetto indipendente. Correzioni e rimozione aggiornano la scheda, emettono un'invalidazione privata e registrano prima e dopo nello storico. Le schede trascritte conservano gli effetti precedenti come annotazioni manuali.",
+      "integrationTests": ["effects_recalculate_sheets_and_damage_with_private_revisioned_commands"]
+    },
+    {
+      "id": "character.effect-numeric-modifiers-and-defenses",
+      "state": "automatic",
+      "sources": ["operational-effects-table-packs"],
+      "conditions": "Effetto attivo. I contributi automatici richiedono l'esatta fonte 2014 o 2024 qualificata. Le difese esplicitamente dichiarate si applicano ai tipi di danno specificati quando l'operazione consente il calcolo del danno originale.",
+      "behavior": "Scudo aggiunge 5 alla CA, Passo Veloce aggiunge 10 piedi ai modi di movimento conosciuti, Afferrato e Trattenuto limitano la velocità a zero. La stessa regola di fonte conserva record distinti e contribuisce una sola volta. Il Dungeon Master può dichiarare variazioni di CA, iniziativa e camminata, oppure resistenze, immunità e vulnerabilità tipizzate. La correzione finale della statistica conserva la precedenza.",
+      "integrationTests": ["effects_recalculate_sheets_and_damage_with_private_revisioned_commands"],
+      "limit": "Questo calcolo copre le conseguenze tipizzate dichiarate. Le altre conseguenze, come l’immunità di Scudo al Dardo Incantato, i modificatori d'attacco e le condizioni terminate a riposo, restano operazioni esplicite del tavolo."
+    },
+    {
+      "id": "character.effect-orchestration",
+      "state": "manual-uncovered",
+      "sources": ["operational-effects-table-packs"],
+      "limit": "La concentrazione è un'annotazione d'effetto. La gestione completa delle condizioni e delle loro dipendenze, gli attacchi, le scadenze in round e l'orchestrazione della concentrazione restano nelle issue della pool. Il Game Clock resta indipendente."
     }
   ]
 }

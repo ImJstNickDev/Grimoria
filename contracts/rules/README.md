@@ -1,6 +1,6 @@
 # Copertura delle regole in gioco
 
-Il [registro v1](coverage.v1.json) elenca le meccaniche PF introdotte nella v0.5.0 e quelle di Character Runtime, con fonti, revisioni e prove sintetiche. La qualifica del ciclo prosegue quando una release introduce nuove meccaniche o interazioni fra fonti. [Session Cycle](../../docs/session-cycle-v05.md) · [Issue #381](https://github.com/ImJstNickDev/Grimoria/issues/381)
+Il [registro v1](coverage.v1.json) elenca le meccaniche qualificate dei punti ferita, di Character Runtime e di Rest & Recovery, con fonti, revisioni e prove sintetiche. La qualifica del ciclo prosegue quando una release introduce nuove meccaniche o interazioni fra fonti. [Session Cycle](../../docs/session-cycle-v05.md) · [Issue #381](https://github.com/ImJstNickDev/Grimoria/issues/381)
 
 | Stato | Comportamento |
 | --- | --- |
@@ -36,11 +36,15 @@ Eseguire `cargo test --locked -p grimoria-compendium --lib builder::stats::runti
 
 ## Risorse e Ispirazione eroica
 
-Saldo e capienza degli slot ordinari, di Pact Magic, dei dadi vita per tipo e delle altre risorse vengono dalla scheda persistente. Il Dungeon Master può correggere saldo e capienza. I giocatori con i permessi di campagna registrano consumi, recuperi manuali e conversioni qualificate. La registrazione di un recupero rappresenta una decisione del tavolo. Profilo mostra quantità e tipi di riposo quando disponibili. L’orchestrazione del riposo appartiene alla #102.
+Saldo e capienza degli slot ordinari, di Pact Magic, dei dadi vita per tipo e delle altre risorse vengono dalla scheda persistente. Il Dungeon Master può correggere saldo e capienza. I giocatori con i permessi di campagna registrano consumi, recuperi manuali e conversioni qualificate. La registrazione di un recupero rappresenta una decisione del tavolo. Profilo mostra quantità e tipi di riposo quando disponibili. La dichiarazione e le opportunità contestuali sono descritte nel contratto dei riposi.
 
-Rinascita Selvatica mantiene il limite di una conversione da Forma Selvatica verso uno slot di 1° livello per riposo lungo. Il Dungeon Master registra il ripristino dopo il riposo. Per la direzione da slot a Forma Selvatica gli usi devono essere esauriti e l’utente conferma il rispetto del limite per turno al tavolo. La concessione qualificata di Ispirazione eroica da Intraprendente viene registrata dal Dungeon Master dopo il riposo lungo. La nuova concessione in eccedenza si può assegnare oppure scartare. L’Ispirazione resta binaria e il dado si rilancia fisicamente.
+Rinascita Selvatica mantiene il limite di una conversione da Forma Selvatica verso uno slot di 1° livello per riposo lungo. Il limite si ripristina al riposo lungo dichiarato, dopo le eventuali operazioni antecedenti. Per la direzione da slot a Forma Selvatica gli usi devono essere esauriti e l’utente conferma il rispetto del limite per turno al tavolo. La concessione qualificata di Ispirazione eroica da Intraprendente si applica al riposo lungo dichiarato. La nuova concessione in eccedenza si può assegnare oppure scartare. L’Ispirazione resta binaria e il dado si rilancia fisicamente.
 
 Il rapporto privato `verifiche/character-runtime-uses-v0.5.1.json` identifica dodici riferimenti esatti di risorse, conversioni e Ispirazione eroica nel manuale base 2024. Verifica inoltre digest e dati sulle cariche dei dodici archivi selezionati. Fra le 154 voci con capienza dichiarata, 32 non richiedono sintonia. Il runtime offre un saldo per quelle realmente possedute in un singolo esemplare. Dal repository locale dei manuali riprodurre il rapporto con `python mapping/audit_character_runtime_uses.py`. Eseguire `cargo test --locked -p grimoria-server --test game_hp runtime_ -- --ignored` sul PostgreSQL dedicato alla qualifica.
+
+## Effetti operativi
+
+Il registro distingue i modificatori esplicitamente dichiarati dal Dungeon Master dalle attivazioni automatiche con fonte versionata. Include la CA di Scudo, la velocità di Passo Veloce e la limitazione del movimento di Afferrato e Trattenuto per le revisioni qualificate dei due manuali base. Il test PostgreSQL `effects_recalculate_sheets_and_damage_with_private_revisioned_commands` verifica il ricalcolo, le difese tipizzate, il retry e la privacy delle fonti. Il rapporto privato `verifiche/effects-v0.5.2.json` conserva la provenienza delle voci esaminate. [Gestione operativa](https://github.com/ImJstNickDev/Grimoria/issues/415) · [Copertura generale delle condizioni](https://github.com/ImJstNickDev/Grimoria/issues/103)
 
 ## Estensione del registro
 

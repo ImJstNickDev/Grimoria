@@ -60,7 +60,7 @@ Magia distingue consultazione e lancio. La consultazione affianca gli slot ordin
 
 Concentrazione: avviso prima di sostituirla, interruzione volontaria, TS suggerito/automaticamente richiesto a seguito di danni secondo regole applicabili; tiro fisico, esito e correzione del Dungeon Master. Rimuovere effetti collegati coerentemente. Effetti applicabili a sé dal player se autorizzato, effetti sugli altri secondo permessi e autorità del Dungeon Master.
 
-Le scorciatoie **Riposo breve** e **Riposo lungo** aprono le due sezioni informative di Profilo per il personaggio. Le icone sulle risorse indicano passivamente il recupero. Nel futuro flusso operativo il Dungeon Master dichiara il riposo una volta per i personaggi scelti, senza comando finale. Recuperi deterministici automatici; opportunità facoltative antecedenti al recupero dipendente vanno presentate prima di applicarlo, poi scelta o salto del player completa la parte dipendente. Dadi vita, conversioni Forma Selvatica/slot secondo privilegi e limiti, Portento, preparazione incantesimi e altre scelte suggerite restano interattive. Idempotenza, rientro e nessuna doppia concessione. Il modello non forza una sequenza sbagliata per classi diverse.
+Le scorciatoie **Riposo breve** e **Riposo lungo** aprono le due sezioni informative di Profilo per il personaggio. Le icone sulle risorse indicano passivamente il recupero. Nel flusso operativo v0.5.2 il Dungeon Master dichiara il riposo una volta per i personaggi scelti, senza comando finale. Recuperi deterministici automatici; opportunità facoltative antecedenti al recupero dipendente vanno presentate prima di applicarlo, poi scelta o salto del player completa la parte dipendente. Dadi vita, conversioni Forma Selvatica/slot secondo privilegi e limiti, Portento, preparazione incantesimi e altre scelte suggerite restano interattive. Idempotenza, rientro e nessuna doppia concessione. Il modello non forza una sequenza sbagliata per classi diverse.
 
 ## Inventario, equipaggiamento ed economia
 
@@ -136,7 +136,7 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | RUL | [#99](https://github.com/ImJstNickDev/Grimoria/issues/99) · Magia · Comunicare al DM lancio, bersagli scelti e risultati | Pool |
 | RUL | [#100](https://github.com/ImJstNickDev/Grimoria/issues/100) · Magia · Lancio confermato, slot, upcast e modalità alternative | Pool |
 | RUL | [#101](https://github.com/ImJstNickDev/Grimoria/issues/101) · Rules · Motore risorse, consumi, recuperi e conversioni | Pool |
-| RUL | [#102](https://github.com/ImJstNickDev/Grimoria/issues/102) · Rules · Riposi dichiarati dal DM, recuperi e scelte contestuali | Pool |
+| RUL | [#102](https://github.com/ImJstNickDev/Grimoria/issues/102) · Rules · Riposi dichiarati dal DM, recuperi e scelte contestuali | v0.5.2 |
 | RUL | [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Rules · Effetti e condizioni con modificatori effettivi | Pool |
 | RUL | [#104](https://github.com/ImJstNickDev/Grimoria/issues/104) · Rules · Scadenze degli effetti legate ai turni | Pool |
 | RUL | [#381](https://github.com/ImJstNickDev/Grimoria/issues/381) · Rules · Fondare il registro verificabile di copertura | v0.5.0 |
