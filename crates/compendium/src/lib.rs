@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 pub use model::*;
-pub use relations::validate_relations;
+pub use relations::{validate_relations, validate_ritual_grants};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

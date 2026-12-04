@@ -320,3 +320,24 @@ fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
         assert!(!validate_data("feat", &definition(rule), "/data").is_empty());
     }
 }
+
+#[test]
+fn a_ritual_grant_is_distinct_from_an_ordinary_free_cast() {
+    let grant = json!({"version":1,"ritualOnly":true,"target":"spell.demo.whisper","minLevel":1,
+        "edition":"2014","castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"});
+    let validate = |g| validate_data("feature", &json!({"spellGrants":[g]}), "/data");
+    assert!(validate(grant.clone()).is_empty());
+    let mut with_ability = grant.clone();
+    with_ability["ability"] = json!("wis");
+    assert!(validate(with_ability).is_empty());
+    for (field, invalid) in [
+        ("ritualOnly", json!(false)),
+        ("freeLevel", json!(2)),
+        ("resource", json!({"target":"resource.demo.pool"})),
+        ("castWithSlots", json!(true)),
+    ] {
+        let mut malformed = grant.clone();
+        malformed[field] = invalid;
+        assert!(!validate(malformed).is_empty(), "{field}");
+    }
+}

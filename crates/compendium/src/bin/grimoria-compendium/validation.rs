@@ -6,7 +6,7 @@ use std::{
 use grimoria_compendium::{
     Pack, ValidationError,
     archive::{MAX_ARCHIVE_BYTES, decode_archive, verify_assets},
-    parse_pack, validate_relations,
+    parse_pack, validate_relations, validate_ritual_grants,
 };
 use serde_json::Value;
 
@@ -139,6 +139,7 @@ pub fn validate(pack: &Pack, available: &[Pack]) -> Vec<ValidationError> {
         pending.push(Visit::Leave(id));
 
         let mut external = BTreeMap::new();
+        let mut rituals = BTreeSet::new();
         let mut children = Vec::new();
         for (index, dependency) in pack.manifest.dependencies.iter().enumerate() {
             let requirement = format!("{prefix}/manifest/dependencies/{index}");
@@ -155,6 +156,9 @@ pub fn validate(pack: &Pack, available: &[Pack]) -> Vec<ValidationError> {
                 continue;
             };
             for entry in &release.entries {
+                if entry.kind == "spell" && entry.data["ritual"] == true {
+                    rituals.insert(entry.id.as_str());
+                }
                 if external
                     .insert(entry.id.clone(), entry.kind.clone())
                     .is_some()
@@ -176,6 +180,7 @@ pub fn validate(pack: &Pack, available: &[Pack]) -> Vec<ValidationError> {
         diagnostics.extend(
             validate_relations(pack, &external)
                 .into_iter()
+                .chain(validate_ritual_grants(pack, &rituals))
                 .map(|mut issue| {
                     issue.path = format!("{prefix}{}", issue.path);
                     issue

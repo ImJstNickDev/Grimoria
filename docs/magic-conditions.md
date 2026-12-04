@@ -20,6 +20,9 @@ Il giocatore può indicare sé stesso, un partecipante visibile o una descrizion
 
 Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel libro anche quando la preparazione ordinaria non lo comprende. Il giocatore attesta il tempo aggiuntivo trascorso al tavolo. Una bacchetta con cariche proprie indica i livelli autorizzati e i rispettivi costi. I materiali con valore minimo si verificano sul bene, senza addebitare quel valore al portamonete.
 
+Anche un privilegio acquisito può concedere un rituale specifico. In quel caso il dialogo propone soltanto il rituale al livello base. Aggiungi i dieci minuti al tempo ordinario e usa le componenti richieste dalla fonte. Puoi registrare l’inizio per mantenere la concentrazione durante il lancio oppure attestare il tempo già trascorso al tavolo. Una fonte che omette la caratteristica di lancio lascia vuoti il modificatore e la CD.
+
+
 Per un materiale consumato al termine dell’effetto o in un uso successivo, il registro conserva quantità e istanza scelte anche nella sessione seguente. Quando avviene l’evento, apri il lancio e conferma il consumo. Il server verifica la disponibilità attuale e registra una sola spesa. Per un rituale ripetuto il cui materiale si consuma al termine dell’intera sequenza, attesta il completamento soltanto all’ultimo lancio. La disponibilità del materiale viene controllata a ogni lancio.
 
 Quando l’incantesimo richiede più materiali, il dettaglio mostra il valore e la quantità di ciascuno. Un lancio con materiali per destinatario comprende già il lanciatore. Aggiungi ogni altra persona singolarmente. Per esempio, con due destinatari e due componenti diverse servono due esemplari di ciascuna. Seleziona le istanze collegate all’inventario e attesta al tavolo le parti prive di un riferimento. Il server ricontrolla tutte le quantità prima di consumare materiali e slot. Un consumo facoltativo a fine effetto compare nel registro solo se scelto al lancio.

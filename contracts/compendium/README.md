@@ -124,3 +124,7 @@ Una modalità `itemCasting` può fissare `targetScope: "self"`. In quel caso si 
 
 
 Per un oggetto che usa la caratteristica di lancio del portatore, `itemCasting[].abilitySource` accetta `"wielder"`. La fonte offre una scelta per ciascuna caratteristica acquisita con una capacità di lancio propria. La CD usa 8 + competenza + modificatore, l’attacco competenza + modificatore. In assenza di caratteristica si applica modificatore zero. Per una scheda trascritta il giocatore attesta questo dato al tavolo. La scelta resta associata all’intenzione di lancio.
+
+### Rituali concessi da un privilegio
+
+Una concessione può dichiarare `ritualOnly: true`, `castWithSlots: false`, il bersaglio e la normale policy delle componenti. Il Compendium controlla il contrassegno rituale dell’incantesimo nella release esatta, anche per tutte le alternative di `targetChoice`. La caratteristica può essere omessa se la fonte tace. Il ramo rituale usa il livello base, aggiunge dieci minuti al tempo di lancio e non accetta risorse, livelli gratuiti o scaling del costo.

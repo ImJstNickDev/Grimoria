@@ -32,6 +32,7 @@ LEFT JOIN grimoria.catalog_relations cost ON (cost.release_id,cost.entry_id)=(e.
 LEFT JOIN grimoria.catalog_relations scope ON (scope.release_id,scope.entry_id)=(e.release_id,e.entry_id)
     AND scope.kind=e.path||'/class/target'
 WHERE grimoria.catalog_entry_visible($3,$4,$5,sp.release_id,sp.entry_id,sp.visibility)
+AND (e.definition->>'ritualOnly' IS DISTINCT FROM 'true' OR sp.entry #> '{data,ritual}' = 'true'::jsonb)
 AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries current WHERE current.campaign_id=$3 AND current.entry_id=sp.entry_id
     AND NOT grimoria.catalog_entry_visible($3,$4,$5,current.release_id,current.entry_id,current.visibility))
 ORDER BY e.release_id,e.entry_id,e.path,e.target_group,e.target_entry_id

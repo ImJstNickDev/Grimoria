@@ -512,6 +512,9 @@ impl Alternative {
                 })
                 .collect();
         }
+        if self.detail["ritualOnly"] == true {
+            return vec![(Mode::Ritual, base, None, 0)];
+        }
         let mut out = Vec::new();
         if self.pool.is_some()
             || self.detail.get("resource").is_none()

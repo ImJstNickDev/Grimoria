@@ -1341,3 +1341,90 @@ async fn an_item_can_limit_one_of_its_spells_to_its_wearer(db: PgPool) {
         assert_eq!(chosen["option"]["saveDc"], profile["saveDc"]);
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_ritual_granted_by_a_feature_requires_time_and_never_uses_an_ordinary_slot(db: PgPool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 15).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let spell = "spell.phb-2024.fixture-vigil";
+    let source = "feature.phb-2024.fixture-tradition";
+    let grant = json!({"version":1,"ritualOnly":true,"target":spell,"minLevel":1,"edition":"2014","castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"});
+    catalog
+        .entry(
+            &db,
+            source,
+            "feature",
+            1,
+            json!({"spellGrants":[grant]}),
+            true,
+        )
+        .await;
+    catalog
+        .entry(
+            &db,
+            spell,
+            "spell",
+            1,
+            json!({"level":2,"ritual":true,"castingTime":{"amount":1,"unit":"action"},
+        "components":{"verbal":true},"duration":{"kind":"instantaneous"},"range":{"kind":"self"}}),
+            true,
+        )
+        .await;
+    catalog.pin(&db, &table, character, source, 1).await;
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/spellGrants/0/target',$1,$3)")
+        .bind(catalog.release).bind(source).bind(spell).execute(&db).await.unwrap();
+    let pool = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2,state=state||$3 WHERE character_id=$1")
+        .bind(character).bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference(source,1)}}]}))
+        .bind(json!({"level":3,"resources":[{"id":pool,"kind":"spellSlot","slotLevel":2,"current":1,"maximum":1}]}))
+        .execute(&db).await.unwrap();
+    let route = format!("/characters/{character}/magic");
+    let (status, opts) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{route}/options"),
+            Some(&json!({"spell":reference(spell,1)})),
+        )
+        .await;
+    assert_eq!(status, 200, "{opts}");
+    let options = opts["options"].as_array().unwrap();
+    assert_eq!(options.len(), 1, "{opts}");
+    assert_eq!(options[0]["mode"], "ritual");
+    assert_eq!(options[0]["additionalCastingMinutes"], 10);
+    assert_eq!(options[0]["cost"], 0);
+    assert!(options[0]["ability"].is_null());
+    let choice = json!({"spell":reference(spell,1),"source":reference(source,1),"mode":"ritual","level":2,"attestations":{"voice":true}});
+    let (_, preview) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{route}/preview"),
+            Some(&json!({"selection":choice})),
+        )
+        .await;
+    assert_eq!(preview["ready"], false, "{preview}");
+    assert_eq!(preview["longCasting"]["canBegin"], true, "{preview}");
+    let mut attested = choice;
+    attested["attestations"]["ritualTime"] = json!(true);
+    let send = async |op: Value| {
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("{route}/commands"),
+                Some(&op),
+            )
+            .await
+    };
+    let cmd = |op| json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,"expectedSessionId":table.session,"expectedMembershipEpoch":opts["membershipEpoch"],"operation":op});
+    let (_,intent)=send(cmd(json!({"kind":"prepare","selection":attested,"expectedTurn":null,"expectedConcentrationId":null}))).await;
+    let confirm = cmd(json!({"kind":"confirm","intentId":intent["intentId"],"intentRevision":1}));
+    let (status, result) = send(confirm.clone()).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(send(confirm).await.1, result);
+    let balance:i32=sqlx::query_scalar("SELECT (state #>> '{resources,0,current}')::integer FROM grimoria.character_sheets WHERE character_id=$1").bind(character).fetch_one(&db).await.unwrap();
+    assert_eq!(balance, 1);
+}

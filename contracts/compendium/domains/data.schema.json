@@ -5639,6 +5639,7 @@
           "pattern": "^[a-z][a-z0-9-]*$",
           "maxLength": 120
         },
+        "ritualOnly": {"const": true},
         "targetScope": {
           "const": "self"
         },
@@ -5736,10 +5737,15 @@
       "allOf": [
         {"oneOf":[{"required":["target"]},{"required":["targetChoice"]}]}
       ],
-      "oneOf": [
-        {"required": ["ability"]},
-        {"required": ["abilityChoice"]}
-      ],
+      "if": {"required": ["ritualOnly"]},
+      "then": {
+        "properties": {"castWithSlots": {"const": false}},
+        "not": {"anyOf": [
+          {"required": ["ability", "abilityChoice"]},
+          {"required": ["freeLevel"]}, {"required": ["resource"]}, {"required": ["scaling"]}
+        ]}
+      },
+      "else": {"oneOf": [{"required": ["ability"]}, {"required": ["abilityChoice"]}]},
       "dependentRequired": {"scaling": ["class", "resource"]},
       "additionalProperties": false
     },
