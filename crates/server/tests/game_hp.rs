@@ -1494,3 +1494,6 @@ async fn runtime_wild_resurgence_and_catalog_charges_keep_limits_and_sources(db:
 
 #[path = "game_hp/offense.rs"]
 mod offense;
+
+#[path = "game_hp/effects.rs"]
+mod effects;

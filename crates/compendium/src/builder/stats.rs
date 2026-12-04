@@ -341,14 +341,7 @@ fn apply_stat_modifiers(
             }
             stat.unit.get_or_insert_with(|| unit.clone());
         }
-        let next = match modifier.operation {
-            ModifierOperation::Set => modifier.value,
-            ModifierOperation::Add => stat.value + modifier.value,
-            ModifierOperation::Multiply => stat.value * modifier.value,
-            ModifierOperation::Minimum => stat.value.max(modifier.value),
-            ModifierOperation::Maximum => stat.value.min(modifier.value),
-            ModifierOperation::Advantage | ModifierOperation::Disadvantage => stat.value,
-        };
+        let next = modifier_value(stat.value, modifier.operation, modifier.value);
         if !next.is_finite() {
             diagnostics.push(Diagnostic::new(
                 &path,
@@ -390,6 +383,30 @@ fn apply_stat_modifiers(
                 "La correzione richiede un numero finito.",
             ));
         }
+    }
+}
+
+fn modifier_value(value: f64, operation: ModifierOperation, amount: f64) -> f64 {
+    match operation {
+        ModifierOperation::Set => amount,
+        ModifierOperation::Add => value + amount,
+        ModifierOperation::Multiply => value * amount,
+        ModifierOperation::Minimum => value.max(amount),
+        ModifierOperation::Maximum => value.min(amount),
+        ModifierOperation::Advantage | ModifierOperation::Disadvantage => value,
+    }
+}
+
+impl DerivedValue {
+    /// Temporary effects extend the already derived value. A final DM override
+    /// keeps precedence, but the suppressed contribution remains inspectable.
+    pub fn apply_runtime_contribution(&mut self, mut change: Contribution) {
+        let next = modifier_value(self.value, change.operation, change.amount);
+        change.applied = self.override_value.is_none() && next.is_finite();
+        if change.applied {
+            self.value = next;
+        }
+        self.contributions.push(change);
     }
 }
 
@@ -1702,6 +1719,56 @@ mod tests {
             "Trascrizione"
         );
         assert_eq!(stats.values["ability.con.modifier"].value, 3.0);
+    }
+
+    #[test]
+    fn bardic_inspiration_capacity_uses_qualified_grant_and_charisma() {
+        for (pack, feature) in [
+            (
+                "official.phb-2014",
+                "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
+            ),
+            (
+                "official.phb-2024",
+                "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
+            ),
+        ] {
+            let mut entry = catalog_entry(pack, feature, serde_json::json!({}));
+            entry.reference.pack_version = "1.3.0".into();
+            entry.reference.revision = 3;
+            let grant = AppliedGrant {
+                source: entry.reference.clone(),
+                level: 1,
+                also_granted_by: Vec::new(),
+                benefit: Benefit::Entry { entry: entry.reference.clone(), quantity: 1 },
+            };
+            let rows = [entry];
+            let catalog = Catalog::new(&rows);
+            let evaluate = |charisma, grants| {
+                let abilities = evaluate_abilities(&assignment(
+                    AbilityMethod::PhysicalRolls,
+                    [10, 10, 10, 10, 10, charisma],
+                ));
+                derive_statistics(
+                    &catalog,
+                    &BuilderInput::default(),
+                    Some(&abilities),
+                    ProgressionStatsInput { classes: &[], baseline: 0 },
+                    None,
+                    grants,
+                    &BTreeMap::new(),
+                )
+            };
+            for (charisma, expected) in [(7, 1), (18, 4)] {
+                let stats = evaluate(charisma, std::slice::from_ref(&grant));
+                assert_eq!(stats.resources.len(), 1);
+                let resource = &stats.resources[0];
+                assert_eq!(resource.key, feature);
+                assert_eq!(resource.entry.as_ref(), Some(&rows[0].reference));
+                assert_eq!(resource.maximum, expected);
+            }
+            assert!(evaluate(18, &[]).resources.is_empty());
+        }
     }
 
     #[test]

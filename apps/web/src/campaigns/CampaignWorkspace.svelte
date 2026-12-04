@@ -13,6 +13,7 @@
   import { api } from '../ui/api';
   import HorizontalNavigation from '../ui/HorizontalNavigation.svelte';
   import Icon from '../ui/Icon.svelte';
+  import DeclareRest from '../game/rest/DeclareRest.svelte';
   import GameplayPolicyForm from '../game/GameplayPolicyForm.svelte';
   import { createProfileDraftStore, profileDraftContext } from '../game/profile-draft';
   import CampaignAudit from './CampaignAudit.svelte';
@@ -44,6 +45,8 @@
   let assetsManagement = $state<boolean | null>(null);
   let density = $state<'comfortable' | 'compact'>('comfortable');
   let currentPage = $state<CampaignPage>();
+  let charactersWorkspace = $state<ReturnType<typeof Characters>>();
+  const returnToCharacters = $derived(currentPage === 'characters' ? charactersWorkspace?.sheetReturnAction() : undefined);
   let preferActiveSheet = $state(true);
   let revision = $state(0);
   let loadError = $state('');
@@ -381,14 +384,18 @@
 <svelte:window onbeforeunload={beforeUnload} />
 <svelte:document onpointerdown={closeOutsideSecondaryNavigation} />
 
-<section class="campaign-workspace" bind:this={workspace} data-density={density}
+<section class="campaign-workspace" class:sheet-open={!!returnToCharacters} bind:this={workspace} data-density={density}
   style:--campaign-footer-space={playerFooterInFlow ? '0px' : `${playerFooterHeight}px`}
   data-pwa-update-blocked={dirty || confirmingEnd ? '' : undefined}
   data-builder-dirty={builderDirty ? '' : undefined}>
   {#if !dedicatedBuilder}
     <header class="campaign-header">
-      <button type="button" class="campaign-back campaign-directory-back" onclick={() => { if (canLeavePage()) onBack(); }}>
-        <Icon name="arrow-left" /><span>Tutte le campagne</span>
+      <button type="button" class="campaign-back campaign-directory-back" onclick={() => {
+        if (returnToCharacters) {
+          if (canLeavePage('characters')) void returnToCharacters();
+        } else if (canLeavePage()) onBack();
+      }}>
+        <Icon name="arrow-left" /><span>{returnToCharacters ? 'Tutti i personaggi' : 'Tutte le campagne'}</span>
       </button>
       {#if campaign}
         <div class="campaign-header-title">
@@ -450,6 +457,9 @@
             {/if}
           {/if}
         </section>
+        {#if campaign.role === 'dm' && builderAvailable && campaign.liveSession}
+          {#key campaign.liveSession.id}<DeclareRest {campaignId} {revision} onUpdate={updated} />{/key}
+        {/if}
         {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
       {/if}
     {/if}
@@ -461,7 +471,7 @@
     {#if campaign}
       {#if currentPage === 'characters' && people}
         <div bind:this={characterPanel}>
-          <Characters bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision}
+          <Characters bind:this={charactersWorkspace} bind:draft={characterDraft} bind:session={builderSession} {campaign} {people} {revision}
             {builderAvailable} {compendiumAvailable} bind:preferActiveSheet onUpdate={updated} />
         </div>
       {:else if currentPage === 'people' && people}

@@ -9,7 +9,7 @@ use axum::{
     routing::{delete, get, put},
 };
 use base64::{Engine as _, engine::general_purpose};
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Semaphore;
@@ -455,7 +455,7 @@ fn validate_upload(
         ));
     }
     if let Some(format) = format {
-        decode_image(&bytes, format)?;
+        decode_image(&bytes, format, false)?;
     } else if mime == "application/pdf" {
         if !has_pdf_structure(&bytes) {
             return Err(Problem::bad("Il file non è un PDF riconoscibile."));
@@ -469,16 +469,35 @@ fn validate_upload(
     Ok((name.to_owned(), media_type, bytes))
 }
 
-fn decode_image(bytes: &[u8], format: ImageFormat) -> Result<DynamicImage> {
+fn decode_image(bytes: &[u8], format: ImageFormat, orient: bool) -> Result<DynamicImage> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
     limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
     limits.max_alloc = Some(96 * 1024 * 1024);
-    reader.limits(limits);
-    reader
-        .decode()
-        .map_err(|_| Problem::bad("Immagine non valida o oltre 4096 × 4096 pixel."))
+    reader.limits(limits.clone());
+    let invalid = |_| Problem::bad("Immagine non valida o oltre 4096 × 4096 pixel.");
+    if !orient {
+        return reader.decode().map_err(invalid);
+    }
+    let mut decoder = reader.into_decoder().map_err(invalid)?;
+    let pixels = decoder.total_bytes();
+    limits.reserve(pixels).map_err(invalid)?;
+    decoder.set_limits(limits.clone()).map_err(invalid)?;
+    let orientation = decoder.orientation().map_err(invalid)?;
+    // Quarter-turns need a second pixel buffer after the decoder is dropped.
+    if matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    ) {
+        limits.reserve(pixels).map_err(invalid)?;
+    }
+    let mut image = DynamicImage::from_decoder(decoder).map_err(invalid)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 /// Decode and re-encode identity artwork so metadata such as an image title,
@@ -504,7 +523,7 @@ pub(super) async fn sanitize_illustration(media_type: &str, content: String) -> 
         if !(1..=MAX_BYTES).contains(&bytes.len()) {
             return Err(error());
         }
-        let image = decode_image(&bytes, format)?;
+        let image = decode_image(&bytes, format, true)?;
         let mut encoded = Cursor::new(Vec::new());
         image
             .write_to(&mut encoded, format)
@@ -580,4 +599,38 @@ fn disposition(name: &str, inline: bool) -> HeaderValue {
         "{kind}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
     ))
     .expect("disposition encoded as ASCII")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageEncoder, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+
+    #[tokio::test]
+    async fn portrait_preserves_exif_orientation_as_pixels_and_strips_metadata() {
+        let source = RgbImage::from_fn(64, 32, |x, _| {
+            if x < 32 {
+                Rgb([255, 0, 0])
+            } else {
+                Rgb([0, 0, 255])
+            }
+        });
+        let mut bytes = Vec::new();
+        let mut encoder = JpegEncoder::new(&mut bytes);
+        // Little-endian TIFF IFD with a single Orientation SHORT equal to 6 (90° clockwise).
+        let exif = b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00";
+        encoder.set_exif_metadata(exif.to_vec()).unwrap();
+        encoder.encode_image(&source).unwrap();
+        let safe = sanitize_illustration("image/jpeg", general_purpose::STANDARD.encode(bytes))
+            .await
+            .unwrap();
+        let mut decoder = ImageReader::with_format(Cursor::new(&safe), ImageFormat::Jpeg)
+            .into_decoder()
+            .unwrap();
+        assert!(decoder.exif_metadata().unwrap().is_none());
+        let image = DynamicImage::from_decoder(decoder).unwrap().to_rgb8();
+        assert_eq!(image.dimensions(), (32, 64));
+        assert!(image.get_pixel(16, 8)[0] > 220);
+        assert!(image.get_pixel(16, 56)[2] > 220);
+    }
 }

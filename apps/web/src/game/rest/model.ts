@@ -1,0 +1,140 @@
+import type { EntryRef } from '../../builder/api';
+import type { RuntimeConversion, RuntimeRest } from '../runtime-api';
+import type { HitPointContext, HitPointValues } from '../hp-model';
+
+export type RestKind = RuntimeRest;
+export type Requirement = {code: string; message: string; canOverride: boolean};
+export type Participant = {characterId: string; name: string; revision: number} & Record<RestKind, Requirement[]>;
+export type Selection = {characterId: string; expectedRevision: number; overrideReason?: string};
+export type Roster = Omit<HitPointContext, 'revision'> & {
+  participants: Participant[]; attestations: Record<RestKind, string[]>;
+};
+export const restName = {short: 'Riposo breve', long: 'Riposo lungo'};
+export type Balance = {resourceId: string; current: number; maximum: number};
+type Die = Balance & {faces: number};
+export type PreparedSpell = {reference: EntryRef; name:string; spellLevel:number};
+export type PreparationClass = {
+  class: EntryRef;
+  name: string;
+  capacity: number;
+  limit?: number;
+  prepared: PreparedSpell[];
+  candidates: PreparedSpell[];
+  alwaysPrepared: PreparedSpell[];
+};
+export type PreparationChange = {class:EntryRef; prepared:EntryRef[]};
+export type Choice =
+  | {kind: 'spendHitDice'; constitutionModifier: number; dice: Die[]}
+  | {kind: 'recoverHitDice'; limit: number; dice: Die[]}
+  | {kind: 'convertWildShape'; conversions: RuntimeConversion[]}
+  | {kind: 'meditateForKi'; source:EntryRef; resourceId:string; amount:number}
+  | {kind: 'recoverSorceryPoints'; source:EntryRef; resourceId:string; limit:number}
+  | {kind: 'recordPortent'; count: number; source: EntryRef}
+  | {kind: 'prepareSpells'; classes:PreparationClass[]}
+  | {kind: 'acknowledgePreparation'; sources: {reference: EntryRef; limit?: number}[]};
+export type Resolution =
+  | {kind: 'prepareSpells'; changes:PreparationChange[]}
+  | {kind: 'skip' | 'acknowledgePreparation' | 'meditateForKi'}
+  | {kind: 'spendHitDice'; rolls: {resourceId: string; result: number}[]}
+  | {kind: 'recoverHitDice'; allocations: {resourceId: string; amount: number}[]}
+  | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean}
+  | {kind: 'recoverSorceryPoints'; amount:number}
+  | {kind: 'recordPortent'; results: number[]};
+export const choiceName: Record<Choice['kind'], string> = {
+  spendHitDice: 'Tirare i Dadi Vita',
+  recoverHitDice: 'Recuperare Dadi Vita',
+  convertWildShape: 'Conversione di Forma Selvatica',
+  meditateForKi: 'Meditazione per il Ki',
+  recoverSorceryPoints: 'Recuperare Punti Stregoneria',
+  recordPortent: 'Portento',
+  prepareSpells: 'Preparare gli incantesimi',
+  acknowledgePreparation: 'Preparazione degli incantesimi',
+};
+export type Delta = {
+  resources?: Balance[]; hitPoints?: HitPointValues; wildShapeToSlotUsed?: boolean;
+  inspiration?: {available: boolean; excess: boolean}; portent?: number[];
+};
+export type Changes = {before: Delta; after: Delta};
+export type Preview = {changes: Changes; choices: Choice[]};
+export type DeclaredRest = {
+  restId: string; kind: RestKind; declaredAt: string; overrideReason?: string; changes: Changes;
+  choices: {id: string; choice: Choice | null; canResolve: boolean; canSkip: boolean}[];
+};
+export type CharacterRests = HitPointContext & Record<RestKind, Preview> & {
+  pending: DeclaredRest[]; requirements: Record<RestKind, Requirement[]>; attestations: Record<RestKind, string[]>;
+};
+
+export function declarationParticipants(
+  roster: Participant[], kind: RestKind, selected: string[], reasons: Record<string,string>, tableOverride = '',
+) {
+  const members: Selection[] = [];
+  for (const row of roster.filter(row => selected.includes(row.characterId))) {
+    const requirements = row[kind];
+    if (requirements.some(rule => !rule.canOverride)) return null;
+    const selection: Selection = {characterId: row.characterId, expectedRevision: row.revision};
+    if (requirements.length || tableOverride.trim()) {
+      const reason = tableOverride.trim() || reasons[row.characterId]?.trim();
+      if (!reason) return null;
+      selection.overrideReason = reason;
+    }
+    members.push(selection);
+  }
+  return members.length ? members : null;
+}
+
+export function physicalRolls(text: string, faces: number, maximum: number) {
+  if (!text.trim()) return [];
+  const tokens = text.trim().split(/[\s,]+/u);
+  const values = tokens.map(Number);
+  if (tokens.length > maximum || tokens.some(token => !/^\d+$/u.test(token))
+    || values.some(result => result < 1 || result > faces)) return null;
+  return values;
+}
+
+export function choiceResolution(choice: Choice, fields: Record<string,string>, confirmed = false): Resolution | null {
+  switch (choice.kind) {
+    case 'spendHitDice': {
+      const rolls = [];
+      for (const die of choice.dice) {
+        const results = physicalRolls(fields[die.resourceId] ?? '', die.faces, die.current);
+        if (!results) return null;
+        for (const result of results) rolls.push({resourceId:die.resourceId, result});
+      }
+      return rolls.length ? {kind:choice.kind, rolls} : null;
+    }
+    case 'recoverHitDice': {
+      const allocations = [];
+      let total = 0;
+      for (const die of choice.dice) {
+        const amount = Number(fields[die.resourceId] ?? 0);
+        if (!Number.isInteger(amount) || amount < 0 || amount > die.maximum - die.current) return null;
+        if (amount) allocations.push({resourceId:die.resourceId, amount});
+        total += amount;
+      }
+      return total && total <= choice.limit ? {kind:choice.kind, allocations} : null;
+    }
+    case 'recoverSorceryPoints': {
+      const amount = Number(fields.amount);
+      return Number.isInteger(amount) && amount >= 1 && amount <= choice.limit ? {kind:choice.kind,amount} : null;
+    }
+    case 'recordPortent': {
+      const results = physicalRolls(fields.portent ?? '', 20, choice.count);
+      return results?.length === choice.count ? {kind:choice.kind, results} : null;
+    }
+    case 'convertWildShape': {
+      const option = choice.conversions.find(c => c.fromResourceId === fields.from);
+      if (!option || (option.id === 'slotToWildShape' && !confirmed)) return null;
+      return {kind:choice.kind, conversionId:option.id, fromResourceId:option.fromResourceId, confirmTurn:confirmed};
+    }
+    case 'prepareSpells': return null;
+    case 'meditateForKi':
+    case 'acknowledgePreparation': return {kind:choice.kind};
+  }
+}
+
+export function validPreparation(previous: string[], selected: string[], capacity: number, limit?: number) {
+  if (selected.length !== capacity || new Set(selected).size !== selected.length) return false;
+  if (limit == null) return true;
+  return selected.filter(key => !previous.includes(key)).length <= limit
+    && previous.filter(key => !selected.includes(key)).length <= limit;
+}

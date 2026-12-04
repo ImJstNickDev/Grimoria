@@ -47,6 +47,8 @@ export type RuntimeConversion = {
 };
 export type RuntimeView = HitPointContext & {
   resources: RuntimeResource[];
+  portent: number[];
+  preparedSpells: {class:EntryRef; prepared:EntryRef[]}[];
   inspiration: {
     available: boolean; excess: boolean; source?: EntryRef;
     origin?: 'dungeonMaster' | 'resourceful' | 'assignment'; recipients: {id: string; name: string}[];

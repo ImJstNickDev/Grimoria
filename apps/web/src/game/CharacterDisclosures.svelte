@@ -18,8 +18,6 @@
   type Grant = {field: Field} & Audience;
   type Disclosures = {availableFields: Field[]; grants: Grant[]; illustrationToken: string | null; membershipEpoch: string};
   const groupLabel = 'Personaggi attivi';
-  const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
-  const imageLimit = 5 * 1024 * 1024;
   const id = $props.id();
   const requests = latestRequest();
   const characterPath = $derived(`${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}`);
@@ -29,11 +27,6 @@
   let field = $state<Field>('name');
   let recipient = $state('');
   let fieldSelect = $state<HTMLSelectElement>();
-  let imageInput = $state<HTMLInputElement>();
-  let uploadTrigger = $state<HTMLButtonElement>();
-  let removeTrigger = $state<HTMLButtonElement>();
-  let confirmButton = $state<HTMLButtonElement>();
-  let pendingRemoval = $state<{token: string; membershipEpoch: string} | null>(null);
   let reading = $state(false);
   let writing = $state(false);
   let problem = $state('');
@@ -41,7 +34,6 @@
   let notice = $state('');
   let disposed = false;
 
-  const hasImage = $derived(Boolean(view?.illustrationToken));
   const activeGrants = $derived((view?.grants ?? []).flatMap(grant => {
     const label = grant.audience === 'campaign' ? groupLabel : targets.find(target => target.id === grant.targetId)?.label;
     return label ? [{grant, label, key: `${grant.field}:${grant.audience === 'campaign' ? 'campaign' : grant.targetId}`}] : [];
@@ -53,7 +45,6 @@
   function accept(next: Disclosures) {
     if (view && view.membershipEpoch !== next.membershipEpoch) {
       recipient = '';
-      pendingRemoval = null;
     }
     if (field === 'illustration' && view?.illustrationToken !== next.illustrationToken) recipient = '';
     view = next;
@@ -70,7 +61,6 @@
     } catch (error) {
       if (!request.current()) return;
       view = null;
-      pendingRemoval = null;
       loadProblem = campaignError(error, 'Impossibile leggere le rivelazioni del personaggio.');
     } finally {
       if (request.current()) reading = false;
@@ -127,121 +117,14 @@
     void changeGrant('PUT', {field, ...audience});
   }
 
-  function readImage(file: File) {
-    return new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-  }
-
-  async function saveImage(file: File | null, expectedToken: string | null, expectedMembershipEpoch: string) {
-    if (!view || writing || reading || (!file && !expectedToken)) return;
-    writing = true;
-    problem = '';
-    notice = '';
-    try {
-      const body = {protocolVersion: 1, commandId: newCommandId(), expectedToken, expectedMembershipEpoch};
-      if (file) {
-        const content = await readImage(file);
-        if (disposed) return;
-        await api<{url: string}>(`${characterPath}/illustration`, {
-          method: 'PUT', body: {...body, mediaType: file.type, content},
-        });
-      } else {
-        await api<void>(`${characterPath}/illustration`, {method: 'DELETE', body});
-      }
-      if (disposed) return;
-      pendingRemoval = null;
-      await load();
-      if (disposed) return;
-      notice = file ? 'Illustrazione caricata.' : 'Illustrazione rimossa.';
-      onUpdate();
-    } catch (error) {
-      if (disposed) return;
-      const status = errorStatus(error);
-      if (status === 409) {
-        pendingRemoval = null;
-        problem = 'L’illustrazione è cambiata. Controlla il profilo e riprova.';
-      } else {
-        problem = status === 413 ? 'L’illustrazione supera 5 MiB.'
-          : campaignError(error, file ? 'Impossibile caricare l’illustrazione.' : 'Impossibile rimuovere l’illustrazione.');
-      }
-      if ([401, 403, 404, 409].includes(status ?? 0)) onUpdate();
-    } finally {
-      if (!disposed) {
-        writing = false;
-        if (!file && notice) {
-          await tick();
-          uploadTrigger?.focus({preventScroll: true});
-        }
-      }
-    }
-  }
-
-  function chooseImage(event: Event & {currentTarget: HTMLInputElement}) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = '';
-    if (!file) return;
-    if (!imageTypes.includes(file.type) || file.size === 0 || file.size > imageLimit) {
-      notice = '';
-      problem = 'Scegli un’immagine PNG, JPEG o WebP fino a 5 MiB.';
-      return;
-    }
-    if (view) void saveImage(file, view.illustrationToken, view.membershipEpoch);
-  }
-
-  async function askRemoval() {
-    if (!view?.illustrationToken) return;
-    pendingRemoval = {token: view.illustrationToken, membershipEpoch: view.membershipEpoch};
-    await tick();
-    confirmButton?.focus();
-  }
-
-  async function cancelRemoval() {
-    pendingRemoval = null;
-    await tick();
-    removeTrigger?.focus({preventScroll: true});
-  }
 </script>
 
 <details class="builder-card builder-details disclosures" bind:open
-  data-pwa-update-blocked={writing || pendingRemoval ? '' : undefined} data-builder-writing={writing ? '' : undefined}>
+  data-pwa-update-blocked={writing ? '' : undefined} data-builder-writing={writing ? '' : undefined}>
   <summary>Rivelazioni</summary>
   {#if open}
     <div class="disclosure-body" aria-busy={writing}>
       {#if view}
-        <section class="portrait-controls" aria-labelledby={id + '-image'}>
-          <h4 id={id + '-image'}>Illustrazione</h4>
-          <p class="campaign-muted" id={id + '-file-help'}>PNG, JPEG o WebP fino a 5 MiB. Ogni nuova illustrazione parte privata.</p>
-          <input type="file" hidden aria-label="Carica illustrazione" accept={imageTypes.join(',')} bind:this={imageInput}
-            disabled={writing || pendingRemoval !== null} onchange={chooseImage} />
-          <div class="campaign-actions">
-            <button type="button" bind:this={uploadTrigger} aria-describedby={id + '-file-help'}
-              disabled={writing || pendingRemoval !== null} aria-disabled={reading || undefined}
-              onclick={() => { if (!reading) imageInput?.click(); }}>
-              {hasImage ? 'Sostituisci illustrazione' : 'Carica illustrazione'}
-            </button>
-            {#if hasImage && !pendingRemoval}
-              <button type="button" class="campaign-danger" disabled={reading || writing} bind:this={removeTrigger} onclick={askRemoval}>
-                Rimuovi illustrazione
-              </button>
-            {/if}
-          </div>
-          {#if pendingRemoval}
-            <div class="campaign-inline">
-              <p>Rimuovere l’illustrazione e revocare le sue rivelazioni?</p>
-              <div class="campaign-actions">
-                <button type="button" class="campaign-danger" bind:this={confirmButton} disabled={reading || writing} onclick={() => pendingRemoval && saveImage(null, pendingRemoval.token, pendingRemoval.membershipEpoch)}>
-                  Conferma rimozione
-                </button>
-                <button type="button" disabled={writing} onclick={cancelRemoval}>Annulla</button>
-              </div>
-            </div>
-          {/if}
-        </section>
-
         {#if targets.length && view.availableFields.length}
           <form class="campaign-form reveal-form" onsubmit={reveal}>
             <div class="campaign-form-columns">
@@ -305,12 +188,12 @@
     min-block-size: var(--control-min);
   }
 
-  .disclosure-body, .portrait-controls {
+  .disclosure-body {
     display: grid;
     gap: .75rem;
   }
 
-  .portrait-controls, .reveal-form {
+  .reveal-form {
     padding-block: .75rem;
     border-block-end: 1px solid var(--border);
   }

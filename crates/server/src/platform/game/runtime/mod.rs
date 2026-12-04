@@ -27,14 +27,19 @@ use crate::platform::{
 
 mod offense;
 mod resources;
+mod rest;
+mod rest_rules;
 use offense::Favorite;
 use resources::{BalanceChange, Conversion, ConversionId, Pool, active_capability, same_reference};
+pub(super) use rest::{RestHistoryVisibility, rest_history_visibility};
 
 pub(super) fn routes() -> Router<PgPool> {
-    Router::new().route(
-        "/api/v1/campaigns/{campaign}/characters/{character}/runtime",
-        get(view).post(command),
-    )
+    Router::new()
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/runtime",
+            get(view).post(command),
+        )
+        .merge(rest::routes())
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -59,6 +64,8 @@ struct PrivateState {
     inspiration: Option<InspirationGrant>,
     excess_inspiration: Option<InspirationGrant>,
     wild_shape_to_slot_used: bool,
+    sorcerous_restoration_used: bool,
+    portent: Vec<u8>,
     favorites: BTreeSet<String>,
 }
 
@@ -256,6 +263,8 @@ struct View {
     session_id: Option<Uuid>,
     resources: Vec<Pool>,
     inspiration: InspirationView,
+    portent: Vec<u8>,
+    prepared_spells: Vec<rest_rules::PreparedSpells>,
     favorites: Vec<Favorite>,
     eligible_favorites: Vec<Favorite>,
     conversions: Vec<Conversion>,
@@ -293,8 +302,10 @@ async fn view(
         Vec::new()
     };
     let wild_resurgence = active_capability(&sheet.report, &references, resources::WILD_RESURGENCE);
+    let rest_conversion_pending = wild_resurgence.is_some()
+        && rest::pending_resource_choice(&mut tx, campaign, &sheet, None).await?;
     let conversions = wild_resurgence
-        .filter(|_| permissions.runtime[&RuntimeAction::Convert])
+        .filter(|_| permissions.runtime[&RuntimeAction::Convert] && !rest_conversion_pending)
         .map(|source| resources::conversions(&resources, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
     let has_resourceful =
@@ -319,14 +330,22 @@ async fn view(
             origin: private.inspiration.map(|grant| grant.origin),
             recipients,
         },
+        portent: if rest_rules::portent_count(&sheet, &references).is_some() {
+            private.portent
+        } else {
+            Vec::new()
+        },
+        prepared_spells: rest_rules::prepared_spells(&sheet, &references),
         favorites,
         eligible_favorites,
         conversions,
         can_reset_conversion: permissions.runtime[&RuntimeAction::CorrectResource]
             && wild_resurgence.is_some()
-            && private.wild_shape_to_slot_used,
+            && private.wild_shape_to_slot_used
+            && !rest_conversion_pending,
         can_grant_resourceful: permissions.runtime[&RuntimeAction::GrantInspiration]
-            && has_resourceful,
+            && has_resourceful
+            && !rest::has_recorded_long_rest(&mut tx, campaign, sheet.character_id).await?,
         capabilities: permissions.runtime,
     };
     tx.commit().await?;
@@ -467,6 +486,34 @@ async fn command(
         ));
     }
 
+    if matches!(
+        input.operation,
+        Operation::Convert { .. } | Operation::ResetConversion
+    ) && rest::pending_resource_choice(&mut tx, campaign, &sheet, None).await?
+    {
+        return Err(Problem::conflict(
+            "Completa o salta la conversione dalla sezione del riposo.",
+        ));
+    }
+    if let Operation::SpendResource { resource_id, .. }
+    | Operation::RecoverResource { resource_id, .. } = input.operation
+        && rest::pending_resource_choice(&mut tx, campaign, &sheet, Some(resource_id)).await?
+    {
+        return Err(Problem::conflict(
+            "Questa risorsa sarà disponibile dopo aver risolto la relativa scelta del riposo.",
+        ));
+    }
+    if matches!(
+        input.operation,
+        Operation::GrantInspiration {
+            from_resourceful: true
+        }
+    ) && rest::has_recorded_long_rest(&mut tx, campaign, character).await?
+    {
+        return Err(Problem::conflict(
+            "La concessione di Intraprendente viene registrata dal riposo lungo.",
+        ));
+    }
     let mut private = read_private(&mut tx, character).await?;
     // Only the operation touching two sheets can change another character.
     // The pair of events keeps both histories private and uses the same receipt.
@@ -667,10 +714,14 @@ async fn apply(
                 return Err(Problem::conflict("La conversione è già disponibile."));
             }
             private.wild_shape_to_slot_used = false;
-            if let Some((before, after)) = resources::remove_temporary_slot(&mut sheet.state) {
+            let (before, after): (Vec<_>, Vec<_>) =
+                resources::settle_created_slots(&mut sheet.state)
+                    .into_iter()
+                    .unzip();
+            if !before.is_empty() {
                 Ok(Mutation::Resources {
-                    before,
-                    after,
+                    before: json!({"wildShapeToSlotUsed":true,"resources":before}),
+                    after: json!({"wildShapeToSlotUsed":false,"resources":after}),
                     update_private: true,
                 })
             } else {

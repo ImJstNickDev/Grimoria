@@ -7,6 +7,7 @@ pub mod hit_points;
 mod model;
 mod price_numbers;
 mod relations;
+pub mod rests;
 
 use std::collections::BTreeSet;
 use std::sync::LazyLock;

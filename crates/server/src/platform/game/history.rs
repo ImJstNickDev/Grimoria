@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use axum::{
     Json,
     extract::{Path, Query, State, rejection::QueryRejection},
@@ -9,7 +11,10 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{GameActor, Problem, Result, Tx, begin};
+use super::{
+    GameActor, Problem, Result, Tx, begin,
+    runtime::{RestHistoryVisibility, rest_history_visibility},
+};
 
 pub(crate) enum DisclosureAudience {
     Campaign,
@@ -240,6 +245,34 @@ pub(super) async fn list(
     } else {
         None
     };
+    if !actor.is_dm {
+        let characters: BTreeSet<_> = rows
+            .iter()
+            .filter(|row| row.kind.starts_with("rest."))
+            .filter_map(|row| row.character_id)
+            .collect();
+        let mut visibility = BTreeMap::<Uuid, RestHistoryVisibility>::new();
+        for character in characters {
+            if let Some(scope) =
+                rest_history_visibility(&mut tx, campaign, &actor, character).await?
+            {
+                visibility.insert(character, scope);
+            }
+        }
+        let redacted = RestHistoryVisibility::default();
+        for row in &mut rows {
+            if row.kind.starts_with("rest.") {
+                let scope = row
+                    .character_id
+                    .and_then(|id| visibility.get(&id))
+                    .unwrap_or(&redacted);
+                if let Some(before) = &mut row.before {
+                    scope.filter(before);
+                }
+                scope.filter(&mut row.after);
+            }
+        }
+    }
     tx.commit().await?;
     Ok(Json(Page {
         events: rows.into_iter().map(EventView::from).collect(),

@@ -30,6 +30,7 @@ SELECT m.account_id, m.role,
     CASE WHEN scope.full_sheet OR grants.illustration
         THEN '/api/v1/campaigns/' || m.campaign_id::text || '/people/illustrations/' || illustration.token
         END AS character_illustration_url,
+    CASE WHEN scope.full_sheet THEN illustration.focal_point END AS character_illustration_focus,
     grimoria.character_reveal_target(c.reveal_target_id, m.joined_at) AS reveal_target_id
 FROM viewer
 JOIN grimoria.memberships m ON m.campaign_id = $1 AND m.revoked_at IS NULL

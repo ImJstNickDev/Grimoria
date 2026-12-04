@@ -141,6 +141,10 @@
     session.view = next;
   }
 
+  export function sheetReturnAction() {
+    return view?.type === 'sheet' ? listView : undefined;
+  }
+
   async function listView(unavailable = false) {
     profileDrafts?.clear();
     preferActiveSheet = false;
@@ -269,7 +273,7 @@
 {:else if view?.type === 'sheet'}
   {#key view.id}
     <SheetWorkspace campaignId={campaign.id} characterId={view.id} accountId={people.viewerAccountId} {isDm} {revision} {people}
-      onBack={() => listView()} onUpdate={onUpdate} />
+      onUpdate={onUpdate} />
   {/key}
 {:else}
 <div class="campaign-stack" data-pwa-update-blocked={archiveId !== null || opening !== null ? '' : undefined}

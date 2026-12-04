@@ -21,6 +21,7 @@ use crate::platform::{
 };
 
 const UPDATED: &str = "character.illustration.updated";
+const REFRAMED: &str = "character.illustration.reframed";
 const REMOVED: &str = "character.illustration.removed";
 
 pub(super) fn routes() -> Router<PgPool> {
@@ -33,6 +34,7 @@ pub(super) fn routes() -> Router<PgPool> {
             "/api/v1/campaigns/{campaign}/characters/{character}/illustration",
             get(private_illustration)
                 .put(upload.layer(DefaultBodyLimit::max(assets::MAX_UPLOAD_BODY)))
+                .patch(reframe)
                 .delete(remove),
         )
 }
@@ -44,6 +46,8 @@ struct Upload {
     command_id: Uuid,
     expected_membership_epoch: Uuid,
     expected_token: Option<Uuid>,
+    focal_point: Option<[i16; 2]>,
+    expected_focal_point: Option<[i16; 2]>,
     media_type: String,
     content: String,
 }
@@ -60,6 +64,10 @@ struct Remove {
 #[derive(Serialize)]
 struct Illustration {
     url: Option<String>,
+    #[serde(rename = "focalPoint")]
+    focal_point: Option<Vec<i16>>,
+    #[serde(rename = "membershipEpoch")]
+    membership_epoch: Uuid,
 }
 
 fn url(campaign: Uuid, token: Uuid) -> String {
@@ -68,6 +76,116 @@ fn url(campaign: Uuid, token: Uuid) -> String {
 
 fn stale() -> Problem {
     Problem::conflict("L’illustrazione è cambiata. Aggiorna la scheda.")
+}
+
+fn validate_focus(point: [i16; 2]) -> Result<()> {
+    if point.into_iter().all(|v| (0..=100).contains(&v)) {
+        Ok(())
+    } else {
+        Err(Problem::bad(
+            "Il punto focale deve rientrare nell’immagine.",
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Reframe {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_membership_epoch: Uuid,
+    expected_token: Uuid,
+    expected_focal_point: Option<[i16; 2]>,
+    focal_point: [i16; 2],
+}
+
+async fn reframe(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<Reframe>, JsonRejection>,
+) -> Result<StatusCode> {
+    let (mut tx, actor) = game::begin(&pool, &headers, campaign).await?;
+    disclosure::lock_owned(&mut tx, campaign, character, &actor).await?;
+    let Json(input) = input.map_err(|_| Problem::bad("Punto focale non valido."))?;
+    game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    validate_focus(input.focal_point)?;
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    let fingerprint = (
+        character,
+        input.expected_token,
+        input.expected_focal_point,
+        input.focal_point,
+    );
+    if game::reserve(&mut tx, campaign, &actor, &meta, REFRAMED, &fingerprint)
+        .await?
+        .is_none()
+    {
+        update_focus(
+            &mut tx,
+            &actor,
+            campaign,
+            character,
+            &meta,
+            input.expected_token,
+            input.expected_focal_point.as_ref().map(|p| p.as_slice()),
+            input.focal_point,
+        )
+        .await?;
+        game::complete(&mut tx, campaign, &actor, &meta, &true).await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_focus(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &GameActor,
+    campaign: Uuid,
+    character: Uuid,
+    meta: &CommandMeta,
+    token: Uuid,
+    old: Option<&[i16]>,
+    point: [i16; 2],
+) -> Result<()> {
+    let changed = sqlx::query(
+        "UPDATE grimoria.character_illustrations SET focal_point = $5
+            WHERE campaign_id = $1 AND character_id = $2 AND uploaded_by = $3 AND token = $4
+            AND focal_point IS NOT DISTINCT FROM $6",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(actor.account_id)
+    .bind(token)
+    .bind(point.as_slice())
+    .bind(old)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(stale());
+    }
+    let session_id = game::live_session(tx, campaign).await?;
+    game::record_event(
+        tx,
+        campaign,
+        actor,
+        GameEvent {
+            kind: REFRAMED,
+            session_id,
+            character_id: Some(character),
+            command_id: Some(meta.command_id),
+            before: json!({"focalPoint":old}),
+            after: json!({"focalPoint":point}),
+            disclosure: None,
+        },
+    )
+    .await?;
+    game::changed_for_character(tx, campaign, actor.account_id, "character.sheet_changed").await?;
+    Ok(())
 }
 
 async fn upload(
@@ -93,6 +211,9 @@ async fn upload(
                 Problem::bad("Dati dell’illustrazione non validi.")
             }
         })?;
+    if let Some(point) = input.focal_point {
+        validate_focus(point)?;
+    }
     let media_type = input.media_type;
     let bytes = assets::sanitize_illustration(&media_type, input.content).await?;
     let meta = CommandMeta {
@@ -105,12 +226,17 @@ async fn upload(
         &media_type,
         format!("{:x}", Sha256::digest(&bytes)),
     );
+    let fingerprint = if input.focal_point.is_some() || input.expected_focal_point.is_some() {
+        json!([fingerprint, input.expected_focal_point, input.focal_point])
+    } else {
+        json!(fingerprint)
+    };
     let (mut tx, actor) = game::begin(&pool, &headers, campaign).await?;
     disclosure::lock_owned(&mut tx, campaign, character, &actor).await?;
     game::require_enrollment(&actor, input.expected_membership_epoch)?;
     let receipt = game::reserve(&mut tx, campaign, &actor, &meta, UPDATED, &fingerprint).await?;
-    let prior = sqlx::query_as::<_, (Uuid, bool)>(
-        "SELECT token, media_type = $4 AND content = $5 AS identical
+    let prior = sqlx::query_as::<_, (Uuid, bool, Option<Vec<i16>>)>(
+        "SELECT token, media_type = $4 AND content = $5 AS identical, focal_point
          FROM grimoria.character_illustrations
          WHERE campaign_id = $1 AND character_id = $2 AND uploaded_by = $3",
     )
@@ -121,29 +247,55 @@ async fn upload(
     .bind(&bytes)
     .fetch_optional(&mut *tx)
     .await?;
-    let token = if let Some(receipt) = receipt {
+    let (token, focus) = if let Some(receipt) = receipt {
         let token: Uuid = serde_json::from_value(receipt).map_err(|_| Problem::internal())?;
-        if prior.map(|(current, _)| current) != Some(token) {
+        if prior.as_ref().map(|r| r.0) != Some(token) {
             return Err(Problem::conflict(
                 "L’illustrazione è cambiata. Aggiorna la scheda.",
             ));
         }
-        token
+        (token, prior.and_then(|r| r.2))
     } else {
-        if prior.map(|(current, _)| current) != input.expected_token {
+        if prior.as_ref().map(|r| r.0) != input.expected_token {
             return Err(stale());
         }
-        let token = match prior {
-            Some((token, true)) => token,
+        if input.focal_point.is_some()
+            && prior.as_ref().and_then(|r| r.2.as_deref())
+                != input.expected_focal_point.as_ref().map(|p| p.as_slice())
+        {
+            return Err(stale());
+        }
+        let (token, focus) = match &prior {
+            Some((token, true, focus))
+                if input.focal_point.is_none()
+                    || focus.as_deref() == input.focal_point.as_ref().map(|p| p.as_slice()) =>
+            {
+                (*token, focus.clone())
+            }
+            Some((token, true, previous)) => {
+                let point = input.focal_point.ok_or_else(stale)?;
+                update_focus(
+                    &mut tx,
+                    &actor,
+                    campaign,
+                    character,
+                    &meta,
+                    *token,
+                    previous.as_deref(),
+                    point,
+                )
+                .await?;
+                (*token, Some(point.to_vec()))
+            }
             _ => {
                 let token = Uuid::new_v4();
                 sqlx::query(
                     "INSERT INTO grimoria.character_illustrations
-                        (token, campaign_id, character_id, uploaded_by, media_type, content)
-                     VALUES ($1, $2, $3, $4, $5, $6)
+                        (token, campaign_id, character_id, uploaded_by, media_type, content, focal_point)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)
                      ON CONFLICT (campaign_id, character_id) DO UPDATE SET
                         token = EXCLUDED.token, uploaded_by = EXCLUDED.uploaded_by,
-                        media_type = EXCLUDED.media_type, content = EXCLUDED.content",
+                        media_type = EXCLUDED.media_type, content = EXCLUDED.content, focal_point = EXCLUDED.focal_point",
                 )
                 .bind(token)
                 .bind(campaign)
@@ -151,6 +303,7 @@ async fn upload(
                 .bind(actor.account_id)
                 .bind(media_type)
                 .bind(bytes)
+                .bind(input.focal_point.as_ref().map(|p|p.as_slice()))
                 .execute(&mut *tx)
                 .await?;
                 record_change(
@@ -163,15 +316,17 @@ async fn upload(
                     UPDATED,
                 )
                 .await?;
-                token
+                (token, input.focal_point.map(Vec::from))
             }
         };
         game::complete(&mut tx, campaign, &actor, &meta, &token).await?;
-        token
+        (token, focus)
     };
     tx.commit().await?;
     Ok(Json(Illustration {
         url: Some(url(campaign, token)),
+        focal_point: focus,
+        membership_epoch: actor.membership_epoch,
     }))
 }
 
@@ -256,8 +411,8 @@ async fn private_illustration(
     headers: HeaderMap,
 ) -> Result<Json<Illustration>> {
     let (mut tx, actor) = game::begin(&pool, &headers, campaign).await?;
-    let token: Option<Uuid> = sqlx::query_scalar(
-        "SELECT i.token
+    let (token, focal_point) = sqlx::query_as::<_, (Option<Uuid>,Option<Vec<i16>>)>(
+        "SELECT i.token, i.focal_point
          FROM grimoria.characters c
          LEFT JOIN grimoria.character_illustrations i
             ON (i.campaign_id, i.character_id) = (c.campaign_id, c.id) AND i.uploaded_by = c.account_id
@@ -272,6 +427,8 @@ async fn private_illustration(
     tx.commit().await?;
     Ok(Json(Illustration {
         url: token.map(|token| url(campaign, token)),
+        focal_point,
+        membership_epoch: actor.membership_epoch,
     }))
 }
 

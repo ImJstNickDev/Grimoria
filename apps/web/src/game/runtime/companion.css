@@ -143,10 +143,14 @@
 /* The canvas starts at the masthead's edge. Its optical measure can run
    under the type while the text inset stays independent of the source image. */
 .companion-page {
+  --portrait-mask: linear-gradient(180deg, #000 51%, rgb(0 0 0 / .78) 70%, transparent 100%);
+  --portrait-wash: linear-gradient(90deg, transparent 28%, color-mix(in srgb, var(--bg) 8%, transparent) 44%,
+    color-mix(in srgb, var(--bg) 65%, transparent) 68%, var(--bg));
   --art-width: min(46rem, calc(var(--page-left) + var(--art-rail) + var(--art-tail)));
   --art-rail: clamp(11rem, 19.5vw, 21rem);
   --art-tail: clamp(4.5rem, 9vw, 9rem);
-  --art-height: clamp(36rem, 56vw, 50rem);
+  --general-art-height: clamp(36rem, 56vw, 50rem);
+  --art-height: var(--general-art-height);
   position: relative;
   isolation: isolate;
   padding-block-start: var(--space-3);
@@ -173,8 +177,8 @@
   display: block;
   width: 100%; height: 100%;
   object-fit: cover;
-  object-position: 94% 22%;
-  mask-image: linear-gradient(180deg, #000 51%, rgb(0 0 0 / .78) 70%, transparent 100%);
+  object-position: var(--portrait-focus, var(--default-focus-x, 94%) var(--default-focus-y, 22%));
+  mask-image: var(--portrait-mask);
 }
 /* A single sticky wash spans the portrait and the bar. Its negative margins
    reserve no layout space and align its left/top edge with the artwork. */
@@ -186,9 +190,7 @@
   margin-inline-start: calc(-1 * var(--page-left));
   margin-block: calc(-1 * var(--space-3)) calc(var(--space-3) - var(--art-height));
   pointer-events: none;
-  background: linear-gradient(90deg, transparent 28%,
-    color-mix(in srgb, var(--bg) 8%, transparent) 44%,
-    color-mix(in srgb, var(--bg) 65%, transparent) 68%, var(--bg));
+  background: var(--portrait-wash);
 }
 .hero-extended[inert] { visibility: hidden; }
 .pinned, .pinned-content, .pinned .sheet-tabs, .tab-shift { background: transparent; }
@@ -267,21 +269,21 @@
 .favorite-detail-toggle svg { color: var(--accent); }
 .favorite-detail-toggle:hover { background: var(--raised); }
 @media (max-width: 62rem) {
-  .companion-page { --art-rail: clamp(7rem, 17vw, 10.5rem); --art-height: clamp(25rem, 52vw, 35rem); }
+  .companion-page { --art-rail: clamp(7rem, 17vw, 10.5rem); --general-art-height: clamp(25rem, 52vw, 35rem); }
 }
 @media (min-width: 40.01rem) and (max-width: 54rem) {
   .pinned-content .hero.compact { margin-inline-start: calc(var(--space-3) - var(--art-rail)); }
-  .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-tail: 4rem; --art-height: 10rem; }
+  .companion-page { --art-rail: clamp(8.5rem, 19vw, 10.25rem); --art-tail: 4rem; --general-art-height: 10rem; }
   .general-primary { padding-inline-start: 0; }
   .general-primary .ability-grid { margin-block-start: var(--space-5); }
-  .body-art img { object-position: 96% 22%; }
+  .companion-page { --default-focus-x: 96%; }
 }
 @media (max-width: 40rem) {
-  .companion-page { --art-rail: clamp(3.75rem, 19vw, 5.25rem); --art-tail: clamp(2.5rem, 8vw, 4rem); --art-height: 24rem; }
+  .companion-page { --art-rail: clamp(3.75rem, 19vw, 5.25rem); --art-tail: clamp(2.5rem, 8vw, 4rem); --general-art-height: 24rem; }
   .general .pinned.overlay .pinned-content { padding-inline-start: 0; }
   .general-primary { padding-inline-start: 0; min-block-size: 0; }
   .companion-page:not(.general) .companion-sheet-content { padding-inline-start: 0; }
-  .body-art img { object-position: 91% 18%; }
+  .companion-page { --default-focus-x: 91%; --default-focus-y: 18%; }
   .companion-page:not(.general) .pinned-content { padding-inline-start: 0; }
   .sheet-tabs { gap: var(--space-3); }
   .general .secondary-sections { margin-block-start: var(--space-5); }
@@ -358,7 +360,17 @@
     height: 5rem;
     min-width: 3rem;
     align-self: stretch;
-    background: var(--companion-art, none) right 26% / auto 240% no-repeat;
+    background: var(--companion-art, none) var(--portrait-focus, right 26%) / auto 240% no-repeat;
     mask-image: linear-gradient(90deg, transparent calc(100% - 6rem), black);
   }
+}
+
+.portrait-edit {
+  position: absolute; z-index: 1; inset: .5rem auto auto .5rem;
+  display: grid; place-items: center; inline-size: 44px; block-size: 44px;
+  color: var(--accent); background: transparent; border: 0;
+}
+.portrait-edit svg { background: var(--bg); padding: .3rem; box-sizing: content-box; border-radius: var(--radius-control); }
+@media (max-width: 54rem) {
+  .companion-page:not(.general) > .portrait-edit { display: none; }
 }

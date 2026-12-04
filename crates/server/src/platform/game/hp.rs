@@ -397,15 +397,20 @@ impl<'a> HpContext<'a> {
                     }
                 ) && self.rules.mode != Mode::Manual
                 {
-                    let (species, grants): (Option<Value>, Option<Value>) = sqlx::query_as(
-                        "SELECT build->'species', evaluation->'grants'
+                    let (species, grants, effects): (Option<Value>, Option<Value>, Option<Value>) = sqlx::query_as(
+                        "SELECT build->'species', evaluation->'grants', state->'effects'
                          FROM grimoria.character_sheets WHERE campaign_id = $1 AND character_id = $2",
                     )
                     .bind(self.campaign)
                     .bind(self.character.id)
                     .fetch_one(&mut *self.tx)
                     .await?;
-                    crate::platform::builder::runtime_statistics::damage_defenses(species, grants)
+                    let mut qualified =
+                        crate::platform::builder::runtime_statistics::damage_defenses(
+                            species, grants,
+                        );
+                    qualified.extend(super::effects::damage_defenses(effects.as_ref())?);
+                    qualified
                 } else {
                     Vec::new()
                 };

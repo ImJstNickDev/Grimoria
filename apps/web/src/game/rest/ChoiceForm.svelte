@@ -1,0 +1,104 @@
+<script lang="ts">
+  import PrepareSpells from './PrepareSpells.svelte';
+  import type { EntryRef } from '../../builder/api';
+  import { resourceName } from '../runtime/pages-model';
+  import type { RuntimeResource } from '../runtime-api';
+  import {choiceName, choiceResolution, type Choice, type Resolution} from './model';
+  let {choice, resources, sourceLabel, submit, canResolve = false, canSkip = false, busy = false}: {
+    choice:Choice; resources:RuntimeResource[]; sourceLabel:(ref:EntryRef)=>string;
+    submit?:(resolution:Resolution)=>void; canResolve?:boolean; canSkip?:boolean; busy?:boolean;
+  } = $props();
+  let fields = $state<Record<string,string>>({});
+  let confirmed = $state(false);
+  const resolution = $derived(choiceResolution(choice, fields, confirmed));
+  const uid = $props.id();
+  function label(id:string) {
+    const pool = resources.find(r => r.id === id);
+    return pool ? resourceName(pool) : 'Risorsa';
+  }
+</script>
+<section class="choice" aria-labelledby={uid}>
+  <h4 id={uid}>{choiceName[choice.kind]}</h4>
+  {#if choice.kind === 'spendHitDice'}
+    <p>Inserisci le facce dei dadi tirati al tavolo. La cura include il modificatore di Costituzione ({choice.constitutionModifier >= 0 ? '+' : ''}{choice.constitutionModifier}).</p>
+    {#each choice.dice as die (die.resourceId)}
+      {#if canResolve}
+        <label>d{die.faces} · {die.current}/{die.maximum} disponibili
+          <input type="text" bind:value={fields[die.resourceId]} placeholder="Risultati separati da spazi" disabled={busy} />
+        </label>
+      {:else}<p>d{die.faces} · {die.current}/{die.maximum} disponibili</p>{/if}
+    {/each}
+  {:else if choice.kind === 'recoverHitDice'}
+    <p>Distribuisci fino a {choice.limit} Dadi Vita tra le riserve.</p>
+    {#each choice.dice as die (die.resourceId)}
+      {#if canResolve}
+        <label>d{die.faces} · {die.current}/{die.maximum} disponibili
+          <input aria-label={'Dadi da recuperare d' + die.faces} type="number" min="0" max={Math.min(choice.limit,die.maximum-die.current)}
+            value={fields[die.resourceId] ?? ''} disabled={busy} oninput={e => fields[die.resourceId] = e.currentTarget.value} />
+        </label>
+      {:else}<p>d{die.faces} · {die.current}/{die.maximum} disponibili</p>{/if}
+    {/each}
+  {:else if choice.kind === 'convertWildShape'}
+    <p>La scelta o il salto avvia il recupero delle risorse coinvolte.</p>
+    {#each choice.conversions as c (c.fromResourceId)}
+      {@const from = resources.find(r => r.id === c.fromResourceId)}
+      {@const to = resources.find(r => r.id === c.toResourceId)}
+      <p>{#if canResolve}<label><input type="radio" name={uid} value={c.fromResourceId} bind:group={fields.from} disabled={busy} />
+        {label(c.fromResourceId)} → {label(c.toResourceId)}</label>
+      {:else}{label(c.fromResourceId)} → {label(c.toResourceId)}{/if}</p>
+      <p>{sourceLabel(c.source)} · {c.id === 'slotToWildShape' ? 'Una volta per turno' : 'Una volta per riposo lungo'}</p>
+      {#if from && to}
+        <p>{resourceName(from)} · {from.current}/{from.maximum} → {from.current - 1}/{from.maximum}<br/>
+          {resourceName(to)} · {to.current}/{to.maximum} → {to.current + 1}/{to.maximum + Number(c.id === 'wildShapeToSlot')}</p>
+      {/if}
+    {/each}
+    {#if canResolve && choice.conversions.some(c => c.fromResourceId === fields.from && c.id === 'slotToWildShape')}
+      <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Confermo di poter convertire uno slot in questo turno</label>
+    {/if}
+  {:else if choice.kind === 'meditateForKi'}
+    {@const kiPool = resources.find(resource => resource.id === choice.resourceId)}
+    <p>{sourceLabel(choice.source)} · Recuperi {choice.amount} punti Ki se hai meditato per almeno 30 minuti durante questo riposo.</p>
+    {#if kiPool}<p>{kiPool.current}/{kiPool.maximum} → {Math.min(kiPool.maximum,kiPool.current + choice.amount)}/{kiPool.maximum}</p>{/if}
+  {:else if choice.kind === 'recoverSorceryPoints'}
+    <p>{sourceLabel(choice.source)} · Fino a {choice.limit} punti durante il riposo breve, una volta per riposo lungo.</p>
+    {@const pointPool = resources.find(resource => resource.id === choice.resourceId)}
+    {#if canResolve}
+      <label>Punti Stregoneria da recuperare
+        <input type="number" min="1" max={choice.limit} step="1" disabled={busy} value={fields.amount ?? ''}
+          oninput={event => fields.amount = event.currentTarget.value} />
+      </label>
+      {#if pointPool && resolution?.kind === 'recoverSorceryPoints'}<p>{pointPool.current}/{pointPool.maximum} → {pointPool.current + resolution.amount}/{pointPool.maximum}</p>{/if}
+    {/if}
+  {:else if choice.kind === 'recordPortent'}
+    <p>{sourceLabel(choice.source)} · Tira {choice.count}d20 al tavolo e registra le facce.</p>
+    {#if canResolve}<label>Risultati dei d20<input type="text" placeholder="Risultati separati da spazi" bind:value={fields.portent} disabled={busy} /></label>{/if}
+  {:else if choice.kind === 'prepareSpells'}
+    <PrepareSpells classes={choice.classes} {canResolve} {busy} onResolve={submit} />
+  {:else if choice.kind === 'acknowledgePreparation'}
+    <p>Rivedi al tavolo gli incantesimi preparati.</p>
+    {#each choice.sources as source}
+      <p>{sourceLabel(source.reference)}{#if source.limit != null} · Fino a {source.limit} incantesimi{/if}</p>
+    {/each}
+  {/if}
+  {#if submit}
+    <div class="campaign-actions">
+      {#if canResolve && choice.kind !== 'prepareSpells'}
+        <button type="button" class="campaign-primary" disabled={busy || !resolution} onclick={() => resolution && submit?.(resolution)}>
+          {choice.kind === 'acknowledgePreparation' ? 'Preparazione verificata'
+            : choice.kind === 'meditateForKi' ? 'Ho meditato almeno 30 minuti' : 'Conferma scelta'}
+        </button>
+      {/if}
+      {#if canSkip}<button type="button" disabled={busy} onclick={() => submit?.({kind:'skip'})}>Salta</button>{/if}
+      {#if !canResolve && !canSkip}<p class="campaign-muted">In attesa della scelta del giocatore.</p>{/if}
+    </div>
+  {/if}
+</section>
+<style>
+  .choice {border-block-start:1px solid var(--border);padding-block:var(--space-3)}
+  h4 {font:1.12rem var(--heading);margin:0}
+  p {margin:.45rem 0;color:var(--muted)}
+  label {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);min-height:var(--control-min)}
+  input[type='text'],input[type='number'] {min-width:0;width:min(100%,14rem);margin-inline-start:auto;border:1px solid var(--border-strong);padding:.5rem;color:var(--ink);background:var(--bg);border-radius:var(--radius-control)}
+  input[type='number'] {width:4rem}
+  .campaign-actions {margin-top:var(--space-2)}
+</style>

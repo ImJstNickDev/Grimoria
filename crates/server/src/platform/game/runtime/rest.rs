@@ -1,0 +1,984 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{PgPool, types::Json as DbJson};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::{
+    CommandMeta, GameActor, GameEvent, LockedSheet, RuntimeAction, Tx, begin,
+    changed_for_character, complete, lock_sheets, policy, read_private, record_event,
+    require_enrollment, reserve,
+    resources::{self, WILD_RESURGENCE, active_capability},
+    rest_rules::{self, Choice, Outcome, Resolution, RestEdition, RestKind},
+    save,
+};
+use crate::platform::{
+    Problem, Result,
+    builder::storage::{SheetReference, sheet_references},
+    game::{live_session, require_session},
+    options::require_module_tx,
+};
+
+mod storage;
+
+use storage::{
+    Changes, PendingChoice, Progress, candidates, configured_ruleset, participant_enrollment,
+    pending_choices, progress,
+};
+pub(super) use storage::{has_recorded_long_rest, pending_resource_choice};
+
+const DECLARED: &str = "rest.declared";
+const CHOICE_RESOLVED: &str = "rest.choice_resolved";
+const CHOICE_SKIPPED: &str = "rest.choice_skipped";
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new()
+        .route(
+            "/api/v1/campaigns/{campaign}/rests",
+            get(roster).post(declare),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/rests",
+            get(character_view),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/rests/{rest}/choices",
+            post(resolve),
+        )
+}
+
+#[derive(Serialize)]
+struct ByKind<T> {
+    short: T,
+    long: T,
+}
+
+impl<T> ByKind<T> {
+    fn new(map: impl Fn(RestKind) -> T) -> Self {
+        Self {
+            short: map(RestKind::Short),
+            long: map(RestKind::Long),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Requirement {
+    code: &'static str,
+    message: String,
+    can_override: bool,
+}
+
+impl Requirement {
+    fn unavailable() -> Self {
+        Self {
+            code: "rest_unavailable",
+            message: "Il personaggio non può partecipare al riposo.".into(),
+            can_override: false,
+        }
+    }
+
+    fn from_problem(problem: Problem, can_override: bool) -> Self {
+        Self {
+            code: problem.code,
+            message: problem.message,
+            can_override,
+        }
+    }
+}
+
+fn unconfirmed_requirements() -> Problem {
+    conflict(
+        "rest_requirements_unconfirmed",
+        "Conferma i requisiti verificati al tavolo oppure registra una deroga motivata.",
+    )
+}
+
+fn pending_requirement() -> Problem {
+    conflict(
+        "rest_choices_pending",
+        "Completa o salta le scelte del riposo precedente prima di iniziarne un altro.",
+    )
+}
+
+fn conflict(code: &'static str, message: &str) -> Problem {
+    Problem::new(StatusCode::CONFLICT, code, message)
+}
+
+fn requirements(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &LockedSheet,
+    playable: bool,
+    has_pending: bool,
+) -> Vec<Requirement> {
+    if !playable {
+        return vec![Requirement::unavailable()];
+    }
+    let mut list = Vec::new();
+    if has_pending {
+        list.push(Requirement::from_problem(pending_requirement(), false));
+    }
+    if let Err(problem) = rest_rules::requirements(kind, edition, sheet) {
+        let can_override = problem.code == "rest_minimum_hp";
+        list.push(Requirement::from_problem(problem, can_override));
+    }
+    list
+}
+
+fn attestations(edition: RestEdition) -> ByKind<Vec<&'static str>> {
+    ByKind::new(|kind| match (edition, kind) {
+        (RestEdition::Legacy, RestKind::Short) => {
+            vec!["È trascorsa almeno un’ora di riposo con sole attività leggere."]
+        }
+        (RestEdition::Legacy, RestKind::Long) => vec![
+            "Sono trascorse almeno otto ore, con almeno sei ore di sonno e al massimo due di attività leggere, salvo capacità pertinenti.",
+            "Il riposo non è stato interrotto da almeno un’ora di attività faticosa.",
+            "Questo è il primo riposo lungo del personaggio nell’intervallo di ventiquattro ore.",
+        ],
+        (_, RestKind::Short) => vec![
+            "È trascorsa almeno un’ora di riposo con sole attività leggere, senza interruzioni che richiedano di ricominciare.",
+        ],
+        (_, RestKind::Long) => vec![
+            "Sono trascorse almeno otto ore, con almeno sei ore di sonno e al massimo due di attività leggere, salvo capacità pertinenti.",
+            "Le interruzioni sono state risolte e il riposo è stato prolungato quanto richiesto.",
+            "Prima di iniziare sono trascorse almeno sedici ore dalla fine del precedente riposo lungo.",
+        ],
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Participant {
+    character_id: Uuid,
+    name: String,
+    revision: i32,
+    edition: RestEdition,
+    short: Vec<Requirement>,
+    long: Vec<Requirement>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Roster {
+    membership_epoch: Uuid,
+    session_id: Option<Uuid>,
+    participants: Vec<Participant>,
+    attestations: ByKind<Vec<&'static str>>,
+}
+
+async fn roster(
+    State(pool): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Roster>> {
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    let session_id = live_session(&mut tx, campaign).await?;
+    let configured = configured_ruleset(&mut tx, campaign).await?;
+    let mut summary_edition = None;
+    let mut mixed = false;
+    let mut participants = Vec::new();
+    for candidate in candidates(&mut tx, campaign, None).await? {
+        let sheet = &candidate.sheet;
+        let edition = rest_rules::edition_for_sheet(configured.as_deref(), sheet);
+        if let Some(first) = summary_edition {
+            mixed |= first != edition;
+        } else {
+            summary_edition = Some(edition);
+        }
+        let playable = sheet.playable(&mut tx).await?.playable();
+        let has_pending = progress(
+            &mut tx,
+            campaign,
+            sheet.character_id,
+            Some(candidate.owner_joined_at),
+            None,
+        )
+        .await?
+        .iter()
+        .any(Progress::blocks_next_rest);
+        let checks = ByKind::new(|kind| requirements(kind, edition, sheet, playable, has_pending));
+        participants.push(Participant {
+            character_id: sheet.character_id,
+            name: candidate.name,
+            revision: sheet.revision,
+            edition,
+            short: checks.short,
+            long: checks.long,
+        });
+    }
+    participants.sort_unstable_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then(a.character_id.cmp(&b.character_id))
+    });
+    let attestations = if mixed {
+        ByKind::new(|kind| match kind {
+            RestKind::Short => vec![
+                "Durata, attività e interruzioni sono conformi alle regole dei personaggi selezionati.",
+            ],
+            RestKind::Long => vec![
+                "Durata, attività, interruzioni e intervallo dal riposo lungo precedente sono conformi alle regole dei personaggi selezionati.",
+            ],
+        })
+    } else {
+        attestations(summary_edition.unwrap_or_else(|| RestEdition::parse(configured.as_deref())))
+    };
+    tx.commit().await?;
+    Ok(Json(Roster {
+        membership_epoch: actor.membership_epoch,
+        session_id,
+        participants,
+        attestations,
+    }))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DeclareInput {
+    protocol_version: u32,
+    command_id: Uuid,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_session_id: Option<Uuid>,
+    expected_membership_epoch: Uuid,
+    kind: RestKind,
+    requirements_confirmed: bool,
+    participants: Vec<ParticipantInput>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParticipantInput {
+    character_id: Uuid,
+    expected_revision: i32,
+    override_reason: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeclareOutput {
+    rest_id: Uuid,
+    participants: Vec<ParticipantOutput>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ParticipantOutput {
+    character_id: Uuid,
+    revision: i32,
+    pending_choices: usize,
+}
+
+async fn declare(
+    State(pool): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<DeclareInput>, JsonRejection>,
+) -> Result<Json<Value>> {
+    let Json(input) = input.map_err(|_| Problem::bad("Controlla i dati del riposo."))?;
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+
+    let selected: BTreeMap<_, _> = input
+        .participants
+        .iter()
+        .map(|row| (row.character_id, row))
+        .collect();
+    if selected.is_empty() || selected.len() != input.participants.len() {
+        return Err(Problem::bad("Seleziona uno o più personaggi distinti."));
+    }
+    if !input.requirements_confirmed && selected.values().any(|row| row.override_reason.is_none()) {
+        return Err(unconfirmed_requirements());
+    }
+    let ids = selected.keys().copied().collect::<Vec<_>>();
+    // Lock all the affected sheets before reserving the command or touching the
+    // outbox. Participants of concurrent declarations share the same lock order
+    // as the other game commands with multiple targets.
+    let mut candidates = candidates(&mut tx, campaign, Some(&ids)).await?;
+    if candidates.len() != ids.len() {
+        return Err(Problem::missing());
+    }
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    if let Some(result) = reserve(&mut tx, campaign, &actor, &meta, DECLARED, &input).await? {
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
+    let session_id = require_session(&mut tx, campaign, input.expected_session_id).await?;
+    let configured = configured_ruleset(&mut tx, campaign).await?;
+    let rest_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.character_rests
+            (id, campaign_id, session_id, kind, requirements_confirmed, declared_by, command_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(rest_id)
+    .bind(campaign)
+    .bind(session_id)
+    .bind(kind_name(input.kind))
+    .bind(input.requirements_confirmed)
+    .bind(actor.account_id)
+    .bind(meta.command_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let mut participants = Vec::new();
+    for candidate in &mut candidates {
+        let sheet = &mut candidate.sheet;
+        let selection = selected[&sheet.character_id];
+        require_revision(sheet.revision, selection.expected_revision)?;
+        if !sheet.playable(&mut tx).await?.playable() {
+            return Err(conflict(
+                "rest_unavailable",
+                "Il personaggio non può partecipare al riposo.",
+            ));
+        }
+        let edition = rest_rules::edition_for_sheet(configured.as_deref(), sheet);
+        let override_reason = validate_override(
+            input.kind,
+            edition,
+            sheet,
+            selection.override_reason.as_deref(),
+            input.requirements_confirmed,
+        )?;
+        let mut expired_choices = Vec::new();
+        for mut previous in progress(&mut tx, campaign, sheet.character_id, None, None).await? {
+            if previous.owner_joined_at == candidate.owner_joined_at && previous.blocks_next_rest()
+            {
+                return Err(pending_requirement());
+            }
+            let expired = previous.expire(input.kind, candidate.owner_joined_at);
+            if !expired.is_empty() {
+                previous.save(&mut tx, campaign, sheet.character_id).await?;
+                expired_choices.extend(expired);
+            }
+        }
+
+        // Calculate only from the participant's visible pinned references.
+        // Another reader or a catalog grant specific to the Dungeon Master
+        // cannot change the effects or reveal a private source to the player.
+        let references = owner_references(&mut tx, campaign, sheet).await?;
+        let mut private = read_private(&mut tx, sheet.character_id).await?;
+        let mut outcome = rest_rules::begin(input.kind, edition, sheet, &mut private, &references)?;
+        rest_rules::prepare_choices(
+            &mut tx,
+            campaign,
+            input.kind,
+            sheet,
+            &references,
+            &mut outcome,
+        )
+        .await?;
+        let changes = Changes::from_outcome(&outcome);
+        let revision = save_outcome(&mut tx, campaign, sheet, &private, &outcome).await?;
+        let pending_choices = pending_choices(outcome.pending);
+        sqlx::query(
+            "INSERT INTO grimoria.character_rest_progress
+                (campaign_id, rest_id, character_id, owner_joined_at,
+                 edition, override_reason, pending_choices, changes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(campaign)
+        .bind(rest_id)
+        .bind(sheet.character_id)
+        .bind(candidate.owner_joined_at)
+        .bind(DbJson(edition))
+        .bind(&override_reason)
+        .bind(DbJson(&pending_choices))
+        .bind(DbJson(&changes))
+        .execute(&mut *tx)
+        .await?;
+        record_event(
+            &mut tx,
+            campaign,
+            &actor,
+            GameEvent {
+                kind: DECLARED,
+                session_id,
+                character_id: Some(sheet.character_id),
+                command_id: Some(meta.command_id),
+                before: changes.before,
+                after: rest_event_after(
+                    changes.after,
+                    json!({
+                        "restId":rest_id, "restKind":input.kind, "edition":edition,
+                        "requirementsConfirmed":input.requirements_confirmed, "overrideReason":override_reason,
+                        "pendingChoices":pending_choices.len(), "expiredChoices":expired_choices,
+                    }),
+                )?,
+                disclosure: None,
+            },
+        )
+        .await?;
+        participants.push(ParticipantOutput {
+            character_id: sheet.character_id,
+            revision,
+            pending_choices: pending_choices.len(),
+        });
+    }
+
+    let result = serde_json::to_value(DeclareOutput {
+        rest_id,
+        participants,
+    })
+    .map_err(|_| Problem::internal())?;
+    complete(&mut tx, campaign, &actor, &meta, &result).await?;
+    for candidate in &candidates {
+        changed_for_character(
+            &mut tx,
+            campaign,
+            candidate.sheet.account_id,
+            "character.sheet_changed",
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(result))
+}
+
+fn kind_name(kind: RestKind) -> &'static str {
+    match kind {
+        RestKind::Short => "short",
+        RestKind::Long => "long",
+    }
+}
+
+fn read_kind(kind: &str) -> Result<RestKind> {
+    match kind {
+        "short" => Ok(RestKind::Short),
+        "long" => Ok(RestKind::Long),
+        _ => Err(Problem::internal()),
+    }
+}
+
+fn validate_override(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &LockedSheet,
+    reason: Option<&str>,
+    attested: bool,
+) -> Result<Option<String>> {
+    let requirement = rest_rules::requirements(kind, edition, sheet);
+    let needs_override = requirement.is_err() || !attested;
+    if let Err(problem) = requirement
+        && (reason.is_none() || problem.code != "rest_minimum_hp")
+    {
+        return Err(problem);
+    }
+    match (needs_override, reason.map(str::trim)) {
+        (false, None) => Ok(None),
+        (false, Some(_)) => Err(Problem::bad(
+            "Il personaggio soddisfa già i requisiti del riposo.",
+        )),
+        (true, None) => Err(unconfirmed_requirements()),
+        (true, Some(reason))
+            if !reason.contains('\0') && (1..=500).contains(&reason.chars().count()) =>
+        {
+            Ok(Some(reason.to_owned()))
+        }
+        (true, Some(_)) => Err(Problem::bad(
+            "Indica una motivazione da 1 a 500 caratteri per la deroga.",
+        )),
+    }
+}
+
+fn require_revision(revision: i32, expected: i32) -> Result<()> {
+    if revision != expected {
+        return Err(conflict(
+            "revision_conflict",
+            "La scheda è cambiata. Aggiorna i dati prima di riprovare.",
+        ));
+    }
+    Ok(())
+}
+
+async fn owner_references(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    sheet: &LockedSheet,
+) -> Result<Vec<SheetReference>> {
+    sheet_references(tx, campaign, sheet.account_id, false, sheet.character_id).await
+}
+
+async fn save_outcome(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    sheet: &LockedSheet,
+    private: &super::PrivateState,
+    outcome: &Outcome,
+) -> Result<i32> {
+    if outcome.revived() {
+        sqlx::query(
+            "UPDATE grimoria.character_sheet_lifecycle
+             SET stable = false, death_save_successes = 0, death_save_failures = 0
+             WHERE character_id = $1 AND death_state = 'alive'",
+        )
+        .bind(sheet.character_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    save(
+        tx,
+        campaign,
+        sheet.character_id,
+        Some(&sheet.state),
+        Some(private),
+    )
+    .await
+}
+
+fn rest_event_after(delta: Value, rest_metadata: Value) -> Result<Value> {
+    let mut after = delta.as_object().cloned().ok_or_else(Problem::internal)?;
+    after.extend(
+        rest_metadata
+            .as_object()
+            .ok_or_else(Problem::internal)?
+            .clone(),
+    );
+    Ok(Value::Object(after))
+}
+
+#[derive(Default)]
+pub(in crate::platform::game) struct RestHistoryVisibility {
+    resources: BTreeSet<Uuid>,
+    portent: bool,
+    conversion: bool,
+}
+
+impl RestHistoryVisibility {
+    fn new(sheet: &LockedSheet, references: &[SheetReference]) -> Self {
+        Self {
+            resources: resources::visible_pools(&sheet.state, &sheet.report, references)
+                .iter()
+                .map(|pool| pool.id)
+                .collect(),
+            portent: rest_rules::portent_count(sheet, references).is_some(),
+            conversion: active_capability(&sheet.report, references, WILD_RESURGENCE).is_some(),
+        }
+    }
+
+    pub(in crate::platform::game) fn filter(&self, delta: &mut Value) {
+        let owns_resource = |item: &Value| {
+            item["resourceId"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .is_some_and(|id| self.resources.contains(&id))
+        };
+        if let Some(resources) = delta.get_mut("resources").and_then(Value::as_array_mut) {
+            resources.retain(owns_resource);
+        }
+        let Some(delta) = delta.as_object_mut() else {
+            return;
+        };
+        if !self.portent {
+            delta.remove("portent");
+        }
+        if !self.conversion {
+            delta.remove("wildShapeToSlotUsed");
+        }
+        let displayed_balance = delta
+            .get("resources")
+            .and_then(Value::as_array)
+            .is_some_and(|resources| !resources.is_empty());
+        let Some(resolution) = delta.get_mut("resolution").and_then(Value::as_object_mut) else {
+            return;
+        };
+        match resolution.get("kind").and_then(Value::as_str) {
+            Some("recordPortent") if !self.portent => {
+                resolution.remove("results");
+            }
+            Some("convertWildShape")
+                if !self.conversion
+                    || !owns_resource(&json!({"resourceId":resolution.get("fromResourceId")})) =>
+            {
+                resolution.remove("conversionId");
+                resolution.remove("fromResourceId");
+                resolution.remove("confirmTurn");
+            }
+            Some("recoverSorceryPoints") if !displayed_balance => {
+                resolution.remove("amount");
+            }
+            Some("spendHitDice" | "recoverHitDice") => {
+                for key in ["rolls", "allocations"] {
+                    if let Some(rows) = resolution.get_mut(key).and_then(Value::as_array_mut) {
+                        rows.retain(owns_resource);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(in crate::platform::game) async fn rest_history_visibility(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    character: Uuid,
+) -> Result<Option<RestHistoryVisibility>> {
+    match lock_sheets(tx, campaign, character, actor, None, false).await {
+        Ok((sheet, _)) => {
+            let references = owner_references(tx, campaign, &sheet).await?;
+            Ok(Some(RestHistoryVisibility::new(&sheet, &references)))
+        }
+        Err(problem) if problem.status == StatusCode::NOT_FOUND => Ok(None),
+        Err(problem) => Err(problem),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CharacterView {
+    membership_epoch: Uuid,
+    session_id: Option<Uuid>,
+    revision: i32,
+    short: Preview,
+    long: Preview,
+    requirements: ByKind<Vec<Requirement>>,
+    attestations: ByKind<Vec<&'static str>>,
+    pending: Vec<RestView>,
+}
+
+#[derive(Serialize)]
+struct Preview {
+    changes: Changes,
+    choices: Vec<Choice>,
+}
+
+impl From<Outcome> for Preview {
+    fn from(outcome: Outcome) -> Self {
+        Self {
+            changes: Changes::from_outcome(&outcome),
+            choices: outcome.pending,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestView {
+    rest_id: Uuid,
+    kind: RestKind,
+    #[serde(with = "time::serde::rfc3339")]
+    declared_at: OffsetDateTime,
+    requirements_confirmed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    override_reason: Option<String>,
+    changes: DbJson<Changes>,
+    choices: Vec<ChoiceView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChoiceView {
+    id: Uuid,
+    choice: Option<Choice>,
+    can_resolve: bool,
+    can_skip: bool,
+}
+
+async fn character_view(
+    State(pool): State<PgPool>,
+    Path((campaign, character)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<CharacterView>> {
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, false).await?;
+    let access = sheet.playable(&mut tx).await?;
+    let effective = policy::effective(&mut tx, campaign, &actor, &access).await?;
+    let references = owner_references(&mut tx, campaign, &sheet).await?;
+    let private = read_private(&mut tx, character).await?;
+    let configured = configured_ruleset(&mut tx, campaign).await?;
+    let edition = rest_rules::edition_for_sheet(configured.as_deref(), &sheet);
+    let active_participant =
+        actor.account_id == sheet.account_id && access.playable() && !actor.is_dm;
+    let active_enrollment = if active_participant {
+        Some(actor.joined_at)
+    } else if actor.is_dm && access.active {
+        participant_enrollment(&mut tx, campaign, sheet.account_id).await?
+    } else {
+        None
+    };
+    let rows = if let Some(enrollment) = active_enrollment {
+        progress(&mut tx, campaign, character, Some(enrollment), None).await?
+    } else {
+        Vec::new()
+    };
+    let has_pending = rows.iter().any(Progress::blocks_next_rest);
+    let visibility = RestHistoryVisibility::new(&sheet, &references);
+    let mut pending = Vec::new();
+    for mut row in rows {
+        if !actor.is_dm {
+            visibility.filter(&mut row.changes.before);
+            visibility.filter(&mut row.changes.after);
+        }
+        let kind = read_kind(&row.kind)?;
+        let mut choices = Vec::new();
+        for PendingChoice { id, mut choice } in row.pending_choices.0 {
+            let acquired = match choice {
+                Choice::RecordPortent { .. } => visibility.portent,
+                Choice::ConvertWildShape { .. } => visibility.conversion,
+                _ => true,
+            };
+            let visible = acquired
+                && choice.retain_resources(&visibility.resources)
+                && choice.retain_visible(&references)
+                && rest_rules::refresh_preparation_choice(
+                    &mut tx,
+                    campaign,
+                    kind,
+                    &sheet,
+                    &references,
+                    &mut choice,
+                )
+                .await?;
+            if visible || active_participant {
+                choices.push(ChoiceView {
+                    id,
+                    can_resolve: visible
+                        && active_participant
+                        && permits_resolution(&effective, &choice),
+                    can_skip: active_participant,
+                    choice: visible.then_some(choice),
+                });
+            }
+        }
+        pending.push(RestView {
+            rest_id: row.rest_id,
+            kind,
+            declared_at: row.declared_at,
+            requirements_confirmed: row.requirements_confirmed,
+            override_reason: row.override_reason,
+            changes: row.changes,
+            choices,
+        });
+    }
+    let mut short = rest_rules::preview(RestKind::Short, edition, &sheet, &private, &references)?;
+    rest_rules::prepare_choices(
+        &mut tx,
+        campaign,
+        RestKind::Short,
+        &sheet,
+        &references,
+        &mut short,
+    )
+    .await?;
+    let mut long = rest_rules::preview(RestKind::Long, edition, &sheet, &private, &references)?;
+    rest_rules::prepare_choices(
+        &mut tx,
+        campaign,
+        RestKind::Long,
+        &sheet,
+        &references,
+        &mut long,
+    )
+    .await?;
+    let mut short: Preview = short.into();
+    let mut long: Preview = long.into();
+    if !actor.is_dm {
+        for preview in [&mut short, &mut long] {
+            visibility.filter(&mut preview.changes.before);
+            visibility.filter(&mut preview.changes.after);
+        }
+    }
+    let view = CharacterView {
+        membership_epoch: actor.membership_epoch,
+        session_id: effective.session_id,
+        revision: sheet.revision,
+        short,
+        long,
+        requirements: ByKind::new(|kind| {
+            requirements(kind, edition, &sheet, access.playable(), has_pending)
+        }),
+        attestations: attestations(edition),
+        pending,
+    };
+    tx.commit().await?;
+    Ok(Json(view))
+}
+
+fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
+    match choice {
+        Choice::SpendHitDice { .. } => {
+            effective.runtime[&RuntimeAction::SpendResource] && effective.hit_points.heal
+        }
+        Choice::RecoverHitDice { .. }
+        | Choice::MeditateForKi { .. }
+        | Choice::RecoverSorceryPoints { .. }
+        | Choice::RecordPortent { .. } => effective.runtime[&RuntimeAction::RecoverResource],
+        Choice::ConvertWildShape { .. } => effective.runtime[&RuntimeAction::Convert],
+        Choice::AcknowledgePreparation { .. } | Choice::PrepareSpells { .. } => true,
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResolveInput {
+    protocol_version: u32,
+    command_id: Uuid,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_session_id: Option<Uuid>,
+    expected_membership_epoch: Uuid,
+    expected_revision: i32,
+    choice_id: Uuid,
+    resolution: Resolution,
+}
+
+async fn resolve(
+    State(pool): State<PgPool>,
+    Path((campaign, character, rest)): Path<(Uuid, Uuid, Uuid)>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<ResolveInput>, JsonRejection>,
+) -> Result<Json<Value>> {
+    let Json(input) =
+        input.map_err(|_| Problem::bad("Controlla i dati della scelta di riposo."))?;
+    let (mut tx, actor) = begin(&pool, &headers, campaign).await?;
+    require_module_tx(&mut tx, campaign, "character-builder").await?;
+    let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
+    let access = sheet.playable(&mut tx).await?;
+    if actor.account_id != sheet.account_id || !access.playable() || actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    let mut row = progress(
+        &mut tx,
+        campaign,
+        character,
+        Some(actor.joined_at),
+        Some(rest),
+    )
+    .await?
+    .pop()
+    .ok_or_else(Problem::missing)?;
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    let skipped = matches!(input.resolution, Resolution::Skip);
+    let event_kind = if skipped {
+        CHOICE_SKIPPED
+    } else {
+        CHOICE_RESOLVED
+    };
+    if let Some(result) = reserve(
+        &mut tx,
+        campaign,
+        &actor,
+        &meta,
+        event_kind,
+        &(character, rest, &input),
+    )
+    .await?
+    {
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
+    let effective = policy::effective(&mut tx, campaign, &actor, &access).await?;
+    if effective.session_id != input.expected_session_id {
+        require_session(&mut tx, campaign, input.expected_session_id).await?;
+    }
+    require_revision(sheet.revision, input.expected_revision)?;
+    let position = row
+        .pending_choices
+        .iter()
+        .position(|row| row.id == input.choice_id)
+        .ok_or_else(|| {
+            conflict(
+                "rest_choice_closed",
+                "Questa scelta di riposo è già conclusa.",
+            )
+        })?;
+    let mut choice = row.pending_choices.remove(position).choice;
+    let references = owner_references(&mut tx, campaign, &sheet).await?;
+    if !skipped && (!choice.retain_visible(&references) || !permits_resolution(&effective, &choice))
+    {
+        return Err(Problem::forbidden());
+    }
+
+    let kind = read_kind(&row.kind)?;
+    rest_rules::validate_preparation(
+        &mut tx,
+        campaign,
+        kind,
+        &sheet,
+        &references,
+        &mut choice,
+        &input.resolution,
+    )
+    .await?;
+    let resolution = match &input.resolution {
+        Resolution::PrepareSpells { changes } => json!({
+            "kind":"prepareSpells", "classesChanged":changes.len(),
+        }),
+        selection => serde_json::to_value(selection).map_err(|_| Problem::internal())?,
+    };
+    let mut private = read_private(&mut tx, character).await?;
+    let outcome = rest_rules::resolve(
+        kind,
+        row.edition.0,
+        &mut sheet,
+        &mut private,
+        &references,
+        &choice,
+        input.resolution,
+    )?;
+    let change = Changes::from_outcome(&outcome);
+    row.changes.extend(&change)?;
+    let revision = save_outcome(&mut tx, campaign, &sheet, &private, &outcome).await?;
+    row.pending_choices.extend(pending_choices(outcome.pending));
+    row.save(&mut tx, campaign, character).await?;
+    record_event(
+        &mut tx,
+        campaign,
+        &actor,
+        GameEvent {
+            kind: event_kind,
+            session_id: row.session_id,
+            character_id: Some(character),
+            command_id: Some(meta.command_id),
+            before: change.before,
+            after: rest_event_after(
+                change.after,
+                json!({
+                    "restId":rest, "restKind":kind, "choiceId":input.choice_id,
+                    "resolution":resolution, "pendingChoices":row.pending_choices.len(),
+                }),
+            )?,
+            disclosure: None,
+        },
+    )
+    .await?;
+    let result = json!({
+        "restId":rest, "revision":revision, "pendingChoices":row.pending_choices.len(),
+    });
+    complete(&mut tx, campaign, &actor, &meta, &result).await?;
+    changed_for_character(
+        &mut tx,
+        campaign,
+        sheet.account_id,
+        "character.sheet_changed",
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}

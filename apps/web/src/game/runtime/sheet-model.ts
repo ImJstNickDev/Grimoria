@@ -3,7 +3,7 @@ import { skillLabels } from '../../builder/labels';
 import type { IconName } from '../../ui/Icon.svelte';
 import { damageTypes } from '../hp-model';
 import type { RuntimeFavorite, RuntimeResource } from '../runtime-api';
-import { signed, type AbilityCode, type AttackFavorite, type CompanionAbility, type CompanionCheck, type CompanionEffect, type CompetenceGroup, type HeaderMetric, type Proficiency } from './model';
+import { signed, type AbilityCode, type AttackFavorite, type CompanionAbility, type CompanionCheck, type CompetenceGroup, type HeaderMetric, type Proficiency } from './model';
 
 const abilities = [
   ['str', 'FOR', 'Forza'], ['con', 'COS', 'Costituzione'], ['dex', 'DES', 'Destrezza'],
@@ -114,18 +114,6 @@ export function sheetStatistics(sheet: Sheet | null) {
     abilities: abilityRows, savingThrows, skills: skillRows, metrics, details,
     proficiency: proficiency?.value, passivePerception: passiveUnverified ? undefined : passivePerception?.value,
   };
-}
-
-export function sheetEffects(sheet: Sheet | null): CompanionEffect[] {
-  return (sheet?.state.effects ?? []).map(effect => {
-    const ref = effect.reference;
-    const pin = ref && sheet?.references.find(entry => referenceKey(entry) === referenceKey(ref));
-    return {
-      id: effect.id, name: effect.name || pin?.name || 'Effetto', description: effect.description,
-      source: pin ? [pin.sourceName ?? pin.packId, pin.packVersion].join(' · ') : 'Registrato sulla scheda',
-      icon: 'effects', modifiers: [],
-    };
-  });
 }
 
 export function hitDice(resources: readonly RuntimeResource[]) {

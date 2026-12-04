@@ -34,6 +34,7 @@ export type Person = {
   characterClasses?: string[];
   characterLevel?: number;
   characterIllustrationUrl?: string;
+  characterIllustrationFocus?: [number, number];
   revealTargetId?: string;
 };
 export type People = { viewerAccountId: string; activeCharacterId: string | null; people: Person[] };

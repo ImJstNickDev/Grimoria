@@ -237,6 +237,16 @@ pub(super) async fn sheet(
     .await?;
     let mut runtime_statistics =
         super::runtime_statistics::project(&mode, &build, &state, evaluation.as_ref(), &references);
+    crate::platform::game::effects::apply_statistics(&mut runtime_statistics, &state, &references)?;
+    if let Some(applied) = evaluation
+        .as_mut()
+        .and_then(|report| report.pointer_mut("/armorClassPolicy/appliedValue"))
+        && applied.is_number()
+        && let Some(armor) = runtime_statistics.values.get("armor.class")
+        && applied.as_f64() != Some(armor.value)
+    {
+        *applied = serialize(armor.value)?;
+    }
     projection.redact_runtime_statistics(&mut runtime_statistics);
     // Price and currency dependencies are projected on the quote itself.
     let mechanics = evaluation
@@ -340,7 +350,25 @@ pub(super) async fn pin(
     character: Uuid,
     entry: &ResolvedEntry,
 ) -> Result<()> {
-    let reference = &entry.metadata.reference;
+    pin_reference(
+        tx,
+        campaign,
+        account,
+        character,
+        entry.release_id,
+        &entry.metadata.reference,
+    )
+    .await
+}
+
+pub(in crate::platform) async fn pin_reference(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    release_id: Uuid,
+    reference: &EntryRef,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO grimoria.catalog_references
             (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
@@ -352,7 +380,7 @@ pub(super) async fn pin(
     .bind(account)
     .bind(character)
     .bind(format!("character:{character}"))
-    .bind(entry.release_id)
+    .bind(release_id)
     .bind(&reference.entry_id)
     .bind(reference.revision)
     .execute(&mut **tx)
@@ -360,7 +388,7 @@ pub(super) async fn pin(
     Ok(())
 }
 
-pub(super) async fn append_history(
+pub(in crate::platform) async fn append_history(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
     character: Uuid,

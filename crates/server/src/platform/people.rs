@@ -71,6 +71,8 @@ pub struct PersonView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub character_illustration_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_illustration_focus: Option<Vec<i16>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reveal_target_id: Option<Uuid>,
 }
 

@@ -990,6 +990,60 @@ async fn owner_disclosures_scope_each_field_and_retire_image_urls(db: PgPool) {
         person(&roster(&app, &peer, &campaign).await, &owner)["characterIllustrationUrl"],
         url
     );
+    // The crop is private sheet metadata. Changing it keeps the same media
+    // token and the active audience. Existing images retain the adaptive crop.
+    assert!(stored["focalPoint"].is_null());
+    let focus = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":epoch,"expectedToken":token,"expectedFocalPoint":null,
+        "focalPoint":[35,72]});
+    for other in [&dm, &friend] {
+        assert_eq!(
+            request(&app, other, "PATCH", &artwork, focus.clone())
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let mut invalid = focus.clone();
+    invalid["focalPoint"] = json!([101, 72]);
+    assert_eq!(
+        request(&app, &owner, "PATCH", &artwork, invalid).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            request(&app, &owner, "PATCH", &artwork, focus.clone())
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let mut stale_focus = focus.clone();
+    stale_focus["commandId"] = json!(Uuid::new_v4());
+    assert_eq!(
+        request(&app, &owner, "PATCH", &artwork, stale_focus)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (_, dm_image) = request(&app, &dm2, "GET", &artwork, Value::Null).await;
+    assert_eq!(dm_image["focalPoint"], json!([35, 72]));
+    assert_eq!(dm_image["url"], url);
+    assert_eq!(
+        person(&roster(&app, &owner, &campaign).await, &owner)["characterIllustrationFocus"],
+        json!([35, 72])
+    );
+    assert!(
+        person(&roster(&app, &peer, &campaign).await, &owner)
+            .get("characterIllustrationFocus")
+            .is_none()
+    );
+    assert_eq!(
+        request(&app, &owner, "GET", &grants, Value::Null).await.1["illustrationToken"],
+        token
+    );
+    let recorded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grimoria.game_events WHERE campaign_id=$1 AND kind='character.illustration.reframed' AND before_state->'focalPoint'='null'::jsonb AND after_state->'focalPoint'='[35,72]'::jsonb").bind(campaign_id).fetch_one(&db).await.unwrap();
+    assert_eq!(recorded, 1);
     let pixels = app
         .clone()
         .oneshot(

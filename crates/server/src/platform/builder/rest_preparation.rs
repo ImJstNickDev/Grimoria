@@ -1,0 +1,68 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use grimoria_compendium::builder::{EntryRef, preparation_options};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use super::catalog;
+use crate::platform::Result;
+
+pub(in crate::platform) struct Class<'a> {
+    pub reference: &'a EntryRef,
+    pub level: u8,
+    pub spellbook: Option<&'a BTreeSet<EntryRef>>,
+}
+
+pub(in crate::platform) struct OptionSet {
+    pub capacity: u64,
+    pub selectable: BTreeMap<EntryRef, Spell>,
+}
+
+pub(in crate::platform) struct Spell {
+    pub name: String,
+    pub level: u8,
+    pub release: Uuid,
+}
+
+pub(in crate::platform) async fn options(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    classes: &[Class<'_>],
+) -> Result<BTreeMap<EntryRef, OptionSet>> {
+    if classes.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let catalog = catalog::with_pins(tx, campaign, account, false, character).await?;
+    let entries = catalog.entries();
+    Ok(classes
+        .iter()
+        .filter_map(|class| {
+            let options =
+                preparation_options(&entries, class.reference, class.level, class.spellbook)?;
+            let selectable = options
+                .candidates
+                .into_iter()
+                .filter_map(|(spell, level)| {
+                    let entry = catalog.find(&spell.reference)?;
+                    Some((
+                        spell.reference.clone(),
+                        Spell {
+                            level,
+                            name: entry.metadata.name.clone(),
+                            release: entry.release_id,
+                        },
+                    ))
+                })
+                .collect();
+            Some((
+                class.reference.clone(),
+                OptionSet {
+                    capacity: options.capacity,
+                    selectable,
+                },
+            ))
+        })
+        .collect())
+}
