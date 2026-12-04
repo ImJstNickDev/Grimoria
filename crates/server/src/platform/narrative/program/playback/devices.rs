@@ -61,12 +61,20 @@ pub(in crate::platform::narrative) async fn report(
          FOR SHARE OF b",
     ).bind(campaign).bind(publication).bind(instance).bind(actor.account_id)
      .fetch_one(&mut *tx).await?;
+    // Serialize the device limit on the recipient row only. Locking the view
+    // itself upgrades the account lease and can deadlock with other requests.
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT account_id FROM grimoria.narrative_visible_targets
-         WHERE playback_id=$1 AND account_id=$2 AND is_current FOR UPDATE",
+        "SELECT t.account_id FROM grimoria.narrative_targets t
+         WHERE t.publication_id=$1 AND t.account_id=$2 AND t.playback_id=$3 AND t.is_current
+           AND EXISTS (
+               SELECT FROM grimoria.narrative_visible_targets v
+               WHERE (v.publication_id,v.account_id)=(t.publication_id,t.account_id)
+           )
+         FOR NO KEY UPDATE OF t",
     )
-    .bind(instance)
+    .bind(publication)
     .bind(actor.account_id)
+    .bind(instance)
     .fetch_one(&mut *tx)
     .await?;
     if revision != request.revision {

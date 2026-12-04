@@ -242,3 +242,95 @@ async fn natural_end_retires_cinematic_notice_and_preserves_a_held_frame(db: PgP
     ).fetch_one(&db).await.unwrap();
     assert_eq!(events, 2);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn play_overview_receipts_and_reports_share_account_leases(db: PgPool) {
+    let fixture = Fixture::new(&db).await;
+    let dm = &fixture.dm;
+    let [a, b, _] = &fixture.players;
+    let draft = sequence(&fixture, "end", 30_000).await;
+    let publication = fixture
+        .publish(
+            dm,
+            publish(&fixture.program(dm).await, &draft, &[a, b], "normal"),
+        )
+        .await;
+    let overview = fixture.program(dm).await;
+    let playback = &overview["programs"][0]["playbacks"][0];
+    let instance = playback["id"].as_str().unwrap();
+    let control_path = format!("/program/{publication}/playback/{instance}");
+    let report_path = format!("{control_path}/device");
+    let receipt_path = format!("/inventory/{publication}/receipt");
+
+    // An overview holds a shared account lease before it reads the Program.
+    // Keep both leases alive to reproduce the lock upgrade while requests race.
+    let mut account_leases = db.begin().await.unwrap();
+    sqlx::query("SELECT id FROM grimoria.accounts WHERE id=ANY($1) ORDER BY id FOR SHARE")
+        .bind([a.id, b.id].as_slice())
+        .fetch_all(&mut *account_leases)
+        .await
+        .unwrap();
+
+    let report = |player| {
+        fixture.api(
+            player,
+            Method::PUT,
+            &report_path,
+            Some(json!({
+                "deviceId":Uuid::new_v4(),"revision":1,"serial":1,"status":"ready","positionMs":0
+            })),
+        )
+    };
+    let receipt = |player| {
+        fixture.api(
+            player,
+            Method::PUT,
+            &receipt_path,
+            Some(json!({"state":"read"})),
+        )
+    };
+    let (a_report, a_second, b_report, b_second, a_receipt, b_receipt, a_view, b_view, play) =
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            tokio::join!(
+                report(a),
+                report(a),
+                report(b),
+                report(b),
+                receipt(a),
+                receipt(b),
+                fixture.api(a, Method::GET, "/program", None),
+                fixture.api(b, Method::GET, "/program", None),
+                fixture.api(
+                    dm,
+                    Method::PUT,
+                    &control_path,
+                    Some(control(&overview, playback, "play"))
+                ),
+            )
+        })
+        .await
+        .expect("playback requests must finish while both account leases remain shared");
+    account_leases.commit().await.unwrap();
+    for response in [a_report, a_second, b_report, b_second] {
+        assert!(
+            matches!(
+                response.status(),
+                StatusCode::NO_CONTENT | StatusCode::CONFLICT
+            ),
+            "unexpected report status {}",
+            response.status()
+        );
+    }
+    for response in [a_receipt, b_receipt, a_view, b_view, play] {
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    assert_eq!(
+        fixture.program(a).await["current"]["playbacks"][0]["status"],
+        "playing"
+    );
+    assert_eq!(
+        fixture.program(b).await["current"]["playbacks"][0]["status"],
+        "playing"
+    );
+}
