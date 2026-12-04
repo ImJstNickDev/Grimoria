@@ -136,17 +136,29 @@
     status = '';
     const send = () => applyHitPoints(target.campaignId, target.characterId, prepared, request.signal, commandId);
     try {
+      let receipt;
       try {
-        await send();
+        receipt = await send();
       } catch (error) {
         if (!request.current() || !uncertainHitPointResult(error)) throw error;
-        await send();
+        receipt = await send();
       }
       if (!request.current() || target.campaignId !== campaignId || target.characterId !== characterId) return;
+      // The receipt is already committed. A replay must not overwrite a newer projection.
+      if (visible && sameHitPointContext(prepared, visible) && receipt.commandId === commandId && receipt.revision > visible.revision) {
+        reads.cancel();
+        loading = true;
+        view = {
+          ...visible, revision: receipt.revision,
+          hitPoints: receipt.resolution?.after ?? visible.hitPoints,
+          life: receipt.life ?? visible.life,
+        };
+      }
       close();
       status = prepared.operation.kind === 'deathSave' ? 'Tiro registrato.' : 'Punti ferita aggiornati.';
-      void refresh(campaignId, characterId, revision);
-      onUpdate?.();
+      // The campaign refresh also revalidates capabilities and the session epoch.
+      if (onUpdate) onUpdate();
+      else void refresh(campaignId, characterId, revision);
     } catch (error) {
       if (!request.current() || target.campaignId !== campaignId || target.characterId !== characterId) return;
       const message = hitPointError(error, 'Esito non confermato. Controlla la scheda e la cronologia prima di ripetere l’operazione.');
