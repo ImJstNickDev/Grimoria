@@ -1,23 +1,33 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { builderError, readBuilderCatalog, type CatalogOption, type EntryRef } from '../../builder/api';
+  import { builderError, readBuilderCatalog, referenceKey, type CatalogOption, type EntryRef } from '../../builder/api';
   import { latestRequest } from '../../campaigns/view';
-  import type { DeclaredEffectModifier, EffectInput, RuntimeEffect } from '../effects-api';
+  import type { ConcentrationTarget, DeclaredEffectModifier, EffectInput, ExhaustionSource, RuntimeEffect } from '../effects-api';
   import { damageTypeKeys, damageTypes, type DamageType } from '../hp-model';
   import { describeEffectModifier, effectModifierLabels } from './effect-model';
 
-  let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true}: {
+  let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true, concentrationTargets = [], exhaustionSources = []}: {
     campaignId: string; initial?: RuntimeEffect; busy: boolean;
     nameSuggestion?: string; showHeading?: boolean;
+    concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
     onapply: (input: EffectInput) => void; oncancel: () => void;
   } = $props();
   const original = untrack(() => initial);
   let name = $state(original?.name ?? '');
   let description = $state(original?.description ?? '');
   let concentration = $state(original?.concentration ?? false);
+  let link = $state(original?.concentrationId ?? '');
+  let exhaustionLevel = $state<number | undefined>(original?.exhaustionLevel ?? 1);
   let modifiers = $state<DeclaredEffectModifier[]>([...(original?.declaredModifiers ?? [])]);
   let sourceMode = $state<'custom' | 'catalog'>(original?.reference ? 'catalog' : 'custom');
   let reference = $state<EntryRef | undefined>(original?.reference ?? undefined);
+  const exhaustionEdition = $derived.by(() => {
+    if (sourceMode !== 'catalog' || !reference) return undefined;
+    const id = referenceKey(reference);
+    return exhaustionSources.find(source => referenceKey(source.reference) === id)?.edition
+      ?? (original?.reference && referenceKey(original.reference) === id ? original.edition : undefined);
+  });
+  const validExhaustion = $derived(!exhaustionEdition || (Number.isInteger(exhaustionLevel) && exhaustionLevel! >= 1 && exhaustionLevel! <= 6));
   let sourceLabel = $state(original?.name ?? '');
   let sourceKind = $state('spell');
   let query = $state('');
@@ -33,6 +43,7 @@
   let damageType = $state<Exclude<DamageType, 'generic'> | ''>('');
   let adding = $state(false);
   let heading = $state<HTMLHeadingElement>();
+  const uid = $props.id();
   let editedName = false;
   $effect(() => { if (nameSuggestion && !editedName && !original) name = nameSuggestion; });
   const numeric = $derived(modifierKind === 'armorClass' || modifierKind === 'initiative' || modifierKind === 'walk');
@@ -88,9 +99,11 @@
   }
 
   function submit() {
-    if (busy || adding || (sourceMode === 'catalog' && !reference) || !name.trim()) return;
-    onapply({name: name.trim(), description: description.trim(), concentration, modifiers: [...modifiers],
-      ...(sourceMode === 'catalog' ? {reference} : {})});
+    if (busy || adding || !validExhaustion || (sourceMode === 'catalog' && !reference) || !name.trim()) return;
+    onapply({name: name.trim(), description: description.trim(), concentration: !exhaustionEdition && (concentration || Boolean(link)),
+      modifiers: exhaustionEdition ? [] : [...modifiers], ...(sourceMode === 'catalog' ? {reference} : {}),
+      ...(!exhaustionEdition && link ? {concentrationId: link} : {}),
+      ...(exhaustionEdition ? {exhaustionLevel} : {})});
   }
 </script>
 
@@ -119,7 +132,25 @@
     {/if}
     <label>Nome dell’effetto <input required maxlength="160" bind:value={name} oninput={() => { editedName = true; }} /></label>
     <label>Descrizione e regole da risolvere al tavolo <textarea rows="3" maxlength="8000" bind:value={description}></textarea></label>
-    <label class="inline"><input type="checkbox" bind:checked={concentration} /> Concentrazione</label>
+    {#if exhaustionEdition}
+      <label>Livello di Esaurimento · {exhaustionEdition}
+        <input type="number" step="1" min="1" max="6" required bind:value={exhaustionLevel} />
+      </label>
+    {:else}
+      {#if concentrationTargets.length}
+        <label>Collega a una concentrazione attiva
+          <select bind:value={link}>
+            <option value="">Nessun collegamento</option>
+            {#each concentrationTargets as target (target.id)}
+              <option value={target.id}>{target.title} · {target.characterName}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      {#if !link}
+        <label class="inline"><input type="checkbox" bind:checked={concentration} aria-describedby={uid + '-annotation'} /> Concentrazione</label>
+        <small id={uid + '-annotation'}>Annotazione della concentrazione risolta al tavolo.</small>
+      {/if}
     <h4>Modificatori dichiarati</h4>
     {#each modifiers as mod, index}
       <div class="modifier"><span>{describeEffectModifier(mod)}</span><button type="button" aria-label={'Rimuovi ' + describeEffectModifier(mod)} onclick={() => modifiers.splice(index, 1)}>Rimuovi</button></div>
@@ -136,7 +167,8 @@
     {:else}
       <button type="button" disabled={modifiers.length >= 12} onclick={() => adding = true}>Aggiungi modificatore</button>
     {/if}
-    <div class="buttons"><button class="shell-button shell-primary" type="submit" disabled={adding || !name.trim() || (sourceMode === 'catalog' && !reference)}>{initial ? 'Salva correzione' : 'Conferma applicazione'}</button>
+    {/if}
+    <div class="buttons"><button class="shell-button shell-primary" type="submit" disabled={!validExhaustion || adding || !name.trim() || (sourceMode === 'catalog' && !reference)}>{initial ? 'Salva correzione' : 'Conferma applicazione'}</button>
       <button type="button" class="shell-button" onclick={oncancel}>Annulla</button></div>
   </fieldset>
 </form>

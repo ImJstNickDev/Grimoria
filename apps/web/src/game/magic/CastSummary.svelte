@@ -1,0 +1,126 @@
+<script lang="ts">
+  import type { CastPreview, CastRecord } from './api';
+  import { castMode, castRank, castRoll, castStatus, castTime, resultKinds, signed, spellAbility } from './presentation';
+
+  let {preview, record, compact = false}: {preview: CastPreview; record?: CastRecord; compact?: boolean} = $props();
+  const spell = $derived(preview.option);
+  const formula = $derived(spell.formula);
+  const time = $derived(castTime(spell.castingTime));
+  const duration = $derived(castTime(spell.duration));
+  const targets = $derived(preview.targets.map((target, index) => {
+    const allocation = record?.selection.allocations?.[index] ?? preview.allocations?.[index];
+    return allocation != null ? `${target.name} × ${allocation}` : target.name;
+  }).join(' · '));
+  const results = $derived(record?.result?.entries?.length ? record.result.entries : record?.result ? [record.result] : []);
+
+  function resourceName(amount: number) {
+    return spell.mode === 'pact' || spell.mode === 'slot' ? 'slot' :
+      spell.mode === 'item' ? (amount === 1 ? 'carica' : 'cariche') : (amount === 1 ? 'utilizzo' : 'utilizzi');
+  }
+  const costs = $derived([
+    spell.cost ? `${spell.cost} ${resourceName(spell.cost)}` : '',
+    spell.consumeItem ? 'Consuma l’oggetto' : '',
+    preview.materialCost ? `Consuma ${preview.materialCost.quantity} componenti` : '',
+    preview.payment?.recorded ? 'Disponibilità del turno già registrata' :
+      preview.payment?.available ? 'Disponibilità del turno' : '',
+  ].filter(Boolean).join(' · '));
+  const balance = $derived(spell.remaining != null && spell.cost ? Math.max(0, spell.remaining - spell.cost) : null);
+</script>
+
+{#snippet details()}
+  <dl>
+    {#if record}
+      <div><dt>Stato</dt><dd>{castStatus(record.status)}</dd></div>
+    {/if}
+    <div><dt>Fonte</dt><dd>{spell.sourceName}</dd></div>
+    <div><dt>Modalità</dt><dd>{castMode(spell.mode)}{spell.level > 0 ? ' · ' + castRank(spell.level) : ''}</dd></div>
+    {#if spell.ability || spell.saveDc != null || spell.attackBonus != null}
+      <div><dt>Statistiche</dt><dd>
+        {[
+          spell.ability ? spellAbility(spell.ability) : '',
+          spell.saveDc == null ? '' : 'CD ' + spell.saveDc,
+          spell.attackBonus == null ? '' : 'Attacco ' + signed(spell.attackBonus),
+        ].filter(Boolean).join(' · ')}
+      </dd></div>
+    {/if}
+    {#if targets}<div><dt>Bersagli</dt><dd>{targets}</dd></div>{/if}
+    {#if time}<div><dt>Tempo di lancio</dt><dd>{time}</dd></div>{/if}
+    {#if duration || spell.concentration}
+      <div><dt>Durata</dt><dd>{[duration, spell.concentration ? 'Concentrazione' : ''].filter(Boolean).join(' · ')}</dd></div>
+    {/if}
+    {#if spell.range?.feet != null}<div><dt>Portata</dt><dd>{spell.range.feet} piedi</dd></div>{/if}
+    {#if preview.metamagic}
+      <div><dt>Metamagia</dt><dd>{preview.metamagic.name} · {preview.metamagic.points} punti</dd></div>
+    {/if}
+    {#if !compact && (costs || preview.payment)}
+      <div><dt>Costi</dt><dd>{costs || 'Disponibilità del turno da verificare'}</dd></div>
+    {/if}
+    {#if results.length}
+      <div class="cast-results">
+        <dt>{results.length === 1 ? 'Risultato fisico' : 'Risultati fisici'}</dt>
+        <dd>
+          <ul>
+            {#each results as entry, index (index)}
+              <li><strong>{entry.total}</strong>
+                {entry.kind ? ' · ' + resultKinds[entry.kind] : ''}
+                {#if entry.targetIndex != null && preview.targets[entry.targetIndex]} · {preview.targets[entry.targetIndex].name}{/if}
+              </li>
+            {/each}
+          </ul>
+        </dd>
+      </div>
+    {/if}
+  </dl>
+{/snippet}
+
+<section class="cast-summary" aria-label="Riepilogo del lancio">
+  {#if formula || compact}
+    <div class="cast-roll">
+      {#if formula}
+        <div>
+          <span>{formula.kind === 'healing' ? 'Cura · dado fisico' : 'Danno · dado fisico'}</span>
+          <strong>{castRoll(formula)}</strong>
+        </div>
+      {/if}
+      {#if compact}
+        <div class="quick-cost">
+          <span>Costo{#if balance != null} e saldo{/if}</span>
+          <strong>{costs || (preview.payment ? 'Disponibilità del turno da verificare' : 'Nessuna risorsa consumata')}</strong>
+          {#if balance != null}<small>{balance} {resourceName(balance)} dopo il lancio</small>{/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
+  {#if compact}
+    <details class="cast-details">
+      <summary>Dettagli del lancio
+        {#if spell.saveDc != null || preview.metamagic}
+          <span>{[spell.saveDc == null ? '' : 'CD ' + spell.saveDc, preview.metamagic?.name ?? ''].filter(Boolean).join(' · ')}</span>
+        {/if}
+      </summary>
+      {@render details()}
+    </details>
+  {:else}
+    {@render details()}
+  {/if}
+</section>
+
+<style>
+  .cast-summary{display:grid;gap:.55rem;border-block:1px solid var(--border);padding:.75rem 0}
+  .cast-roll{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:start;gap:.45rem .8rem;background:var(--raised);border-inline-start:2px solid var(--magic);padding:.55rem .72rem}
+  .cast-roll div{display:grid;min-width:0;gap:.13rem}
+  .cast-roll span,.cast-roll small{color:var(--muted);font-size:var(--caption-size)}
+  .cast-roll strong{font:650 1.15rem/1.22 var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
+  .quick-cost strong{font-size:var(--label-size);overflow-wrap:anywhere}
+  .cast-details{font-size:var(--label-size)}
+  .cast-details summary{cursor:pointer;color:var(--accent);min-height:1.75rem}
+  .cast-details summary span{color:var(--muted);margin-inline-start:.35rem}
+  .cast-details dl{margin-block-start:.45rem}
+  dl{margin:0;display:grid;gap:.3rem;font-size:var(--label-size)}
+  dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem .8rem}
+  dl div{display:grid;min-width:0;gap:.04rem}
+  .cast-results{grid-column:1/-1}
+  ul{padding:0;margin:0;list-style:none}
+  dt{color:var(--muted)}
+  dd{margin:0;overflow-wrap:anywhere}
+</style>

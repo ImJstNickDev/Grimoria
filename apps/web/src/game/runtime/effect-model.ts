@@ -7,6 +7,12 @@ export const effectModifierLabels = {
 };
 
 export function describeEffectModifier(mod: EffectModifier) {
+  if (mod.kind === 'disadvantage') return ({
+    abilityCheck: 'Svantaggio alle prove di caratteristica',
+    attack: 'Svantaggio ai tiri per colpire',
+    dexteritySave: 'Svantaggio ai tiri salvezza su Destrezza',
+    initiative: 'Svantaggio all’iniziativa',
+  })[mod.scope];
   if (mod.kind === 'speed') return `Velocità +${mod.amount} piedi`;
   if (mod.kind === 'speedFactor') return `Velocità · ${mod.amount}%`;
   if (mod.kind === 'speedCap') return `Velocità massima · ${mod.amount} piedi`;
@@ -18,13 +24,22 @@ export function describeEffectModifier(mod: EffectModifier) {
 
 export function companionEffect(effect: RuntimeEffect): CompanionEffect {
   const ref = effect.reference;
+  const modifiers = effect.modifiers.map(describeEffectModifier);
+  const dice = effect.physicalRollBonus;
+  if (dice) {
+    const sign = dice.sign === 'subtract' ? '−' : '+';
+    const contexts = dice.scopes.map(scope => scope === 'attack' ? 'tiri per colpire' : 'tiri salvezza').join(' e ');
+    modifiers.push(`${sign}${dice.count}d${dice.sides} ai ${contexts} · dado fisico`);
+  }
   return {
-    id: effect.id, name: effect.name, description: effect.description, icon: 'effects',
+    id: effect.id, name: effect.exhaustionLevel ? `${effect.name} · Livello ${effect.exhaustionLevel}` : effect.name, description: effect.description, icon: 'effects',
     source: ref ? `${effect.source || [ref.packId, ref.packVersion].join(' · ')} · rev. ${ref.revision}` : 'Registrato sulla scheda',
-    concentration: effect.concentration,
+    concentration: effect.concentration, condition: Boolean(effect.condition || effect.exhaustionLevel),
     duration: effect.duration,
-    modifiers: effect.modifiers.map(describeEffectModifier),
-    ruling: effect.qualifiedContributionSuppressed ? 'Il modificatore della fonte è già applicato da un altro effetto.'
+    modifiers,
+    ruling: effect.dependsOnConcentration ? 'Dipende dalla concentrazione.'
+      : effect.exhaustionLevel ? `Livello di Esaurimento secondo le regole ${effect.edition ?? ''}.`
+      : effect.qualifiedContributionSuppressed ? 'Il modificatore della fonte è già applicato da un altro effetto.'
       : effect.qualified ? 'Regola qualificata dalla fonte. Le altre regole si risolvono al tavolo.'
       : effect.declaredModifiers.length ? 'Modificatori dichiarati dal Dungeon Master. Le altre regole si risolvono al tavolo.'
       : 'Risoluzione al tavolo',

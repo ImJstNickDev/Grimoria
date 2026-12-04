@@ -187,7 +187,7 @@ strong, b { font-weight: 630; }
   gap: .6rem 1.15rem;
 }
 .number { padding: .2rem .25rem; }
-.number strong { display: block; font: 400 clamp(1.35rem, 2vw, 1.8rem)/1.2 var(--heading); }
+.number strong { display: block; font: 625 clamp(1.28rem, 2vw, 1.68rem)/1.2 var(--sans); font-variant-numeric: tabular-nums; }
 .number span { display: block; color: var(--muted); font-size: .83rem; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 clamp(1rem, 3.5vw, 3rem); }
 .section { margin-top: 2rem; min-width: 0; }

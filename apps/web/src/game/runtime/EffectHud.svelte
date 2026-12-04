@@ -6,13 +6,14 @@
   import { effectDurationLabel } from './effect-model';
 
   let {
-    open, effects, onclose, restoreFocus = () => true, management, actions, editing = false, ready = true,
+    open, effects, onclose, restoreFocus = () => true, management, actions, activeConcentration, editing = false, ready = true,
   }: {
     open: boolean;
     effects: readonly CompanionEffect[];
     onclose: () => void;
     restoreFocus?: () => boolean;
     management?: Snippet;
+    activeConcentration?: Snippet;
     actions?: Snippet<[string]>;
     editing?: boolean;
     ready?: boolean;
@@ -22,7 +23,8 @@
   let dialog = $state<HTMLDialogElement>();
   let closeButton = $state<HTMLButtonElement>();
   const concentrationEffects = $derived(effects.filter(effect => effect.concentration));
-  const otherEffects = $derived(effects.filter(effect => !effect.concentration));
+  const conditions = $derived(effects.filter(effect => !effect.concentration && effect.condition));
+  const otherEffects = $derived(effects.filter(effect => !effect.concentration && !effect.condition));
   const backdrop = createBackdropDismissal();
   let backdropTap = false;
 
@@ -129,9 +131,11 @@
       </header>
       <div class="drawer-scroll">
         {#if !editing}
-          {#if concentrationEffects.length}{@render effectList('Concentrazione', concentrationEffects)}{/if}
+          {@render activeConcentration?.()}
+          {#if conditions.length}{@render effectList('Condizioni', conditions)}{/if}
+          {#if concentrationEffects.length}{@render effectList(activeConcentration ? 'Effetti in concentrazione' : 'Concentrazione', concentrationEffects)}{/if}
           {#if otherEffects.length}{@render effectList('Altri effetti', otherEffects)}{/if}
-          {#if ready && !effects.length}
+          {#if ready && !effects.length && !activeConcentration}
             <p class="empty">Nessun effetto attivo.</p>
           {/if}
         {/if}

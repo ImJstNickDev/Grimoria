@@ -1,7 +1,7 @@
 <script lang="ts">
   import InventoryPage from './inventory/InventoryPage.svelte';
   import Star from '@lucide/svelte/icons/star';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { builderError, referenceKey, type Sheet } from '../builder/api';
   import Backstory from '../builder/Backstory.svelte';
   import MigrationControls from '../builder/MigrationControls.svelte';
@@ -12,6 +12,7 @@
   import { readEntry, type CatalogDetail } from '../catalog/api';
   import EntryFacts from '../catalog/EntryFacts.svelte';
   import Icon from '../ui/Icon.svelte';
+  import { ApiError } from '../ui/api';
   import CharacterIllustration from './CharacterIllustration.svelte';
   import CharacterDisclosures from './CharacterDisclosures.svelte';
   import CharacterProfileEditor from './CharacterProfileEditor.svelte';
@@ -20,6 +21,12 @@
   import type { CharacterRests } from './rest/model';
   import type { RuntimeActivation, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
+  import CastLedger from './magic/CastLedger.svelte';
+  import OpenSpellReaction from './magic/OpenSpellReaction.svelte';
+  import SpellFacts from './magic/SpellFacts.svelte';
+  import ReactionReview from './magic/ReactionReview.svelte';
+  import { readMagicSheet, type CastRecord, type MagicSheet, type SpellReactionTrigger } from './magic/api';
+  import { reactionTriggers } from './magic/presentation';
   import FavoriteToggle from './runtime/FavoriteToggle.svelte';
   import PoolCounter from './runtime/PoolCounter.svelte';
   import Resources from './runtime/Resources.svelte';
@@ -63,7 +70,35 @@
   const canFavorite = $derived(Boolean(runtime?.capabilities.setFavorite));
   const resourceView = $derived(resourcesFor(sheet, resources, eligible));
   const activations = $derived(new Map((runtime?.activations ?? []).map(row => [referenceKey(row.reference), row])));
-  const spells = $derived(spellsFor(sheet, eligible, runtime?.preparedSpells));
+  let magicBundle = $state.raw<{scope:string; view:MagicSheet} | null>(null);
+  const magicScope = $derived(`${campaignId}/${characterId}`);
+  const magic = $derived(magicBundle?.scope === magicScope && (isDm || isOwner) ? magicBundle.view : null);
+  let magicLoad = $state(0);
+  let magicSearch = $state('');
+  let magicRank = $state('');
+  let magicAvailability = $state('');
+  let magicSource = $state('');
+  let magicLedgerOpen = $state(false);
+  let magicArchive = $state<CastRecord | undefined>();
+  let casting = $state(false);
+  let castingBusy = $state(false);
+  let castTrigger = $state<HTMLButtonElement>();
+  const knownSpells = $derived(spellsFor(sheet, eligible, runtime?.preparedSpells));
+  const spellOptions = $derived([...knownSpells, ...(magic?.additionalSpells ?? []).flatMap(row => {
+    if (knownSpells.some(spell => spell.id === referenceKey(row.spell))) return [];
+    return [{
+      ...pageEntry({...row.spell, releaseId: row.releaseId, name: row.name, kind: 'spell', spellLevel: row.level, sourceName: row.sourceName}),
+      level: row.level, pact: false, ordinary: true, canUseSlot: false,
+    }];
+  })].sort((a, b) => a.name.localeCompare(b.name, 'it')));
+  const magicSources = $derived([...new Set(spellOptions.map(spell => spell.source).filter(Boolean))].sort());
+  const spells = $derived(spellOptions.filter(spell =>
+    (!magicSearch || (spell.name + ' ' + (spell.source ?? '')).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+      .includes(magicSearch.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()))
+    && (!magicRank || spell.level === Number(magicRank))
+    && (!magicSource || spell.source === magicSource)
+    && (!magicAvailability || (magicAvailability === 'ready') === spell.canUseSlot)));
+  const magicFiltered = $derived(Boolean(magicSearch || magicRank || magicAvailability || magicSource));
   const ordinarySlots = $derived(resources.filter(item => item.kind === 'spellSlot'));
   const pactSlots = $derived(resources.filter(item => item.kind === 'pactSlot'));
   const ordinaryLevels = $derived([...new Set([
@@ -91,9 +126,8 @@
   let localRest = $state<RuntimeRest>('short');
   let recoveryHeading = $state<HTMLHeadingElement>();
   let restSection = $state<HTMLElement>();
-  let selected = $state<{entry: PageEntry; resourceId?: string; slotId?: string} | null>(null);
+  let selected = $state<{entry: PageEntry; resourceId?: string} | null>(null);
   const selectedResource = $derived(resources.find(resource => resource.id === selected?.resourceId));
-  const selectedSlot = $derived(resources.find(resource => resource.id === selected?.slotId));
   const selectedActivation = $derived(selected && activations.get(selected.entry.id));
   const activationCost = $derived(resources.find(resource => resource.id === selectedActivation?.cost?.resourceId));
   let confirmBonusAction = $state(false);
@@ -138,8 +172,54 @@
 
   $effect(() => {
     const current = selected;
-    if (current?.entry.pin && !references.has(referenceKey(current.entry.pin))) closeDetail();
+    if (current?.entry.pin && !references.has(referenceKey(current.entry.pin))
+      && !magic?.additionalSpells?.some(row => referenceKey(row.spell) === current.entry.id)) closeDetail();
   });
+
+  $effect(() => {
+    if (page !== 'magic' || sheet.status !== 'active' || (!isDm && !isOwner)) return;
+    const campaign = campaignId;
+    const character = characterId;
+    const scope = magicScope;
+    const controller = new AbortController();
+    void revision; void magicLoad;
+    void readMagicSheet(campaign, character, controller.signal).then(result => {
+      if (!controller.signal.aborted) {
+        magicBundle = {scope, view:result};
+        const refresh = magicArchive && result.casts.find(cast => cast.id === magicArchive?.id);
+        if (refresh) magicArchive = refresh;
+      }
+    }).catch(error => {
+      if (!controller.signal.aborted && error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        magicBundle = null;
+        magicArchive = undefined;
+      }
+    });
+    return () => controller.abort();
+  });
+
+  function spellTriggers(data: Record<string, unknown> | undefined): SpellReactionTrigger[] {
+    const definition = data?.castReaction;
+    if (!definition || typeof definition !== 'object' || !('on' in definition) || !Array.isArray(definition.on)) return [];
+    return definition.on.filter((event): event is SpellReactionTrigger => typeof event === 'string' && Object.hasOwn(reactionTriggers, event));
+  }
+
+  function openCastRecord(record: CastRecord) {
+    magicArchive = record;
+    casting = true;
+  }
+
+  function closeCast() {
+    const restore = casting && Boolean(selected);
+    magicArchive = undefined;
+    casting = false;
+    if (restore) void tick().then(() => castTrigger?.focus({preventScroll:true}));
+  }
+
+  function castChanged() {
+    magicLoad += 1;
+    onUpdate();
+  }
 
   function validCorrection(current: number | undefined, maximum: number | undefined) {
     return current !== undefined && maximum !== undefined && Number.isInteger(current) && Number.isInteger(maximum)
@@ -168,7 +248,7 @@
     }
   }
 
-  function openDetail(entry: PageEntry, opener: HTMLButtonElement, resource?: RuntimeResource, slot?: RuntimeResource) {
+  function openDetail(entry: PageEntry, opener: HTMLButtonElement, resource?: RuntimeResource) {
     opener.focus({preventScroll: true});
     commandError = '';
     confirmBonusAction = false;
@@ -178,11 +258,12 @@
     correctionMaximum = resource?.maximum;
     detailError = '';
     detail = null;
-    selected = {entry, resourceId: resource?.id, slotId: slot?.id};
+    selected = {entry, resourceId: resource?.id};
     if (entry.pin) void loadDetail(entry.pin);
   }
 
   function closeDetail() {
+    closeCast();
     details.cancel();
     selected = null;
     selectedConversion = null;
@@ -269,14 +350,14 @@
   </h3>
 {/snippet}
 
-{#snippet spellList(entries: SpellEntry[], pool?: RuntimeResource)}
+{#snippet spellList(entries: SpellEntry[])}
   {#if entries.length}
     <ul class="lookup-list">
       {#each entries as spell (spell.id)}
         {@const favorite = spell.favorite}
         <li class="lookup-row">
           <button type="button" class="lookup" aria-haspopup="dialog"
-            onclick={event => openDetail(spell, event.currentTarget, undefined, spell.canUseSlot ? pool : undefined)}>
+            onclick={event => openDetail(spell, event.currentTarget)}>
             <span class="lookup-icon"><Icon name={spell.icon} size={19} /></span>
             <span class="lookup-main"><span class="lookup-name">{spell.name}</span>{#if spell.source}<small>{spell.source}</small>{/if}</span>
             {#if spell.summary}<span class="lookup-note">{spell.summary}</span>{/if}
@@ -381,7 +462,55 @@
         {/each}
       </div>
     {/if}
-    {#if spells.length || ordinarySlots.length || pactSlots.length}
+    {#if spellOptions.length || magic?.casts.length}
+      <div class="magic-tools">
+        {#if spellOptions.length}
+          <details class="spell-filters" open={magicFiltered || undefined}>
+            <summary>Cerca e filtra{#if magicFiltered}<span> · {spells.length} {spells.length === 1 ? 'incantesimo' : 'incantesimi'}</span>{/if}</summary>
+            <div class="spell-filter-fields">
+              <label>Cerca per nome o fonte <input type="search" bind:value={magicSearch} /></label>
+              <label>Livello
+                <select bind:value={magicRank}>
+                  <option value="">Tutti</option>
+                  <option value="0">Trucchetti</option>
+                  {#each [...new Set(spellOptions.flatMap(spell => spell.level ? [spell.level] : []))].sort((a, b) => a - b) as rank (rank)}
+                    <option value={String(rank)}>{rank}° livello</option>
+                  {/each}
+                </select>
+              </label>
+              {#if magicSources.length > 1}
+                <label>Fonte
+                  <select bind:value={magicSource}>
+                    <option value="">Tutte</option>
+                    {#each magicSources as name (name)}<option value={name}>{name}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              <label>Preparazione
+                <select bind:value={magicAvailability}>
+                  <option value="">Tutti</option>
+                  <option value="ready">Pronti per slot</option>
+                  <option value="unready">Altre modalità o da preparare</option>
+                </select>
+              </label>
+              {#if magicFiltered}
+                <button type="button" class="shell-button shell-plain" onclick={() => {
+                  magicSearch = ''; magicRank = ''; magicSource = ''; magicAvailability = '';
+                }}>Azzera</button>
+              {/if}
+            </div>
+          </details>
+        {/if}
+        <CastLedger casts={magic?.casts ?? []} bind:open={magicLedgerOpen} onChoose={openCastRecord} />
+        {#if isDm && runtime}
+          <ReactionReview {campaignId} {characterId} reactions={magic?.reactions ?? []} context={runtime} onUpdate={castChanged} />
+        {/if}
+      </div>
+    {/if}
+    {#if !spells.length && magicFiltered}
+      <p class="support">Nessun incantesimo corrisponde ai filtri selezionati.</p>
+    {/if}
+    {#if spells.length || (!magicFiltered && (ordinarySlots.length || pactSlots.length))}
       <div class="spellbook">
         {#if spells.some(spell => spell.level === 0)}
           <section class="spell-level" aria-labelledby={uid + '-cantrips'}>
@@ -389,7 +518,7 @@
             {@render spellList(spells.filter(spell => spell.level === 0))}
           </section>
         {/if}
-        {#each ordinaryLevels as spellLevel (spellLevel)}
+        {#each ordinaryLevels.filter(level => !magicFiltered || spells.some(spell => spell.level === level && spell.ordinary)) as spellLevel (spellLevel)}
           {@const pools = ordinarySlots.filter(pool => pool.slotLevel === spellLevel)}
           <section class="spell-level" aria-label={`Incantesimi di livello ${spellLevel}`}>
             {#each pools as pool (pool.id)}
@@ -397,10 +526,10 @@
             {:else}
               <h3 class="level-bar">Livello {levelLabel(spellLevel)}</h3>
             {/each}
-            {@render spellList(spells.filter(spell => spell.level === spellLevel && spell.ordinary), pools.find(pool => pool.current > 0) ?? pools[0])}
+            {@render spellList(spells.filter(spell => spell.level === spellLevel && spell.ordinary))}
           </section>
         {/each}
-        {#if pactSlots.length || pactSpells.some(spell => !spell.ordinary)}
+        {#if (!magicFiltered && pactSlots.length) || pactSpells.length}
           <section class="spell-level pact" aria-label="Magia del Patto">
             {#each pactSlots as pool (pool.id)}
               {@render levelHeading(pool, pool.slotLevel ? `Magia del Patto · ${levelLabel(pool.slotLevel)}` : 'Magia del Patto')}
@@ -415,8 +544,7 @@
             {/each}
             {#each [...new Set(pactSpells.flatMap(spell => spell.level ?? []))].sort((a, b) => a - b) as spellLevel (spellLevel)}
               <h4>Livello {levelLabel(spellLevel)}</h4>
-              {@render spellList(pactSpells.filter(spell => spell.level === spellLevel),
-                pactSlots.find(pool => pool.slotLevel != null && pool.slotLevel >= spellLevel))}
+              {@render spellList(pactSpells.filter(spell => spell.level === spellLevel))}
             {/each}
           </section>
         {/if}
@@ -427,7 +555,7 @@
           </section>
         {/if}
       </div>
-    {:else}
+    {:else if !magicFiltered}
       <p class="support">Nessun incantesimo collegato alla scheda.</p>
     {/if}
   </section>
@@ -565,7 +693,17 @@
 {#if selected}
   {@const entry = selected.entry}
   {@const favorite = entry.favorite}
-  <CompanionDialog title={entry.name} onclose={closeDetail} busy={writing}>
+  <CompanionDialog title={entry.name} onclose={closeDetail} busy={writing || castingBusy} wide={casting}>
+    {#if casting && entry.pin}
+      {#await import('./magic/CastWorkspace.svelte')}
+        <p class="support" role="status">Apertura del lancio…</p>
+      {:then {default:Workspace}}
+        <Workspace {campaignId} {characterId} spell={entry.pin} {runtime}
+          bind:busy={castingBusy} onExit={closeCast} onCommitted={castChanged} />
+      {:catch}
+        <p class="campaign-problem" role="alert">Il dialogo di lancio non è disponibile. Riapri la voce per riprovare.</p>
+      {/await}
+    {:else}
     <div class="detail-content" aria-busy={writing} data-pwa-update-blocked={writing ? '' : undefined}>
       {#if selectedActivation}
         {@const activation = selectedActivation}
@@ -625,6 +763,15 @@
           <p class="campaign-problem" role="alert">{detailError}</p>
           <button type="button" class="shell-button" onclick={() => entry.pin && loadDetail(entry.pin)}>Riprova</button>
         {:else if detail}
+          {#if page === 'magic' && entry.pin.kind === 'spell'}
+            <SpellFacts data={detail.data} />
+            {#if sheet.status === 'active' && (isOwner || isDm)}
+              <div class="detail-actions">
+                <button type="button" class="shell-button shell-primary" bind:this={castTrigger}
+                  onclick={() => { casting = true; }}>Lancia incantesimo</button>
+              </div>
+            {/if}
+          {/if}
           {#if detail.description}<p class="reading-prose" lang={detail.language}>{detail.description}</p>{/if}
           {#if Object.keys(detail.data).length}
             <details class="option-detail detail-catalog">
@@ -687,13 +834,9 @@
           Conferma conversione per il turno
         </button>
       {/if}
-      {#if selectedSlot}
-        {@const pool = selectedSlot}
-        <dl class="detail-facts"><div><dt>{resourceName(pool)}</dt><dd>{pool.current} / {pool.maximum}</dd></div></dl>
-        {#if runtime?.capabilities.spendResource}
-          <button type="button" class="shell-button shell-primary" disabled={writing || pool.current === 0 || !detail}
-            onclick={() => command({kind: 'spendResource', resourceId: pool.id, amount: 1}, true)}>Conferma uso dello slot</button>
-        {/if}
+      {#if page === 'magic' && detail && entry.pin?.kind === 'spell' && isDm && runtime}
+        <OpenSpellReaction {campaignId} {characterId} spell={entry.pin} triggers={spellTriggers(detail.data)}
+          context={runtime} onUpdate={castChanged} />
       {/if}
       {#if favorite && canFavorite}
         {@const marked = favoriteIds.has(favorite.id)}
@@ -707,10 +850,32 @@
       {/if}
       {#if commandError}<p class="campaign-problem" role="alert">{commandError}</p>{/if}
     </div>
+    {/if}
+  </CompanionDialog>
+{:else if magicArchive}
+  <CompanionDialog title={magicArchive.preview.option.spellName} onclose={closeCast} busy={castingBusy} wide>
+    {#await import('./magic/CastWorkspace.svelte')}
+      <p class="support" role="status">Apertura del lancio…</p>
+    {:then {default:Workspace}}
+      <Workspace {campaignId} {characterId} spell={magicArchive.selection.spell} {runtime} existing={magicArchive}
+        bind:busy={castingBusy} onExit={closeCast} onCommitted={castChanged} />
+    {:catch}
+      <p class="campaign-problem" role="alert">Il dialogo di lancio non è disponibile. Riapri la voce per riprovare.</p>
+    {/await}
   </CompanionDialog>
 {/if}
 
 <style>
+  .magic-tools { display: grid; gap: .6rem; margin-block-start: var(--space-4); }
+  .spell-filters { border: 1px solid var(--border); border-radius: var(--radius-control); padding: .3rem .72rem; }
+  .spell-filters summary { cursor: pointer; color: var(--accent); font-weight: 620; padding: .48rem 0; min-height: var(--control-min); }
+  .spell-filters summary span { color: var(--muted); font-weight: 400; }
+  .spell-filter-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .48rem; padding: .45rem 0 .65rem; }
+  .spell-filter-fields label { display: grid; gap: .22rem; flex: 1 1 8rem; font-size: var(--caption-size); }
+  .spell-filter-fields select, .spell-filter-fields input {
+    width: 100%; min-width: 0; min-height: var(--control-min); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control); background: var(--bg); color: var(--ink); padding: .4rem .5rem; font: inherit;
+  }
   .sheet-domain { width: min(100%, 70rem); margin-inline-end: auto; }
   .section-top { padding-block-end: var(--space-3); border-block-end: 1px solid var(--border-strong); }
   .section-top h2 { margin: 0; font: var(--weight-regular) var(--section-size) / var(--section-line-height) var(--heading); }

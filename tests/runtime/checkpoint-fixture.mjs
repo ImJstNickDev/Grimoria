@@ -102,7 +102,8 @@ async function seed(clients) {
     const { value: status } = await request('/status');
     assert.match(status.release.version, /^0\.5\.1(?:$|[-+])/u, 'Use the v0.5.1 server to seed this fixture');
   }
-  const { path, owner, dm, player: transcribed, reconstruction: guided, ref } = await provision(clients, { published: true });
+  const magic = process.env.GRIMORIA_QA_MAGIC_FIXTURE === '1';
+  const { path, owner, dm, player: transcribed, reconstruction: guided, ref } = await provision(clients, { published: true, magic });
   const secondDm = { username: 'dm-secondo-qa', request: api(await clients.newContext({ baseURL: origin })) };
   secondDm.id = await invite(owner, secondDm.request, path, secondDm.username, 'Il Dungeon Master del Faro', 'dm');
   const actors = { transcribed, guided, dm, secondDm };
@@ -134,9 +135,9 @@ async function seed(clients) {
     transcribed: await readSheet(transcribed, path, iri.id),
     guided: await readSheet(guided, path, ada.id),
   };
-  const baseline = { path, campaignName, actors: names, sheets, history, illustration: illustration.url };
+  const baseline = { path, campaignName, actors: names, sheets, history, illustration: illustration.url, ...(magic ? {magic} : {}) };
   await writeFile(fixturePath, JSON.stringify(baseline, null, 2), { mode: 0o600, flag: 'wx' });
-  console.log(`Baseline v${baselineRelease} acquisita con due schede private, due Dungeon Master e cronologia PF.`);
+  console.log(`Fixture ${magic ? 'Magic & Conditions' : 'v' + baselineRelease} acquisita con due schede private, due Dungeon Master e cronologia PF.`);
   await verify(clients);
 }
 

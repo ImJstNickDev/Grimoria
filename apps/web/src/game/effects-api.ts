@@ -6,7 +6,9 @@ import type { DamageType, DefenseKind, HitPointContext } from './hp-model';
 export type DeclaredEffectModifier =
   | {kind: 'armorClass' | 'initiative' | 'walk'; amount: number}
   | {kind: DefenseKind; damageType: Exclude<DamageType, 'generic'> | null};
-export type EffectModifier = DeclaredEffectModifier | {kind: 'speedCap' | 'speed' | 'speedFactor'; amount: number};
+export type EffectModifier = DeclaredEffectModifier
+  | {kind: 'speedCap' | 'speed' | 'speedFactor'; amount: number}
+  | {kind: 'disadvantage'; scope: 'abilityCheck' | 'attack' | 'dexteritySave' | 'initiative'};
 
 export type EffectDuration = {
   status: 'counting' | 'suspended';
@@ -19,6 +21,8 @@ export type EffectInput = {
   description: string;
   reference?: EntryRef;
   concentration: boolean;
+  concentrationId?: string;
+  exhaustionLevel?: number;
   modifiers: DeclaredEffectModifier[];
 };
 export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
@@ -30,12 +34,23 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   qualified: boolean;
   qualifiedContributionSuppressed: boolean;
   duration?: EffectDuration;
+  dependsOnConcentration?: boolean;
+  edition?: '2014' | '2024';
+  condition?: string | null;
+  physicalRollBonus?: {scopes: ('attack' | 'save')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
-export type EffectView = HitPointContext & {canManage: boolean; effects: RuntimeEffect[]};
+export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
+export type ConcentrationTarget = {id: string; title: string; characterId: string; characterName: string};
+export type ExhaustionSource = {reference: EntryRef; title: string; edition: '2014' | '2024'};
+export type EffectView = HitPointContext & {
+  canManage: boolean; effects: RuntimeEffect[]; concentration?: Concentration | null;
+  concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
+};
 export type EffectOperation =
   | {kind: 'apply'; effect: EffectInput}
   | {kind: 'correct'; effectId: string; effect: EffectInput}
-  | {kind: 'end'; effectId: string};
+  | {kind: 'end'; effectId: string}
+  | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string};
 
 const path = (campaignId: string, characterId: string) =>
   `${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/effects`;

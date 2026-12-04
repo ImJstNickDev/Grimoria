@@ -1,0 +1,663 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import { referenceKey, type EntryRef } from '../../builder/api';
+  import { formatCoins } from '../../catalog/money';
+  import type { RuntimeView } from '../runtime-api';
+  import { readEffects } from '../effects-api';
+  import { ApiError, errorMessage } from '../../ui/api';
+  import Icon from '../../ui/Icon.svelte';
+  import { newCommandId } from '../command';
+  import {
+    castCommand, previewCast, readCastOptions, readMagicSheet, spellReference,
+    type Attestations, type CastResultKind, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
+    type CastSelection, type CastTarget,
+  } from './api';
+  import {
+    castOptionKey, castOptionLabel, castSourceKey, castingTerms, resultKinds, rollBounds,
+  } from './presentation';
+  import CastSummary from './CastSummary.svelte';
+
+  let {campaignId, characterId, spell, runtime, existing, reactionId, onExit, onCommitted, busy = $bindable(false)}: {
+    campaignId: string; characterId: string; spell: EntryRef; runtime: RuntimeView | null;
+    existing?: CastRecord; reactionId?: string; onExit: () => void; onCommitted: () => void; busy?: boolean;
+  } = $props();
+
+  let options = $state<CastOptions | null>(null);
+  let preview = $state<CastPreview | null>(null);
+  let record = $state<CastRecord | undefined>(undefined);
+  let source = $state('');
+  let option = $state('');
+  let targetSelector = $state('');
+  let described = $state('');
+  let markedTargets = $state<CastTarget[]>([]);
+  let distribute = $state(false);
+  let allocations = $state<Record<string, number | undefined>>({});
+  let resultKind = $state<CastResultKind | ''>('');
+  let resultTarget = $state('');
+  let moreResults = $state(false);
+  let metamagic = $state('');
+  let exceptionReason = $state('');
+  let component = $state('');
+  let recordedAction = $state<string | undefined>();
+  let turnPool = $state<string | undefined>();
+  let consumeOptionalMaterial = $state(false);
+  let attestations = $state<Attestations>({voice: false, hands: false, material: false, ritualTime: false, tableTurn: false});
+  let replaceConcentration = $state(false);
+  let concentrationName = $state('');
+  let result = $state<number | undefined>();
+  let error = $state('');
+  let previewError = $state('');
+  let readingPreview = $state(false);
+  let loading = $state(true);
+  let advanced = $state(false);
+  let reload = $state(0);
+  let draftNeedsRefresh = false;
+  let focusedHeading = $state<HTMLHeadingElement>();
+  const commandIds = new Map<string, string>();
+
+  const sourceRows = $derived([...new Map((options?.options ?? []).map(row => [castSourceKey(row), row])).values()]);
+  const rows = $derived((options?.options ?? []).filter(row => castSourceKey(row) === source));
+  const chosen = $derived(rows.find(row => castOptionKey(row) === option));
+  const metamagicOptions = $derived(options?.metamagic.filter(row =>
+    (chosen?.compatibleMetamagic ?? []).some(ref => referenceKey(ref) === referenceKey(row.reference))) ?? []);
+  const meta = $derived(metamagicOptions.find(row => referenceKey(row.reference) === metamagic));
+  const components = $derived((readingPreview ? chosen?.components : preview?.option.components) ?? chosen?.components);
+  const material = $derived(components?.material);
+  const compatibleFocuses = $derived(material && !material.cost && !(material.consumed && (!material.optionalConsumption || consumeOptionalMaterial))
+    ? chosen?.focuses ?? [] : []);
+  const materials = $derived(material ? options?.materials ?? [] : []);
+  const movement = $derived(preview?.option.castingTime.unit ?? chosen?.castingTime.unit);
+  const targetRows = $derived(options?.targets ?? []);
+  const selectedTargets = $derived.by<CastTarget[]>(() => {
+    const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
+    const value = described.trim();
+    return kind && value ? [...markedTargets, {kind, text: value}] : [...markedTargets];
+  });
+  const targets = $derived(chosen?.targetLimit);
+  const missingAllocation = $derived.by(() => {
+    if (!distribute || targets?.kind !== 'projectiles') return false;
+    const shares = selectedTargets.map(target => allocations[targetIdentity(target)]);
+    return !shares.length || shares.some(value => value == null || !Number.isInteger(value) || value <= 0)
+      || shares.reduce<number>((sum, value) => sum + (value ?? 0), 0) !== targets.maximum;
+  });
+
+  function targetIdentity(target: CastTarget) {
+    return target.kind === 'self' ? 'self' : 'id' in target ? `${target.kind}/${target.id}` : `${target.kind}/${target.text}`;
+  }
+  const selection = $derived.by<CastSelection | null>(() => {
+    if (!chosen) return null;
+    return {
+      spell: spellReference(spell), source: chosen.source, mode: chosen.mode, level: chosen.level,
+      resourceId: chosen.resourceId, itemId: chosen.itemId, targets: selectedTargets,
+      allocations: distribute && targets?.kind === 'projectiles' && !missingAllocation
+        ? selectedTargets.map(target => allocations[targetIdentity(target)]!) : undefined,
+      attestations: {...attestations},
+      focusId: component.startsWith('focus/') ? component.slice(6) : undefined,
+      materialId: component.startsWith('material/') ? component.slice(9) : undefined,
+      consumeOptionalMaterial, metamagic: meta ? [meta.reference] : [], recordedAction, turnPool, reactionId,
+      exceptionReason: chosen.mode === 'dmException' && exceptionReason.trim() ? exceptionReason.trim() : undefined,
+    };
+  });
+
+  function selectSource(key: string) {
+    source = key;
+    metamagic = '';
+    const available = options?.options.filter(row => castSourceKey(row) === key) ?? [];
+    const first = available.find(row => row.available && row.mode !== 'ritual') ?? available.find(row => row.available) ?? available[0];
+    option = first ? castOptionKey(first) : '';
+    component = '';
+    recordedAction = undefined;
+    turnPool = undefined;
+    consumeOptionalMaterial = false;
+    replaceConcentration = false;
+  }
+
+  function selectMode(key: string) {
+    option = key;
+    distribute = false;
+    allocations = {};
+    metamagic = '';
+    component = '';
+    recordedAction = undefined;
+    turnPool = undefined;
+    consumeOptionalMaterial = false;
+    replaceConcentration = false;
+  }
+
+  function restore(config: CastSelection) {
+    selectSource(castSourceKey(config));
+    option = castOptionKey(config);
+    distribute = Boolean(config.allocations?.length);
+    allocations = Object.fromEntries(config.targets.map((target, index) => [targetIdentity(target), config.allocations?.[index]]));
+    component = config.focusId ? `focus/${config.focusId}` : config.materialId ? `material/${config.materialId}` : '';
+    const describedTarget = config.targets.find(target => target.kind === 'description' || target.kind === 'area');
+    targetSelector = describedTarget?.kind ?? '';
+    described = describedTarget && 'text' in describedTarget ? describedTarget.text : '';
+    markedTargets = config.targets.filter(target => target !== describedTarget);
+    consumeOptionalMaterial = Boolean(config.consumeOptionalMaterial);
+    attestations = {...config.attestations};
+    recordedAction = config.recordedAction ?? undefined;
+    turnPool = config.turnPool ?? undefined;
+    exceptionReason = config.exceptionReason ?? '';
+    metamagic = config.metamagic[0] ? referenceKey(config.metamagic[0]) : '';
+  }
+
+  onMount(() => {
+    record = existing;
+    void tick().then(() => focusedHeading?.focus({preventScroll: true}));
+  });
+  $effect(() => {
+    const updated = existing;
+    const visible = record;
+    if (updated && (!visible || (updated.id === visible.id && updated.intentRevision > visible.intentRevision))) record = updated;
+  });
+
+  $effect(() => {
+    const campaign = campaignId;
+    const character = characterId;
+    const reference = spell;
+    const loadNumber = reload;
+    const request = new AbortController();
+    loading = true;
+    void readCastOptions(campaign, character, reference, request.signal).then(projected => {
+      if (request.signal.aborted) return;
+      options = projected;
+      if (loadNumber === 0 && existing?.status === 'prepared') restore(existing.selection);
+      else if (!projected.options.some(row => castOptionKey(row) === option)) {
+        const first = projected.options.find(row => row.available) ?? projected.options[0];
+        selectSource(first ? castSourceKey(first) : '');
+      }
+    }).catch(cause => {
+      if (!request.signal.aborted) error = detail(cause, 'Impossibile leggere le modalità di lancio.');
+    }).finally(() => {
+      if (!request.signal.aborted) loading = false;
+    });
+    return () => request.abort();
+  });
+
+  $effect(() => {
+    const selected = selection;
+    const campaign = campaignId;
+    const character = characterId;
+    const status = record?.status;
+    const request = new AbortController();
+    previewError = '';
+    if (!selected || (status && status !== 'prepared')) {
+      preview = null;
+      readingPreview = false;
+      return;
+    }
+    readingPreview = true;
+    const timer = setTimeout(() => {
+      void previewCast(campaign, character, selected, request.signal).then(result => {
+        if (!request.signal.aborted) preview = result;
+      }).catch(cause => {
+        if (!request.signal.aborted) {
+          preview = null;
+          previewError = detail(cause, 'Impossibile aggiornare l’anteprima.');
+        }
+      }).finally(() => {
+        if (!request.signal.aborted) readingPreview = false;
+      });
+    }, 140);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  });
+
+  $effect(() => {
+    const current = preview;
+    const campaign = campaignId;
+    const character = characterId;
+    concentrationName = '';
+    if (!current?.replacesConcentration || !current.concentrationId) return;
+    const request = new AbortController();
+    void readEffects(campaign, character, request.signal).then(result => {
+      if (!request.signal.aborted && result.concentration?.id === current.concentrationId) {
+        concentrationName = result.concentration.title;
+      }
+    }).catch(() => { /* Keep the fallback warning if the source cannot be disclosed. */ });
+    return () => request.abort();
+  });
+
+  function detail(cause: unknown, fallback: string) {
+    return cause instanceof ApiError && cause.detail ? cause.detail : errorMessage(cause, fallback);
+  }
+
+  function changeTarget(value: string) {
+    targetSelector = value;
+    if (value === 'description' || value === 'area' || !value) return;
+    if (value === 'self') {
+      if (!markedTargets.some(target => target.kind === 'self')) markedTargets = [...markedTargets, {kind: 'self'}];
+    } else {
+      const row = targetRows.find(target => `${target.kind}/${target.id}` === value);
+      if (row && !markedTargets.some(target => 'id' in target && target.id === row.id)) {
+        markedTargets = [...markedTargets, {kind: row.kind, id: row.id}];
+      }
+    }
+    targetSelector = '';
+  }
+
+  function targetCaption(target: CastTarget) {
+    if ('text' in target) return target.text;
+    return 'id' in target ? targetRows.find(row => row.id === target.id)?.name ?? 'Bersaglio selezionato' : 'Sé stesso';
+  }
+
+  function sameSelection(stored: CastSelection, chosen: CastSelection) {
+    const normalize = (value: CastSelection) =>
+      JSON.stringify([castOptionKey(value), value.targets, value.allocations ?? null, value.focusId ?? null, value.materialId ?? null,
+        Boolean(value.consumeOptionalMaterial), value.attestations, value.metamagic.map(ref => ref.entryId),
+        value.turnPool ?? null, value.recordedAction ?? null, value.reactionId ?? null, value.exceptionReason ?? null]);
+    return normalize(stored) === normalize(chosen);
+  }
+
+  async function send(operation: CastOperation, revision: number) {
+    const current = options ?? runtime;
+    if (!current) throw new Error('Missing casting context');
+    const context = {...current, revision};
+    const identity = JSON.stringify([revision, context.sessionId, context.membershipEpoch, operation]);
+    const id = commandIds.get(identity) ?? newCommandId();
+    commandIds.set(identity, id);
+    return castCommand(campaignId, characterId, context, operation, id);
+  }
+
+  async function store(action: 'prepare' | 'confirm' | 'announce') {
+    const context = options;
+    const current = preview;
+    const chosen = selection;
+    if (busy || !context || !current || !chosen || !context.canCast) return;
+    if (action !== 'prepare' && (missingAllocation || !current.ready || (current.replacesConcentration && !replaceConcentration))) return;
+    busy = true;
+    error = '';
+    try {
+      const previous = record?.status === 'prepared' ? record : undefined;
+      let saved = previous;
+      if (previous && (draftNeedsRefresh || !sameSelection(previous.selection, chosen) || previous.preview.revision !== current.revision)) {
+        await send({kind: 'cancel', intentId: previous.id, intentRevision: previous.intentRevision}, current.revision);
+        record = undefined;
+        saved = undefined;
+        draftNeedsRefresh = false;
+      }
+      if (!saved) {
+        const receipt = await send({kind: 'prepare', selection: chosen,
+          expectedTurn: current.expectedTurn, expectedConcentrationId: current.concentrationId}, current.revision);
+        saved = {
+          id: receipt.intentId, intentRevision: receipt.intentRevision, characterId, characterName: '',
+          status: 'prepared', selection: chosen, preview: current, result: null,
+        };
+        record = saved;
+      }
+      if (action === 'prepare') {
+        onCommitted();
+        onExit();
+        return;
+      }
+      const receipt = await send({kind: action, intentId: saved.id, intentRevision: saved.intentRevision,
+        replaceConcentration}, current.revision);
+      record = {...saved, intentRevision: receipt.intentRevision, status: receipt.status, preview: current};
+      onCommitted();
+      await tick();
+      focusedHeading?.focus({preventScroll: true});
+    } catch (cause) {
+      error = detail(cause, 'L’operazione non è stata completata. Riprova.');
+      if (cause instanceof ApiError && cause.status === 409) {
+        draftNeedsRefresh = true;
+        reload += 1;
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function completeAnnounced() {
+    const current = record;
+    const context = options ?? runtime;
+    if (busy || !context || current?.status !== 'announced') return;
+    busy = true;
+    error = '';
+    try {
+      const receipt = await send({kind: 'confirm', intentId: current.id, intentRevision: current.intentRevision,
+        replaceConcentration: false}, context.revision);
+      record = {...current, status: receipt.status, intentRevision: receipt.intentRevision};
+      onCommitted();
+    } catch (cause) {
+      error = detail(cause, 'Impossibile chiudere la risoluzione.');
+      if (cause instanceof ApiError && cause.status === 409) {
+        try {
+          const latest = (await readMagicSheet(campaignId, characterId)).casts.find(cast => cast.id === current.id);
+          if (latest) record = latest;
+        } catch { /* Continue showing the server conflict. */ }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function cancel() {
+    if (busy) return;
+    if (record?.status !== 'prepared' || !options) {
+      onExit();
+      return;
+    }
+    busy = true;
+    error = '';
+    try {
+      await send({kind: 'cancel', intentId: record.id, intentRevision: record.intentRevision}, options.revision);
+      onCommitted();
+      onExit();
+    } catch (cause) {
+      error = detail(cause, 'Impossibile annullare la bozza.');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function report() {
+    const previous = record;
+    const context = options ?? runtime;
+    const total = result;
+    if (busy || !previous || previous.status !== 'confirmed' || !context || !validResult(total, previous.preview)) return;
+    busy = true;
+    error = '';
+    try {
+      const targetIndex = resultTarget === '' ? undefined : Number(resultTarget);
+      const kind = resultKind || previous.preview.option.formula?.kind || 'quantity';
+      const operation = {kind: 'report', intentId: previous.id, intentRevision: previous.intentRevision, total,
+        targetIndex, resultKind: kind, finalResult: !moreResults} as const;
+      const receipt = await send(operation, context.revision);
+      const entry = {kind, total, targetIndex};
+      const recorded = receipt.result ?? {...entry, entries: [...(previous.result?.entries ?? []), entry]};
+      record = {...previous, status: receipt.status, intentRevision: receipt.intentRevision,
+        result: recorded};
+      result = undefined;
+      onCommitted();
+    } catch (cause) {
+      error = detail(cause, 'Impossibile comunicare il risultato.');
+    } finally {
+      busy = false;
+    }
+  }
+
+  function validResult(total: number | undefined, current: CastPreview): total is number {
+    const formula = current.option.formula;
+    const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null);
+    return total != null && Number.isInteger(total) && total >= minimum && total <= maximum;
+  }
+
+  function currentlyEnough(row: CastOption) {
+    if (row.remaining == null) return row.available ? '' : ' · Indisponibile';
+    return row.available ? ` · ${row.remaining} ${row.remaining === 1 ? 'disponibile' : 'disponibili'}` : ' · Esaurito';
+  }
+
+  function focusMaterialChoice(event: Event) {
+    component = (event.currentTarget as HTMLSelectElement).value;
+    if (component) attestations.material = false;
+  }
+</script>
+
+{#if record && record.status !== 'prepared'}
+  <div class="resolution">
+    <h3 tabindex="-1" bind:this={focusedHeading}>{record.status === 'interrupted' ? 'Lancio interrotto' : record.status === 'announced' ? 'Lancio annunciato' : 'Lancio confermato'}</h3>
+    <CastSummary preview={record.preview} {record} />
+    {#if record.status === 'announced'}
+      <p class="support">Il costo è stato registrato. Completa il lancio quando il Dungeon Master ha risolto le eventuali reazioni.</p>
+      <button type="button" class="shell-button shell-primary" disabled={busy} onclick={completeAnnounced}>Completa lancio</button>
+    {:else if record.status === 'confirmed'}
+      {@const formula = record.preview.option.formula}
+      {@const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null)}
+      <form class="cast-result" onsubmit={event => {event.preventDefault(); void report();}}>
+        <div class="result-fields">
+          {#if record.preview.targets.length > 1}
+            <label>Bersaglio del risultato
+              <select aria-label="Bersaglio del risultato" bind:value={resultTarget}>
+                <option value="">Risultato del lancio</option>
+                {#each record.preview.targets as target, index (index)}
+                  <option value={String(index)}>{target.name}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          <label>Risultato del tiro fisico
+            <input type="number" step="1" min={minimum} max={maximum} bind:value={result} />
+          </label>
+        </div>
+        <details class="cast-window">
+          <summary>Tipo di risultato e altre comunicazioni</summary>
+          <label>Tipo di risultato
+            <select aria-label="Tipo di risultato" bind:value={resultKind}>
+              <option value="">{formula ? resultKinds[formula.kind] : 'Risultato fisico'}</option>
+              {#each Object.entries(resultKinds) as [kind, caption] (kind)}
+                {#if formula?.kind !== kind}<option value={kind}>{caption}</option>{/if}
+              {/each}
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" bind:checked={moreResults} /> Tieni aperta la risoluzione per altri risultati.</label>
+        </details>
+        <button type="submit" class="shell-button shell-primary" disabled={busy || !validResult(result, record.preview)}>Comunica al Dungeon Master</button>
+      </form>
+    {/if}
+    {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
+    <div class="actions"><button type="button" class="shell-button" disabled={busy} onclick={onExit}>Torna alla scheda</button></div>
+  </div>
+{:else}
+  <div class="cast-workspace" aria-busy={busy || loading}>
+    <h3 tabindex="-1" bind:this={focusedHeading}>Prepara il lancio</h3>
+    {#if loading && !options}
+      <p class="support" role="status">Lettura delle fonti di lancio…</p>
+    {:else if options && chosen}
+      <fieldset disabled={busy || !options.canCast}>
+        {#if sourceRows.length > 1}
+          <label>Fonte
+            <select aria-label="Fonte di lancio" value={source} onchange={event => selectSource(event.currentTarget.value)}>
+              {#each sourceRows as row (castSourceKey(row))}
+                <option value={castSourceKey(row)}>{row.sourceName}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if rows.length > 1}
+          <label>Modalità e livello
+            <select aria-label="Modalità e livello" value={option} onchange={event => selectMode(event.currentTarget.value)}>
+              {#each rows as row (castOptionKey(row))}
+                <option value={castOptionKey(row)}>{castOptionLabel(row)}{currentlyEnough(row)}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if chosen.mode === 'dmException'}
+          <label>Motivazione dell’uso gratuito
+            <input type="text" maxlength="300" bind:value={exceptionReason} />
+          </label>
+        {/if}
+        <label><span>Bersagli <span class="optional">(facoltativi)</span></span>
+          <select aria-label="Bersagli" value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
+            <option value="">Seleziona o descrivi</option>
+            <option value="self">Sé stesso</option>
+            {#each targetRows as target (target.kind + target.id)}
+              <option value={target.kind + '/' + target.id}>{target.name}</option>
+            {/each}
+            <option value="description">Descrivi un bersaglio</option>
+            <option value="area">Descrivi un punto o un’area</option>
+          </select>
+        </label>
+        {#if targetSelector === 'description' || targetSelector === 'area'}
+          <label>{targetSelector === 'area' ? 'Punto o area' : 'Bersaglio descritto'}
+            <input type="text" maxlength="500" bind:value={described} placeholder={targetSelector === 'area' ? 'Per esempio, davanti al portone' : 'Per esempio, l’alleata sulla soglia'} />
+          </label>
+        {/if}
+        {#if (targetSelector === 'description' || targetSelector === 'area') && described.trim()}
+          {@const candidate = {kind:targetSelector, text:described.trim()} as CastTarget}
+          <button type="button" class="shell-button shell-plain target-add"
+            onclick={() => {
+              if (!markedTargets.some(target => targetIdentity(target) === targetIdentity(candidate))) markedTargets = [...markedTargets, candidate];
+              targetSelector = ''; described = '';
+            }}>Aggiungi alla lista</button>
+        {/if}
+        {#if markedTargets.length}
+          <ul class="target-list" aria-label="Bersagli aggiunti">
+            {#each markedTargets as target, index (targetCaption(target) + index)}
+              <li><button type="button" class="shell-button shell-plain" aria-label={'Rimuovi ' + targetCaption(target)}
+                onclick={() => markedTargets = markedTargets.filter((_, position) => position !== index)}>{targetCaption(target)} <Icon name="x" size={14} /></button></li>
+            {/each}
+          </ul>
+        {/if}
+        {#if targets}
+          <p class="support">{targets.kind === 'projectiles' ? 'Proiettili' : 'Destinatari massimi'} · {targets.maximum}</p>
+          {#if targets.kind === 'projectiles' && selectedTargets.length}
+            <label class="check"><input type="checkbox" bind:checked={distribute} /> Assegna i proiettili ai bersagli</label>
+            {#if distribute}
+              <div class="result-fields">
+                {#each selectedTargets as target, index (targetIdentity(target) + index)}
+                  <label>{targetCaption(target)}
+                    <input type="number" min="1" max={targets.maximum} step="1" bind:value={allocations[targetIdentity(target)]} />
+                  </label>
+                {/each}
+              </div>
+              {#if missingAllocation}<p class="support" role="status">Assegna in totale {targets.maximum} proiettili.</p>{/if}
+            {/if}
+          {/if}
+        {/if}
+        {#if metamagicOptions.length}
+          <label><span>Metamagia <span class="optional">facoltativo</span></span>
+            <select aria-label="Metamagia" bind:value={metamagic} onchange={() => { component = ''; recordedAction = undefined; turnPool = undefined; }}>
+              <option value="">Nessuna</option>
+              {#each metamagicOptions as row (referenceKey(row.reference))}
+                <option value={referenceKey(row.reference)} disabled={row.points > row.current}>{row.name} · {row.points} punti</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if castingTerms(components ?? {}) || chosen.mode === 'ritual' || movement === 'reaction'}
+          <section class="attestations" aria-label="Requisiti al tavolo">
+            <h4>Requisiti al tavolo{#if castingTerms(components ?? {})}<small>{castingTerms(components ?? {})}</small>{/if}</h4>
+            {#if components?.verbal}
+              <label class="check"><input type="checkbox" bind:checked={attestations.voice} /> Posso usare la voce.</label>
+            {/if}
+            {#if components?.somatic || material}
+              <label class="check"><input type="checkbox" bind:checked={attestations.hands} /> Posso usare le mani come richiesto.</label>
+            {/if}
+            {#if material}
+              {#if material.description}<p class="material-name">{material.description}</p>{/if}
+              {#if material.cost}<p class="support">Valore richiesto · {formatCoins({[material.cost.currency]: material.cost.amount})}</p>{/if}
+              {#if compatibleFocuses.length || materials.length}
+                <label>Componente o focus
+                  <select aria-label="Componente o focus" value={component} onchange={focusMaterialChoice}>
+                    <option value="">Attestazione al tavolo</option>
+                    {#each compatibleFocuses as item (item.id)}<option value={'focus/' + item.id}>Focus · {item.name}</option>{/each}
+                    {#each materials as item (item.id)}<option value={'material/' + item.id}>{item.name} · {item.quantity}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              {#if !component}
+                <label class="check"><input type="checkbox" bind:checked={attestations.material} />
+                  Confermo disponibilità, valore ed eventuale consumo della componente al tavolo.</label>
+              {/if}
+              {#if material.optionalConsumption}
+                <label class="check"><input type="checkbox" bind:checked={consumeOptionalMaterial} onchange={() => { if (component.startsWith('focus/')) component = ''; }} />
+                  Consuma la componente.</label>
+              {/if}
+            {/if}
+            {#if chosen.mode === 'ritual'}
+              <label class="check"><input type="checkbox" bind:checked={attestations.ritualTime} /> Confermo il tempo aggiuntivo del rituale.</label>
+            {/if}
+            {#if movement === 'reaction' && !options.expectedTurn && !reactionId}
+              <label class="check"><input type="checkbox" bind:checked={attestations.tableTurn} /> Il tavolo conferma l’evento e la disponibilità della reazione.</label>
+            {/if}
+          </section>
+        {/if}
+        {#if preview?.payment?.recorded}
+          <label class="check"><input type="checkbox" checked={Boolean(recordedAction)}
+            onchange={event => { recordedAction = event.currentTarget.checked ? preview?.payment?.recorded ?? undefined : undefined; }} />
+            Associa l’azione già registrata a questo lancio.</label>
+        {/if}
+        {#if options.expectedTurn && movement === 'action' && runtime}
+          <details bind:open={advanced}>
+            <summary>Disponibilità del turno</summary>
+            <label>Disponibilità da usare
+              <select aria-label="Disponibilità da usare" value={turnPool ?? ''} onchange={event => { turnPool = event.currentTarget.value || undefined; recordedAction = undefined; }}>
+                <option value="">Azione</option>
+                <option value="actionSurge">Azione supplementare, se consentita</option>
+              </select>
+            </label>
+          </details>
+        {/if}
+      </fieldset>
+      {#if readingPreview}<p class="support preview-state" role="status">Aggiornamento dell’anteprima…</p>{/if}
+      {#if preview}
+        <div class:updating={readingPreview} aria-busy={readingPreview}><CastSummary {preview} compact /></div>
+        {#if preview.replacesConcentration}
+          <div class="concentration-warning">
+            {#if concentrationName}<p>Concentrazione attiva · <strong>{concentrationName}</strong></p>{/if}
+            <label class="check"><input type="checkbox" bind:checked={replaceConcentration} />
+              <span>Confermo che il nuovo lancio terminerà la concentrazione attuale.</span></label>
+          </div>
+        {/if}
+        {#if preview.missing.length}
+          <ul class="requirements" aria-label="Da completare" aria-live="polite">
+            {#each preview.missing as reason (reason)}<li>{reason}</li>{/each}
+          </ul>
+        {/if}
+      {/if}
+      {#if previewError}<p class="campaign-problem" role="alert">{previewError}</p>{/if}
+      {#if !options.canCast}<p class="support">Il lancio richiede il permesso di utilizzare le capacità della scheda.</p>{/if}
+      {#if options.sessionId && !reactionId && movement !== 'reaction'}
+        <details class="cast-window">
+          <summary>Finestra per una reazione</summary>
+          <p>Annunciare il lancio impegna il costo e permette al Dungeon Master di aprire un intervento pertinente.</p>
+          <button type="button" class="shell-button" disabled={busy || readingPreview || !preview?.ready || missingAllocation || !options.canCast
+            || (preview.replacesConcentration && !replaceConcentration)} onclick={() => store('announce')}>Annuncia il lancio</button>
+        </details>
+      {/if}
+      <div class="actions">
+        <button type="button" class="shell-button" disabled={busy} onclick={cancel}>Annulla</button>
+        {#if !reactionId}
+          <button type="button" class="shell-button shell-plain" disabled={busy || readingPreview || !preview || !options.canCast}
+            onclick={() => store('prepare')}>Salva bozza</button>
+        {/if}
+        <button type="button" class="shell-button shell-primary"
+          disabled={busy || readingPreview || !preview?.ready || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration)}
+          onclick={() => store('confirm')}>Conferma lancio</button>
+      </div>
+    {:else if options}
+      <p class="support">Nessuna modalità di lancio disponibile dalle fonti acquisite.</p>
+      <button type="button" class="shell-button" onclick={onExit}>Torna alla descrizione</button>
+    {/if}
+    {#if error}
+      <p class="campaign-problem" role="alert">{error}</p>
+      {#if !options}<button type="button" class="shell-button" onclick={() => { error = ''; reload += 1; }}>Riprova</button>{/if}
+    {/if}
+  </div>
+{/if}
+<style>
+  .cast-workspace,.resolution{display:grid;gap:.9rem}
+  h3{margin:0;font:1.26rem/1.16 var(--heading)}
+  h3:focus{outline:none}
+  fieldset{margin:0;padding:0;border:0;min-inline-size:0;display:grid;gap:.75rem}
+  label:not(.check, .concentration-warning){display:grid;gap:.25rem;font-weight:600;font-size:var(--label-size)}
+  select,input[type="text"],input[type="number"]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border-strong);border-radius:var(--radius-control);padding:.46rem .6rem;min-height:var(--control-min);width:100%;min-width:0}
+  .optional{display:inline;color:var(--muted);font-size:var(--caption-size);font-weight:400}
+  .target-list{list-style:none;padding:0;margin:0;display:flex;gap:.35rem;flex-wrap:wrap}
+  .target-list .shell-button{display:flex;align-items:center;gap:.3rem;min-height:2rem;padding:.3rem .5rem;background:var(--raised)}
+  .attestations{padding:.62rem .72rem;display:grid;gap:.52rem;border:1px solid var(--border);border-radius:var(--radius-control)}
+  h4{margin:0;display:flex;justify-content:space-between;gap:.5rem;font:1.05rem/1.2 var(--heading)}
+  h4 small{font:.83rem var(--sans);color:var(--muted)}
+  .check{display:flex;align-items:flex-start;gap:.48rem;font-size:var(--label-size);line-height:1.45}
+  input[type="checkbox"]{margin:.16rem 0 0;min-inline-size:1rem;block-size:1rem;accent-color:var(--accent)}
+  .concentration-warning p{margin:0 0 .34rem;font-size:var(--label-size)}
+  .concentration-warning{padding:.6rem .72rem;border-inline-start:2px solid var(--concentration);background:var(--raised)}
+  .material-name,.support,.campaign-problem{margin:0}
+  .preview-state{font-size:var(--caption-size)}
+  .updating{opacity:.68}
+  summary{cursor:pointer;color:var(--accent);font-size:var(--label-size)}
+  details label{margin-block-start:.5rem}
+  .cast-window p{margin:.5rem 0;color:var(--muted);font-size:var(--caption-size)}
+  .requirements{padding-inline-start:1.2rem;margin:0;color:var(--warning);font-size:var(--caption-size)}
+  .actions{display:flex;justify-content:end;align-items:end;gap:.52rem;flex-wrap:wrap}
+  .cast-result{display:grid;gap:.62rem}
+  .cast-result > button{justify-self:end}
+  .result-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));gap:.5rem}
+  .target-add{justify-self:start}
+  .actions button,.cast-result button{min-block-size:var(--control-min)}
+  @media(max-width:25rem){.actions{display:grid;grid-template-columns:1fr 1fr}.actions .shell-primary{grid-column:1/-1}}
+</style>

@@ -9,7 +9,7 @@
   import EffectEditor from './EffectEditor.svelte';
   import EffectHud from './EffectHud.svelte';
   import EffectSource from './EffectSource.svelte';
-  import { companionEffect } from './effect-model';
+  import { companionEffect, effectDurationLabel } from './effect-model';
 
   let {campaignId, characterId, revision, open, onclose, onUpdate, count = $bindable(0)}: {
     campaignId: string; characterId: string; revision: number; open: boolean; count?: number;
@@ -23,7 +23,7 @@
   let problem = $state('');
   let loadProblem = $state('');
   type EditAction = {
-    kind: 'apply' | 'correct' | 'end'; context: EffectView; effect?: RuntimeEffect;
+    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration'; context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
   };
   let action = $state.raw<EditAction | null>(null);
@@ -31,7 +31,7 @@
   let confirmEnd = $state<HTMLButtonElement>();
   const effects = $derived((view?.effects ?? []).map(companionEffect));
   const sources = $derived(new Map(view?.effects.map(effect => [effect.id, effect.reference])));
-  $effect(() => { count = effects.length; });
+  $effect(() => { count = effects.length + Number(!!view?.concentration); });
 
   async function refresh(preserveUncertainAttempt = false) {
     const req = reads.begin();
@@ -41,7 +41,7 @@
       const current = await readEffects(campaignId, characterId, req.signal);
       if (req.current()) {
         view = current;
-        if (!current.canManage) action = null;
+        if (!current.canManage && !current.concentration?.canEnd) action = null;
       }
     } catch (error) {
       if (!req.current()) return;
@@ -65,12 +65,15 @@
   });
   onDestroy(() => writes.cancel());
 
-  async function begin(kind: 'apply' | 'correct' | 'end', id?: string) {
-    if (!view?.canManage || loading || busy) return;
+  async function begin(kind: EditAction['kind'], id?: string) {
+    if (!view || loading || busy || !(kind === 'endConcentration' ? view.concentration?.canEnd : view.canManage)) return;
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     problem = '';
     action = {kind, context: view, effect: view.effects.find(effect => effect.id === id)};
-    if (kind === 'end') { await tick(); confirmEnd?.focus(); }
+    if (kind === 'end' || kind === 'endConcentration') { await tick(); confirmEnd?.focus(); }
+    else if (kind === 'resumeConcentration' && view.concentration) {
+      await commit({kind, concentrationId: view.concentration.id});
+    }
   }
 
   async function finish() {
@@ -87,7 +90,8 @@
   }
 
   async function commit(operation: EffectOperation) {
-    if (!view?.canManage || !action || busy || loading) return;
+    if (!view || !action || busy || loading
+      || !(operation.kind === 'endConcentration' ? view.concentration?.canEnd : view.canManage)) return;
     const key = JSON.stringify(operation);
     const edit = action;
     const attempt = edit.retry?.key === key ? edit.retry : {key, id: newCommandId()};
@@ -122,7 +126,27 @@
 </script>
 
 {#if busy}<span hidden data-builder-writing data-pwa-update-blocked></span>{/if}
-<EffectHud {open} {effects} {onclose} ready={view !== null} editing={!!action && !!view?.canManage}>
+{#snippet concentrationHeader()}
+  {#if view?.concentration}
+    {@const concentration = view.concentration}
+    <section class="active-concentration" aria-label="Concentrazione attiva">
+      <h3>Concentrazione</h3>
+      <p>{concentration.title}</p>
+      <small>{effectDurationLabel(concentration.duration).label}</small>
+      {#if concentration.reference}<EffectSource {campaignId} reference={concentration.reference} {revision} />{/if}
+      {#if concentration.canEnd}
+        <button type="button" class="shell-button" disabled={busy || loading}
+          onclick={() => begin('endConcentration')}>Termina concentrazione</button>
+      {/if}
+      {#if view.canManage && concentration.duration?.status === 'suspended'}
+        <button type="button" class="shell-button" disabled={busy || loading}
+          onclick={() => begin('resumeConcentration')}>Riprendi conteggio</button>
+      {/if}
+    </section>
+  {/if}
+{/snippet}
+<EffectHud {open} {effects} {onclose} ready={view !== null} editing={!!action}
+  activeConcentration={view?.concentration ? concentrationHeader : undefined}>
   {#snippet actions(id: string)}
     {@const reference = sources.get(id)}
     {#if reference}<EffectSource {campaignId} {reference} {revision} />{/if}
@@ -139,7 +163,16 @@
       <button type="button" class="shell-button" onclick={() => refresh(!!action?.retry)}>Ricarica effetti</button>
     {:else if loading && !view}<p role="status">Caricamento effetti…</p>{/if}
     {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
-    {#if view?.canManage}
+    {#if action?.kind === 'endConcentration' && action.context.concentration}
+      {@const concentration = action.context.concentration}
+      <h3>Terminare {concentration.title}?</h3>
+      <p>Gli effetti legati a questa concentrazione termineranno.</p>
+      <div class="effect-actions">
+        <button type="button" class="shell-button shell-primary" bind:this={confirmEnd} disabled={busy || loading}
+          onclick={() => commit({kind: 'endConcentration', concentrationId: concentration.id})}>Conferma termine</button>
+        <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
+      </div>
+    {:else if view?.canManage}
       {#if action?.kind === 'end' && action.effect}
         {@const effectId = action.effect.id}
         <h3>Terminare {action.effect.name}?</h3>
@@ -147,8 +180,9 @@
           <button type="button" class="shell-button" bind:this={confirmEnd} disabled={busy || loading} onclick={() => commit({kind: 'end', effectId})}>Conferma termine</button>
           <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
         </div>
-      {:else if action}
+      {:else if action && action.kind !== 'resumeConcentration'}
         <EffectEditor {campaignId} initial={action.effect} busy={busy || loading} oncancel={finish}
+          concentrationTargets={view.concentrationTargets} exhaustionSources={view.exhaustionSources}
           onapply={(effect) => commit(action?.effect ? {kind: 'correct', effectId: action.effect.id, effect} : {kind: 'apply', effect})} />
       {:else}
         <div class="effect-actions"><button type="button" class="shell-button" data-add-effect disabled={busy || loading} onclick={() => begin('apply')}>Applica effetto</button></div>
@@ -158,5 +192,10 @@
 </EffectHud>
 
 <style>
+  .active-concentration{display:grid;gap:.45rem;padding:.78rem .75rem;margin-block-end:var(--space-3);
+    background:var(--raised);border:1px solid var(--border);border-inline-start:2px solid var(--concentration);border-radius:var(--radius-control)}
+  .active-concentration h3{margin:0;color:var(--concentration);font:625 var(--label-size)/1.2 var(--sans)}
+  .active-concentration p{margin:0;font:1.24rem/1.2 var(--heading)}
+  .active-concentration button{justify-self:start}
   .effect-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block: var(--space-3); }
 </style>
