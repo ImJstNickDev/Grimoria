@@ -345,7 +345,12 @@ dl.facts dd dl { margin-block: .24rem; }
   .theme { grid-area: 1 / 2; }
   .menu { display: inline-block; grid-area: 1 / 3; }
   .global-search { grid-area: 2 / 1 / 2 / -1; }
-  .snapshots { grid-area: 3 / 1 / 3 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .snapshots {
+    grid-area: 3 / 1 / 3 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-x: clip;
+    overflow-clip-margin: .375rem;
+  }
   .snapshots select { max-width: none; }
   .sidebar { display: none; border: none; border-bottom: 1px solid var(--border); padding: .45rem .85rem .65rem; }
   .sidebar[data-open="true"] { display: block; }
