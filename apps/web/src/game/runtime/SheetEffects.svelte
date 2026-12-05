@@ -138,6 +138,8 @@
       } else delete edit.retry;
       if (lostHitPointAccess(error)) {
         view = null; action = null; onclose(); onUpdate(true);
+      } else if (error instanceof ApiError && error.code === 'exhaustion_cause_immune') {
+        problem = error.detail ?? 'Un privilegio acquisito impedisce di guadagnare Esaurimento da questa causa.';
       } else {
         const conflict = error instanceof ApiError && error.status === 409;
         if (conflict) { await refresh(); await finish(); }
@@ -223,7 +225,9 @@
       <p class="campaign-problem" role="alert">{loadProblem}</p>
       <button type="button" class="shell-button" onclick={() => refresh(!!action?.retry)}>Ricarica effetti</button>
     {:else if loading && !view}<p role="status">Caricamento effetti…</p>{/if}
-    {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
+    {#if problem && action?.kind !== 'recordExhaustionCause' && action?.kind !== 'resolveExhaustionCause'}
+      <p class="campaign-problem" role="alert">{problem}</p>
+    {/if}
     {#if feedback}<p role="status">{feedback}</p>{/if}
     {#if action?.kind === 'endConcentration' && action.context.concentration}
       {@const concentration = action.context.concentration}
@@ -256,7 +260,7 @@
       </form>
     {:else if view && action && (action.kind === 'recordExhaustionCause' || action.kind === 'resolveExhaustionCause') && canAct(action.kind, view)}
       <ExhaustionCauseEditor kind={action.kind} effect={action.effect} sources={view.exhaustionSources ?? []}
-        busy={busy || loading} oncancel={finish} onapply={commit} />
+        busy={busy || loading} {problem} oncancel={finish} onapply={commit} />
     {:else if view?.canManage}
       {#if action?.kind === 'end' && action.effect}
         {@const effectId = action.effect.id}

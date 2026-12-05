@@ -3,9 +3,9 @@
   import type { EffectOperation, ExhaustionCause, ExhaustionExposure, ExhaustionSource, RuntimeEffect } from '../effects-api';
   import { exhaustionCauseKeys, exhaustionCauseLabels, exhaustionExposureLabels } from './effect-model';
 
-  let {kind, effect, sources, busy, onapply, oncancel}: {
+  let {kind, effect, sources, busy, problem, onapply, oncancel}: {
     kind: 'recordExhaustionCause' | 'resolveExhaustionCause';
-    effect?: RuntimeEffect; sources: ExhaustionSource[]; busy: boolean;
+    effect?: RuntimeEffect; sources: ExhaustionSource[]; busy: boolean; problem?: string;
     onapply: (operation: EffectOperation) => void; oncancel: () => void;
   } = $props();
 
@@ -104,6 +104,7 @@
       {/if}
     {/if}
   {/if}
+  {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
   <div class="actions">
     <button type="button" class="shell-button" disabled={busy} onclick={oncancel}>Annulla</button>
     <button type="submit" class="shell-button shell-primary" disabled={busy || !ready}>
