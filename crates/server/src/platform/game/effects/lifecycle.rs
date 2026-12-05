@@ -358,7 +358,7 @@ pub(super) async fn on_end(
     character: Uuid,
     effects: &mut Vec<Effect>,
     ended: Vec<&Effect>,
-    at_start: bool,
+    at_boundary: bool,
 ) -> Result<bool> {
     let mut breaks_concentration = false;
     for previous in ended {
@@ -389,7 +389,7 @@ pub(super) async fn on_end(
                     participant,
                     Some(character),
                     Anchor::TurnEnd,
-                    if owns_turn && !at_start { 2 } else { 1 },
+                    if owns_turn && !at_boundary { 2 } else { 1 },
                 )
             },
         );

@@ -941,6 +941,206 @@ async fn a_cast_relation_applies_a_condition_and_a_confirmed_save_ends_only_its_
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn natural_turn_expiry_runs_the_same_consequence_for_sheet_and_creature(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    reaction::start(&t).await;
+    let focus = concentration::start(&db, &t, release, "2024").await;
+    let source = enter(
+        &db,
+        release,
+        "conseguenza-alla-scadenza",
+        json!({"version":1,
+            "onEnd":{"kind":"incapacitatedAndZeroSpeed","until":"endOfTargetNextTurn"}
+        }),
+    )
+    .await;
+    let sheet = format!("/characters/{}/effects", t.character);
+    let encounter = t.get(&t.dm, "/combat").await;
+    let participants = encounter["active"]["participants"].as_array().unwrap();
+    let player = participants
+        .iter()
+        .find(|row| row["characterId"] == json!(t.character))
+        .unwrap();
+    let creature = participants
+        .iter()
+        .find(|row| row["name"] == "Gufo")
+        .unwrap();
+    let creature_id = &creature["id"];
+    let applied =
+        json!({"name":"","description":"","reference":source,"modifiers":[],"concentration":false});
+    for participant in [&player["id"], creature_id] {
+        for effect in [
+            applied.clone(),
+            json!({"name":"Indipendente","condition":"invisible"}),
+        ] {
+            reaction::combat(
+                &t,
+                "condition",
+                json!({"participantId":participant,"operation":"apply","effect":effect}),
+            )
+            .await;
+        }
+        let view = t.get(&t.dm, "/combat").await;
+        let current = view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| &row["id"] == participant)
+            .unwrap();
+        assert_eq!(current["effects"].as_array().unwrap().len(), 2);
+        let id = current["effects"][0]["id"].clone();
+        reaction::combat(&t,"anchorEffect",json!({"participantId":participant,"effectId":id,
+            "rounds":1,"anchor":"turnEnd","anchorParticipantId":participant,"expectedSheetRevision":current["sheetRevision"]})).await;
+    }
+    assert_eq!(
+        t.get(&t.dm, &sheet).await["concentration"]["id"],
+        json!(focus)
+    );
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    let residual = t.get(&t.dm, &sheet).await;
+    assert!(residual["concentration"].is_null());
+    let assert_new = |items: &Value| {
+        let effects = items.as_array().unwrap();
+        assert_eq!(effects.len(), 2, "{items}");
+        assert!(
+            effects
+                .iter()
+                .any(|effect| effect["name"] == "Indipendente")
+        );
+        let next = effects
+            .iter()
+            .find(|effect| effect["name"] == "Recupero dall’effetto")
+            .unwrap();
+        assert_eq!(next["duration"]["roundsRemaining"], 1);
+        assert_eq!(next["duration"]["anchor"], "turnEnd");
+    };
+    assert_new(&residual["effects"]);
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    let owl = |view: &Value| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| &row["id"] == creature_id)
+            .unwrap()["effects"]
+            .clone()
+    };
+    assert_new(&owl(&t.get(&t.dm, "/combat").await));
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    assert_eq!(
+        t.get(&t.dm, &sheet).await["effects"][0]["name"],
+        "Indipendente"
+    );
+    assert_eq!(
+        t.get(&t.dm, &sheet).await["effects"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    let final_owl = owl(&t.get(&t.dm, "/combat").await);
+    assert_eq!(final_owl.as_array().unwrap().len(), 1);
+    assert_eq!(final_owl[0]["name"], "Indipendente");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_boundary_cannot_restore_an_effect_retired_by_the_same_concentration_cascade(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let focus = concentration::start(&db, &t, release, "2024").await;
+    let ally = Uuid::from_u128(u128::MAX);
+    sqlx::query("INSERT INTO grimoria.characters(id,campaign_id,account_id,name,status) VALUES($1,$2,$3,'Alleato','active')")
+        .bind(ally).bind(t.campaign).bind(t.other.id).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+        VALUES($1,$2,$3,'transcription','{}',$4)")
+        .bind(ally).bind(t.campaign).bind(t.other.id).bind(json!({"hitPoints":{"current":18,"maximum":18}}))
+        .execute(&db).await.unwrap();
+    let source = enter(
+        &db,
+        release,
+        "scadenza-incapacitante",
+        json!({"version":1,"onEnd":{
+        "kind":"incapacitatedAndZeroSpeed","until":"endOfTargetNextTurn"}}),
+    )
+    .await;
+    reaction::combat(
+        &t,
+        "startEncounter",
+        json!({"title":"Due partecipanti","mode":"hidden","characters":[t.character,ally]}),
+    )
+    .await;
+    let view = t.get(&t.dm, "/combat").await;
+    let participant = |character: Uuid| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["characterId"] == character.to_string())
+            .unwrap()["id"]
+            .clone()
+    };
+    let caster = participant(t.character);
+    for row in view["active"]["rows"].as_array().unwrap() {
+        let total = if row["members"].as_array().unwrap().contains(&caster) {
+            18
+        } else {
+            12
+        };
+        reaction::combat(&t, "initiative", json!({"rowId":row["id"],"total":total})).await;
+    }
+    reaction::combat(&t, "startTurns", json!({})).await;
+    let caster_path = format!("/characters/{}/effects", t.character);
+    let ally_path = format!("/characters/{ally}/effects");
+    for (path, effect) in [
+        (
+            &caster_path,
+            json!({"name":"","description":"","concentration":false,"modifiers":[],"reference":source}),
+        ),
+        (
+            &ally_path,
+            json!({"name":"Indipendente","description":"","concentration":false,"modifiers":[]}),
+        ),
+        (
+            &ally_path,
+            json!({"name":"Dipendente","description":"","concentration":false,"modifiers":[],"concentrationId":focus}),
+        ),
+    ] {
+        t.post(
+            &t.dm,
+            path,
+            command(
+                &t.get(&t.dm, path).await,
+                json!({"kind":"apply","effect":effect}),
+            ),
+        )
+        .await;
+    }
+    for (path, id, rounds) in [
+        (&caster_path, caster.clone(), 1),
+        (&ally_path, participant(ally), 2),
+    ] {
+        let current = t.get(&t.dm, path).await;
+        reaction::combat(&t,"anchorEffect",json!({"participantId":id,"anchorParticipantId":caster,
+            "effectId":current["effects"][0]["id"],"expectedSheetRevision":current["revision"],"anchor":"turnEnd","rounds":rounds})).await;
+    }
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    assert!(t.get(&t.player, &caster_path).await["concentration"].is_null());
+    let ally_state = t.get(&t.other, &ally_path).await;
+    assert_eq!(
+        ally_state["effects"].as_array().unwrap().len(),
+        1,
+        "{ally_state}"
+    );
+    assert_eq!(ally_state["effects"][0]["name"], "Indipendente");
+    assert_eq!(ally_state["effects"][0]["duration"]["roundsRemaining"], 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(db: PgPool) {
     let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
     let release = effects::seed_effect_sources(&db, &t).await;

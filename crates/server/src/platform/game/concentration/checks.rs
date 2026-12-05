@@ -224,6 +224,39 @@ async fn request(tx: &mut Tx<'_>, actor: &GameActor, check: Check) -> Result<Opt
 
 pub(in crate::platform) use Damage as ConcentrationDamage;
 
+pub(in crate::platform) async fn restrict_pending(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    mode: Mode,
+) -> Result<()> {
+    let mode = match mode {
+        Mode::Automatic => return Ok(()),
+        Mode::Assisted => "assisted",
+        Mode::Manual => "manual",
+    };
+    sqlx::query(
+        "UPDATE grimoria.concentration_checks q SET resolution_mode=$3
+         FROM grimoria.narrative_roll_targets t
+         JOIN grimoria.narrative_rolls r ON (t.campaign_id,t.roll_id)=(r.campaign_id,r.id)
+         JOIN grimoria.character_concentrations focus ON
+              (focus.campaign_id,focus.character_id)=(t.campaign_id,t.character_id)
+         WHERE (q.campaign_id,q.character_id)=($1,$2)
+           AND (t.roll_id,t.character_id)=(q.roll_id,q.character_id)
+           AND focus.id=q.concentration_id AND focus.ended_at IS NULL
+           AND q.outcome IS NULL AND t.status IN ('pending','answered')
+           AND r.session_id IS NOT DISTINCT FROM (
+                SELECT id FROM grimoria.game_sessions WHERE campaign_id=$1 AND ended_at IS NULL)
+           AND (q.resolution_mode='automatic' OR (q.resolution_mode='assisted' AND $3='manual'))",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(mode)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 struct SaveFacts {
     modifier: Option<f64>,
     mode: &'static str,

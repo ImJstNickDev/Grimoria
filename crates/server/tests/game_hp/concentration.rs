@@ -354,6 +354,170 @@ async fn concentration_checks_count_final_damage_once_and_remove_only_dependent_
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn applying_a_physical_cast_result_commits_exactly_one_check_for_effective_damage(
+    db: PgPool,
+) {
+    let t = Fixture::new(&db, json!({"current":100,"maximum":100,"temporary":100})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    start(&db, &t, release, "2014").await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let hp = t.hp();
+    let sheet = format!("/characters/{}/effects", t.character);
+    let spell = lifecycle::enter(&db, release, "danno-fisico", Value::Null).await;
+    let cast = Uuid::new_v4();
+    let player = t.get(&t.player, &sheet).await;
+    sqlx::query("INSERT INTO grimoria.magic_casts(id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,result,spell_release_id)
+        VALUES($1,$2,$3,$4,$5,'resolved',$6,'{}',$7,$8)")
+        .bind(cast).bind(t.campaign).bind(t.character)
+        .bind(serde_json::from_value::<Uuid>(player["membershipEpoch"].clone()).unwrap())
+        .bind(serde_json::from_value::<Uuid>(player["sessionId"].clone()).unwrap())
+        .bind(json!({"spell":spell,"source":spell,"mode":"slot","level":1,"targets":[{"kind":"self"}]}))
+        .bind(json!({"entries":[{"kind":"damage","total":136}]})).bind(release).execute(&db).await.unwrap();
+    let before = t.get(&t.dm, &hp).await;
+    t.post(
+        &t.dm,
+        &hp,
+        command(
+            &before,
+            json!({"kind":"configureRules","mode":"automatic",
+        "defenses":[{"type":"fire","kind":"immunity","applicability":"always"}]}),
+        ),
+    )
+    .await;
+    let make = |view: &Value, total: u16| {
+        let mut input = command(
+            view,
+            json!({"kind":"damage","basis":"final",
+            "parts":[{"type":"cold","amount":40},{"type":"cold","amount":36}]}),
+        );
+        input["castResult"] = json!({"castId":cast,"resultIndex":0,"reportedTotal":total});
+        input
+    };
+    let before = t.get(&t.dm, &hp).await;
+    let (rc, stale) = t
+        .request(&t.dm, Method::POST, &hp, make(&before, 137))
+        .await;
+    assert_eq!(rc, StatusCode::CONFLICT, "{stale}");
+    assert_eq!(t.get(&t.dm, &hp).await, before);
+    assert_eq!(
+        t.get(&t.player, "/narrative/rolls?pending=true").await["items"],
+        json!([])
+    );
+    let intent = make(&before, 136);
+    let applied = t.post(&t.dm, &hp, intent.clone()).await;
+    assert_eq!(applied["resolution"]["totalDamage"], 76);
+    assert_eq!(applied["resolution"]["absorbedTemporary"], 76);
+    assert_eq!(applied["resolution"]["after"]["current"], 100);
+    assert_eq!(t.post(&t.dm, &hp, intent).await, applied);
+    let rolls = t.get(&t.dm, "/narrative/rolls?pending=true").await;
+    assert_eq!(rolls["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rolls["items"][0]["reason"], "concentration");
+    assert_eq!(rolls["items"][0]["dc"], 38);
+    let current = t.get(&t.dm, &hp).await;
+    let (rc, duplicate) = t
+        .request(&t.dm, Method::POST, &hp, make(&current, 136))
+        .await;
+    assert_eq!(rc, StatusCode::CONFLICT, "{duplicate}");
+    assert_eq!(t.get(&t.dm, &hp).await, current);
+    assert_eq!(t.get(&t.dm, "/narrative/rolls?pending=true").await, rolls);
+    let capture = t.get(&t.dm, &format!("/magic/{cast}/health")).await;
+    assert_eq!(
+        capture["results"][0]["targets"][0]["settled"]["effectiveAmount"], 76,
+        "{capture}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn lowering_automation_preserves_pending_concentration_for_a_dm_decision(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":50,"maximum":50})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    let focus = start(&db, &t, release, "2024").await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let hp = t.hp();
+    let effects = format!("/characters/{}/effects", t.character);
+    for (mode, restore_automatic) in [("assisted", false), ("manual", true)] {
+        t.post(
+            &t.dm,
+            &hp,
+            command(
+                &t.get(&t.dm, &hp).await,
+                json!({"kind":"configureRules","mode":"automatic","defenses":[]}),
+            ),
+        )
+        .await;
+        t.post(
+            &t.dm,
+            &hp,
+            command(
+                &t.get(&t.dm, &hp).await,
+                json!({"kind":"damage","basis":"final","parts":[{"type":"generic","amount":4}]}),
+            ),
+        )
+        .await;
+        let open = t.get(&t.dm, "/narrative/rolls?pending=true").await;
+        let id = open["items"][0]["id"].as_str().unwrap();
+        let roll = format!("/narrative/rolls/{id}");
+        let target = format!("{roll}/{}", t.character);
+        let setting = command(
+            &t.get(&t.dm, &hp).await,
+            json!({"kind":"configureRules","mode":mode,"defenses":[]}),
+        );
+        assert_eq!(
+            t.post(&t.dm, &hp, setting.clone()).await,
+            t.post(&t.dm, &hp, setting).await
+        );
+        if restore_automatic {
+            t.post(
+                &t.dm,
+                &hp,
+                command(
+                    &t.get(&t.dm, &hp).await,
+                    json!({"kind":"configureRules","mode":"automatic","defenses":[]}),
+                ),
+            )
+            .await;
+        }
+        let player = t.get(&t.player, &effects).await;
+        let (status,response) = t.request(&t.player, Method::PUT, &target, json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+            "expectedRevision":1,"action":"answer","total":3
+        })).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(
+            t.get(&t.player, &effects).await["concentration"]["id"],
+            json!(focus)
+        );
+        let asked = t.get(&t.second_dm, &roll).await;
+        assert_eq!(asked["recipients"][0]["suggestedSuccess"], false);
+        assert!(asked["recipients"][0]["concentrationOutcome"].is_null());
+        let co_dm = t.get(&t.second_dm, &effects).await;
+        let decision = if restore_automatic {
+            "lost"
+        } else {
+            "retained"
+        };
+        let resolution = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":co_dm["membershipEpoch"],
+            "expectedRevision":2,"action":"correct","total":3,"concentrationOutcome":decision});
+        let (status, response) = t
+            .request(&t.second_dm, Method::PUT, &target, resolution.clone())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(
+            t.request(&t.second_dm, Method::PUT, &target, resolution)
+                .await,
+            (status, response)
+        );
+        assert_eq!(
+            t.get(&t.dm, &roll).await["recipients"][0]["concentrationOutcome"],
+            decision
+        );
+    }
+    assert!(t.get(&t.player, &effects).await["concentration"].is_null());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn concentration_counts_real_turns_and_explicitly_resumes_suspended_duration(db: PgPool) {
     let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
     let release = effects::seed_effect_sources(&db, &t).await;

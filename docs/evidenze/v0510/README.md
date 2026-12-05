@@ -2,9 +2,9 @@
 
 ## Aggiornamento dalla distribuzione ufficiale
 
-Il collaudo ha avviato la v0.5.9 ufficiale e salvato database PostgreSQL, volume media e risposte HTTP di una campagna popolata. L’immagine di partenza aveva digest `sha256:48ffbed1ceacfd4d703c56c8e7d07a847dc323238f878e0c6b89edf9c800bd5f`. I ripristini precedenti hanno raggiunto i candidati `ce6e3cd`, `b539653` e `6ea6cbd`. L’ultimo ripristino indipendente ha raggiunto la migrazione 0067, compresi i risultati di lancio correlati ai PF e i tiri ambientali di concentrazione.
+Il collaudo ha avviato la v0.5.9 ufficiale e salvato database PostgreSQL, volume media e risposte HTTP di una campagna popolata. L’immagine di partenza aveva digest `sha256:48ffbed1ceacfd4d703c56c8e7d07a847dc323238f878e0c6b89edf9c800bd5f`. L’ultimo ripristino indipendente ha raggiunto la migrazione 0070 con il candidato `05865cf`, compresi i risultati di lancio correlati ai PF, i tiri fisici e le protezioni dai proiettili. Il binario di prova ha digest `sha256:ceed03df93a9e251065228f20a8a75144bbf5b995a68e43744ad45829453a24d`.
 
-Dopo l’aggiornamento il confronto di tutte le colonne originarie delle 92 tabelle ha restituito le medesime impronte. Undici letture HTTP hanno conservato il risultato precedente. Comprendono scheda, PF, inventario e runtime per due personaggi, più storico, archivio narrativo e media. La lettura parziale del file via HTTP e il digest del volume hanno verificato il contenuto. Questa prova riguarda il database popolato usato per il collaudo. [Procedura di aggiornamento](../../deploy.md)
+Dopo l’aggiornamento il confronto di tutte le colonne originarie delle 92 tabelle ha restituito le medesime impronte. Nove letture HTTP coincidono con la v0.5.9. Le altre due, relative all’Inventario, aggiungono soltanto tre campi di idoneità alla sintonia. Il confronto include scheda, PF, inventario e runtime per due personaggi, più storico, archivio narrativo e media. La lettura parziale via HTTP e il digest del volume hanno verificato i file. Questa prova riguarda il database popolato usato per il collaudo. [Procedura di aggiornamento](../../deploy.md)
 
 ## Uso al tavolo
 

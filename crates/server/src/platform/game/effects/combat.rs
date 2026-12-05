@@ -31,6 +31,17 @@ pub(crate) struct Change {
 }
 
 impl Change {
+    fn ended(&self) -> Option<&Effect> {
+        if matches!(
+            self.kind,
+            "character.effect_ended" | "character.effect_expired"
+        ) {
+            self.previous.as_ref()
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn detail(&self) -> Value {
         json!({
             "operation":self.kind,
@@ -178,19 +189,15 @@ impl Effects {
         campaign: Uuid,
         character: Uuid,
         changes: &[Change],
-        at_start: bool,
+        at_boundary: bool,
     ) -> Result<()> {
         lifecycle::on_end(
             tx,
             campaign,
             character,
             &mut self.0,
-            changes
-                .iter()
-                .filter(|change| change.kind == "character.effect_ended")
-                .filter_map(|change| change.previous.as_ref())
-                .collect(),
-            at_start,
+            changes.iter().filter_map(Change::ended).collect(),
+            at_boundary,
         )
         .await?;
         Ok(())
@@ -213,10 +220,8 @@ impl Effects {
         self.0.extend(
             changes
                 .iter()
-                .filter(|change| change.kind == "character.effect_ended")
-                .filter_map(|change| {
-                    lifecycle::consequence(change.previous.as_ref()?, duration.clone())
-                }),
+                .filter_map(Change::ended)
+                .filter_map(|ended| lifecycle::consequence(ended, duration.clone())),
         );
     }
 

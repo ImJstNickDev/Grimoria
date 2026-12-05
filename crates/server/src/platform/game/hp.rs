@@ -527,6 +527,13 @@ impl<'a> HpContext<'a> {
             }))
             .execute(&mut *self.tx)
             .await?;
+            super::concentration::restrict_pending(
+                &mut self.tx,
+                self.campaign,
+                self.character.id,
+                *mode,
+            )
+            .await?;
         }
         let incapacitated = self.life.state == life::State::Healthy
             && matches!(life.state, life::State::Dying | life::State::Pending);

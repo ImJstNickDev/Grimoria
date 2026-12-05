@@ -655,13 +655,9 @@ pub(super) async fn boundaries(
             economy.store(owner);
         }
     }
-    update_durations(
-        tx,
-        context,
-        participants,
-        boundary == Boundary::Start,
-        |effects, _| effects.boundary(context.encounter, &members, boundary),
-    )
+    update_durations(tx, context, participants, true, |effects, _| {
+        effects.boundary(context.encounter, &members, boundary)
+    })
     .await?;
     if let Some(command) = context.command_id {
         game::concentration::tick(
@@ -702,12 +698,12 @@ pub(super) async fn suspend(
 fn creature_consequence_duration(
     context: &Context<'_>,
     participant: Uuid,
-    at_start: bool,
+    at_boundary: bool,
 ) -> Duration {
     if !context.running {
         return Duration::unanchored_participant(participant, Anchor::TurnEnd, 1);
     }
-    let remaining = if context.turn_members.contains(&participant) && !at_start {
+    let remaining = if context.turn_members.contains(&participant) && !at_boundary {
         2
     } else {
         1
@@ -725,13 +721,14 @@ async fn update_durations(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participants: &mut [Value],
-    at_start: bool,
+    at_boundary: bool,
     mut update: impl FnMut(&mut Effects, Uuid) -> Vec<game::effects::combat::Change>,
 ) -> Result<()> {
     let characters: Vec<_> = participants
         .iter()
         .filter_map(|row| uid(row, "characterId"))
         .collect();
+    let mut incapacitated = Vec::new();
     for mut sheet in sheets(
         tx,
         context.campaign,
@@ -752,7 +749,7 @@ async fn update_durations(
         if !changes.is_empty() {
             sheet
                 .effects
-                .on_ended(tx, context.campaign, sheet.character, &changes, at_start)
+                .on_ended(tx, context.campaign, sheet.character, &changes, at_boundary)
                 .await?;
             sheet
                 .persist(
@@ -764,17 +761,23 @@ async fn update_durations(
                     &changes,
                 )
                 .await?;
-            if sheet.effects.breaks_concentration()
-                && let Some(id) =
-                    game::concentration::current(tx, context.campaign, sheet.character).await?
-                && let Some(command) = context.command_id
-            {
+            if sheet.effects.breaks_concentration() {
+                incapacitated.push(sheet.character);
+            }
+            advance_action_revision(participant)?;
+        }
+    }
+    // A cascade can update other sheets already read by this boundary.
+    // Apply it after the snapshots above have been persisted.
+    if let Some(command) = context.command_id {
+        for character in incapacitated {
+            if let Some(id) = game::concentration::current(tx, context.campaign, character).await? {
                 game::concentration::finish(
                     tx,
                     context.actor,
                     game::concentration::End {
                         campaign: context.campaign,
-                        character: sheet.character,
+                        character,
                         id,
                         session: Some(context.session),
                         command,
@@ -784,7 +787,6 @@ async fn update_durations(
                 )
                 .await?;
             }
-            advance_action_revision(participant)?;
         }
     }
     for participant in participants
@@ -800,7 +802,7 @@ async fn update_durations(
         if !changes.is_empty() {
             effects.on_ended_creature(
                 &changes,
-                &creature_consequence_duration(context, id, at_start),
+                &creature_consequence_duration(context, id, at_boundary),
             );
             participant["ruleEffects"] = effects.value();
             advance_action_revision(participant)?;
