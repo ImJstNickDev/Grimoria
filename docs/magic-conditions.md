@@ -115,6 +115,10 @@ Quando una fonte dichiara proiettili intercettabili, Il Dungeon Master può coll
 | Capanna di Leomund, Player’s Handbook 2014 | La capanna ospita il lanciatore e fino a nove altre creature. Il Dungeon Master verifica i presenti al completamento del lancio. |
 | Aura Magica di Nystul, Player’s Handbook 2014 | Per la Maschera si sceglie soltanto il tipo di creatura. L’allineamento resta quello della creatura. |
 | Statica Sinaptica, Xanathar’s Guide to Everything | Chi subisce la penalità tira un nuovo d6 per ciascun tiro per colpire, prova di caratteristica o tiro salvezza per mantenere la concentrazione e lo sottrae al relativo risultato. |
+| Horn of Silent Alarm, Xanathar’s Guide to Everything | Ogni suono prodotto consuma una carica del corno. |
+| Blessed Radiance, Tasha’s Cauldron of Everything | Per il risultato 55–60, Il Dungeon Master stabilisce la durata di Accecato di volta in volta. |
+| Marked Card del Deck of Dimensions, The Book of Many Things | Il teletrasporto può raggiungere il bersaglio finché porta il marchio, fino a otto ore. |
+| Inspiring Smite del Giuramento della Gloria di Tasha con Divine Smite del Paladino 2024 | Il Paladino può usare Inspiring Smite nella stessa azione bonus del lancio di Divine Smite. Spende Incanalare Divinità quando sceglie il beneficio. |
 
 Il censimento associa queste decisioni alla stampa indicata. La qualifica del comportamento operativo è registrata per singolo obbligo.
 
