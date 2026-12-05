@@ -5653,6 +5653,7 @@
           "maxLength": 120
         },
         "ritualOnly": {"const": true},
+        "alwaysPrepared": {"const": true},
         "targetScope": {
           "const": "self"
         },
@@ -5748,7 +5749,11 @@
         "freeConcentration"
       ],
       "allOf": [
-        {"oneOf":[{"required":["target"]},{"required":["targetChoice"]}]}
+        {"oneOf":[{"required":["target"]},{"required":["targetChoice"]}]},
+        {
+          "if": {"required": ["alwaysPrepared"]},
+          "then": {"properties": {"edition": {"const": "2024"}}, "not": {"required": ["ritualOnly"]}}
+        }
       ],
       "if": {"required": ["ritualOnly"]},
       "then": {

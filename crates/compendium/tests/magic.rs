@@ -398,3 +398,23 @@ fn a_ritual_grant_is_distinct_from_an_ordinary_free_cast() {
         assert!(!validate(malformed).is_empty(), "{field}");
     }
 }
+
+#[test]
+fn an_always_prepared_grant_uses_the_revised_preparation_rule() {
+    let grant = json!({"version":1,"alwaysPrepared":true,"target":"spell.demo.whisper","minLevel":1,
+        "edition":"2024","ability":"wis","castWithSlots":true,"freeComponents":"without-material","freeConcentration":"none"});
+    let validate = |g| validate_data("trait", &json!({"spellGrants":[g]}), "/data");
+    assert!(validate(grant.clone()).is_empty());
+    for (field, invalid) in [
+        ("alwaysPrepared", json!(false)),
+        ("edition", json!("2014")),
+        ("ritualOnly", json!(true)),
+    ] {
+        let mut malformed = grant.clone();
+        malformed[field] = invalid;
+        if field == "ritualOnly" {
+            malformed["castWithSlots"] = json!(false);
+        }
+        assert!(!validate(malformed).is_empty(), "{field}");
+    }
+}

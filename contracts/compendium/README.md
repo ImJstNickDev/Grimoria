@@ -128,3 +128,5 @@ Per un oggetto che usa la caratteristica di lancio del portatore, `itemCasting[]
 ### Rituali concessi da un privilegio
 
 Una concessione può dichiarare `ritualOnly: true`, `castWithSlots: false`, il bersaglio e la normale policy delle componenti. Il Compendium controlla il contrassegno rituale dell’incantesimo nella release esatta, anche per tutte le alternative di `targetChoice`. La caratteristica può essere omessa se la fonte tace. Il ramo rituale usa il livello base, aggiunge dieci minuti al tempo di lancio e non accetta risorse, livelli gratuiti o scaling del costo.
+
+Una concessione 2024 può indicare `alwaysPrepared: true` anche con `targetChoice`. Il runtime offre la modalità rituale al livello base per gli incantesimi scelti che portano il contrassegno rituale nella revisione acquisita. L’uso gratuito, con i suoi eventuali benefici speciali, rimane disponibile separatamente. La modalità rituale utilizza componenti, concentrazione e bersagli ordinari. Per i privilegi che concedono esclusivamente un rituale resta valido `ritualOnly`.

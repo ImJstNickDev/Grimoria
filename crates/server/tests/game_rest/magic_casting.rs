@@ -1663,3 +1663,59 @@ async fn projectile_defense_persists_per_cast_and_recipient_through_reporting(db
         .await;
     assert_eq!(protection(&after, warded), "prevented");
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_prepared_grant_offers_only_tagged_rituals_and_preserves_normal_requirements(db: PgPool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 15).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let source = "trait.phb-2024.fixture-vigil";
+    let spells = [
+        "spell.phb-2024.fixture-song",
+        "spell.phb-2024.fixture-light",
+    ];
+    let grants = spells.map(|spell| json!({"version":1,"alwaysPrepared":true,"target":spell,"minLevel":1,
+        "edition":"2024","ability":"wis","freeLevel":1,"castWithSlots":true,"freeComponents":"none","freeConcentration":"none","targetScope":"self"}));
+    catalog
+        .entry(&db, source, "trait", 1, json!({"spellGrants":grants}), true)
+        .await;
+    for (i, spell) in spells.iter().enumerate() {
+        catalog.entry(&db,spell,"spell",1,json!({"level":1,"ritual":i==0,"castingTime":{"amount":1,"unit":"action"},
+            "components":{"verbal":true},"concentration":true,"duration":{"kind":"timed","amount":1,"unit":"minute"},"range":{"kind":"touch"}}),true).await;
+        sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,$3,$1,$4)")
+            .bind(catalog.release).bind(source).bind(format!("/spellGrants/{i}/target")).bind(spell).execute(&db).await.unwrap();
+    }
+    catalog.pin(&db, &table, character, source, 1).await;
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2,state=state||$3 WHERE character_id=$1")
+        .bind(character).bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference(source,1)}}]}))
+        .bind(json!({"level":3,"resources":[{"id":Uuid::new_v4(),"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
+        .execute(&db).await.unwrap();
+    for (i, spell) in spells.iter().enumerate() {
+        let (status, response) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("/characters/{character}/magic/options"),
+                Some(&json!({"spell":reference(spell,1)})),
+            )
+            .await;
+        assert_eq!(status, 200, "{response}");
+        let list = response["options"].as_array().unwrap();
+        assert_eq!(list.len(), if i == 0 { 3 } else { 2 }, "{response}");
+        let free = list.iter().find(|x| x["mode"] == "resource").unwrap();
+        assert_eq!(free["components"], json!({}));
+        assert_eq!(free["concentration"], false);
+        if i == 0 {
+            let ritual = list.iter().find(|x| x["mode"] == "ritual").unwrap();
+            assert_eq!(ritual["components"]["verbal"], true);
+            assert_eq!(ritual["concentration"], true);
+            assert!(ritual["targetScope"].is_null());
+            assert!(ritual["resourceId"].is_null());
+            assert_eq!(ritual["additionalCastingMinutes"], 10);
+            assert_eq!(ritual["cost"], 0);
+        } else {
+            assert!(list.iter().all(|x| x["mode"] != "ritual"));
+        }
+    }
+}

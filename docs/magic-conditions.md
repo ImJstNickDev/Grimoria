@@ -22,6 +22,8 @@ Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel
 
 Anche un privilegio acquisito può concedere un rituale specifico. In quel caso il dialogo propone soltanto il rituale al livello base. Aggiungi i dieci minuti al tempo ordinario e usa le componenti richieste dalla fonte. Puoi registrare l’inizio per mantenere la concentrazione durante il lancio oppure attestare il tempo già trascorso al tavolo. Una fonte che omette la caratteristica di lancio lascia vuoti il modificatore e la CD.
 
+Con le regole 2024, un incantesimo che un tratto ti fa avere sempre preparato compare anche nella modalità rituale se porta quel contrassegno. Puoi così conservare l’uso gratuito. Per il rituale valgono le componenti, i bersagli e la concentrazione ordinari dell’incantesimo.
+
 
 Per un materiale consumato al termine dell’effetto o in un uso successivo, il registro conserva quantità e istanza scelte anche nella sessione seguente. Quando avviene l’evento, apri il lancio e conferma il consumo. Il server verifica la disponibilità attuale e registra una sola spesa. Per un rituale ripetuto il cui materiale si consuma al termine dell’intera sequenza, attesta il completamento soltanto all’ultimo lancio. La disponibilità del materiale viene controllata a ogni lancio.
 

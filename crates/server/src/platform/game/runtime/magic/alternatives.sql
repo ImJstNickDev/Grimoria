@@ -21,6 +21,7 @@ WITH sources AS (
 )
 SELECT e.release_id,e.entry_id,e.target_release_id,e.target_entry_id,e.definition,e.target_group,
     sp.pack_id,sp.version,sp.revision,(sp.entry #>> '{data,level}')::integer AS base_level,
+    COALESCE(sp.entry #> '{data,ritual}' = 'true'::jsonb,false) AS ritual,
     local.summary->>'name' AS spell_name,cost.target_release_id AS cost_release,cost.target_entry_id AS cost_entry,
     scope.target_release_id AS class_release,scope.target_entry_id AS class_entry
 FROM edges e

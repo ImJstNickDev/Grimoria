@@ -107,6 +107,7 @@ struct Edge {
     revision: i32,
     spell_name: String,
     base_level: i32,
+    ritual: bool,
     cost_release: Option<Uuid>,
     cost_entry: Option<String>,
     class_release: Option<Uuid>,
@@ -121,6 +122,7 @@ pub(super) struct Alternative {
     pub release: Uuid,
     pub spell_name: String,
     pub base_level: i32,
+    prepared_ritual: bool,
     detail: Value,
     item: Option<Uuid>,
     grant_choice: Option<Uuid>,
@@ -343,6 +345,7 @@ pub(super) async fn available(
                     spell: spell.clone(),
                     release: edge.target_release_id,
                     base_level: edge.base_level,
+                    prepared_ritual: false,
                     spell_name: edge.spell_name.clone(),
                     detail: edge.definition.clone(),
                     item: Some(item.id),
@@ -446,6 +449,7 @@ pub(super) async fn available(
                     spell: spell.clone(),
                     release: edge.target_release_id,
                     base_level: edge.base_level,
+                    prepared_ritual: edge.ritual && edge.definition["alwaysPrepared"] == true,
                     spell_name: edge.spell_name.clone(),
                     detail,
                     item: None,
@@ -516,6 +520,9 @@ impl Alternative {
             return vec![(Mode::Ritual, base, None, 0)];
         }
         let mut out = Vec::new();
+        if self.prepared_ritual {
+            out.push((Mode::Ritual, base, None, 0));
+        }
         if self.pool.is_some()
             || self.detail.get("resource").is_none()
                 && (base == 0 || self.detail.get("freeLevel").is_some())
@@ -587,17 +594,18 @@ impl Alternative {
             .map(|(mode, level, pool, cost)| {
                 let (duration, concentration) =
                     grimoria_compendium::magic::duration_at(data, level);
-                let free = !matches!(mode, Mode::Slot | Mode::Pact);
+                let granted_benefits = !matches!(mode, Mode::Slot | Mode::Pact)
+                    && !(mode == Mode::Ritual && self.prepared_ritual);
                 let mut components = data["components"].clone();
                 let component_mode = if self.item.is_some() {
                     &self.detail["components"]
                 } else {
                     &self.detail["freeComponents"]
                 };
-                if free && component_mode == "none" {
+                if granted_benefits && component_mode == "none" {
                     components = json!({});
                 }
-                if free
+                if granted_benefits
                     && component_mode == "without-material"
                     && let Some(fields) = components.as_object_mut()
                 {
@@ -645,13 +653,14 @@ impl Alternative {
                     duration: duration.clone(),
                     components,
                     concentration: concentration
-                        && !(free && self.detail["freeConcentration"] == "none"),
+                        && !(granted_benefits && self.detail["freeConcentration"] == "none"),
                     focuses: vec![],
                     required_focus: None,
                     component_exceptions: Vec::new(),
                     target_limit: None,
                     requires_no_casting_ability_attestation: false,
-                    target_scope: (free && self.detail["targetScope"] == "self").then_some("self"),
+                    target_scope: (granted_benefits && self.detail["targetScope"] == "self")
+                        .then_some("self"),
                     compatible_metamagic: Vec::new(),
                 }
             })
