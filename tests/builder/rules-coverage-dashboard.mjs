@@ -79,7 +79,7 @@ try {
   await page.getByLabel('Livello', {exact: true}).selectOption('L2');
   assert.match(await page.locator('#workspace').textContent(), /0 risultati/u);
   await page.getByRole('button', {name: 'L2 ×', exact: true}).click();
-  assert.match(await page.locator('#workspace').textContent(), /1 risultati/u);
+  assert.match(await page.locator('#workspace').textContent(), /1 risultato/u);
   await page.locator('#comparison').selectOption({label: 'Atelier precedente'});
   await nav.getByRole('button', {name: 'Storico', exact: true}).click();
   assert.match(await page.locator('#workspace').textContent(), /201.*Voci aggiunte|Voci aggiunte.*201/su);

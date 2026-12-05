@@ -89,6 +89,7 @@
 
   const text = (tag, value, css) => node(tag, {class: css}, value);
   const small = value => text('small', value);
+  const countOf = (value, singular, plural) => `${decimal(value)} ${value === 1 ? singular : plural}`;
   const code = value => text('code', value);
   const action = (label, event, css = 'action', direction) =>
     node('button', {type: 'button', class: css, onclick: event},
@@ -259,7 +260,7 @@
       const scope = known[name];
       return node('article', {class: 'record-summary'}, node('div', {},
         pageLink(name, 'domains', {detail: name}, 'line-button', 'arrow'),
-        small(`${decimal(rows.length)} obblighi censiti · ${decimal(missingBehavior(rows))} da coprire`)),
+        small(`${countOf(rows.length, 'obbligo censito', 'obblighi censiti')} · ${decimal(missingBehavior(rows))} da coprire`)),
       node('div', {},
         scope?.entryCount != null ? graph('Riesame del dominio', (scope.reviewedEntries ?? 0) + (scope.consultativeEntries ?? 0),
           scope.entryCount, 'Voci riesaminate o confermate consultive', 'l2') : null,
@@ -322,7 +323,7 @@
         text('p', `${decimal(uncovered)} obblighi con modalità Manuale da coprire.`, 'muted'),
         priorities.length ? list(priorities.map(([family, rows]) => node('div', {},
           pageLink(labelFor(families, family), 'obligations', {filters: {family, mode: 'manual-uncovered'}}, 'line-button'),
-          small(`${decimal(rows.length)} obblighi censiti`)))) : null,
+          small(`${countOf(rows.length, 'obbligo censito', 'obblighi censiti')}`)))) : null,
       ], pageLink('Esplora le lacune', 'gaps', {}, 'text-action', 'arrow'))),
       historyDiff ? section('Dalla fotografia precedente', [
         text('p', `${getModel(active.comparison).report.label} → ${model.report.label}`),
@@ -420,7 +421,7 @@
     node('option', {value: 'title', selected: active.order === 'title'}, 'Nome'),
     node('option', {value: 'status', selected: active.order === 'status'}, options.order))) : null;
     return [
-      node('div', {class: 'list-toolbar'}, text('strong', `${decimal(total)} risultati`), order),
+      node('div', {class: 'list-toolbar'}, text('strong', countOf(total, 'risultato', 'risultati')), order),
       total ? table : empty('Nessun risultato per i criteri selezionati.'),
       pages > 1 ? paging : null,
     ];
@@ -586,7 +587,7 @@
     const byFamily = [...group(rows, 'family')].sort((a, b) => compareText(labelFor(families, a[0]), labelFor(families, b[0])));
     const prior = getComparison() ? getModel(active.comparison).obligationsByDomain.get(domain) ?? [] : null;
     return [
-      heading(domain, `${decimal(rows.length)} obblighi censiti · ${decimal(qualified(rows))} L4 applicabili`),
+      heading(domain, `${countOf(rows.length, 'obbligo censito', 'obblighi censiti')} · ${decimal(qualified(rows))} L4 applicabili`),
       grid(section('Censimento', [
         scope?.entryCount != null ? graph('Riesame delle voci del dominio', (scope.reviewedEntries ?? 0) + (scope.consultativeEntries ?? 0),
           scope.entryCount, 'Voci riesaminate o confermate consultive') : text('p', 'Il riesame delle entità di questo dominio non dispone di un conteggio verificato.', 'muted'),
@@ -599,13 +600,13 @@
       ])),
       section('Famiglie meccaniche', byFamily.map(([family, obligations]) => node('article', {class: 'record-summary'},
         node('div', {}, pageLink(labelFor(families, family), 'obligations', {filters: {domain, family}}, 'line-button', 'arrow'),
-          small(`${decimal(obligations.length)} obblighi · ${decimal(missingBehavior(obligations))} da coprire`)),
+          small(`${countOf(obligations.length, 'obbligo', 'obblighi')} · ${decimal(missingBehavior(obligations))} da coprire`)),
         graph('L4 fra gli applicabili censiti', qualified(obligations), obligations.filter(row => row.mode !== 'not-applicable').length, 'Perimetro della famiglia censita'))),
       pageLink('Tutti gli obblighi del dominio', 'obligations', {filters: {domain}}, 'text-action', 'arrow')),
       grid(section('Dipendenze dalle primitive', list(unique(rows.flatMap(row => row.primitives)).map(id => {
         const relevant = rows.filter(row => row.primitives.includes(id));
         return node('div', {}, pageLink(id, 'primitives', {detail: id}, 'line-button'),
-          small(`${decimal(relevant.length)} obblighi · ${decimal(missingBehavior(relevant))} con lacune operative`));
+          small(`${countOf(relevant.length, 'obbligo', 'obblighi')} · ${decimal(missingBehavior(relevant))} con lacune operative`));
       }))), section('Issue collegate', unique(rows.flatMap(row => row.issues)).length ? issueList(unique(rows.flatMap(row => row.issues))) :
         empty('Nessuna issue collegata nella fotografia.'))),
       prior ? section('Evoluzione storica', facts([
@@ -710,10 +711,10 @@
     const displayed = primitiveRows.filter(item => terms.every(term =>
       normalize([item.id, availability(item), item.declaration?.family].join(' ')).includes(term)))
       .sort((a, b) => blocked(b) - blocked(a) || b.obligations.length - a.obligations.length || compareText(a.id, b.id));
-    const max = displayed.reduce((total, item) => Math.max(total, item.obligations.length), 0);
+    const max = primitiveRows.reduce((total, item) => Math.max(total, item.obligations.length), 0);
     return [
       heading('Primitive', 'L’impatto indica quanti obblighi censiti dichiarano la dipendenza dalla primitiva.'),
-      text('p', `Disponibilità dichiarata dal registro incluso nella dashboard${registry.version == null ? '' : ` · v${registry.version}`}. Le dipendenze operative si consultano per obbligo.`, 'note'),
+      text('p', `Disponibilità dichiarata dal registro incluso nella dashboard${registry.version == null ? '' : ` · v${registry.version}`}. Le barre mantengono la stessa scala durante la ricerca.`, 'note'),
       ...paginate(displayed, {
         name: 'Disponibilità e impatto',
         columns: ['Primitiva', 'Disponibilità', 'Dipendenze verificate', 'Di cui da coprire'],
@@ -721,7 +722,7 @@
           node('div', {}, pageLink(item.id, 'primitives', {detail: item.id}, 'line-button'), small(item.declaration?.family)),
           availability(item),
           node('div', {}, text('span', decimal(item.obligations.length)),
-            meter([{value: item.obligations.length, tone: 'l2'}], max, 'Scala visuale sul massimo del gruppo')),
+            meter([{value: item.obligations.length, tone: 'l2'}], max, 'Scala sul maggiore numero di dipendenze nella fotografia')),
           decimal(blocked(item)),
         ],
       }),
@@ -775,7 +776,7 @@
               : category === 'regression' ? 'Riscontri da verificare nella fotografia' : 'Conteggio registrato nella fotografia')),
           typeof value === 'number' ? text('strong', decimal(value)) : text('span', `${decimal(Object.keys(value).length)} famiglie`)))),
       section('Comportamento operativo da coprire', [
-        text('p', `${decimal(knownGaps.length)} obblighi censiti con modalità Manuale da coprire.`, 'muted'),
+        text('p', `${countOf(knownGaps.length, 'obbligo censito', 'obblighi censiti')} con modalità Manuale da coprire.`, 'muted'),
         ...[...group(knownGaps, 'family')].sort((a, b) => b[1].length - a[1].length || compareText(a[0], b[0])).map(([family, rows]) =>
           node('article', {class: 'record-summary'}, node('div', {},
             pageLink(labelFor(families, family), 'obligations', {filters: {family, mode: 'manual-uncovered'}}, 'line-button', 'arrow'),
