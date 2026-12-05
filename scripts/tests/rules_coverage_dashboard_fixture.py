@@ -16,9 +16,10 @@ def snapshots():
         test.configuration["obligations"][0]["title"] = "Vélo di guardia"
         test.configuration["obligations"][0]["reason"] = "Scheggia d’onice"
         complete_inputs(test)
-        baseline = test.audit()
+        baseline = deepcopy(test.audit())
         baseline["label"] = "Atelier precedente"
         baseline["provenance"] = {"date": "2026-12-01", "commit": "a" * 40, "dirty": False}
+        baseline["proofs"].append(dict(baseline["proofs"][-1], id="scope.unused-before"))
         complete = deepcopy(baseline)
         complete["label"] = "Atelier qualificato"
 
@@ -26,6 +27,10 @@ def snapshots():
         test.configuration["sourceGaps"] = [{"source": "Supplemento sintetico", "status": "unverified",
                                              "reason": "Verifica dell’archivio ancora da completare."}]
         test.configuration["obligations"][0]["mode"] = "assisted"
+        requirements = test.configuration["obligations"][0]["requirements"]
+        test.configuration["obligations"][0]["requirements"] = {
+            **requirements, "L4": [*requirements["L4"], "scope.unused-before"],
+        }
         test.proofs[-1]["archives"] = {"test.foundry@1.1.0": "f" * 64}
         current = test.audit()
         current["label"] = "Atelier corrente"

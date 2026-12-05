@@ -81,6 +81,7 @@ try {
   assert.match(await page.locator('#workspace').textContent(), /201.*Voci aggiunte|Voci aggiunte.*201/su);
   assert.match(await page.locator('#workspace').textContent(), /L4 → L3/);
   await page.getByLabel('Tipo di variazione').selectOption('obsolete');
+  assert.equal(await page.locator('#workspace tbody tr').count(),1);
   await page.getByRole('button', {name: 'sentinel-source-review', exact: true}).click();
   await page.getByRole('heading', {name: 'sentinel-source-review', exact: true}).waitFor();
   await page.getByRole('button', {name: 'Apri la prova precedente', exact: true}).click();

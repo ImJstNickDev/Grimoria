@@ -190,9 +190,14 @@ const coverageModel = (() => {
           changes.uncoveredResolved.push({before, after});
         }
       }
-      const oldMissing = new Set(before.missingProofs);
-      for (const id of after.missingProofs) {
-        if (!oldMissing.has(id) && baseline.proofById.has(id)) changes.obsolete.push({id, before, after});
+      if (after.missingProofs.length) {
+        const oldMissing = new Set(before.missingProofs);
+        const oldRequired = new Set(Object.values(before.requirements).flat());
+        for (const id of after.missingProofs) {
+          const earlier = baseline.proofById.get(id);
+          if (earlier?.obligation === before.id && earlier.result === 'passed'
+            && oldRequired.has(id) && !oldMissing.has(id)) changes.obsolete.push({id, before, after});
+        }
       }
     }
     for (const item of baseline.obligations) {

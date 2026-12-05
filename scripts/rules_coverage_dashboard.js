@@ -814,7 +814,9 @@
     if (!proof) return 'Mancante';
     if (proof.result === 'failed') return 'Non superata';
     if (row?.missingProofs.includes(id)) {
-      if (changedProofArchives(model, proof, row).length) return 'Obsoleta · archivio cambiato';
+      const archives = changedProofArchives(model, proof, row);
+      if (archives.some(archive => archive.actual != null)) return 'Obsoleta · archivio cambiato';
+      if (archives.length) return 'Da verificare · digest assente';
       return 'Da verificare · riscontro non valido';
     }
     return 'Registrata · esito positivo';
