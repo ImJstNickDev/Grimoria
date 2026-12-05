@@ -70,6 +70,10 @@ try {
   assert.match(await page.locator('#workspace').textContent(), /Digest atteso/u);
   await nav.getByRole('button', {name: 'Lacune', exact: true}).click();
   assert.match(await page.getByText('Supplemento sintetico', {exact: true}).locator('..').textContent(), /Fonte da verificare/u);
+  await page.getByRole('button', {name: 'Regressioni e riscontri', exact: true}).click();
+  await page.getByText(/Il confronto storico mostra dove una meccanica ha perso un livello/u).waitFor();
+  await page.getByRole('button', {name: 'Confronta fotografie', exact: true}).click();
+  await page.getByRole('heading', {name: 'Storico', exact: true}).waitFor();
   await nav.getByRole('button', {name: 'Obblighi', exact: true}).click();
   await page.getByText('Filtri', {exact: true}).click();
   await page.getByLabel('Livello', {exact: true}).selectOption('L2');

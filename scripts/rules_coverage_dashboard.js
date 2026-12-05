@@ -42,7 +42,7 @@
   const stageNames = ['Consultabile', 'Strutturato', 'Integrato', 'Eseguibile', 'Qualificato'];
   const gapNames = {
     platform: 'Piattaforma', content: 'Content Pack', integration: 'Integrazione',
-    qualification: 'Qualifica', dependency: 'Dipendenze', regression: 'Regressioni e prove',
+    qualification: 'Qualifica', dependency: 'Dipendenze', regression: 'Regressioni e riscontri',
     legacyUnreconciled: 'Raccordo storico',
   };
   const changeNames = {
@@ -745,7 +745,12 @@
         content: () => list(Object.entries(backlog.content ?? {}).sort((a, b) => b[1] - a[1]).map(([family, value]) =>
           node('div', {}, text('strong', labelFor(families, family)), small(`${decimal(value)} voci candidate dallo screening`)))),
         dependency: () => sourceGaps(model, terms),
-        regression: () => pageLink('Voci con revisione da verificare', 'entities', {filters: {review: 'stale'}}, 'text-action', 'arrow'),
+        regression: () => [
+          text('p', 'I riscontri comprendono revisioni da verificare e prove mancanti. Il confronto storico mostra dove una meccanica ha perso un livello.', 'note'),
+          node('div', {class: 'action-row'},
+            pageLink('Voci con revisione da verificare', 'entities', {filters: {review: 'stale'}}, 'text-action', 'arrow'),
+            pageLink('Confronta fotografie', 'history', {change: 'regressed'}, 'text-action', 'arrow')),
+        ],
         legacyUnreconciled: () => pageLink('Registro precedente', 'origin', {tab: 'legacy'}, 'text-action', 'arrow'),
       };
       return [
@@ -766,7 +771,8 @@
         .filter(([category, value]) => typeof value === 'number' || category === 'content')
         .map(([category, value]) => node('article', {class: 'record-summary'},
           node('div', {}, pageLink(labelFor(gapNames, category), 'gaps', {detail: category}, 'line-button', 'arrow'),
-            small(category === 'content' ? 'Famiglie candidate dallo screening' : 'Conteggio registrato nella fotografia')),
+            small(category === 'content' ? 'Famiglie candidate dallo screening'
+              : category === 'regression' ? 'Riscontri da verificare nella fotografia' : 'Conteggio registrato nella fotografia')),
           typeof value === 'number' ? text('strong', decimal(value)) : text('span', `${decimal(Object.keys(value).length)} famiglie`)))),
       section('Comportamento operativo da coprire', [
         text('p', `${decimal(knownGaps.length)} obblighi censiti con modalità Manuale da coprire.`, 'muted'),
