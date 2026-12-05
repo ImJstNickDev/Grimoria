@@ -27,6 +27,9 @@ pub(in crate::platform::game::runtime) fn base_data(definition: &Value) -> &Valu
 
 pub(super) fn can_equip(definition: &Value) -> bool {
     matches!(kind(definition), Some("weapon" | "armor" | "shield"))
+        || grimoria_compendium::semantic::casting_implement(&definition["mechanics"])
+        || rows(&definition["mechanics"]["data"]["itemCasting"])
+            .any(|row| row["requiresEquipped"] == true)
         || rows(&definition["mechanics"]["data"]["modifiers"])
             .next()
             .is_some()
@@ -44,6 +47,14 @@ pub(in crate::platform) struct CombatItem {
 }
 
 impl CombatItem {
+    pub(in crate::platform) fn worn_armor(&self) -> bool {
+        self.equipped
+            && grimoria_compendium::semantic::equipment_has_tag(
+                &self.definition["mechanics"],
+                grimoria_compendium::semantic::ARMOR,
+            )
+    }
+
     pub(super) fn active(&self) -> bool {
         self.equipped && (!attunement_required(&self.definition) || self.attuned)
     }
@@ -96,7 +107,8 @@ pub(in crate::platform) async fn combat_items(
             name,
             definition: item.definition.clone(),
             equipped: item.runtime["equipped"] == true,
-            attuned: item.runtime["attuned"] == true,
+            attuned: item.runtime["attuned"] == true
+                && super::attunement::meets_stored_requirement(tx, campaign, actor, item).await?,
             visible,
             visible_reference,
         });
@@ -189,22 +201,70 @@ fn add(
     }
 }
 
+struct AlternativeArmor {
+    base: f64,
+    modifier: f64,
+    name: String,
+    source: Option<EntryRef>,
+}
+
+fn alternative_armor(
+    stats: &RuntimeStatistics,
+    state: &Value,
+    pins: &[SheetReference],
+    dexterity: f64,
+) -> Option<AlternativeArmor> {
+    let mut best = None;
+    let mut highest = 10.0 + dexterity;
+    let mut formulas = crate::platform::game::effects::armor_formulas(state);
+    formulas.sort_by_key(|formula| formula.0);
+    for (id, name, base, ability) in formulas {
+        let Some(modifier) = stats
+            .values
+            .get(&format!("ability.{ability}.modifier"))
+            .map(|v| v.value)
+        else {
+            continue;
+        };
+        let base = f64::from(base);
+        if base + modifier <= highest {
+            continue;
+        }
+        let pin = rows(&state["effects"])
+            .find(|effect| effect["id"] == id.to_string())
+            .and_then(|effect| read_reference(&effect["reference"]))
+            .and_then(|r| {
+                pins.iter()
+                    .find(|p| super::super::resources::same_reference(p, &r))
+            });
+        highest = base + modifier;
+        best = Some(AlternativeArmor {
+            base,
+            modifier,
+            name: pin.map_or(name, |p| p.name.clone()),
+            source: pin.map(super::super::resources::entry_reference),
+        });
+    }
+    best
+}
+
 fn armor_stat(
     stat: &mut DerivedValue,
     dexterity: f64,
     armor: Option<&CombatItem>,
     shield: Option<&CombatItem>,
+    alternative: Option<&AlternativeArmor>,
 ) {
     let natural = armor.map(|item| base_data(&item.definition));
     let base = natural
         .and_then(|data| data["armorClass"].as_f64())
-        .unwrap_or(10.0);
+        .unwrap_or_else(|| alternative.map_or(10.0, |f| f.base));
     let dexterity = match natural {
         Some(data) if data["category"] == "heavy" => 0.0,
         Some(data) => data["dexterityCap"]
             .as_f64()
             .map_or(dexterity, |cap| dexterity.min(cap)),
-        None => dexterity,
+        None => alternative.map_or(dexterity, |f| f.modifier),
     };
     let previous = std::mem::take(&mut stat.contributions);
     let override_value = stat.override_value;
@@ -221,17 +281,28 @@ fn armor_stat(
         base,
         if armor.is_some() {
             "Armatura equipaggiata"
+        } else if let Some(alternative) = alternative {
+            &alternative.name
         } else {
             "Base senza armatura"
         },
         ModifierOperation::Set,
     );
+    if let Some(alternative) = alternative
+        && let Some(base) = stat.contributions.last_mut()
+    {
+        base.source = alternative.source.clone();
+    }
     if !armor.is_some_and(|item| !item.visible) {
         add(
             stat,
             None,
             dexterity,
-            "Modificatore di Destrezza",
+            if alternative.is_some() {
+                "Modificatore della formula"
+            } else {
+                "Modificatore di Destrezza"
+            },
             ModifierOperation::Add,
         );
     } else {
@@ -269,7 +340,11 @@ fn armor_stat(
     }
 }
 
-pub(super) fn armor_training(definition: &Value, report: &Value, build: &Value) -> Option<bool> {
+pub(in crate::platform::game::runtime) fn armor_training(
+    definition: &Value,
+    report: &Value,
+    build: &Value,
+) -> Option<bool> {
     let source = read_reference(&build["classes"][0])?;
     if source.pack_id != "official.phb-2024" || source.legacy_revision().is_none() {
         return None;
@@ -332,6 +407,8 @@ pub(in crate::platform) fn apply_statistics(
     items: &[CombatItem],
     report: Option<&Value>,
     build: &Value,
+    state: &Value,
+    pins: &[SheetReference],
 ) {
     let armor = items.iter().find(|item| {
         item.equipped
@@ -374,8 +451,18 @@ pub(in crate::platform) fn apply_statistics(
                 },
             );
         }
+        let unarmored = !items.iter().any(|i| {
+            i.equipped
+                && grimoria_compendium::semantic::equipment_has_tag(
+                    &i.definition["mechanics"],
+                    grimoria_compendium::semantic::ARMOR,
+                )
+        });
+        let alternative = unarmored
+            .then(|| alternative_armor(stats, state, pins, dexterity))
+            .flatten();
         if let Some(stat) = stats.values.get_mut("armor.class") {
-            armor_stat(stat, dexterity, armor, shield);
+            armor_stat(stat, dexterity, armor, shield, alternative.as_ref());
             if armor.is_some()
                 && let Some(source) = super::styles::Styles::from_report(rules).defense
                 && !stat

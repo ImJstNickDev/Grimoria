@@ -16,7 +16,14 @@ Una voce di tipo privilegio, tratto, talento, incantesimo o effetto può contene
 
 Per i valori numerici sono disponibili `constant`, `abilityModifier`, `maximum` e `add`. I moduli della scheda calcolano i modificatori di caratteristica con arrotondamento per difetto. L’interprete combina interi con controllo dell’overflow. Le velocità sono in piedi. Un’espressione che richiede una caratteristica assente rende indisponibile l’attivazione. La v1 limita il documento di regola a 256 nodi JSON e profondità 16, ciascuna composizione a 16 predicati e ogni regola a 8 contributi. Un costo accetta da 1 a 1.000 unità, una durata da 1 a 1.000 round.
 
-`armor.class` e `movement.walk` accettano bonus additivi. `movement.all` agisce sulle velocità presenti. `check.acrobatics` registra il vantaggio alla prova pertinente. `save.concentration` registra il bonus situazionale utilizzabile quando il tavolo risolve il tiro di mantenimento. Il flusso di richiesta dopo un danno resta tracciato dalla [#385](https://github.com/ImJstNickDev/Grimoria/issues/385). Le operazioni disponibili e le famiglie ancora aperte sono nel [registro delle primitive](../contracts/rules/registry.v1.json).
+`armor.class` e `movement.walk` accettano bonus additivi. `movement.all` agisce sulle velocità presenti. `check.acrobatics` registra il vantaggio alla prova pertinente. `save.concentration` registra il bonus situazionale utilizzabile quando il tavolo risolve il tiro di mantenimento. La richiesta fisica dopo un evento di danno legge questo contributo dalla concentrazione corrente e lo applica una volta. Le operazioni disponibili e le famiglie ancora aperte sono nel [registro delle primitive](../contracts/rules/registry.v1.json).
+
+Una capacità acquisita può dichiarare `concentrationCheck` versione 1. Il trigger `damage` considera ogni evento di danno effettivo, mentre `anySave` comprende anche la richiesta ambientale del Dungeon Master. Il beneficio `advantage` entra nel normale confronto con lo svantaggio. Il beneficio `maintain` evita il tiro per danno e richiede una scuola oppure il riferimento a un singolo incantesimo. Il server confronta la fonte della concentrazione con la release fissata e conserva le altre cause di cessazione, inclusa l’incapacitazione. Per esempio, un privilegio Homebrew può proteggere soltanto l’invocazione acquisita dal suo pack.
+
+```json
+{"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain","spell":{"target":"spell.homebrew.lanterna"}}}
+```
+
 
 La valutazione usa le caratteristiche correnti e applica i contributi temporanei alla statistica derivata. I bonus precedono i fattori e i limiti di velocità. Le correzioni finali del Dungeon Master hanno precedenza. Due istanze della stessa fonte versionata forniscono una sola volta il contributo automatico. I contributi migrati che risultavano già equivalenti nelle due edizioni conservano il gruppo di cumulo storico. Il possesso di più oggetti della stessa categoria conserva le loro identità distinte. [Tag e profili](semantic-tags.md)
 
@@ -24,7 +31,7 @@ La valutazione usa le caratteristiche correnti e applica i contributi temporanei
 
 Il client riceve la capacità disponibile e il costo dalla proiezione della scheda. L’intenzione rimane annullabile prima della conferma. Platform Core verifica membership, titolarità e permessi, riserva il `commandId` e coordina costo, disponibilità del turno ed effetto. La transazione registra storico e invalidazione filtrata. Un retry della stessa richiesta riusa la ricevuta. L’equipaggiamento e le condizioni possono terminare le capacità che hanno perso un requisito, anche fuori combattimento. Le modifiche derivate non generano una nuova attivazione volontaria. La ricezione di Socket.IO provoca una rilettura della proiezione.
 
-Le future reazioni preventive richiederanno intenzioni persistenti con identità, revisione, contesto, scadenza, pubblico e conferma rivalidata. L’attesa di una decisione umana avviene a transazione chiusa. Il registro determina quali trigger sono utilizzabili nella release. Gli attacchi, le distanze e i dadi rimangono fisici. Le conseguenze narrative passano dagli adattatori e dalle autorizzazioni della rispettiva operazione di gioco. [Platform Core](platform-core.md) · [Primitive narrative](narrative-primitives.md)
+Le reazioni preventive a un danno o a un lancio utilizzano intenzioni persistenti. Il server rivaluta sessione, identità, revisione, destinatario, risorse e finestra di intervento alla conferma. L’attesa di una decisione umana avviene a transazione chiusa. Il registro determina quali trigger sono utilizzabili nella release. Gli attacchi, le distanze e i dadi rimangono fisici. Le conseguenze narrative passano dagli adattatori e dalle autorizzazioni della rispettiva operazione di gioco. [Platform Core](platform-core.md) · [Primitive narrative](narrative-primitives.md)
 
 ## Scelte al riposo e fatti osservati al tavolo
 
@@ -57,3 +64,33 @@ cargo test --locked -p grimoria-server --test narrative_program imported_ability
 ```
 
 I test di integrazione contrassegnati con `--ignored` richiedono `DATABASE_URL` verso PostgreSQL di collaudo con permesso di creare database temporanei. Gli archivi dei manuali del tavolo seguono il workflow privato. [Censimento e qualifica](rules-coverage.md)
+
+## Adattatori della magia
+
+I pack possono estendere il lancio attraverso proprietà tipizzate sulla revisione della fonte. La classe descrive la disponibilità dei rituali e i focus con `castPolicy`. Un privilegio usa `spellGrants` per concedere un incantesimo con modalità, caratteristica e costi propri. Un oggetto usa `itemCasting` per collegare lo stesso incantesimo alla propria istanza. Per un aggiornamento si pubblicano insieme le revisioni e le dipendenze esatte. Gli effetti già applicati conservano l'identità di origine.
+
+Sull’incantesimo, `castFormula` e `castDurationSteps` indicano le soglie dalle quali cambiano tiro o durata. `castTargetLimit` distingue destinatari e proiettili, con ripartizione esplicita sul bersaglio. `castTraits` dichiara proprietà osservabili utilizzate per valutare la compatibilità delle opzioni di metamagia. L’anteprima applica le scelte al livello effettivo. Il costo resta associato alla risorsa realmente selezionata.
+
+`castReaction` descrive l’evento che apre una finestra e il criterio di risoluzione. `damageReaction` descrive la riduzione preventiva sul danno originale. Il servizio PF applica il residuo e genera l’eventuale richiesta di concentrazione. `effectLifecycle` può specificare una formula alternativa della CA, un dado fisico contestuale o una conseguenza alla terminazione. Il registro elenca i punti di ingresso e lo schema di ciascun adattatore. Il tracker misura separatamente le revisioni che li usano e le prove raccolte. [Registro](../contracts/rules/registry.v1.json) · [Guida al tavolo](magic-conditions.md) · [Pack Homebrew importabile](../contracts/rules/fixtures/glasswork.json)
+
+La proprietà facoltativa `spellcasting.preparedFormula` dichiara `version: 1`, il numero di livelli di classe da usare (`full` oppure `halfDown`) e `minimum: 1`. Il Builder aggiunge il modificatore della caratteristica dichiarata dalla fonte e calcola la capienza a partire dal primo livello con slot propri. La selezione dal libro e il riposo usano gli stessi riferimenti acquisiti. Una progressione può continuare a usare la tabella fissa `prepared`.
+
+Una concessione in `spellGrants` può fissare `ability` oppure riferirsi con `abilityChoice` a una scelta univoca della stessa definizione. L’ID può essere quello di un gruppo locale o di un incremento guidato `ability-increase-N` che seleziona una sola caratteristica. Il server risolve la selezione conservata nella valutazione di quella scheda e distingue le acquisizioni ripetute con un identificatore opaco. Il giocatore seleziona la fonte di lancio già acquisita.
+
+### Esito fisico e finestra individuale
+
+`castEffectWindow.on` accetta `attackHit` e `failedSave`. Il Dungeon Master conferma il fatto osservato per il singolo destinatario prima di applicare i contributi di `rules.trigger = effectApplied` o il profilo `effectLifecycle`. La semplice dichiarazione del danno non conferma il colpo. L’eventuale `until` consente di ancorare la conseguenza all’inizio o alla fine del prossimo turno del lanciatore. Nel secondo caso la fine del turno in cui ha lanciato non consuma il residuo. Per un esito che dura un numero preciso di round, anche dopo un lancio istantaneo, il pack può indicare `rounds` da 1 a 1000. Il validatore ammette un solo orologio fra `until`, `rounds` e concentrazione. Fuori incontro rimane disponibile la sospensione gestita dal servizio Effetti.
+
+Per esempio un trucchetto Homebrew può dichiarare questi due campi accanto al proprio tempo, portata, durata e componenti. Il beneficio dura oltre la risoluzione istantanea del danno.
+
+```json
+{
+  "castEffectWindow": {"version":1, "on":"attackHit", "until":"startOfCasterNextTurn"},
+  "rules": {
+    "version":1, "trigger":"effectApplied",
+    "contributions":[{"stat":"movement.all","operation":"add","value":{"op":"constant","value":-10}}]
+  }
+}
+```
+
+Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum` e un’espressione costante compresa tra 1 e 30. La soglia si applica dopo i contributi additivi. Per esempio CA 12, scudo +2 e minimo 16 producono 16. Con CA 18 e lo stesso scudo il risultato è 20.

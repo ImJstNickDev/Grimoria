@@ -1,13 +1,29 @@
-import type { EffectDuration, EffectModifier, RuntimeEffect } from '../effects-api';
+import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, RuntimeEffect } from '../effects-api';
 import { damageTypes, defenseKinds } from '../hp-model.ts';
 import type { CompanionEffect } from './model';
 
 export const effectModifierLabels = {
   armorClass: 'Classe Armatura', initiative: 'Iniziativa', walk: 'Velocità a piedi', ...defenseKinds,
 };
+export const exhaustionCauseLabels = {
+  dehydration: 'Disidratazione', malnutrition: 'Denutrizione', suffocation: 'Soffocamento',
+} satisfies Record<ExhaustionCause, string>;
+export const exhaustionCauseKeys = Object.keys(exhaustionCauseLabels) as ExhaustionCause[];
+export const exhaustionExposureLabels = {
+  dehydration: 'Acqua insufficiente', halfWater: 'Metà dell’acqua richiesta', malnutrition: 'Privazione di cibo',
+  limitedFood: 'Cibo in quantità limitata', suffocation: 'Soffocamento',
+} satisfies Record<ExhaustionExposure, string>;
 
 export function describeEffectModifier(mod: EffectModifier) {
-  if (mod.kind === 'speed') return `Velocità +${mod.amount} piedi`;
+  if (mod.kind === 'advantage') return 'Vantaggio all’iniziativa';
+  if (mod.kind === 'disadvantage') return ({
+    abilityCheck: 'Svantaggio alle prove di caratteristica',
+    attack: 'Svantaggio ai tiri per colpire',
+    dexteritySave: 'Svantaggio ai tiri salvezza su Destrezza',
+    initiative: 'Svantaggio all’iniziativa',
+  })[mod.scope];
+  if (mod.kind === 'armorFloor') return `Classe Armatura minima · ${mod.amount}`;
+  if (mod.kind === 'speed') return `Velocità ${mod.amount > 0 ? '+' : ''}${mod.amount} piedi`;
   if (mod.kind === 'speedFactor') return `Velocità · ${mod.amount}%`;
   if (mod.kind === 'speedCap') return `Velocità massima · ${mod.amount} piedi`;
   if ('amount' in mod) {
@@ -18,13 +34,26 @@ export function describeEffectModifier(mod: EffectModifier) {
 
 export function companionEffect(effect: RuntimeEffect): CompanionEffect {
   const ref = effect.reference;
+  const modifiers = effect.modifiers.map(describeEffectModifier);
+  const dice = effect.physicalRollBonus;
+  if (dice) {
+    const sign = dice.sign === 'subtract' ? '−' : '+';
+    const labels = {
+      attack: 'ai tiri per colpire', save: 'ai tiri salvezza',
+      abilityCheck: 'alle prove di caratteristica', concentration: 'ai tiri per mantenere la concentrazione',
+    };
+    const contexts = new Intl.ListFormat('it').format(dice.scopes.map(scope => labels[scope]));
+    modifiers.push(`${sign}${dice.count}d${dice.sides} ${contexts} · dado fisico`);
+  }
   return {
-    id: effect.id, name: effect.name, description: effect.description, icon: 'effects',
+    id: effect.id, name: effect.exhaustionLevel ? `${effect.name} · Livello ${effect.exhaustionLevel}` : effect.name, description: effect.description, icon: 'effects',
     source: ref ? `${effect.source || [ref.packId, ref.packVersion].join(' · ')} · rev. ${ref.revision}` : 'Registrato sulla scheda',
-    concentration: effect.concentration,
+    concentration: effect.concentration, condition: Boolean(effect.condition || effect.exhaustionLevel),
     duration: effect.duration,
-    modifiers: effect.modifiers.map(describeEffectModifier),
-    ruling: effect.qualifiedContributionSuppressed ? 'Il modificatore della fonte è già applicato da un altro effetto.'
+    modifiers,
+    ruling: effect.dependsOnConcentration ? 'Dipende dalla concentrazione.'
+      : effect.exhaustionLevel ? `Livello di Esaurimento secondo le regole ${effect.edition ?? ''}.`
+      : effect.qualifiedContributionSuppressed ? 'Il modificatore della fonte è già applicato da un altro effetto.'
       : effect.qualified ? 'Regola qualificata dalla fonte. Le altre regole si risolvono al tavolo.'
       : effect.declaredModifiers.length ? 'Modificatori dichiarati dal Dungeon Master. Le altre regole si risolvono al tavolo.'
       : 'Risoluzione al tavolo',

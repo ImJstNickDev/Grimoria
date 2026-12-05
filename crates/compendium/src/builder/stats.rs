@@ -1083,7 +1083,7 @@ fn declared_resources(owner: &CatalogEntry, level: u8) -> BTreeMap<&str, Resourc
         }
     }
     let spellcasting = &owner.data["spellcasting"];
-    for key in ["cantrips", "prepared", "spellbook"] {
+    for key in ["cantrips", "known", "prepared", "spellbook"] {
         if let Some(target) = spellcasting[key]["target"].as_str() {
             targets.insert(target, ResourceRole::ChoiceCapacity);
         }

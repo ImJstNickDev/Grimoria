@@ -1,0 +1,266 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.prism-atelier",
+    "name": "Atelier del vetro",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "prismatelier",
+        "name": "Atelier del vetro",
+        "family": "demo",
+        "edition": "system"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "spell.prismatelier.refraction",
+      "kind": "spell",
+      "source": "prismatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "it": {
+          "name": "Rifrazione",
+          "description": "Una luce attraversa il prisma. Tira un d6 fisico e comunica il risultato al Dungeon Master."
+        },
+        "en": {
+          "name": "Refraction",
+          "description": "Pass a light through a prism and report the physical die result."
+        }
+      },
+      "data": {
+        "level": 0,
+        "castingTime": {
+          "amount": 1,
+          "unit": "action"
+        },
+        "range": {
+          "kind": "distance",
+          "feet": 30
+        },
+        "components": {
+          "verbal": true,
+          "material": {
+            "description": "Un piccolo frammento di vetro levigato."
+          }
+        },
+        "duration": {
+          "kind": "instantaneous"
+        },
+        "concentration": false,
+        "castTraits": {
+          "version": 1,
+          "attackRoll": true,
+          "singleCreature": true,
+          "damageTypes": [
+            "cold"
+          ]
+        },
+        "castFormula": {
+          "version": 1,
+          "kind": "damage",
+          "scale": "characterLevel",
+          "addCastingModifier": false,
+          "steps": [
+            {
+              "at": 1,
+              "count": 1,
+              "sides": 6
+            },
+            {
+              "at": 5,
+              "count": 2,
+              "sides": 6
+            }
+          ]
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "item.prismatelier.river-prism",
+      "kind": "item",
+      "source": "prismatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "it": {
+          "name": "Prisma di fiume",
+          "description": "Un prisma di vetro smerigliato utilizzabile come focus arcano."
+        },
+        "en": {
+          "name": "River prism",
+          "description": "A polished piece of glass that serves as an arcane focus."
+        }
+      },
+      "data": {
+        "semanticTags": [
+          "grimoria:focus/arcane"
+        ],
+        "weightLb": 1
+      },
+      "relations": []
+    },
+    {
+      "id": "progression.prismatelier.patterns",
+      "kind": "progression",
+      "source": "prismatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "it": {
+          "name": "Luci conosciute",
+          "description": "La prima luce si apprende al primo livello."
+        },
+        "en": {
+          "name": "Known lights",
+          "description": "Learn one light at first level."
+        }
+      },
+      "data": {
+        "levels": [
+          {
+            "level": 1,
+            "maximum": 1
+          }
+        ],
+        "resource": {
+          "target": "resource.prismatelier.patterns"
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "class.prismatelier.glassworker",
+      "kind": "class",
+      "source": "prismatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "it": {
+          "name": "Vetraio",
+          "description": "Il Vetraio usa il prisma come focus per le luci apprese."
+        },
+        "en": {
+          "name": "Glassworker",
+          "description": "Glassworkers shape light through an arcane focus."
+        }
+      },
+      "data": {
+        "hitDie": "d6",
+        "levels": [
+          {
+            "level": 1
+          }
+        ],
+        "grants": [
+          {
+            "kind": "entry",
+            "entry": {
+              "target": "item.prismatelier.river-prism"
+            },
+            "quantity": 1
+          }
+        ],
+        "spellcasting": {
+          "ability": "int",
+          "cantrips": {
+            "target": "progression.prismatelier.patterns"
+          },
+          "list": {
+            "entries": [
+              {
+                "target": "spell.prismatelier.refraction"
+              }
+            ]
+          },
+          "castPolicy": {
+            "version": 1,
+            "edition": "2024",
+            "ritual": "none",
+            "focusTags": [
+              "grimoria:focus/arcane"
+            ]
+          }
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "species.prismatelier.kiln-born",
+      "kind": "species",
+      "source": "prismatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Kiln-born",
+          "description": "An origin from the glass atelier."
+        },
+        "it": {
+          "name": "Figlio della fornace",
+          "description": "Una delle origini dell’Atelier del vetro."
+        }
+      },
+      "data": {
+        "size": [
+          "medium"
+        ],
+        "movement": [
+          {
+            "mode": "walk",
+            "feet": 30
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "background.prismatelier.glassblower",
+      "kind": "background",
+      "source": "prismatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Glassblower",
+          "description": "An origin from the glass atelier."
+        },
+        "it": {
+          "name": "Soffiatore",
+          "description": "Una delle origini dell’Atelier del vetro."
+        }
+      },
+      "data": {
+        "originAbilityIncreases": "none"
+      },
+      "relations": []
+    },
+    {
+      "id": "resource.prismatelier.patterns",
+      "kind": "resource",
+      "source": "prismatelier",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "it": {
+          "name": "Luci conosciute",
+          "description": "La prima luce si apprende al primo livello."
+        },
+        "en": {
+          "name": "Known lights",
+          "description": "Learn one light at first level."
+        }
+      },
+      "data": {},
+      "relations": []
+    }
+  ]
+}

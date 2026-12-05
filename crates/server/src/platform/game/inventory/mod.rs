@@ -67,6 +67,25 @@ pub(in crate::platform) async fn lock_campaign(
     Ok(())
 }
 
+/// The lifecycle command holds the character sheet lock and advances its revision.
+/// Preserve the physical equipment, charges, identification and every other instance field.
+pub(in crate::platform) async fn end_attunements_on_death(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    owner: Uuid,
+) -> Result<()> {
+    let changed = sqlx::query(
+        "UPDATE grimoria.inventory_items
+         SET runtime=jsonb_set(runtime - 'attunementGateOverride','{attuned}','false'), revision=revision+1
+         WHERE campaign_id=$1 AND character_id=$2 AND quantity>0 AND runtime @> '{\"attuned\":true}'",
+    ).bind(campaign).bind(character).execute(&mut **tx).await?;
+    if changed.rows_affected() > 0 {
+        changed_for_character(tx, campaign, owner, "inventory.changed").await?;
+    }
+    Ok(())
+}
+
 #[derive(sqlx::FromRow)]
 pub(in crate::platform) struct Sheet {
     pub id: Uuid,
@@ -104,7 +123,7 @@ const SHEET_SELECT: &str =
      JOIN grimoria.accounts a ON a.id=c.account_id
      LEFT JOIN grimoria.character_sheet_lifecycle l ON l.character_id=c.id";
 
-async fn sheet(
+pub(in crate::platform::game) async fn sheet(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     character: Uuid,
@@ -574,4 +593,25 @@ impl<'a> Mutation<'a> {
         }
         Value::Object(self.extra)
     }
+}
+
+/// Called inside a spell transaction after locking the owner sheet and validating
+/// the material's pinned reference, quantity and the actor's inventory policy.
+pub(in crate::platform::game) async fn consume_for_cast(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    id: Uuid,
+    count: i64,
+) -> Result<(i64, i64)> {
+    quantity(count)?;
+    let entry = item::load(tx, campaign, id).await?;
+    if entry.character_id != Some(character) || entry.quantity < count {
+        return Err(Problem::conflict(
+            "Il materiale selezionato non è più disponibile.",
+        ));
+    }
+    let remaining = entry.quantity - count;
+    item::set_quantity(tx, campaign, &entry, remaining).await?;
+    Ok((entry.quantity, remaining))
 }

@@ -18,6 +18,19 @@ mod tests {
     }
 
     #[test]
+    fn end_of_next_turn_survives_the_current_end_and_a_reload() {
+        let encounter = Uuid::new_v4();
+        let owner = Uuid::new_v4();
+        let effect = Duration::new(encounter, owner, None, Anchor::TurnEnd, 1).after_current_end();
+        let mut duration: Duration =
+            serde_json::from_value(serde_json::to_value(effect).unwrap()).unwrap();
+        assert!(!duration.tick(encounter, Uuid::new_v4(), Boundary::End));
+        assert!(!duration.tick(encounter, owner, Boundary::End));
+        assert_eq!(duration.rounds_remaining, 1);
+        assert!(duration.tick(encounter, owner, Boundary::End));
+    }
+
+    #[test]
     fn suspended_effect_resumes_selectively_from_its_residue() {
         let old_encounter = Uuid::new_v4();
         let new_encounter = Uuid::new_v4();
@@ -91,16 +104,39 @@ pub(crate) struct Duration {
     pub(crate) encounter_id: Uuid,
     pub(crate) rounds_remaining: u32,
     status: Status,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    skip_current_end: bool,
 }
 
 impl Duration {
     pub(crate) fn unanchored(character: Uuid, rounds_remaining: u32) -> Self {
+        Self::unanchored_at(character, Anchor::ActivatorReturn, rounds_remaining)
+    }
+
+    pub(crate) fn unanchored_at(character: Uuid, anchor: Anchor, rounds_remaining: u32) -> Self {
         Self {
-            anchor: Anchor::ActivatorReturn,
+            anchor,
             anchor_participant_id: Uuid::nil(),
             anchor_character_id: Some(character),
             encounter_id: Uuid::nil(),
             rounds_remaining,
+            skip_current_end: false,
+            status: Status::Suspended,
+        }
+    }
+
+    pub(crate) fn unanchored_participant(
+        participant: Uuid,
+        anchor: Anchor,
+        rounds_remaining: u32,
+    ) -> Self {
+        Self {
+            anchor,
+            anchor_participant_id: participant,
+            anchor_character_id: None,
+            encounter_id: Uuid::nil(),
+            rounds_remaining,
+            skip_current_end: false,
             status: Status::Suspended,
         }
     }
@@ -118,8 +154,14 @@ impl Duration {
             anchor_character_id,
             encounter_id,
             rounds_remaining,
+            skip_current_end: false,
             status: Status::Counting,
         }
+    }
+
+    pub(crate) fn after_current_end(mut self) -> Self {
+        self.skip_current_end = true;
+        self
     }
 
     pub(crate) fn counting(&self) -> bool {
@@ -141,6 +183,9 @@ impl Duration {
         if !self.matches(encounter, member, boundary) {
             return false;
         }
+        if std::mem::take(&mut self.skip_current_end) {
+            return false;
+        }
         self.rounds_remaining = self.rounds_remaining.saturating_sub(1);
         self.rounds_remaining == 0
     }
@@ -149,6 +194,7 @@ impl Duration {
         if self.encounter_id != encounter || !self.counting() {
             return false;
         }
+        self.skip_current_end = false;
         self.status = Status::Suspended;
         true
     }

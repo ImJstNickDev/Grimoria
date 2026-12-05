@@ -5,8 +5,11 @@ import type { HitPointContext, HitPointValues } from '../hp-model';
 
 export type RestKind = RuntimeRest;
 export type Requirement = {code: string; message: string; canOverride: boolean};
-export type Participant = {characterId: string; name: string; revision: number} & Record<RestKind, Requirement[]>;
-export type Selection = {characterId: string; expectedRevision: number; overrideReason?: string};
+export type Participant = {
+  characterId: string; name: string; revision: number;
+  needsExhaustionRecoveryConfirmation?: boolean; exhaustionRecoveryBlocked?: boolean;
+} & Record<RestKind, Requirement[]>;
+export type Selection = {characterId: string; expectedRevision: number; overrideReason?: string; exhaustionRecoveryConfirmed?: boolean};
 export type Roster = Omit<HitPointContext, 'revision'> & {
   participants: Participant[]; attestations: Record<RestKind, string[]>;
 };
@@ -65,7 +68,7 @@ export const choiceName: Record<Choice['kind'], string> = {
 };
 export type Delta = {
   resources?: Balance[]; hitPoints?: HitPointValues; wildShapeToSlotUsed?: boolean;
-  inspiration?: {available: boolean; excess: boolean}; portent?: number[];
+  inspiration?: {available: boolean; excess: boolean}; portent?: number[]; exhaustionLevel?: number;
   restChoices?: {source: EntryRef; option: EntryRef | null; proficiencyCount: number}[];
 };
 export type Changes = {before: Delta; after: Delta};

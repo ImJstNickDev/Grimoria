@@ -1,0 +1,283 @@
+use super::{model::uid, *};
+use crate::platform::game::effects::{
+    CatalogEffect,
+    combat::Effects,
+    timing::{Anchor, Duration},
+};
+use grimoria_compendium::builder::EntryRef;
+
+pub(in crate::platform) struct CastCreatureEffect<'a> {
+    pub campaign: Uuid,
+    pub encounter: Uuid,
+    pub participant: Uuid,
+    pub session: Uuid,
+    pub expected_revision: i32,
+    pub cast_id: Uuid,
+    pub command: Uuid,
+    pub source: &'a EntryRef,
+    pub release: Uuid,
+    pub concentration: Option<Uuid>,
+    pub duration: Option<Duration>,
+    pub whole_target_inside: bool,
+}
+
+pub(in crate::platform) async fn cast_creature_effect_targets(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    caster: Uuid,
+    cast_id: Uuid,
+) -> Result<Vec<Value>> {
+    let Some(stored) = load(tx, campaign, None, false).await? else {
+        return Ok(Vec::new());
+    };
+    let allowed = if actor.is_dm {
+        None
+    } else {
+        let viewer = projection::Viewer {
+            account: actor.account_id,
+            epoch: actor.membership_epoch,
+            character: caster,
+        };
+        Some(
+            projection::player(&stored, &viewer, &Default::default())["participants"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        )
+    };
+    let used: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT participant_id FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1 AND encounter_id=$2",
+    ).bind(cast_id).bind(stored.enc.id).fetch_all(&mut **tx).await?;
+    Ok(stored.enc.participants.iter().filter_map(|row| {
+        if row["kind"] == "character" { return None; }
+        let id = uid(row,"id")?;
+        let presentation = uid(row,"presentationId").unwrap_or(id);
+        if let Some(allowed) = &allowed {
+            let item = allowed.iter().find(|row| uid(row,"id").is_some_and(|alias| alias == id || alias == presentation))?;
+            return Some(json!({"encounterId":stored.enc.id,"participantId":item["id"],"name":item["name"]}));
+        }
+        Some(json!({"encounterId":stored.enc.id,"participantId":id,"presentationId":presentation,
+            "name":row["name"],"expectedRevision":stored.revision,"applied":used.contains(&id)}))
+    }).collect())
+}
+
+pub(in crate::platform) async fn apply_cast_creature_effect(
+    tx: &mut Tx<'_>,
+    actor: &game::GameActor,
+    effect: CastCreatureEffect<'_>,
+) -> Result<Value> {
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    game::concentration::lock(tx, effect.campaign).await?;
+    let Some(mut stored) = load(tx, effect.campaign, Some(effect.encounter), true)
+        .await?
+        .filter(|stored| stored.enc.phase != Phase::Concluded && stored.session == effect.session)
+    else {
+        return Err(Problem::missing());
+    };
+    check_revision(stored.revision, effect.expected_revision)?;
+    let previous = stored.clone();
+    let target = stored
+        .enc
+        .participants
+        .iter_mut()
+        .find(|row| uid(row, "id") == Some(effect.participant) && row["kind"] != "character")
+        .ok_or_else(Problem::missing)?;
+    if target["dead"] == true {
+        return Err(Problem::conflict(
+            "La creatura non è un bersaglio disponibile.",
+        ));
+    }
+    let duration = if effect.concentration.is_none() {
+        effect.duration
+    } else {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM grimoria.character_concentrations
+             WHERE campaign_id=$1 AND id=$2 AND ended_at IS NULL)",
+        )
+        .bind(effect.campaign)
+        .bind(effect.concentration)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !active {
+            return Err(Problem::conflict(
+                "La concentrazione del lancio è terminata.",
+            ));
+        }
+        // The caster owns the count. The dependency ends with that instance.
+        None
+    };
+    let mut effects = Effects::read(target.get("ruleEffects"))?;
+    effects
+        .attach_cast(
+            tx,
+            CatalogEffect {
+                source: effect.source,
+                release: effect.release,
+                instance: effect.command,
+                concentration: effect.concentration,
+                duration,
+                whole_target_inside: effect.whole_target_inside,
+            },
+        )
+        .await?;
+    if effects
+        .condition_code(effect.command)
+        .as_deref()
+        .is_some_and(|code| rules::immune_to_condition(target, code))
+    {
+        return Err(Problem::conflict(
+            "La creatura è immune a questa condizione.",
+        ));
+    }
+    let potential = effects.cast_consequence(
+        effect.command,
+        Duration::unanchored_participant(effect.participant, Anchor::TurnEnd, 1),
+    );
+    let linked = sqlx::query(
+        "INSERT INTO grimoria.magic_cast_creature_effects
+         (cast_id,campaign_id,encounter_id,participant_id,effect_id,concentration_id,potential_consequence)
+         VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(cast_id,encounter_id,participant_id) DO NOTHING",
+    )
+    .bind(effect.cast_id)
+    .bind(effect.campaign)
+    .bind(effect.encounter)
+    .bind(effect.participant)
+    .bind(effect.command)
+    .bind(effect.concentration)
+    .bind(potential)
+    .execute(&mut **tx)
+    .await?;
+    if linked.rows_affected() != 1 {
+        return Err(Problem::conflict(
+            "L’effetto del lancio è già stato applicato alla creatura.",
+        ));
+    }
+    target["ruleEffects"] = effects.value();
+    rules::advance_action_revision(target)?;
+    stored.revision = stored
+        .revision
+        .checked_add(1)
+        .ok_or_else(Problem::internal)?;
+    stored.persist(tx).await?;
+    Scope {campaign:effect.campaign,actor,cmd:Some(effect.command)}.log(
+        tx,&stored,"combat.effect.transition",
+        json!({"effectId":effect.command,"participantId":effect.participant,"intentId":effect.cast_id,"_dmDetails":true}),
+    ).await?;
+    projection::notify(tx, effect.campaign, Some(&previous), Some(&stored)).await?;
+    Ok(
+        json!({"effectId":effect.command,"encounterId":effect.encounter,
+        "participantId":effect.participant,"revision":stored.revision,"intentId":effect.cast_id}),
+    )
+}
+
+/// A PF command can end a concentration while it owns a sheet lock. The
+/// durable transition is stored separately so the command never needs to
+/// acquire an encounter write lock after that sheet lock.
+pub(in crate::platform) async fn retire_concentration(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    concentration: Uuid,
+    at_start: bool,
+) -> Result<()> {
+    let links: Vec<(Uuid, Uuid, Option<Value>)> = sqlx::query_as(
+        "SELECT effect_id,participant_id,potential_consequence FROM grimoria.magic_cast_creature_effects
+         WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL",
+    )
+    .bind(campaign)
+    .bind(concentration)
+    .fetch_all(&mut **tx)
+    .await?;
+    if links.is_empty() {
+        return Ok(());
+    }
+
+    let active = load(tx, campaign, None, false).await?;
+    let before = active.clone();
+    let mut after = active;
+    for (instance, participant, mut consequence) in links {
+        if let Some(stored) = after.as_mut()
+            && let Some(index) = stored
+                .enc
+                .participants
+                .iter()
+                .position(|row| uid(row, "id") == Some(participant))
+        {
+            let duration = if stored.enc.phase == Phase::Running {
+                let current = stored.enc.turn_members.contains(&participant);
+                Duration::new(
+                    stored.enc.id,
+                    participant,
+                    None,
+                    Anchor::TurnEnd,
+                    if current && !at_start { 2 } else { 1 },
+                )
+            } else {
+                Duration::unanchored_participant(participant, Anchor::TurnEnd, 1)
+            };
+            let target = &mut stored.enc.participants[index];
+            let effects = Effects::read(target.get("ruleEffects"))?;
+            consequence = effects.cast_consequence(instance, duration);
+        }
+        sqlx::query(
+            "UPDATE grimoria.magic_cast_creature_effects
+             SET ended_at=clock_timestamp(),consequence=$3
+             WHERE campaign_id=$1 AND effect_id=$2 AND ended_at IS NULL",
+        )
+        .bind(campaign)
+        .bind(instance)
+        .bind(consequence)
+        .execute(&mut **tx)
+        .await?;
+    }
+    if let Some(stored) = after.as_mut() {
+        reconcile(tx, campaign, stored).await?;
+    }
+    projection::notify(tx, campaign, before.as_ref(), after.as_ref()).await
+}
+
+pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stored) -> Result<()> {
+    let subjects: Vec<_> = stored
+        .enc
+        .participants
+        .iter()
+        .filter(|row| row["kind"] != "character")
+        .filter_map(|row| uid(row, "id"))
+        .collect();
+    if subjects.is_empty() {
+        return Ok(());
+    }
+    let ended: Vec<(Uuid, Uuid, Option<Value>)> = sqlx::query_as(
+        "SELECT effect_id,participant_id,consequence FROM grimoria.magic_cast_creature_effects
+         WHERE campaign_id=$1 AND participant_id=ANY($2) AND ended_at IS NOT NULL AND NOT settled
+         ORDER BY ended_at,effect_id",
+    )
+    .bind(campaign)
+    .bind(subjects)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (instance, participant, consequence) in ended {
+        if stored.settled_cast_effects.contains(&instance) {
+            continue;
+        }
+        let target = stored
+            .enc
+            .participants
+            .iter_mut()
+            .find(|row| uid(row, "id") == Some(participant))
+            .ok_or_else(Problem::internal)?;
+        let mut effects = Effects::read(target.get("ruleEffects"))?;
+        if effects.settle_cast(instance, consequence, stored.enc.id, participant)? {
+            target["ruleEffects"] = effects.value();
+            rules::advance_action_revision(target)?;
+            stored.revision = stored
+                .revision
+                .checked_add(1)
+                .ok_or_else(Problem::internal)?;
+        }
+        stored.settled_cast_effects.push(instance);
+    }
+    Ok(())
+}

@@ -13,6 +13,7 @@ SELECT e.pack_id, e.version AS pack_version, e.entry_id, e.release_id, e.revisio
        CASE WHEN e.kind='magic-item'
             AND COALESCE(e.entry #> '{data,attunement}', 'false'::jsonb) = 'false'::jsonb
             AND e.entry #>> '{data,attunementRequirement}' IS NULL
+            AND e.entry #>> '{data,attunementGate}' IS NULL
             THEN e.entry #> '{data,charges}' END AS unattuned_item_charges,
        CASE WHEN e.kind='resource' AND e.entry #>> '{data,restRecovery}'='full'
             THEN e.entry #>> '{data,recovery}' END AS resource_full_recovery

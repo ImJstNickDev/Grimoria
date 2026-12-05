@@ -1,12 +1,13 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { abilityLabels } from '../builder/labels';
   import { describeEffectModifier } from '../game/runtime/effect-model';
   import EffectEditor from '../game/runtime/EffectEditor.svelte';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import type { EffectInput, RuntimeEffect } from '../game/effects-api';
   import Icon from '../ui/Icon.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
-  import type { CombatEffect, CombatParticipant, EffectDuration } from './model';
+  import type { CombatEffect, CombatParticipant, CreatureEffectSave, EffectDuration } from './model';
   import type { CombatSession } from './session.svelte';
 
   let { campaignId, participant, participants, session }: {
@@ -23,7 +24,10 @@
     turnStart: 'Inizio del turno indicato',
     turnEnd: 'Fine del turno indicato',
   };
-  let editing = $state<'apply' | 'correct' | 'anchorEffect' | 'resumeEffect' | 'endEffect'>();
+  let editing = $state<'apply' | 'correct' | 'anchorEffect' | 'resumeEffect' | 'endEffect' | 'resolveCreatureEffectSave'>();
+  let opportunity = $state<CreatureEffectSave>();
+  let saveDc = $state<number | undefined>();
+  let saveTotal = $state<number | undefined>();
   let effect = $state<CombatEffect>();
   let condition = $state('');
   let rounds = $state<number | undefined>(1);
@@ -42,7 +46,15 @@
   } satisfies RuntimeEffect) : undefined);
   const title = $derived(editing === 'apply' ? 'Applica una condizione o un effetto'
     : editing === 'correct' ? 'Correggi effetto' : editing === 'anchorEffect' ? 'Durata nei turni'
-      : editing === 'resumeEffect' ? 'Riprendi conteggio' : 'Termina effetto');
+      : editing === 'resumeEffect' ? 'Riprendi conteggio'
+      : editing === 'resolveCreatureEffectSave' ? 'Tiro salvezza di fine turno' : 'Termina effetto');
+
+  async function openSave(entry: CombatEffect, next: CreatureEffectSave) {
+    opportunity = next;
+    saveDc = undefined;
+    saveTotal = undefined;
+    await open('resolveCreatureEffectSave', entry);
+  }
 
   async function open(next: typeof editing, selected?: CombatEffect) {
     effect = selected;
@@ -61,6 +73,8 @@
     openedSheetRevision = participant.sheetRevision;
   }
   const stale = $derived(openedRevision !== session.view?.active?.revision || openedSheetRevision !== participant.sheetRevision);
+  const unavailable = $derived(editing === 'resolveCreatureEffectSave'
+    && !participant.effectSaves?.some(window => window.id === opportunity?.id));
   function close() { editing = undefined; }
   async function apply(input: EffectInput) {
     const operation = editing === 'correct' ? 'correct' : 'apply';
@@ -72,6 +86,13 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (!editing || !effect) return;
+    if (editing === 'resolveCreatureEffectSave') {
+      if (!opportunity || unavailable || saveDc === undefined || saveTotal === undefined) return;
+      if (await session.command(editing, {
+        participantId: participant.id, opportunityId: opportunity.id, dc: saveDc, total: saveTotal,
+      }, openedRevision)) close();
+      return;
+    }
     if (await session.command(editing, {
       participantId: participant.id, effectId: effect.id, expectedSheetRevision: openedSheetRevision,
       ...(editing === 'anchorEffect' ? { rounds, anchor, anchorParticipantId } : {}),
@@ -90,6 +111,7 @@
   {#if participant.effects?.length}
     <ul class="cb-list">
       {#each participant.effects as entry (entry.id)}
+        {@const savingThrow = participant.effectSaves?.find(window => window.effectId === entry.id)}
         <li>
           <div class="cb-effect-top">
             <div>
@@ -121,6 +143,8 @@
                 <button type="button" class="shell-button" disabled={session.view?.active?.phase !== 'running'} onclick={() => open('anchorEffect', entry)}>Imposta durata</button>
               {/if}
               <button type="button" class="shell-button" onclick={() => open('endEffect', entry)}>Termina effetto</button>
+              {#if savingThrow}<button type="button" class="shell-button" disabled={session.busy || session.uncertain}
+                onclick={() => openSave(entry, savingThrow)}>Registra tiro salvezza</button>{/if}
             </div>
           </details>
         </li>
@@ -135,7 +159,9 @@
   <CompanionDialog {title} busy={session.busy} onclose={close}>
     <p class="cb-dialog-context" tabindex="-1" bind:this={heading}>{participant.name}{effect ? ' · ' + effect.name : ''}</p>
     <CombatCommandStatus {session} onresolved={close} />
-    {#if stale && !session.busy && !session.uncertain}
+    {#if unavailable}
+      <p class="shell-hint">Il tiro di fine turno non è più disponibile.</p>
+    {:else if stale && !session.busy && !session.uncertain}
       <p class="shell-hint">Lo stato del partecipante è cambiato mentre il comando era aperto.</p>
       <button type="button" class="shell-button" onclick={captureRevision}>Usa lo stato aggiornato</button>
     {/if}
@@ -152,6 +178,15 @@
         nameSuggestion={conditionNames[condition]} showHeading={false} />
     {:else}
       <form class="cb-form" onsubmit={submit}>
+        {#if editing === 'resolveCreatureEffectSave' && opportunity}
+          <p>Registra il tiro fisico di {abilityLabels[opportunity.ability]}.</p>
+          <label class="shell-field">Classe Difficoltà
+            <input required type="number" step="1" min="0" max="2147483647" bind:value={saveDc} />
+          </label>
+          <label class="shell-field">Totale del tiro
+            <input required type="number" step="1" min="-2147483648" max="2147483647" bind:value={saveTotal} />
+          </label>
+        {/if}
         {#if editing === 'anchorEffect'}
           <label class="shell-field">Round residui <input required type="number" min="1" max="999" bind:value={rounds} /></label>
           <label class="shell-field">Finestra di conteggio
@@ -168,8 +203,10 @@
           </label>
         {/if}
         {#if editing === 'endEffect'}<p class="shell-hint">Verranno rimossi i contributi di questo solo effetto.</p>{/if}
-        <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || (editing !== 'endEffect' && !anchorParticipantId)}>
-          {editing === 'endEffect' ? 'Conferma conclusione' : editing === 'resumeEffect' ? 'Riprendi conteggio' : 'Salva durata'}
+        <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || unavailable
+          || ((editing === 'anchorEffect' || editing === 'resumeEffect') && !anchorParticipantId)}>
+          {editing === 'endEffect' ? 'Conferma conclusione' : editing === 'resumeEffect' ? 'Riprendi conteggio'
+            : editing === 'resolveCreatureEffectSave' ? 'Conferma totale' : 'Salva durata'}
         </button>
       </form>
     {/if}

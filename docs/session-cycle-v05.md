@@ -47,6 +47,10 @@ La Diretta, la Libreria privata del Dungeon Master, l’Inventario narrativo e l
 
 Il Dungeon Master prepara una sequenza lineare nella Libreria e pubblica una revisione immutabile a destinatari scelti. La timeline per istanza usa tempo reale. Il perimetro comprende #392, #133, #135, #136, #134 e la qualifica #428. La #134 estende il Forced Live di #122. Il completamento della shell #276 resta nella pool. [Contratto multimediale](synchronized-live.md) · [Milestone v0.5.4](https://github.com/ImJstNickDev/Grimoria/milestone/22)
 
+## Selezione v0.5.10 · Magic & Conditions
+
+La milestone 28 seleziona #99, #100, #103, #384, #385, #420 e #454 dalla Development Pool. Il censimento dei manuali (#457), la dashboard offline (#458) e la qualifica integrata (#459) completano la selezione. Ogni estensione del motore richiede una ricognizione delle definizioni compatibili nel corpus, pack versionati ed evidenze per obbligo. La #387 mantiene il criterio di conclusione del ciclo. [Contratto funzionale](magic-conditions.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
+
 ## Contratti trasversali
 
 - Tutti i dadi sono fisici. Il giocatore sceglie azioni e bersagli e risolve gli attacchi al tavolo. Il Dungeon Master decide esiti, eccezioni e danni applicati. La scheda rende consultabili armi e maestrie. La futura [economia del turno](#combattimento) può tracciare azione, azione bonus e reazione.
@@ -141,16 +145,16 @@ La tabella registra la selezione iniziale della v0.5.0. Per la v0.5.1 consultare
 | CHR | [#276](https://github.com/ImJstNickDev/Grimoria/issues/276) · Player · Collegare Scheda, Mappa, RTDungeon e Live alla sessione | Pool |
 | CHR | [#382](https://github.com/ImJstNickDev/Grimoria/issues/382) · Character · Ciclo di vita, morte definitiva e archiviazione | Pool |
 | RUL | [#98](https://github.com/ImJstNickDev/Grimoria/issues/98) · Rules · PF, danni tipizzati e generici, cure e PF temporanei | v0.5.0 |
-| RUL | [#99](https://github.com/ImJstNickDev/Grimoria/issues/99) · Magia · Comunicare al DM lancio, bersagli scelti e risultati | Pool |
-| RUL | [#100](https://github.com/ImJstNickDev/Grimoria/issues/100) · Magia · Lancio confermato, slot, upcast e modalità alternative | Pool |
+| RUL | [#99](https://github.com/ImJstNickDev/Grimoria/issues/99) · Magia · Comunicare al DM lancio, bersagli scelti e risultati | v0.5.10 |
+| RUL | [#100](https://github.com/ImJstNickDev/Grimoria/issues/100) · Magia · Lancio confermato, slot, upcast e modalità alternative | v0.5.10 |
 | RUL | [#101](https://github.com/ImJstNickDev/Grimoria/issues/101) · Rules · Motore risorse, consumi, recuperi e conversioni | Pool |
 | RUL | [#102](https://github.com/ImJstNickDev/Grimoria/issues/102) · Rules · Riposi dichiarati dal DM, recuperi e scelte contestuali | v0.5.2 |
-| RUL | [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Rules · Effetti e condizioni con modificatori effettivi | Pool |
+| RUL | [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Rules · Effetti e condizioni con modificatori effettivi | v0.5.10 |
 | RUL | [#104](https://github.com/ImJstNickDev/Grimoria/issues/104) · Rules · Scadenze degli effetti legate ai turni | v0.5.8 |
 | RUL | [#381](https://github.com/ImJstNickDev/Grimoria/issues/381) · Rules · Fondare il registro verificabile di copertura | v0.5.0 |
 | RUL | [#383](https://github.com/ImJstNickDev/Grimoria/issues/383) · Rules · Tiri salvezza contro morte e stabilizzazione | Pool |
-| RUL | [#384](https://github.com/ImJstNickDev/Grimoria/issues/384) · Magia · Componenti, focus, modalità di lancio e metamagia | Pool |
-| RUL | [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Rules · Concentrazione e richieste automatiche di tiro | Pool |
+| RUL | [#384](https://github.com/ImJstNickDev/Grimoria/issues/384) · Magia · Componenti, focus, modalità di lancio e metamagia | v0.5.10 |
+| RUL | [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Rules · Concentrazione e richieste automatiche di tiro | v0.5.10 |
 | RUL | [#386](https://github.com/ImJstNickDev/Grimoria/issues/386) · Rules · Consultazione armi e action economy dinamica | v0.5.8 |
 | RUL | [#387](https://github.com/ImJstNickDev/Grimoria/issues/387) · Rules · Completare e qualificare la copertura del corpus v0.5 | Pool |
 | INV | [#106](https://github.com/ImJstNickDev/Grimoria/issues/106) · Inventario · Assegnazioni DM di oggetti e valuta | v0.5.7 |
@@ -227,6 +231,6 @@ Il tavolo ha dato precedenza alle fondamenta dichiarative. La piattaforma interp
 
 Il perimetro del corpus comprende anche *Ravenloft: The Horrors Within* e *Van Richten’s Guide to Ravenloft*. Generazione, fonti ed evidenze puntuali vivono nel Git privato. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
 
-Il ciclo mantiene in pool Magia, Concentrazione, gli effetti generali, le primitive e le conseguenze narrative, la shell e la parità del corpus. Gli obblighi di recupero #420–#425 restano aperti fino alle prove dei relativi comportamenti. L’audit può aggiungere famiglie senza assegnare versioni future.
+Alla chiusura della v0.5.9 rimanevano in pool Magia, Concentrazione, gli effetti generali, le primitive e le conseguenze narrative, la shell e la parità del corpus. Gli obblighi di recupero #420–#425 restano aperti fino alle prove dei relativi comportamenti. L’audit può aggiungere famiglie senza assegnare versioni future.
 
 Il percorso successivo dipende dalle prove del corpus e da una nuova selezione del tavolo. Le reazioni prima del danno si possono raggruppare con le intenzioni differite e le richieste fisiche. Un secondo gruppo collega le risorse degli esemplari agli eventi di recupero. Le capacità che coinvolgono due partecipanti richiedono identità del beneficiario, privacy e consumo al tiro pertinente. L’impatto minimo dei riscontri è un obbligo per ciascuna delle prime tre famiglie censite e due obblighi distinti per gli oggetti con ricariche variabili o limite finale. Il tracker conserva l’estensione ancora da riesaminare. [Creature e azioni leggendarie](https://github.com/ImJstNickDev/Grimoria/issues/453) · [Riduzione prima del danno](https://github.com/ImJstNickDev/Grimoria/issues/454) · [Aiutare un altro partecipante](https://github.com/ImJstNickDev/Grimoria/issues/455) · [Ricariche degli esemplari](https://github.com/ImJstNickDev/Grimoria/issues/456)

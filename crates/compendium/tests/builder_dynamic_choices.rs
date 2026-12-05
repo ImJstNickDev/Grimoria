@@ -1262,3 +1262,51 @@ fn a_new_release_does_not_make_an_existing_nonrepeatable_feat_available_again() 
     assert!(!candidate(&next.reference).available);
     assert!(candidate(&distinct.reference).available);
 }
+
+#[test]
+fn preparation_formula_uses_casting_ability_and_personal_class_slots() {
+    use grimoria_compendium::builder::preparation_options_with_modifier;
+    let class = entry(
+        "class.demo.keeper",
+        "demo.core",
+        json!({
+        "hitDie":8,"levels":[{"level":1},{"level":2},{"level":3}],
+        "spellcasting":{"ability":"wis","list":{"class":{"target":"class.demo.keeper"}},
+            "slots":[{"level":1,"progression":{"target":"progression.demo.slots"}}],
+            "preparedFormula":{"version":1,"classLevels":"halfDown","minimum":1}}}),
+    );
+    let catalog: Vec<_> = [class.clone(), track("progression.demo.slots", &[0, 2, 3])]
+        .into_iter()
+        .chain((0..8).map(|i| spell(&format!("spell.demo.choice-{i}"), 1, &class)))
+        .collect();
+    let options = |level, modifier| {
+        preparation_options_with_modifier(&catalog, &class.reference, level, None, modifier)
+    };
+    assert!(options(1, Some(3)).is_none());
+    assert!(options(2, None).is_none());
+    assert_eq!(options(2, Some(-2)).unwrap().capacity, 1);
+    assert_eq!(options(3, Some(3)).unwrap().capacity, 4);
+    let build = BuilderInput {
+        classes: vec![class.reference.clone(); 3],
+        abilities: Some(AbilityAssignment {
+            method: AbilityMethod::PhysicalRolls,
+            scores: BTreeMap::from([
+                ("str".into(), 10),
+                ("dex".into(), 10),
+                ("con".into(), 10),
+                ("int".into(), 10),
+                ("wis".into(), 16),
+                ("cha".into(), 10),
+            ]),
+        }),
+        ..BuilderInput::default()
+    };
+    let result = evaluate(&catalog, &build);
+    let groups: Vec<_> = result
+        .choices
+        .iter()
+        .filter(|c| c.spell_purpose == Some(grimoria_compendium::builder::SpellPurpose::Prepared))
+        .collect();
+    assert_eq!(groups.len(), 1);
+    assert_eq!((groups[0].level, groups[0].min), (2, 4));
+}

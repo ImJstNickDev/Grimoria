@@ -38,6 +38,7 @@ export type HitPointView = HitPointContext & {
     correctDeathSaves: boolean;
   };
   defenses?: Defense[];
+  resurrection?: {maximum: number; exhaustionLevelAfter?: number | null; blockedByExhaustion?: boolean};
 };
 export type DamageBasis = 'original' | 'final';
 export type DamageCommand = {
@@ -70,9 +71,11 @@ export type HitPointResolution = {
   totalDamage: number;
   absorbedTemporary: number;
   excessDamage: number;
+  healingPrevented?: boolean;
 };
 export type HitPointPreview = {revision: number; requiresConfirmation: boolean; life: LifeState; resolution: HitPointResolution | null};
 export type PreparedOperation = HitPointContext & {operation: HitPointOperation};
+export type CastResultLink = {castId: string; resultIndex: number; reportedTotal: number};
 export type HitPointResult = {revision: number; commandId: string; eventId: string; life?: LifeState; resolution: HitPointResolution | null};
 export type DamageDraftPart = {type: DamageType; amount?: number; finalAmount?: number};
 

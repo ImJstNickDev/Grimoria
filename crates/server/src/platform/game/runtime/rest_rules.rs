@@ -21,6 +21,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::{runtime_statistics, storage::SheetReference},
+    game::effects::exhaustion,
 };
 
 pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
@@ -30,7 +31,8 @@ pub(in crate::platform::game) mod rest_choice;
 mod sorcery;
 mod traits;
 pub(super) use preparation::{
-    PreparedSpells, prepared_spells, refresh_preparation_choice, validate_preparation,
+    PreparedSpells, prepared_spells, refresh_preparation_choice, tracked_spells,
+    validate_preparation,
 };
 pub(super) use traits::portent_count;
 
@@ -258,7 +260,7 @@ pub(super) fn edition_for_sheet(configured: Option<&str>, sheet: &LockedSheet) -
 }
 
 fn hit_points(state: &Value) -> Result<HitPoints> {
-    serde_json::from_value(state["hitPoints"].clone())
+    exhaustion::hit_points(state)
         .map_err(|_| Problem::conflict("I punti ferita della scheda richiedono una verifica."))
 }
 
@@ -368,6 +370,7 @@ struct Balance {
 
 struct Snapshot {
     points: HitPoints,
+    exhaustion: Option<u8>,
     balances: BTreeMap<Uuid, (u64, u64)>,
     converted: bool,
     inspiration: Value,
@@ -379,6 +382,7 @@ impl Snapshot {
     fn new(sheet: &LockedSheet, private: &PrivateState, pools: &[Pool]) -> Result<Self> {
         Ok(Self {
             points: hit_points(&sheet.state)?,
+            exhaustion: exhaustion::level(&sheet.state)?,
             balances: pools
                 .iter()
                 .map(|pool| (pool.id, (pool.current, pool.maximum)))
@@ -404,6 +408,9 @@ impl Snapshot {
         let mut summary = json!({"resources": resources});
         if self.points != other.points {
             summary["hitPoints"] = json!(self.points);
+        }
+        if self.exhaustion != other.exhaustion {
+            summary["exhaustionLevel"] = json!(self.exhaustion.unwrap_or_default());
         }
         if self.converted != other.converted {
             summary["wildShapeToSlotUsed"] = json!(self.converted);
@@ -436,6 +443,17 @@ pub(super) fn begin(
     private: &mut PrivateState,
     references: &[SheetReference],
 ) -> Result<Outcome> {
+    begin_attested(kind, edition, sheet, private, references, false)
+}
+
+pub(super) fn begin_attested(
+    kind: RestKind,
+    edition: RestEdition,
+    sheet: &mut LockedSheet,
+    private: &mut PrivateState,
+    references: &[SheetReference],
+    sustenance_confirmed: bool,
+) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
     let mut pending = Vec::new();
@@ -467,8 +485,10 @@ pub(super) fn begin(
     {
         pending.push(choice);
     }
+    let prevents_healing =
+        crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))?;
     match kind {
-        RestKind::Short if before.points.current < before.points.maximum => {
+        RestKind::Short if before.points.current < before.points.maximum && !prevents_healing => {
             let dice: Vec<_> = dice(&pools).filter(|pool| pool.current > 0).collect();
             if !dice.is_empty()
                 && let Some(constitution_modifier) = constitution(sheet, references)
@@ -483,7 +503,15 @@ pub(super) fn begin(
         RestKind::Long => {
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
-            sheet.state["hitPoints"] = json!(long_rest_hit_points(before.points));
+            let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
+            let healing_blocked = prevents_healing
+                || (recovery.no_long_rest_healing_or_exhaustion && before.exhaustion.is_some());
+            exhaustion::recover(&mut sheet.state, sustenance_confirmed)?;
+            let recovered = long_rest_hit_points(hit_points(&sheet.state)?);
+            if !healing_blocked {
+                sheet.state["hitPoints"]["current"] = json!(recovered.current);
+            }
+            sheet.state["hitPoints"]["temporary"] = json!(recovered.temporary);
             if let Some(choice) = long_rest_dice(edition, sheet, &pools)? {
                 pending.push(choice);
             }
@@ -733,6 +761,7 @@ fn spend_dice(
     }
     let available: BTreeMap<_, _> = dice(pools).map(|pool| (pool.resource_id, pool)).collect();
     let mut costs = BTreeMap::<Uuid, u32>::new();
+    let mut healing_total = 0u32;
     for roll in rolls {
         let pool = available
             .get(&roll.resource_id)
@@ -753,8 +782,19 @@ fn spend_dice(
             hit_die_healing(edition, pool.faces, roll.result, constitution).ok_or_else(|| {
                 Problem::bad("Il risultato fisico non rientra nelle facce del dado vita.")
             })?;
-        points.current = points.current.saturating_add(healing).min(points.maximum);
+        healing_total = healing_total.saturating_add(healing);
     }
+    let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
+    if recovery.no_long_rest_healing_or_exhaustion && exhaustion::level(&sheet.state)?.is_some() {
+        healing_total /= 2;
+    }
+    if crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))? {
+        healing_total = 0;
+    }
+    points.current = points
+        .current
+        .saturating_add(healing_total)
+        .min(points.maximum);
     for (resource_id, amount) in costs {
         resources::update_balance(
             pools,
@@ -763,7 +803,7 @@ fn spend_dice(
             BalanceChange::Spend(amount),
         )?;
     }
-    sheet.state["hitPoints"] = json!(points);
+    sheet.state["hitPoints"]["current"] = json!(points.current);
     Ok(())
 }
 

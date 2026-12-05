@@ -11,6 +11,7 @@
   import CompanionHealthDialog from './CompanionHealthDialog.svelte';
   import CompanionDeathDialog from './CompanionDeathDialog.svelte';
   import CompanionDialog from './CompanionDialog.svelte';
+  import DamageReactionPrompt from './DamageReactionPrompt.svelte';
 
   let {
     campaignId, characterId, revision, healthOpen, deathOpen, preferDeathCorrection, inspirationOpen, inspiration, inspirationCapabilities,
@@ -195,13 +196,19 @@
   <span hidden data-builder-writing data-pwa-update-blocked></span>
 {/if}
 
+{#if visible?.sessionId}
+  <DamageReactionPrompt target={{campaignId, characterId}} revision={visible.revision}
+    membershipEpoch={visible.membershipEpoch} canCancel={visible.capabilities.overrideDamage}
+    onchange={() => onUpdate ? onUpdate() : void refresh(campaignId, characterId, revision)} />
+{/if}
 {#if healthOpen && visible}
   {#if canAdmin && (admin || !canManage)}
     <CompanionDialog title="Correzioni dei punti ferita" onclose={close} busy={saving}>
       <HitPointForm snapshot={visible} disabled={!ready} {problem} {preview} {submit} administrativeOnly />
     </CompanionDialog>
   {:else if canManage}
-    <CompanionHealthDialog snapshot={visible} busy={saving} checking={!ready} {problem} onclose={close} {preview} {submit}
+    <CompanionHealthDialog snapshot={visible} busy={saving} checking={!ready} {problem} onclose={close} {preview} {submit} reactionTarget={{campaignId, characterId}}
+      onReactionChanged={() => onUpdate ? onUpdate() : void refresh(campaignId, characterId, revision)}
       onadmin={canAdmin ? () => { admin = true; problem = ''; } : undefined} />
   {/if}
 {:else if deathOpen && visible && canDeath}

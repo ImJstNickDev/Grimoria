@@ -93,7 +93,7 @@ pub(crate) fn class_progressions<'a>(
     owner: &CatalogEntry,
 ) -> BTreeSet<&'a EntryRef> {
     let declaration = &owner.data["spellcasting"];
-    ["cantrips", "prepared", "spellbook"]
+    ["cantrips", "known", "prepared", "spellbook"]
         .into_iter()
         .map(|field| &declaration[field])
         .chain(rows(declaration, "slots").map(|slot| &slot["progression"]))
@@ -143,6 +143,25 @@ pub struct PreparationOptions<'a> {
     pub candidates: Vec<(&'a CatalogEntry, u8)>,
 }
 
+pub(super) fn formula_capacity(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    class_level: u8,
+    modifier: Option<i32>,
+) -> Option<u64> {
+    let casting = &owner.data["spellcasting"];
+    let formula = casting.get("preparedFormula")?;
+    if spell_ceiling(catalog, owner, casting, class_level) == 0 {
+        return None;
+    }
+    let levels = match formula["classLevels"].as_str()? {
+        "full" => class_level,
+        "halfDown" => class_level / 2,
+        _ => return None,
+    };
+    u64::try_from(i32::from(levels).checked_add(modifier?)?.max(1)).ok()
+}
+
 /// Use the same scoped catalog list and slot progression used at character creation.
 pub fn preparation_options<'a>(
     entries: &'a [CatalogEntry],
@@ -150,10 +169,24 @@ pub fn preparation_options<'a>(
     class_level: u8,
     spellbook: Option<&BTreeSet<EntryRef>>,
 ) -> Option<PreparationOptions<'a>> {
+    preparation_options_with_modifier(entries, class, class_level, spellbook, None)
+}
+
+pub fn preparation_options_with_modifier<'a>(
+    entries: &'a [CatalogEntry],
+    class: &EntryRef,
+    class_level: u8,
+    spellbook: Option<&BTreeSet<EntryRef>>,
+    modifier: Option<i32>,
+) -> Option<PreparationOptions<'a>> {
     let catalog = Catalog::new(entries);
     let owner = catalog.get(class)?;
     let casting = &owner.data["spellcasting"];
-    let capacity = track_maximum(&catalog, owner, &casting["prepared"], class_level);
+    let capacity = if casting.get("preparedFormula").is_some() {
+        formula_capacity(&catalog, owner, class_level, modifier)?
+    } else {
+        track_maximum(&catalog, owner, &casting["prepared"], class_level)
+    };
     let ceiling = spell_ceiling(&catalog, owner, casting, class_level);
     if capacity == 0 || ceiling == 0 {
         return None;
@@ -240,6 +273,12 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
     };
     let fields = [
         (
+            "known",
+            "spells-known",
+            "Incantesimi conosciuti",
+            SpellPurpose::Known,
+        ),
+        (
             "cantrips",
             "spell-cantrips",
             "Trucchetti",
@@ -306,22 +345,28 @@ pub(crate) fn spell_replacements(
     class_level: u8,
 ) -> Vec<Value> {
     let declaration = &owner.data["spellcasting"];
+    let (progression, selection) = if declaration["knownReplacement"] == true {
+        ("known", "spells-known")
+    } else if declaration["preparedReplacement"] == true {
+        ("prepared", PREPARED_SELECTION)
+    } else {
+        return Vec::new();
+    };
     if class_level < 2
-        || declaration["preparedReplacement"] != true
-        || track_maximum(catalog, owner, &declaration["prepared"], class_level - 1) == 0
+        || track_maximum(catalog, owner, &declaration[progression], class_level - 1) == 0
     {
         return Vec::new();
     }
     let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
     let spells = spell_list(catalog, owner, &declaration["list"]);
     let scope = owner.reference.key();
-    let track = format!("{scope}/{PREPARED_SELECTION}");
+    let track = format!("{scope}/{selection}");
     let book = declaration
         .get("spellbook")
         .map(|_| format!("{scope}/spellbook"));
     let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref(), true);
     vec![json!({
-        "id": PREPARED_SELECTION,
+        "id": selection,
         "kind": "spell",
         "selectionTrack": track,
         "options": options,

@@ -6,19 +6,28 @@ import type { DamageType, DefenseKind, HitPointContext } from './hp-model';
 export type DeclaredEffectModifier =
   | {kind: 'armorClass' | 'initiative' | 'walk'; amount: number}
   | {kind: DefenseKind; damageType: Exclude<DamageType, 'generic'> | null};
-export type EffectModifier = DeclaredEffectModifier | {kind: 'speedCap' | 'speed' | 'speedFactor'; amount: number};
+export type EffectModifier = DeclaredEffectModifier
+  | {kind: 'armorFloor' | 'speedCap' | 'speed' | 'speedFactor'; amount: number}
+  | {kind: 'advantage'; scope: 'initiative'}
+  | {kind: 'disadvantage'; scope: 'abilityCheck' | 'attack' | 'dexteritySave' | 'initiative'};
 
 export type EffectDuration = {
   status: 'counting' | 'suspended';
   anchor: 'activatorReturn' | 'turnStart' | 'turnEnd';
   roundsRemaining: number;
 };
+export type ExhaustionCause = 'dehydration' | 'malnutrition' | 'suffocation';
+export type ExhaustionExposure = ExhaustionCause | 'halfWater' | 'limitedFood';
+export type ExhaustionCauses = Partial<Record<ExhaustionCause, {levels: number; locked: boolean; lockedLevels?: number}>>;
 
 export type EffectInput = {
   name: string;
   description: string;
   reference?: EntryRef;
   concentration: boolean;
+  concentrationId?: string;
+  exhaustionLevel?: number;
+  wholeTargetInside?: boolean;
   modifiers: DeclaredEffectModifier[];
 };
 export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
@@ -30,12 +39,30 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   qualified: boolean;
   qualifiedContributionSuppressed: boolean;
   duration?: EffectDuration;
+  dependsOnConcentration?: boolean;
+  edition?: '2014' | '2024';
+  exhaustionCauses?: ExhaustionCauses;
+  condition?: string | null;
+  endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'; available: boolean; opportunityId?: string};
+  physicalRollBonus?: {scopes: ('attack' | 'save' | 'abilityCheck' | 'concentration')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
-export type EffectView = HitPointContext & {canManage: boolean; effects: RuntimeEffect[]};
+export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
+export type ConcentrationTarget = {id: string; title: string; characterId: string; characterName: string};
+export type ExhaustionSource = {reference: EntryRef; title: string; edition: '2014' | '2024'};
+export type EffectView = HitPointContext & {
+  canManage: boolean; effects: RuntimeEffect[]; concentration?: Concentration | null;
+  canRequestConcentrationCheck?: boolean;
+  canResolveExhaustion?: boolean;
+  concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
+};
 export type EffectOperation =
   | {kind: 'apply'; effect: EffectInput}
   | {kind: 'correct'; effectId: string; effect: EffectInput}
-  | {kind: 'end'; effectId: string};
+  | {kind: 'end'; effectId: string}
+  | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string}
+  | {kind: 'recordExhaustionCause'; effectId?: string; reference?: EntryRef; exposure: ExhaustionExposure; total?: number}
+  | {kind: 'resolveExhaustionCause'; effectId: string; cause: ExhaustionCause}
+  | {kind: 'requestConcentrationCheck'; concentrationId: string; dc: number; circumstance: string};
 
 const path = (campaignId: string, characterId: string) =>
   `${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/effects`;
@@ -49,6 +76,18 @@ export function changeEffects(campaignId: string, characterId: string, context: 
     method: 'POST', signal, body: {
       protocolVersion: 1, commandId, expectedRevision: context.revision,
       expectedSessionId: context.sessionId, expectedMembershipEpoch: context.membershipEpoch, operation,
+    },
+  });
+}
+
+export function requestEffectSave(campaignId: string, characterId: string, context: HitPointContext,
+    effect: RuntimeEffect, dc: number, commandId: string, signal: AbortSignal) {
+  return api<{id: string}>(`${campaignPath(campaignId)}/narrative/rolls`, {
+    method: 'POST', signal, body: {
+      protocolVersion: 1, commandId, expectedSessionId: context.sessionId,
+      expectedMembershipEpoch: context.membershipEpoch, recipients: [characterId],
+      kind: 'save', stat: effect.endOnSave?.ability, label: 'Tiro salvezza per terminare un effetto',
+      mode: 'normal', dc, endEffectId: effect.id, effectSaveWindowId: effect.endOnSave?.opportunityId,
     },
   });
 }

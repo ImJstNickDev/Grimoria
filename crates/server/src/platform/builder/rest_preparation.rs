@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use grimoria_compendium::builder::{EntryRef, preparation_options};
+use grimoria_compendium::builder::{EntryRef, preparation_options_with_modifier};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -10,6 +10,7 @@ use crate::platform::Result;
 pub(in crate::platform) struct Class<'a> {
     pub reference: &'a EntryRef,
     pub level: u8,
+    pub modifier: Option<i32>,
     pub spellbook: Option<&'a BTreeSet<EntryRef>>,
 }
 
@@ -39,8 +40,13 @@ pub(in crate::platform) async fn options(
     Ok(classes
         .iter()
         .filter_map(|class| {
-            let options =
-                preparation_options(&entries, class.reference, class.level, class.spellbook)?;
+            let options = preparation_options_with_modifier(
+                &entries,
+                class.reference,
+                class.level,
+                class.spellbook,
+                class.modifier,
+            )?;
             let selectable = options
                 .candidates
                 .into_iter()

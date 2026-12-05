@@ -178,6 +178,7 @@ pub enum Stat {
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     Add,
+    Minimum,
     Advantage,
 }
 
@@ -243,6 +244,14 @@ impl Definition {
             }
             match (&row.operation, row.stat, &row.value) {
                 (Operation::Advantage, Stat::Acrobatics, None) => (),
+                (Operation::Minimum, Stat::ArmorClass, Some(expr))
+                    if self.trigger == Trigger::EffectApplied
+                        && expr
+                            .constant_value()
+                            .is_some_and(|minimum| (1..=30).contains(&minimum)) =>
+                {
+                    ()
+                }
                 (Operation::Add, stat, Some(expr))
                     if stat != Stat::Acrobatics && expr.bounds().is_some() =>
                 {

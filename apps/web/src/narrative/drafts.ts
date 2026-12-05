@@ -1,7 +1,7 @@
 import type { ReturnPoint } from './return-point';
 import { getContext } from 'svelte';
 import type { Content, NoticePolicy, Subtab, Target } from './model';
-import type { RollKind, advantages } from './rolls';
+import type { RollKind, AttackCircumstances, AttackTarget, advantages } from './rolls';
 import type { Graph } from './engine/graph';
 
 export interface Drafts {
@@ -32,6 +32,8 @@ export interface Drafts {
     publicDc: boolean;
     deadline: string;
     adjustment: number;
+    attackTarget?: AttackTarget;
+    attackCircumstances?: AttackCircumstances;
     notice: NoticePolicy;
     open: boolean;
   };

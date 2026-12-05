@@ -94,8 +94,8 @@ impl Catalog {
         revision: i32,
     ) {
         sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
-                     VALUES ($1,$2,$3,$4,'character-test',$5,$6,$7)")
-            .bind(Uuid::new_v4()).bind(table.campaign).bind(table.player.id).bind(character).bind(self.release)
+                     SELECT $1,$2,s.account_id,$3,'character-test',$4,$5,$6 FROM grimoria.character_sheets s WHERE s.campaign_id=$2 AND s.character_id=$3")
+            .bind(Uuid::new_v4()).bind(table.campaign).bind(character).bind(self.release)
             .bind(entry).bind(revision).execute(db).await.unwrap();
     }
 }

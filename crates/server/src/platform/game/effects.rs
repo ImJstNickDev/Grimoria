@@ -9,6 +9,7 @@ use axum::{
 use grimoria_compendium::{
     builder::{Contribution, EntryRef, ModifierOperation, RuntimeStatistics},
     hit_points::{Applicability, DamageType, Defense, DefenseKind},
+    magic::Edition,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,7 +18,7 @@ use uuid::Uuid;
 
 use super::{
     CommandMeta, GameActor, GameEvent, Tx, begin_mechanics, changed_for_character, complete,
-    live_session, record_event, require_enrollment, require_session, reserve,
+    concentration, live_session, record_event, require_enrollment, require_session, reserve,
 };
 use crate::platform::{
     Problem, Result,
@@ -25,14 +26,21 @@ use crate::platform::{
     options::require_module_tx,
 };
 
+pub(in crate::platform) mod attacks;
 pub(in crate::platform) mod combat;
 mod conditions;
 mod declarative;
+pub(in crate::platform) mod exhaustion;
+mod lifecycle;
 use declarative::StackKey;
 pub(in crate::platform) use declarative::{
     activation_incapacitated, active_activations, attach_activation, end_activation,
 };
 use grimoria_compendium::rules::Definition;
+pub(in crate::platform) use lifecycle::{
+    BonusDie, CheckScope, armor_formulas, bonus_dice, casting_restrictions, recovery_restrictions,
+    remove_unarmored_formulas,
+};
 pub(in crate::platform) mod timing;
 use conditions::Condition;
 use timing::Duration;
@@ -53,6 +61,7 @@ pub(super) fn routes() -> Router<PgPool> {
 )]
 enum Modifier {
     ArmorClass { amount: i32 },
+    ArmorFloor { amount: i32 },
     Initiative { amount: i32 },
     Walk { amount: i32 },
     Speed { amount: i32 },
@@ -61,6 +70,32 @@ enum Modifier {
     Resistance { damage_type: Option<DamageType> },
     Immunity { damage_type: Option<DamageType> },
     Vulnerability { damage_type: Option<DamageType> },
+    Disadvantage { scope: RollScope },
+    Advantage { scope: RollScope },
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RollScope {
+    AbilityCheck,
+    Attack,
+    DexteritySave,
+    Initiative,
+}
+
+impl RollScope {
+    fn matches(self, key: &str) -> bool {
+        match self {
+            Self::AbilityCheck => {
+                key == "initiative"
+                    || key.starts_with("skill.")
+                    || key.starts_with("check.ability.")
+            }
+            Self::Attack => key == "roll.attack",
+            Self::DexteritySave => key == "saving-throw.dex",
+            Self::Initiative => key == "initiative",
+        }
+    }
 }
 
 impl Modifier {
@@ -70,7 +105,12 @@ impl Modifier {
                 (-20..=20).contains(&amount) && amount != 0
             }
             Self::Walk { amount } => (-300..=300).contains(&amount) && amount != 0,
-            Self::Speed { .. } | Self::SpeedCap { .. } | Self::SpeedFactor { .. } => false,
+            Self::ArmorFloor { .. }
+            | Self::Speed { .. }
+            | Self::SpeedCap { .. }
+            | Self::SpeedFactor { .. }
+            | Self::Disadvantage { .. }
+            | Self::Advantage { .. } => false,
             Self::Resistance { .. } | Self::Immunity { .. } | Self::Vulnerability { .. } => true,
         }
     }
@@ -90,8 +130,13 @@ impl Modifier {
     }
 
     fn stat_adjustment(self, key: &str) -> Option<(ModifierOperation, f64)> {
-        use ModifierOperation::{Add, Maximum, Multiply};
+        use ModifierOperation::{Add, Advantage, Disadvantage, Maximum, Multiply};
         match self {
+            Self::Disadvantage { scope } if scope.matches(key) => Some((Disadvantage, 0.0)),
+            Self::Advantage { scope } if scope.matches(key) => Some((Advantage, 0.0)),
+            Self::ArmorFloor { amount } if key == "armor.class" => {
+                Some((ModifierOperation::Minimum, f64::from(amount)))
+            }
             Self::ArmorClass { amount } if key == "armor.class" => Some((Add, f64::from(amount))),
             Self::Initiative { amount } if key == "initiative" => Some((Add, f64::from(amount))),
             Self::Walk { amount } if key == "movement.walk" => Some((Add, f64::from(amount))),
@@ -116,10 +161,26 @@ enum QualifiedRule {
     Haste,
     Slow,
     Stunned2014,
+    Incapacitated2024(Condition),
+    Grappled2024,
+    Invisible2024,
+    Surprised2024,
     Condition(Condition),
 }
 
 impl QualifiedRule {
+    fn declared_condition(condition: Condition, edition: Edition) -> Self {
+        match (condition, edition) {
+            (Condition::Stunned, Edition::Classic) => Self::Stunned2014,
+            (Condition::Grappled, Edition::Revised) => Self::Grappled2024,
+            (Condition::Invisible, Edition::Revised) => Self::Invisible2024,
+            (condition, Edition::Revised) if condition.prevents_actions() => {
+                Self::Incapacitated2024(condition)
+            }
+            _ => Self::Condition(condition),
+        }
+    }
+
     fn for_reference(reference: &EntryRef) -> Option<Self> {
         let revision = reference.legacy_revision()?;
         let edition = match reference.pack_id.as_str() {
@@ -143,14 +204,24 @@ impl QualifiedRule {
             ("condition", "condition-stunned", 1) if edition == "phb-2014" => {
                 Some(Self::Stunned2014)
             }
+            ("condition", "condition-invisible", 1) if edition == "phb-2024" => {
+                Some(Self::Invisible2024)
+            }
+            ("condition", "status-surprised", 1) if edition == "phb-2024" => {
+                Some(Self::Surprised2024)
+            }
             ("condition", slug, 1) => {
                 let code = slug.strip_prefix("condition-")?;
                 if edition == "phb-2014" && code == "grappled" {
                     return None;
                 }
-                serde_json::from_value::<Condition>(json!(code))
-                    .ok()
-                    .map(Self::Condition)
+                let condition = serde_json::from_value::<Condition>(json!(code)).ok()?;
+                let edition = if edition == "phb-2024" {
+                    Edition::Revised
+                } else {
+                    Edition::Classic
+                };
+                Some(Self::declared_condition(condition, edition))
             }
             _ => None,
         }
@@ -160,6 +231,9 @@ impl QualifiedRule {
         match self {
             Self::Condition(condition) => Some(condition),
             Self::Stunned2014 => Some(Condition::Stunned),
+            Self::Incapacitated2024(condition) => Some(condition),
+            Self::Grappled2024 => Some(Condition::Grappled),
+            Self::Invisible2024 => Some(Condition::Invisible),
             _ => None,
         }
     }
@@ -183,7 +257,46 @@ impl QualifiedRule {
                 Modifier::ArmorClass { amount: -2 },
                 Modifier::SpeedFactor { amount: 50 },
             ],
-            Self::Stunned2014 => &[Modifier::SpeedCap { amount: 0 }],
+            Self::Stunned2014 | Self::Grappled2024 => &[Modifier::SpeedCap { amount: 0 }],
+            Self::Incapacitated2024(Condition::Petrified) => &[
+                Modifier::Disadvantage {
+                    scope: RollScope::Initiative,
+                },
+                Modifier::SpeedCap { amount: 0 },
+                Modifier::Resistance { damage_type: None },
+            ],
+            Self::Incapacitated2024(condition) if condition.blocks_movement() => &[
+                Modifier::Disadvantage {
+                    scope: RollScope::Initiative,
+                },
+                Modifier::SpeedCap { amount: 0 },
+            ],
+            Self::Incapacitated2024(_) | Self::Surprised2024 => &[Modifier::Disadvantage {
+                scope: RollScope::Initiative,
+            }],
+            Self::Invisible2024 => &[Modifier::Advantage {
+                scope: RollScope::Initiative,
+            }],
+            Self::Condition(Condition::Blinded | Condition::Prone) => &[Modifier::Disadvantage {
+                scope: RollScope::Attack,
+            }],
+            Self::Condition(Condition::Poisoned) => &[
+                Modifier::Disadvantage {
+                    scope: RollScope::Attack,
+                },
+                Modifier::Disadvantage {
+                    scope: RollScope::AbilityCheck,
+                },
+            ],
+            Self::Condition(Condition::Restrained) => &[
+                Modifier::SpeedCap { amount: 0 },
+                Modifier::Disadvantage {
+                    scope: RollScope::Attack,
+                },
+                Modifier::Disadvantage {
+                    scope: RollScope::DexteritySave,
+                },
+            ],
             Self::Condition(Condition::Petrified) => &[
                 Modifier::SpeedCap { amount: 0 },
                 Modifier::Resistance { damage_type: None },
@@ -206,12 +319,16 @@ struct Effect {
     description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference: Option<EntryRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_release_id: Option<Uuid>,
     // Legacy transcription records remain manual until Il Dungeon Master
     // explicitly applies or corrects the entry as an operational effect.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     operational: bool,
     #[serde(default)]
     concentration: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    concentration_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     declared_modifiers: Vec<Modifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,34 +337,84 @@ struct Effect {
     duration: Option<Duration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     definition: Option<Definition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exhaustion: Option<exhaustion::Exhaustion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lifecycle: Option<lifecycle::Lifecycle>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restrict_movement_and_actions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    forced_incapacitation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    whole_target_inside: bool,
 }
 
 impl Effect {
     fn rule(&self) -> Option<QualifiedRule> {
-        if !self.operational || self.definition.is_some() {
+        if self.operational && self.forced_incapacitation {
+            return Some(QualifiedRule::Incapacitated2024(Condition::Incapacitated));
+        }
+        if !self.operational || self.restrict_movement_and_actions {
             return None;
         }
-        self.condition.map(QualifiedRule::Condition).or_else(|| {
-            self.reference
-                .as_ref()
-                .and_then(QualifiedRule::for_reference)
+        if let Some(condition) = self.lifecycle.as_ref().and_then(|rule| rule.condition) {
+            return Some(QualifiedRule::declared_condition(
+                condition.kind,
+                condition.edition,
+            ));
+        }
+        if self.definition.is_some() {
+            return None;
+        }
+        if self.area_consequences().is_some_and(|area| area.deafened) {
+            return Some(QualifiedRule::Condition(Condition::Deafened));
+        }
+        let attributed = self
+            .reference
+            .as_ref()
+            .and_then(QualifiedRule::for_reference);
+        self.condition.map_or(attributed, |condition| {
+            attributed
+                .filter(|rule| rule.condition() == Some(condition))
+                .or(Some(QualifiedRule::Condition(condition)))
         })
+    }
+
+    fn ends_on_damage(&self) -> bool {
+        self.lifecycle
+            .as_ref()
+            .is_some_and(|definition| definition.end_on_damage)
+    }
+
+    fn area_consequences(&self) -> Option<lifecycle::AreaConsequences> {
+        self.whole_target_inside.then_some(())?;
+        self.lifecycle.as_ref()?.area_consequences()
+    }
+
+    fn area_defense(&self) -> Option<Modifier> {
+        self.area_consequences()
+            .filter(|area| area.thunder_immunity)
+            .map(|_| Modifier::Immunity {
+                damage_type: Some(DamageType::Thunder),
+            })
     }
 
     fn visible_reference<'a>(&self, pins: &'a [SheetReference]) -> Option<&'a SheetReference> {
         let r = self.reference.as_ref()?;
         pins.iter().find(|pin| {
-            (
-                pin.pack_id.as_str(),
-                pin.pack_version.as_str(),
-                pin.entry_id.as_str(),
-                pin.revision,
-            ) == (
-                r.pack_id.as_str(),
-                r.pack_version.as_str(),
-                r.entry_id.as_str(),
-                r.revision,
-            )
+            self.source_release_id
+                .is_none_or(|release| pin.release_id == release)
+                && (
+                    pin.pack_id.as_str(),
+                    pin.pack_version.as_str(),
+                    pin.entry_id.as_str(),
+                    pin.revision,
+                ) == (
+                    r.pack_id.as_str(),
+                    r.pack_version.as_str(),
+                    r.entry_id.as_str(),
+                    r.revision,
+                )
         })
     }
 
@@ -273,7 +440,8 @@ impl Effect {
         let hidden = self.reference.is_some() && pin.is_none();
         let rule = self.rule();
         let key = self.stack_key();
-        let qualified = key.is_some();
+        let stackable = key.is_some();
+        let qualified = stackable || self.lifecycle.is_some() || self.restrict_movement_and_actions;
         let counted = key.is_some_and(|key| active_rules.insert(key));
         let modifiers = self
             .declared_modifiers
@@ -285,7 +453,8 @@ impl Effect {
                     .flat_map(QualifiedRule::modifiers)
                     .copied(),
             )
-            .chain(self.displayed_modifiers().filter(|_| counted));
+            .chain(self.displayed_modifiers().filter(|_| counted))
+            .chain(self.area_defense());
         let mut view = json!({
             "id":self.id,
             "name":self.title(pin),
@@ -296,11 +465,29 @@ impl Effect {
             "declaredModifiers":if hidden {&[][..]} else {&self.declared_modifiers},
             "modifiers":if hidden {vec![]} else {modifiers.collect::<Vec<_>>()},
             "qualified":qualified && !hidden,
-            "qualifiedContributionSuppressed":qualified && !counted && !hidden,
+            "qualifiedContributionSuppressed":stackable && !counted && !hidden,
             "condition":(!hidden).then_some(rule.and_then(QualifiedRule::condition)).flatten(),
         });
         if let Some(duration) = &self.duration {
             view["duration"] = duration.view(show_anchor);
+        }
+        if !hidden {
+            if let Some(bonus) = lifecycle::display_dice(self) {
+                view["physicalRollBonus"] = bonus;
+            }
+            if self.restrict_movement_and_actions {
+                view["ruling"] = json!("automatic");
+                view["description"] =
+                    json!("Movimento e azioni non disponibili fino alla fine del prossimo turno.");
+            }
+        }
+        if !hidden && let Some(exhaustion) = self.exhaustion {
+            view["exhaustionLevel"] = json!(exhaustion.level);
+            view["edition"] = json!(exhaustion.edition);
+            view["ruling"] = json!("automatic");
+            if let Some(causes) = exhaustion.view_causes() {
+                view["exhaustionCauses"] = causes;
+            }
         }
         view
     }
@@ -331,6 +518,11 @@ fn decode_effects(effects: Option<&Value>) -> Result<Vec<Effect>> {
 pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
     if let Some(obj) = effect.as_object_mut() {
         obj.remove("definition");
+        obj.remove("lifecycle");
+        obj.remove("sourceReleaseId");
+        if obj.remove("concentrationId").is_some() {
+            obj.insert("dependsOnConcentration".into(), json!(true));
+        }
     }
     if let Some(duration) = effect.get_mut("duration").and_then(Value::as_object_mut) {
         for field in ["anchorParticipantId", "anchorCharacterId", "encounterId"] {
@@ -351,16 +543,131 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
     Ok(decode_effects(effects)?
         .iter()
         .flat_map(|effect| {
-            effect.declared_modifiers.iter().copied().chain(
-                effect
-                    .rule()
-                    .into_iter()
-                    .flat_map(QualifiedRule::modifiers)
-                    .copied(),
-            )
+            effect
+                .declared_modifiers
+                .iter()
+                .copied()
+                .chain(effect.area_defense())
+                .chain(
+                    effect
+                        .rule()
+                        .into_iter()
+                        .flat_map(QualifiedRule::modifiers)
+                        .copied(),
+                )
         })
         .filter_map(Modifier::damage_defense)
         .collect())
+}
+
+pub(in crate::platform) fn prevents_healing(effects: Option<&Value>) -> Result<bool> {
+    Ok(decode_effects(effects)?.iter().any(|effect| {
+        effect.operational
+            && effect
+                .lifecycle
+                .as_ref()
+                .is_some_and(|rule| rule.prevent_healing)
+    }))
+}
+
+pub(super) async fn end_on_damage(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    state: &mut Value,
+) -> Result<(usize, bool)> {
+    let (ended, mut kept): (Vec<_>, Vec<_>) = decode_effects(state.get("effects"))?
+        .into_iter()
+        .partition(Effect::ends_on_damage);
+    if ended.is_empty() {
+        return Ok((0, false));
+    }
+    let breaks_concentration = lifecycle::on_end(
+        tx,
+        campaign,
+        character,
+        &mut kept,
+        ended.iter().collect(),
+        false,
+    )
+    .await?;
+    state["effects"] = json!(kept);
+    Ok((ended.len(), breaks_concentration))
+}
+
+pub(in crate::platform) fn automatic_save_failure(state: &Value, key: &str) -> Result<bool> {
+    if !matches!(key, "saving-throw.str" | "saving-throw.dex") {
+        return Ok(false);
+    }
+    Ok(decode_effects(state.get("effects"))?
+        .iter()
+        .filter_map(Effect::rule)
+        .filter_map(QualifiedRule::condition)
+        .any(|condition| {
+            matches!(
+                condition,
+                Condition::Paralyzed
+                    | Condition::Petrified
+                    | Condition::Stunned
+                    | Condition::Unconscious
+            )
+        }))
+}
+
+pub(in crate::platform) fn roll_condition_modes(state: &Value, key: &str) -> Result<(bool, bool)> {
+    let effects = decode_effects(state.get("effects"))?;
+    let mut advantage = false;
+    let mut disadvantage = false;
+    for (operation, _) in effects
+        .iter()
+        .filter_map(Effect::rule)
+        .flat_map(QualifiedRule::modifiers)
+        .filter_map(|modifier| modifier.stat_adjustment(key))
+        .chain(exhaustion::active(&effects).and_then(|value| value.adjust(key)))
+    {
+        advantage |= operation == ModifierOperation::Advantage;
+        disadvantage |= operation == ModifierOperation::Disadvantage;
+    }
+    Ok((advantage, disadvantage))
+}
+
+pub(super) fn concentration_incapacitated(state: &Value) -> Result<bool> {
+    Ok(decode_effects(state.get("effects"))?
+        .iter()
+        .filter_map(Effect::rule)
+        .filter_map(QualifiedRule::condition)
+        .any(Condition::prevents_actions))
+}
+
+/// Ability modifiers feed other calculations. Use a separate check key
+/// when applying penalties that modify the roll and leave the ability intact.
+pub(in crate::platform) fn ability_check_effects(state: &Value, key: &str) -> Result<(f64, bool)> {
+    let effects = decode_effects(state.get("effects"))?;
+    let key = format!("check.{key}");
+    let active_exhaustion = exhaustion::active_with_effect(&effects);
+    let mut bonus = 0.0;
+    let mut disadvantage = false;
+    for effect in &effects {
+        let changes = effect
+            .rule()
+            .into_iter()
+            .flat_map(QualifiedRule::modifiers)
+            .copied()
+            .filter_map(|modifier| modifier.stat_adjustment(&key))
+            .chain(
+                active_exhaustion
+                    .filter(|(id, _)| *id == effect.id)
+                    .and_then(|(_, exhaustion)| exhaustion.adjust(&key)),
+            );
+        for (operation, value) in changes {
+            match operation {
+                ModifierOperation::Add => bonus += value,
+                ModifierOperation::Disadvantage => disadvantage = true,
+                _ => {}
+            }
+        }
+    }
+    Ok((bonus, disadvantage))
 }
 
 pub(in crate::platform) fn apply_statistics(
@@ -374,8 +681,30 @@ pub(in crate::platform) fn apply_statistics(
     }
 
     let evaluated = declarative::evaluate(&effects, statistics)?;
+    let active_exhaustion = exhaustion::active_with_effect(&effects);
+    if active_exhaustion.is_some()
+        || effects.iter().any(|effect| {
+            effect
+                .rule()
+                .into_iter()
+                .flat_map(QualifiedRule::modifiers)
+                .any(|modifier| modifier.stat_adjustment("roll.attack").is_some())
+        })
+    {
+        statistics
+            .values
+            .entry("roll.attack".into())
+            .or_insert_with(|| grimoria_compendium::builder::DerivedValue {
+                base: 0.0,
+                value: 0.0,
+                unit: None,
+                contributions: Vec::new(),
+                override_value: None,
+            });
+    }
     for (key, value) in &mut statistics.values {
         let mut caps = Vec::new();
+        let mut floors = Vec::new();
         let mut factors = Vec::new();
         for (effect, (rule, rows)) in effects.iter().zip(&evaluated) {
             let pin = effect.visible_reference(pins);
@@ -390,7 +719,16 @@ pub(in crate::platform) fn apply_statistics(
                         .copied(),
                 )
                 .filter_map(|m| m.stat_adjustment(key))
-                .chain(rows.iter().filter_map(|r| r.adjustment(key)));
+                .chain(rows.iter().filter_map(|r| r.adjustment(key)))
+                .chain(
+                    active_exhaustion
+                        .filter(|(id, _)| *id == effect.id)
+                        .and_then(|(_, exhaustion)| exhaustion.adjust(key)),
+                )
+                .chain(
+                    (effect.restrict_movement_and_actions && key.starts_with("movement."))
+                        .then_some((ModifierOperation::Maximum, 0.0)),
+                );
             for (operation, amount) in adjustments {
                 let change = Contribution {
                     source: pin.and(effect.reference.as_ref()).cloned(),
@@ -403,6 +741,8 @@ pub(in crate::platform) fn apply_statistics(
                 if operation == ModifierOperation::Maximum {
                     // Speed caps apply after speed bonuses regardless of application order.
                     caps.push((change, pin.is_none() && effect.reference.is_some()));
+                } else if operation == ModifierOperation::Minimum {
+                    floors.push((change, pin.is_none() && effect.reference.is_some()));
                 } else if operation == ModifierOperation::Multiply {
                     factors.push((change, pin.is_none() && effect.reference.is_some()));
                 } else {
@@ -413,11 +753,19 @@ pub(in crate::platform) fn apply_statistics(
                 }
             }
         }
-        for (change, hidden) in factors.into_iter().chain(caps) {
+        for (change, hidden) in factors.into_iter().chain(floors).chain(caps) {
             value.apply_runtime_contribution(change);
             if hidden {
                 value.contributions.pop();
             }
+        }
+        if active_exhaustion.is_some_and(|(_, exhaustion)| exhaustion.rounds_down(key))
+            && value.override_value.is_none()
+        {
+            value.value = value
+                .value
+                .floor()
+                .max(if key == "hp.maximum" { 1.0 } else { 0.0 });
         }
         if key.starts_with("movement.") && value.value < 0.0 && value.override_value.is_none() {
             value.apply_runtime_contribution(Contribution {
@@ -438,6 +786,7 @@ struct Sheet {
     revision: i32,
     account_id: Uuid,
     state: Value,
+    active: bool,
     playable: bool,
 }
 
@@ -450,7 +799,7 @@ async fn load(
 ) -> Result<Sheet> {
     require_module_tx(tx, campaign, "character-builder").await?;
     let sql = "SELECT s.revision, s.account_id, s.state,
-            c.status='active' AND COALESCE(l.death_state='alive',true) AS playable
+            c.status='active' AS active, c.status='active' AND COALESCE(l.death_state='alive',true) AS playable
          FROM grimoria.character_sheets s
          JOIN grimoria.characters c ON (c.campaign_id,c.id)=(s.campaign_id,s.character_id)
          LEFT JOIN grimoria.character_sheet_lifecycle l ON l.character_id=c.id
@@ -478,19 +827,89 @@ async fn view(
     let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     let sheet = load(&mut tx, &actor, campaign, character, false).await?;
     let effects = decode_effects(sheet.state.get("effects"))?;
-    let references = if effects.iter().any(|effect| effect.reference.is_some()) {
-        sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?
+    let concentration_id = concentration::current(&mut tx, campaign, character).await?;
+    let references =
+        if concentration_id.is_some() || effects.iter().any(|effect| effect.reference.is_some()) {
+            sheet_references(&mut tx, campaign, actor.account_id, actor.is_dm, character).await?
+        } else {
+            Vec::new()
+        };
+    let session_id = live_session(&mut tx, campaign).await?;
+    let concentration_targets = if actor.is_dm {
+        concentration::targets(&mut tx, campaign).await?
     } else {
         Vec::new()
     };
-    let session_id = live_session(&mut tx, campaign).await?;
+    let exhaustion_sources = if actor.is_dm {
+        exhaustion_sources(&mut tx, campaign, actor.account_id).await?
+    } else {
+        Vec::new()
+    };
+    let turn_saves = if actor.is_dm
+        && effects.iter().any(|effect| {
+            effect
+                .lifecycle
+                .as_ref()
+                .is_some_and(|rule| rule.end_on_save.is_some())
+        }) {
+        crate::platform::combat::effect_saves::available_character(&mut tx, campaign, character)
+            .await?
+    } else {
+        None
+    };
+    let concentration = if concentration_id.is_some() {
+        let target = super::policy::CharacterAccess {
+            id: character,
+            account_id: sheet.account_id,
+            active: sheet.active,
+            alive: sheet.playable,
+        };
+        let can_end = super::policy::effective(&mut tx, campaign, &actor, &target)
+            .await?
+            .runtime[&super::policy::RuntimeAction::EndAbility];
+        concentration::projection(&mut tx, campaign, character, &references, can_end).await?
+    } else {
+        Value::Null
+    };
+    let can_request_concentration_check = actor.is_dm
+        && sheet.playable
+        && concentration_id.is_some()
+        && crate::platform::options::module_available_tx(&mut tx, campaign, "rtdungeon").await?;
     let mut active_rules = BTreeSet::new();
     let response = json!({
         "revision":sheet.revision,
         "membershipEpoch":actor.membership_epoch,
         "sessionId":session_id,
-        "canManage":actor.is_dm && sheet.playable,
-        "effects":effects.iter().map(|effect| effect.view(&references, &mut active_rules, false)).collect::<Vec<_>>(),
+        "canManage":actor.is_dm && (sheet.playable || (sheet.active && exhaustion::level(&sheet.state)? == Some(6))),
+        "canRequestConcentrationCheck":can_request_concentration_check,
+        "canResolveExhaustion":actor.is_dm && exhaustion::active(&effects).is_some_and(|value|value.has_locked_cause()),
+        "concentration":concentration,
+        "concentrationTargets":concentration_targets,
+        "exhaustionSources":exhaustion_sources,
+        "effects":effects.iter().map(|effect| {
+            let mut view = effect.view(&references, &mut active_rules, false);
+            if actor.is_dm && effect.visible_reference(&references).is_some()
+                && effect.lifecycle.as_ref().and_then(lifecycle::Lifecycle::area_consequences).is_some()
+            {
+                view["wholeTargetInside"] = json!(effect.whole_target_inside);
+            }
+            if actor.is_dm && let Some(save) = effect.lifecycle.as_ref().and_then(|rule| rule.end_on_save) {
+                view["endOnSave"] = json!(save);
+                let window = turn_saves.as_ref().and_then(|windows| windows.iter()
+                    .find_map(|(id, window)| (*id == effect.id).then_some(*window)));
+                view["endOnSave"]["available"] = json!(turn_saves.is_none() || window.is_some());
+                if let Some(window) = window {
+                    view["endOnSave"]["opportunityId"] = json!(window);
+                }
+            }
+            if let Some(id) = effect.concentration_id {
+                view["dependsOnConcentration"] = json!(true);
+                if actor.is_dm {
+                    view["concentrationId"] = json!(id);
+                }
+            }
+            view
+        }).collect::<Vec<_>>(),
     });
     tx.commit().await?;
     Ok(Json(response))
@@ -503,9 +922,15 @@ struct EffectInput {
     description: String,
     reference: Option<EntryRef>,
     concentration: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    concentration_id: Option<Uuid>,
     modifiers: Vec<Modifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     condition: Option<Condition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exhaustion_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    whole_target_inside: Option<bool>,
 }
 
 impl EffectInput {
@@ -532,17 +957,37 @@ impl EffectInput {
                 "Nome, descrizione o modificatori dell’effetto non validi.",
             ));
         }
+        let exhaustion = self
+            .exhaustion_level
+            .map(|level| exhaustion::Exhaustion::declared(self.reference.as_ref(), level))
+            .transpose()?;
+        if exhaustion.is_some()
+            && (self.concentration_id.is_some()
+                || self.condition.is_some()
+                || !self.modifiers.is_empty())
+        {
+            return Err(Problem::bad(
+                "Registra gli altri effetti separatamente dall’Esaurimento.",
+            ));
+        }
         Ok(Effect {
             id,
             name,
             description,
             reference: self.reference,
+            source_release_id: None,
             operational: true,
-            concentration: self.concentration,
+            concentration: self.concentration || self.concentration_id.is_some(),
+            concentration_id: self.concentration_id,
             declared_modifiers: self.modifiers,
             condition: self.condition,
             duration: None,
             definition: None,
+            exhaustion,
+            lifecycle: None,
+            restrict_movement_and_actions: false,
+            forced_incapacitation: false,
+            whole_target_inside: self.whole_target_inside.unwrap_or_default(),
         })
     }
 }
@@ -564,6 +1009,27 @@ enum Operation {
     },
     End {
         effect_id: Uuid,
+    },
+    RecordExhaustionCause {
+        effect_id: Option<Uuid>,
+        reference: Option<EntryRef>,
+        exposure: exhaustion::Exposure,
+        total: Option<i32>,
+    },
+    ResolveExhaustionCause {
+        effect_id: Uuid,
+        cause: exhaustion::Cause,
+    },
+    EndConcentration {
+        concentration_id: Uuid,
+    },
+    ResumeConcentration {
+        concentration_id: Uuid,
+    },
+    RequestConcentrationCheck {
+        concentration_id: Uuid,
+        dc: i32,
+        circumstance: String,
     },
 }
 
@@ -619,6 +1085,35 @@ async fn bind_source(
     pin_reference(tx, campaign, owner, character, release, reference).await
 }
 
+async fn exhaustion_sources(tx: &mut Tx<'_>, campaign: Uuid, account: Uuid) -> Result<Vec<Value>> {
+    let rows: Vec<(String, String, String, i32, String)> = sqlx::query_as(
+        "SELECT e.pack_id,e.version,e.entry_id,e.revision,n.summary->>'name'
+         FROM grimoria.campaign_catalog_entries e
+         CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
+            COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) n
+         WHERE e.campaign_id=$1 AND e.kind='condition' AND e.entry_id IN
+              ('condition.phb-2014.condition-exhaustion','condition.phb-2024.condition-exhaustion')
+         ORDER BY e.entry_id",
+    )
+    .bind(campaign)
+    .bind(account)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(pack_id, pack_version, entry_id, revision, title)| {
+            let reference = EntryRef {
+                pack_id,
+                pack_version,
+                entry_id,
+                revision,
+            };
+            exhaustion::edition(&reference)
+                .map(|edition| json!({"reference":reference,"title":title,"edition":edition}))
+        })
+        .collect())
+}
+
 async fn command(
     State(pool): State<PgPool>,
     Path((campaign, character)): Path<(Uuid, Uuid)>,
@@ -626,15 +1121,27 @@ async fn command(
     input: std::result::Result<Json<Command>, JsonRejection>,
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
-    if !actor.is_dm {
-        return Err(Problem::forbidden());
-    }
     let Json(input) = input.map_err(|_| Problem::bad("Comando effetti non valido."))?;
-    require_enrollment(&actor, input.expected_membership_epoch)?;
-    let sheet = load(&mut tx, &actor, campaign, character, true).await?;
-    if !sheet.playable {
+    if !actor.is_dm && !matches!(input.operation, Operation::EndConcentration { .. }) {
         return Err(Problem::forbidden());
     }
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    concentration::lock(&mut tx, campaign).await?;
+    let combat = if matches!(input.operation, Operation::ResumeConcentration { .. }) {
+        crate::platform::combat::AbilityCombat::read(&mut tx, campaign, character, &actor, true)
+            .await?
+    } else {
+        None
+    };
+    let sheet = load(&mut tx, &actor, campaign, character, true).await?;
+    let fatal_exhaustion = exhaustion::level(&sheet.state)? == Some(6);
+    let correcting_fatal = fatal_exhaustion
+        && sheet.active
+        && actor.is_dm
+        && matches!(
+            input.operation,
+            Operation::Correct { .. } | Operation::End { .. }
+        );
     let meta = CommandMeta {
         protocol_version: input.protocol_version,
         command_id: input.command_id,
@@ -652,6 +1159,12 @@ async fn command(
         tx.commit().await?;
         return Ok(Json(outcome));
     }
+    if !sheet.playable
+        && !correcting_fatal
+        && !matches!(input.operation, Operation::ResolveExhaustionCause { .. })
+    {
+        return Err(Problem::forbidden());
+    }
     let session_id = require_session(&mut tx, campaign, input.expected_session_id).await?;
     if input.expected_revision != sheet.revision {
         return Err(Problem::new(
@@ -660,7 +1173,121 @@ async fn command(
             "La scheda è cambiata. Aggiorna gli effetti e riprova.",
         ));
     }
+    if let Operation::RequestConcentrationCheck {
+        concentration_id,
+        dc,
+        ref circumstance,
+    } = input.operation
+    {
+        require_module_tx(&mut tx, campaign, "rtdungeon").await?;
+        let circumstance = circumstance.trim();
+        if circumstance.is_empty() || circumstance.chars().count() > 400 {
+            return Err(Problem::bad(
+                "Descrivi la circostanza ambientale in massimo 400 caratteri.",
+            ));
+        }
+        let roll = concentration::request_environment(
+            &mut tx,
+            &actor,
+            concentration::Environment {
+                campaign,
+                character,
+                session: session_id,
+                command: meta.command_id,
+                concentration: concentration_id,
+                difficulty: dc,
+            },
+        )
+        .await?;
+        let event_id = record_event(&mut tx, campaign, &actor, GameEvent {
+            kind: "narrative.roll.concentration_environment",
+            session_id, character_id: Some(character), command_id: Some(meta.command_id),
+            before: Value::Null,
+            after: json!({"rollId":roll,"concentrationId":concentration_id,"dc":dc,"circumstance":circumstance}),
+            disclosure: None,
+        }).await?;
+        let result = json!({"commandId":meta.command_id,"revision":sheet.revision,"eventId":event_id,"rollId":roll});
+        complete(&mut tx, campaign, &actor, &meta, &result).await?;
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
+    if let Operation::ResumeConcentration {
+        concentration_id: id,
+    } = input.operation
+    {
+        let combat = combat.as_ref().ok_or_else(|| {
+            Problem::conflict("Avvia il combattimento per riprendere la concentrazione.")
+        })?;
+        concentration::resume(&mut tx, campaign, character, id, combat).await?;
+        let event_id = record_event(
+            &mut tx,
+            campaign,
+            &actor,
+            GameEvent {
+                kind: "character.concentration_resumed",
+                session_id,
+                character_id: Some(character),
+                command_id: Some(meta.command_id),
+                before: Value::Null,
+                after: json!({"concentrationId":id}),
+                disclosure: None,
+            },
+        )
+        .await?;
+        let result =
+            json!({"commandId":meta.command_id,"revision":sheet.revision+1,"eventId":event_id});
+        complete(&mut tx, campaign, &actor, &meta, &result).await?;
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
+    if let Operation::EndConcentration {
+        concentration_id: id,
+    } = input.operation
+    {
+        let target = super::policy::CharacterAccess {
+            id: character,
+            account_id: sheet.account_id,
+            active: sheet.active,
+            alive: sheet.playable,
+        };
+        super::policy::authorize(
+            &mut tx,
+            campaign,
+            &actor,
+            &target,
+            super::policy::Action::Runtime(super::policy::RuntimeAction::EndAbility),
+            session_id,
+        )
+        .await?;
+        let event_id = concentration::finish(
+            &mut tx,
+            &actor,
+            concentration::End {
+                campaign,
+                character,
+                id,
+                session: session_id,
+                command: meta.command_id,
+                reason: "voluntary",
+                bump_caster: true,
+            },
+        )
+        .await?
+        .ok_or_else(concentration::stale)?;
+        let outcome =
+            json!({"commandId":meta.command_id,"revision": sheet.revision + 1,"eventId": event_id});
+        complete(&mut tx, campaign, &actor, &meta, &outcome).await?;
+        tx.commit().await?;
+        return Ok(Json(outcome));
+    }
     let mut effects = decode_effects(sheet.state.get("effects"))?;
+    let attribution = match &input.operation {
+        Operation::RecordExhaustionCause {
+            exposure, total, ..
+        } => Some(json!({"exposure":exposure,"physicalTotal":total})),
+        Operation::ResolveExhaustionCause { cause, .. } => Some(json!({"resolvedCause":cause})),
+        _ => None,
+    };
     let (kind, previous, next) = match input.operation {
         Operation::Apply { effect } => {
             let mut effect = effect.effect(Uuid::new_v4())?;
@@ -673,8 +1300,26 @@ async fn command(
                 .iter_mut()
                 .find(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
+            let area_attestation = effect.whole_target_inside;
             let mut effect = effect.effect(effect_id)?;
+            if area_attestation.is_none() && effect.reference == current.reference {
+                effect.whole_target_inside = current.whole_target_inside;
+            }
             effect.duration = current.duration.clone();
+            if effect.exhaustion.is_none() && effect.reference == current.reference {
+                effect.exhaustion = current.exhaustion;
+            }
+            if let Some(previous) = current.exhaustion {
+                if let Some(value) = &mut effect.exhaustion {
+                    value.preserve_attribution(previous)?;
+                } else if previous.view_causes().is_some() {
+                    return Err(Problem::conflict(
+                        "La correzione deve conservare i livelli attribuiti e la loro edizione.",
+                    ));
+                }
+            }
+            effect.concentration_id = effect.concentration_id.or(current.concentration_id);
+            effect.concentration |= effect.concentration_id.is_some();
             effect.condition = effect.condition.or(current.condition);
             declarative::hydrate(
                 &mut tx,
@@ -694,8 +1339,75 @@ async fn command(
                 .ok_or_else(Problem::missing)?;
             ("character.effect_ended", Some(effects.remove(index)), None)
         }
+        Operation::RecordExhaustionCause {
+            effect_id,
+            reference,
+            exposure,
+            total,
+        } => {
+            if exhaustion::has_cause_immunity(
+                &mut tx,
+                campaign,
+                sheet.account_id,
+                character,
+                exposure.cause(),
+            )
+            .await?
+            {
+                return Err(Problem::new(
+                    StatusCode::CONFLICT,
+                    "exhaustion_cause_immune",
+                    "Un privilegio acquisito impedisce di guadagnare Esaurimento da questa causa.",
+                ));
+            }
+            let (previous, next) =
+                exhaustion::record_cause(&mut effects, effect_id, reference, exposure, total)?;
+            ("character.exhaustion_exposure_recorded", previous, next)
+        }
+        Operation::ResolveExhaustionCause { effect_id, cause } => {
+            let (previous, next) = exhaustion::resolve_cause(&mut effects, effect_id, cause)?;
+            ("character.exhaustion_cause_resolved", Some(previous), next)
+        }
+        Operation::EndConcentration { .. }
+        | Operation::ResumeConcentration { .. }
+        | Operation::RequestConcentrationCheck { .. } => {
+            unreachable!()
+        }
     };
+    if (correcting_fatal
+        && previous
+            .as_ref()
+            .and_then(|effect| effect.exhaustion)
+            .is_none())
+        || effects
+            .iter()
+            .filter(|effect| effect.exhaustion.is_some())
+            .count()
+            > 1
+    {
+        return Err(Problem::conflict(
+            "Correggi l’effetto di Esaurimento già presente.",
+        ));
+    }
     if let Some(next) = &next {
+        if next.whole_target_inside && next.area_consequences().is_none() {
+            return Err(Problem::bad(
+                "La fonte non definisce conseguenze per un bersaglio interamente nell’area.",
+            ));
+        }
+        if let Some(id) = next.concentration_id {
+            let active: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM grimoria.character_concentrations
+                 WHERE campaign_id=$1 AND id=$2 AND ended_at IS NULL)",
+            )
+            .bind(campaign)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !active {
+                return Err(concentration::stale());
+            }
+        }
         bind_source(
             &mut tx,
             campaign,
@@ -705,14 +1417,92 @@ async fn command(
             next,
         )
         .await?;
+        require_unarmored(&mut tx, campaign, &actor, character, &sheet.state, next).await?;
     }
     let ended = declarative::end_incompatible(&mut effects);
+    lifecycle::on_end(
+        &mut tx,
+        campaign,
+        character,
+        &mut effects,
+        ended
+            .iter()
+            .chain(previous.iter().filter(|_| next.is_none()))
+            .collect(),
+        false,
+    )
+    .await?;
+    let mut state = sheet.state;
+    state["effects"] = json!(effects);
+    let had_exhaustion = previous
+        .as_ref()
+        .is_some_and(|effect| effect.exhaustion.is_some());
+    let has_exhaustion = next
+        .as_ref()
+        .is_some_and(|effect| effect.exhaustion.is_some());
+    let level = exhaustion::active(&effects).map(|value| value.level);
+    if (had_exhaustion || has_exhaustion) && state.get("hitPoints").is_some() {
+        state["hitPoints"]["current"] = json!(exhaustion::hit_points(&state)?.current);
+    }
+    if level == Some(6) && !fatal_exhaustion {
+        sqlx::query(
+            "INSERT INTO grimoria.character_sheet_lifecycle (character_id,death_state)
+             VALUES($1,'pending') ON CONFLICT(character_id) DO UPDATE SET
+             death_state='pending',stable=false,death_save_successes=0,death_save_failures=0",
+        )
+        .bind(character)
+        .execute(&mut *tx)
+        .await?;
+    }
     let revision: i32 = sqlx::query_scalar(
         "UPDATE grimoria.character_sheets
-         SET state=jsonb_set(state,'{effects}',$3), revision=revision+1, updated_at=clock_timestamp()
+         SET state=$3, revision=revision+1, updated_at=clock_timestamp()
          WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",
     )
-    .bind(campaign).bind(character).bind(DbJson(&effects)).fetch_one(&mut *tx).await?;
+    .bind(campaign)
+    .bind(character)
+    .bind(DbJson(&state))
+    .fetch_one(&mut *tx)
+    .await?;
+    if (level == Some(6)
+        || effects.iter().any(|effect| {
+            effect
+                .rule()
+                .and_then(QualifiedRule::condition)
+                .is_some_and(Condition::prevents_actions)
+        }))
+        && let Some(id) = concentration::current(&mut tx, campaign, character).await?
+    {
+        concentration::finish(
+            &mut tx,
+            &actor,
+            concentration::End {
+                campaign,
+                character,
+                id,
+                session: session_id,
+                command: meta.command_id,
+                reason: "incapacitated",
+                bump_caster: false,
+            },
+        )
+        .await?;
+    }
+    let snapshot = |effect: Option<&Effect>| {
+        json!(effect.map(|effect| {
+            let mut view = effect.event_snapshot();
+            if let Some(attribution) = &attribution {
+                view["exhaustionLevel"] = json!(effect.exhaustion.map(|value| value.level));
+                view["exhaustionCauses"] = json!(
+                    effect
+                        .exhaustion
+                        .and_then(exhaustion::Exhaustion::view_causes)
+                );
+                view["attribution"] = attribution.clone();
+            }
+            view
+        }))
+    };
     let event_id = record_event(
         &mut tx,
         campaign,
@@ -722,12 +1512,21 @@ async fn command(
             session_id,
             character_id: Some(character),
             command_id: Some(meta.command_id),
-            before: json!(previous.as_ref().map(Effect::event_snapshot)),
-            after: json!(next.as_ref().map(Effect::event_snapshot)),
+            before: snapshot(previous.as_ref()),
+            after: if next.is_none() && attribution.is_some() {
+                json!({"attribution":attribution,"exhaustionLevel":level})
+            } else {
+                snapshot(next.as_ref())
+            },
             disclosure: None,
         },
     )
     .await?;
+    let mut details = json!({"before":previous,"after":next,
+        "endedEffectIds":ended.iter().map(|e|e.id).collect::<Vec<_>>(),"gameEventId":event_id});
+    if let Some(attribution) = attribution {
+        details["attribution"] = attribution;
+    }
     append_history(
         &mut tx,
         campaign,
@@ -735,7 +1534,7 @@ async fn command(
         revision,
         actor.account_id,
         kind,
-        json!({"before": previous, "after": next, "endedEffectIds": ended.iter().map(|e|e.id).collect::<Vec<_>>(), "gameEventId": event_id}),
+        details,
     )
     .await?;
     let outcome = json!({"commandId":meta.command_id,"revision":revision,"eventId":event_id});
@@ -749,4 +1548,258 @@ async fn command(
     .await?;
     tx.commit().await?;
     Ok(Json(outcome))
+}
+
+/// Remove only effects that point to this cast, and materialize their
+/// qualified consequences before the source transaction commits.
+pub(super) async fn remove_concentration_dependents(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    caster: Uuid,
+    id: Uuid,
+    bump_caster: bool,
+    at_start: bool,
+) -> Result<Vec<(Uuid, Uuid, bool)>> {
+    let affected: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
+        "SELECT character_id,account_id,state FROM grimoria.character_sheets
+         WHERE campaign_id=$1 AND state->'effects' @>
+               jsonb_build_array(jsonb_build_object('concentrationId',$2::text))
+         ORDER BY character_id FOR UPDATE",
+    )
+    .bind(campaign)
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut modified = Vec::with_capacity(affected.len());
+    for (character, owner, mut state) in affected {
+        let (ended, mut effects): (Vec<_>, Vec<_>) = decode_effects(state.get("effects"))?
+            .into_iter()
+            .partition(|effect| effect.concentration_id == Some(id));
+        let breaks_concentration = lifecycle::on_end(
+            tx,
+            campaign,
+            character,
+            &mut effects,
+            ended.iter().collect(),
+            at_start,
+        )
+        .await?;
+        state["effects"] = json!(effects);
+        sqlx::query(
+            "UPDATE grimoria.character_sheets
+             SET state=$3, revision=revision+$4, updated_at=clock_timestamp()
+             WHERE campaign_id=$1 AND character_id=$2",
+        )
+        .bind(campaign)
+        .bind(character)
+        .bind(DbJson(&state))
+        .bind(i32::from(character != caster || bump_caster))
+        .execute(&mut **tx)
+        .await?;
+        modified.push((character, owner, breaks_concentration));
+    }
+    Ok(modified)
+}
+
+async fn require_unarmored(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    character: Uuid,
+    state: &Value,
+    effect: &Effect,
+) -> Result<()> {
+    use crate::platform::game::equipment;
+    let Some(definition) = &effect.lifecycle else {
+        return Ok(());
+    };
+    if !definition.requires_unarmored() {
+        return Ok(());
+    }
+    let build: Value = sqlx::query_scalar(
+        "SELECT build FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+    )
+    .bind(campaign)
+    .bind(character)
+    .fetch_one(&mut **tx)
+    .await?;
+    let pins = sheet_references(tx, campaign, actor.account_id, actor.is_dm, character).await?;
+    let inventory = equipment::sheet_items(tx, campaign, character).await?;
+    let (_, items) = equipment::combat_items(
+        tx, campaign, actor, character, state, &build, &pins, &inventory,
+    )
+    .await?;
+    if items.iter().any(|item| item.worn_armor()) {
+        return Err(Problem::conflict(
+            "L’effetto richiede un bersaglio senza armatura indossata.",
+        ));
+    }
+    Ok(())
+}
+
+pub(in crate::platform) fn cast_source_operational(source: &EntryRef, data: &Value) -> bool {
+    data.pointer("/rules/trigger")
+        .is_some_and(|trigger| trigger == "effectApplied")
+        || data.get("effectLifecycle").is_some()
+        || QualifiedRule::for_reference(source).is_some()
+}
+
+pub(in crate::platform) struct CastEffect<'a> {
+    pub campaign: Uuid,
+    pub character: Uuid,
+    pub source: &'a EntryRef,
+    pub release: Uuid,
+    pub session: Uuid,
+    pub command: Uuid,
+    pub duration: Option<timing::Duration>,
+    pub concentration: Option<Uuid>,
+    pub whole_target_inside: bool,
+}
+
+pub(in crate::platform) struct CatalogEffect<'a> {
+    pub source: &'a EntryRef,
+    pub release: Uuid,
+    pub instance: Uuid,
+    pub concentration: Option<Uuid>,
+    pub duration: Option<Duration>,
+    pub whole_target_inside: bool,
+}
+
+async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effect> {
+    let (data, lifecycle_data): (Option<Value>,Option<Value>) = sqlx::query_as(
+        "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}' FROM grimoria.catalog_entry_details e
+         WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
+    )
+    .bind(entry.release)
+    .bind(&entry.source.pack_id)
+    .bind(&entry.source.pack_version)
+    .bind(&entry.source.entry_id)
+    .bind(entry.source.revision)
+    .fetch_one(&mut **tx)
+    .await?;
+    let definition = data.map(declarative::applied_definition).transpose()?;
+    let lifecycle = lifecycle_data.map(lifecycle::definition).transpose()?;
+    let effect = Effect {
+        id: entry.instance,
+        name: String::new(),
+        description: String::new(),
+        reference: Some(entry.source.clone()),
+        source_release_id: Some(entry.release),
+        operational: true,
+        concentration: entry.concentration.is_some(),
+        concentration_id: entry.concentration,
+        declared_modifiers: Vec::new(),
+        condition: None,
+        duration: entry.duration,
+        definition,
+        exhaustion: None,
+        lifecycle,
+        restrict_movement_and_actions: false,
+        forced_incapacitation: false,
+        whole_target_inside: entry.whole_target_inside,
+    };
+    if effect.whole_target_inside && effect.area_consequences().is_none() {
+        return Err(Problem::bad(
+            "La fonte non definisce conseguenze per un bersaglio interamente nell’area.",
+        ));
+    }
+    if effect.rule().is_none() && effect.definition.is_none() && effect.lifecycle.is_none() {
+        return Err(Problem::conflict(
+            "La fonte del lancio non contiene un effetto operativo.",
+        ));
+    }
+    Ok(effect)
+}
+
+pub(in crate::platform) async fn apply_cast_effect(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    cast: CastEffect<'_>,
+) -> Result<()> {
+    let (owner, mut state, revision): (Uuid, Value, i32) = sqlx::query_as(
+        "SELECT account_id,state,revision FROM grimoria.character_sheets
+         WHERE campaign_id=$1 AND character_id=$2 FOR UPDATE",
+    )
+    .bind(cast.campaign)
+    .bind(cast.character)
+    .fetch_one(&mut **tx)
+    .await?;
+    let effect = exact_effect(
+        tx,
+        CatalogEffect {
+            source: cast.source,
+            release: cast.release,
+            instance: cast.command,
+            concentration: cast.concentration,
+            duration: cast.duration,
+            whole_target_inside: cast.whole_target_inside,
+        },
+    )
+    .await?;
+    pin_reference(
+        tx,
+        cast.campaign,
+        owner,
+        cast.character,
+        cast.release,
+        cast.source,
+    )
+    .await?;
+    require_unarmored(tx, cast.campaign, actor, cast.character, &state, &effect).await?;
+    let mut effects = decode_effects(state.get("effects"))?;
+    effects.push(effect.clone());
+    state["effects"] = json!(effects);
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET state=$3,updated_at=clock_timestamp()
+        WHERE campaign_id=$1 AND character_id=$2",
+    )
+    .bind(cast.campaign)
+    .bind(cast.character)
+    .bind(DbJson(&state))
+    .execute(&mut **tx)
+    .await?;
+    if concentration_incapacitated(&state)?
+        && let Some(id) = concentration::current(tx, cast.campaign, cast.character).await?
+    {
+        concentration::finish(
+            tx,
+            actor,
+            concentration::End {
+                campaign: cast.campaign,
+                character: cast.character,
+                id,
+                session: Some(cast.session),
+                command: cast.command,
+                reason: "incapacitated",
+                bump_caster: false,
+            },
+        )
+        .await?;
+    }
+    let event_id = record_event(
+        tx,
+        cast.campaign,
+        actor,
+        GameEvent {
+            kind: "character.effect_applied",
+            session_id: Some(cast.session),
+            character_id: Some(cast.character),
+            command_id: Some(cast.command),
+            before: Value::Null,
+            after: effect.event_snapshot(),
+            disclosure: None,
+        },
+    )
+    .await?;
+    append_history(
+        tx,
+        cast.campaign,
+        cast.character,
+        revision,
+        actor.account_id,
+        "character.effect_applied",
+        json!({"after":effect,"gameEventId":event_id}),
+    )
+    .await?;
+    changed_for_character(tx, cast.campaign, owner, "character.sheet_changed").await
 }

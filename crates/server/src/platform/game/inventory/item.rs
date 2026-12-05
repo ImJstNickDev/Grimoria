@@ -479,6 +479,7 @@ pub(super) async fn move_item(
     if let Some(fields) = runtime.as_object_mut() {
         fields.remove("equipped");
         fields.remove("attuned");
+        fields.remove("attunementGateOverride");
     }
     let (character, deposit) = target.ids();
     if count == item.quantity {

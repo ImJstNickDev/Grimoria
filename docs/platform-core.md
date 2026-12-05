@@ -43,3 +43,7 @@ Il server serializza le mutazioni per istanza. Ogni giocatore riceve invalidazio
 ## Comandi delle regole dichiarative
 
 Un Content Pack fornisce dati. L’identità, la membership e il diritto di operare derivano dalla sessione dell’attore. Il server risolve la fonte acquisita nella revisione della scheda e rivaluta inventario, risorse e turno con i lock del comando. Effetti e disponibilità del turno partecipano alla stessa transazione del costo. Il ricevente di una notifica rilegge una proiezione autorizzata. La conferma di un evento osservato al tavolo entra come comando esplicito. [Contratto delle regole](declarative-rules-engine.md)
+
+## Intenzioni e risoluzioni della magia
+
+La bozza appartiene alla scheda, alla sessione e all’epoch di membership. Annuncio e conferma rivalutano l’anteprima. Una singola transazione registra costi, passaggio di stato, storico e notifiche autorizzate. Una risposta RTDungeon porta l’identità dell’intenzione o della concentrazione originaria. Le attese umane conservano su PostgreSQL il contesto necessario a riprendere dopo la riconnessione. Il client rilegge la proiezione autorizzata alla ricezione di un’invalidazione. L’esito fisico riferito nel riepilogo è distinto dalla mutazione PF autorizzata dal Dungeon Master. [Guida al flusso](magic-conditions.md)

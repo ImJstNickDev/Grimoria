@@ -21,6 +21,8 @@
     busy = $state(false),
     error = $state(''),
     status = $state('');
+  let attackDecision = $state<'' | 'miss' | 'hit' | 'critical'>('');
+  let editingOutcome = $state(false);
   let article = $state<HTMLElement>();
   $effect(() => {
     const node = article,
@@ -67,14 +69,18 @@
       return abilityLabels[key as keyof typeof abilityLabels];
     return '';
   });
+  const attackOutcomes = { miss: 'Mancato', hit: 'Colpito', critical: 'Colpo critico' };
   const states = {
     pending: 'In attesa',
     answered: 'Risposta registrata',
     cancelled: 'Annullata',
     expired: 'Scaduta',
   };
-  async function submit(action: 'answer' | 'correct' | 'cancel', r: RollPerson) {
-    if (busy || (action !== 'cancel' && !Number.isSafeInteger(value))) return;
+  async function submit(action: 'answer' | 'correct' | 'cancel' | 'confirmFailure' | 'resolveEffectSave' | 'resolveAttack', r: RollPerson,
+      concentrationOutcome?: 'retained' | 'lost') {
+    const total = concentrationOutcome && active !== r.characterId ? r.total : value;
+    const needsTotal = action === 'answer' || action === 'correct';
+    if (busy || (needsTotal && !Number.isSafeInteger(total)) || (action === 'resolveAttack' && !attackDecision)) return;
     if (action === 'cancel' && !window.confirm('Annullare la richiesta per ' + r.name + '?')) return;
     busy = true;
     error = '';
@@ -83,10 +89,18 @@
       await write(campaignId, '/rolls/' + roll.id + '/' + r.characterId, 'PUT', epoch, {
         expectedRevision: r.revision,
         action,
-        total: action === 'cancel' ? undefined : value,
+        total: needsTotal ? total : undefined,
+        concentrationOutcome,
+        attackHit: action === 'resolveAttack' ? attackDecision !== 'miss' : undefined,
+        attackCritical: action === 'resolveAttack' && attackDecision === 'critical' ? true : undefined,
       });
       clear();
-      status = action === 'cancel' ? 'Richiesta annullata.' : 'Totale registrato.';
+      attackDecision = '';
+      editingOutcome = false;
+      status = action === 'cancel' ? 'Richiesta annullata.'
+        : action === 'confirmFailure' ? 'Fallimento automatico registrato.'
+        : action === 'resolveEffectSave' ? 'Esito del tiro salvezza confermato.'
+        : action === 'resolveAttack' ? 'Esito del tiro per colpire registrato.' : 'Totale registrato.';
       onUpdate();
     } catch (e) {
       error = message(e);
@@ -105,8 +119,26 @@
     <h3>{roll.label}</h3>
   </header>
   {#if roll.instructions}<p class="n-prose n-plain">{roll.instructions}</p>{/if}
+  {#if isDm && roll.attackTargetName}<p>Bersaglio · <strong>{roll.attackTargetName}</strong></p>{/if}
+  {#if isDm && roll.attackContext && (roll.attackContext.withinFiveFeet !== undefined
+    || roll.attackContext.attackerSeesTarget !== undefined || roll.attackContext.targetSeesAttacker !== undefined
+    || roll.attackContext.grappleSource)}
+    <details class="n-attack-context">
+      <summary>Circostanze attestate</summary>
+      <ul>
+        {#if roll.attackContext.withinFiveFeet !== undefined}<li>{roll.attackContext.withinFiveFeet
+          ? 'Bersaglio entro 5 piedi' : 'Bersaglio oltre 5 piedi'}</li>{/if}
+        {#if roll.attackContext.attackerSeesTarget !== undefined}<li>{roll.attackContext.attackerSeesTarget
+          ? 'L’attaccante vede il bersaglio' : 'L’attaccante non vede il bersaglio'}</li>{/if}
+        {#if roll.attackContext.targetSeesAttacker !== undefined}<li>{roll.attackContext.targetSeesAttacker
+          ? 'Il bersaglio vede l’attaccante' : 'Il bersaglio non vede l’attaccante'}</li>{/if}
+        {#if roll.attackContext.grappleSource}<li>{roll.attackContext.grappleSource === 'targetOnly'
+          ? 'Attaccante afferrato soltanto dal bersaglio' : 'Attaccante afferrato da almeno un’altra creatura'}</li>{/if}
+      </ul>
+    </details>
+  {/if}
   <p class="n-roll-mode">
-    {advantages[roll.mode]}{roll.dc != null ? ' · CD ' + roll.dc : ''}{roll.deadline
+    {#if roll.recipients.every(r => !r.mode)}{advantages[roll.mode]}{/if}{roll.dc != null ? ' · CD ' + roll.dc : ''}{roll.deadline
       ? ' · Scade ' + campaignDate.format(new Date(roll.deadline))
       : ''}
   </p>
@@ -114,6 +146,59 @@
     <div class="n-roll-recipient">
       {#if isDm}<strong>{r.name}</strong>{/if}
       <p>{states[r.status]}{r.total != null ? ' · Totale ' + r.total : ''}</p>
+      {#if roll.recipients.some(person => person.mode)}<small>{advantages[r.mode ?? roll.mode]}</small>{/if}
+      {#if r.concentrationOutcome}<small>{r.concentrationOutcome === 'retained'
+        ? 'Concentrazione mantenuta' : 'Concentrazione interrotta'}</small>{/if}
+      {#if isDm && r.concentrationTrigger === 'environment'}<small>Evento ambientale</small>{/if}
+      {#if isDm && r.attackOutcome}<small>
+        Esito al tavolo · {attackOutcomes[r.attackOutcome]}{r.attackCriticalCause === 'condition' ? ' per una condizione del bersaglio' : ''}
+      </small>{/if}
+      {#if isDm && r.canResolveAttack && active !== r.characterId && (!r.attackOutcome || editingOutcome)}
+        <form class="n-answer" onsubmit={event => {
+          event.preventDefault();
+          void submit('resolveAttack', r);
+        }}>
+          <label>
+            Esito al tavolo
+            <select bind:value={attackDecision} required>
+              <option value="">Scegli l’esito</option>
+              <option value="miss">Mancato</option>
+              <option value="hit">Colpito</option>
+              <option value="critical">Colpo critico attestato</option>
+            </select>
+          </label>
+          <div class="n-actions">
+            <button type="submit" class="n-primary" disabled={busy || !attackDecision}>Conferma esito del tiro per colpire</button>
+            {#if editingOutcome}<button type="button" disabled={busy} onclick={() => {
+              editingOutcome = false;
+              attackDecision = '';
+            }}>Annulla correzione esito</button>{/if}
+          </div>
+        </form>
+      {:else if isDm && r.canResolveAttack && r.attackOutcome && active !== r.characterId}
+        <div class="n-actions">
+          <button type="button" disabled={busy} onclick={() => (editingOutcome = true)}>Correggi esito</button>
+        </div>
+      {/if}
+      {#if r.effectSaveOutcome}<small>{r.effectSaveOutcome === 'ended'
+        ? 'Effetto terminato' : 'Effetto ancora attivo'}</small>{/if}
+      {#if r.canResolveEffectSave && active !== r.characterId}
+        <div class="n-actions">
+          <button type="button" class="n-primary" disabled={busy}
+            onclick={() => submit('resolveEffectSave', r)}>Conferma esito del tiro salvezza</button>
+        </div>
+      {/if}
+      {#if r.automaticFailure && (r.status === 'pending' || r.status === 'answered')}
+        <small>{r.canConfirmAutomaticFailure || (r.status === 'answered' && r.total === null)
+          ? 'Fallimento automatico'
+          : 'La condizione causa un fallimento automatico. Consulta Il Dungeon Master.'}</small>
+      {/if}
+      {#if isDm && r.status === 'answered' && r.concentrationActive && active !== r.characterId}
+        <div class="n-actions">
+          <button type="button" disabled={busy} onclick={() => submit('correct', r, 'retained')}>Mantieni la concentrazione</button>
+          <button type="button" disabled={busy} onclick={() => submit('correct', r, 'lost')}>Interrompi la concentrazione</button>
+        </div>
+      {/if}
       {#if isDm && r.status === 'pending'}<small>
           {r.readAt ? 'Aperta' : r.deliveredAt ? 'Consegnata' : 'Inviata'}
         </small>{/if}
@@ -121,12 +206,16 @@
         Modificatore {#if r.modifier == null}da verificare al tavolo{:else}<strong>
             {signed(r.modifier)}
           </strong>{/if}
+        {#each r.bonusDice ?? [] as die}
+          <strong>{die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}</strong>
+        {/each}
       </div>
       {#if isDm && typeof r.suggestedSuccess === 'boolean'}<small>
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
         </small>{/if}
-      {#if active === r.characterId && (r.status === 'pending' || (isDm && r.status === 'answered'))}
+      {#if active === r.characterId && ((r.status === 'pending' && (isDm || !r.canConfirmAutomaticFailure)) || (isDm && r.status === 'answered'))}
         <div class="n-answer" data-pwa-update-blocked>
+          {#if isDm && r.attackOutcome}<small>Correggendo il totale, l’esito va confermato di nuovo.</small>{/if}
           <NumberKeypad
             label="Totale del tiro fisico, modificatori inclusi"
             min={-2147483648}
@@ -148,11 +237,19 @@
         </div>
       {:else}
         <div class="n-actions">
-          {#if (!isDm && r.status === 'pending') || (isDm && r.status === 'answered')}<button
+          {#if (!isDm && r.status === 'pending' && !r.canConfirmAutomaticFailure) || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.canConfirmAutomaticFailure || r.effectSave))))}<button
               type="button"
               onclick={() => edit(r)}
             >
               {isDm ? 'Correggi totale' : 'Inserisci totale'}
+            </button>{/if}
+          {#if isDm && r.canConfirmAutomaticFailure}<button
+              type="button"
+              class="n-primary"
+              disabled={busy}
+              onclick={() => submit('confirmFailure', r)}
+            >
+              Conferma fallimento automatico
             </button>{/if}
           {#if isDm && r.status === 'pending'}<button
               disabled={busy}
@@ -167,3 +264,12 @@
   {/each}
   {#if status}<p role="status">{status}</p>{/if}{#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
 </article>
+
+<style>
+  .n-attack-context {
+    margin-block: 0.35rem 0.75rem;
+    color: var(--muted);
+  }
+  .n-attack-context summary { cursor: pointer; }
+  .n-attack-context ul { margin-block: 0.35rem; padding-inline-start: 1.15rem; }
+</style>

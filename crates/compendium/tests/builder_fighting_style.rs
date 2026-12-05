@@ -318,3 +318,48 @@ fn typed_class_feature_choice_prerequisites_work_in_new_packs() {
         "prerequisite"
     );
 }
+
+#[test]
+fn a_pack_can_exclude_a_previously_acquired_option_from_later_class_choices() {
+    let source = "class.demo.traveller";
+    let choice = json!({"id":"discipline","min":1,"max":1,"step":"options","options":[
+        {"id":"wind","entry":{"target":"option.demo.wind"},"excludeOwned":true},
+        {"id":"stone","entry":{"target":"option.demo.stone"},"excludeOwned":true}
+    ]});
+    let class = json!({"hitDie":"d8","levels":[{"level":1,"choices":[choice]},
+        {"level":2,"choices":[choice]}]});
+    let issues = domain_schema::validate_data("class", &class, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+    let rows = vec![
+        row(source, class),
+        row("option.demo.wind", json!({})),
+        row("option.demo.stone", json!({})),
+    ];
+    let mut build = input(&rows, &[source, source]);
+    let first = group(&evaluate(&rows, &build), "discipline").id.clone();
+    build.choices.insert(first.clone(), vec!["wind".into()]);
+    let result = evaluate(&rows, &build);
+    let next = result
+        .choices
+        .iter()
+        .find(|c| c.id != first && c.id.ends_with("/discipline"))
+        .unwrap();
+    let wind = next.options.iter().find(|op| op.id == "wind").unwrap();
+    assert!(!wind.available);
+    assert!(
+        wind.issues
+            .iter()
+            .any(|issue| issue.code == "already_acquired")
+    );
+    assert!(
+        next.options
+            .iter()
+            .find(|op| op.id == "stone")
+            .unwrap()
+            .available
+    );
+    build.choices.insert(next.id.clone(), vec!["wind".into()]);
+    let replay = evaluate(&rows, &build);
+    assert!(!replay.retained_choices.contains_key(&next.id));
+    assert_eq!(replay.retained_choices[&first], ["wind"]);
+}

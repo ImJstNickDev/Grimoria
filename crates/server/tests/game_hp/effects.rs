@@ -8,7 +8,7 @@ fn reference(entry: &str, revision: i32) -> Value {
     json!({"packId":"official.phb-2024","packVersion":"1.3.0","entryId":entry,"revision":revision})
 }
 
-async fn seed_effect_sources(db: &PgPool, fixture: &Fixture) {
+pub(super) async fn seed_effect_sources(db: &PgPool, fixture: &Fixture) -> Uuid {
     let release = Uuid::new_v4();
     let pack = Uuid::new_v4();
     sqlx::query("INSERT INTO grimoria.catalog_packs (id,pack_id) VALUES ($1,'official.phb-2024')")
@@ -83,6 +83,7 @@ async fn seed_effect_sources(db: &PgPool, fixture: &Fixture) {
     .execute(db)
     .await
     .unwrap();
+    release
 }
 
 fn apply(effect: Value) -> Value {

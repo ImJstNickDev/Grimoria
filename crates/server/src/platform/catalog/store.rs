@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use grimoria_compendium::{
     Pack, ValidationError,
     archive::{DecodedArchive, verify_assets, verify_illustrations},
-    validate_relations,
+    validate_relations, validate_ritual_grants,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -26,6 +26,7 @@ pub(super) fn diagnostic(path: &str, code: &str, message: impl Into<String>) -> 
 
 #[derive(Clone, sqlx::FromRow)]
 struct Target {
+    ritual: bool,
     entry_id: String,
     kind: String,
     revision: i32,
@@ -325,7 +326,8 @@ async fn assess_verified<'a>(
         return Ok(Assessment::Invalid(vec![error]));
     }
     let external: Vec<Target> = sqlx::query_as(
-        "SELECT entry_id,kind,revision,release_id,r.pack_id,r.scope FROM grimoria.catalog_entries e
+        "SELECT entry_id,kind,revision,release_id,r.pack_id,r.scope,
+                COALESCE(e.entry #> '{data,ritual}'='true'::jsonb,false) AS ritual FROM grimoria.catalog_entries e
          JOIN grimoria.catalog_releases r ON r.id=e.release_id WHERE release_id=ANY($1)",
     )
     .bind(&candidate.dependencies)
@@ -346,9 +348,16 @@ async fn assess_verified<'a>(
         .map(|(id, t)| (id.clone(), t.kind.clone()))
         .collect();
     errors.extend(validate_relations(pack, &external_kinds));
+    let rituals = targets
+        .values()
+        .filter(|target| target.kind == "spell" && target.ritual)
+        .map(|target| target.entry_id.as_str())
+        .collect();
+    errors.extend(validate_ritual_grants(pack, &rituals));
     let scope = campaign_id.map_or_else(|| "instance".into(), |id| id.to_string());
     for (i, e) in pack.entries.iter().enumerate() {
         let local = Target {
+            ritual: e.data["ritual"] == true,
             entry_id: e.id.clone(),
             kind: e.kind.clone(),
             revision: e.revision,

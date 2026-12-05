@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use grimoria_compendium::{builder::RuntimeStatistics, hit_points::HitPoints};
+use grimoria_compendium::builder::RuntimeStatistics;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::Tx;
+use super::{Tx, effect_saves};
 use crate::platform::{
     Problem, Result,
     builder::storage::{CombatRuntime, combat_runtime},
@@ -32,6 +32,7 @@ pub(super) struct Context<'a> {
     pub actor: &'a GameActor,
     pub command_id: Option<Uuid>,
     pub running: bool,
+    pub frontier: i32,
     pub turn_members: Vec<Uuid>,
 }
 
@@ -65,7 +66,7 @@ pub(super) fn new_encounter(participant: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn advance_action_revision(participant: &mut Value) -> Result<()> {
+pub(super) fn advance_action_revision(participant: &mut Value) -> Result<()> {
     let mut economy = Economy::read(participant)?;
     economy.changed();
     economy.store(participant);
@@ -80,6 +81,7 @@ pub(super) fn condition_names(participant: &Value) -> Vec<String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HealthInput {
+    cast_result: Option<crate::platform::game::CastResultLink>,
     participant_id: Uuid,
     operation: Value,
 }
@@ -90,6 +92,15 @@ struct LifeInput {
     participant_id: Uuid,
     dead: bool,
     reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreatureEffectSaveInput {
+    participant_id: Uuid,
+    opportunity_id: Uuid,
+    dc: i32,
+    total: i32,
 }
 
 #[derive(Deserialize)]
@@ -184,7 +195,47 @@ pub(super) async fn command(
             let input: HealthInput = decode(payload)?;
             let participant =
                 &mut participants[participant_index(participants, input.participant_id)?];
-            health::apply(participant, &health::decode(input.operation)?)
+            let operation = health::decode(input.operation)?;
+            let mut outcome = health::apply(participant, &operation)?;
+            if let Some(link) = &input.cast_result {
+                let recipient = crate::platform::game::HealthRecipient::Creature {
+                    participant: input.participant_id,
+                    presentation: uid(participant, "presentationId")
+                        .unwrap_or(input.participant_id),
+                };
+                link.register(
+                    tx,
+                    context.campaign,
+                    Some(context.session),
+                    context.actor,
+                    recipient,
+                    operation.cast_decision(
+                        &outcome["before"]["hitPoints"],
+                        &outcome["after"]["hitPoints"],
+                        &outcome["after"]["totalDamage"],
+                    )?,
+                    context.command_id.ok_or_else(Problem::internal)?,
+                )
+                .await?;
+            }
+
+            if outcome["after"]["totalDamage"]
+                .as_u64()
+                .is_some_and(|total| total > 0)
+            {
+                let mut effects = Effects::read(participant.get("ruleEffects"))?;
+                let ended = effects.end_on_damage_creature(&creature_consequence_duration(
+                    context,
+                    input.participant_id,
+                    false,
+                ));
+                if ended > 0 {
+                    participant["ruleEffects"] = effects.value();
+                    advance_action_revision(participant)?;
+                    outcome["after"]["effectsEndedOnDamage"] = json!(ended);
+                }
+            }
+            Ok(outcome)
         }
         "creatureLife" => {
             let input: LifeInput = decode(payload)?;
@@ -201,6 +252,35 @@ pub(super) async fn command(
             advance_action_revision(participant)?;
             Ok(json!({"before":{"dead":was_dead,"hitPoints":before},
                 "after":{"dead":input.dead,"hitPoints":health::points(participant)?},"reason":reason}))
+        }
+        "resolveCreatureEffectSave" => {
+            let input: CreatureEffectSaveInput = decode(payload)?;
+            let participant =
+                &mut participants[participant_index(participants, input.participant_id)?];
+            if uid(participant, "characterId").is_some() || is_dead(participant) || !context.running
+            {
+                return Err(Problem::conflict(
+                    "Il tiro della creatura non è disponibile.",
+                ));
+            }
+            let effects = Effects::read(participant.get("ruleEffects"))?;
+            let id = effect_saves::consume_creature(
+                tx,
+                context.encounter,
+                input.participant_id,
+                input.opportunity_id,
+                &effects,
+                (input.dc, input.total),
+            )
+            .await?;
+            let success = input.total >= input.dc;
+            if success {
+                edit_effect(tx, context, participant, Edit::End(id), None).await?;
+            }
+            Ok(
+                json!({"participantId":input.participant_id,"opportunityId":input.opportunity_id,
+                "effectId":id,"dc":input.dc,"total":input.total,"success":success,"_dmDetails":true}),
+            )
         }
         "condition" => {
             let input: ConditionInput = decode(payload)?;
@@ -303,6 +383,8 @@ async fn apply_economy(
 ) -> Result<Value> {
     let mechanics = Mechanics::load(tx, context, participant, true).await?;
     let mut economy = Economy::read(participant)?;
+    let recordable = input.recordable_pool().map(str::to_owned);
+    let pool_id = input.pool_id().to_owned();
     let (detail, resulting_surge) = economy.apply(
         input,
         &mechanics.window(context, participant),
@@ -312,8 +394,37 @@ async fn apply_economy(
         let character = uid(participant, "characterId").ok_or_else(Problem::internal)?;
         game::save_action_surge(tx, context.campaign, character, used).await?;
     }
+    economy.record_payment(
+        &pool_id,
+        recordable.and(context.command_id),
+        context.frontier,
+    );
     economy.store(participant);
     Ok(detail)
+}
+
+pub(super) async fn spell_payment(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &mut Value,
+    pool: &str,
+    recorded: Option<Uuid>,
+    spend: bool,
+) -> Result<Value> {
+    let mechanics = Mechanics::load(tx, context, participant, spend).await?;
+    let window = mechanics.window(context, participant);
+    let mut economy = Economy::read(participant)?;
+    let id = uid(participant, "id").ok_or_else(Problem::internal)?;
+    let (details, surge) =
+        economy.spell_payment(id, pool, recorded, context.frontier, &window, spend)?;
+    if spend {
+        if let Some(used) = surge {
+            let character = uid(participant, "characterId").ok_or_else(Problem::internal)?;
+            game::save_action_surge(tx, context.campaign, character, used).await?;
+        }
+        economy.store(participant);
+    }
+    Ok(details)
 }
 
 pub(super) async fn ability_bonus_available(
@@ -356,6 +467,10 @@ async fn creature_effects(
     Effects::read(participant.get("ruleEffects"))
 }
 
+pub(super) fn immune_to_condition(participant: &Value, condition: &str) -> bool {
+    health::condition_immunity(participant, condition)
+}
+
 async fn edit_effect(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
@@ -395,10 +510,31 @@ async fn edit_effect(
                 &changes,
             )
             .await?;
+        if sheet.effects.breaks_concentration()
+            && let Some(id) = game::concentration::current(tx, context.campaign, character).await?
+            && let Some(command) = context.command_id
+        {
+            game::concentration::finish(
+                tx,
+                context.actor,
+                game::concentration::End {
+                    campaign: context.campaign,
+                    character,
+                    id,
+                    session: Some(context.session),
+                    command,
+                    reason: "incapacitated",
+                    bump_caster: false,
+                },
+            )
+            .await?;
+        }
         changes
     } else {
         let mut effects = Effects::read(participant.get("ruleEffects"))?;
         let changes = effects.apply_edit(tx, context.campaign, None, edit).await?;
+        let id = uid(participant, "id").ok_or_else(Problem::missing)?;
+        effects.on_ended_creature(&changes, &creature_consequence_duration(context, id, false));
         participant["ruleEffects"] = effects.value();
         changes
     };
@@ -519,10 +655,30 @@ pub(super) async fn boundaries(
             economy.store(owner);
         }
     }
-    update_durations(tx, context, participants, |effects, _| {
+    update_durations(tx, context, participants, true, |effects, _| {
         effects.boundary(context.encounter, &members, boundary)
     })
-    .await
+    .await?;
+    if let Some(command) = context.command_id {
+        game::concentration::tick(
+            tx,
+            context.actor,
+            game::concentration::CombatDuration {
+                campaign: context.campaign,
+                encounter: context.encounter,
+                session: context.session,
+                command,
+                members: &members,
+                boundary,
+            },
+        )
+        .await?;
+    }
+    if boundary == Boundary::End {
+        let members: Vec<_> = members.iter().copied().collect();
+        effect_saves::record_boundary(tx, context, participants, &members).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn suspend(
@@ -531,22 +687,48 @@ pub(super) async fn suspend(
     participants: &mut [Value],
     removed: Option<Uuid>,
 ) -> Result<()> {
-    update_durations(tx, context, participants, |effects, id| {
+    update_durations(tx, context, participants, false, |effects, id| {
         effects.suspend(context.encounter, removed == Some(id), removed)
     })
-    .await
+    .await?;
+    game::concentration::suspend(tx, context.campaign, context.encounter, removed).await?;
+    effect_saves::close(tx, context, removed).await
+}
+
+fn creature_consequence_duration(
+    context: &Context<'_>,
+    participant: Uuid,
+    at_boundary: bool,
+) -> Duration {
+    if !context.running {
+        return Duration::unanchored_participant(participant, Anchor::TurnEnd, 1);
+    }
+    let remaining = if context.turn_members.contains(&participant) && !at_boundary {
+        2
+    } else {
+        1
+    };
+    Duration::new(
+        context.encounter,
+        participant,
+        None,
+        Anchor::TurnEnd,
+        remaining,
+    )
 }
 
 async fn update_durations(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participants: &mut [Value],
+    at_boundary: bool,
     mut update: impl FnMut(&mut Effects, Uuid) -> Vec<game::effects::combat::Change>,
 ) -> Result<()> {
     let characters: Vec<_> = participants
         .iter()
         .filter_map(|row| uid(row, "characterId"))
         .collect();
+    let mut incapacitated = Vec::new();
     for mut sheet in sheets(
         tx,
         context.campaign,
@@ -566,6 +748,10 @@ async fn update_durations(
         let changes = update(&mut sheet.effects, id);
         if !changes.is_empty() {
             sheet
+                .effects
+                .on_ended(tx, context.campaign, sheet.character, &changes, at_boundary)
+                .await?;
+            sheet
                 .persist(
                     tx,
                     context.campaign,
@@ -575,7 +761,32 @@ async fn update_durations(
                     &changes,
                 )
                 .await?;
+            if sheet.effects.breaks_concentration() {
+                incapacitated.push(sheet.character);
+            }
             advance_action_revision(participant)?;
+        }
+    }
+    // A cascade can update other sheets already read by this boundary.
+    // Apply it after the snapshots above have been persisted.
+    if let Some(command) = context.command_id {
+        for character in incapacitated {
+            if let Some(id) = game::concentration::current(tx, context.campaign, character).await? {
+                game::concentration::finish(
+                    tx,
+                    context.actor,
+                    game::concentration::End {
+                        campaign: context.campaign,
+                        character,
+                        id,
+                        session: Some(context.session),
+                        command,
+                        reason: "incapacitated",
+                        bump_caster: false,
+                    },
+                )
+                .await?;
+            }
         }
     }
     for participant in participants
@@ -589,6 +800,10 @@ async fn update_durations(
         let id = uid(participant, "id").ok_or_else(Problem::internal)?;
         let changes = update(&mut effects, id);
         if !changes.is_empty() {
+            effects.on_ended_creature(
+                &changes,
+                &creature_consequence_duration(context, id, at_boundary),
+            );
             participant["ruleEffects"] = effects.value();
             advance_action_revision(participant)?;
             for change in changes {
@@ -748,20 +963,29 @@ pub(super) async fn project(
     }
     let mut fields = json!({"economy":Economy::read(participant)?.view(&mechanics.window(context, participant))});
     if context.actor.is_dm {
-        let references = mechanics
-            .sheet
-            .as_ref()
-            .map(|sheet| sheet.references.as_slice())
-            .unwrap_or_default();
-        fields["effects"] = json!(mechanics.effects.projection(references, true));
-        fields["conditions"] = json!(mechanics.effects.names());
+        let creature_sources;
+        let references = if let Some(sheet) = &mechanics.sheet {
+            sheet.references.as_slice()
+        } else {
+            creature_sources = mechanics
+                .effects
+                .creature_references(tx, context.campaign, context.actor.account_id)
+                .await?;
+            creature_sources.as_slice()
+        };
+        let projected = mechanics.effects.projection(references, true);
+        fields["conditions"] = json!(
+            projected
+                .iter()
+                .filter_map(|effect| effect["name"].as_str())
+                .collect::<Vec<_>>()
+        );
+        fields["effects"] = json!(projected);
         fields["armorClass"] = json!(mechanics.stat("armor.class"));
         fields["speedFeet"] = json!(mechanics.stat("movement.walk"));
         if let Some(sheet) = &mechanics.sheet {
             fields["sheetRevision"] = json!(sheet.revision);
-            if let Ok(points) =
-                serde_json::from_value::<HitPoints>(sheet.state["hitPoints"].clone())
-            {
+            if let Ok(points) = game::effects::exhaustion::hit_points(&sheet.state) {
                 fields["hp"] = json!(points.current);
                 fields["maxHp"] = json!(points.maximum);
                 fields["temporaryHp"] = json!(points.temporary);
@@ -769,6 +993,17 @@ pub(super) async fn project(
         } else if uid(participant, "characterId").is_none() {
             fields["hpRules"] = json!(health::rules(participant)?);
             fields["dead"] = json!(is_dead(participant));
+            if context.running
+                && !is_dead(participant)
+                && let Some(id) = uid(participant, "id")
+            {
+                let windows =
+                    effect_saves::creature_windows(tx, context.encounter, id, &mechanics.effects)
+                        .await?;
+                if !windows.is_empty() {
+                    fields["effectSaves"] = json!(windows);
+                }
+            }
         }
     }
     Ok(fields)

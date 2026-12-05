@@ -79,3 +79,7 @@ Per una nuova meccanica aggiungere un identificatore stabile, le fonti e revisio
 ## Fondamenta della v0.5.9
 
 Il registro storico della v0.5.8 contiene 51 obblighi. Il nuovo inventario associa obblighi verificabili alle revisioni delle fonti, distingue maturità ed esecuzione e conserva l’esito delle revisioni private. Le definizioni operative e le famiglie ancora indisponibili sono elencate nel registro delle primitive. La parità del ciclo richiede un censimento completo e prove pertinenti per tutti gli obblighi applicabili. [Registro delle primitive](registry.v1.json) · [Formato del rapporto](coverage-framework.schema.json) · [Dashboard e riproduzione](../../docs/rules-coverage.md)
+
+## Raccordo Magic & Conditions
+
+Le 51 righe di `coverage.v1.json` conservano i risultati storici. Ogni fotografia successiva registra il raccordo per riga e le prove ancora pertinenti alla revisione corrente. Un riferimento parziale indica quali obblighi restano da verificare. La dashboard permette di passare dal registro alla singola prova. Gli archivi, i dettagli delle fonti e la fotografia con le singole voci restano nel workspace privato. [Dashboard e metriche](../../docs/rules-coverage.md) · [Regole di lancio](../../docs/magic-conditions.md)

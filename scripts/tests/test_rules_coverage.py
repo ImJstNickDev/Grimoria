@@ -123,6 +123,49 @@ class RulesCoverageTests(unittest.TestCase):
         path.write_text("tampered")
         self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
 
+    def test_cast_qualification_requires_the_exact_receipt_and_source_review(self):
+        obligation = self.configuration["obligations"][0]
+        ref = obligation["references"][0]
+        archives = self.proofs[2]["archives"]
+        invocation = ["node", "mapping/qa_magic_casts.mjs", "index.json", "--priority"]
+        case = {"id": "shared-balance", "result": True, "unauthorizedDenied": True, "debit": 2,
+                "references": [{"packId": ref["pack"], "packVersion": ref["version"],
+                                "entryId": ref["entry"], "revision": ref["revision"]}]}
+        receipt = {"schemaVersion": 1, "runner": "grimoria-magic-casts-http", "index": "index.json",
+                   "invocation": invocation, "productRevision": "a" * 40, "binarySha256": "b" * 64,
+                   "roles": {"dm": 2, "players": 3}, "restarted": True, "productDirty": False,
+                   "stableBinary": True, "sameCommit": True, "failures": [], "cases": [case],
+                   "archives": [{"id": ref["pack"], "version": ref["version"], "sha256": archives[f"{ref['pack']}@{ref['version']}"]}]}
+        obligation["qualification"]["castRuntime"] = {
+            "case": case["id"], "assertions": {"unauthorizedDenied": True, "debit": 2}, "archives": archives,
+            **{field: receipt[field] for field in ("productRevision", "binarySha256", "invocation")},
+        }
+        run = json.loads((self.artifacts / "qualification.json").read_text())
+        run["run"] = {"runner": receipt["runner"], "command": invocation, "exitCode": 0}
+
+        def verify(value):
+            run["runtime"] = self.artifact("cast-runtime.json", value)
+            self.proofs[2]["artifact"] = self.artifact("qualification.json", run)
+            return self.audit()["obligations"][0]["level"]
+
+        self.assertEqual(verify(receipt), "L4")
+        for altered in (
+            {**receipt, "binarySha256": "c" * 64},
+            {**receipt, "archives": [{**receipt["archives"][0], "sha256": "3" * 64}]},
+            {**receipt, "cases": [{**case, "debit": True}]},
+            {**receipt, "cases": [{**case, "references": [{**case["references"][0], "revision": ref["revision"] + 1}]}]},
+            {**receipt, "cases": [{**case, "references": [{**case["references"][0], "revision": True}]}]},
+            {**receipt, "failures": [{"id": case["id"], "message": "failed"}]},
+            {**receipt, "restarted": False},
+        ):
+            self.assertEqual(verify(altered), "L3")
+        verify(receipt)
+        self.proofs[2]["artifact"] = self.artifact("qualification.json", {key: value for key, value in run.items() if key != "runtime"})
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+        verify(receipt)
+        self.proofs.pop()
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+
     def test_consultative_disposition_requires_attestation_for_a_screened_entity(self):
         entry = self.pack["entries"][0]
         entry["data"] = {"rules": {"trigger": "drumbeat"}}

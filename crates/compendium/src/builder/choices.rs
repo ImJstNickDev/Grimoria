@@ -143,6 +143,7 @@ struct Evaluation<'a> {
     retained: BTreeMap<String, Vec<String>>,
     selected: Vec<SelectedOption<'a>>,
     tracks: BTreeMap<String, BTreeSet<EntryRef>>,
+    preparation_limits: BTreeMap<EntryRef, u64>,
     always_prepared: BTreeMap<EntryRef, BTreeMap<EntryRef, Vec<AlwaysPreparedSpell>>>,
     granted_spells: BTreeMap<(EntryRef, EntryRef), GrantedSpell>,
     acquired: BTreeSet<EntryRef>,
@@ -285,6 +286,7 @@ impl<'a> Evaluation<'a> {
             retained: BTreeMap::new(),
             selected: Vec::new(),
             tracks: BTreeMap::new(),
+            preparation_limits: BTreeMap::new(),
             always_prepared: BTreeMap::new(),
             granted_spells: BTreeMap::new(),
             acquired: BTreeSet::new(),
@@ -2061,6 +2063,9 @@ impl<'a> Evaluation<'a> {
             self.add_choice(source, &scope, &definition);
         }
         self.round(first);
+        if self.add_formula_preparations(&scope) {
+            self.round(first);
+        }
         self.resolve_replacements(first, consumed);
         self.finalize_step(first);
         self.class_stats.push(ClassStatsInput {
@@ -2301,11 +2306,19 @@ impl<'a> Evaluation<'a> {
             class_levels,
             choices: self.choice_views,
             retained_choices: self.retained,
+            formula_preparation_sources: self.preparation_limits.keys().cloned().collect(),
             spell_selection_tracks: self
                 .tracks
                 .into_iter()
                 .filter(|(track, _)| {
-                    track.ends_with("/spellbook") || track.ends_with("/spells-prepared")
+                    [
+                        "/spellbook",
+                        "/spells-prepared",
+                        "/spells-known",
+                        "/spell-cantrips",
+                    ]
+                    .iter()
+                    .any(|suffix| track.ends_with(suffix))
                 })
                 .collect(),
             replacements: self.replacement_views,

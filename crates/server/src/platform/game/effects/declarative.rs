@@ -69,6 +69,9 @@ impl Effect {
             .filter_map(|row| {
                 let amount = row.value.as_ref()?.constant_value()?;
                 match row.stat {
+                    Stat::ArmorClass if row.operation == Operation::Minimum => {
+                        Some(Modifier::ArmorFloor { amount })
+                    }
                     Stat::ArmorClass => Some(Modifier::ArmorClass { amount }),
                     Stat::Walk => Some(Modifier::Walk { amount }),
                     Stat::AllSpeeds => Some(Modifier::Speed { amount }),
@@ -83,8 +86,12 @@ impl Effect {
         }
         let reference = self.reference.as_ref()?;
         self.definition.as_ref()?;
-        // Cross-edition equivalence is limited to the four reviewed migration rows.
-        if reference.pack_version == "1.4.0" && reference.revision == 4 {
+        // The two migrated releases keep the same numeric contributions on the
+        // four reviewed sources. The casting data added in 1.5.0 is separate.
+        if matches!(
+            (reference.pack_version.as_str(), reference.revision),
+            ("1.4.0", 4) | ("1.5.0", 5)
+        ) {
             for edition in ["2014", "2024"] {
                 if reference.pack_id == format!("official.phb-{edition}") {
                     for (slug, group) in [
@@ -161,6 +168,7 @@ pub(super) fn evaluate(
                     scope: row.stat,
                     operation: match row.operation {
                         Operation::Add => ModifierOperation::Add,
+                        Operation::Minimum => ModifierOperation::Minimum,
                         Operation::Advantage => ModifierOperation::Advantage,
                     },
                     amount,
@@ -198,12 +206,19 @@ pub(in crate::platform) fn attach_activation(
         name: String::new(),
         description: String::new(),
         reference: Some(reference.clone()),
+        source_release_id: None,
         operational: true,
         concentration: false,
+        concentration_id: None,
         declared_modifiers: vec![],
         condition: None,
         duration,
         definition: Some(definition.clone()),
+        exhaustion: None,
+        lifecycle: None,
+        restrict_movement_and_actions: false,
+        forced_incapacitation: false,
+        whole_target_inside: false,
     });
     state["effects"] = json!(effects);
     Ok(id)
@@ -240,7 +255,11 @@ pub(in crate::platform) fn active_activations(
 }
 
 pub(in crate::platform) fn activation_incapacitated(state: &Value) -> Result<bool> {
-    Ok(incapacitated(&decode_effects(state.get("effects"))?))
+    let effects = decode_effects(state.get("effects"))?;
+    Ok(incapacitated(&effects)
+        || effects
+            .iter()
+            .any(|effect| effect.restrict_movement_and_actions))
 }
 
 fn incapacitated(effects: &[Effect]) -> bool {
@@ -271,6 +290,18 @@ pub(super) fn end_incompatible(effects: &mut Vec<Effect>) -> Vec<Effect> {
     ended
 }
 
+pub(super) fn applied_definition(data: Value) -> Result<Definition> {
+    let definition: Definition = serde_json::from_value(data)
+        .map_err(|_| Problem::bad("Definizione di regola non valida."))?;
+    definition.validate().map_err(Problem::bad)?;
+    if definition.trigger != Trigger::EffectApplied {
+        return Err(Problem::bad(
+            "Questa capacità richiede il comando di attivazione.",
+        ));
+    }
+    Ok(definition)
+}
+
 pub(super) async fn hydrate(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -284,31 +315,28 @@ pub(super) async fn hydrate(
     let previous = before.filter(|old| old.reference.as_ref() == Some(reference));
     if let Some(old) = previous.filter(|old| old.operational) {
         next.definition = old.definition.clone();
+        next.source_release_id = old.source_release_id;
+        next.lifecycle = old.lifecycle.clone();
+        next.restrict_movement_and_actions = old.restrict_movement_and_actions;
+        next.forced_incapacitation = old.forced_incapacitation;
     } else {
         // A transcribed effect becomes operational on confirmation, possibly after its pack
         // has left the campaign lock. In that case the existing sheet pin selects the release.
         let pinned_character = previous.and(character);
-        let data:Option<Value>=sqlx::query_scalar(
+        let data: Option<(Option<Value>,Option<Value>)> = sqlx::query_as(
             "WITH source AS (
                 SELECT e.release_id, 1 AS priority FROM grimoria.campaign_catalog_entries e
                 WHERE e.campaign_id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
                 UNION ALL
                 SELECT p.release_id, 0 FROM grimoria.catalog_references p JOIN grimoria.catalog_releases r ON r.id=p.release_id
                 WHERE p.campaign_id=$1 AND p.character_id=$6 AND (r.pack_id,r.version,p.entry_id,p.revision)=($2,$3,$4,$5)
-            ) SELECT e.entry->'data'->'rules' FROM source s JOIN grimoria.catalog_entry_details e
+            ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}' FROM source s JOIN grimoria.catalog_entry_details e
               ON e.release_id=s.release_id AND e.entry_id=$4 AND e.revision=$5 ORDER BY s.priority LIMIT 1")
             .bind(campaign).bind(&reference.pack_id).bind(&reference.pack_version).bind(&reference.entry_id)
-            .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?.flatten();
-        if let Some(data) = data {
-            let definition: Definition = serde_json::from_value(data)
-                .map_err(|_| Problem::bad("Definizione di regola non valida."))?;
-            definition.validate().map_err(Problem::bad)?;
-            if definition.trigger != Trigger::EffectApplied {
-                return Err(Problem::bad(
-                    "Questa capacità richiede il comando di attivazione.",
-                ));
-            }
-            next.definition = Some(definition);
+            .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?;
+        if let Some((rules, effect)) = data {
+            next.definition = rules.map(applied_definition).transpose()?;
+            next.lifecycle = effect.map(lifecycle::definition).transpose()?;
         }
     }
     if next.definition.is_some() && next.condition.is_some() {
@@ -333,6 +361,28 @@ mod tests {
     }
 
     #[test]
+    fn armor_floor_applies_after_additions_in_both_orders_without_exposing_a_hidden_source() {
+        let effect = |name, op, n| {
+            json!({"id":Uuid::new_v4(),"operational":true,"reference":{
+            "entryId":format!("spell.atelier.{name}"),"packId":"homebrew.atelier","packVersion":"1.0.0","revision":1},
+            "definition":{"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":op,
+                "value":{"op":"constant","value":n}}]}})
+        };
+        let floor = effect("soft-ward", "minimum", 16);
+        let bonus = effect("shieldward", "add", 2);
+        for effects in [json!([floor, bonus]), json!([bonus, floor])] {
+            for (base, expected) in [(12., 16.), (18., 20.)] {
+                let mut stats = RuntimeStatistics::default();
+                stats.values.insert("armor.class".into(), value(base));
+                apply_statistics(&mut stats, &json!({"effects":effects}), &[]).unwrap();
+                let ac = &stats.values["armor.class"];
+                assert_eq!(ac.value, expected);
+                assert!(ac.contributions.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn compares_exact_legacy_and_declared_effects_in_both_stacking_orders() {
         for (slug, stat, amount) in [
             ("shield", "armor.class", 5),
@@ -343,26 +393,50 @@ mod tests {
             } else {
                 stat
             };
-            let mut reference = json!({"entryId":format!("spell.phb-2024.n-1-{slug}"),"packId":"official.phb-2024","packVersion":"1.3.0","revision":3});
-            let old = json!({"id":Uuid::new_v4(),"reference":reference,"operational":true});
-            reference["packVersion"] = json!("1.4.0");
-            reference["revision"] = json!(4);
-            let new = json!({"id":Uuid::new_v4(),"reference":reference,"operational":true,
-                "definition":{"version":1,"trigger":"effectApplied","contributions":[{"stat":stat,"operation":"add","value":{"op":"constant","value":amount}}]}});
-            for effects in [
-                json!([old]),
-                json!([new]),
-                json!([old, new]),
-                json!([new, old]),
-            ] {
+            for edition in ["2014", "2024"] {
+                let effect = |version, revision, declared| {
+                    let mut row = json!({"id":Uuid::new_v4(),"operational":true,"reference":{
+                        "entryId":format!("spell.phb-{edition}.n-1-{slug}"),"packId":format!("official.phb-{edition}"),
+                        "packVersion":version,"revision":revision}});
+                    if declared {
+                        row["definition"] = json!({"version":1,"trigger":"effectApplied",
+                            "contributions":[{"stat":stat,"operation":"add","value":{"op":"constant","value":amount}}]});
+                    }
+                    row
+                };
+                let old = effect("1.3.0", 3, false);
+                let migrated = effect("1.4.0", 4, true);
+                let current = effect("1.5.0", 5, true);
+                for effects in [
+                    json!([old]),
+                    json!([migrated]),
+                    json!([current]),
+                    json!([old, migrated]),
+                    json!([migrated, old]),
+                    json!([old, current]),
+                    json!([current, old]),
+                    json!([migrated, current]),
+                    json!([current, migrated]),
+                ] {
+                    let mut stats = RuntimeStatistics::default();
+                    stats.values.insert(key.to_owned(), value(12.0));
+                    apply_statistics(&mut stats, &json!({"effects":effects}), &[]).unwrap();
+                    assert_eq!(
+                        stats.values[key].value,
+                        12.0 + f64::from(amount),
+                        "{edition} {slug}: {effects}"
+                    );
+                    assert!(
+                        stats.values[key].contributions.is_empty(),
+                        "secret origin must remain hidden"
+                    );
+                }
+                let unreviewed = effect("1.5.0", 6, true);
+                let effects = json!({"effects":[old, unreviewed]});
                 let mut stats = RuntimeStatistics::default();
                 stats.values.insert(key.to_owned(), value(12.0));
-                apply_statistics(&mut stats, &json!({"effects":effects}), &[]).unwrap();
-                assert_eq!(stats.values[key].value, 12.0 + f64::from(amount));
-                assert!(
-                    stats.values[key].contributions.is_empty(),
-                    "secret origin must remain hidden"
-                );
+                apply_statistics(&mut stats, &effects, &[]).unwrap();
+                assert_eq!(stats.values[key].value, 12.0 + 2.0 * f64::from(amount));
             }
         }
     }

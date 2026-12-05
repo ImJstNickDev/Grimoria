@@ -46,6 +46,9 @@ async fn visible_pool(
     {
         return Ok(None);
     }
+    if !super::attunement::meets_stored_requirement(tx, campaign, actor, item).await? {
+        return Ok(None);
+    }
     let name = if inventory::has_property_access(tx, campaign, actor, item, Field::Name).await? {
         item.definition["name"].as_str().unwrap_or("Oggetto")
     } else {
