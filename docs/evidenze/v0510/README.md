@@ -22,7 +22,7 @@ Sul Lenovo TB-8505F fisico in landscape a 1280 × 800, con Chrome 156, il contro
 
 Un browser già collegato come secondo Dungeon Master ha ricevuto il frame WebSocket 114,2 ms dopo la conferma del lancio e mostrato il relativo avviso a 236,9 ms. È un singolo campione locale. Dal pannello Combat il tiro di una creatura è rimasto disponibile dopo un ricaricamento. Un fallimento ha lasciato entrambi gli effetti attivi, mentre il successo nella finestra successiva ha rimosso soltanto Paralizzato.
 
-La dashboard locale del candidato W confronta tre fotografie. Quattro aperture in contesti Chromium distinti, a 1440 × 900 e offline, hanno dato una mediana di 432,20 ms all’apertura, 330,75 ms alla prima ricerca comprensiva di debounce e 113,60 ms al confronto. Il file misura 31.767.426 byte. Il browser ha mantenuto 50 righe nella tabella e una mediana di 63,53 MB di heap JavaScript dopo garbage collection. Nessuna richiesta remota osservata. [Metriche, navigazione e matrice di conservazione](../../rules-coverage.md)
+La dashboard privata apre direttamente tre fotografie offline. Sulla medesima fotografia W, quattro aperture per versione in Chromium a 1440 × 900 hanno confrontato l’interfaccia prima e dopo la correzione della navigazione. La mediana di apertura è passata da 513,25 a 482,40 ms, quella della prima ricerca da 363,70 a 370,80 ms (debounce incluso) e quella del confronto da 117,25 a 118,80 ms. L’HTML aggiornato misura 31.770.423 byte e la memoria JavaScript dopo garbage collection resta circa 63,53 MB. La tabella mostra al massimo 50 righe per pagina. Il browser ha mantenuto filtri, posizione e focus nel ritorno dal dettaglio. [Metriche, navigazione e matrice di conservazione](../../rules-coverage.md)
 
 ## Tempi delle transizioni
 
@@ -39,6 +39,18 @@ In un’esecuzione isolata, su 30 interventi fisici, la proposta di reazione ha 
 
 
 Due esecuzioni alternate sul candidato con le opportunità a fine turno e il blocco delle cure hanno dato i seguenti intervalli di p95. Cambio turno 21,88–23,17 ms, danno semplice 15,86–15,91 ms, lettura della coda vuota 9,16–10,47 ms, offerta di reazione 24,95–30,21 ms e risposta con PF e tiro salvezza 35,31–40,03 ms. Nella stessa sessione il candidato precedente aveva registrato 18,15–21,84 ms per il cambio turno e 7,74–7,96 ms per la coda vuota.
+
+Con un lock completo di 14 archivi privati (candidato W), i percorsi HTTP hanno usato schede costruite con fonti, oggetti e riserve differenti. I risultati seguenti comprendono trasporto locale, autorizzazioni e lettura o scrittura PostgreSQL. Il campione combina più casi di lancio, tra cui uno di nono livello.
+
+| Percorso | Richieste | Mediana | p95 |
+| --- | ---: | ---: | ---: |
+| Modalità disponibili | 79 | 368 ms | 687 ms |
+| Anteprima | 53 | 387 ms | 642 ms |
+| Salvataggio intenzione | 41 | 358 ms | 555 ms |
+| Conferma con aggiornamento dei saldi | 39 | 493 ms | 729 ms |
+| Ripetizione della conferma | 39 | 26 ms | 143 ms |
+
+In un collaudo di interfaccia su Chromium, l’apertura di Magia ha richiesto 270,9 ms e quella del dettaglio 68,6 ms. La conferma ha richiesto 236,6 ms e la comunicazione del risultato fisico 123,2 ms. Sono singole misure da interfaccia renderizzata.
 
 ## Fotografia intermedia del corpus
 
