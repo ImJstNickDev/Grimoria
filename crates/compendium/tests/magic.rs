@@ -2,6 +2,30 @@ use grimoria_compendium::domain_schema::validate_data;
 use serde_json::json;
 
 #[test]
+fn exhaustion_immunities_are_acquired_and_scoped_to_qualified_causes() {
+    let data = |causes| json!({"exhaustionCauseImmunity":{"version":1,"causes":causes}});
+    for kind in ["feature", "feat", "option", "trait"] {
+        assert!(
+            validate_data(
+                kind,
+                &data(json!(["dehydration", "malnutrition", "suffocation"])),
+                "/data"
+            )
+            .is_empty(),
+            "{kind}"
+        );
+    }
+    for causes in [
+        json!([]),
+        json!(["ordinary"]),
+        json!(["suffocation", "suffocation"]),
+    ] {
+        assert!(!validate_data("trait", &data(causes), "/data").is_empty());
+    }
+    assert!(!validate_data("condition", &data(json!(["suffocation"])), "/data").is_empty());
+}
+
+#[test]
 fn physical_dice_can_target_ability_checks_and_concentration_separately() {
     let data = |scopes| {
         json!({"level":5,"castingTime":{"amount":1,"unit":"action"},

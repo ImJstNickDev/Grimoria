@@ -31,6 +31,14 @@ pub(in super::super) enum Exposure {
 }
 
 impl Exposure {
+    pub(in super::super) fn cause(self) -> Cause {
+        match self {
+            Self::Dehydration | Self::HalfWater => Cause::Dehydration,
+            Self::Malnutrition | Self::LimitedFood => Cause::Malnutrition,
+            Self::Suffocation => Cause::Suffocation,
+        }
+    }
+
     pub(in super::super) fn gain(
         self,
         edition: RestEdition,
@@ -43,12 +51,12 @@ impl Exposure {
         } else {
             1
         };
-        let (cause, difficulty, gain) = match (self, edition) {
-            (Dehydration, _) => (Cause::Dehydration, None, water_gain),
-            (HalfWater, RestEdition::Legacy) => (Cause::Dehydration, Some(15), water_gain),
-            (Malnutrition, _) => (Cause::Malnutrition, None, 1),
-            (LimitedFood, RestEdition::Revised) => (Cause::Malnutrition, Some(10), 1),
-            (Suffocation, RestEdition::Revised) => (Cause::Suffocation, None, 1),
+        let (difficulty, gain) = match (self, edition) {
+            (Dehydration, _) => (None, water_gain),
+            (HalfWater, RestEdition::Legacy) => (Some(15), water_gain),
+            (Malnutrition, _) => (None, 1),
+            (LimitedFood, RestEdition::Revised) => (Some(10), 1),
+            (Suffocation, RestEdition::Revised) => (None, 1),
             _ => {
                 return Err(Problem::bad(
                     "Questa causa non assegna Esaurimento con la fonte selezionata.",
@@ -57,9 +65,9 @@ impl Exposure {
         };
         match (difficulty, total) {
             (Some(difficulty), Some(total)) => {
-                Ok((cause, if total < difficulty { gain } else { 0 }))
+                Ok((self.cause(), if total < difficulty { gain } else { 0 }))
             }
-            (None, None) => Ok((cause, gain)),
+            (None, None) => Ok((self.cause(), gain)),
             _ => Err(Problem::bad(
                 "Registra il totale fisico nei soli casi che richiedono un tiro salvezza.",
             )),

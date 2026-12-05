@@ -149,6 +149,11 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle",
       "owner": "Effects"
     },
+    "exhaustionCauseImmunity": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/exhaustionCauseImmunity",
+      "owner": "Effects"
+    },
     "concentration": {
       "version": 1,
       "owner": "Effects",

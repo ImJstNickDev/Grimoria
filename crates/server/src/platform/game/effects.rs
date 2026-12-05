@@ -1345,6 +1345,21 @@ async fn command(
             exposure,
             total,
         } => {
+            if exhaustion::has_cause_immunity(
+                &mut tx,
+                campaign,
+                sheet.account_id,
+                character,
+                exposure.cause(),
+            )
+            .await?
+            {
+                return Err(Problem::new(
+                    StatusCode::CONFLICT,
+                    "exhaustion_cause_immune",
+                    "Un privilegio acquisito impedisce di guadagnare Esaurimento da questa causa.",
+                ));
+            }
             let (previous, next) =
                 exhaustion::record_cause(&mut effects, effect_id, reference, exposure, total)?;
             ("character.exhaustion_exposure_recorded", previous, next)

@@ -5,8 +5,9 @@ use grimoria_compendium::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
-use super::{Effect, EffectInput, Problem, Result, decode_effects};
+use super::{Effect, EffectInput, Problem, Result, Tx, decode_effects, sheet_references};
 use uuid::Uuid;
 mod causes;
 use causes::{Attribution, Causes};
@@ -176,6 +177,62 @@ impl Exhaustion {
 
 pub(super) fn active(effects: &[Effect]) -> Option<Exhaustion> {
     active_with_effect(effects).map(|(_, value)| value)
+}
+
+pub(super) async fn has_cause_immunity(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    owner: Uuid,
+    character: Uuid,
+    cause: Cause,
+) -> Result<bool> {
+    let report: Option<Value> = sqlx::query_scalar(
+        "SELECT evaluation->'grants' FROM grimoria.character_sheets WHERE (campaign_id,character_id)=($1,$2)",
+    )
+    .bind(campaign)
+    .bind(character)
+    .fetch_one(&mut **tx)
+    .await?;
+    let acquired: BTreeSet<EntryRef> = report
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|grant| grant["benefit"]["kind"] == "entry")
+        .filter_map(|grant| serde_json::from_value(grant["benefit"]["entry"].clone()).ok())
+        .collect();
+    if acquired.is_empty() {
+        return Ok(false);
+    }
+    let pins = sheet_references(tx, campaign, owner, false, character).await?;
+    let (release_ids, entry_ids): (Vec<_>, Vec<_>) = pins
+        .into_iter()
+        .filter(|pin| matches!(pin.kind.as_str(), "trait" | "feature" | "feat" | "option"))
+        .filter_map(|pin| {
+            let source = EntryRef {
+                pack_id: pin.pack_id,
+                pack_version: pin.pack_version,
+                entry_id: pin.entry_id,
+                revision: pin.revision,
+            };
+            acquired
+                .contains(&source)
+                .then_some((pin.release_id, source.entry_id))
+        })
+        .unzip();
+    if entry_ids.is_empty() {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM unnest($1::uuid[],$2::text[]) p(release_id,entry_id)
+          JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
+          WHERE (e.entry#>'{data,exhaustionCauseImmunity}') @> $3::jsonb)",
+    )
+    .bind(release_ids)
+    .bind(entry_ids)
+    .bind(json!({"version":1,"causes":[cause]}))
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 pub(super) fn record_cause(

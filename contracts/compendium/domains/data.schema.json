@@ -1671,6 +1671,9 @@
         },
         "concentrationCheck": {
           "$ref": "#/$defs/concentrationCheck"
+        },
+        "exhaustionCauseImmunity": {
+          "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
       "additionalProperties": false
@@ -1718,6 +1721,9 @@
         },
         "concentrationCheck": {
           "$ref": "#/$defs/concentrationCheck"
+        },
+        "exhaustionCauseImmunity": {
+          "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
       "additionalProperties": false
@@ -1768,6 +1774,9 @@
         },
         "concentrationCheck": {
           "$ref": "#/$defs/concentrationCheck"
+        },
+        "exhaustionCauseImmunity": {
+          "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
       "additionalProperties": false
@@ -2420,6 +2429,9 @@
         },
         "concentrationCheck": {
           "$ref": "#/$defs/concentrationCheck"
+        },
+        "exhaustionCauseImmunity": {
+          "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
       "additionalProperties": false
@@ -6053,6 +6065,21 @@
       ],
       "additionalProperties": false,
       "minProperties": 2
+    },
+    "exhaustionCauseImmunity": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "causes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {"enum": ["dehydration", "malnutrition", "suffocation"]}
+        }
+      },
+      "required": ["version", "causes"],
+      "additionalProperties": false
     },
     "concentrationCheck": {
       "type": "object",

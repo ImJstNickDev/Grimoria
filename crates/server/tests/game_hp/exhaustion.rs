@@ -93,6 +93,96 @@ fn exhaustion_effect(view: &Value) -> &Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn only_an_exact_acquired_cause_immunity_prevents_new_exhaustion(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":20,"maximum":20})).await;
+    let exhaustion = source(&db, &t, "2024").await;
+    let trait_id = "trait.synthetic.no-need";
+    let reference =
+        json!({"packId":"official.phb-2024","packVersion":"1.3.0","entryId":trait_id,"revision":1});
+    let release: Uuid=sqlx::query_scalar("SELECT release_id FROM grimoria.campaign_catalog_packs WHERE campaign_id=$1 AND pack_id='official.phb-2024'")
+        .bind(t.campaign).fetch_one(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+        SELECT pack_key,$2,1,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+    )
+    .bind(release)
+    .bind(trait_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+        SELECT id,pack_key,$2,'s','trait',1,'synthetic','public',$3 FROM grimoria.catalog_releases WHERE id=$1")
+        .bind(release).bind(trait_id).bind(json!({"data":{"exhaustionCauseImmunity":{"version":1,"causes":["dehydration","malnutrition","suffocation"]}}}))
+        .execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+        VALUES($1,$2,'en','Tratto sintetico','Fixture','{}')")
+        .bind(release).bind(trait_id).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_references(id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+        VALUES(gen_random_uuid(),$1,$2,$3,'test',$4,$5,1)")
+        .bind(t.campaign).bind(t.player.id).bind(t.character).bind(release).bind(trait_id)
+        .execute(&db).await.unwrap();
+    let set_grant = async |revision: i32| {
+        let mut learned = reference.clone();
+        learned["revision"] = json!(revision);
+        sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+            .bind(t.character)
+            .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":learned}}]}))
+            .execute(&db)
+            .await
+            .unwrap();
+    };
+    let path = format!("/characters/{}/effects", t.character);
+    let view = t.get(&t.dm, &path).await;
+    set_grant(2).await;
+    t.post(
+        &t.dm,
+        &path,
+        command(
+            &view,
+            json!({"kind":"recordExhaustionCause","reference":exhaustion,"exposure":"dehydration"}),
+        ),
+    )
+    .await;
+    let view = t.get(&t.dm, &path).await;
+    let effect = exhaustion_effect(&view);
+    let effect_id = effect["id"].clone();
+    assert_eq!(effect["exhaustionLevel"], 1);
+    set_grant(1).await;
+    for (exposure, total) in [
+        ("dehydration", None),
+        ("malnutrition", None),
+        ("limitedFood", Some(2)),
+        ("suffocation", None),
+    ] {
+        let (status, response) = t
+            .request(
+                &t.dm,
+                Method::POST,
+                &path,
+                command(
+                    &view,
+                    json!({"kind":"recordExhaustionCause",
+            "effectId":effect_id,"exposure":exposure,"total":total}),
+                ),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{response}");
+        assert_eq!(response["error"]["code"], "exhaustion_cause_immune");
+    }
+    assert_eq!(t.get(&t.dm, &path).await, view);
+    t.post(&t.dm,&path,command(&view,json!({"kind":"correct","effectId":effect_id,
+        "effect":{"name":"","description":"","concentration":false,"modifiers":[],"reference":exhaustion,"exhaustionLevel":2}}))).await;
+    let after = t.get(&t.player, &path).await;
+    assert_eq!(exhaustion_effect(&after)["exhaustionLevel"], 2);
+    assert_eq!(
+        exhaustion_effect(&after)["exhaustionCauses"]["dehydration"]["levels"],
+        1
+    );
+    assert!(!after.to_string().contains(trait_id));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn revised_exhaustion_tracks_mixed_causes_and_recovers_only_eligible_levels(db: PgPool) {
     let t = Fixture::new(&db, json!({"current":18,"maximum":22})).await;
     let reference = source(&db, &t, "2024").await;
