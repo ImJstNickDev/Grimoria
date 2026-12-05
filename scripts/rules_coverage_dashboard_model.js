@@ -26,7 +26,7 @@ const coverageModel = (() => {
     option: 'Opzioni', trait: 'Tratti', 'damage-type': 'Tipi di danno', currency: 'Valute', lore: 'Antologia',
     setting: 'Ambientazioni', language: 'Lingue', table: 'Tabelle',
   };
-  const number = new Intl.NumberFormat('it');
+  const number = new Intl.NumberFormat('it', {useGrouping: 'always'});
   const percent = new Intl.NumberFormat('it', { style: 'percent', maximumFractionDigits: 2 });
   const decimal = value => number.format(value);
   const fraction = (numerator, denominator) => denominator > 0 ? numerator / denominator : null;
@@ -162,7 +162,7 @@ const coverageModel = (() => {
     const changes = {
       entitiesAdded: [], entitiesUpdated: [], entitiesRemoved: [], obligationsAdded: [],
       obligationsRemoved: [], improved: [], regressed: [], modeChanged: [], obsolete: [],
-      packsAdded: [], packsRemoved: [], packsChanged: [], gapsAdded: [], gapsRemoved: [],
+      packsAdded: [], packsRemoved: [], packsChanged: [], gapsAdded: [], gapsRemoved: [], gapsChanged: [],
       uncoveredAdded: [], uncoveredResolved: [],
     };
     for (const item of current.entities) {
@@ -208,7 +208,11 @@ const coverageModel = (() => {
     }
     const oldGaps = index(baseline.report.scope.sourceGaps, 'source');
     const newGaps = index(current.report.scope.sourceGaps, 'source');
-    for (const [id, after] of newGaps) if (!oldGaps.has(id)) changes.gapsAdded.push({after});
+    for (const [id, after] of newGaps) {
+      const before = oldGaps.get(id);
+      if (!before) changes.gapsAdded.push({after});
+      else if (before.status !== after.status || before.reason !== after.reason) changes.gapsChanged.push({before, after});
+    }
     for (const [id, before] of oldGaps) if (!newGaps.has(id)) changes.gapsRemoved.push({before});
     return changes;
   }

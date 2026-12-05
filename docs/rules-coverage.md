@@ -82,9 +82,9 @@ Le barre di riesame contano le voci attribuite a un esito. Lo stato consultivo c
 
 Dalla panoramica, seleziona un dominio o un manuale. Un dominio porta alle famiglie di obblighi. Un manuale porta alle categorie, alle voci e ai dati della release. Dal dettaglio di un obbligo seleziona un livello per consultare i riscontri richiesti. «Torna indietro» ripristina la fotografia, i filtri, la pagina e la posizione precedenti. Il campo di ricerca filtra la lista corrente quando può. Premi Invio per cercare in tutte le sezioni. I filtri avanzati nella lista mostrano i criteri attivi e permettono di rimuoverli separatamente.
 
-Per confrontare due fotografie usa i due selettori nell’intestazione e apri Storico. L’espansione del corpus può cambiare il denominatore. Il confronto elenca le differenze di inventario, i cambiamenti di livello o modalità e le prove che richiedono un nuovo riscontro.
+Per confrontare due fotografie usa i due selettori nell’intestazione e apri Storico. L’espansione del corpus può cambiare il denominatore. Il confronto mostra separatamente le variazioni di inventario, gli obblighi aggiunti al censimento e le modifiche del denominatore verificato. Elenca anche i cambiamenti di livello o modalità e le prove che richiedono un nuovo riscontro. Dal dettaglio di una prova da riverificare si può aprire il riscontro della fotografia precedente.
 
-Le schede delle evidenze mostrano descrizione, esito, requisiti, interazioni, revisioni, digest e percorso locale quando il rapporto lo include. Il percorso è testo consultabile. La risoluzione e verifica dei file locali avviene durante l’audit sotto la radice dichiarata. La dashboard riporta lo stato assegnato dall’audit e il risultato registrato dalla prova.
+Le schede delle evidenze mostrano descrizione, esito, requisiti, interazioni, revisioni, digest e percorso locale quando il rapporto lo include. Il percorso è testo consultabile. La risoluzione e verifica dei file locali avviene durante l’audit sotto la radice dichiarata. La dashboard riporta lo stato assegnato dall’audit e il risultato registrato dalla prova. Quando l’audit esclude una prova con un archivio non corrispondente, il dettaglio mostra il digest atteso e quello registrato nella prova.
 
 ### Conservazione dei dati della v0.5.9
 

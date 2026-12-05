@@ -43,7 +43,16 @@ def snapshots():
             status="consultative", obligations=[], digest=coverage.entity_digest(entry))
         zero = test.audit()
         zero["label"] = "Solo consultazione"
-        return [current, baseline, complete, zero]
+        expanded = deepcopy(current)
+        expanded["label"] = "Atelier approfondito"
+        added = dict(expanded["obligations"][0], id="fixture.review-detail", level="L0",
+                     mode="manual-uncovered", title="Riesame della stessa voce", requirements={}, missingProofs=[])
+        expanded["obligations"].append(added)
+        expanded["entities"][0]["obligations"].append(added["id"])
+        expanded["scope"]["sourceGaps"][0].update(status="uncensused", reason="Serve un nuovo riesame della fonte.")
+        expanded["scope"]["censusedObligations"] += 1
+        expanded["scope"]["eligibleCensusedObligations"] += 1
+        return [current, baseline, complete, zero, expanded]
     finally:
         test.doCleanups()
 

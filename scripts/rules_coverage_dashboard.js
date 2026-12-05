@@ -50,7 +50,7 @@
     obligationsAdded: 'Obblighi aggiunti', obligationsRemoved: 'Obblighi rimossi', improved: 'Livelli avanzati',
     regressed: 'Livelli regrediti', modeChanged: 'Modalità diverse', obsolete: 'Prove da riverificare',
     packsAdded: 'Pack aggiunti', packsRemoved: 'Pack rimossi', packsChanged: 'Pack aggiornati',
-    gapsAdded: 'Nuove fonti da verificare', gapsRemoved: 'Fonti uscite dalle lacune',
+    gapsAdded: 'Nuove fonti da verificare', gapsRemoved: 'Fonti uscite dalle lacune', gapsChanged: 'Lacune di fonte aggiornate',
     uncoveredAdded: 'Nuovi obblighi da coprire', uncoveredResolved: 'Obblighi con modalità operativa acquisita',
   };
   const icons = {
@@ -113,6 +113,12 @@
   const grid = (...children) => node('div', {class: 'grid'}, children);
   const heading = (title, description) => node('header', {class: 'headline'}, node('div', {}, text('h1', title),
     description ? text('p', description) : null));
+  const auditDate = new Intl.DateTimeFormat('it', {dateStyle: 'medium', timeZone: 'UTC'});
+  function displayDate(value) {
+    if (!value) return '';
+    const day = Date.parse(value.slice(0, 10));
+    return Number.isFinite(day) ? auditDate.format(day) : value;
+  }
 
   function getModel(position) {
     const current = models.get(position) ?? snapshot(reports[position]);
@@ -141,12 +147,13 @@
 
   function navigate(view, properties = {}) {
     clearTimeout(searchTimer);
-    writeState({...active, scroll: window.scrollY, focused: [...outlet.querySelectorAll('button')].indexOf(document.activeElement)});
+    writeState({...active, scroll: window.scrollY, filtersOpen: outlet.querySelector('.filter-panels')?.open,
+      focused: [...outlet.querySelectorAll('button')].indexOf(document.activeElement)});
     writeState({
       snapshot: active.snapshot, comparison: active.comparison, view, depth: active.depth + 1,
-      query: '', filters: {}, page: 0, order: 'source', scroll: 0, ...properties,
+      query: '', filters: {}, filtersOpen: false, page: 0, order: 'source', scroll: 0, ...properties,
     }, true);
-    render();
+    render({filtersOpen: active.filtersOpen});
     closeNavigation();
     window.scrollTo(0, 0);
     focusHeading();
@@ -290,7 +297,7 @@
     const review = segments('Stato del riesame', model.reviewCounts, entityReviews,
       value => viewChoice('entities', {review: value}), 'Perimetro delle voci nella fotografia.', model.entities.length);
     return [
-      heading('Panoramica', [model.report.label, model.report.provenance?.date].filter(Boolean).join(' · ')),
+      heading('Panoramica', [model.report.label, displayDate(model.report.provenance?.date)].filter(Boolean).join(' · ')),
       hero,
       node('div', {class: 'numbers'}, numbers.map(([label, number]) =>
         node('div', {class: 'number'}, text('strong', decimal(number)), text('span', label)))),
@@ -788,16 +795,29 @@
         empty('Nessuna fonte in sospeso per i criteri selezionati.'));
   }
 
-  function proofControl(model, id, row) {
+  function proofControl(model, id, row, previousProof) {
     const proof = model.proofById.get(id);
-    return node('div', {}, pageLink(id, 'evidence', {detail: id, obligation: row?.id}, 'line-button'),
-      small(proofLabel(proof, row, id)));
+    return node('div', {}, pageLink(id, 'evidence', {detail: id, obligation: row?.id, previousProof}, 'line-button'),
+      small(proofLabel(model, proof, row, id)));
   }
 
-  function proofLabel(proof, row, id) {
+  function changedProofArchives(model, proof, owner) {
+    if (!owner?.missingProofs.includes(proof.id)) return [];
+    return unique(owner.references.map(ref => `${ref.pack}@${ref.version}`)).flatMap(archive => {
+      const pack = model.packs.find(item => `${item.id}@${item.version}` === archive);
+      const actual = proof.archives?.[archive];
+      return pack && actual !== pack.sha256 ? [{archive, actual, expected: pack.sha256}] : [];
+    });
+  }
+
+  function proofLabel(model, proof, row, id) {
     if (!proof) return 'Mancante';
-    if (row?.missingProofs.includes(id)) return proof.result === 'failed' ? 'Non superata' : 'Da verificare · riscontro non valido';
-    return proof.result === 'passed' ? 'Registrata · esito positivo' : 'Non superata';
+    if (proof.result === 'failed') return 'Non superata';
+    if (row?.missingProofs.includes(id)) {
+      if (changedProofArchives(model, proof, row).length) return 'Obsoleta · archivio cambiato';
+      return 'Da verificare · riscontro non valido';
+    }
+    return 'Registrata · esito positivo';
   }
 
   function evidenceView(model) {
@@ -805,10 +825,19 @@
     if (id) {
       const proof = model.proofById.get(id);
       const owner = model.obligationById.get(active.obligation ?? proof?.obligation);
+      const previous = active.previousProof == null ? null : getModel(active.previousProof);
+      const earlier = previous?.proofById.get(id);
+      const past = earlier ? section('Riscontro precedente', [
+        text('p', previous.report.label),
+        pageLink('Apri la prova precedente', 'evidence', {
+          snapshot: active.previousProof, comparison: active.snapshot, detail: id, obligation: earlier.obligation,
+        }, 'text-action', 'arrow'),
+      ]) : null;
       if (!proof) return [heading(id, 'Prova mancante nella fotografia.'), owner ?
-        section('Obbligo collegato', obligationControl(owner.id, model)) : null];
+        section('Obbligo collegato', obligationControl(owner.id, model)) : null, past];
+      const archives = changedProofArchives(model, proof, owner);
       return [
-        heading(id, proofLabel(proof, owner, id)),
+        heading(id, proofLabel(model, proof, owner, id)),
         proof.description ? text('p', proof.description) : null,
         grid(section('Verifica', [
           facts([
@@ -825,6 +854,10 @@
           list(proof.references.map(ref => referenceControl(ref, model))),
           facts(Object.entries(proof.archives ?? {}).map(([source, digest]) => [source, code(digest)])),
         ])),
+        archives.length ? section('Archivi da riverificare', list(archives.map(row => node('div', {},
+          text('strong', row.archive), facts([['Digest atteso', code(row.expected)],
+            ['Digest nella prova', row.actual ? code(row.actual) : 'Assente']]))))) : null,
+        past,
       ];
     }
     const required = new Map();
@@ -843,7 +876,7 @@
         cells: ({id, proof, owner}) => [
           pageLink(id, 'evidence', {detail: id, obligation: owner?.id}, 'line-button'),
           proof?.level ?? '—', owner ? obligationControl(owner.id, model) : proof?.obligation ?? '—',
-          proofLabel(proof, owner, id),
+          proofLabel(model, proof, owner, id),
         ],
       }),
     ];
@@ -875,11 +908,16 @@
       byId('change-type')?.focus();
     }}, Object.entries(changeNames).map(([id, title]) =>
       node('option', {value: id, selected: choice === id}, `${title} · ${decimal(changes[id].length)}`)));
-    const isComparisonChanged = changes.packsAdded.length || changes.packsRemoved.length || changes.entitiesAdded.length
-      || changes.entitiesRemoved.length || earlierScope.declared !== currentScope.declared;
+    const corpusChanged = ['packsAdded', 'packsRemoved', 'packsChanged', 'entitiesAdded', 'entitiesRemoved']
+      .some(key => changes[key].length);
+    const censusChanged = ['obligationsAdded', 'obligationsRemoved'].some(key => changes[key].length);
+    const denominatorChanged = earlierScope.declared !== currentScope.declared;
     return [
       heading('Storico', `${before.report.label} → ${model.report.label}`),
-      isComparisonChanged ? text('p', 'Il perimetro è cambiato. L’ingresso di nuove voci o di nuovi obblighi può abbassare una percentuale anche quando aumentano i casi qualificati.', 'note') : null,
+      corpusChanged || censusChanged || denominatorChanged ? node('div', {class: 'note'},
+        corpusChanged ? text('p', 'Gli archivi o le voci del corpus sono cambiati. Le variazioni d’inventario sono riportate a parte.') : null,
+        censusChanged ? text('p', 'Il censimento è cambiato. Con nuovi obblighi, la percentuale può scendere anche quando aumentano i casi qualificati.') : null,
+        denominatorChanged ? text('p', 'Il denominatore verificato è cambiato. Confronta i conteggi e il perimetro delle due fotografie.') : null) : null,
       grid(section('Progressi misurati', facts(metrics.map(([label, old, current]) => [label,
         `${old == null ? 'Indeterminato' : decimal(old)} → ${current == null ? 'Indeterminato' : decimal(current)}`]))),
       section('Variazioni registrate', list(['entitiesAdded', 'entitiesUpdated', 'entitiesRemoved', 'improved', 'regressed', 'obsolete'].map(id =>
@@ -903,7 +941,7 @@
     const newer = change.after;
     const caption = item.title ?? item.name ?? item.source ?? item.id ?? item.entry;
     if (change.id) return [
-      proofControl(model, change.id, newer), `${older.level} → ${newer.level}`, 'Da verificare',
+      proofControl(model, change.id, newer, active.comparison), `Prova utilizzabile · ${older.level}`, `${newer.level} · Da riverificare`,
     ];
     if (item.level) return [
       newer ? obligationControl(newer.id, model) : pageLink(caption, 'obligations', {snapshot: reports.indexOf(before.report), detail: item.id}, 'line-button'),
@@ -914,6 +952,10 @@
       newer ? entityControl(model, newer) : pageLink(caption, 'entities', {snapshot: reports.indexOf(before.report), detail: keyOf(item)}, 'line-button'),
       older ? `${older.version} r${older.revision} · ${labelFor(reviews, older.status)}` : '—',
       newer ? `${newer.version} r${newer.revision} · ${labelFor(reviews, newer.status)}` : '—',
+    ];
+    if (item.source) return [caption,
+      older ? `${labelFor(reviews, older.status)} · ${older.reason}` : '—',
+      newer ? `${labelFor(reviews, newer.status)} · ${newer.reason}` : '—',
     ];
     return [
       newer?.sha256 ? pageLink(caption, 'manuals', {detail: item.id}, 'line-button') : caption,
@@ -1068,7 +1110,7 @@
     for (const option of comparisonSelect.options) option.disabled = option.value === snapshotSelect.value;
     if (search.value !== active.query) search.value = active.query;
     const metadata = model.report.provenance;
-    byId('sidebar-origin').textContent = [metadata?.date, metadata?.commit?.slice(0, 8)].filter(Boolean).join(' · ');
+    byId('sidebar-origin').textContent = [displayDate(metadata?.date), metadata?.commit?.slice(0, 8)].filter(Boolean).join(' · ');
     const result = outlet.querySelector('.list-toolbar strong');
     byId('notice').textContent = result?.textContent ?? outlet.querySelector('h1')?.textContent ?? '';
     if (filtersOpen) openFilters();
@@ -1139,7 +1181,7 @@
     if (!event.state || !surfaces[event.state.view]) return;
     clearTimeout(searchTimer);
     active = event.state;
-    render();
+    render({filtersOpen: Boolean(active.filtersOpen)});
     const previousControl = outlet.querySelectorAll('button')[active.focused];
     if (previousControl) previousControl.focus({preventScroll: true});
     else focusHeading();
