@@ -93,7 +93,18 @@ fn school_exceptions_follow_the_acquired_slot_across_multiclass_levels_and_repla
             }
         }),
     );
-    let scholar = entry("class.demo.scholar", "demo.core", json!({"hitDie": "d6"}));
+    let scholar = entry(
+        "class.demo.scholar",
+        "demo.core",
+        json!({
+            "hitDie": "d6",
+            "spellcasting": {
+                "known": {"target": "progression.demo.scholar-known"},
+                "slots": [{"level": 1, "progression": {"target": "progression.demo.scholar-slots"}}],
+                "contribution": {"divisor": 1, "rounding": "down"}
+            }
+        }),
+    );
     let assigned = |name, rank, school| {
         let mut row = spell(name, rank, &scholar);
         row.data["school"] = json!(school);
@@ -136,9 +147,11 @@ fn school_exceptions_follow_the_acquired_slot_across_multiclass_levels_and_repla
     ];
     catalog.extend(casting_track("slots", &[0, 0, 2, 3, 3, 3, 4, 4]));
     catalog.extend(casting_track("higher", &[0, 0, 0, 0, 0, 0, 2, 2]));
+    catalog.extend(casting_track("scholar-slots", &[2, 3]));
     catalog.extend([
         track("progression.demo.known", &[0, 0, 3, 4, 4, 4, 5, 6]),
         track("progression.demo.cantrips", &[0, 0, 2, 2, 2, 2, 3, 3]),
+        track("progression.demo.scholar-known", &[1, 1]),
     ]);
 
     let mut build = BuilderInput {
@@ -149,6 +162,14 @@ fn school_exceptions_follow_the_acquired_slot_across_multiclass_levels_and_repla
         ..BuilderInput::default()
     };
     let initial = evaluate(&catalog, &build);
+    let scholar_choice = initial
+        .choices
+        .iter()
+        .find(|row| row.source == scholar.reference && row.step == ChoiceStep::Spells)
+        .unwrap();
+    build
+        .choices
+        .insert(scholar_choice.id.clone(), vec![mask.reference.key()]);
     let subclass = initial.choices.iter().find(|row| row.subclass).unwrap();
     build
         .choices
@@ -263,6 +284,15 @@ fn school_exceptions_follow_the_acquired_slot_across_multiclass_levels_and_repla
     build
         .replacements
         .insert(second.id.clone(), replace(&first.id, &seal, &mirage));
+
+    let mut before_reacquisition = build.clone();
+    before_reacquisition
+        .choices
+        .remove(&group(10, Unrestricted).id);
+    let before_reacquisition = evaluate(&catalog, &before_reacquisition);
+    let tracks = before_reacquisition.spell_selection_tracks;
+    assert!(tracks[scholar_choice.selection_track.as_ref().unwrap()].contains(&mask.reference));
+    assert!(!tracks[normal.selection_track.as_ref().unwrap()].contains(&mask.reference));
 
     let advanced = evaluate_advancement(&catalog, &build, 8);
     assert_eq!(advanced.retained_replacements.len(), 2);

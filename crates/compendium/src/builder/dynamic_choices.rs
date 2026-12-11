@@ -503,13 +503,7 @@ pub(crate) fn spell_replacements(
     let book = declaration
         .get("spellbook")
         .map(|_| format!("{scope}/spellbook"));
-    let options = spell_options(
-        &spells,
-        1..=ceiling,
-        &track,
-        book.as_deref(),
-        selection == PREPARED_SELECTION,
-    );
+    let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref(), true);
     vec![json!({
         "id": selection,
         "kind": "spell",
