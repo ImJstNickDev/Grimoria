@@ -209,7 +209,7 @@
         {#if key !== 'restReduction' || reductionProfile}<option value={key}>{title}</option>{/if}
       {/each}</select></label>
       {#if modifierKind === 'restReduction' && reductionProfile}
-        <p>{reductionTargets[reductionProfile.target]} · {reductionRestoration[reductionProfile.restoration]}</p>
+        <p>{reductionTargets[reductionProfile.stat]} · {reductionRestoration[reductionProfile.restoration]}</p>
         <label>Entità della riduzione osservata
           <input type="number" step="1" min="1" max={reductionProfile.maximumAmount ?? 4294967295} bind:value={amount} />
         </label>

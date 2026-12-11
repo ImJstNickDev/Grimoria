@@ -6,7 +6,7 @@ import type { DamageType, DefenseKind, HitPointContext } from './hp-model';
 export type ReductionTarget = 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 export type ReductionProfile = {
   version: 1;
-  target: ReductionTarget;
+  stat: ReductionTarget;
   restoration: 'shortOrLong' | 'long' | 'longOutsideSource' | 'longAfterSourceCondition' | 'manual';
   minimum?: number;
   maximumAmount?: number;

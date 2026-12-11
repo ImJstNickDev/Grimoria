@@ -30,7 +30,7 @@ export function describeEffectModifier(mod: EffectModifier) {
   if (mod.kind === 'restReduction') {
     const profile = mod.profile;
     return profile
-      ? `${reductionTargets[profile.target]} −${mod.amount} · ${reductionRestoration[profile.restoration]}`
+      ? `${reductionTargets[profile.stat]} −${mod.amount} · ${reductionRestoration[profile.restoration]}`
       : `Riduzione temporanea −${mod.amount}`;
   }
   if (mod.kind === 'advantage') return 'Vantaggio all’iniziativa';

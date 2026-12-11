@@ -86,19 +86,19 @@ async fn rest_recovers_only_source_bound_health_and_ability_reductions(db: PgPoo
     for (source, data) in [
         (
             STRENGTH,
-            json!({"restReduction":{"version":1,"target":"str","restoration":"shortOrLong","maximumAmount":4}}),
+            json!({"restReduction":{"version":1,"stat":"str","restoration":"shortOrLong","maximumAmount":4}}),
         ),
         (
             ORDINARY,
-            json!({"restReduction":{"version":1,"target":"hpMaximum","restoration":"long"}}),
+            json!({"restReduction":{"version":1,"stat":"hpMaximum","restoration":"long"}}),
         ),
         (
             OUTSIDE,
-            json!({"restReduction":{"version":1,"target":"hpMaximum","restoration":"longOutsideSource","maximumAmount":4}}),
+            json!({"restReduction":{"version":1,"stat":"hpMaximum","restoration":"longOutsideSource","maximumAmount":4}}),
         ),
         (
             BLOCKED,
-            json!({"restReduction":{"version":1,"target":"hpMaximum","restoration":"longAfterSourceCondition",
+            json!({"restReduction":{"version":1,"stat":"hpMaximum","restoration":"longAfterSourceCondition",
                                         "blockingCondition":"poisoned","blockingEffect":{"target":CAUSE}}}),
         ),
         (

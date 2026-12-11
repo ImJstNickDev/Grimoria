@@ -51,6 +51,7 @@ enum Restoration {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Profile {
     version: u8,
+    #[serde(rename = "stat")]
     target: Target,
     restoration: Restoration,
     #[serde(default, skip_serializing_if = "is_zero")]
