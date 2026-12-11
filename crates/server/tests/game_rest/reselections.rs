@@ -1,7 +1,4 @@
-use super::{
-    qualified::{Catalog, reference},
-    *,
-};
+use super::*;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
@@ -23,22 +20,20 @@ async fn group_changes_retain_temporary_hp_without_regrant_or_ending_at_zero(db:
 
 async fn exercise(db: PgPool, policy: &str, group: bool) {
     let table = Table::new(&db).await;
-    let catalog = Catalog::install(&db, &table).await;
     let caster = table.character(&db, &table.player, 15).await;
     let other = table.character(&db, &table.other, 12).await;
     let (encounter, creature) = (Uuid::new_v4(), Uuid::new_v4());
-    let class = "class.phb-2024.fixture-body-caster";
-    let spell = "spell.phb-2024.fixture-body-changes";
-    let normal = "creature.phb-2024.fixture-body-initial";
-    let bigger = "creature.phb-2024.fixture-body-bigger";
-    let denied = "creature.phb-2024.fixture-body-denied";
+    let class = "class.form-test.fixture-body-caster";
+    let spell = "spell.form-test.fixture-body-changes";
+    let normal = "creature.form-test.fixture-body-initial";
+    let bigger = "creature.form-test.fixture-body-bigger";
+    let denied = "creature.form-test.fixture-body-denied";
     let cl = reference(class, 1);
     let sr = reference(spell, 1);
     let initial = reference(normal, 1);
     let replacement = reference(bigger, 1);
     let temporary = policy == "unchanged";
 
-    catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
     let mut definition = json!({
         "version":1,"hitPoints":if temporary {"retainedTemporary"} else {"formWithOverflow"},
         "retain":["mentalAbilities","alignment"],
@@ -53,13 +48,27 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
     } else {
         definition["criteria"] = json!({"seen":true,"forbiddenTypes":["undead","construct"]});
     }
-    catalog.entry(&db,spell,"spell",1,json!({
-        "level":1,"castingTime":{"amount":1,"unit":"action"},"school":"transmutation",
-        "components":{},"duration":{"kind":"timed","amount":1,"unit":"minute"},
-        "concentration":true,"range":if group {json!({"kind":"distance","feet":30})} else {json!({"kind":"self"})},
-        "transformation":definition
-    }),true).await;
-    for (entry, hp, kind, size, cr) in [
+    let mut entries = vec![
+        entry(
+            class,
+            "class",
+            json!({
+                "levels":[{"level":1}],
+                "spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}
+            }),
+        ),
+        entry(
+            spell,
+            "spell",
+            json!({
+                "level":1,"castingTime":{"amount":1,"unit":"action"},"school":"transmutation",
+                "components":{},"duration":{"kind":"timed","amount":1,"unit":"minute","endsOn":["elapsed","concentration-lost"]},
+                "concentration":true,"range":if group {json!({"kind":"distance","feet":30})} else {json!({"kind":"self"})},
+                "transformation":definition
+            }),
+        ),
+    ];
+    for (id, hp, kind, size, cr) in [
         (normal, 8, "beast", "small", 1),
         (
             bigger,
@@ -76,28 +85,27 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
             4,
         ),
     ] {
-        catalog
-            .entry(
-                &db,
-                entry,
-                "creature",
-                1,
-                json!({"statBlock":{
-                    "type":kind,"challenge":cr,"size":size,"armorClass":hp+5,"hitPoints":hp,
-                    "abilities":{"str":12,"dex":15,"con":12,"int":4,"wis":13,"cha":8},
-                    "movement":[{"mode":"walk","feet":30}]
-                }}),
-                true,
-            )
-            .await;
+        entries.push(entry(
+            id,
+            "creature",
+            json!({"statBlock":{
+                "type":kind,"challenge":cr,"size":size,"armorClass":hp+5,"hitPoints":hp,
+                "abilities":{"str":12,"dex":15,"con":12,"int":4,"wis":13,"cha":8},
+                "movement":[{"mode":"walk","feet":30}]
+            }}),
+        ));
     }
+    let release = install_pack(&db, &table, entries).await;
     for id in [class, spell] {
-        catalog.pin(&db, &table, caster, id, 1).await;
+        sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+            VALUES ($1,$2,$3,$4,'character-test',$5,$6,1)")
+            .bind(Uuid::new_v4()).bind(table.campaign).bind(table.player.id).bind(caster)
+            .bind(release).bind(id).execute(&db).await.unwrap();
     }
     let slot = Uuid::new_v4();
     sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
         .bind(caster).bind(json!({"classes":[cl]}))
-        .bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[sr]}}))
+        .bind(json!({"spellSelectionTracks":{format!("{class}@demo.form-test@1.0.0@1/spells-prepared"):[sr]}}))
         .bind(json!({"level":9,"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
         .execute(&db).await.unwrap();
     let running = group && !temporary;
@@ -433,4 +441,74 @@ async fn used_action(db: &PgPool, encounter: Uuid) -> u32 {
     .await
     .unwrap();
     count.unwrap_or_default().try_into().unwrap()
+}
+
+fn reference(entry: &str, revision: i32) -> Value {
+    json!({"entryId":entry,"packId":"demo.form-test","packVersion":"1.0.0","revision":revision})
+}
+
+fn entry(id: &str, kind: &str, data: Value) -> Value {
+    json!({"id":id,"kind":kind,"source":"form-test","revision":1,"visibility":"public",
+        "translations":{"en":{"name":id,"description":"Synthetic test source."}},"data":data,"relations":[]})
+}
+
+async fn install_pack(db: &PgPool, table: &Table, entries: Vec<Value>) -> Uuid {
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(table.dm.id)
+        .execute(db)
+        .await
+        .unwrap();
+    let pack = json!({
+        "manifest":{"schemaVersion":1,"id":"demo.form-test","name":"Cambio di forma di prova",
+            "version":"1.0.0","sources":[{"id":"form-test","name":"Cambio di forma di prova","family":"demo","edition":"2024"}],
+            "languages":["en"],"dependencies":[]},
+        "entries":entries
+    });
+    let import = async |pack: &Value| {
+        let response = table
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/admin/catalog/install")
+                    .header(header::COOKIE, &table.dm.cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(pack.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap())
+    };
+    let mut invalid = pack.clone();
+    invalid["entries"][1]["data"]["transformation"]["reselection"]["targets"] = json!("invalid");
+    let (status, rejected) = import(&invalid).await;
+    assert_eq!(status, 422, "{rejected}");
+    assert!(
+        rejected["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == "/entries/1/data/transformation/reselection/targets"),
+        "{rejected}"
+    );
+    let (status, installed) = import(&pack).await;
+    assert_eq!(status, 200, "{installed}");
+    assert_eq!(installed["status"], "installed");
+    let release = serde_json::from_value(installed["releaseId"].clone()).unwrap();
+    let (status, catalog) = table
+        .request(
+            &table.dm,
+            Method::PUT,
+            "/catalog/lock",
+            Some(&json!({
+                "ruleset":"2024","releaseIds":[release],"expectedReleaseIds":[]
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{catalog}");
+    release
 }
