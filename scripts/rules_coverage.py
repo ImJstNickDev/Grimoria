@@ -154,7 +154,8 @@ def evaluate(obligation, entries, proofs, packs, artifact_root):
                       or proofs[proof_id].get("archives") != archives]
         if stage == "L4" and level == previous and required and not incomplete:
             fingerprints = {ref: entity_digest(exact_entry(entries, ref)) for ref in references}
-            kinds = {qualification(proofs[proof_id], obligation, entries, fingerprints, archives, artifact_root) for proof_id in required}
+            selected_archives = {f"{pack}@{version}": row["sha256"] for (pack, version), row in packs.items()}
+            kinds = {qualification(proofs[proof_id], obligation, entries, fingerprints, archives, artifact_root, selected_archives) for proof_id in required}
             if kinds != {"source-review", "qualification-run"}:
                 incomplete = required
         missing.extend(incomplete)
