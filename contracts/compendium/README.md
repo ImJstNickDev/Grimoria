@@ -131,6 +131,12 @@ Una concessione può dichiarare `ritualOnly: true`, `castWithSlots: false`, il b
 
 Una concessione 2024 può indicare `alwaysPrepared: true` anche con `targetChoice`. Il runtime offre la modalità rituale al livello base per gli incantesimi scelti che portano il contrassegno rituale nella revisione acquisita. L’uso gratuito, con i suoi eventuali benefici speciali, rimane disponibile separatamente. La modalità rituale utilizza componenti, concentrazione e bersagli ordinari. Per i privilegi che concedono esclusivamente un rituale resta valido `ritualOnly`.
 
+### Rimedi magici per le riduzioni
+
+Un incantesimo istantaneo a contatto senza concentrazione può dichiarare `spell.data.restoresReduction: {"version":1}`. La riduzione elenca i rimedi consentiti in `effect.data.restReduction.restorableByMagic`, con un `spell.target` univoco per ciascun incantesimo. Il Compendium risolve la relazione alla release esatta. Il campo `attestEquivalent: true` indica che la fonte ammette il rimedio per equivalenza. Il Dungeon Master ne registra il motivo. Le riduzioni che dipendono da una condizione usano il proprio profilo di scadenza.
+
+La dichiarazione può coesistere con `removesItemCurses` sullo stesso incantesimo. Il Dungeon Master seleziona una sola conseguenza per ciascun lancio confermato. I pack v1 senza queste dichiarazioni continuano a usare i propri profili.
+
 ### Creature evocate
 
 `data.summon` versione 1 è disponibile per incantesimi e oggetti magici. `statBlock` identifica un blocco `creature` o `npc` tramite `packId`, `packVersion`, `entryId` e `revision`. Il blocco deve essere presente nel catalogo adottato dalla campagna. Questo riferimento operativo può essere opzionale per il catalogo e resta vincolato alla versione dichiarata. Combat conserva lo snapshot e il riferimento effettivo di ciascuna partecipazione.

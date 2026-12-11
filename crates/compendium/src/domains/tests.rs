@@ -291,6 +291,68 @@ fn study_and_recovery_profiles_require_their_authoritative_sources() {
 }
 
 #[test]
+fn magic_reduction_remedies_require_a_unique_spell_and_an_independent_reduction() {
+    let reduction = json!({"restReduction":{
+        "version":1,"stat":"str","restoration":"manual",
+        "restorableByMagic":[
+            {"spell":{"target":"spell.lantern.touch"}},
+            {"spell":{"target":"spell.lantern.remedy"},"attestEquivalent":true}
+        ]
+    }});
+    assert!(validate_data("effect", &reduction, "/data").is_empty());
+    assert!(references(&reduction).contains(&(
+        "/restReduction/restorableByMagic/1/spell/target".into(),
+        "spell.lantern.remedy".into()
+    )));
+    let mut duplicate = reduction.clone();
+    duplicate["restReduction"]["restorableByMagic"][1]["spell"]["target"] =
+        json!("spell.lantern.touch");
+    assert!(
+        invalid("effect", &duplicate)
+            .iter()
+            .any(|error| error.code == "domain_value"
+                && error.path == "/data/restReduction/restorableByMagic/1/spell/target")
+    );
+    let mut wrong_kind = reduction.clone();
+    wrong_kind["restReduction"]["restorableByMagic"][1]["spell"]["target"] =
+        json!("effect.lantern.cloud");
+    invalid("effect", &wrong_kind);
+    for restoration in ["sourceConditionEnds", "longAfterSourceCondition"] {
+        let mut linked = reduction.clone();
+        linked["restReduction"]["restoration"] = json!(restoration);
+        linked["restReduction"]["blockingCondition"] = json!("poisoned");
+        linked["restReduction"]["blockingEffect"] = json!({"target":"effect.lantern.cloud"});
+        invalid("effect", &linked);
+    }
+}
+
+#[test]
+fn restorative_casts_require_an_instantaneous_touch_without_concentration() {
+    let mut spell = json!({"level":5,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"touch"},"components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},"concentration":false,
+        "removesItemCurses":{"version":1}
+    });
+    assert!(validate_data("spell", &spell, "/data").is_empty());
+    spell["restoresReduction"] = json!({"version":1});
+    assert!(validate_data("spell", &spell, "/data").is_empty());
+    spell.as_object_mut().unwrap().remove("removesItemCurses");
+    for (field, value) in [
+        ("range", json!({"kind":"distance","feet":30})),
+        (
+            "duration",
+            json!({"kind":"timed","amount":1,"unit":"minute"}),
+        ),
+        ("concentration", json!(true)),
+        ("restoresReduction", json!({"version":2})),
+    ] {
+        let mut invalid_spell = spell.clone();
+        invalid_spell[field] = value;
+        invalid("spell", &invalid_spell);
+    }
+}
+
+#[test]
 fn creature_action_profiles_validate_recovery_states_and_mythic_references() {
     let mut data = atlas()
         .entries

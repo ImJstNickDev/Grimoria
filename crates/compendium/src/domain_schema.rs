@@ -476,6 +476,19 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
     };
     operational::charges(&data["charges"], root, &mut report);
     operational::action_economy(&data["statBlock"], root, &mut report);
+    if let Some(remedies) = data["restReduction"]["restorableByMagic"].as_array() {
+        let mut targets = HashSet::new();
+        for (index, remedy) in remedies.iter().enumerate() {
+            if let Some(target) = remedy["spell"]["target"].as_str()
+                && !targets.insert(target)
+            {
+                report(
+                    format!("{root}/restReduction/restorableByMagic/{index}/spell/target"),
+                    "Ogni incantesimo può comparire una sola volta tra i rimedi della riduzione.",
+                );
+            }
+        }
+    }
     if let Some(asset) = data.pointer("/vtt/tokenAsset").and_then(Value::as_str)
         && !crate::archive::is_asset_path(asset)
     {

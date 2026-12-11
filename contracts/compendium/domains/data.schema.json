@@ -54,6 +54,30 @@
           },
           "additionalProperties": false
         },
+        "restorableByMagic": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["spell"],
+            "properties": {
+              "spell": {
+                "type": "object",
+                "required": ["target"],
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": ["spell"]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "attestEquivalent": {"const": true}
+            },
+            "additionalProperties": false
+          }
+        },
         "stat": {
           "enum": [
             "hpMaximum",
@@ -80,7 +104,8 @@
             "required": [
               "blockingCondition",
               "blockingEffect"
-            ]
+            ],
+            "not": {"required": ["restorableByMagic"]}
           },
           "else": {
             "not": {
@@ -4363,6 +4388,12 @@
           "$ref": "#/$defs/effectLifecycle"
         },
         "removesItemCurses": {"$ref": "#/$defs/removesItemCurses"},
+        "restoresReduction": {
+          "type": "object",
+          "required": ["version"],
+          "properties": {"version": {"const": 1}},
+          "additionalProperties": false
+        },
         "castEffectWindow": {"$ref": "#/$defs/castEffectWindow"},
         "castTargetLimit": {
           "$ref": "#/$defs/castTargetLimit"
@@ -4414,6 +4445,15 @@
           ],
           "minProperties": 2,
           "additionalProperties": false
+        }
+      },
+      "dependentSchemas": {
+        "restoresReduction": {
+          "properties": {
+            "range": {"properties": {"kind": {"const": "touch"}}},
+            "duration": {"properties": {"kind": {"const": "instantaneous"}}},
+            "concentration": {"const": false}
+          }
         }
       },
       "additionalProperties": false,
