@@ -96,6 +96,14 @@ pub(super) struct RecipientRow {
 }
 
 impl Cast {
+    pub(super) fn recipient_cap(&self) -> Option<usize> {
+        let limit = self.preview.pointer("/option/targetLimit")?;
+        if limit["kind"] != "recipients" {
+            return None;
+        }
+        limit["maximum"].as_u64()?.try_into().ok()
+    }
+
     fn concentration_id(&self) -> Result<Option<Uuid>> {
         serde_json::from_value(self.preview["concentrationAfter"].clone())
             .map_err(|_| Problem::internal())
@@ -433,8 +441,10 @@ async fn apply(
         None
     };
     let release = cast.spell_release_id.ok_or_else(stale)?;
+    let budget = recipients::Budget::read(&mut tx, id, &cast).await?;
     let mut receipt = match (input.character_id, input.encounter_id, input.participant_id) {
         (Some(character), None, None) => {
+            recipients::Budget::require(budget.as_ref(), "character", character)?;
             let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
             if sheet.revision != input.expected_revision
                 || !cast
@@ -470,6 +480,7 @@ async fn apply(
             json!({"effectId":meta.command_id,"revision":revision})
         }
         (None, Some(encounter), Some(participant)) => {
+            recipients::Budget::require(budget.as_ref(), "creature", participant)?;
             let recipients = cast.creatures(&mut tx, &actor, campaign, id).await?;
             if !recipients.iter().any(|r| {
                 r["encounterId"] == encounter.to_string()

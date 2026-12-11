@@ -10,6 +10,10 @@ Quando una circostanza si verifica al tavolo, il giocatore può attestarla. Un m
 
 Il giocatore può indicare sé stesso, un partecipante visibile o una descrizione del tavolo. Il Dungeon Master riceve un riepilogo privato, che raccoglie i risultati fisici man mano che arrivano. Il Dungeon Master applica danni, cure ed effetti con i rispettivi comandi. Un incantesimo con più bersagli può mantenere più effetti attraverso un’unica concentrazione.
 
+Una formula fisica può dichiarare un danno o una cura. Il server sceglie i dadi in base alla cerchia oppure al livello del personaggio e aggiunge il modificatore della fonte quando previsto. Il resoconto verifica il tipo del risultato, il totale e le facce dei dadi eventualmente comunicate. Attacchi, tiri salvezza e risultati contestuali seguono i propri campi.
+
+Un limite di destinatari fissato dalla fonte vale per la risoluzione dell’intero lancio. Le operazioni PF e di applicazione degli effetti rispettano i destinatari distinti già registrati anche quando Il Dungeon Master li identifica durante la risoluzione di un’area. Lo stesso destinatario può ricevere la cura, il danno o gli effetti pertinenti attraverso i rispettivi comandi. Il Dungeon Master conferma al tavolo quali bersagli erano nell’area, quali tiri sono riusciti e quanto applicare ai PF.
+
 ## Dal libro alla risoluzione
 
 1. Apri **Magia** sulla scheda e scegli l’incantesimo. Nel dettaglio trovi la fonte, le componenti, il tempo di lancio, la portata e la durata.

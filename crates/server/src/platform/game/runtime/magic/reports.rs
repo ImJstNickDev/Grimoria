@@ -32,34 +32,32 @@ pub(super) fn record(
     }
     let formula: Option<Roll> = serde_json::from_value(snapshot["option"]["formula"].clone())
         .map_err(|_| Problem::internal())?;
+    let roll_kind = formula.map(|formula| match formula.kind {
+        grimoria_compendium::magic::RollKind::Healing => "healing",
+        grimoria_compendium::magic::RollKind::Damage => "damage",
+    });
     let kind = report
         .result_kind
-        .clone()
-        .or_else(|| {
-            formula.map(|f| {
-                match f.kind {
-                    grimoria_compendium::magic::RollKind::Healing => "healing",
-                    grimoria_compendium::magic::RollKind::Damage => "damage",
-                }
-                .to_owned()
-            })
-        })
-        .unwrap_or_else(|| "quantity".to_owned());
+        .as_deref()
+        .or(roll_kind)
+        .unwrap_or("quantity");
     if !matches!(
-        kind.as_str(),
+        kind,
         "damage" | "healing" | "attackTotal" | "saveTotal" | "quantity"
     ) || report.missed && kind != "attackTotal"
+        || matches!(kind, "damage" | "healing")
+            && roll_kind.is_some_and(|expected| kind != expected)
     {
-        return Err(Problem::bad("Il tipo del risultato fisico non è valido."));
+        return Err(Problem::bad(
+            "Il tipo del risultato fisico non corrisponde al lancio.",
+        ));
     }
     if report.dice.len() > 1000 || report.dice.iter().any(|d| !d.valid()) {
         return Err(Problem::bad(
             "Controlla i valori naturali e le facce dei dadi fisici.",
         ));
     }
-    if let Some(f) =
-        formula.filter(|f| serde_json::to_value(f.kind).ok().is_some_and(|v| v == kind))
-    {
+    if let Some(f) = formula.filter(|_| roll_kind == Some(kind)) {
         let low = i32::from(f.count) + f.bonus;
         let high = i32::from(f.count) * i32::from(f.sides) + f.bonus;
         if !(low..=high).contains(&total)

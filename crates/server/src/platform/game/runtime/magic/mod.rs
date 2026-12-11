@@ -13,6 +13,7 @@ mod model;
 mod payment;
 mod preview;
 mod reactions;
+mod recipients;
 mod reports;
 pub(super) mod sentient;
 mod sources;

@@ -135,6 +135,7 @@ async fn view(
         let settled: Vec<Settlement> = sqlx::query_as("SELECT result_index,target_kind,target_id,amount,effective_amount,command_id FROM grimoria.magic_hit_point_results WHERE cast_id=$1")
             .bind(id).fetch_all(&mut *tx).await?;
         let wards = protections(&mut tx, id, &cast, None).await?;
+        let budget = recipients::Budget::read(&mut tx, id, &cast).await?;
         for (index, entry) in entries.iter().enumerate() {
             if !matches!(entry["kind"].as_str(), Some("healing" | "damage")) {
                 continue;
@@ -164,15 +165,17 @@ async fn view(
                     declared,
                     &Target::Person { id: s.token },
                     s.character_id == cast.character_id,
-                ) {
+                ) && recipients::Budget::permits(budget.as_ref(), "character", s.character_id)
+                {
                     targets.push(json!({"kind":"character","id":s.character_id,"revision":s.revision,"name":s.name,"settled":receipt("character",s.character_id),"damageProtection":protection("character",s.character_id)}));
                 }
             }
             for c in &creatures {
                 let id = uuid(&c["participantId"])?;
                 let token = uuid(&c["presentationId"])?;
-                if eligible(declared, &Target::Creature { id: token }, false)
-                    || eligible(declared, &Target::Creature { id }, false)
+                if (eligible(declared, &Target::Creature { id: token }, false)
+                    || eligible(declared, &Target::Creature { id }, false))
+                    && recipients::Budget::permits(budget.as_ref(), "creature", id)
                 {
                     targets.push(json!({"kind":"creature","id":id,"encounterId":c["encounterId"],"revision":c["expectedRevision"],"name":c["name"],"settled":receipt("creature",id),"damageProtection":protection("creature",id)}));
                 }
@@ -291,6 +294,8 @@ impl CastResultLink {
                 "Risolvi prima la reazione ai proiettili per questo destinatario."
             }));
         }
+        let budget = recipients::Budget::read(tx, self.cast_id, &cast).await?;
+        recipients::Budget::require(budget.as_ref(), recipient.kind(), recipient.id())?;
         let index = i32::from(self.result_index);
         if let Some(limit) = recipient_limit(targets) {
             let used:i64=sqlx::query_scalar("SELECT count(*) FROM grimoria.magic_hit_point_results WHERE cast_id=$1 AND result_index=$2")
