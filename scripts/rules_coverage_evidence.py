@@ -201,6 +201,14 @@ def observed_fact(frame, pointer, value):
             and value.strip().casefold() not in {"", "ok", "pass", "passed", "success", "true"})
 
 
+def contains_text(value, text):
+    if isinstance(value, dict):
+        return any(contains_text(item, text) for item in value.values())
+    if isinstance(value, list):
+        return any(contains_text(item, text) for item in value)
+    return value == text
+
+
 def http_frames_match(actual, expected):
     if set(actual) != {"id", "actor", "request", "response"}:
         return False
@@ -236,6 +244,15 @@ def http_checks_match(checks, frames, parameters):
                 return False
             if pointer.startswith("/response/body/") and observed_fact(frames[check["capture"]], pointer, value):
                 observations.add((check["capture"], pointer))
+        elif kind == "absent":
+            capture = frames[check["capture"]]
+            text = check["value"]
+            if (not pointer.startswith("/response/body/") or not 200 <= capture["response"]["status"] < 300
+                    or not isinstance(text, str) or not text.strip()):
+                return False
+            value = json_pointer(capture, pointer)
+            if not isinstance(value, (dict, list)) or contains_text(value, text):
+                return False
         elif kind in {"change", "unchanged"}:
             before, operation, after = (frames[check[key]] for key in ("before", "operation", "after"))
             if (not pointer.startswith("/response/body/") or before["request"] != after["request"]

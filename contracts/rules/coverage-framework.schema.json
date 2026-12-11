@@ -882,6 +882,35 @@
               "$ref": "#/$defs/id"
             },
             "kind": {
+              "const": "absent"
+            },
+            "capture": {
+              "$ref": "#/$defs/id"
+            },
+            "pointer": {
+              "type": "string",
+              "pattern": "^/response/body/"
+            },
+            "value": {
+              "$ref": "#/$defs/nonempty"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "kind",
+            "capture",
+            "pointer",
+            "value"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
               "const": "value"
             },
             "capture": {

@@ -152,6 +152,16 @@ class ParameterizedQualificationTests(unittest.TestCase):
         self.case["captures"][1]["query"] = None
         self.assertEqual(self.result()["level"], "L3")
 
+    def test_absence_reads_the_successful_response_collection(self):
+        self.case["checks"].append({"id": "no-choice", "kind": "absent", "capture": "after",
+                                    "pointer": "/response/body/choices", "value": "feature.foundry.recharge"})
+        self.trace["frames"][4]["response"]["body"]["choices"] = [{"entry": "feature.another"}]
+        self.assertEqual(self.result()["level"], "L4")
+        self.trace["frames"][4]["response"]["body"]["choices"].append({"entry": "feature.foundry.recharge"})
+        self.assertEqual(self.result()["level"], "L3")
+        self.trace["frames"][4]["response"]["body"]["choices"] = None
+        self.assertEqual(self.result()["level"], "L3")
+
     def test_interaction_requires_an_actual_check_and_an_exact_reference(self):
         self.obligation["interactions"] = ["foundry.interaction"]
         self.configuration["obligations"].append({**self.obligation, "id": "foundry.interaction", "interactions": [], "requirements": {}})
