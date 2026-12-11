@@ -1,4 +1,4 @@
-import type { ChoiceOption, ChoiceView, EntryRef, SpellPurpose } from '../api';
+import type { ChoiceOption, ChoiceView, EntryRef, ReplacementView, SpellPurpose } from '../api';
 
 export type SpellOption = ChoiceOption & {entry: EntryRef};
 export type SpellRank = number | null;
@@ -44,12 +44,12 @@ export function spellPools(choices: readonly ChoiceView[], key: (entry: EntryRef
       continue;
     }
     const id = choice.selectionTrack
-      ? JSON.stringify([key(choice.source), choice.selectionTrack])
+      ? JSON.stringify([key(choice.source), choice.selectionTrack, choice.spellSchoolChoice])
       : choice.id;
     if (!pools.has(id)) {
       pools.set(id, {
         id,
-        label: choice.spellPurpose ? purposeLabels[choice.spellPurpose] : choice.label,
+        label: choice.spellPurpose && !choice.spellSchoolChoice ? purposeLabels[choice.spellPurpose] : choice.label,
         purpose: choice.spellPurpose,
         source: choice.source,
         sourceName: choice.sourceName,
@@ -63,7 +63,8 @@ export function spellPools(choices: readonly ChoiceView[], key: (entry: EntryRef
 }
 
 export function poolCandidates(pool: SpellPool | undefined, choices: Record<string, string[]>,
-  allChoices: readonly ChoiceView[], key: (entry: EntryRef) => string) {
+  allChoices: readonly ChoiceView[], key: (entry: EntryRef) => string,
+  effectiveReference?: (choiceId: string, option: SpellOption) => EntryRef) {
   const candidates = new Map<string, PoolCandidate>();
   const track = pool?.choices[0]?.selectionTrack;
   const taken = new Set<string>();
@@ -73,7 +74,9 @@ export function poolCandidates(pool: SpellPool | undefined, choices: Record<stri
       if (choice.selectionTrack !== track || activeIds.has(choice.id)) continue;
       const selected = choices[choice.id] ?? [];
       for (const option of choice.options) {
-        if (option.entry && option.available && selected.includes(option.id)) taken.add(key(option.entry));
+        if (option.entry && option.available && selected.includes(option.id)) {
+          taken.add(key(effectiveReference?.(choice.id, {...option, entry: option.entry}) ?? option.entry));
+        }
       }
     }
   }
@@ -94,6 +97,15 @@ export function poolCandidates(pool: SpellPool | undefined, choices: Record<stri
     }
   }
   return candidates;
+}
+
+export function replacementOptions(rule: ReplacementView, choiceId: string, old: ChoiceOption) {
+  const restriction = rule.schoolRestriction;
+  const unrestricted = !restriction || restriction.unrestrictedCandidates[choiceId]?.includes(old.id);
+  return rule.options.filter(option =>
+    option.id !== old.id &&
+    (!option.entry || !old.entry || option.entry.entryId !== old.entry.entryId) &&
+    (unrestricted || restriction.eligibleOptions.includes(option.id)));
 }
 
 export function choiceQuota(choices: readonly ChoiceView[], selections: Record<string, string[]>) {

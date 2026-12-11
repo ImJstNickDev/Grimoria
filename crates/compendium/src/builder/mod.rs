@@ -267,6 +267,13 @@ pub enum SpellPurpose {
     Known,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpellSchoolChoice {
+    Restricted,
+    Unrestricted,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceView {
@@ -292,6 +299,8 @@ pub struct ChoiceView {
     pub selection_track: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_purpose: Option<SpellPurpose>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spell_school_choice: Option<SpellSchoolChoice>,
     pub min: usize,
     pub max: usize,
     pub options: Vec<ChoiceOptionView>,
@@ -373,8 +382,17 @@ pub struct ReplacementView {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_track: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub school_restriction: Option<ReplacementSchoolRestriction>,
     pub options: Vec<ChoiceOptionView>,
     pub candidates: Vec<ChoiceView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacementSchoolRestriction {
+    pub eligible_options: BTreeSet<String>,
+    pub unrestricted_candidates: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Clone, Debug, Serialize)]

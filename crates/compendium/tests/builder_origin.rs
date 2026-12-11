@@ -93,6 +93,110 @@ fn guided_eligibility_checks_the_source_edition_mechanics_and_provenance() {
 }
 
 #[test]
+fn omitted_placeholder_only_changes_the_new_species_revision() {
+    let placeholder = row(
+        "lineage",
+        "base",
+        json!({"parent": {"target": "species.origin.reef"}}),
+    );
+    let old = row(
+        "species",
+        "reef",
+        json!({
+            "choices": [{"id": "lineage", "min": 1, "max": 1, "options": [
+                {"id": "base", "entry": {"target": placeholder.reference.entry_id}}
+            ]}]
+        }),
+    );
+    let mut latest = old.clone();
+    latest.reference.pack_version = "1.1.0".into();
+    latest.reference.revision = 2;
+    latest.data = json!({});
+    let trait_entry = row("trait", "reed-walker", json!({}));
+    let base = row(
+        "lineage",
+        "inland-base",
+        json!({
+            "parent": {"target": "species.origin.reedfolk"},
+            "traits": [{"target": trait_entry.reference.entry_id}]
+        }),
+    );
+    let river = row(
+        "lineage",
+        "river",
+        json!({"parent": {"target": "species.origin.reedfolk"}}),
+    );
+    let inland = row(
+        "species",
+        "reedfolk",
+        json!({
+            "choices": [{"id": "lineage", "min": 1, "max": 1, "options": [
+                {"id": "base", "entry": {"target": base.reference.entry_id}},
+                {"id": "river", "entry": {"target": river.reference.entry_id}}
+            ]}]
+        }),
+    );
+    let mut catalog = vec![
+        old.clone(),
+        latest.clone(),
+        placeholder.clone(),
+        trait_entry.clone(),
+        base.clone(),
+        river,
+        inland.clone(),
+        row("class", "delver", json!({"hitDie":"d8"})),
+        modern_background(),
+    ];
+    let mut saved = character(&catalog, "reef", "scribe", 12);
+    let old_group = evaluate(&catalog, &saved)
+        .choices
+        .into_iter()
+        .find(|choice| choice.lineage)
+        .unwrap();
+    saved
+        .choices
+        .insert(old_group.id.clone(), vec!["base".into()]);
+    saved
+        .historical_references
+        .extend([old.reference.clone(), placeholder.reference.clone()]);
+    catalog[0].selectable = false;
+    catalog[2].selectable = false;
+    let replayed = evaluate(&catalog, &saved);
+    assert_eq!(replayed.retained_choices[&old_group.id], ["base"]);
+    assert!(replayed.references.contains(&placeholder.reference));
+
+    let current = BuilderInput {
+        species: Some(latest.reference),
+        choices: BTreeMap::new(),
+        historical_references: Default::default(),
+        ..saved
+    };
+    assert!(
+        evaluate(&catalog, &current)
+            .choices
+            .iter()
+            .all(|choice| !choice.lineage)
+    );
+
+    let mut selectable = BuilderInput {
+        species: Some(inland.reference),
+        ..current
+    };
+    let group = evaluate(&catalog, &selectable)
+        .choices
+        .into_iter()
+        .find(|choice| choice.lineage)
+        .unwrap();
+    assert_eq!(group.options.len(), 2);
+    selectable.choices.insert(group.id, vec!["base".into()]);
+    let evaluated = evaluate(&catalog, &selectable);
+    assert!(evaluated.grants.iter().any(|grant| {
+        grant.source == base.reference &&
+            matches!(&grant.benefit, Benefit::Entry {entry, ..} if entry == &trait_entry.reference)
+    }));
+}
+
+#[test]
 fn upgraded_supplement_keeps_its_choice_ids_and_exposes_a_standard_allocation() {
     let mut background = modern_background();
     background.edition = "2014".into();

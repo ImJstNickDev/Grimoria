@@ -4,7 +4,7 @@ use grimoria_compendium::{
     Relation,
     builder::{
         AbilityAssignment, AbilityMethod, Benefit, BuilderInput, CatalogEntry, ChoiceStep,
-        EntryRef, ReplacementInput, evaluate,
+        EntryRef, ReplacementInput, SpellSchoolChoice, evaluate, evaluate_advancement,
     },
 };
 use serde_json::{Value, json};
@@ -59,6 +59,243 @@ fn casting_track(name: &str, maximums: &[u8]) -> [CatalogEntry; 2] {
     let mut progression = track(&format!("progression.demo.{name}"), maximums);
     progression.data["resource"] = json!({"target": resource.reference.entry_id});
     [progression, resource]
+}
+
+#[test]
+fn school_exceptions_follow_the_acquired_slot_across_multiclass_levels_and_replacements() {
+    let keeper = entry(
+        "class.demo.keeper",
+        "demo.core",
+        json!({"hitDie": "d8", "levels": [{"level": 3, "subclasses": [{"target": "subclass.demo.indexer"}]}]}),
+    );
+    let indexer = entry(
+        "subclass.demo.indexer",
+        "demo.core",
+        json!({
+            "parent": {"target": keeper.reference.entry_id},
+            "levels": [{"level": 3}],
+            "spellcasting": {
+                "ability": "int",
+                "contribution": {"divisor": 3, "rounding": "down"},
+                "known": {"target": "progression.demo.known"},
+                "cantrips": {"target": "progression.demo.cantrips"},
+                "fixedCantrips": [{"target": "spell.demo.lantern"}],
+                "knownReplacement": true,
+                "knownRepertoire": {
+                    "schools": ["abjuration", "evocation"],
+                    "unrestricted": [{"level": 3, "count": 1}, {"level": 8, "count": 1}]
+                },
+                "list": {"class": {"target": "class.demo.scholar"}},
+                "slots": [
+                    {"level": 1, "progression": {"target": "progression.demo.slots"}},
+                    {"level": 2, "progression": {"target": "progression.demo.higher"}}
+                ]
+            }
+        }),
+    );
+    let scholar = entry("class.demo.scholar", "demo.core", json!({"hitDie": "d6"}));
+    let assigned = |name, rank, school| {
+        let mut row = spell(name, rank, &scholar);
+        row.data["school"] = json!(school);
+        row
+    };
+    let shield = assigned("spell.demo.shield", 1, "abjuration");
+    let flare = assigned("spell.demo.flare", 1, "evocation");
+    let ember = assigned("spell.demo.ember", 1, "evocation");
+    let seal = assigned("spell.demo.seal", 1, "abjuration");
+    let mask = assigned("spell.demo.mask", 1, "illusion");
+    let mirage = assigned("spell.demo.mirage", 1, "illusion");
+    let wall = assigned("spell.demo.wall", 2, "abjuration");
+    let mut lantern = assigned("spell.demo.lantern", 0, "illusion");
+    lantern.reference.pack_id = "demo.core".into();
+    let lamp = assigned("spell.demo.lamp", 0, "evocation");
+    let later_lamp = assigned("spell.demo.later-lamp", 0, "illusion");
+    let mut revised_scholar = scholar.clone();
+    revised_scholar.reference.pack_version = "2.0.0".into();
+    let mut revised_flare = flare.clone();
+    revised_flare.reference.pack_version = "2.0.0".into();
+    revised_flare
+        .dependencies
+        .insert("demo.core".into(), "2.0.0".into());
+    let mut catalog = vec![
+        keeper.clone(),
+        indexer.clone(),
+        scholar.clone(),
+        revised_scholar,
+        shield.clone(),
+        flare.clone(),
+        revised_flare.clone(),
+        ember.clone(),
+        seal.clone(),
+        mask.clone(),
+        mirage.clone(),
+        wall.clone(),
+        lantern.clone(),
+        lamp.clone(),
+        later_lamp.clone(),
+    ];
+    catalog.extend(casting_track("slots", &[0, 0, 2, 3, 3, 3, 4, 4]));
+    catalog.extend(casting_track("higher", &[0, 0, 0, 0, 0, 0, 2, 2]));
+    catalog.extend([
+        track("progression.demo.known", &[0, 0, 3, 4, 4, 4, 5, 6]),
+        track("progression.demo.cantrips", &[0, 0, 2, 2, 2, 2, 3, 3]),
+    ]);
+
+    let mut build = BuilderInput {
+        classes: [true, true, false, true, true, false, true, true, true, true]
+            .into_iter()
+            .map(|primary| if primary { &keeper } else { &scholar }.reference.clone())
+            .collect(),
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(&catalog, &build);
+    let subclass = initial.choices.iter().find(|row| row.subclass).unwrap();
+    build
+        .choices
+        .insert(subclass.id.clone(), vec![indexer.reference.key()]);
+    let result = evaluate(&catalog, &build);
+    let group = |level, school| {
+        result
+            .choices
+            .iter()
+            .find(|row| row.level == level && row.spell_school_choice == Some(school))
+            .unwrap()
+    };
+    use SpellSchoolChoice::{Restricted, Unrestricted};
+    let normal = group(4, Restricted);
+    let free = group(4, Unrestricted);
+    let later = group(5, Restricted);
+    let has = |group: &grimoria_compendium::builder::ChoiceView, entry: &CatalogEntry| {
+        group
+            .options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&entry.reference))
+    };
+    assert_eq!(
+        (normal.min, free.min, later.min, group(10, Unrestricted).min),
+        (2, 1, 1, 1)
+    );
+    assert!(!has(normal, &mask));
+    assert!(!has(normal, &wall));
+    assert!(!has(normal, &revised_flare));
+    assert!(has(free, &mask));
+    assert!(has(group(9, Restricted), &wall));
+    assert!(result.replacements.iter().all(|rule| rule.level != 6));
+    let initial_cantrips = result
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.level == 4 && row.label == "Trucchetti")
+        .unwrap();
+    let later_cantrips = result
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.level == 9 && row.label == "Trucchetti")
+        .unwrap();
+    assert_eq!((initial_cantrips.min, later_cantrips.min), (1, 1));
+    assert!(
+        initial_cantrips
+            .options
+            .iter()
+            .any(|option| option.id == lantern.reference.key() && !option.available)
+    );
+
+    build.choices.insert(
+        normal.id.clone(),
+        vec![shield.reference.key(), mask.reference.key()],
+    );
+    let invalid_gain = evaluate(&catalog, &build);
+    assert_eq!(
+        invalid_gain.retained_choices[&normal.id],
+        [shield.reference.key()]
+    );
+    build.choices.insert(
+        normal.id.clone(),
+        vec![shield.reference.key(), flare.reference.key()],
+    );
+    build
+        .choices
+        .insert(free.id.clone(), vec![mask.reference.key()]);
+    build
+        .choices
+        .insert(initial_cantrips.id.clone(), vec![lamp.reference.key()]);
+    build
+        .choices
+        .insert(later_cantrips.id.clone(), vec![later_lamp.reference.key()]);
+    build
+        .choices
+        .insert(later.id.clone(), vec![ember.reference.key()]);
+    build
+        .choices
+        .insert(group(9, Restricted).id.clone(), vec![wall.reference.key()]);
+    build.choices.insert(
+        group(10, Unrestricted).id.clone(),
+        vec![mask.reference.key()],
+    );
+    let first = result
+        .replacements
+        .iter()
+        .find(|rule| rule.level == 5)
+        .unwrap();
+    let second = result
+        .replacements
+        .iter()
+        .find(|rule| rule.level == 7)
+        .unwrap();
+    let replace = |choice_id: &str, old: &CatalogEntry, new: &CatalogEntry| ReplacementInput {
+        choice_id: choice_id.to_owned(),
+        old_option: old.reference.key(),
+        new_option: new.reference.key(),
+    };
+    build
+        .replacements
+        .insert(first.id.clone(), replace(&normal.id, &shield, &mirage));
+    let invalid = evaluate(&catalog, &build);
+    assert!(!invalid.retained_replacements.contains_key(&first.id));
+    assert!(
+        invalid
+            .issues
+            .iter()
+            .any(|issue| issue.path == first.id && issue.code == "invalid_replacement")
+    );
+    build
+        .replacements
+        .insert(first.id.clone(), replace(&free.id, &mask, &seal));
+    build
+        .replacements
+        .insert(second.id.clone(), replace(&first.id, &seal, &mirage));
+
+    let advanced = evaluate_advancement(&catalog, &build, 8);
+    assert_eq!(advanced.retained_replacements.len(), 2);
+    let rule = advanced
+        .replacements
+        .iter()
+        .find(|rule| rule.id == second.id)
+        .unwrap();
+    let restriction = rule.school_restriction.as_ref().unwrap();
+    assert!(restriction.unrestricted_candidates[&first.id].contains(&seal.reference.key()));
+    assert!(
+        !restriction
+            .eligible_options
+            .contains(&mirage.reference.key())
+    );
+    let repertoire = &advanced.spell_selection_tracks[normal.selection_track.as_ref().unwrap()];
+    assert_eq!(repertoire.len(), 6);
+    assert!(repertoire.contains(&mirage.reference));
+    assert!(repertoire.contains(&mask.reference));
+    assert!(!repertoire.contains(&seal.reference));
+    assert!(advanced.references.contains(&seal.reference));
+    let cantrips =
+        &advanced.spell_selection_tracks[initial_cantrips.selection_track.as_ref().unwrap()];
+    assert_eq!(cantrips.len(), 3);
+    assert!(cantrips.contains(&lantern.reference));
+    assert_eq!(
+        advanced
+            .granted_spells
+            .iter()
+            .filter(|spell| spell.entry == lantern.reference)
+            .count(),
+        1
+    );
 }
 
 #[test]

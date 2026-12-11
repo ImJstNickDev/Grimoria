@@ -80,3 +80,46 @@ fn always_prepared_grants_require_spell_targets_and_class_owners() {
     grant["preparedFor"]["target"] = json!("spell.demo.light");
     assert!(!validate_data("class", &class, "/data").is_empty());
 }
+
+#[test]
+fn school_repertoires_require_typed_tracks_and_ordered_exceptions() {
+    let mut definition = json!({
+        "parent": {"target": "class.demo.keeper"},
+        "levels": [{"level": 3}],
+        "spellcasting": {
+            "cantrips": {"target": "progression.demo.cantrips"},
+            "fixedCantrips": [{"target": "spell.demo.light"}],
+            "known": {"target": "progression.demo.known"},
+            "knownReplacement": true,
+            "knownRepertoire": {
+                "schools": ["abjuration", "evocation"],
+                "unrestricted": [{"level": 3, "count": 1}, {"level": 8, "count": 1}]
+            },
+            "list": {"class": {"target": "class.demo.scholar"}},
+            "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
+        }
+    });
+    let errors = validate_data("subclass", &definition, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(references(&definition).contains(&(
+        "/spellcasting/fixedCantrips/0/target".to_owned(),
+        "spell.demo.light".to_owned(),
+    )));
+
+    let repertoire = &mut definition["spellcasting"]["knownRepertoire"];
+    repertoire["unrestricted"][1]["level"] = json!(3);
+    let errors = validate_data("subclass", &definition, "/data");
+    assert_eq!(
+        errors[0].path,
+        "/data/spellcasting/knownRepertoire/unrestricted/1/level"
+    );
+    definition["spellcasting"]["knownRepertoire"]["unrestricted"][1]["level"] = json!(8);
+    definition["spellcasting"]["knownRepertoire"]["schools"][0] = json!("foreign");
+    assert!(!validate_data("subclass", &definition, "/data").is_empty());
+    definition["spellcasting"]["knownRepertoire"]["schools"][0] = json!("abjuration");
+    definition["spellcasting"]
+        .as_object_mut()
+        .unwrap()
+        .remove("known");
+    assert!(!validate_data("subclass", &definition, "/data").is_empty());
+}

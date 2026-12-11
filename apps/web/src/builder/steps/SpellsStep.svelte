@@ -6,7 +6,7 @@
   import ChoiceTree from './ChoiceTree.svelte';
   import EntryDetails from './EntryDetails.svelte';
   import {
-    changeSpellSelection, choiceQuota, compareSpellRanks, eligibleSpellOptions, poolCandidates,
+    changeSpellSelection, choiceQuota, compareSpellRanks, eligibleSpellOptions, poolCandidates, replacementOptions,
     spellPools, spellRankLabel, type SpellOption, type SpellRank,
   } from './spell-picker';
   import type { StepProps } from '../step-types';
@@ -48,12 +48,14 @@
   const activeReplacement = $derived(active?.kind === 'replacement'
     ? spellReplacements.find(rule => rule.id === active?.id) : undefined);
   const currentOriginal = $derived(activeReplacement ? findOriginal(activeReplacement) : undefined);
-  const activeCandidates = $derived(poolCandidates(activePool, input.choices, spellChoices, referenceKey));
+  const activeCandidates = $derived(poolCandidates(activePool, input.choices, spellChoices, referenceKey,
+    (choiceId, option) => effectiveSpell(choiceId, option).entry));
   const available = $derived(activePool
     ? [...activeCandidates.values()]
         .filter(row => !targetGroup || row.groups.some(group => group.id === targetGroup))
         .map(row => row.option)
-    : activeReplacement && currentOriginal ? replacementOptions(activeReplacement, currentOriginal.option.entry.entryId) : []);
+    : activeReplacement && currentOriginal
+      ? replacementOptions(activeReplacement, currentOriginal.choice.id, currentOriginal.option) : []);
   const eligible = $derived(eligibleSpellOptions(available, query));
   const pickerRanks = $derived([...new Set(eligible.map(option => option.spellLevel ?? null))].sort(compareSpellRanks));
   const chosenReplacement = $derived(activeReplacement ? input.replacements?.[activeReplacement.id]?.newOption : undefined);
@@ -170,10 +172,6 @@
     const saved = input.replacements?.[rule.id];
     const key = saved ? candidateKey(saved.choiceId, saved.oldOption) : originals[rule.id];
     return originalsFor(rule).find(option => option.key === key);
-  }
-
-  function replacementOptions(rule: ReplacementView, oldEntryId: string) {
-    return eligibleSpellOptions(rule.options).filter(option => option.entry.entryId !== oldEntryId);
   }
 
   function changeReplacement(id: string, next?: ChoiceReplacement) {
@@ -348,7 +346,7 @@
 {#each spellReplacements as rule, index (rule.id)}
   {@const original = findOriginal(rule)}
   {@const value = input.replacements?.[rule.id]}
-  {@const replacement = original && replacementOptions(rule, original.option.entry.entryId).find(option => option.id === value?.newOption)}
+  {@const replacement = original && eligibleSpellOptions(replacementOptions(rule, original.choice.id, original.option)).find(option => option.id === value?.newOption)}
   <fieldset class="spell-group">
     <legend>{replaceLabel}</legend>
     <div class="spell-group-heading">

@@ -9,8 +9,8 @@ use super::stats::{self, ClassStatsInput, ProgressionStatsInput};
 use super::{
     AlwaysPreparedSpell, AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult,
     Catalog, CatalogEntry, ChoiceOptionView, ChoiceStep, ChoiceView, ClassLevel, Diagnostic,
-    EntryRef, GrantOrigin, GrantedSpell, Modifier, OriginRules, ReplacementInput, ReplacementView,
-    SpellPurpose,
+    EntryRef, GrantOrigin, GrantedSpell, Modifier, OriginRules, ReplacementInput,
+    ReplacementSchoolRestriction, ReplacementView, SpellPurpose, SpellSchoolChoice,
 };
 use super::{dynamic_choices, origin, progression};
 
@@ -30,6 +30,7 @@ struct Group {
     selection: Option<proficiencies::Selection>,
     selection_track: Option<String>,
     spell_purpose: Option<SpellPurpose>,
+    spell_school_choice: Option<SpellSchoolChoice>,
     label: Option<String>,
     step: Option<ChoiceStep>,
     equipment: Option<bool>,
@@ -104,6 +105,7 @@ struct SelectedOption<'a> {
     origin: SelectionOrigin,
     option_id: String,
     entry: &'a CatalogEntry,
+    unrestricted_school: bool,
 }
 
 #[derive(Clone)]
@@ -1367,6 +1369,7 @@ impl<'a> Evaluation<'a> {
                 let source = choice.source;
                 let id = choice.id.clone();
                 let track = choice.rule.selection_track.clone();
+                let school_choice = choice.rule.spell_school_choice;
                 let presentation = choice.presentation;
                 let proficiency_owners = choice.proficiency_owners.clone();
                 let mut selections: Vec<_> = ids.iter().collect();
@@ -1423,6 +1426,8 @@ impl<'a> Evaluation<'a> {
                                     origin: SelectionOrigin::Choice(index),
                                     option_id: option.id,
                                     entry,
+                                    unrestricted_school: school_choice
+                                        == Some(SpellSchoolChoice::Unrestricted),
                                 });
                             }
                             // Install the selected option before evaluating another option, to make
@@ -1436,10 +1441,22 @@ impl<'a> Evaluation<'a> {
                                 }
                             }
                         } else if let Some(entry) = self.option_target(source, &option) {
+                            // Keep the spell in its repertoire until the level that replaces it.
+                            // Its effects are suppressed for the resulting sheet.
+                            if school_choice.is_some()
+                                && let Some(track) = &track
+                            {
+                                self.tracks
+                                    .entry(track.clone())
+                                    .or_default()
+                                    .insert(entry.reference.clone());
+                            }
                             self.selected.push(SelectedOption {
                                 origin: SelectionOrigin::Choice(index),
                                 option_id: option.id,
                                 entry,
+                                unrestricted_school: school_choice
+                                    == Some(SpellSchoolChoice::Unrestricted),
                             });
                         }
                         changed = true;
@@ -1556,6 +1573,7 @@ impl<'a> Evaluation<'a> {
             } else {
                 None
             },
+            spell_school_choice: choice.rule.spell_school_choice,
             selection_track: choice.rule.selection_track.clone(),
             step: choice.presentation.step,
             subclass: choice.subclass,
@@ -1741,6 +1759,7 @@ impl<'a> Evaluation<'a> {
                     source: view.source.clone(),
                     source_name: view.source_name.clone(),
                     spell_purpose: None,
+                    spell_school_choice: None,
                     label: "Sostituzione".to_owned(),
                     selection_track: view.selection_track.clone(),
                     step: if view.kind == "spell" {
@@ -1795,6 +1814,15 @@ impl<'a> Evaluation<'a> {
     ) {
         for declaration in std::mem::take(&mut self.declarations) {
             let candidates = self.replacement_candidates(&declaration, consumed);
+            let track = declaration.rule["selectionTrack"].as_str();
+            let known_track = format!(
+                "{}/{}",
+                declaration.source.reference.key(),
+                dynamic_choices::KNOWN_SELECTION
+            );
+            let repertoire = (track == Some(known_track.as_str()))
+                .then(|| dynamic_choices::KnownRepertoire::for_source(declaration.source))
+                .flatten();
             let views = candidates
                 .iter()
                 .map(|(index, selected)| {
@@ -1818,8 +1846,37 @@ impl<'a> Evaluation<'a> {
                                 || self.input.historical_references.contains(&entry.reference)
                         })
                 })
-                .map(|option| self.option_view(declaration.source, &option, &declaration.id, false))
                 .collect::<Vec<_>>();
+            let school_restriction = repertoire.as_ref().map(|repertoire| {
+                let eligible_options = options
+                    .iter()
+                    .filter(|option| {
+                        self.option_target(declaration.source, option)
+                            .is_some_and(|entry| repertoire.admits_school(entry))
+                    })
+                    .map(|option| option.id.clone())
+                    .collect();
+                let unrestricted_candidates = candidates
+                    .iter()
+                    .filter_map(|(origin, options)| {
+                        let unrestricted: BTreeSet<_> = options
+                            .iter()
+                            .filter(|option| option.unrestricted_school)
+                            .map(|option| option.option_id.clone())
+                            .collect();
+                        (!unrestricted.is_empty())
+                            .then(|| (self.selected_origin(*origin).0.to_owned(), unrestricted))
+                    })
+                    .collect();
+                ReplacementSchoolRestriction {
+                    eligible_options,
+                    unrestricted_candidates,
+                }
+            });
+            let options = options
+                .iter()
+                .map(|option| self.option_view(declaration.source, option, &declaration.id, false))
+                .collect();
             let replacement_index = self.replacement_views.len();
             self.replacement_views.push(ReplacementView {
                 id: declaration.id.clone(),
@@ -1828,9 +1885,8 @@ impl<'a> Evaluation<'a> {
                 source_name: (declaration.rule["kind"] == "spell")
                     .then(|| declaration.source.name.clone()),
                 kind: declaration.rule["kind"].as_str().unwrap_or("").to_owned(),
-                selection_track: declaration.rule["selectionTrack"]
-                    .as_str()
-                    .map(str::to_owned),
+                selection_track: track.map(str::to_owned),
+                school_restriction,
                 options,
                 candidates: views,
             });
@@ -1844,11 +1900,14 @@ impl<'a> Evaluation<'a> {
                 options
                     .iter()
                     .find(|option| option.option_id == replacement.old_option)
-                    .map(|row| row.entry)
             });
             let option = old
                 .and_then(|old| {
-                    progression::replacement_option(&declaration.rule, old, &replacement.new_option)
+                    progression::replacement_option(
+                        &declaration.rule,
+                        old.entry,
+                        &replacement.new_option,
+                    )
                 })
                 .and_then(|row| serde_json::from_value::<OptionRule>(row.clone()).ok());
             let (Some(old), Some(option)) = (old, option) else {
@@ -1859,6 +1918,19 @@ impl<'a> Evaluation<'a> {
                 ));
                 continue;
             };
+            if let Some(repertoire) = &repertoire
+                && !old.unrestricted_school
+                && !self
+                    .option_target(declaration.source, &option)
+                    .is_some_and(|spell| repertoire.admits_school(spell))
+            {
+                self.issues.push(issue(
+                    &declaration.id,
+                    "invalid_replacement",
+                    "La sostituzione deve appartenere a una delle scuole ammesse.",
+                ));
+                continue;
+            }
             let issues = self.option_issues(declaration.source, &option, &declaration.id, false);
             if !issues.is_empty() {
                 self.issues.extend(issues);
@@ -1867,6 +1939,8 @@ impl<'a> Evaluation<'a> {
             let suppressed = self
                 .suppressed
                 .contains(&(declaration.id.clone(), option.id.clone()));
+            let previous = old.entry;
+            let unrestricted_school = old.unrestricted_school;
             let acquired = if suppressed {
                 self.option_target(declaration.source, &option)
             } else {
@@ -1874,11 +1948,18 @@ impl<'a> Evaluation<'a> {
                     declaration.source,
                     &option,
                     &declaration.id,
-                    declaration.rule["selectionTrack"].as_str(),
+                    track,
                     declaration.rule["kind"] == "spell",
                 )
             };
             if let Some(acquired) = acquired {
+                if repertoire.is_some()
+                    && let Some(track) = track
+                {
+                    let members = self.tracks.entry(track.to_owned()).or_default();
+                    members.remove(&previous.reference);
+                    members.insert(acquired.reference.clone());
+                }
                 consumed.insert((
                     replacement.choice_id.clone(),
                     replacement.old_option.clone(),
@@ -1887,16 +1968,17 @@ impl<'a> Evaluation<'a> {
                     origin: SelectionOrigin::Replacement(replacement_index),
                     option_id: option.id,
                     entry: acquired,
+                    unrestricted_school,
                 });
                 self.retained_replacements
                     .insert(declaration.id.clone(), replacement.clone());
                 self.references
-                    .extend([old.reference.clone(), acquired.reference.clone()]);
+                    .extend([previous.reference.clone(), acquired.reference.clone()]);
                 self.applied_replacements.push(AppliedReplacement {
                     id: declaration.id,
                     source: declaration.source.reference.clone(),
                     level: declaration.level,
-                    removed: old.reference.clone(),
+                    removed: previous.reference.clone(),
                     acquired: acquired.reference.clone(),
                 });
                 self.round(first_choice);
@@ -1916,6 +1998,25 @@ impl<'a> Evaluation<'a> {
 
         self.references
             .extend(class_progressions(self.catalog, owner).into_iter().cloned());
+        if !dynamic_choices::valid_known_gain(self.catalog, owner, class_level) {
+            self.issues.push(invalid_rule(scope));
+        }
+        for cantrip in dynamic_choices::fixed_cantrips(self.catalog, owner, class_level) {
+            let Some(cantrip) = cantrip else {
+                self.issues.push(invalid_rule(scope));
+                continue;
+            };
+            let track = format!(
+                "{}/{}",
+                owner.reference.key(),
+                dynamic_choices::CANTRIP_SELECTION
+            );
+            self.tracks
+                .entry(track)
+                .or_default()
+                .insert(cantrip.reference.clone());
+            self.add_target(owner, cantrip, scope, 1, false, false);
+        }
         let mut preparation = None;
         for definition in class_choices(self.catalog, owner, class_level) {
             if definition["id"] == PREPARED_SELECTION {

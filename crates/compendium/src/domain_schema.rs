@@ -397,6 +397,19 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
                 }
             }
         }
+        if let Some(gains) = node["spellcasting"]["knownRepertoire"]["unrestricted"].as_array() {
+            for (index, pair) in gains.windows(2).enumerate() {
+                if pair[0]["level"].as_u64() >= pair[1]["level"].as_u64() {
+                    report(
+                        format!(
+                            "{path}/spellcasting/knownRepertoire/unrestricted/{}/level",
+                            index + 1
+                        ),
+                        "I livelli delle eccezioni devono essere univoci e in ordine crescente.",
+                    );
+                }
+            }
+        }
         if let (Some(min), Some(max)) = (node["min"].as_f64(), node["max"].as_f64())
             && (min > max
                 || node["options"]

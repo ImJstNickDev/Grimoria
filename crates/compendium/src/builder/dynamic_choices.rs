@@ -1,12 +1,50 @@
 //! Choices whose candidates come from a typed catalog selection rather than a fixed list.
 use std::collections::BTreeSet;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Catalog, CatalogEntry, EntryRef, SpellPurpose, progression};
+use super::{Catalog, CatalogEntry, EntryRef, SpellPurpose, SpellSchoolChoice, progression};
 
+pub(super) const KNOWN_SELECTION: &str = "spells-known";
+pub(super) const CANTRIP_SELECTION: &str = "spell-cantrips";
 pub(super) const PREPARED_SELECTION: &str = "spells-prepared";
 pub(super) const PREPARATION_REFILL: &str = "spells-preparation-refill";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct KnownRepertoire {
+    schools: BTreeSet<String>,
+    #[serde(default)]
+    unrestricted: Vec<UnrestrictedGain>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnrestrictedGain {
+    level: u8,
+    count: u64,
+}
+
+impl KnownRepertoire {
+    pub(super) fn for_source(owner: &CatalogEntry) -> Option<Self> {
+        let declaration = owner.data.pointer("/spellcasting/knownRepertoire")?;
+        serde_json::from_value(declaration.clone()).ok()
+    }
+
+    fn unrestricted_gain(&self, class_level: u8) -> u64 {
+        self.unrestricted
+            .iter()
+            .find(|gain| gain.level == class_level)
+            .map_or(0, |gain| gain.count)
+    }
+
+    pub(super) fn admits_school(&self, entry: &CatalogEntry) -> bool {
+        entry.data["school"]
+            .as_str()
+            .is_some_and(|school| self.schools.contains(school))
+    }
+}
 
 pub(super) fn spell_level(entry: &CatalogEntry) -> Option<u8> {
     if entry.kind == "spell" {
@@ -66,6 +104,57 @@ fn track_maximum(
     target(catalog, owner, reference)
         .filter(|entry| entry.kind == "progression")
         .map_or(0, |track| progression_maximum(track, class_level))
+}
+
+fn track_gain(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    reference: &Value,
+    class_level: u8,
+) -> u64 {
+    track_maximum(catalog, owner, reference, class_level).saturating_sub(track_maximum(
+        catalog,
+        owner,
+        reference,
+        class_level.saturating_sub(1),
+    ))
+}
+
+pub(super) fn valid_known_gain(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    class_level: u8,
+) -> bool {
+    let casting = &owner.data["spellcasting"];
+    if casting.get("knownRepertoire").is_none() {
+        return true;
+    }
+    let gain = track_gain(catalog, owner, &casting["known"], class_level);
+    KnownRepertoire::for_source(owner)
+        .is_some_and(|repertoire| repertoire.unrestricted_gain(class_level) <= gain)
+}
+
+pub(super) fn fixed_cantrips<'a>(
+    catalog: &Catalog<'a>,
+    owner: &CatalogEntry,
+    class_level: u8,
+) -> Vec<Option<&'a CatalogEntry>> {
+    let casting = &owner.data["spellcasting"];
+    let cantrips = &casting["cantrips"];
+    let first_gain = track_maximum(catalog, owner, cantrips, class_level) > 0
+        && track_maximum(catalog, owner, cantrips, class_level.saturating_sub(1)) == 0;
+    if first_gain
+        && rows(casting, "fixedCantrips").count() as u64
+            > track_gain(catalog, owner, cantrips, class_level)
+    {
+        return vec![None];
+    }
+    rows(casting, "fixedCantrips")
+        .filter(move |_| first_gain)
+        .map(|reference| {
+            target(catalog, owner, reference).filter(|row| spell_level(row) == Some(0))
+        })
+        .collect()
 }
 
 fn spell_ceiling(
@@ -267,6 +356,21 @@ fn spell_options(
         .collect()
 }
 
+fn spell_group(
+    id: &str,
+    label: &str,
+    count: u64,
+    options: Vec<Value>,
+    track: &str,
+    purpose: SpellPurpose,
+) -> Value {
+    let mut choice = group(id, label, count, options);
+    choice["step"] = json!("spells");
+    choice["spellPurpose"] = json!(purpose);
+    choice["selectionTrack"] = json!(track);
+    choice
+}
+
 fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -> Vec<Value> {
     let Some(declaration) = owner.data.get("spellcasting") else {
         return Vec::new();
@@ -274,13 +378,13 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
     let fields = [
         (
             "known",
-            "spells-known",
+            KNOWN_SELECTION,
             "Incantesimi conosciuti",
             SpellPurpose::Known,
         ),
         (
             "cantrips",
-            "spell-cantrips",
+            CANTRIP_SELECTION,
             "Trucchetti",
             SpellPurpose::Cantrips,
         ),
@@ -301,9 +405,12 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
         .into_iter()
         .filter_map(|(field, id, label, purpose)| {
             let reference = &declaration[field];
-            let current = track_maximum(catalog, owner, reference, class_level);
-            let prior = track_maximum(catalog, owner, reference, class_level.saturating_sub(1));
-            let count = current.saturating_sub(prior);
+            let mut count = track_gain(catalog, owner, reference, class_level);
+            if field == "cantrips"
+                && track_maximum(catalog, owner, reference, class_level.saturating_sub(1)) == 0
+            {
+                count = count.saturating_sub(rows(declaration, "fixedCantrips").count() as u64);
+            }
             (count > 0).then_some((id, label, purpose, count))
         })
         .collect();
@@ -313,9 +420,45 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
     let spells = spell_list(catalog, owner, &declaration["list"]);
     let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
     let scope = owner.reference.key();
+    let repertoire = KnownRepertoire::for_source(owner);
     let mut choices = Vec::new();
     for (id, label, purpose, count) in gains {
         let track = format!("{scope}/{id}");
+        if purpose == SpellPurpose::Known
+            && let Some(repertoire) = &repertoire
+        {
+            let unrestricted = repertoire.unrestricted_gain(class_level).min(count);
+            if count > unrestricted {
+                let restricted = spells
+                    .iter()
+                    .copied()
+                    .filter(|spell| repertoire.admits_school(spell))
+                    .collect::<Vec<_>>();
+                let mut choice = spell_group(
+                    id,
+                    "Incantesimi delle scuole ammesse",
+                    count - unrestricted,
+                    spell_options(&restricted, 1..=ceiling, &track, None, false),
+                    &track,
+                    purpose,
+                );
+                choice["spellSchoolChoice"] = json!(SpellSchoolChoice::Restricted);
+                choices.push(choice);
+            }
+            if unrestricted > 0 {
+                let mut choice = spell_group(
+                    "spells-known-any-school",
+                    "Incantesimi di qualsiasi scuola",
+                    unrestricted,
+                    spell_options(&spells, 1..=ceiling, &track, None, false),
+                    &track,
+                    purpose,
+                );
+                choice["spellSchoolChoice"] = json!(SpellSchoolChoice::Unrestricted);
+                choices.push(choice);
+            }
+            continue;
+        }
         let book = (purpose == SpellPurpose::Prepared && declaration.get("spellbook").is_some())
             .then(|| format!("{scope}/spellbook"));
         let ranks = if purpose == SpellPurpose::Cantrips {
@@ -330,11 +473,7 @@ fn spell_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, class_level: u8) -
             book.as_deref(),
             purpose == SpellPurpose::Prepared,
         );
-        let mut choice = group(id, label, count, options);
-        choice["step"] = json!("spells");
-        choice["spellPurpose"] = json!(purpose);
-        choice["selectionTrack"] = json!(track);
-        choices.push(choice);
+        choices.push(spell_group(id, label, count, options, &track, purpose));
     }
     choices
 }
@@ -346,7 +485,7 @@ pub(crate) fn spell_replacements(
 ) -> Vec<Value> {
     let declaration = &owner.data["spellcasting"];
     let (progression, selection) = if declaration["knownReplacement"] == true {
-        ("known", "spells-known")
+        ("known", KNOWN_SELECTION)
     } else if declaration["preparedReplacement"] == true {
         ("prepared", PREPARED_SELECTION)
     } else {
@@ -364,7 +503,13 @@ pub(crate) fn spell_replacements(
     let book = declaration
         .get("spellbook")
         .map(|_| format!("{scope}/spellbook"));
-    let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref(), true);
+    let options = spell_options(
+        &spells,
+        1..=ceiling,
+        &track,
+        book.as_deref(),
+        selection == PREPARED_SELECTION,
+    );
     vec![json!({
         "id": selection,
         "kind": "spell",

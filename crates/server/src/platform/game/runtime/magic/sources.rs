@@ -52,7 +52,10 @@ fn spell_access(
 
 fn selected_known(report: &Value, source: &EntryRef, spell: &EntryRef) -> bool {
     resources::rows(&report["choices"]).any(|choice| {
+        // A tracked choice is historical after a replacement. Only its current
+        // track can authorize the spell. Older untracked lists use this fallback.
         if !matches!(choice["spellPurpose"].as_str(), Some("cantrips" | "known"))
+            || choice["selectionTrack"].is_string()
             || resources::read_reference(&choice["source"]).as_ref() != Some(source)
         {
             return false;
@@ -66,6 +69,39 @@ fn selected_known(report: &Value, source: &EntryRef, spell: &EntryRef) -> bool {
                     .any(|selected| selected == &option["id"])
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn historical_choice_is_only_a_fallback_for_untracked_known_spells() {
+        let reference = |entry_id: &str| EntryRef {
+            entry_id: entry_id.to_owned(),
+            pack_id: "demo".to_owned(),
+            pack_version: "1.0.0".to_owned(),
+            revision: 1,
+        };
+        let source = reference("subclass.demo.indexer");
+        let spell = reference("spell.demo.lantern");
+        let mut report = json!({
+            "choices": [{
+                "id": "early-spells",
+                "spellPurpose": "known",
+                "source": source,
+                "selectionTrack": format!("{}/spells-known", source.key()),
+                "options": [{"id": "lantern", "entry": spell}]
+            }],
+            "retainedChoices": {"early-spells": ["lantern"]}
+        });
+        assert!(!selected_known(&report, &source, &spell));
+        report["choices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("selectionTrack");
+        assert!(selected_known(&report, &source, &spell));
+    }
 }
 
 struct Access {
