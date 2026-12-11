@@ -51,6 +51,12 @@ Il Dungeon Master prepara una sequenza lineare nella Libreria e pubblica una rev
 
 La milestone 28 seleziona #99, #100, #103, #384, #385, #420 e #454 dalla Development Pool. La dashboard offline (#458) e la qualifica integrata (#459) completano la selezione. La pubblicazione richiede la qualifica dell’infrastruttura e dei comportamenti abilitati. La release consegna il censimento incrementale, i pack versionati, l’aggregato verificato e le evidenze per obbligo. Il completamento del censimento di Magia e Condizioni prosegue nella #457, nella Development Pool. La #387 mantiene i criteri di conclusione del ciclo, compresa la parità regolamentare qualificata del corpus concordato. [Contratto funzionale](magic-conditions.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
 
+## Selezione v0.5.11 · Rules Parity
+
+La v0.5.11 assume il criterio di chiusura della #387 come requisito di pubblicazione. Il corpus iniziale comprende i quattordici archivi del lock Z8. La fotografia v0.5.10 censisce 15.742 obblighi, di cui 15.741 applicabili e sei qualificati L4. Restano 9.388 voci della coda da esaminare. Le decisioni del riesame precedente conservano il loro perimetro documentato. Il denominatore complessivo rimane indeterminato. [Aggregato v0.5.10](../contracts/rules/coverage-v0510.aggregate.json)
+
+La #457 comprende il censimento. Le famiglie iniziali riguardano Builder e varianti (#361, #468), risorse e riposi (#421–#425), creature e combattimento (#453, #455, #461, #466), oggetti (#456, #462, #465, #467), soppressioni e trasformazioni (#463, #464). La qualifica integrata verifica le interazioni, i percorsi con dado fisico, le migrazioni dalla v0.5.10 e le prove indipendenti per revisione e digest. Le fotografie, le attestazioni puntuali e i pack rimangono nel repository privato. [Milestone v0.5.11](https://github.com/ImJstNickDev/Grimoria/milestone/29) · [Qualifica integrata #469](https://github.com/ImJstNickDev/Grimoria/issues/469)
+
 ## Contratti trasversali
 
 - Tutti i dadi sono fisici. Il giocatore sceglie azioni e bersagli e risolve gli attacchi al tavolo. Il Dungeon Master decide esiti, eccezioni e danni applicati. La scheda rende consultabili armi e maestrie. La futura [economia del turno](#combattimento) può tracciare azione, azione bonus e reazione.
