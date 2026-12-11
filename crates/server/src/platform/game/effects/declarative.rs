@@ -223,6 +223,7 @@ pub(in crate::platform) fn attach_activation(
         concentration: false,
         concentration_id: None,
         declared_modifiers: vec![],
+        summon_resistance: None,
         condition: None,
         duration,
         item_control: None,

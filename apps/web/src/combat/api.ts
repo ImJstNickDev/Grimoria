@@ -1,3 +1,4 @@
+import type { DamageType } from '../game/hp-model';
 import { campaignPath } from '../campaigns/api';
 import { ApiError, api, errorMessage } from '../ui/api';
 import type { CombatView, Encounter, LogEvent } from './model';
@@ -27,6 +28,7 @@ type SummonSource = {
   characterId: string;
   name: string;
   rangeFeet: number;
+  requiresVisibleSpace?: boolean;
   initiative: 'independent' | 'withController' | 'afterController';
 };
 export type SummonItem = SummonSource & {
@@ -38,7 +40,12 @@ export type SummonItem = SummonSource & {
   requiresProperty: boolean;
   propertyPresent: boolean;
 };
-export type SummonCast = SummonSource & { castId: string; castRevision: number; variantName?: string | null };
+export type SummonCast = SummonSource & {
+  castId: string;
+  castRevision: number;
+  variantName?: string | null;
+  sharedResistanceTypes?: Exclude<DamageType, 'generic'>[];
+};
 export type ParkedSummon = Pick<SummonSource, 'characterId' | 'name' | 'initiative'> & {
   summonId: string; remainingRounds: number | null; canDismiss: boolean; endsAtZero: boolean; endsOnDeath: boolean;
 };

@@ -1,11 +1,13 @@
 //! Materialization and lifecycle for creatures authorized by pinned Magic sources.
 use super::{model::*, *};
 use game::{
+    effects::{self, suppression::Origin},
     equipment,
     inventory::{self, Item},
 };
 use grimoria_compendium::{
     builder::EntryRef,
+    hit_points::DamageType,
     summons::{Action, Definition, Initiative, SummonVariant},
 };
 
@@ -34,6 +36,8 @@ struct Placement {
     position: String,
     distance_feet: u32,
     unoccupied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visible_to_caster: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +45,7 @@ struct Placement {
 struct Creation {
     source: Source,
     placement: Placement,
+    shared_resistance: Option<DamageType>,
     initiative_total: Option<i32>,
     recorded_action: Option<Uuid>,
 }
@@ -98,10 +103,10 @@ struct Cast {
     joined_at: time::OffsetDateTime,
     revision: i32,
     release_id: Uuid,
-    entry_id: String,
+    reference: DbJson<EntryRef>,
     name: String,
-    source_revision: i32,
     profile: DbJson<Definition>,
+    origin: Option<DbJson<Origin>>,
     concentration_id: Option<Uuid>,
     requires_focus: bool,
     level: Option<i32>,
@@ -111,9 +116,9 @@ struct Cast {
 struct Authorized {
     caster: Uuid,
     release: Uuid,
-    entry: String,
-    revision: i32,
+    reference: EntryRef,
     concentration: Option<Uuid>,
+    origin: Option<Origin>,
     item: Option<Item>,
     cast: Option<Uuid>,
     cast_level: Option<u8>,
@@ -140,8 +145,9 @@ async fn casts(
 ) -> Result<Vec<Cast>> {
     Ok(sqlx::query_as(
         "SELECT v.id, v.character_id, c.account_id, v.membership_epoch, m.joined_at, v.revision,
-                e.release_id, e.entry_id, e.revision AS source_revision, tr.summary->>'name' AS name,
+                e.release_id, v.selection->'spell' AS reference, tr.summary->>'name' AS name,
                 e.entry#>'{data,summon}' AS profile, (v.preview->>'concentrationAfter')::uuid AS concentration_id,
+                v.suppression_contacts->'origin' AS origin,
                 COALESCE(v.preview#>'{option,concentration}'='true'::jsonb,false) AS requires_focus,
                 (v.selection->>'level')::integer AS level, v.selection->>'summonVariant' AS variant_id
          FROM grimoria.magic_casts v
@@ -214,9 +220,9 @@ async fn authorize(
             Ok(Authorized {
                 caster: cast.character_id,
                 release: cast.release_id,
-                entry: cast.entry_id,
-                revision: cast.source_revision,
+                reference: cast.reference.0,
                 concentration: cast.concentration_id,
+                origin: cast.origin.map(|value| value.0),
                 item: None,
                 cast: Some(cast_id),
                 cast_level: cast
@@ -253,9 +259,9 @@ async fn authorize(
             Ok(Authorized {
                 caster: character_id,
                 release,
-                entry: r.entry_id,
-                revision: r.revision,
+                reference: r,
                 concentration: None,
+                origin: None,
                 item: Some(item),
                 cast: None,
                 cast_level: None,
@@ -384,13 +390,19 @@ pub(in crate::platform) async fn available_variant_ids(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     source_release: Uuid,
-    variants: &[SummonVariant],
+    profile: &Definition,
 ) -> Result<std::collections::BTreeSet<String>> {
-    Ok(variant_providers(tx, campaign, source_release, variants)
-        .await?
-        .into_iter()
-        .map(|provider| provider.variant_id)
-        .collect())
+    Ok(
+        variant_providers(tx, campaign, source_release, &profile.variants)
+            .await?
+            .into_iter()
+            .filter(|provider| {
+                !profile.shares_resistance
+                    || !rules::unconditional_resistances(&provider.stat_block).is_empty()
+            })
+            .map(|provider| provider.variant_id)
+            .collect(),
+    )
 }
 
 pub(super) async fn create(
@@ -410,6 +422,11 @@ pub(super) async fn create(
     {
         return Err(Problem::bad(
             "Il Dungeon Master deve attestare uno spazio libero entro la distanza prevista.",
+        ));
+    }
+    if profile.requires_visible_space && placement.visible_to_caster != Some(true) {
+        return Err(Problem::bad(
+            "Attesta che il lanciatore vede lo spazio scelto.",
         ));
     }
     let index = participant_index(tx, scope, s, source.caster).await?;
@@ -439,7 +456,7 @@ pub(super) async fn create(
                 WHEN $2::uuid IS NOT NULL THEN item_id=$2
                 ELSE item_id IS NULL AND creator_id=$3 AND source_release_id=$4 AND source_entry_id=$5 AND source_revision=$6 END",
         ).bind(scope.campaign).bind(source.item.as_ref().map(|item| item.id)).bind(source.caster)
-            .bind(source.release).bind(&source.entry).bind(source.revision).bind(property).fetch_one(&mut **tx).await?;
+            .bind(source.release).bind(&source.reference.entry_id).bind(source.reference.revision).bind(property).fetch_one(&mut **tx).await?;
         if active >= i64::from(maximum) {
             return Err(unavailable());
         }
@@ -474,6 +491,26 @@ pub(super) async fn create(
         let (reference, name) =
             target(tx, scope, profile.provider(None).ok_or_else(unavailable)?).await?;
         (reference, name, None)
+    };
+    let shared_resistance = match (profile.shares_resistance, request.shared_resistance) {
+        (true, Some(damage_type))
+            if pinned_block.as_ref().is_some_and(|block| {
+                rules::unconditional_resistances(block).contains(&damage_type)
+            }) =>
+        {
+            Some(damage_type)
+        }
+        (true, _) => {
+            return Err(Problem::bad(
+                "Scegli una resistenza del blocco che il lanciatore può condividere.",
+            ));
+        }
+        (false, Some(_)) => {
+            return Err(Problem::bad(
+                "Questa evocazione non condivide una resistenza.",
+            ));
+        }
+        (false, None) => None,
     };
     if let Some(item) = &profile.item_activation {
         consume_action(tx, scope, s, index, item.action, request.recorded_action).await?;
@@ -519,6 +556,9 @@ pub(super) async fn create(
     if let Some(variant) = &source.variant_id {
         member["summonVariant"] = json!(variant);
     }
+    if let Some(damage_type) = shared_resistance {
+        member["sharedResistance"] = json!(damage_type);
+    }
     member["summonPlacement"] = json!(placement.position);
     member["summoner"] = json!(source.caster);
     member["summonCanDismiss"] = json!(profile.dismiss_action.is_some());
@@ -548,8 +588,8 @@ pub(super) async fn create(
     .bind(source.cast)
     .bind(source.concentration)
     .bind(source.release)
-    .bind(&source.entry)
-    .bind(source.revision)
+    .bind(&source.reference.entry_id)
+    .bind(source.reference.revision)
     .bind(DbJson(profile))
     .bind(DbJson(&placement))
     .bind(
@@ -560,6 +600,27 @@ pub(super) async fn create(
     )
     .execute(&mut **tx)
     .await?;
+    if let Some(damage_type) = shared_resistance {
+        effects::apply_summon_resistance(
+            tx,
+            scope.actor,
+            effects::CastEffect {
+                campaign: scope.campaign,
+                character: source.caster,
+                source: &source.reference,
+                release: source.release,
+                session: s.session,
+                command: scope.cmd.ok_or_else(Problem::internal)?,
+                duration: None,
+                concentration: Some(source.concentration.ok_or_else(unavailable)?),
+                whole_target_inside: false,
+            },
+            participant,
+            damage_type,
+            source.origin.unwrap_or(Origin::OrdinarySpell),
+        )
+        .await?;
+    }
     if let Some(item) = source.item
         && profile
             .item_activation
@@ -570,7 +631,12 @@ pub(super) async fn create(
         runtime["summonDawnPending"] = json!(true);
         save_item_state(tx, scope, &item, &runtime).await?;
     }
-    Ok(json!({"summonId":participant,"characterId":source.caster,"placement":placement}))
+    let mut result =
+        json!({"summonId":participant,"characterId":source.caster,"placement":placement});
+    if let Some(damage_type) = shared_resistance {
+        result["sharedResistance"] = json!(damage_type);
+    }
+    Ok(result)
 }
 
 fn validate_initiative(phase: Phase, initiative: Initiative, total: Option<i32>) -> Result<()> {
@@ -658,6 +724,8 @@ pub(super) async fn create_phase(
         initiative: Initiative::AfterController,
         max_active: None,
         range_feet: declaration.range_feet,
+        requires_visible_space: false,
+        shares_resistance: false,
         ends_at_zero: false,
         ends_on_death: false,
         persists_between_encounters: false,
@@ -1387,7 +1455,7 @@ pub(super) async fn options(
                 let view = inventory::view_item(&mut tx, campaign, &actor, &item).await?;
                 items.push(json!({"characterId":viewer.character,"itemId":item.id,"itemRevision":item.revision,
                 "name":view["name"],"ready":item_ready(&item,&profile),"rangeFeet":profile.range_feet,
-                "initiative":profile.initiative,"dawnPending":item.runtime["summonDawnPending"] == true,
+                "initiative":profile.initiative,"requiresVisibleSpace":profile.requires_visible_space,"dawnPending":item.runtime["summonDawnPending"] == true,
                 "dawnOccurrence":item.runtime["summonDawnOccurrence"],"requiresProperty":activation.instance_property.is_some(),
                 "propertyPresent":activation.instance_property.as_ref().is_some_and(|key| item.runtime["summonProperty"] == *key)}));
             }
@@ -1398,14 +1466,36 @@ pub(super) async fn options(
     } else {
         vec![]
     };
-    let casts: Vec<_> = active_casts
-        .into_iter()
-        .map(|cast| {
-            json!({"castId":cast.id,"castRevision":cast.revision,"characterId":cast.character_id,
+    let mut casts = Vec::new();
+    for cast in active_casts {
+        let variant = cast
+            .profile
+            .variants
+            .iter()
+            .find(|variant| Some(variant.id.as_str()) == cast.variant_id.as_deref());
+        let mut view = json!({"castId":cast.id,"castRevision":cast.revision,"characterId":cast.character_id,
             "name":cast.name,"rangeFeet":cast.profile.range_feet,"initiative":cast.profile.initiative,
-            "variantName":cast.profile.variants.iter().find(|variant| Some(variant.id.as_str())==cast.variant_id.as_deref()).map(|variant| &variant.name)})
-        })
-        .collect();
+            "variantName":variant.map(|row| &row.name),"requiresVisibleSpace":cast.profile.requires_visible_space});
+        if cast.profile.shares_resistance {
+            let Some(variant) = variant else { continue };
+            let Some(provider) = variant_providers(
+                &mut tx,
+                campaign,
+                cast.release_id,
+                std::slice::from_ref(variant),
+            )
+            .await?
+            .pop() else {
+                continue;
+            };
+            let allowed = rules::unconditional_resistances(&provider.stat_block);
+            if allowed.is_empty() {
+                continue;
+            }
+            view["sharedResistanceTypes"] = json!(allowed);
+        }
+        casts.push(view);
+    }
     let parked: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('summonId',s.id,'characterId',s.creator_id,
                 'name',member->'name','initiative',s.profile->'initiative',

@@ -374,6 +374,7 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         concentration: false,
         concentration_id: None,
         declared_modifiers: Vec::new(),
+        summon_resistance: None,
         condition: None,
         duration: Some(duration),
         item_control: None,

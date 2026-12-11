@@ -63,6 +63,7 @@ export type CombatEffect = {
   duration?: EffectDuration;
   magicallySuppressed?: boolean;
   suppressible?: boolean;
+  summonResistance?: boolean;
   antimagicAreaImmune?: boolean;
   suppressingSources?: string[];
 };

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { campaignOverlays } from '../ui/overlay-session';
+  import { damageTypes, type DamageType } from '../game/hp-model';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import { combatError, readSummons, type ParkedSummon, type SummonCast, type SummonItem } from './api';
@@ -17,6 +18,8 @@
   let initiative = $state<number>();
   let elapsedMinutes = $state<number>();
   let unoccupied = $state(false);
+  let visibleToCaster = $state(false);
+  let sharedResistance = $state<Exclude<DamageType, 'generic'> | ''>('');
   let loadedRevision = $state<number>();
   const item = $derived(sources?.items.find(i => i.itemId === selected));
   const cast = $derived(sources?.casts.find(c => c.castId === selected));
@@ -38,9 +41,13 @@
     return () => request.abort();
   });
 
+  function resetPlacement() {
+    position = ''; distance = undefined; initiative = undefined; elapsedMinutes = undefined;
+    unoccupied = false; visibleToCaster = false; sharedResistance = '';
+  }
+
   function launch() {
-    sources = undefined; error = ''; selected = ''; position = ''; distance = undefined;
-    initiative = undefined; elapsedMinutes = undefined; unoccupied = false; open = true;
+    sources = undefined; error = ''; selected = ''; resetPlacement(); open = true;
   }
 
   function name(id: string) {
@@ -57,11 +64,14 @@
       }, loadedRevision, encounter.id)) open = false;
       return;
     }
-    if (!source || distance === undefined) return;
+    if (!source || distance === undefined || (source.requiresVisibleSpace && !visibleToCaster)) return;
+    if (cast?.sharedResistanceTypes && (!sharedResistance || !cast.sharedResistanceTypes.includes(sharedResistance))) return;
     const payload = item ? { kind: 'item', characterId: item.characterId, itemId: item.itemId, itemRevision: item.itemRevision }
       : cast ? { kind: 'cast', castId: cast.castId, castRevision: cast.castRevision } : null;
     if (payload && await session.command('summon', {
-      source: payload, placement: { position: position.trim(), distanceFeet: distance, unoccupied },
+      source: payload, placement: { position: position.trim(), distanceFeet: distance, unoccupied,
+        visibleToCaster: source.requiresVisibleSpace ? visibleToCaster : undefined },
+      sharedResistance: cast?.sharedResistanceTypes && sharedResistance ? sharedResistance : undefined,
       initiativeTotal: source.initiative === 'independent' ? initiative : undefined,
     }, loadedRevision, encounter.id)) open = false;
   }
@@ -89,7 +99,7 @@
       {:else if !sources}<p role="status">Caricamento delle fonti…</p>
       {:else if sources.items.length || sources.casts.length || sources.parked?.length}
         <label class="shell-field">Fonte
-          <select bind:value={selected} onchange={() => { position = ''; distance = undefined; elapsedMinutes = undefined; initiative = undefined; unoccupied = false; }} required>
+          <select bind:value={selected} onchange={resetPlacement} required>
             <option value="">Scegli una fonte</option>
             {#each sources.items as option (option.itemId)}
               <option value={option.itemId}>{option.name} · {name(option.characterId)}</option>
@@ -137,6 +147,19 @@
           <label class="shell-field">Posizione <input bind:value={position} maxlength="240" required /></label>
           <label class="shell-field">Distanza in piedi <input type="number" min="0" max={source.rangeFeet} bind:value={distance} required /></label>
           <label><input type="checkbox" bind:checked={unoccupied} required /> Lo spazio è libero e adatto alla creatura</label>
+          {#if source.requiresVisibleSpace}
+            <label><input type="checkbox" bind:checked={visibleToCaster} required /> Il lanciatore vede lo spazio scelto</label>
+          {/if}
+          {#if cast?.sharedResistanceTypes?.length}
+            <label class="shell-field">Resistenza scelta dal lanciatore
+              <select bind:value={sharedResistance} required>
+                <option value="">Scegli un tipo di danno</option>
+                {#each cast.sharedResistanceTypes as damageType (damageType)}
+                  <option value={damageType}>{damageTypes[damageType]}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
           {#if source.initiative === 'independent'}
             <label class="shell-field">Totale di iniziativa
               <input type="number" bind:value={initiative} required={encounter.phase === 'running'} />

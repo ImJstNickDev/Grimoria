@@ -78,6 +78,10 @@ pub struct Definition {
     pub initiative: Initiative,
     pub max_active: Option<u8>,
     pub range_feet: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_visible_space: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_resistance: bool,
     #[serde(default)]
     pub ends_at_zero: bool,
     #[serde(default)]
@@ -167,6 +171,10 @@ impl Definition {
                 });
         source
             && providers
+            && (!self.shares_resistance
+                || (!self.variants.is_empty()
+                    && self.duration_minutes.is_some()
+                    && self.concentration_end == Some(ConcentrationEnd::Dismiss)))
             && self.item_activation.as_ref().is_none_or(|activation| {
                 !activation.limit_per_creator || activation.instance_property.is_some()
             })

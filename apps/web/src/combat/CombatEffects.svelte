@@ -156,16 +156,18 @@
               {participants.find(actor => actor.id === entry.duration?.anchorParticipantId)?.name ?? 'Partecipante da riconciliare'}
             </p>{/if}
             <div class="cb-actions">
-              <button type="button" class="shell-button" onclick={() => open('correct', entry)}>Correggi</button>
+              {#if !entry.summonResistance}<button type="button" class="shell-button" onclick={() => open('correct', entry)}>Correggi</button>{/if}
               {#if !participant.characterId && entry.suppressible && session.view?.active?.suppressionSources?.length}
                 <button type="button" class="shell-button" onclick={() => open('magicSuppression', entry)}>Soppressione magica</button>
               {/if}
-              {#if entry.duration?.status === 'suspended'}
-                <button type="button" class="shell-button shell-plain" disabled={session.view?.active?.phase !== 'running'} onclick={() => open('resumeEffect', entry)}>Riprendi conteggio</button>
-              {:else}
-                <button type="button" class="shell-button" disabled={session.view?.active?.phase !== 'running'} onclick={() => open('anchorEffect', entry)}>Imposta durata</button>
+              {#if !entry.summonResistance}
+                {#if entry.duration?.status === 'suspended'}
+                  <button type="button" class="shell-button shell-plain" disabled={session.view?.active?.phase !== 'running'} onclick={() => open('resumeEffect', entry)}>Riprendi conteggio</button>
+                {:else}
+                  <button type="button" class="shell-button" disabled={session.view?.active?.phase !== 'running'} onclick={() => open('anchorEffect', entry)}>Imposta durata</button>
+                {/if}
+                <button type="button" class="shell-button" onclick={() => open('endEffect', entry)}>Termina effetto</button>
               {/if}
-              <button type="button" class="shell-button" onclick={() => open('endEffect', entry)}>Termina effetto</button>
               {#if savingThrow}<button type="button" class="shell-button" disabled={session.busy || session.uncertain}
                 onclick={() => openSave(entry, savingThrow)}>Registra tiro salvezza</button>{/if}
             </div>

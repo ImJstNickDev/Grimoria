@@ -136,7 +136,7 @@ impl Effects {
         request: CatalogEffect<'_>,
         has_form: bool,
     ) -> Result<()> {
-        let effect = exact_effect(tx, request, has_form).await?;
+        let effect = exact_effect(tx, request, has_form, None).await?;
         if effect
             .lifecycle
             .as_ref()
@@ -424,6 +424,7 @@ impl Effects {
             .ok_or_else(Problem::missing)?;
         let current = &mut self.0[index];
         item_curse::protect(current)?;
+        current.protect_summon_resistance()?;
         let previous = Some(current.clone());
         let kind = match edit {
             Edit::Correct(_, input) => {

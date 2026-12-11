@@ -92,6 +92,8 @@ Ogni evento di danno effettivo può aprire una richiesta fisica separata, anche 
 
 In **Evocazioni**, Il Dungeon Master sceglie un lancio confermato o una proprietà dell’oggetto disponibile. Registra la posizione e attesta la distanza e lo spazio libero. Per l’iniziativa indipendente può inserire il totale fisico. Se la fonte assegna lo stesso turno o il turno successivo a quello del controllore, Combat compone l’ordine dall’iniziativa del personaggio.
 
+Per un’evocazione che condivide una resistenza, Il Dungeon Master registra il tipo scelto dal lanciatore mentre attesta posizione, distanza e visibilità. La scelta al lancio resta quella indicata dall’incantesimo, come il tipo di soffio o la famiglia draconica. La resistenza condivisa compare tra gli effetti del lanciatore e segue la durata dell’incantesimo anche se la creatura scompare prima.
+
 Se l’incantesimo ha più forme, il giocatore sceglie la variante nell’anteprima di Magia. La ricevuta fissa quella scelta e la cerchia del lancio. Il Dungeon Master trova il nome della variante nella fonte disponibile e indica dove appare. Evocazioni omonime mantengono identità, posizione, controllore e concentrazione distinti.
 
 Il giocatore ritrova la creatura tra i partecipanti controllati. Il comando **Congeda** usa l’azione prevista dalla fonte durante i turni. La fonte determina la cessazione a 0 PF, alla morte, per scadenza o a fine concentrazione. Alcune fonti lasciano la creatura in combattimento dopo l’interruzione della concentrazione e fanno cessare il controllo del giocatore.

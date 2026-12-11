@@ -98,6 +98,7 @@ pub(in crate::platform) async fn attach_on_attunement(
         concentration: false,
         concentration_id: None,
         declared_modifiers: Vec::new(),
+        summon_resistance: None,
         condition: None,
         duration: None,
         definition: None,

@@ -50,6 +50,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   declaredModifiers: DeclaredEffectModifier[];
   qualified: boolean;
   itemCurse?: boolean;
+  summonResistance?: boolean;
   qualifiedContributionSuppressed: boolean;
   magicallySuppressed?: boolean;
   suppressible?: boolean;

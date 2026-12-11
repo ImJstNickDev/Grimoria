@@ -5494,6 +5494,12 @@
             "minimum": 0,
             "maximum": 52800
           },
+          "requiresVisibleSpace": {
+            "type": "boolean"
+          },
+          "sharesResistance": {
+            "type": "boolean"
+          },
           "endsAtZero": {
             "type": "boolean"
           },
@@ -5602,6 +5608,11 @@
           "rangeFeet"
         ],
         "oneOf": [{"required": ["statBlock"]}, {"required": ["variants"]}],
+        "if": {"required": ["sharesResistance"], "properties": {"sharesResistance": {"const": true}}},
+        "then": {
+          "required": ["variants", "durationMinutes", "concentrationEnd"],
+          "properties": {"concentrationEnd": {"const": "dismiss"}}
+        },
         "additionalProperties": false
       },
     "abilityText": {

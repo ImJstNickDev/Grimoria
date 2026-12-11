@@ -308,26 +308,22 @@ pub(super) async fn options(
                 .map_err(|_| Problem::internal())
         })
         .transpose()?;
-    let summon_variants =
-        if let Some(profile) = summon.filter(|profile| !profile.variants.is_empty()) {
-            let authorized = crate::platform::combat::available_variant_ids(
-                tx,
-                campaign,
-                release,
-                &profile.variants,
-            )
-            .await?;
-            Some(
-                profile
-                    .variants
-                    .into_iter()
-                    .filter(|row| authorized.contains(&row.id))
-                    .map(|row| json!({"id":row.id,"name":row.name}))
-                    .collect(),
-            )
-        } else {
-            None
-        };
+    let summon_variants = if let Some(profile) =
+        summon.filter(|profile| !profile.variants.is_empty())
+    {
+        let authorized =
+            crate::platform::combat::available_variant_ids(tx, campaign, release, &profile).await?;
+        Some(
+            profile
+                .variants
+                .into_iter()
+                .filter(|row| authorized.contains(&row.id))
+                .map(|row| json!({"id":row.id,"name":row.name}))
+                .collect(),
+        )
+    } else {
+        None
+    };
     let level = data["level"]
         .as_u64()
         .and_then(|n| u8::try_from(n).ok())

@@ -226,7 +226,7 @@
         {#if view?.canManage}
           {#if effect?.itemCurse}
             <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('liftItemCurse', id)}>Registra rimozione della maledizione</button>
-          {:else}
+          {:else if !effect?.summonResistance}
             <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
             <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
           {/if}

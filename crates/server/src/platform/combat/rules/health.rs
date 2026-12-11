@@ -316,6 +316,18 @@ fn damage_rules(participant: &Value, provenance: Option<&DamageProvenance>) -> R
     })
 }
 
+pub(in crate::platform::combat) fn unconditional_resistances(block: &Value) -> Vec<DamageType> {
+    block["defenses"]["resistances"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.as_object().is_some_and(|fields| fields.len() == 1))
+        .filter_map(|entry| damage_type(entry["target"].as_str()?))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 fn damage_type(reference: &str) -> Option<DamageType> {
     let slug = reference
         .strip_prefix("damage-type.")?

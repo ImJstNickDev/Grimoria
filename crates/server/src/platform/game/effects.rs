@@ -384,6 +384,8 @@ struct Effect {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     declared_modifiers: Vec<Modifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    summon_resistance: Option<DamageType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     condition: Option<Condition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duration: Option<Duration>,
@@ -424,11 +426,26 @@ impl Effect {
         self.declared_modifiers
             .iter()
             .copied()
+            .chain(
+                self.summon_resistance
+                    .map(|damage_type| Modifier::Resistance {
+                        damage_type: Some(damage_type),
+                    }),
+            )
             .filter(|_| !self.suppressed())
     }
 
+    fn protect_summon_resistance(&self) -> Result<()> {
+        if self.summon_resistance.is_some() {
+            return Err(Problem::conflict(
+                "La resistenza condivisa segue l’incantesimo che l’ha creata.",
+            ));
+        }
+        Ok(())
+    }
+
     fn rule(&self) -> Option<QualifiedRule> {
-        if self.suppressed() {
+        if self.suppressed() || self.summon_resistance.is_some() {
             return None;
         }
         if self.operational && self.forced_incapacitation {
@@ -531,7 +548,8 @@ impl Effect {
             || self.lifecycle.is_some()
             || self.restrict_movement_and_actions
             || self.item_curse.is_some()
-            || self.timed_item.is_some();
+            || self.timed_item.is_some()
+            || self.summon_resistance.is_some();
         let counted = key.is_some_and(|key| active_rules.insert(key));
         let modifiers = self
             .modifiers()
@@ -560,6 +578,9 @@ impl Effect {
         });
         if self.item_curse.is_some() && (!hidden || show_anchor) {
             view["itemCurse"] = json!(true);
+        }
+        if self.summon_resistance.is_some() && (!hidden || show_anchor) {
+            view["summonResistance"] = json!(true);
         }
         if let Some(duration) = &self.duration {
             view["duration"] = duration.view(show_anchor);
@@ -634,6 +655,7 @@ pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
         obj.remove("suppressionSource");
         obj.remove("antimagicAreaImmune");
         obj.remove("castOrigin");
+        obj.remove("summonResistance");
         if obj.remove("suppressedBy").is_some() {
             obj.insert("magicallySuppressed".into(), json!(true));
         }
@@ -1273,6 +1295,7 @@ impl EffectInput {
             concentration: self.concentration || self.concentration_id.is_some(),
             concentration_id: self.concentration_id,
             declared_modifiers: self.modifiers,
+            summon_resistance: None,
             condition: self.condition,
             duration: None,
             item_control: None,
@@ -1730,6 +1753,7 @@ async fn command(
                     "Il profilo di questo effetto appartiene all’esemplare che lo ha attivato.",
                 ));
             }
+            current.protect_summon_resistance()?;
             let area_attestation = effect.whole_target_inside;
             let mut effect = effect.effect(effect_id)?;
             if area_attestation.is_none() && effect.reference == current.reference {
@@ -1774,6 +1798,7 @@ async fn command(
                 .position(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
             item_curse::protect(&effects[index])?;
+            effects[index].protect_summon_resistance()?;
             ("character.effect_ended", Some(effects.remove(index)), None)
         }
         Operation::SetSuppression {
@@ -2360,7 +2385,12 @@ pub(in crate::platform) struct CatalogEffect<'a> {
     pub whole_target_inside: bool,
 }
 
-async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool) -> Result<Effect> {
+async fn exact_effect(
+    tx: &mut Tx<'_>,
+    entry: CatalogEffect<'_>,
+    has_form: bool,
+    summon_resistance: Option<DamageType>,
+) -> Result<Effect> {
     let (data, lifecycle_data, suppression_source, antimagic_area_immune, transformation): (
         Option<Value>,
         Option<Value>,
@@ -2381,13 +2411,19 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool)
     .bind(entry.source.revision)
     .fetch_one(&mut **tx)
     .await?;
-    if transformation != has_form {
+    if summon_resistance.is_none() && transformation != has_form {
         return Err(Problem::conflict(
             "L’effetto richiede il profilo della sua trasformazione.",
         ));
     }
-    let definition = data.map(declarative::applied_definition).transpose()?;
-    let lifecycle = lifecycle_data.map(lifecycle::definition).transpose()?;
+    let (definition, lifecycle) = if summon_resistance.is_some() {
+        (None, None)
+    } else {
+        (
+            data.map(declarative::applied_definition).transpose()?,
+            lifecycle_data.map(lifecycle::definition).transpose()?,
+        )
+    };
     let effect = Effect {
         id: entry.instance,
         name: String::new(),
@@ -2398,6 +2434,7 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool)
         concentration: entry.concentration.is_some(),
         concentration_id: entry.concentration,
         declared_modifiers: Vec::new(),
+        summon_resistance,
         condition: None,
         duration: entry.duration,
         item_control: None,
@@ -2423,6 +2460,7 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool)
         && effect.definition.is_none()
         && effect.lifecycle.is_none()
         && !transformation
+        && effect.summon_resistance.is_none()
     {
         return Err(Problem::conflict(
             "La fonte del lancio non contiene un effetto operativo.",
@@ -2446,7 +2484,32 @@ pub(in crate::platform) async fn apply_cast_effect_instance(
     cast: CastEffect<'_>,
     instance: Uuid,
 ) -> Result<()> {
-    apply_cast_effect_to_instance(tx, actor, cast, instance, None, None, None).await
+    apply_cast_effect_to_instance(tx, actor, cast, instance, CastEffectOptions::default()).await
+}
+
+pub(in crate::platform) async fn apply_summon_resistance(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    cast: CastEffect<'_>,
+    instance: Uuid,
+    damage_type: DamageType,
+    origin: suppression::Origin,
+) -> Result<()> {
+    if cast.concentration.is_none() {
+        return Err(Problem::internal());
+    }
+    apply_cast_effect_to_instance(
+        tx,
+        actor,
+        cast,
+        instance,
+        CastEffectOptions {
+            summon_resistance: Some(damage_type),
+            origin: Some(origin),
+            ..CastEffectOptions::default()
+        },
+    )
+    .await
 }
 
 pub(in crate::platform::game) async fn attach_feature_transformation(
@@ -2454,7 +2517,7 @@ pub(in crate::platform::game) async fn attach_feature_transformation(
     state: &mut Value,
     catalog: CatalogEffect<'_>,
 ) -> Result<()> {
-    let effect = exact_effect(tx, catalog, true).await?;
+    let effect = exact_effect(tx, catalog, true, None).await?;
     let mut effects = decode_effects(state.get("effects"))?;
     effects.push(effect);
     state["effects"] = json!(effects);
@@ -2472,7 +2535,18 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
     origin: Option<suppression::Origin>,
 ) -> Result<()> {
     let instance = cast.command;
-    apply_cast_effect_to_instance(tx, actor, cast, instance, transformation, None, origin).await
+    apply_cast_effect_to_instance(
+        tx,
+        actor,
+        cast,
+        instance,
+        CastEffectOptions {
+            transformation,
+            origin,
+            ..CastEffectOptions::default()
+        },
+    )
+    .await
 }
 
 pub(in crate::platform::game) async fn apply_item_cast_effect(
@@ -2482,7 +2556,28 @@ pub(in crate::platform::game) async fn apply_item_cast_effect(
     instance: Uuid,
     item_control: Option<Uuid>,
 ) -> Result<()> {
-    apply_cast_effect_to_instance(tx, actor, cast, instance, None, item_control, None).await
+    apply_cast_effect_to_instance(
+        tx,
+        actor,
+        cast,
+        instance,
+        CastEffectOptions {
+            item_control,
+            ..CastEffectOptions::default()
+        },
+    )
+    .await
+}
+
+#[derive(Default)]
+struct CastEffectOptions<'a> {
+    transformation: Option<(
+        super::transformation::Definition,
+        &'a super::transformation::Selection,
+    )>,
+    item_control: Option<Uuid>,
+    origin: Option<suppression::Origin>,
+    summon_resistance: Option<DamageType>,
 }
 
 async fn apply_cast_effect_to_instance(
@@ -2490,12 +2585,7 @@ async fn apply_cast_effect_to_instance(
     actor: &GameActor,
     cast: CastEffect<'_>,
     instance: Uuid,
-    transformation: Option<(
-        super::transformation::Definition,
-        &super::transformation::Selection,
-    )>,
-    item_control: Option<Uuid>,
-    origin: Option<suppression::Origin>,
+    options: CastEffectOptions<'_>,
 ) -> Result<()> {
     let (owner, mut state, revision): (Uuid, Value, i32) = sqlx::query_as(
         "SELECT account_id,state,revision FROM grimoria.character_sheets
@@ -2505,7 +2595,9 @@ async fn apply_cast_effect_to_instance(
     .bind(cast.character)
     .fetch_one(&mut **tx)
     .await?;
-    if item_curse::remove_with_cast(tx, actor, &cast, owner, &mut state, revision).await? {
+    if options.summon_resistance.is_none()
+        && item_curse::remove_with_cast(tx, actor, &cast, owner, &mut state, revision).await?
+    {
         return Ok(());
     }
     let mut effect = exact_effect(
@@ -2518,11 +2610,12 @@ async fn apply_cast_effect_to_instance(
             duration: cast.duration,
             whole_target_inside: cast.whole_target_inside,
         },
-        transformation.is_some(),
+        options.transformation.is_some(),
+        options.summon_resistance,
     )
     .await?;
-    effect.item_control = item_control;
-    effect.cast_origin = origin;
+    effect.item_control = options.item_control;
+    effect.cast_origin = options.origin;
     suppression::Presence::read(&state)?.suppress_recorded_spell(&mut effect);
     pin_reference(
         tx,
@@ -2537,7 +2630,7 @@ async fn apply_cast_effect_to_instance(
     let mut effects = decode_effects(state.get("effects"))?;
     effects.push(effect.clone());
     state["effects"] = json!(effects);
-    if let Some((definition, selected)) = transformation {
+    if let Some((definition, selected)) = options.transformation {
         super::transformation::start(
             tx,
             &mut state,
@@ -2553,14 +2646,15 @@ async fn apply_cast_effect_to_instance(
         .await?;
         super::transformation::reconcile_effects(&mut state, false)?;
     }
-    sqlx::query(
-        "UPDATE grimoria.character_sheets SET state=$3,updated_at=clock_timestamp()
-        WHERE campaign_id=$1 AND character_id=$2",
+    let revision: i32 = sqlx::query_scalar(
+        "UPDATE grimoria.character_sheets SET state=$3,revision=revision+$4,updated_at=clock_timestamp()
+        WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",
     )
     .bind(cast.campaign)
     .bind(cast.character)
     .bind(DbJson(&state))
-    .execute(&mut **tx)
+    .bind(i32::from(options.summon_resistance.is_some()))
+    .fetch_one(&mut **tx)
     .await?;
     if concentration_incapacitated(&state)?
         && let Some(id) = concentration::current(tx, cast.campaign, cast.character).await?

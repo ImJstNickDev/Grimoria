@@ -25,6 +25,7 @@ mod health;
 pub(super) use crate::platform::game::effects::timing::Boundary;
 pub(super) use economy::PaymentPurpose;
 use economy::{Configuration, Economy, Movement, Surge, Window, checked_reason};
+pub(super) use health::unconditional_resistances;
 
 pub(super) struct Context<'a> {
     pub campaign: Uuid,
