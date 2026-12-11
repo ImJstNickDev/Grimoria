@@ -46,6 +46,20 @@ static PARITY_ALPHA_4_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::ne
     .expect("validated Rules Parity alpha.4 adapter bindings")
 });
 
+static PARITY_ALPHA_5_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.5.json"
+    ))
+    .expect("validated retained Rules Parity alpha.5 adapter bindings")
+});
+
+static PARITY_ALPHA_6_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.6.json"
+    ))
+    .expect("validated Rules Parity alpha.6 adapter bindings")
+});
+
 static EQUIPMENT_ALPHA_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.1.json"
@@ -74,6 +88,13 @@ static EQUIPMENT_ALPHA_4_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock:
     .expect("validated alpha.4 equipment errata bindings")
 });
 
+static EQUIPMENT_ALPHA_6_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.6.json"
+    ))
+    .expect("validated alpha.6 equipment errata bindings")
+});
+
 pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option<i32> {
     let bindings = match version {
         "1.3.0" => return Some(revision),
@@ -83,6 +104,8 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.2" => &PARITY_ALPHA_2_BINDINGS,
         "1.6.0-alpha.3" => &PARITY_ALPHA_3_BINDINGS,
         "1.6.0-alpha.4" => &PARITY_ALPHA_4_BINDINGS,
+        "1.6.0-alpha.5" => &PARITY_ALPHA_5_BINDINGS,
+        "1.6.0-alpha.6" => &PARITY_ALPHA_6_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -95,6 +118,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         "1.6.0-alpha.2" => &EQUIPMENT_ALPHA_2_BINDINGS,
         "1.6.0-alpha.3" => &EQUIPMENT_ALPHA_3_BINDINGS,
         "1.6.0-alpha.4" => &EQUIPMENT_ALPHA_4_BINDINGS,
+        "1.6.0-alpha.6" => &EQUIPMENT_ALPHA_6_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -131,7 +155,7 @@ impl EntryRef {
 
 #[cfg(test)]
 mod tests {
-    use super::revision;
+    use super::{equipment_revision, revision};
 
     #[test]
     fn resolves_only_the_qualified_magic_conditions_revisions() {
@@ -172,5 +196,22 @@ mod tests {
         assert_eq!(revision(classic, "1.6.0-alpha.1", ki, 7), None);
         assert_eq!(revision(classic, "1.6.0-alpha.3", ki, 8), Some(3));
         assert_eq!(revision(classic, "1.6.0-alpha.3", ki, 7), None);
+    }
+
+    #[test]
+    fn resolves_each_release_in_the_mixed_rules_parity_lock() {
+        let phb = "official.phb-2024";
+        let haste = "spell.phb-2024.n-3-haste";
+        let dmg = "official.dmg";
+        let potion = "magic-item.dmg.potion-of-healing";
+        let staff = "magic-item.dmg.staff-of-power";
+        assert_eq!(revision(phb, "1.6.0-alpha.5", haste, 10), Some(3));
+        assert_eq!(revision(phb, "1.6.0-alpha.5", haste, 9), None);
+        assert_eq!(revision(phb, "1.6.0-alpha.6", haste, 10), None);
+        assert_eq!(revision(dmg, "1.6.0-alpha.6", potion, 11), Some(3));
+        assert_eq!(revision(dmg, "1.6.0-alpha.5", potion, 10), None);
+        assert_eq!(revision(dmg, "1.6.0-alpha.7", potion, 11), None);
+        assert_eq!(equipment_revision(dmg, "1.6.0-alpha.6", staff, 11), Some(5));
+        assert_eq!(equipment_revision(dmg, "1.6.0-alpha.6", staff, 10), None);
     }
 }

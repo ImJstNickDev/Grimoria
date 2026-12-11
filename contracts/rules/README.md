@@ -119,3 +119,11 @@ L’audit dell’equipaggiamento verifica 22 correzioni storiche. Mantiene consu
 | `1.6.0-alpha.4` | 16 | 6 | `84abeca558a68c4364abc77b2dad082ede00204972b7f7b5c323e8cfe00413fe` |
 
 Alpha.4 rimuove i campi meccanici di due voci di gruppo nei dati sorgente. Le varianti concrete mantengono le proprie definizioni.
+
+Il lock `1.6.0-alpha.6` conserva quattro release esatte `alpha.5` e ne seleziona dieci `alpha.6`. Verifica 167 corrispondenze equivalenti, otto modifiche supplementari e un ritiro. Due modifiche applicano l’esclusione delle opzioni già acquisite alle scelte di Metamagia esistenti.
+
+| Release nel lock | Corrispondenze | SHA-256 della tabella |
+| --- | ---: | --- |
+| `1.6.0-alpha.5` | 151 | `4a233a77e2c62e72cdfbbd3955757704537a4e9e835777f8b29bf496b40c7a7b` |
+| `1.6.0-alpha.6` | 24 | `d7d232ec591bfdcdaedf2df3631f574d5bfa4fa0a96f943f5cd6f9cc00629f44` |
+| Correzioni dell’equipaggiamento `1.6.0-alpha.6` | 16 | `38408367d26f58d1fb961d2ed0bdcee1abbb8ead139b040997db48df9c047d7f` |
