@@ -3,7 +3,11 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 pub(super) fn charges(charges: &Value, root: &str, report: &mut impl FnMut(String, &str)) {
-    for path in ["/recoveryRoll", "/lastUse/recoveryRoll"] {
+    for path in [
+        "/recoveryRoll",
+        "/lastUse/recoveryRoll",
+        "/lastUse/alternateRecovery/roll",
+    ] {
         if let Some(roll) = charges.pointer(path)
             && roll["count"]
                 .as_i64()
@@ -22,6 +26,18 @@ pub(super) fn charges(charges: &Value, root: &str, report: &mut impl FnMut(Strin
         report(
             format!("{root}/charges/lastUse/roll/equals"),
             "La faccia richiesta deve esistere sul dado.",
+        );
+    }
+    let rule = &charges["lastUse"];
+    if let Some(face) = rule["alternateRecovery"]["equals"].as_u64()
+        && (rule["roll"]["equals"].as_u64() == Some(face)
+            || rule["roll"]["sides"]
+                .as_u64()
+                .is_some_and(|sides| face > sides))
+    {
+        report(
+            format!("{root}/charges/lastUse/alternateRecovery/equals"),
+            "L’esito alternativo richiede una faccia diversa e valida del dado.",
         );
     }
 }

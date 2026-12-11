@@ -268,6 +268,7 @@
     pending: 'Da risolvere', intact: 'Esemplare intatto', destroy: 'Esemplare distrutto',
     disableCharges: 'Proprietà a cariche esaurita', table: 'Esito attestato al tavolo',
     recoverCharges: 'Cariche recuperate',
+    replaceItem: 'Esemplare trasformato',
   };
   function updateOp(value: Op | null) {
     op = value;

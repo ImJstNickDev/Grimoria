@@ -614,10 +614,28 @@
             "destroy",
             "disableCharges",
             "recoverCharges",
+            "replaceItem",
             "table"
           ]
         },
         "recoveryRoll": {"$ref": "#/$defs/chargeRecoveryRoll"},
+        "replacement": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {"type": "string", "pattern": "^(weapon|magic-item)\\.", "x-target-kinds": ["weapon", "magic-item"]}
+          },
+          "required": ["target"]
+        },
+        "alternateRecovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "equals": {"type": "integer", "minimum": 1, "maximum": 100},
+            "roll": {"$ref": "#/$defs/chargeRecoveryRoll"}
+          },
+          "required": ["equals", "roll"]
+        },
         "roll": {
           "type": "object",
           "additionalProperties": false,
@@ -640,9 +658,18 @@
       "required": [
         "effect"
       ],
-      "if": {"properties": {"effect": {"const": "recoverCharges"}}},
-      "then": {"required": ["roll", "recoveryRoll"]},
-      "else": {"not": {"required": ["recoveryRoll"]}}
+      "allOf": [
+        {
+          "if": {"properties": {"effect": {"const": "recoverCharges"}}},
+          "then": {"required": ["roll", "recoveryRoll"]},
+          "else": {"not": {"required": ["recoveryRoll"]}}
+        },
+        {
+          "if": {"properties": {"effect": {"const": "replaceItem"}}},
+          "then": {"required": ["roll", "replacement"]},
+          "else": {"not": {"anyOf": [{"required": ["replacement"]}, {"required": ["alternateRecovery"]}]}}
+        }
+      ]
     },
     "creatureActionEconomy": {
       "type": "object",

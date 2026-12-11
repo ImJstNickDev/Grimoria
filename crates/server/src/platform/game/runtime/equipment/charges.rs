@@ -64,6 +64,7 @@ enum DepletionEffect {
     DisableCharges,
     Table,
     RecoverCharges,
+    ReplaceItem,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -73,7 +74,7 @@ struct DepletionRoll {
     equals: u32,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LastUse {
     effect: DepletionEffect,
@@ -81,21 +82,63 @@ struct LastUse {
     roll: Option<DepletionRoll>,
     #[serde(rename = "recoveryRoll", skip_serializing_if = "Option::is_none")]
     recovery: Option<RecoveryRoll>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replacement: Option<super::depletion::Replacement>,
+    #[serde(rename = "alternateRecovery", skip_serializing_if = "Option::is_none")]
+    alternate_recovery: Option<AlternateRecovery>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AlternateRecovery {
+    equals: u32,
+    roll: RecoveryRoll,
 }
 
 impl LastUse {
-    fn valid(self) -> bool {
-        self.roll.is_none_or(|roll| {
+    fn valid(&self) -> bool {
+        let valid_face = self.roll.is_none_or(|roll| {
             FACES.contains(&roll.sides) && (1..=roll.sides).contains(&roll.equals)
-        }) && if matches!(self.effect, DepletionEffect::RecoverCharges) {
-            self.roll.is_some() && self.recovery.and_then(RecoveryRoll::limits).is_some()
-        } else {
-            self.recovery.is_none()
-        }
+        });
+        let valid_effect = match self.effect {
+            DepletionEffect::RecoverCharges => {
+                self.roll.is_some()
+                    && self.recovery.and_then(RecoveryRoll::limits).is_some()
+                    && self.replacement.is_none()
+                    && self.alternate_recovery.is_none()
+            }
+            DepletionEffect::ReplaceItem => {
+                self.roll.is_some()
+                    && self.recovery.is_none()
+                    && self.replacement.is_some()
+                    && self.alternate_recovery.is_none_or(|recovery| {
+                        self.roll.is_some_and(|roll| {
+                            recovery.equals != roll.equals
+                                && (1..=roll.sides).contains(&recovery.equals)
+                        }) && recovery.roll.limits().is_some()
+                    })
+            }
+            _ => {
+                self.recovery.is_none()
+                    && self.replacement.is_none()
+                    && self.alternate_recovery.is_none()
+            }
+        };
+        valid_face && valid_effect
     }
 
-    fn requires_resolution(self) -> bool {
+    fn requires_resolution(&self) -> bool {
         self.roll.is_some() || matches!(self.effect, DepletionEffect::Table)
+    }
+
+    fn recovery_outcome(&self) -> Option<AlternateRecovery> {
+        self.recovery
+            .zip(self.roll)
+            .map(|(roll, trigger)| AlternateRecovery {
+                equals: trigger.equals,
+                roll,
+            })
+            .or(self.alternate_recovery)
     }
 }
 
@@ -132,9 +175,10 @@ pub(super) fn recovery_view(item: &Item) -> Option<Value> {
 pub(super) fn pending_view(item: &Item) -> Option<Value> {
     let rule = last_use(&item.runtime["lastChargePending"])?;
     let table = matches!(rule.effect, DepletionEffect::Table);
-    let recovery = rule.recovery.zip(rule.roll).and_then(|(roll, trigger)| {
+    let recovery = rule.recovery_outcome().and_then(|recovery| {
+        let roll = recovery.roll;
         let (minimum, maximum) = roll.limits()?;
-        Some(json!({"roll":roll,"trigger":trigger.equals,"minimum":minimum,"maximum":maximum}))
+        Some(json!({"roll":roll,"trigger":recovery.equals,"minimum":minimum,"maximum":maximum}))
     });
     Some(
         json!({"sides":rule.roll.map(|roll| roll.sides),"table":table,
@@ -393,8 +437,11 @@ pub(super) async fn resolve_last_charge(
             "Questo risultato del dado non richiede un esito al tavolo.",
         ));
     }
-    if let Some(recovery) = rule.recovery.filter(|_| triggered) {
-        let amount = recovery.validate(recovery_total)?;
+    if let Some(recovery) = rule
+        .recovery_outcome()
+        .filter(|recovery| Some(recovery.equals) == total)
+    {
+        let amount = recovery.roll.validate(recovery_total)?;
         let maximum = item.runtime["charges"]["maximum"]
             .as_u64()
             .ok_or_else(Problem::internal)?;
@@ -404,10 +451,17 @@ pub(super) async fn resolve_last_charge(
         runtime["charges"]["current"] = json!(u64::from(amount).min(maximum));
         after["charges"] = runtime["charges"].clone();
         after["recoveryTotal"] = json!(amount);
+        after["lastCharge"] = json!(DepletionEffect::RecoverCharges);
     } else if recovery_total.is_some() {
         return Err(Problem::bad(
             "Questo risultato del dado non prevede un tiro di recupero.",
         ));
+    }
+    if triggered && let Some(replacement) = rule.replacement {
+        let new_charges = super::depletion::replace(tx, campaign, item, replacement).await?;
+        after["charges"] = new_charges;
+        after["lastCharge"] = json!(DepletionEffect::ReplaceItem);
+        return Ok((json!({"itemId":item.id,"lastCharge":"pending"}), after));
     }
     let destroyed = triggered && consequence(rule.effect, &mut runtime, &mut after);
     save_charge_state(tx, campaign, item.id, &runtime, destroyed).await?;
@@ -427,7 +481,9 @@ fn consequence(effect: DepletionEffect, runtime: &mut Value, after: &mut Value) 
             runtime["chargeDisabled"] = json!(true);
             false
         }
-        DepletionEffect::Table | DepletionEffect::RecoverCharges => false,
+        DepletionEffect::Table | DepletionEffect::RecoverCharges | DepletionEffect::ReplaceItem => {
+            false
+        }
     }
 }
 

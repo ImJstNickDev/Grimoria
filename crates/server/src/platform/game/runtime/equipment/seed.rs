@@ -243,6 +243,9 @@ pub(in crate::platform) async fn migrate_seeded(
         .collect();
     let sources = legacy_definitions(tx, campaign, character, state).await?;
     for item in crate::platform::game::inventory::items(tx, campaign, character).await? {
+        if item.definition.get("depletionOrigin").is_some() {
+            continue;
+        }
         let owner = item.definition["seedOwner"]
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok());

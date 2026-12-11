@@ -11,6 +11,7 @@ mod actions;
 pub(in crate::platform) mod attack_redirection;
 pub(super) mod attunement;
 mod charges;
+mod depletion;
 pub(super) mod mechanics;
 mod seed;
 pub(super) mod spellbooks;
@@ -117,6 +118,7 @@ pub(in crate::platform::game) fn requires_instance(definition: &Value, runtime: 
     attunement_required(definition)
         || !runtime["charges"].is_null()
         || definition.pointer("/mechanics/data/summon").is_some()
+        || definition.get("depletionOrigin").is_some()
 }
 
 pub(in crate::platform) use attunement::meets_stored_requirement;
@@ -156,6 +158,7 @@ pub(in crate::platform::game) fn validate_custom_mechanics(mechanics: &Value) ->
         || !grimoria_compendium::semantic::valid_unpacked_memberships(kind, data)
         || !grimoria_compendium::domain_schema::validate_data(kind, data, "/mechanics/data")
             .is_empty()
+        || data.pointer("/charges/lastUse/replacement").is_some()
         || data["charges"]["maximum"]
             .as_u64()
             .is_some_and(|value| value > u64::from(u32::MAX))

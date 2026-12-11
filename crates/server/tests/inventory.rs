@@ -1120,3 +1120,6 @@ async fn last_charge_can_recover_from_a_second_physical_roll(db: PgPool) {
 
 #[path = "inventory/spellbook.rs"]
 mod spellbook;
+
+#[path = "inventory/depletion.rs"]
+mod depletion;
