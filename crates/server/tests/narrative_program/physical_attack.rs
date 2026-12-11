@@ -1202,6 +1202,24 @@ async fn shield_redirection_shares_reaction_authority_across_physical_and_magic_
             .status(),
         StatusCode::BAD_REQUEST
     );
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(interceptor.character)
+        .bind(json!({"magicSuppression":{"items":{(shield.to_string()):[Uuid::new_v4()]}}}))
+        .execute(&db)
+        .await
+        .unwrap();
+    let suppressed = request(&f, &f.dm, physical("ranged", redirect.clone())).await;
+    assert_eq!(
+        f.api(&f.dm, Method::POST, "/rolls", Some(suppressed))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state - 'magicSuppression' WHERE character_id=$1")
+        .bind(interceptor.character)
+        .execute(&db)
+        .await
+        .unwrap();
     let declared = request(&f, &f.dm, physical("ranged", redirect.clone())).await;
     let rolled = success(
         f.api(&f.dm, Method::POST, "/rolls", Some(declared.clone()))

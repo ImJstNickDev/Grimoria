@@ -75,8 +75,8 @@ pub(in crate::platform) async fn apply(
         .ok_or_else(|| {
             Problem::conflict("La deviazione richiede una reazione nell’incontro attivo.")
         })?;
-    let owner: Uuid = sqlx::query_scalar(
-        "SELECT c.account_id FROM grimoria.character_sheets s
+    let (owner, state): (Uuid, sqlx::types::Json<Value>) = sqlx::query_as(
+        "SELECT c.account_id,s.state FROM grimoria.character_sheets s
          JOIN grimoria.characters c ON (c.campaign_id,c.id)=(s.campaign_id,s.character_id)
          WHERE (s.campaign_id,s.character_id)=($1,$2) AND c.status='active' FOR UPDATE OF s",
     )
@@ -104,6 +104,13 @@ pub(in crate::platform) async fn apply(
     {
         return Err(Problem::conflict(
             "Aggiorna lo scudo equipaggiato e la sua eventuale sintonia.",
+        ));
+    }
+    if !game::transformation::equipment_available(&state, Some(item.id))?
+        || game::effects::suppression::item_suppressed(&state, item.id, &item.definition)?
+    {
+        return Err(Problem::conflict(
+            "La proprietà di deviazione dello scudo è sospesa.",
         ));
     }
     combat
