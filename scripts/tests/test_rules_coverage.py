@@ -42,6 +42,68 @@ class RulesCoverageTests(unittest.TestCase):
     def audit(self):
         return coverage.audit(self.packs, self.configuration, self.proofs, self.artifacts)
 
+    def represented_entity(self, entry_id="fixture.new-1", title="Runario 001"):
+        canonical = self.pack["entries"][0]
+        obligation = self.configuration["obligations"][0]
+        ref = {field: obligation["references"][0][field] for field in ("pack", "version", "entry", "revision")}
+        if not self.configuration.get("entityReviews"):
+            self.configuration["entityReviews"] = [{**ref, "status": "reviewed", "reason": "Canonical fixture review",
+                "digest": coverage.entity_digest(canonical), "obligations": [obligation["id"]]}]
+        projection = dict(canonical, id=entry_id, translations={"en": {"name": title, "description": "The same exact mechanism is described here."}}, data={})
+        self.pack["entries"].append(projection)
+        edge = {"obligation": obligation["id"], "reference": ref, "digest": coverage.entity_digest(canonical),
+                "archiveSha256": self.packs[self.release]["sha256"], "obligationDigest": coverage.obligation_digest(obligation)}
+        review = {**ref, "entry": entry_id, "digest": coverage.entity_digest(projection), "status": "reviewed",
+                  "reason": "Operational source has the same scope as the canonical fixture.", "obligations": [], "representedBy": [edge]}
+        artifact = {"schemaVersion": 1, "kind": "represented-source-review", "reference": [review[key] for key in ("pack", "version", "entry", "revision")],
+                    "digest": review["digest"], "archiveSha256": self.packs[self.release]["sha256"],
+                    "representedBy": [edge], "representationPassages": {"fixture.json#/entries/1": "a" * 64}}
+        review["artifact"] = self.artifact("representation.json", artifact)
+        self.configuration["entityReviews"].append(review)
+        return review, artifact
+
+    def test_representation_reviews_operational_source_without_changing_proof_scope(self):
+        prior = self.audit()
+        review, _ = self.represented_entity()
+        current = self.audit()
+        entity = next(row for row in current["entities"] if row["entry"] == review["entry"])
+        self.assertEqual(entity["status"], "reviewed")
+        self.assertEqual(entity["representedBy"], review["representedBy"])
+        self.assertEqual(entity["obligations"], [])
+        self.assertEqual(current["proofs"], prior["proofs"])
+        self.assertEqual(current["obligations"], prior["obligations"])
+        self.assertEqual(current["scope"], prior["scope"])
+
+    def test_representation_fails_when_archive_obligation_receipt_or_canonical_review_drifts(self):
+        review, artifact = self.represented_entity()
+        select = lambda report: next(row for row in report["entities"] if row["entry"] == review["entry"])
+        edge = review["representedBy"][0]
+        for field in ("archiveSha256", "digest", "obligationDigest"):
+            with self.subTest(field=field):
+                saved = edge[field]
+                edge[field] = "e" * 64
+                review["artifact"] = self.artifact("representation.json", artifact)
+                self.assertEqual(select(self.audit())["status"], "stale")
+                edge[field] = saved
+        review["artifact"] = self.artifact("representation.json", artifact)
+        self.assertEqual(select(self.audit())["status"], "reviewed")
+        review["artifact"]["sha256"] = "d" * 64
+        self.assertEqual(select(self.audit())["status"], "stale")
+        review["artifact"] = self.artifact("representation.json", artifact)
+        self.configuration["entityReviews"][0]["digest"] = "d" * 64
+        self.assertEqual(select(self.audit())["status"], "stale")
+
+    def test_consultative_scope_and_duplicate_representations_are_rejected(self):
+        review, artifact = self.represented_entity()
+        find = lambda: next(row for row in self.audit()["entities"] if row["entry"] == review["entry"])
+        review["status"] = "consultative"
+        self.assertEqual(find()["status"], "stale")
+        review["status"] = "reviewed"
+        review["representedBy"].append(review["representedBy"][0])
+        artifact["representedBy"] = review["representedBy"]
+        review["artifact"] = self.artifact("representation.json", artifact)
+        self.assertEqual(find()["status"], "stale")
+
     def test_unattested_l4_cannot_promote_an_obligation(self):
         for proof in self.proofs:
             proof.pop("artifact", None)

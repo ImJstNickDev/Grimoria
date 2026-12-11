@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import re
 
-from rules_coverage_evidence import consultative_review, legacy_register_matches
+from rules_coverage_evidence import consultative_review, legacy_register_matches, represented_source_review
 
 FAMILIES = {
     "activation": ({"trigger", "economy", "activation", "activations", "declarativeRules"}, r"\b(?:bonus action|reaction|activate[ds]?)\b"),
@@ -26,6 +26,10 @@ def entity_digest(entry):
 
 def ref_key(row):
     return row["pack"], row["version"], row["entry"], row["revision"]
+
+
+def obligation_digest(row):
+    return entity_digest({key: value for key, value in row.items() if key not in {"level", "missingProofs"}})
 
 
 def keyed(rows, key):
@@ -67,6 +71,34 @@ def classify(entry):
     return title, markers
 
 
+def reconcile_representations(packs, candidates, entities, linked, obligations, artifact_root):
+    by_reference = {ref_key(row): row for row in entities}
+    canonical = {key for key, row in by_reference.items() if row["status"] == "reviewed" and linked[key]}
+    for key, review in candidates.items():
+        entity = by_reference[key]
+        representations = review["representedBy"]
+        try:
+            by_obligation = keyed(representations, lambda row: row["obligation"])
+            sound = bool(by_obligation) and not by_obligation.keys() & linked[key]
+            for obligation_id, row in by_obligation.items():
+                source = ref_key(row["reference"])
+                sound &= (set(row) == {"obligation", "reference", "digest", "archiveSha256", "obligationDigest"}
+                          and set(row["reference"]) == {"pack", "version", "entry", "revision"}
+                          and source != key and type(source[3]) is int and source in canonical
+                          and obligation_id in linked[source]
+                          and row["digest"] == by_reference[source]["digest"]
+                          and row["archiveSha256"] == packs[source[:2]]["sha256"]
+                          and row["obligationDigest"] == obligation_digest(obligations[obligation_id]))
+            sound &= represented_source_review(review.get("artifact"), artifact_root, key, entity["digest"],
+                                               packs[key[:2]]["sha256"], representations)
+        except (KeyError, TypeError, ValueError):
+            sound = False
+        if sound:
+            entity["representedBy"] = [by_obligation[oid] for oid in sorted(by_obligation)]
+        else:
+            entity["status"] = "stale"
+
+
 def reconcile(packs, configuration, obligations, artifact_root):
     source_reviews = keyed(configuration.get("sourceReviews", []), lambda row: (row["pack"], row["version"]))
     entity_reviews = keyed(configuration.get("entityReviews", []), lambda row: ref_key(row)[:3])
@@ -75,7 +107,7 @@ def reconcile(packs, configuration, obligations, artifact_root):
     for obligation in obligations:
         for ref in obligation["references"]:
             linked[ref_key(ref)].add(obligation["id"])
-    sources, entities = [], []
+    sources, entities, representations = [], [], {}
     for (pack_id, version), pack in sorted(packs.items()):
         source = source_reviews.pop((pack_id, version), None)
         status = "unreviewed" if source is None else source["status"] if source["sha256"] == pack["sha256"] else "stale"
@@ -97,15 +129,20 @@ def reconcile(packs, configuration, obligations, artifact_root):
                 if status not in ("reviewed", "consultative") or not reason.strip():
                     raise ValueError(f"Invalid entity review: {key}")
                 if (ref_key(review) != key or review["digest"] != fingerprint or claimed != obligations_for_entry
-                        or (status == "reviewed") != bool(claimed)
+                        or (status == "reviewed") != bool(claimed or review.get("representedBy"))
+                        or ("representedBy" in review and (status != "reviewed" or not review["representedBy"]))
                         or (status == "consultative" and markers and not consultative_review(
                             review.get("artifact"), artifact_root, key, fingerprint, markers))):
                     status = "stale"
+                if status == "reviewed" and "representedBy" in review:
+                    representations[key] = review
             entities.append({"pack": pack_id, "version": version, "entry": entry["id"], "revision": entry["revision"],
                              "digest": fingerprint, "status": status, "kind": entry["kind"], "title": title,
                              "edition": editions.get(entry.get("source"), ""), "families": markers,
                              "declaredShapes": declared_shapes(entry["data"]),
                              "obligations": sorted(obligations_for_entry), "reason": reason})
+    if representations:
+        reconcile_representations(packs, representations, entities, linked, by_id, artifact_root)
 
     legacy = sorted(configuration.get("legacyRegister", []), key=lambda row: row["id"])
     keyed(legacy, lambda row: row["id"])

@@ -55,6 +55,12 @@ try {
   await page.getByRole('heading', {name: 'Runario 125'}).waitFor();
   await page.getByRole('button', {name: 'Torna indietro'}).click();
   assert.equal(await page.getByRole('searchbox').inputValue(), 'runario 125');
+  await page.getByLabel('Stato della revisione', {exact: true}).selectOption('reviewed');
+  await page.getByRole('searchbox').fill('runario 001');
+  await page.getByRole('button', {name: 'Runario 001', exact: true}).click();
+  await page.getByRole('heading', {name: 'Obblighi rappresentati', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Ægide dell’Atelier', exact: true}).click();
+  await page.getByRole('heading', {name: 'Ægide dell’Atelier', exact: true}).waitFor();
   await nav.getByRole('button', {name: 'Obblighi', exact: true}).click();
   await page.getByRole('searchbox').fill('scheggia d’onice');
   await page.getByRole('button', {name: 'Vélo di guardia', exact: true}).click();

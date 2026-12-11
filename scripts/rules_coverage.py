@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
-from rules_coverage_inventory import entity_digest, reconcile
+from rules_coverage_inventory import entity_digest, obligation_digest, reconcile
 from rules_coverage_evidence import exact_entry, field, qualification
 
 LEVELS = ("L0", "L1", "L2", "L3", "L4")

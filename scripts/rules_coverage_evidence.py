@@ -178,6 +178,20 @@ def consultative_review(location, root, entry_key, fingerprint, markers):
             and artifact.get("disposition") == "non-operational" and sorted(artifact.get("screenedFamilies", [])) == sorted(markers))
 
 
+def represented_source_review(location, root, entry_key, fingerprint, archive, representations):
+    artifact = attestation(location, root)
+    if not artifact:
+        return False
+    passages = artifact.get("representationPassages")
+    return (type(artifact.get("schemaVersion")) is int and artifact["schemaVersion"] == 1
+            and artifact.get("kind") == "represented-source-review"
+            and artifact.get("reference") == list(entry_key) and artifact.get("digest") == fingerprint
+            and artifact.get("archiveSha256") == archive and artifact.get("representedBy") == representations
+            and isinstance(passages, dict) and bool(passages)
+            and all(isinstance(locator, str) and "#" in locator and isinstance(digest, str)
+                    and re.fullmatch(r"[a-f0-9]{64}", digest) for locator, digest in passages.items()))
+
+
 def legacy_register_matches(location, root, registry):
     artifact = attestation(location, root)
     if not artifact:

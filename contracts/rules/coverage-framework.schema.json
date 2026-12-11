@@ -486,9 +486,41 @@
         "obligations": {
           "$ref": "#/$defs/ids"
         },
+        "representedBy": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/sourceRepresentation"
+          }
+        },
         "artifact": {
           "$ref": "#/$defs/artifact"
         }
+      },
+      "if": {
+        "required": ["representedBy"]
+      },
+      "then": {
+        "required": ["artifact"],
+        "properties": {
+          "status": {"const": "reviewed"}
+        }
+      }
+    },
+    "sourceRepresentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["obligation", "reference", "digest", "archiveSha256", "obligationDigest"],
+      "properties": {
+        "obligation": {"$ref": "#/$defs/id"},
+        "reference": {
+          "$ref": "#/$defs/reference",
+          "not": {"required": ["requiredPaths"]}
+        },
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "archiveSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "obligationDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
       }
     },
     "legacyReview": {

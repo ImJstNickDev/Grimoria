@@ -32,10 +32,16 @@ def snapshots():
             **requirements, "L4": [*requirements["L4"], "scope.unused-before"],
         }
         test.proofs[-1]["archives"] = {"test.foundry@1.1.0": "f" * 64}
+        representation, _ = test.represented_entity()
         current = test.audit()
+        represented = next(row for row in current["entities"] if row["entry"] == representation["entry"])
+        current["entities"].remove(represented)
+        test.pack["entries"].pop()
+        test.configuration["entityReviews"].pop()
         current["label"] = "Atelier corrente"
         current["provenance"] = {"date": "2026-12-04", "commit": "b" * 40, "dirty": True}
         expand(current, entries=202)
+        current["entities"][1] = represented
 
         test.configuration["obligations"] = []
         test.configuration["sourceGaps"] = []

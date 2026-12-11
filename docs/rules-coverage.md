@@ -24,6 +24,8 @@ Gli archivi contengono voci di consultazione, dati meccanici e relazioni. L’in
 
 La ricognizione comprende due pack candidati distinti, **Ravenloft: The Horrors Within** e **Van Richten’s Guide to Ravenloft**. La prima importazione usa il testo inglese e i dati strutturati della fotografia privata, con dipendenze fissate alla selezione di prova. Le illustrazioni e le traduzioni richiedono un passaggio di acquisizione dedicato. L’inventario dei manuali e la qualifica del comportamento al tavolo hanno riscontri distinti. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
 
+Una voce operativa che documenta lo stesso obbligo già censito da una fonte canonica si registra come `reviewed` con `representedBy`. Ogni relazione indica l’ID dell’obbligo, il digest della sua definizione e la revisione canonica con i digest della voce e del relativo archivio. Il riesame della voce rappresentata richiede un’attestazione `represented-source-review` con i digest dei suoi passaggi pertinenti. L’audit controlla che la fonte canonica sia riesaminata e riferisca direttamente l’obbligo. La dashboard consente di aprire la voce canonica e l’obbligo mantenendo il perimetro delle prove associato alla fonte originale.
+
 | Famiglia | Lacuna da qualificare |
 | --- | --- |
 | Condizioni e riposo | Livelli di Esaurimento e recupero secondo l’edizione. [#420](https://github.com/ImJstNickDev/Grimoria/issues/420) |

@@ -463,8 +463,9 @@
           node('div', {}, entityControl(model, item, true), small(labelFor(kinds, item.kind))),
           node('div', {}, model.packById.get(item.pack)?.name ?? item.pack, small(item.edition)),
           labelFor(reviews, item.status),
-          item.obligations.length ? node('div', {}, decimal(item.obligations.length), small(
-            `${decimal(item.obligations.filter(id => model.obligationById.get(id)?.level === 'L4').length)} L4`)) : '—',
+          item.obligations.length || item.representedBy?.length ? node('div', {}, item.obligations.length ? decimal(item.obligations.length) : null,
+            item.obligations.length ? small(`${decimal(item.obligations.filter(id => model.obligationById.get(id)?.level === 'L4').length)} L4`) : null,
+            item.representedBy?.length ? small(`${decimal(item.representedBy.length)} rappresentati`) : null) : '—',
         ],
       }),
     ];
@@ -486,8 +487,10 @@
         ]),
         pageLink('Apri il manuale', 'manuals', {detail: entity.pack}, 'text-action', 'arrow'),
       ])),
-      section('Obblighi collegati', rows.length ? list(rows.map(row => node('div', {},
-        obligationControl(row.id, model), small(`${row.level} · ${labelFor(modes, row.mode)}`)))) : empty('Nessun obbligo attribuito alla voce nella fotografia.')),
+      rows.length || !entity.representedBy?.length ? section('Obblighi collegati', rows.length ? list(rows.map(row => node('div', {},
+        obligationControl(row.id, model), small(`${row.level} · ${labelFor(modes, row.mode)}`)))) : empty('Nessun obbligo attribuito alla voce nella fotografia.')) : null,
+      entity.representedBy?.length ? section('Obblighi rappresentati', list(entity.representedBy.map(item => node('div', {},
+        obligationControl(item.obligation, model), referenceControl(item.reference, model))))) : null,
       grid(section('Segnali meccanici', [
         text('p', 'Screening per famiglia · il riesame della fonte è registrato separatamente.', 'muted'),
         Object.keys(entity.families).length ? facts(Object.entries(entity.families).map(([family, type]) =>
