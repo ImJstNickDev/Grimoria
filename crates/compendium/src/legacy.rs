@@ -68,6 +68,13 @@ static PARITY_ALPHA_7_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::ne
     .expect("validated Rules Parity alpha.7 adapter bindings")
 });
 
+static PARITY_ALPHA_8_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.8.json"
+    ))
+    .expect("validated Rules Parity alpha.8 adapter bindings")
+});
+
 static EQUIPMENT_ALPHA_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.1.json"
@@ -108,6 +115,13 @@ static EQUIPMENT_ALPHA_7_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock:
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.7.json"
     ))
     .expect("validated alpha.7 equipment errata bindings")
+});
+
+static EQUIPMENT_ALPHA_8_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.8.json"
+    ))
+    .expect("validated alpha.8 equipment errata bindings")
 });
 
 static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
@@ -160,6 +174,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.5" => &PARITY_ALPHA_5_BINDINGS,
         "1.6.0-alpha.6" => &PARITY_ALPHA_6_BINDINGS,
         "1.6.0-alpha.7" => &PARITY_ALPHA_7_BINDINGS,
+        "1.6.0-alpha.8" => &PARITY_ALPHA_8_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -174,6 +189,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         "1.6.0-alpha.4" => &EQUIPMENT_ALPHA_4_BINDINGS,
         "1.6.0-alpha.6" => &EQUIPMENT_ALPHA_6_BINDINGS,
         "1.6.0-alpha.7" => &EQUIPMENT_ALPHA_7_BINDINGS,
+        "1.6.0-alpha.8" => &EQUIPMENT_ALPHA_8_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -307,5 +323,78 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn resolves_only_exact_alpha_8_spell_revisions() {
+        let version = "1.6.0-alpha.8";
+        let phb = "official.phb-2024";
+        for spell in ["spell.phb-2024.n-3-haste", "spell.phb-2024.n-3-slow"] {
+            assert_eq!(revision(phb, version, spell, 12), Some(3));
+            assert_eq!(revision(phb, version, spell, 11), None);
+            assert_eq!(revision(phb, version, spell, 13), None);
+            assert_eq!(revision("official.phb-2014", version, spell, 12), None);
+            assert_eq!(revision(phb, "1.6.0-alpha.9", spell, 12), None);
+        }
+    }
+
+    #[test]
+    fn alpha_8_declarations_do_not_reactivate_the_old_handlers() {
+        let version = "1.6.0-alpha.8";
+        let phb = "official.phb-2024";
+        let charmed = "condition.phb-2024.condition-charmed";
+        assert_eq!(revision(phb, "1.6.0-alpha.7", charmed, 1), Some(1));
+        assert_eq!(revision(phb, version, charmed, 2), None);
+        assert_eq!(revision(phb, version, charmed, 1), None);
+        assert_eq!(
+            revision(
+                "official.phb-2014",
+                version,
+                "condition.phb-2014.condition-charmed",
+                1
+            ),
+            Some(1)
+        );
+        for (pack, portent) in [
+            (
+                "official.phb-2014",
+                "feature.phb-2014.subclassfeature-wizard-phb-divination-phb-2-portent",
+            ),
+            (
+                "official.phb-2014",
+                "feature.phb-2014.subclassfeature-wizard-phb-divination-phb-14-greater-portent",
+            ),
+            (
+                phb,
+                "feature.phb-2024.subclassfeature-wizard-xphb-diviner-xphb-3-portent",
+            ),
+            (
+                phb,
+                "feature.phb-2024.subclassfeature-wizard-xphb-diviner-xphb-14-greater-portent",
+            ),
+        ] {
+            assert_eq!(revision(pack, "1.6.0-alpha.7", portent, 11), Some(3));
+            assert_eq!(revision(pack, version, portent, 11), None);
+            assert_eq!(revision(pack, version, portent, 12), None);
+        }
+    }
+
+    #[test]
+    fn resolves_only_equipment_that_still_needs_an_alpha_8_adapter() {
+        let version = "1.6.0-alpha.8";
+        let dmg = "official.dmg";
+        let staff = "magic-item.dmg.staff-of-power";
+        assert_eq!(equipment_revision(dmg, version, staff, 13), Some(5));
+        assert_eq!(equipment_revision(dmg, version, staff, 12), None);
+        let armor = "magic-item.dmg.armor-of-vulnerability-bludgeoning";
+        assert_eq!(equipment_revision(dmg, version, armor, 1), Some(1));
+        assert_eq!(equipment_revision(dmg, version, armor, 2), None);
+        for (item, revision) in [
+            ("magic-item.dmg.arrow-catching-shield", 13),
+            ("magic-item.dmg.shield-of-missile-attraction", 13),
+            ("magic-item.dmg.sword-of-kas", 12),
+        ] {
+            assert_eq!(equipment_revision(dmg, version, item, revision), None);
+        }
     }
 }
