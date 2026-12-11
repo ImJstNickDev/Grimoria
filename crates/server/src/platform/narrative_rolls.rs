@@ -33,6 +33,10 @@ pub(super) fn routes() -> Router<PgPool> {
             get(list).post(create),
         )
         .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/missile-attraction",
+            get(missile_attraction),
+        )
+        .route(
             "/api/v1/campaigns/{campaign}/narrative/rolls/{id}",
             get(detail),
         )
@@ -44,6 +48,27 @@ pub(super) fn routes() -> Router<PgPool> {
             "/api/v1/campaigns/{campaign}/narrative/rolls/{id}/{character}",
             put(change),
         )
+}
+
+async fn missile_attraction(
+    State(db): State<PgPool>,
+    headers: HeaderMap,
+    Path(campaign): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let mut candidates = Vec::new();
+    for bearer in game::effects::item_curse::bearers(&mut tx, campaign, None).await? {
+        for (effect_id, _) in bearer.active_attractions()? {
+            candidates.push(
+                json!({"characterId":bearer.character_id,"name":bearer.name,"effectId":effect_id}),
+            );
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(json!({"candidates":candidates})))
 }
 
 #[derive(Serialize, Deserialize)]

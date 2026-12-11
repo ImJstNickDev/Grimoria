@@ -388,6 +388,7 @@ impl Effects {
             .position(|row| row.id == affected)
             .ok_or_else(Problem::missing)?;
         let current = &mut self.0[index];
+        item_curse::protect(current)?;
         let previous = Some(current.clone());
         let kind = match edit {
             Edit::Correct(_, input) => {

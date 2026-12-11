@@ -294,6 +294,47 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             "I modificatori statici dell’equipaggiamento richiedono un valore incondizionato. Usare un predicato in rules per i contributi supportati degli oggetti magici.",
         )];
     }
+    let attuned_base = (kind == "magic-item" && data["attunement"] == true)
+        .then(|| data["base"]["target"].as_str())
+        .flatten();
+    for (field, valid) in [
+        (
+            "itemCurse",
+            data.get("itemCurse").map(|raw| {
+                serde_json::from_value::<crate::rules::ItemCurse>(raw.clone())
+                    .is_ok_and(|rule| attuned_base.is_some_and(|base| rule.valid_for(base)))
+            }),
+        ),
+        (
+            "itemDamageDefense",
+            data.get("itemDamageDefense").map(|raw| {
+                serde_json::from_value::<crate::rules::ItemDamageDefense>(raw.clone())
+                    .is_ok_and(|rule| attuned_base.is_some_and(|base| rule.valid_for(base)))
+            }),
+        ),
+        (
+            "removesItemCurses",
+            data.get("removesItemCurses").map(|raw| {
+                kind == "spell"
+                    && data["concentration"] != true
+                    && data["range"]["kind"] == "touch"
+                    && data["duration"]["kind"] == "instantaneous"
+                    && !["rules", "effectLifecycle"]
+                        .iter()
+                        .any(|field| data.get(*field).is_some())
+                    && serde_json::from_value::<crate::rules::RemoveItemCurses>(raw.clone())
+                        .is_ok_and(|rule| rule.version == 1)
+            }),
+        ),
+    ] {
+        if valid == Some(false) {
+            return vec![ValidationError::new(
+                format!("{path}/{field}"),
+                "invalid_item_curse_rule",
+                "La regola richiede una versione supportata e una fonte compatibile.",
+            )];
+        }
+    }
     if let Some(redirection) = data.get("attackRedirection") {
         let valid = kind == "magic-item"
             && data["base"]["target"]

@@ -1,3 +1,5 @@
+import type { AttackSource } from '../game/hp-model';
+
 export const rollTypes = {
   skill: 'Prova di abilità',
   ability: 'Prova di caratteristica',
@@ -15,12 +17,19 @@ export type AttackRedirect = {characterId: string; itemId: string; itemRevision:
 export const redirectReady = (value: AttackRedirect | undefined) =>
   !value || (value.held && value.reactionConfirmed && value.distanceFeet != null
     && Number.isInteger(value.distanceFeet) && value.distanceFeet >= 0 && value.distanceFeet <= 5);
+export type MissileAttraction = {kind: 'noneInRange'}
+  | {kind: 'nearby'; characterId: string; effectId: string; distanceFeet?: number};
+export const missileAttractionReady = (value: MissileAttraction | undefined) =>
+  !value || value.kind === 'noneInRange' || (value.distanceFeet != null
+    && Number.isInteger(value.distanceFeet) && value.distanceFeet >= 0 && value.distanceFeet <= 10);
 export type AttackContext = {
   target: AttackTarget;
   redirect?: AttackRedirect;
   weaponUse?: { itemId: string; itemRevision: number; held: boolean; armor?: number;
     attackAction?: {pool: 'action' | 'actionSurge'; recordedAction?: string}};
   attackMode?: 'melee' | 'ranged';
+  attackSource?: Exclude<AttackSource, 'notAttack'>;
+  missileAttraction?: MissileAttraction;
   targetShieldHeld?: boolean;
   withinFiveFeet?: boolean;
   attackerSeesTarget?: boolean;

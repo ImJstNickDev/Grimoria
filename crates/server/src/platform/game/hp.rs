@@ -70,6 +70,8 @@ struct View {
     capabilities: Capabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
     defenses: Option<Vec<DefenseInput>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ranged_weapon_shields: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resurrection: Option<resurrection::Capacity>,
 }
@@ -172,19 +174,19 @@ pub(in crate::platform) enum Operation {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::platform) struct DamageProvenance {
     #[serde(skip_serializing_if = "Option::is_none")]
-    attack_source: Option<AttackSource>,
+    pub(super) attack_source: Option<AttackSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     magical: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    held_shield: Option<ShieldAttestation>,
+    pub(super) held_shield: Option<ShieldAttestation>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ShieldAttestation {
-    item_id: Uuid,
-    item_revision: i32,
-    held: bool,
+pub(super) struct ShieldAttestation {
+    pub(super) item_id: Uuid,
+    pub(super) item_revision: i32,
+    pub(super) held: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -505,6 +507,19 @@ impl<'a> HpContext<'a> {
                         Active::defenses,
                     );
                     qualified.extend(super::effects::damage_defenses(effects.as_ref())?);
+                    let Operation::Damage { provenance, .. } = operation else {
+                        unreachable!()
+                    };
+                    qualified.extend(
+                        super::equipment::damage_defense::defenses(
+                            &mut self.tx,
+                            self.campaign,
+                            &self.actor,
+                            self.character.id,
+                            provenance.as_ref(),
+                        )
+                        .await?,
+                    );
                     qualified
                 } else {
                     Vec::new()
@@ -675,6 +690,17 @@ async fn view(
     let permission = effective.hit_points;
     let manage_hp = permission.set_current && context.actor.is_dm;
     let resurrection = resurrection::capacity(&context)?;
+    let ranged_weapon_shields = if manage_hp {
+        super::equipment::damage_defense::shields(
+            &mut context.tx,
+            campaign,
+            &context.actor,
+            character,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
     let view = View {
         revision: context.revision,
         membership_epoch: context.actor.membership_epoch,
@@ -696,6 +722,7 @@ async fn view(
                 && matches!(context.life.state, life::State::Dying | life::State::Stable),
         },
         defenses: context.actor.is_dm.then_some(context.rules.defenses),
+        ranged_weapon_shields,
         resurrection,
     };
     context.tx.commit().await?;
@@ -1119,6 +1146,7 @@ impl Operation {
             Self::Damage {
                 basis,
                 override_final,
+                provenance,
                 ..
             } => {
                 after["basis"] = json!(basis);
@@ -1128,6 +1156,13 @@ impl Operation {
                 after["excessDamage"] = json!(resolution.excess_damage);
                 after["overridden"] = json!(override_final.is_some());
                 after["critical"] = json!(self.critical());
+                if *basis == DamageBasis::Original
+                    && override_final.is_none()
+                    && let Some(source) = provenance
+                {
+                    after["_damageProvenance"] =
+                        json!({"attackSource":source.attack_source,"magical":source.magical});
+                }
             }
             Self::DeathSave { natural, total } => {
                 after["natural"] = json!(natural);

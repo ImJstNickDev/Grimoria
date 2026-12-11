@@ -241,6 +241,7 @@ export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   requiresWholeTargetInside?: boolean; requiredOutcome?: 'attackHit' | 'failedSave' | null;
   requiresForm?: boolean; permitsWilling?: boolean;
   requiresShapechangerAttestation?: boolean; offersTemporaryChoice?: boolean;
+  requiresCurseTargetTouched?: boolean;
 };
 
 function castEffectsPath(campaign: string, cast: string) {
@@ -293,14 +294,14 @@ export function applyCastAttackDefense(campaign: string, cast: string, options: 
 
 export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
     target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean,
-    attestedOutcome?: CastEffectOptions['requiredOutcome'] | 'willing', transformation?: CastFormSelection) {
+    attestedOutcome?: CastEffectOptions['requiredOutcome'] | 'willing', transformation?: CastFormSelection, curseTargetTouched?: boolean) {
   const scope = 'characterId' in target ? {characterId: target.characterId, expectedRevision: target.revision} :
     {encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision};
   return api<{effectId: string; revision: number}>(castEffectsPath(campaign, cast), {
     method: 'POST', body: {
       protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
       expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, attestedOutcome,
-      transformation, ...scope,
+      transformation, curseTargetTouched, ...scope,
     },
   });
 }

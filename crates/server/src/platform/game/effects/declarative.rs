@@ -229,6 +229,7 @@ pub(in crate::platform) fn attach_activation(
         definition: Some(definition.clone()),
         exhaustion: None,
         lifecycle: None,
+        item_curse: None,
         restrict_movement_and_actions: false,
         forced_incapacitation: false,
         whole_target_inside: false,

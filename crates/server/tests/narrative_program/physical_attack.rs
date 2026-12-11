@@ -156,6 +156,367 @@ async fn effects(db: &PgPool, f: &Fixture, member: &Member, effects: Vec<Value>)
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn persistent_item_curses_use_exact_attunement_and_authoritative_roll_damage_and_magic(
+    db: PgPool,
+) {
+    let f = Fixture::new(&db).await;
+    let [attacker, original, bearer] = &f.players;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let installed = success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            Some(
+                serde_json::from_str(include_str!(
+                    "../../../../contracts/rules/fixtures/persistent-item-curse.json"
+                ))
+                .unwrap(),
+            ),
+        )
+        .await,
+    )
+    .await;
+    success(call(&f.app, &f.dm, Method::PUT, &format!("{}/catalog/lock",f.base),
+        Some(json!({"ruleset":"2024","releaseIds":[installed["releaseId"]],"expectedReleaseIds":[]}))).await).await;
+    let session = success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{}/sessions", f.base),
+            Some(json!({})),
+        )
+        .await,
+    )
+    .await;
+    for participant in &f.players {
+        effects(&db, &f, participant, vec![]).await;
+        sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+            .bind(participant.character)
+            .bind(json!({"level":1,"hitPoints":{"current":25,"maximum":25},"abilityScores":{
+                "strength":10,"dexterity":14,"constitution":10,"intelligence":10,"wisdom":10,"charisma":10}}))
+            .execute(&db).await.unwrap();
+    }
+    let character = format!("{}/characters/{}", f.base, bearer.character.unwrap());
+    let inventory = format!("{character}/inventory");
+    let effect_path = format!("{character}/effects");
+    let hp = format!("{character}/hp");
+    let command = async |url: &str, operation: Value| {
+        let view = success(call(&f.app, &f.dm, Method::GET, url, None).await).await;
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            url,
+            Some(json!({
+                "protocolVersion":1,"commandId":Uuid::new_v4(),
+                "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+                "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation
+            })),
+        )
+        .await
+    };
+    let grant = async |entry: &str| {
+        let receipt = success(
+            command(
+                &inventory,
+                json!({"kind":"assign","reward":{"kind":"grantItem",
+            "distribution":"each","quantity":1,"item":{"reference":{"packId":"demo.curse",
+            "packVersion":"1.0.0","entryId":entry,"revision":1}}}}),
+            )
+            .await,
+        )
+        .await;
+        receipt["itemId"].clone()
+    };
+    let shield = grant("magic-item.curse.echoing-shield").await;
+    let coat = grant("magic-item.curse.glass-coat").await;
+    let equip = async |item: &Value, equipped: bool| {
+        success(
+            command(
+                &inventory,
+                json!({"kind":"equip","itemId":item,"equipped":equipped}),
+            )
+            .await,
+        )
+        .await
+    };
+    let attune = async |item: &Value, attuned: bool| {
+        success(
+            command(
+                &inventory,
+                json!({"kind":"attune","itemId":item,"attuned":attuned,
+            "overrideReason":"Prova sintetica di transizione"}),
+            )
+            .await,
+        )
+        .await
+    };
+    equip(&shield, true).await;
+    equip(&coat, true).await;
+    attune(&shield, true).await;
+    attune(&coat, true).await;
+    let get_effects =
+        async || success(call(&f.app, &f.dm, Method::GET, &effect_path, None).await).await;
+    let stored = get_effects().await;
+    assert_eq!(stored["effects"].as_array().unwrap().len(), 2);
+    let curse_id = stored["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["reference"]["entryId"] == "magic-item.curse.echoing-shield")
+        .unwrap()["id"]
+        .clone();
+    assert_eq!(stored["effects"][0]["itemCurse"], true);
+    assert_eq!(
+        command(&effect_path, json!({"kind":"end","effectId":curse_id}))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let preview = async |basis: &str, types: &[&str], provenance: Option<Value>| {
+        let view = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+        let parts: Vec<_> = types
+            .iter()
+            .map(|kind| json!({"type":kind,"amount":6}))
+            .collect();
+        let mut operation = json!({"kind":"damage","basis":basis,"parts":parts});
+        if let Some(provenance) = provenance {
+            operation["provenance"] = provenance;
+        }
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{hp}/preview"),
+            Some(json!({
+                "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+                "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation
+            })),
+        )
+        .await
+    };
+    let hp_view = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+    let shield_revision = &hp_view["rangedWeaponShields"][0]["itemRevision"];
+    let held = |held: bool| {
+        Some(json!({"attackSource":"rangedWeapon",
+        "heldShield":{"itemId":shield,"itemRevision":shield_revision,"held":held}}))
+    };
+    assert_eq!(
+        preview("original", &["piercing"], None).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        success(preview("original", &["piercing"], held(true)).await).await["resolution"]["totalDamage"],
+        3
+    );
+    assert_eq!(
+        success(preview("original", &["piercing"], held(false)).await).await["resolution"]["totalDamage"],
+        6
+    );
+    assert_eq!(
+        success(
+            preview(
+                "original",
+                &["cold", "thunder"],
+                Some(json!({"attackSource":"spellAttack"}))
+            )
+            .await
+        )
+        .await["resolution"]["totalDamage"],
+        15
+    );
+    assert_eq!(
+        success(preview("final", &["thunder"], held(true)).await).await["resolution"]["totalDamage"],
+        6
+    );
+
+    equip(&shield, false).await;
+    attune(&shield, false).await;
+    attune(&shield, true).await;
+    assert_eq!(get_effects().await["effects"].as_array().unwrap().len(), 2);
+    let possessions = success(call(&f.app, &f.dm, Method::GET, &inventory, None).await).await;
+    let detached = possessions["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == shield)
+        .unwrap();
+    success(
+        command(
+            &inventory,
+            json!({"kind":"dropItem","itemId":shield,
+        "expectedItemRevision":detached["revision"],"quantity":1,"context":"Banco di prova"}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(get_effects().await["effects"].as_array().unwrap().len(), 2);
+    equip(&coat, false).await;
+    assert_eq!(
+        success(preview("original", &["cold", "thunder"], None).await).await["resolution"]["totalDamage"],
+        18
+    );
+    assert_eq!(
+        success(
+            preview(
+                "original",
+                &["piercing"],
+                Some(json!({"attackSource":"rangedWeapon"}))
+            )
+            .await
+        )
+        .await["resolution"]["totalDamage"],
+        6
+    );
+    assert_eq!(
+        f.api(attacker, Method::GET, "/rolls/missile-attraction", None)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let candidates = success(
+        f.api(&f.dm, Method::GET, "/rolls/missile-attraction", None)
+            .await,
+    )
+    .await;
+    assert_eq!(candidates["candidates"][0]["effectId"], curse_id);
+    let shoot = async |source: &str, attraction: Option<Value>| {
+        let mut context = json!({"target":{"kind":"character","characterId":original.character},
+            "attackMode":"ranged","attackSource":source});
+        if let Some(attraction) = attraction {
+            context["missileAttraction"] = attraction;
+        }
+        let input = request(
+            &f,
+            &f.dm,
+            json!({"kind":"attack","label":"Tiro fisico","mode":"normal",
+            "recipients":[attacker.character],"attackContext":context}),
+        )
+        .await;
+        f.api(&f.dm, Method::POST, "/rolls", Some(input)).await
+    };
+    let nearby = |distance| {
+        Some(json!({"kind":"nearby","characterId":bearer.character,
+        "effectId":curse_id,"distanceFeet":distance}))
+    };
+    assert_eq!(
+        shoot("rangedWeapon", None).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        shoot("rangedWeapon", nearby(11)).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        shoot("meleeWeapon", nearby(10)).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        shoot("spellAttack", nearby(10)).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let spell_roll = success(shoot("spellAttack", None).await).await;
+    let spell_roll_path = format!("/rolls/{}", spell_roll["id"].as_str().unwrap());
+    let spell_roll_view = success(f.api(&f.dm, Method::GET, &spell_roll_path, None).await).await;
+    assert_eq!(
+        spell_roll_view["attackContext"]["target"]["characterId"],
+        json!(original.character)
+    );
+    let redirected = success(shoot("rangedWeapon", nearby(10)).await).await;
+    let roll_route = format!("/rolls/{}", redirected["id"].as_str().unwrap());
+    let dm = success(f.api(&f.dm, Method::GET, &roll_route, None).await).await;
+    assert_eq!(
+        dm["attackContext"]["target"]["characterId"],
+        json!(bearer.character)
+    );
+    assert_eq!(
+        dm["attackContext"]["redirectedFrom"]["characterId"],
+        json!(original.character)
+    );
+    let player = success(f.api(attacker, Method::GET, &roll_route, None).await).await;
+    assert!(player.get("attackContext").is_none());
+    assert!(combat::snapshot(&f, &f.dm).await["active"].is_null());
+
+    let cast = Uuid::new_v4();
+    let spell = json!({"packId":"demo.curse","packVersion":"1.0.0","entryId":"spell.curse.quiet-hands","revision":1});
+    let token: Uuid = sqlx::query_scalar(
+        "SELECT grimoria.character_reveal_target(c.reveal_target_id,m.joined_at)
+         FROM grimoria.characters c JOIN grimoria.memberships m ON (c.campaign_id,c.account_id)=(m.campaign_id,m.account_id)
+         WHERE c.id=$1"
+    ).bind(bearer.character).fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.magic_casts (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+        VALUES ($1,$2,$3,$4,$5,'confirmed',$6,'{}',$7)")
+        .bind(cast).bind(f.campaign).bind(attacker.character)
+        .bind(serde_json::from_value::<Uuid>(f.program(attacker).await["membershipEpoch"].clone()).unwrap())
+        .bind(serde_json::from_value::<Uuid>(session["id"].clone()).unwrap())
+        .bind(json!({"spell":spell,"source":spell,"mode":"slot","level":3,"targets":[{"kind":"person","id":token}]}))
+        .bind(serde_json::from_value::<Uuid>(installed["releaseId"].clone()).unwrap())
+        .execute(&db).await.unwrap();
+    let cast_path = format!("{}/magic/{cast}/effects", f.base);
+    let options = success(call(&f.app, &f.dm, Method::GET, &cast_path, None).await).await;
+    assert_eq!(options["requiresCurseTargetTouched"], true);
+    assert_eq!(
+        options["targets"][0]["characterId"],
+        json!(bearer.character)
+    );
+    let mut cure = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedSessionId":session["id"],"expectedMembershipEpoch":options["membershipEpoch"],
+        "castRevision":options["castRevision"],"characterId":bearer.character,
+        "expectedRevision":options["targets"][0]["revision"]});
+    assert_eq!(
+        call(&f.app, &f.dm, Method::POST, &cast_path, Some(cure.clone()))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    cure["curseTargetTouched"] = json!(true);
+    let removed =
+        success(call(&f.app, &f.dm, Method::POST, &cast_path, Some(cure.clone())).await).await;
+    assert_eq!(
+        removed,
+        success(call(&f.app, &f.dm, Method::POST, &cast_path, Some(cure)).await).await
+    );
+    assert_eq!(get_effects().await["effects"], json!([]));
+    let inventory_view = success(call(&f.app, &f.dm, Method::GET, &inventory, None).await).await;
+    let retained = inventory_view["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == coat)
+        .unwrap();
+    assert_eq!(retained["gear"]["attuned"], true);
+    assert_eq!(
+        success(preview("original", &["thunder"], None).await).await["resolution"]["totalDamage"],
+        6
+    );
+    assert_eq!(
+        shoot("rangedWeapon", nearby(10)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(retained["gear"]["canAttestItemCurse"], true);
+    let restore = json!({"kind":"attestItemCurse","itemId":coat,"itemRevision":retained["revision"],
+        "reason":"Il Dungeon Master ha verificato la maledizione pregressa."});
+    success(command(&inventory, restore.clone()).await).await;
+    assert_eq!(
+        command(&inventory, restore).await.status(),
+        StatusCode::CONFLICT
+    );
+    let replacement = get_effects().await["effects"][0]["id"].clone();
+    assert_ne!(replacement, curse_id);
+    success(command(&effect_path, json!({"kind":"liftItemCurse","effectId":replacement,"reason":"Una magia analoga confermata dal Dungeon Master."})).await).await;
+    assert_eq!(get_effects().await["effects"], json!([]));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn ranged_attack_projects_held_shield_defense_only_to_the_dm(db: PgPool) {
     let f = Fixture::new(&db).await;
     let [attacker, defender, _] = &f.players;

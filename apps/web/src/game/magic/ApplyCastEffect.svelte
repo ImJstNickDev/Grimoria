@@ -16,6 +16,7 @@
   let query = $state('');
   let forms = $state<CastForm[]>([]);
   let formKey = $state('');
+  let curseTargetTouched = $state(false);
   let busy = $state(false);
   let error = $state('');
   let notice = $state('');
@@ -24,6 +25,7 @@
   const target = $derived(remaining.length === 1 ? remaining[0] : remaining.find(row => recipientId(row) === picked));
   const form = $derived(forms.find(row => referenceKey(row.form) === formKey));
   const ready = $derived(!busy && !!target
+    && (!view?.requiresCurseTargetTouched || curseTargetTouched)
     && (!view?.requiredOutcome || outcomeFor === recipientId(target) || (view.permitsWilling && willing))
     && (!view?.requiresForm || (!!form && (!view.requiresShapechangerAttestation || eligible)
       && (!view.offersTemporaryChoice || !!temporaryChoice))));
@@ -68,6 +70,7 @@
   });
 
   function resetChoice() {
+    curseTargetTouched = false;
     wholeTargetInside = false;
     outcomeFor = '';
     willing = false;
@@ -93,13 +96,14 @@
       temporaryChoice: temporaryChoice || undefined,
       targetIsShapechanger: context.requiresShapechangerAttestation ? false as const : undefined,
     } : undefined;
-    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested, outcome, transformation);
+    const touched = context.requiresCurseTargetTouched ? curseTargetTouched : undefined;
+    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested, outcome, transformation, touched);
     try {
       try { await send(); } catch (cause) {
         if (!uncertainHitPointResult(cause)) throw cause;
         await send();
       }
-      notice = `Effetto applicato a ${recipient.name}.`;
+      notice = context.requiresCurseTargetTouched ? `Rimozione della maledizione registrata per ${recipient.name}.` : `Effetto applicato a ${recipient.name}.`;
       const match = recipientId(recipient);
       view = {...context,
         targets:context.targets.map(row => recipientId(row) === match ? {...row, applied:true} : row),
@@ -167,7 +171,10 @@
           </label>
         {/if}
       {/if}
-      <button type="button" class="shell-button shell-primary" disabled={!ready} onclick={apply}>Applica effetto</button>
+      {#if view.requiresCurseTargetTouched && target}
+        <label class="attest"><input type="checkbox" bind:checked={curseTargetTouched} disabled={busy} /> Il lanciatore ha toccato il personaggio.</label>
+      {/if}
+      <button type="button" class="shell-button shell-primary" disabled={!ready} onclick={apply}>{view.requiresCurseTargetTouched ? 'Rimuovi maledizioni' : 'Applica effetto'}</button>
     </div>
   </section>
 {/if}

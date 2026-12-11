@@ -380,6 +380,7 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         definition: None,
         exhaustion: None,
         lifecycle: None,
+        item_curse: None,
         restrict_movement_and_actions: true,
         forced_incapacitation: matches!(rule.kind, EndKind::IncapacitatedAndZeroSpeed),
         whole_target_inside: false,

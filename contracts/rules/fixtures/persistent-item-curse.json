@@ -1,0 +1,81 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.curse",
+    "version": "1.0.0",
+    "name": "Workshop of Echoes",
+    "sources": [{"id":"curse","name":"Workshop of Echoes","family":"test","edition":"system"}],
+    "languages": ["en"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "shield.curse.steel",
+      "kind": "shield",
+      "source": "curse",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Workshop Shield","description":"An experimental shield."}},
+      "data": {"armorBonus":2},
+      "relations": []
+    },
+    {
+      "id": "armor.curse.coat",
+      "kind": "armor",
+      "source": "curse",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Workshop Coat","description":"An experimental armored coat."}},
+      "data": {"category":"light","armorClass":11},
+      "relations": []
+    },
+    {
+      "id": "magic-item.curse.echoing-shield",
+      "kind": "magic-item",
+      "source": "curse",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Echoing Shield","description":"The bearer lures missiles with an echo."}},
+      "data": {
+        "base":{"target":"shield.curse.steel"},
+        "attunement":true,
+        "itemCurse":{"version":1,"rangedWeaponAttraction":10},
+        "itemDamageDefense":{"version":1,"kind":"heldRangedWeaponResistance"}
+      },
+      "relations": []
+    },
+    {
+      "id": "magic-item.curse.glass-coat",
+      "kind": "magic-item",
+      "source": "curse",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Glass Coat","description":"The glass coating repels cold and leaves its bearer vulnerable to thunder."}},
+      "data": {
+        "base":{"target":"armor.curse.coat"},
+        "attunement":true,
+        "itemCurse":{"version":1,"vulnerabilities":["thunder"]},
+        "itemDamageDefense":{"version":1,"kind":"wornResistance","damageType":"cold"}
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.curse.quiet-hands",
+      "kind": "spell",
+      "source": "curse",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Quiet Hands","description":"A touch ends an item curse afflicting the recipient."}},
+      "data": {
+        "level":3,
+        "castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"touch"},
+        "components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},
+        "concentration":false,
+        "removesItemCurses":{"version":1}
+      },
+      "relations": []
+    }
+  ]
+}

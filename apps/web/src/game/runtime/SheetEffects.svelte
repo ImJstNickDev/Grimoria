@@ -30,7 +30,7 @@
   let circumstance = $state('');
   type EditAction = {
     kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'
-      | 'recordExhaustionCause' | 'resolveExhaustionCause' | 'setSuppression';
+      | 'recordExhaustionCause' | 'resolveExhaustionCause' | 'setSuppression' | 'liftItemCurse';
     context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
   };
@@ -208,8 +208,12 @@
     {#if view?.canManage || canResolveExhaustion && hasLockedCause}
       <div class="effect-actions">
         {#if view?.canManage}
-          <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
-          <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
+          {#if effect?.itemCurse}
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('liftItemCurse', id)}>Registra rimozione della maledizione</button>
+          {:else}
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
+          {/if}
           {#if effect?.suppressible && view.suppressionSources?.length}
             <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('setSuppression', id)}>Soppressione magica</button>
           {/if}
@@ -275,6 +279,21 @@
         <SuppressionEditor {characterId} effect={action.effect} sources={action.context.suppressionSources}
           items={action.context.suppressibleItems} zones={action.context.suppressingZones}
           busy={busy || loading} oncancel={finish} onapply={commit} />
+      {:else if action?.kind === 'liftItemCurse' && action.effect?.itemCurse}
+        {@const effectId = action.effect.id}
+        <form onsubmit={event => {
+          event.preventDefault();
+          if (circumstance.trim()) void commit({kind: 'liftItemCurse', effectId, reason: circumstance.trim()});
+        }}>
+          <h3>Rimozione della maledizione</h3>
+          <label class="shell-field">Magia o decisione del Dungeon Master
+            <textarea required maxlength="400" bind:value={circumstance}></textarea>
+          </label>
+          <div class="effect-actions">
+            <button type="submit" class="shell-button shell-primary" disabled={busy || loading}>Registra rimozione</button>
+            <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
+          </div>
+        </form>
       {:else if action?.kind === 'end' && action.effect}
         {@const effectId = action.effect.id}
         <h3>Terminare {action.effect.name}?</h3>

@@ -111,6 +111,25 @@
       "cost": "reaction",
       "owner": "Inventory and Combat"
     },
+    "itemCurse": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/itemCurse",
+      "trigger": "attuned",
+      "ends": ["creatureTargetedCurseRemoval", "dmRuling"],
+      "owner": "Inventory, Effects and Narrative Rolls"
+    },
+    "itemDamageDefense": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/itemDamageDefense",
+      "trigger": "originalDamage",
+      "owner": "Inventory and Hit Points"
+    },
+    "removesItemCurses": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/removesItemCurses",
+      "trigger": "instantaneousTouchCast",
+      "owner": "Magic and Effects"
+    },
     "castingSource": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castPolicy",

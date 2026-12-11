@@ -328,6 +328,14 @@ async fn execute(
     if !allowed(&permissions, &anchor) {
         return Err(Problem::forbidden());
     }
+    if matches!(
+        input.operation,
+        Body::Gear(
+            equipment::Operation::Attune { .. } | equipment::Operation::AttestItemCurse { .. }
+        )
+    ) {
+        super::super::concentration::lock(&mut tx, campaign).await?;
+    }
     lock_campaign(&mut tx, campaign, true).await?;
     let meta = CommandMeta {
         protocol_version: input.protocol_version,

@@ -79,7 +79,7 @@
     manual: 'Al tavolo',
     none: 'Nessun recupero',
   };
-  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge']);
+  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge', 'attestItemCurse']);
   const choices = $derived([
     ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
     ...(caps.equip && weapon?.allocation?.armor != null && weapon.allocation.trigger === 'firstAttackOnOwnTurn'
@@ -92,6 +92,7 @@
       : []),
     ...(view.isDm && caps.attune && gear?.attuned && gear.attunementEligible === false
       ? [['reconcileAttunement', 'Riconcilia sintonia']] : []),
+    ...(view.isDm && gear?.canAttestItemCurse ? [['attestItemCurse', 'Registra maledizione attestata']] : []),
     ...(caps.offer && transfers.length ? [['offer', 'Offri']] : []),
     ...(caps.drop ? [['drop', 'Lascia']] : []),
     ...(view.isDm && item.properties.some((p) => p.id) ? [['identify', 'Gestisci rivelazioni']] : []),
@@ -167,6 +168,9 @@
       const prepared = study.candidates.find((spell) => referenceKey(spell.reference) === studyPrepared);
       if (removed && prepared) op = { kind: 'studySpellbook', itemId: item.id,
         class: study.class, removed: removed.reference, prepared: prepared.reference, studyConfirmed: true };
+    }
+    if (action === 'attestItemCurse' && view.isDm && gear?.canAttestItemCurse && reason.trim() && attest) {
+      op = {kind: 'attestItemCurse', itemId: item.id, itemRevision: item.revision, reason: reason.trim()};
     }
     if (
       action === 'use' &&
@@ -357,6 +361,7 @@
       onclick={() => {
         action = key;
         exception = false;
+        attest = false;
         reason = '';
         result = undefined;
         recovered = undefined;
@@ -474,9 +479,12 @@
   {#if view.isDm && ['attune', 'equip'].includes(action)}<label class="inv-check"
       ><input type="checkbox" bind:checked={exception} />Applica un’eccezione del Dungeon Master</label
     >{/if}
-  {#if exception || ['offer', 'correct', 'custom', 'charges', 'reconcileAttunement'].includes(action)}<label
+  {#if exception || ['offer', 'correct', 'custom', 'charges', 'reconcileAttunement', 'attestItemCurse'].includes(action)}<label
       >Motivazione<input bind:value={reason} maxlength="240" /></label
     >{/if}
+  {#if action === 'attestItemCurse'}
+    <label class="inv-check"><input type="checkbox" bind:checked={attest} /> La maledizione è ancora attiva sul personaggio.</label>
+  {/if}
   {#if action === 'attune' && !gear?.attuned && !exception && gear?.requiresConfirmation}<label class="inv-check"
       ><input type="checkbox" bind:checked={attest} />Confermo le condizioni di sintonia al tavolo.</label
     >{/if}

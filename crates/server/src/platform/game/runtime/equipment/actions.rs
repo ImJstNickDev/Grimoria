@@ -14,7 +14,9 @@ use crate::platform::{
     Problem, Result,
     builder::storage::sheet_references,
     game::{
-        GameActor, Tx, hp,
+        GameActor, Tx,
+        effects::item_curse,
+        hp,
         inventory::{self, Field, Item, Sheet},
         policy::InventoryAction,
     },
@@ -44,6 +46,11 @@ pub(in crate::platform::game) enum Operation {
         #[serde(default)]
         confirm_requirement: bool,
         override_reason: Option<String>,
+    },
+    AttestItemCurse {
+        item_id: Uuid,
+        item_revision: i32,
+        reason: String,
     },
     UseItem {
         item_id: Uuid,
@@ -84,6 +91,7 @@ impl Operation {
             Self::Equip { .. } => "inventory.equipment_changed",
             Self::HoldAllocatedWeapon { .. } => "inventory.weapon_holding_changed",
             Self::Attune { .. } => "inventory.attunement_changed",
+            Self::AttestItemCurse { .. } => "inventory.item_curse_attested",
             Self::UseItem { .. } => "inventory.item_used",
             Self::CorrectCharges { .. } => "inventory.item_charges_corrected",
             Self::RechargeItem { .. } => "inventory.item_recharged",
@@ -95,7 +103,7 @@ impl Operation {
     pub(in crate::platform::game) fn action(&self) -> InventoryAction {
         match self {
             Self::Equip { .. } | Self::HoldAllocatedWeapon { .. } => InventoryAction::Equip,
-            Self::Attune { .. } => InventoryAction::Attune,
+            Self::Attune { .. } | Self::AttestItemCurse { .. } => InventoryAction::Attune,
             Self::UseItem { .. }
             | Self::CorrectCharges { .. }
             | Self::RechargeItem { .. }
@@ -109,6 +117,7 @@ impl Operation {
             Self::Equip { item_id, .. }
             | Self::HoldAllocatedWeapon { item_id, .. }
             | Self::Attune { item_id, .. }
+            | Self::AttestItemCurse { item_id, .. }
             | Self::UseItem { item_id, .. }
             | Self::CorrectCharges { item_id, .. }
             | Self::RechargeItem { item_id, .. }
@@ -341,10 +350,13 @@ async fn item_view(
     Ok(json!({
         "weapon":weapon,"armor":armor,
         "attackRedirection":super::attack_redirection::definition(&item.definition).is_some(),
+        "heldRangedWeaponResistance":matches!(super::damage_defense::definition(&item.definition),
+            Some(grimoria_compendium::rules::ItemDamageDefense::HeldRangedWeaponResistance { .. })),
         "kind":mechanics::kind(&item.definition),
         "canEquip":!melded && can_equip(item),
         "equipped":item.runtime["equipped"] == true, "melded":melded,
         "requiresAttunement":attunes, "attuned":item.runtime["attuned"] == true,
+        "canAttestItemCurse":actor.is_dm && item_curse::can_attest(sheet, item)?,
         "requiresConfirmation":confirmation, "attunementRequirement":requirement,
         "attunementEligible":eligible,
         "attunementRestId":rest,
@@ -560,9 +572,38 @@ pub(in crate::platform::game) async fn apply(
                 runtime.remove("attunementGateOverride");
             }
             save_runtime(tx, campaign, item.id, &runtime).await?;
+            let curse = if attuned && !before {
+                item_curse::attach_on_attunement(tx, campaign, sheet, item).await?
+            } else {
+                None
+            };
+            let mut after =
+                json!({"itemId":item.id,"attuned":attuned,"restId":rest_id,"_dmReason":exception});
+            if let Some(curse) = curse {
+                after["itemCurseEffectId"] = json!(curse);
+            }
+            Ok((json!({"itemId":item.id,"attuned":before}), after))
+        }
+        Operation::AttestItemCurse {
+            item_revision,
+            ref reason,
+            ..
+        } => {
+            let reason = authorized_reason(actor, Some(reason))?.ok_or_else(Problem::forbidden)?;
+            if item.revision != item_revision
+                || !item_curse::can_attest(sheet, item)?
+                || !attunement::meets_stored_requirement(tx, campaign, actor, item).await?
+            {
+                return Err(Problem::conflict(
+                    "Aggiorna l’oggetto e verifica la maledizione ancora attiva al tavolo.",
+                ));
+            }
+            let curse = item_curse::attach_on_attunement(tx, campaign, sheet, item)
+                .await?
+                .ok_or_else(Problem::internal)?;
             Ok((
-                json!({"itemId":item.id,"attuned":before}),
-                json!({"itemId":item.id,"attuned":attuned,"restId":rest_id,"_dmReason":exception}),
+                json!({"itemId":item.id}),
+                json!({"itemId":item.id,"itemCurseEffectId":curse,"_dmReason":reason}),
             ))
         }
         Operation::CorrectCharges {

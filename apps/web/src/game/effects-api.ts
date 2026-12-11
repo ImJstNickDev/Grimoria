@@ -49,6 +49,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   modifiers: EffectModifier[];
   declaredModifiers: DeclaredEffectModifier[];
   qualified: boolean;
+  itemCurse?: boolean;
   qualifiedContributionSuppressed: boolean;
   magicallySuppressed?: boolean;
   suppressible?: boolean;
@@ -84,6 +85,7 @@ export type EffectOperation =
   | {kind: 'apply'; effect: EffectInput}
   | {kind: 'correct'; effectId: string; effect: EffectInput}
   | {kind: 'end'; effectId: string}
+  | {kind: 'liftItemCurse'; effectId: string; reason: string}
   | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string}
   | {kind: 'recordExhaustionCause'; effectId?: string; reference?: EntryRef; exposure: ExhaustionExposure; total?: number}
   | {kind: 'resolveExhaustionCause'; effectId: string; cause: ExhaustionCause}

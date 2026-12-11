@@ -2,8 +2,8 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { latestRequest } from '../../campaigns/view';
   import { hitPointError } from '../hp-api';
-  import { damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches } from '../hp-model';
-  import type { DamageDraftPart, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from '../hp-model';
+  import { attackSourceKeys, attackSources, damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches } from '../hp-model';
+  import type { AttackSource, DamageDraftPart, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from '../hp-model';
   import NumberKeypad from './NumberKeypad.svelte';
   import Icon, { type IconName } from '../../ui/Icon.svelte';
   import { errorMessage } from '../../ui/api';
@@ -60,6 +60,10 @@
   let attackHit = $state(false);
   let attackerVisible = $state(false);
   let rangedWeapon = $state(false);
+  let attackSource = $state<AttackSource>();
+  let magical = $state<boolean>();
+  let heldShield = $state<boolean>();
+  const rangedWeaponShield = $derived(snapshot.rangedWeaponShields?.[0]);
   let reactionBusy = $state(false);
   let reactionProblem = $state('');
 
@@ -88,7 +92,17 @@
   const requested = $derived.by((): HitPointOperation | null => {
     if (operation === 'damage') {
       const draft = damageDraft(basis, groups, basis === 'original' && override && snapshot.capabilities.overrideDamage);
-      return draft && { ...draft, ...(canRecordCritical && critical ? { critical } : {}) };
+      if (!draft) return null;
+      if (draft.basis === 'original' && !draft.overrideFinal && snapshot.capabilities.overrideDamage && attackSource) {
+        draft.provenance = {
+          attackSource,
+          magical: attackSource === 'spellAttack' || attackSource === 'notAttack' ? undefined : magical,
+          heldShield: attackSource === 'rangedWeapon' && rangedWeaponShield && heldShield !== undefined
+            ? {itemId: rangedWeaponShield.itemId, itemRevision: rangedWeaponShield.itemRevision, held: heldShield}
+            : undefined,
+        };
+      }
+      return {...draft, ...(canRecordCritical && critical ? { critical } : {})};
     }
     if (operation === 'heal' && hpInteger(healAmount, 1)) return { kind: 'heal', amount: healAmount };
     if (operation === 'temporary' && hpInteger(temporaryAmount, 1) && (temporary === 0 || replace !== undefined)) {
@@ -298,13 +312,50 @@
             {/if}
             {#if tab.value === 'damage'}
               <div class="damage-options">
+                {#if basis === 'original' && !override && snapshot.capabilities.overrideDamage}
+                  <label class="choice">Fonte del danno
+                    <select value={attackSource ?? ''} onchange={event => {
+                      attackSource = (event.currentTarget.value || undefined) as AttackSource | undefined;
+                      heldShield = undefined;
+                      magical = undefined;
+                      rangedWeapon = attackSource === 'rangedWeapon';
+                    }}>
+                      <option value="">Non verificata al tavolo</option>
+                      {#each attackSourceKeys as source (source)}<option value={source}>{attackSources[source]}</option>{/each}
+                    </select>
+                  </label>
+                  {#if attackSource && attackSource !== 'notAttack' && attackSource !== 'spellAttack'}
+                    <label class="choice">Attacco magico
+                      <select value={magical === undefined ? '' : String(magical)} onchange={event => {
+                        const value = event.currentTarget.value;
+                        magical = value ? value === 'true' : undefined;
+                      }}>
+                        <option value="">Non verificato al tavolo</option>
+                        <option value="true">Sì</option>
+                        <option value="false">No</option>
+                      </select>
+                    </label>
+                  {/if}
+                  {#if attackSource === 'rangedWeapon' && rangedWeaponShield}
+                    <label class="choice">{rangedWeaponShield.name} impugnato
+                      <select value={heldShield === undefined ? '' : String(heldShield)} onchange={event => {
+                        const value = event.currentTarget.value;
+                        heldShield = value ? value === 'true' : undefined;
+                      }}>
+                        <option value="">Non verificato al tavolo</option>
+                        <option value="true">Sì</option>
+                        <option value="false">No</option>
+                      </select>
+                    </label>
+                  {/if}
+                {/if}
                 {#if canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
                 {#if reactionOptions.length && basis === 'original' && !override}
                   <details>
                     <summary>Reazione prima del danno</summary>
                     <label class="choice"><input type="checkbox" bind:checked={attackHit} /> Attacco a segno</label>
                     <label class="choice"><input type="checkbox" bind:checked={attackerVisible} /> Attaccante visibile</label>
-                    <label class="choice"><input type="checkbox" bind:checked={rangedWeapon} /> Attacco con arma a distanza</label>
+                    {#if !attackSource}<label class="choice"><input type="checkbox" bind:checked={rangedWeapon} /> Attacco con arma a distanza</label>{/if}
                     <label class="choice">Capacità
                       <select bind:value={reactionChoice}>
                         <option value="">Scegli una capacità</option>

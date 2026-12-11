@@ -89,6 +89,7 @@ export type Gear = {
   kind?: string;
   equipped?: boolean;
   attuned?: boolean;
+  canAttestItemCurse?: boolean;
   canEquip?: boolean;
   requiresAttunement?: boolean;
   charges?: Charge;

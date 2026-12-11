@@ -7,7 +7,7 @@
   import RollResponse from './RollResponse.svelte';
   import { commandWriter, message, read } from './api';
   import { defaultNotice, type Person, type Target, type Page } from './model';
-  import { rollTypes, advantages, redirectReady, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
+  import { rollTypes, advantages, missileAttractionReady, redirectReady, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
   let {
     campaignId,
     epoch,
@@ -125,6 +125,7 @@
     ? targets.length === 1 && targets[0].characterId && attackTarget
       && (!attackCircumstances.weaponUse || attackCircumstances.weaponUse.held)
       && redirectReady(attackCircumstances.redirect)
+      && missileAttractionReady(attackCircumstances.missileAttraction)
     : targets.length)));
   function selectAttacker(characterId: string) {
     const person = people.find(candidate => candidate.characterId === characterId);

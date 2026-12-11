@@ -20,6 +20,7 @@ pub(super) enum EquipmentRule {
     UnboundTemplate,
     DeferredArmorBonus(i64),
     PlantedAura,
+    MissileAttractionShield,
     StaffOfPower,
     SwordOfKas,
 }
@@ -42,11 +43,18 @@ impl EquipmentRule {
                 "official.book-of-many-things",
                 "magic-item.book-of-many-things.bloodrage-greataxe",
             ) if revision == 1 => Some(Self::BloodrageGreataxe),
+            (
+                "official.dmg",
+                "magic-item.dmg.armor-of-vulnerability-bludgeoning"
+                | "magic-item.dmg.armor-of-vulnerability-piercing"
+                | "magic-item.dmg.armor-of-vulnerability-slashing",
+            ) if version == "1.5.0" && revision == 1 => Some(Self::UnboundTemplate),
             ("official.dmg", id) if revision == archive => match id {
                 "magic-item.dmg.arrow-catching-shield" => Some(Self::ArrowCatchingShield),
                 "magic-item.dmg.bracers-of-archery" => Some(Self::BracersOfArchery),
                 "magic-item.dmg.bracers-of-defense" => Some(Self::BracersOfDefense),
                 "magic-item.dmg.defender"
+                | "magic-item.dmg.armor-of-vulnerability"
                 | "magic-item.dmg.dragon-scale-mail"
                 | "magic-item.dmg.demon-armor"
                 | "magic-item.dmg.dwarven-plate"
@@ -60,6 +68,9 @@ impl EquipmentRule {
                 | "magic-item.dmg.plus-3-shield" => Some(Self::UnboundTemplate),
                 "magic-item.dmg.ioun-stone-protection" => Some(Self::DeferredArmorBonus(1)),
                 "magic-item.dmg.rod-of-alertness" => Some(Self::PlantedAura),
+                "magic-item.dmg.shield-of-missile-attraction" => {
+                    Some(Self::MissileAttractionShield)
+                }
                 "magic-item.dmg.staff-of-power" => Some(Self::StaffOfPower),
                 "magic-item.dmg.sword-of-kas" => Some(Self::SwordOfKas),
                 _ => None,
@@ -195,7 +206,7 @@ impl EquipmentRule {
                 Self::SwordOfKas => {
                     matches!(statistic, Some("attack" | "damage")) && value == Some(3)
                 }
-                Self::UnboundTemplate => false,
+                Self::UnboundTemplate | Self::MissileAttractionShield => false,
             }
     }
 

@@ -50,6 +50,7 @@ pub(super) struct Cast {
     pub(super) result: Option<Value>,
     pub(super) selection: DbJson<Selection>,
     pub(super) preview: Value,
+    spell_data: Option<DbJson<Value>>,
     spell_release_id: Option<Uuid>,
     encounter_id: Option<Uuid>,
     turn_number: Option<i32>,
@@ -74,6 +75,7 @@ pub(super) async fn read(
             e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
             e.entry#>'{data,castEffectWindow,rounds}' AS effect_rounds,
             e.entry#>'{data,transformation}' AS transformation,
+            e.entry->'data' AS spell_data,
             v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
             FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
@@ -106,6 +108,12 @@ impl Cast {
         limit["maximum"].as_u64()?.try_into().ok()
     }
 
+    fn removes_item_curses(&self) -> bool {
+        self.spell_data
+            .as_ref()
+            .is_some_and(|data| effects::item_curse::removes(&self.selection.spell, &data.0))
+    }
+
     pub(super) fn awaits_attack(&self) -> bool {
         self.spell_release_id.is_some()
             && self.status == "confirmed"
@@ -125,6 +133,7 @@ impl Cast {
     async fn available(&self, tx: &mut Tx<'_>, campaign: Uuid) -> Result<bool> {
         if self.spell_release_id.is_none()
             || self.preview.pointer("/option/appliesEffect") != Some(&Value::Bool(true))
+                && !self.removes_item_curses()
             || !matches!(self.status.as_str(), "confirmed" | "resolved")
             || self.selection.reaction_id.is_some()
         {
@@ -206,7 +215,8 @@ async fn view(
     } else {
         Vec::new()
     };
-    let creatures = if available {
+    let removes_item_curses = cast.removes_item_curses();
+    let creatures = if available && !removes_item_curses {
         cast.creatures(&mut tx, &actor, campaign, id).await?
     } else {
         Vec::new()
@@ -221,7 +231,7 @@ async fn view(
         "requiresShapechangerAttestation":cast.transformation.as_ref().is_some_and(|rule| rule.0.requires_shapechanger_attestation()),
         "requiredOutcome":cast.outcome.as_ref().map(|value|value.0).or_else(||
             cast.transformation.as_ref().filter(|rule|rule.0.requires_save()).map(|_|Outcome::FailedSave)),
-        "available":available}),
+        "requiresCurseTargetTouched":removes_item_curses, "available":available}),
     ))
 }
 
@@ -320,6 +330,8 @@ struct Apply {
     transformation: Option<transformation::Selection>,
     #[serde(default)]
     whole_target_inside: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    curse_target_touched: bool,
 }
 
 async fn apply(
@@ -392,6 +404,20 @@ async fn apply(
             "Questa fonte non prevede una verifica di inclusione nell’area.",
         ));
     }
+    let removes_item_curses = cast.removes_item_curses();
+    if removes_item_curses
+        && (!input.curse_target_touched
+            || input.character_id.is_none()
+            || input.encounter_id.is_some()
+            || input.participant_id.is_some())
+    {
+        return Err(Problem::bad(
+            "Attesta il contatto con il personaggio da liberare dalla maledizione.",
+        ));
+    }
+    if !removes_item_curses && input.curse_target_touched {
+        return Err(Problem::bad("La fonte non rimuove maledizioni."));
+    }
     let applied: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM grimoria.magic_cast_effects WHERE cast_id=$1) + (SELECT count(*) FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1)")
         .bind(id).fetch_one(&mut *tx).await?;
     let max = cast
@@ -403,7 +429,8 @@ async fn apply(
         && !declarations
             .iter()
             .any(|t| matches!(t, Target::Area { .. }));
-    if max.is_some_and(|n| applied as u64 >= n)
+    if removes_item_curses && applied >= 1
+        || max.is_some_and(|n| applied as u64 >= n)
         || bounded_list && applied as usize >= declarations.len()
     {
         return Err(Problem::conflict(

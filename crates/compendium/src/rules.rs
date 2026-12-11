@@ -1,6 +1,6 @@
 //! Rules v1. All observations come from the authoritative domain applying the rule.
 use crate::builder::{Ability, Target};
-use crate::hit_points::HitPoints;
+use crate::hit_points::{DamageType, HitPoints};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -96,6 +96,65 @@ impl AttackRedirection {
     pub fn valid(self) -> bool {
         self.version == 1 && self.distance_feet == 5
     }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ItemCurse {
+    pub version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranged_weapon_attraction: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vulnerabilities: Vec<DamageType>,
+}
+
+impl ItemCurse {
+    pub fn valid_for(&self, base: &str) -> bool {
+        let unique: std::collections::BTreeSet<_> = self.vulnerabilities.iter().collect();
+        self.version == 1
+            && match self.ranged_weapon_attraction {
+                Some(10) => base.starts_with("shield.") && unique.is_empty(),
+                None => {
+                    base.starts_with("armor.")
+                        && !unique.is_empty()
+                        && unique.len() == self.vulnerabilities.len()
+                }
+                _ => false,
+            }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ItemDamageDefense {
+    HeldRangedWeaponResistance {
+        version: u8,
+    },
+    WornResistance {
+        version: u8,
+        damage_type: DamageType,
+    },
+}
+
+impl ItemDamageDefense {
+    pub fn valid_for(self, base: &str) -> bool {
+        match self {
+            Self::HeldRangedWeaponResistance { version: 1 } => base.starts_with("shield."),
+            Self::WornResistance { version: 1, .. } => base.starts_with("armor."),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveItemCurses {
+    pub version: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]

@@ -4357,6 +4357,7 @@
         "effectLifecycle": {
           "$ref": "#/$defs/effectLifecycle"
         },
+        "removesItemCurses": {"$ref": "#/$defs/removesItemCurses"},
         "castEffectWindow": {"$ref": "#/$defs/castEffectWindow"},
         "castTargetLimit": {
           "$ref": "#/$defs/castTargetLimit"
@@ -4986,6 +4987,8 @@
         "attackRedirection": {
           "$ref": "#/$defs/attackRedirection"
         },
+        "itemCurse": {"$ref": "#/$defs/itemCurse"},
+        "itemDamageDefense": {"$ref": "#/$defs/itemDamageDefense"},
         "attunement": {
           "type": "boolean"
         },
@@ -6247,6 +6250,57 @@
       "type": "string",
       "maxLength": 180,
       "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)+$"
+    },
+    "itemCurse": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "rangedWeaponAttraction": {"const": 10},
+        "vulnerabilities": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/itemDamageType"},
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": ["version"],
+      "oneOf": [
+        {"required": ["rangedWeaponAttraction"]},
+        {"required": ["vulnerabilities"]}
+      ],
+      "additionalProperties": false
+    },
+    "itemDamageDefense": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "heldRangedWeaponResistance"}
+          },
+          "required": ["version", "kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "wornResistance"},
+            "damageType": {"$ref": "#/$defs/itemDamageType"}
+          },
+          "required": ["version", "kind", "damageType"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "itemDamageType": {
+      "enum": ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"]
+    },
+    "removesItemCurses": {
+      "type": "object",
+      "properties": {"version": {"const": 1}},
+      "required": ["version"],
+      "additionalProperties": false
     },
     "attackRedirection": {
       "type": "object",

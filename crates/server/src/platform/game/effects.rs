@@ -31,6 +31,7 @@ pub(in crate::platform) mod combat;
 mod conditions;
 mod declarative;
 pub(in crate::platform) mod exhaustion;
+pub(in crate::platform) mod item_curse;
 mod lifecycle;
 pub(in crate::platform) mod rest_reduction;
 pub(in crate::platform) mod suppression;
@@ -379,6 +380,8 @@ struct Effect {
     exhaustion: Option<exhaustion::Exhaustion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lifecycle: Option<lifecycle::Lifecycle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    item_curse: Option<item_curse::Source>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     restrict_movement_and_actions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -499,7 +502,10 @@ impl Effect {
         let rule = self.rule();
         let key = self.stack_key();
         let stackable = key.is_some();
-        let qualified = stackable || self.lifecycle.is_some() || self.restrict_movement_and_actions;
+        let qualified = stackable
+            || self.lifecycle.is_some()
+            || self.restrict_movement_and_actions
+            || self.item_curse.is_some();
         let counted = key.is_some_and(|key| active_rules.insert(key));
         let modifiers = self
             .modifiers()
@@ -510,6 +516,7 @@ impl Effect {
                     .copied(),
             )
             .chain(self.displayed_modifiers().filter(|_| counted))
+            .chain(item_curse::modifiers(self))
             .chain(self.area_defense());
         let mut view = json!({
             "id":self.id,
@@ -525,6 +532,9 @@ impl Effect {
             "magicallySuppressed":self.suppressed(),
             "condition":(!hidden).then_some(rule.and_then(QualifiedRule::condition)).flatten(),
         });
+        if self.item_curse.is_some() && (!hidden || show_anchor) {
+            view["itemCurse"] = json!(true);
+        }
         if let Some(duration) = &self.duration {
             view["duration"] = duration.view(show_anchor);
         }
@@ -588,6 +598,7 @@ pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
         obj.remove("itemControl");
         obj.remove("definition");
         obj.remove("lifecycle");
+        obj.remove("itemCurse");
         obj.remove("sourceReleaseId");
         obj.remove("suppressionSource");
         if obj.remove("suppressedBy").is_some() {
@@ -619,7 +630,7 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
     Ok(decode_effects(effects)?
         .iter()
         .flat_map(|effect| {
-            effect.modifiers().chain(effect.area_defense()).chain(
+            effect.modifiers().chain(item_curse::modifiers(effect)).chain(effect.area_defense()).chain(
                 effect
                     .rule()
                     .into_iter()
@@ -1115,6 +1126,7 @@ impl EffectInput {
             definition: None,
             exhaustion,
             lifecycle: None,
+            item_curse: None,
             restrict_movement_and_actions: false,
             forced_incapacitation: false,
             whole_target_inside: self.whole_target_inside.unwrap_or_default(),
@@ -1146,6 +1158,10 @@ enum Operation {
         source_id: Uuid,
         target: suppression::Target,
         enabled: bool,
+    },
+    LiftItemCurse {
+        effect_id: Uuid,
+        reason: String,
     },
     RecordExhaustionCause {
         effect_id: Option<Uuid>,
@@ -1429,6 +1445,10 @@ async fn command(
         }
         _ => None,
     };
+    let curse_reason = match &input.operation {
+        Operation::LiftItemCurse { reason, .. } => Some(reason.trim().to_owned()),
+        _ => None,
+    };
     let attribution = match &input.operation {
         Operation::RecordExhaustionCause {
             exposure, total, ..
@@ -1455,6 +1475,7 @@ async fn command(
                 .iter_mut()
                 .find(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
+            item_curse::protect(current)?;
             let area_attestation = effect.whole_target_inside;
             let mut effect = effect.effect(effect_id)?;
             if area_attestation.is_none() && effect.reference == current.reference {
@@ -1498,6 +1519,7 @@ async fn command(
                 .iter()
                 .position(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
+            item_curse::protect(&effects[index])?;
             ("character.effect_ended", Some(effects.remove(index)), None)
         }
         Operation::SetSuppression {
@@ -1580,6 +1602,23 @@ async fn command(
             }
             suppression_presence = Some(presence);
             ("character.effect_suppression_changed", previous, next)
+        }
+        Operation::LiftItemCurse {
+            effect_id,
+            ref reason,
+        } => {
+            if reason.trim().is_empty() || reason.chars().count() > 400 {
+                return Err(Problem::bad("Motiva la rimozione della maledizione."));
+            }
+            let index = effects
+                .iter()
+                .position(|row| row.id == effect_id && row.item_curse.is_some())
+                .ok_or_else(Problem::missing)?;
+            (
+                "character.item_curse_lifted",
+                Some(effects.remove(index)),
+                None,
+            )
         }
         Operation::RecordExhaustionCause {
             effect_id,
@@ -1817,6 +1856,8 @@ async fn command(
             after: if let Some(mut audit) = suppression_audit {
                 audit["effect"] = snapshot(next.as_ref());
                 audit
+            } else if let Some(reason) = &curse_reason {
+                json!({"reason":reason,"_dmDetails":true})
             } else if next.is_none() && attribution.is_some() {
                 json!({"attribution":attribution,"exhaustionLevel":level})
             } else if !linked.is_empty() {
@@ -1834,6 +1875,9 @@ async fn command(
         "endedEffectIds":ended.iter().map(|e|e.id).chain(linked.iter().copied()).collect::<Vec<_>>(),"gameEventId":event_id});
     if let Some(attribution) = attribution {
         details["attribution"] = attribution;
+    }
+    if let Some(reason) = curse_reason {
+        details["reason"] = json!(reason);
     }
     append_history(
         &mut tx,
@@ -2017,6 +2061,7 @@ pub(in crate::platform) fn cast_source_operational(source: &EntryRef, data: &Val
         .is_some_and(|trigger| trigger == "effectApplied")
         || data.get("effectLifecycle").is_some()
         || data.get("transformation").is_some()
+        || item_curse::removes(source, data)
         || QualifiedRule::for_reference(source).is_some()
 }
 
@@ -2078,6 +2123,7 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool)
         definition,
         exhaustion: None,
         lifecycle,
+        item_curse: None,
         restrict_movement_and_actions: false,
         forced_incapacitation: false,
         whole_target_inside: entry.whole_target_inside,
@@ -2173,6 +2219,9 @@ async fn apply_cast_effect_to_instance(
     .bind(cast.character)
     .fetch_one(&mut **tx)
     .await?;
+    if item_curse::remove_with_cast(tx, actor, &cast, owner, &mut state, revision).await? {
+        return Ok(());
+    }
     let mut effect = exact_effect(
         tx,
         CatalogEffect {

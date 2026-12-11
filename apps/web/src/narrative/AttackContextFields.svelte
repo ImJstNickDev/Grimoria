@@ -2,6 +2,9 @@
   import { readCombat } from '../combat/api';
   import type { Encounter } from '../combat/model';
   import { readInventory, type Item } from '../game/inventory/api';
+  import { attackSources } from '../game/hp-model';
+  import { campaignPath } from '../campaigns/api';
+  import { api } from '../ui/api';
   import AttackRedirectFields from './AttackRedirectFields.svelte';
   import type { Person } from './model';
   import type { AttackCircumstances, AttackTarget } from './rolls';
@@ -16,6 +19,9 @@
   const helpId = $props.id();
   let encounter = $state<Encounter | null>(null);
   let weapons = $state<Item[]>([]);
+  type AttractionBearer = {characterId: string; name: string; effectId: string};
+  let curseBearers = $state<AttractionBearer[]>([]);
+  const curseCandidates = $derived(curseBearers.filter(person => person.characterId !== attackerId));
   let loadError = $state(false);
   let attempt = $state(0);
   const characters = $derived(people.filter(person => person.characterId && person.characterId !== attackerId));
@@ -34,6 +40,17 @@
   const selectedReserved = $derived.by(() => {
     const current = target;
     return current?.kind === 'creature' && creatures.some(creature => creature.id === current.participantId && creature.visibility?.identity === false);
+  });
+  $effect(() => {
+    void attempt;
+    const controller = new AbortController();
+    api<{candidates: AttractionBearer[]}>(`${campaignPath(campaignId)}/narrative/rolls/missile-attraction`,
+      {signal: controller.signal}).then(result => {
+      if (!controller.signal.aborted) curseBearers = result.candidates;
+    }).catch(() => {
+      if (!controller.signal.aborted) curseBearers = [];
+    });
+    return () => controller.abort();
   });
   $effect(() => {
     void attempt;
@@ -169,19 +186,63 @@
         const mode = event.currentTarget.value;
         circumstances.attackMode = mode === 'melee' || mode === 'ranged' ? mode : undefined;
         if (!circumstances.attackMode) circumstances.targetShieldHeld = undefined;
-        if (mode !== 'ranged') circumstances.redirect = undefined;
+        if (mode !== 'ranged') {
+          circumstances.redirect = undefined;
+          circumstances.missileAttraction = undefined;
+          if (circumstances.attackSource === 'rangedWeapon') circumstances.attackSource = undefined;
+        }
       }}>
         <option value="">Non verificato al tavolo</option>
         <option value="melee">In mischia</option>
         <option value="ranged">A distanza</option>
       </select>
     </label>
-    {#if circumstances.attackMode === 'ranged' && encounter?.phase === 'running'}
+    {#if circumstances.attackMode !== 'melee' && curseCandidates.length}
+      <label>Fonte dell’attacco
+        <select value={circumstances.attackSource ?? ''} onchange={event => {
+          const value = event.currentTarget.value as AttackCircumstances['attackSource'] | '';
+          circumstances.attackSource = value || undefined;
+          if (value !== 'rangedWeapon') circumstances.missileAttraction = undefined;
+        }}>
+          <option value="">Non verificata al tavolo</option>
+          {#each (['rangedWeapon', 'meleeWeapon', 'spellAttack', 'otherAttack'] as const) as source (source)}
+            {#if source !== 'rangedWeapon' || circumstances.attackMode === 'ranged'}<option value={source}>{attackSources[source]}</option>{/if}
+          {/each}
+        </select>
+      </label>
+      {#if circumstances.attackSource === 'rangedWeapon'}
+        <label>Maledizione entro 10 piedi dal bersaglio
+          <select value={circumstances.missileAttraction?.kind === 'nearby'
+              ? circumstances.missileAttraction.effectId : circumstances.missileAttraction?.kind ?? ''}
+            onchange={event => {
+              const value = event.currentTarget.value;
+              const bearer = curseCandidates.find(person => person.effectId === value);
+              circumstances.missileAttraction = bearer
+                ? {kind: 'nearby', characterId: bearer.characterId, effectId: bearer.effectId}
+                : value === 'noneInRange' ? {kind: 'noneInRange'} : undefined;
+              if (bearer) {
+                circumstances.redirect = undefined;
+                circumstances.targetShieldHeld = undefined;
+              }
+            }}>
+            <option value="">Verifica al tavolo</option>
+            <option value="noneInRange">Nessun portatore entro 10 piedi</option>
+            {#each curseCandidates as bearer (bearer.effectId)}<option value={bearer.effectId}>{bearer.name}</option>{/each}
+          </select>
+        </label>
+        {#if circumstances.missileAttraction?.kind === 'nearby'}
+          <label>Distanza dal bersaglio originale in piedi
+            <input type="number" min="0" max="10" step="1" bind:value={circumstances.missileAttraction.distanceFeet} />
+          </label>
+        {/if}
+      {/if}
+    {/if}
+    {#if circumstances.attackMode === 'ranged' && encounter?.phase === 'running' && circumstances.missileAttraction?.kind !== 'nearby'}
       <AttackRedirectFields {campaignId} candidates={characters.flatMap(person =>
         person.characterId && !(target?.kind === 'character' && target.characterId === person.characterId)
           ? [{characterId:person.characterId,name:person.name}] : [])} bind:value={circumstances.redirect} />
     {/if}
-    {#if target.kind === 'character' && circumstances.attackMode && !circumstances.redirect}
+    {#if (target.kind === 'character' || circumstances.missileAttraction?.kind === 'nearby') && circumstances.attackMode && !circumstances.redirect}
       <label>
         Il bersaglio impugna lo scudo equipaggiato
         <select value={circumstances.targetShieldHeld === undefined ? '' : String(circumstances.targetShieldHeld)}
@@ -195,7 +256,9 @@
         </select>
       </label>
     {/if}
-    {#if circumstances.redirect}<small>Le altre circostanze riguardano il nuovo bersaglio.</small>{/if}
+    {#if circumstances.redirect || circumstances.missileAttraction?.kind === 'nearby'}
+      <small>Le altre circostanze riguardano il bersaglio effettivo.</small>
+    {/if}
     {#each fields as field (field.key)}
       <label>
         {field.title}

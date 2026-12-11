@@ -11,6 +11,21 @@ export const defenseKinds = {immunity: 'Immunità', resistance: 'Resistenza', vu
 export type DefenseKind = keyof typeof defenseKinds;
 export const defenseKindKeys = Object.keys(defenseKinds) as DefenseKind[];
 export type Defense = {type: 'all' | Exclude<DamageType, 'generic'>; kind: DefenseKind; applicability: 'always' | 'table'};
+export const attackSources = {
+  rangedWeapon: 'Attacco con arma a distanza',
+  meleeWeapon: 'Attacco con arma da mischia, anche lanciata',
+  spellAttack: 'Attacco con incantesimo',
+  otherAttack: 'Altro attacco',
+  notAttack: 'Danno senza attacco',
+} as const;
+export type AttackSource = keyof typeof attackSources;
+export const attackSourceKeys = Object.keys(attackSources) as AttackSource[];
+type ShieldRevision = {itemId: string; itemRevision: number};
+type DamageProvenance = {
+  attackSource?: AttackSource;
+  magical?: boolean;
+  heldShield?: ShieldRevision & {held: boolean};
+};
 
 export const maxHitPoints = 4_294_967_295;
 export type HitPointValues = {current: number; maximum: number; temporary: number};
@@ -38,6 +53,7 @@ export type HitPointView = HitPointContext & {
     correctDeathSaves: boolean;
   };
   defenses?: Defense[];
+  rangedWeaponShields?: (ShieldRevision & {name: string})[];
   resurrection?: {maximum: number; exhaustionLevelAfter?: number | null; blockedByExhaustion?: boolean};
 };
 export type DamageBasis = 'original' | 'final';
@@ -48,6 +64,7 @@ export type DamageCommand = {
   confirmAssisted?: boolean;
   critical?: boolean;
   overrideFinal?: number[];
+  provenance?: DamageProvenance;
 };
 export type HitPointOperation = DamageCommand
   | {kind: 'setCurrent'; current: number}

@@ -12,6 +12,7 @@ pub(in crate::platform) mod attack_redirection;
 pub(super) mod attunement;
 mod charges;
 mod depletion;
+pub(in crate::platform) mod damage_defense;
 pub(super) mod mechanics;
 mod seed;
 pub(super) mod spellbooks;
