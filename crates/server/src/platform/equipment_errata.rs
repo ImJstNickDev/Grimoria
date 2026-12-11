@@ -1,6 +1,15 @@
 //! Effective definitions for historical archives with flattened item modifiers.
 
+use grimoria_compendium::{
+    rules::{
+        Definition, Expr, ItemState, Operation, Predicate, RuleContribution, Stat,
+        ThresholdComparison, Trigger,
+    },
+    semantic::{ARMOR, SHIELD},
+};
 use serde_json::Value;
+
+pub(super) const BOW_TAG: &str = "grimoria:weapon/bow";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EquipmentRule {
@@ -75,6 +84,65 @@ impl EquipmentRule {
 
     pub(super) fn wears_bracers(self) -> bool {
         matches!(self, Self::BracersOfArchery | Self::BracersOfDefense)
+    }
+
+    pub(super) fn passive_definition(self) -> Option<Definition> {
+        let add_two = |stat| RuleContribution {
+            stat,
+            operation: Operation::Add,
+            value: Some(Expr::Constant { value: 2 }),
+        };
+        let item_state = |state| Predicate::ItemState { state };
+        let not_equipped = |tag: &str| Predicate::Not {
+            term: Box::new(Predicate::EquippedTag { tag: tag.into() }),
+        };
+        let equipped = item_state(ItemState::Equipped);
+        let attuned = item_state(ItemState::Attuned);
+        let (terms, contributions) = match self {
+            Self::BracersOfDefense => (
+                vec![equipped, attuned, not_equipped(ARMOR), not_equipped(SHIELD)],
+                vec![add_two(Stat::ArmorClass)],
+            ),
+            Self::BracersOfArchery => (
+                vec![
+                    equipped,
+                    attuned,
+                    Predicate::AttackWeaponTag {
+                        tag: BOW_TAG.into(),
+                    },
+                ],
+                vec![
+                    add_two(Stat::WeaponDamage),
+                    RuleContribution {
+                        stat: Stat::WeaponProficiency,
+                        operation: Operation::Grant,
+                        value: None,
+                    },
+                ],
+            ),
+            Self::BloodrageGreataxe => (
+                vec![
+                    equipped,
+                    Predicate::AttackWithSource,
+                    item_state(ItemState::Held),
+                    Predicate::HpThreshold {
+                        percent: 50,
+                        comparison: ThresholdComparison::AtOrBelow,
+                    },
+                ],
+                vec![add_two(Stat::WeaponAttack), add_two(Stat::WeaponDamage)],
+            ),
+            _ => return None,
+        };
+        Some(Definition {
+            version: 1,
+            trigger: Trigger::ItemPassive,
+            cost: None,
+            requires: Some(Predicate::All { terms }),
+            duration_rounds: None,
+            ends_on_table_event: None,
+            contributions,
+        })
     }
 
     pub(super) fn catalog_only(self) -> bool {

@@ -1,5 +1,6 @@
 //! Rules v1. All observations come from the authoritative domain applying the rule.
 use crate::builder::{Ability, Target};
+use crate::hit_points::HitPoints;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,16 +20,63 @@ pub trait Context {
     fn equipped_tag(&self, tag: &str) -> Truth;
     fn incapacitated(&self) -> Truth;
     fn ability_modifier(&self, ability: Ability) -> Option<i32>;
+    fn hit_points(&self) -> Option<HitPoints> {
+        None
+    }
+    fn item_state(&self, _state: ItemState) -> Truth {
+        Truth::Unknown
+    }
+    fn attack_weapon_tag(&self, _tag: &str) -> Truth {
+        Truth::Unknown
+    }
+    fn attack_with_source(&self) -> Truth {
+        Truth::Unknown
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemState {
+    Possessed,
+    Equipped,
+    Attuned,
+    Held,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ThresholdComparison {
+    Below,
+    AtOrBelow,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Predicate {
-    EquippedTag { tag: String },
+    EquippedTag {
+        tag: String,
+    },
     Incapacitated,
-    All { terms: Vec<Self> },
-    Any { terms: Vec<Self> },
-    Not { term: Box<Self> },
+    ItemState {
+        state: ItemState,
+    },
+    HpThreshold {
+        percent: u8,
+        comparison: ThresholdComparison,
+    },
+    AttackWeaponTag {
+        tag: String,
+    },
+    AttackWithSource,
+    All {
+        terms: Vec<Self>,
+    },
+    Any {
+        terms: Vec<Self>,
+    },
+    Not {
+        term: Box<Self>,
+    },
 }
 
 impl Predicate {
@@ -37,6 +85,24 @@ impl Predicate {
         match self {
             Self::EquippedTag { tag } => ctx.equipped_tag(tag),
             Self::Incapacitated => ctx.incapacitated(),
+            Self::ItemState { state } => ctx.item_state(*state),
+            Self::AttackWeaponTag { tag } => ctx.attack_weapon_tag(tag),
+            Self::AttackWithSource => ctx.attack_with_source(),
+            Self::HpThreshold {
+                percent,
+                comparison,
+            } => {
+                let Some(points) = ctx.hit_points().filter(|points| points.maximum > 0) else {
+                    return Unknown;
+                };
+                let current = u64::from(points.current) * 100;
+                let threshold = u64::from(points.maximum) * u64::from(*percent);
+                match comparison {
+                    ThresholdComparison::Below => current < threshold,
+                    ThresholdComparison::AtOrBelow => current <= threshold,
+                }
+                .into()
+            }
             Self::Not { term } => match term.evaluate(ctx) {
                 True => False,
                 False => True,
@@ -63,12 +129,21 @@ impl Predicate {
         }
     }
     pub(crate) fn tags_known(&self, known: &impl Fn(&str) -> bool) -> bool {
-        match self {
-            Self::EquippedTag { tag } => known(tag),
-            Self::Incapacitated => true,
-            Self::All { terms } | Self::Any { terms } => terms.iter().all(|p| p.tags_known(known)),
-            Self::Not { term } => term.tags_known(known),
-        }
+        !self.contains(|predicate| match predicate {
+            Self::EquippedTag { tag } | Self::AttackWeaponTag { tag } => !known(tag),
+            _ => false,
+        })
+    }
+
+    fn contains(&self, test: impl Fn(&Self) -> bool + Copy) -> bool {
+        test(self)
+            || match self {
+                Self::All { terms } | Self::Any { terms } => {
+                    terms.iter().any(|term| term.contains(test))
+                }
+                Self::Not { term } => term.contains(test),
+                _ => false,
+            }
     }
 }
 
@@ -137,6 +212,7 @@ impl Expr {
 pub enum Trigger {
     Activate,
     EffectApplied,
+    ItemPassive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -172,6 +248,21 @@ pub enum Stat {
     Acrobatics,
     #[serde(rename = "save.concentration")]
     Concentration,
+    #[serde(rename = "weapon.attack")]
+    WeaponAttack,
+    #[serde(rename = "weapon.damage")]
+    WeaponDamage,
+    #[serde(rename = "weapon.proficiency")]
+    WeaponProficiency,
+}
+
+impl Stat {
+    fn for_weapon(self) -> bool {
+        matches!(
+            self,
+            Self::WeaponAttack | Self::WeaponDamage | Self::WeaponProficiency
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -180,6 +271,7 @@ pub enum Operation {
     Add,
     Minimum,
     Advantage,
+    Grant,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -208,9 +300,32 @@ pub struct Definition {
 }
 
 impl Definition {
+    pub fn requirement(&self, ctx: &impl Context) -> Truth {
+        self.requires
+            .as_ref()
+            .map_or(Truth::True, |predicate| predicate.evaluate(ctx))
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.version != 1 {
             return Err("Versione del contratto regole non supportata.");
+        }
+        if self.trigger == Trigger::ItemPassive {
+            self.validate_item()?;
+        } else if self.contributions.iter().any(|row| row.stat.for_weapon())
+            || self.requires.as_ref().is_some_and(|predicate| {
+                predicate.contains(|p| {
+                    matches!(
+                        p,
+                        Predicate::ItemState { .. }
+                            | Predicate::HpThreshold { .. }
+                            | Predicate::AttackWeaponTag { .. }
+                            | Predicate::AttackWithSource
+                    )
+                })
+            })
+        {
+            return Err("Il fatto o il contributo richiede una regola d’inventario.");
         }
         if self.trigger == Trigger::EffectApplied
             && (self.cost.is_some()
@@ -244,6 +359,7 @@ impl Definition {
             }
             match (&row.operation, row.stat, &row.value) {
                 (Operation::Advantage, Stat::Acrobatics, None) => (),
+                (Operation::Grant, Stat::WeaponProficiency, None) => (),
                 (Operation::Minimum, Stat::ArmorClass, Some(expr))
                     if self.trigger == Trigger::EffectApplied
                         && expr
@@ -253,7 +369,8 @@ impl Definition {
                     ()
                 }
                 (Operation::Add, stat, Some(expr))
-                    if stat != Stat::Acrobatics && expr.bounds().is_some() =>
+                    if !matches!(stat, Stat::Acrobatics | Stat::WeaponProficiency)
+                        && expr.bounds().is_some() =>
                 {
                     ()
                 }
@@ -262,6 +379,46 @@ impl Definition {
                         "Operazione, espressione o intervallo incompatibile con la statistica.",
                     );
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_item(&self) -> Result<(), &'static str> {
+        if self.cost.is_some()
+            || self.duration_rounds.is_some()
+            || self.ends_on_table_event.is_some()
+        {
+            return Err("Il bonus d’inventario usa lo stato corrente dell’oggetto.");
+        }
+        if self.contributions.is_empty()
+            || self
+                .contributions
+                .iter()
+                .any(|row| row.stat != Stat::ArmorClass && !row.stat.for_weapon())
+        {
+            return Err("Il contributo d’inventario richiede una statistica supportata.");
+        }
+        if let Some(predicate) = &self.requires {
+            if predicate.contains(|p| {
+                matches!(p, Predicate::HpThreshold { percent, .. } if *percent > 100)
+                    || matches!(p, Predicate::Incapacitated)
+            }) {
+                return Err("Il predicato d’inventario richiede un fatto supportato.");
+            }
+            if self.contributions.iter().any(|row| !row.stat.for_weapon())
+                && predicate.contains(|p| {
+                    matches!(
+                        p,
+                        Predicate::AttackWeaponTag { .. }
+                            | Predicate::AttackWithSource
+                            | Predicate::ItemState {
+                                state: ItemState::Held
+                            }
+                    )
+                })
+            {
+                return Err("Il predicato richiede il contesto dell’attacco con arma.");
             }
         }
         Ok(())

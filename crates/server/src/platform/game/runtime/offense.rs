@@ -1,7 +1,10 @@
 //! Read-only combat references. Ownership is independent of permission to browse a catalog entry.
 use std::collections::{BTreeMap, BTreeSet};
 
-use grimoria_compendium::builder::{EntryRef, RuntimeStatistics};
+use grimoria_compendium::{
+    builder::{EntryRef, RuntimeStatistics},
+    hit_points::HitPoints,
+};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -14,7 +17,6 @@ use super::{
 use crate::platform::{
     Result,
     builder::{runtime_statistics, storage::SheetReference},
-    equipment_errata::EquipmentRule,
     game::{GameActor, Tx},
 };
 
@@ -161,42 +163,43 @@ struct WeaponLoadout {
     shield: bool,
     attack: i32,
     damage: i32,
-    bow_training: bool,
+    item_proficiency: bool,
 }
 
 fn weapon_loadout(
     items: &[mechanics::CombatItem],
     item_id: Uuid,
-    at_half_hp: bool,
+    hit_points: Option<HitPoints>,
+    stats: &RuntimeStatistics,
 ) -> WeaponLoadout {
     let mut loadout = WeaponLoadout {
         other_weapons: false,
         shield: false,
         attack: 0,
         damage: 0,
-        bow_training: false,
+        item_proficiency: false,
     };
-    for item in items {
+    for item in items.iter().filter(|item| item.equipped) {
         if item.id == item_id {
-            loadout.attack = item.weapon_adjustment("attack", at_half_hp);
-            loadout.damage = item.weapon_adjustment("damage", at_half_hp);
-            loadout.bow_training = item.equipped
-                && weapon_base(&item.definition).is_some_and(|(_, id)| {
-                    matches!(
-                        id,
-                        "weapon.phb-2014.longbow"
-                            | "weapon.phb-2014.shortbow"
-                            | "weapon.phb-2024.longbow"
-                            | "weapon.phb-2024.shortbow"
-                    )
-                })
-                && items.iter().any(|gear| {
-                    gear.active() && gear.rule() == Some(EquipmentRule::BracersOfArchery)
-                });
-            if loadout.bow_training {
-                loadout.damage = loadout.damage.saturating_add(2);
-            }
-        } else if item.equipped {
+            let legacy_bow = weapon_base(&item.definition).is_some_and(|(_, id)| {
+                matches!(
+                    id,
+                    "weapon.phb-2014.longbow"
+                        | "weapon.phb-2014.shortbow"
+                        | "weapon.phb-2024.longbow"
+                        | "weapon.phb-2024.shortbow"
+                )
+            });
+            let bonuses =
+                mechanics::passive::weapon_bonuses(items, item, legacy_bow, hit_points, stats);
+            loadout.attack = item
+                .weapon_adjustment("attack")
+                .saturating_add(bonuses.attack);
+            loadout.damage = item
+                .weapon_adjustment("damage")
+                .saturating_add(bonuses.damage);
+            loadout.item_proficiency = bonuses.proficiency;
+        } else {
             match mechanics::kind(&item.definition) {
                 Some("weapon") => loadout.other_weapons = true,
                 Some("shield") => loadout.shield = true,
@@ -205,11 +208,6 @@ fn weapon_loadout(
         }
     }
     loadout
-}
-
-fn at_half_hp(state: &Value) -> bool {
-    crate::platform::game::effects::exhaustion::hit_points(state)
-        .is_ok_and(|points| points.current <= points.maximum / 2)
 }
 
 fn weapon_options(
@@ -548,15 +546,15 @@ pub(super) async fn candidates(
         });
     }
     let styles = Styles::from_report(report);
-    let at_half_hp = at_half_hp(state);
+    let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
     for item in weapons {
         let base = mechanics::base_data(&item.definition);
         let base_key = weapon_base(&item.definition);
         let reference = item.reference().filter(|_| item.visible_reference);
         let pinned = base_key.and_then(|key| data.get(&key));
         let names = pinned.map(|row| &row.damage_names).unwrap_or(&Value::Null);
-        let loadout = weapon_loadout(&items, item.id, at_half_hp);
-        let proficiency = if loadout.bow_training {
+        let loadout = weapon_loadout(&items, item.id, hit_points, &stats);
+        let proficiency = if loadout.item_proficiency {
             Some(true)
         } else {
             weapon_proficiency(
@@ -684,7 +682,7 @@ mod tests {
             damage: 1,
             other_weapons: false,
             shield: true,
-            bow_training: false,
+            item_proficiency: false,
         };
         let results = weapon_options(
             &data,
@@ -717,7 +715,7 @@ pub(super) struct WeaponContext {
     pins: Vec<SheetReference>,
     stats: RuntimeStatistics,
     items: Vec<mechanics::CombatItem>,
-    at_half_hp: bool,
+    hit_points: Option<HitPoints>,
     trained: BTreeSet<EntryRef>,
     trained_categories: BTreeSet<String>,
     dependencies: Vec<Mechanics>,
@@ -868,7 +866,7 @@ pub(super) async fn inventory_weapon_context(
         pins,
         stats,
         items,
-        at_half_hp: at_half_hp(&sheet.state),
+        hit_points: crate::platform::game::effects::exhaustion::hit_points(&sheet.state).ok(),
         trained,
         trained_categories,
         dependencies,
@@ -885,7 +883,7 @@ pub(super) fn inventory_weapon_details(
         pins,
         stats,
         items,
-        at_half_hp,
+        hit_points,
         trained,
         trained_categories,
         dependencies,
@@ -894,8 +892,8 @@ pub(super) fn inventory_weapon_details(
     let data = mechanics::base_data(&item.definition);
     let base = weapon_base(&item.definition);
     let reference = reference(&item.definition["reference"]);
-    let loadout = weapon_loadout(items, item.id, *at_half_hp);
-    let proficiency = if loadout.bow_training {
+    let loadout = weapon_loadout(items, item.id, *hit_points, stats);
+    let proficiency = if loadout.item_proficiency {
         Some(true)
     } else {
         weapon_proficiency(

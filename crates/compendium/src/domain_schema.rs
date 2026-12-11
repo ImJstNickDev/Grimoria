@@ -252,6 +252,22 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             )];
         }
     }
+    if matches!(
+        kind,
+        "magic-item" | "weapon" | "shield" | "armor" | "item" | "equipment"
+    ) && let Some((index, _)) = data["modifiers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .find(|(_, modifier)| modifier.get("condition").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/modifiers/{index}/condition"),
+            "unsupported_item_modifier_condition",
+            "I modificatori statici dell’equipaggiamento richiedono un valore incondizionato. Usare un predicato in rules per i contributi supportati degli oggetti magici.",
+        )];
+    }
     if let Some(rule) = data.get("rules") {
         if !crate::rules::within_limits(rule) {
             return vec![ValidationError::new(
@@ -262,7 +278,14 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         }
         let result = serde_json::from_value::<crate::rules::Definition>(rule.clone())
             .map_err(|_| "Versione, primitiva o parametri non validi.")
-            .and_then(|definition| definition.validate());
+            .and_then(|definition| {
+                if (definition.trigger == crate::rules::Trigger::ItemPassive)
+                    != (kind == "magic-item")
+                {
+                    return Err("Il trigger d’inventario è riservato agli oggetti magici.");
+                }
+                definition.validate()
+            });
         if let Err(message) = result {
             return vec![ValidationError::new(
                 format!("{path}/rules"),

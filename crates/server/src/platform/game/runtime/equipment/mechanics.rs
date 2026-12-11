@@ -18,6 +18,8 @@ use crate::platform::{
     },
 };
 
+pub(in crate::platform::game::runtime) mod passive;
+
 pub(in crate::platform::game::runtime) fn kind(definition: &Value) -> Option<&str> {
     if EquipmentRule::for_item(definition).is_some_and(EquipmentRule::catalog_only) {
         return definition["mechanics"]["kind"].as_str();
@@ -41,6 +43,7 @@ pub(super) fn can_equip(definition: &Value) -> bool {
     }
     matches!(kind(definition), Some("weapon" | "armor" | "shield"))
         || grimoria_compendium::semantic::casting_implement(&definition["mechanics"])
+        || definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive"
         || rows(&definition["mechanics"]["data"]["itemCasting"])
             .any(|row| row["requiresEquipped"] == true)
         || rows(&definition["mechanics"]["data"]["modifiers"])
@@ -75,23 +78,12 @@ impl CombatItem {
         read_reference(&self.definition["reference"])
     }
 
-    pub(in crate::platform::game::runtime) fn weapon_adjustment(
-        &self,
-        statistic: &str,
-        at_half_hp: bool,
-    ) -> i32 {
-        if !self.active() {
-            return 0;
-        }
-        let bonus = if at_half_hp
-            && self.rule() == Some(EquipmentRule::BloodrageGreataxe)
-            && matches!(statistic, "attack" | "damage")
-        {
-            2
+    pub(in crate::platform::game::runtime) fn weapon_adjustment(&self, statistic: &str) -> i32 {
+        if self.active() {
+            modifiers(&self.definition, statistic).fold(0, i32::saturating_add)
         } else {
             0
-        };
-        modifiers(&self.definition, statistic).fold(bonus, i32::saturating_add)
+        }
     }
 
     pub(in crate::platform::game::runtime) fn rule(&self) -> Option<EquipmentRule> {
@@ -112,7 +104,8 @@ pub(in crate::platform) async fn combat_items(
     let seeded = &inventory.seeded;
     let mut owned = Vec::new();
     for item in inventory.owned.iter().filter(|item| {
-        item.runtime["equipped"] == true
+        (item.runtime["equipped"] == true
+            || item.definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive")
             && !EquipmentRule::for_item(&item.definition).is_some_and(EquipmentRule::catalog_only)
     }) {
         let public = inventory::definition_visible(tx, campaign, actor, item).await?;
@@ -216,6 +209,7 @@ fn modifiers<'a>(definition: &'a Value, stat: &'a str) -> impl Iterator<Item = i
         .filter(move |m| {
             m["stat"] == stat
                 && m["operation"] == "add"
+                && m.get("condition").is_none()
                 && !rule.is_some_and(|rule| rule.suppresses(m))
         })
         .filter_map(|m| m["value"].as_i64().and_then(|n| i32::try_from(n).ok()))
@@ -527,6 +521,8 @@ pub(in crate::platform) fn apply_statistics(
     }) {
         apply_sentinel_shield(stats, sentinel);
     }
+    let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
+    let armor_bonuses = passive::armor_bonuses(items, hit_points, stats);
     for (key, stat) in &mut stats.values {
         if let Some(armor) = untrained_armor.filter(|item| item.visible)
             && matches!(
@@ -605,20 +601,16 @@ pub(in crate::platform) fn apply_statistics(
             _ => None,
         };
         if let Some(statistic) = statistic {
-            if statistic == "armorClass"
-                && unarmored
-                && equipped_shield.is_none()
-                && let Some(bracers) = items.iter().find(|item| {
-                    item.active() && item.rule() == Some(EquipmentRule::BracersOfDefense)
-                })
-            {
-                add(
-                    stat,
-                    Some(bracers),
-                    2.0,
-                    "Bonus dell’equipaggiamento",
-                    ModifierOperation::Add,
-                );
+            if statistic == "armorClass" {
+                for (item, amount) in &armor_bonuses {
+                    add(
+                        stat,
+                        Some(item),
+                        f64::from(*amount),
+                        "Bonus dell’equipaggiamento",
+                        ModifierOperation::Add,
+                    );
+                }
             }
             for item in items.iter().filter(|item| item.active()) {
                 for amount in modifiers(&item.definition, statistic) {

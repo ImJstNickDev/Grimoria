@@ -123,6 +123,7 @@ impl Applied {
             Stat::AllSpeeds => key.starts_with("movement."),
             Stat::Acrobatics => key == "skill.acrobatics",
             Stat::Concentration => key == "save.concentration",
+            Stat::WeaponAttack | Stat::WeaponDamage | Stat::WeaponProficiency => false,
         };
         matches.then_some((self.operation, f64::from(self.amount)))
     }
@@ -170,6 +171,11 @@ pub(super) fn evaluate(
                         Operation::Add => ModifierOperation::Add,
                         Operation::Minimum => ModifierOperation::Minimum,
                         Operation::Advantage => ModifierOperation::Advantage,
+                        Operation::Grant => {
+                            return Err(Problem::conflict(
+                                "Il contributo d’inventario richiede un contesto d’arma.",
+                            ));
+                        }
                     },
                     amount,
                 });
