@@ -48,7 +48,7 @@ impl EquipmentRule {
                 "magic-item.dmg.armor-of-vulnerability-bludgeoning"
                 | "magic-item.dmg.armor-of-vulnerability-piercing"
                 | "magic-item.dmg.armor-of-vulnerability-slashing",
-            ) if version == "1.5.0" && revision == 1 => Some(Self::UnboundTemplate),
+            ) if archive == 5 && revision == 1 => Some(Self::UnboundTemplate),
             ("official.dmg", id) if revision == archive => match id {
                 "magic-item.dmg.arrow-catching-shield" => Some(Self::ArrowCatchingShield),
                 "magic-item.dmg.bracers-of-archery" => Some(Self::BracersOfArchery),

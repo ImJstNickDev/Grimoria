@@ -61,6 +61,13 @@ static PARITY_ALPHA_6_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::ne
     .expect("validated Rules Parity alpha.6 adapter bindings")
 });
 
+static PARITY_ALPHA_7_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.7.json"
+    ))
+    .expect("validated Rules Parity alpha.7 adapter bindings")
+});
+
 static EQUIPMENT_ALPHA_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.1.json"
@@ -94,6 +101,13 @@ static EQUIPMENT_ALPHA_6_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock:
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.6.json"
     ))
     .expect("validated alpha.6 equipment errata bindings")
+});
+
+static EQUIPMENT_ALPHA_7_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.7.json"
+    ))
+    .expect("validated alpha.7 equipment errata bindings")
 });
 
 static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
@@ -145,6 +159,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.4" => &PARITY_ALPHA_4_BINDINGS,
         "1.6.0-alpha.5" => &PARITY_ALPHA_5_BINDINGS,
         "1.6.0-alpha.6" => &PARITY_ALPHA_6_BINDINGS,
+        "1.6.0-alpha.7" => &PARITY_ALPHA_7_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -158,6 +173,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         "1.6.0-alpha.3" => &EQUIPMENT_ALPHA_3_BINDINGS,
         "1.6.0-alpha.4" => &EQUIPMENT_ALPHA_4_BINDINGS,
         "1.6.0-alpha.6" => &EQUIPMENT_ALPHA_6_BINDINGS,
+        "1.6.0-alpha.7" => &EQUIPMENT_ALPHA_7_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -249,8 +265,47 @@ mod tests {
         assert_eq!(revision(phb, "1.6.0-alpha.6", haste, 10), None);
         assert_eq!(revision(dmg, "1.6.0-alpha.6", potion, 11), Some(3));
         assert_eq!(revision(dmg, "1.6.0-alpha.5", potion, 10), None);
-        assert_eq!(revision(dmg, "1.6.0-alpha.7", potion, 11), None);
+        assert_eq!(revision(dmg, "1.6.0-alpha.7", potion, 10), None);
         assert_eq!(equipment_revision(dmg, "1.6.0-alpha.6", staff, 11), Some(5));
         assert_eq!(equipment_revision(dmg, "1.6.0-alpha.6", staff, 10), None);
+    }
+
+    #[test]
+    fn resolves_only_exact_alpha_7_revisions() {
+        let version = "1.6.0-alpha.7";
+        let phb = "official.phb-2024";
+        let haste = "spell.phb-2024.n-3-haste";
+        let charmed = "condition.phb-2024.condition-charmed";
+        assert_eq!(revision(phb, version, haste, 11), Some(3));
+        assert_eq!(revision(phb, version, haste, 10), None);
+        assert_eq!(revision(phb, version, haste, 12), None);
+        assert_eq!(revision(phb, version, charmed, 1), Some(1));
+        assert_eq!(revision(phb, version, charmed, 2), None);
+        assert_eq!(revision("official.phb-2014", version, charmed, 1), None);
+        assert_eq!(revision("unverified.phb", version, haste, 11), None);
+        assert_eq!(revision(phb, "1.6.0-alpha.8", haste, 11), None);
+    }
+
+    #[test]
+    fn resolves_only_equipment_that_still_needs_an_alpha_7_adapter() {
+        let version = "1.6.0-alpha.7";
+        let dmg = "official.dmg";
+        let armor = "magic-item.dmg.armor-of-vulnerability-bludgeoning";
+        assert_eq!(equipment_revision(dmg, version, armor, 1), Some(1));
+        assert_eq!(equipment_revision(dmg, version, armor, 2), None);
+        assert_eq!(equipment_revision(dmg, "1.6.0-alpha.6", armor, 1), None);
+        assert_eq!(
+            equipment_revision(dmg, version, "magic-item.dmg.sword-of-kas", 11),
+            None
+        );
+        assert_eq!(
+            equipment_revision(
+                dmg,
+                version,
+                "magic-item.dmg.shield-of-missile-attraction",
+                12
+            ),
+            None
+        );
     }
 }
