@@ -48,6 +48,7 @@ struct Recharge {
     requires_state: Option<String>,
     attestation: Option<Attestation>,
     physical_save: Option<physical::Save>,
+    physical_web: Option<webs::Recipe>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -243,6 +244,10 @@ impl Profile {
                     && action
                         .physical_save
                         .is_none_or(|save| save.valid(&block[action.section.key()][action.index]))
+                    && action
+                        .physical_web
+                        .as_ref()
+                        .is_none_or(|web| web.valid() && action.physical_save.is_none())
             })
             && data.legendary.as_ref().is_none_or(|legendary| {
                 let mut indices = BTreeSet::new();
@@ -534,6 +539,7 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         Ok(json!({"id":action.id,"name":label(block,action.section.key(),action.index),"minimum":action.minimum,
             "maximum":action.maximum,"remaining":remaining,"recovery":action.recovery,"attestation":action.attestation,
             "physicalSave":action.physical_save.map(|save| save.view(&block[action.section.key()][action.index])),
+            "physicalWeb":action.physical_web,
             "ready":remaining>0,"lastRoll":row.last_roll,"canRoll":can_roll(enc,member,&state,action,row),
             "canUse":active && can_record_recharge(member,action)? && remaining>0 && has_payment && state.has_state(action.requires_state.as_deref())}))
     }).collect::<Result<_>>()?;
@@ -588,6 +594,7 @@ enum Input {
         #[serde(default)]
         confirmed: bool,
         physical_save: Option<physical::PhysicalSave>,
+        physical_web: Option<webs::WebAttack>,
     },
     RollRecharge {
         action_id: String,
@@ -669,6 +676,7 @@ pub(super) async fn apply(
             visit,
             confirmed,
             physical_save,
+            physical_web,
         } => {
             let action = profile
                 .recharge
@@ -723,12 +731,27 @@ pub(super) async fn apply(
                 )
                 .await?;
             }
+            let web = match (&action.physical_web, physical_web) {
+                (Some(definition), Some(roll)) => Some(
+                    webs::attack(
+                        tx,
+                        &context,
+                        stored,
+                        participant_id,
+                        definition.clone(),
+                        roll,
+                    )
+                    .await?,
+                ),
+                (None, None) => None,
+                _ => return Err(Problem::bad("Controlla l’attacco fisico della ragnatela.")),
+            };
             entry.set_spent(action.maximum - before + 1);
             entry.used_visit = Some(visit);
             if own_turn {
                 state.recharge_closed_visit = Some(visit);
             }
-            json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1,"physicalSave":saves})
+            json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1,"physicalSave":saves,"physicalWeb":web})
         }
         Input::RollRecharge {
             action_id,

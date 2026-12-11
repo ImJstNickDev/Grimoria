@@ -79,6 +79,9 @@ pub(super) async fn apply(
         "creatureAction" => {
             detail = creature_actions::apply(tx, scope, s, p.clone()).await?;
         }
+        "escapeCreatureWeb" | "damageCreatureWeb" => {
+            detail = webs::command(tx, scope, s, kind, p.clone()).await?;
+        }
         "correctRound" => turns::correct_round(tx, s, decode(p["round"].clone())?).await?,
         "reorder" => {
             let ids: Vec<Uuid> = decode(p["rows"].clone())?;

@@ -191,6 +191,23 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
                     }
                 }
             }
+            if let Some(web) = action.get("physicalWeb") {
+                let overlaps = web["immunities"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|kind| {
+                        web["vulnerabilities"]
+                            .as_array()
+                            .is_some_and(|group| group.contains(kind))
+                    });
+                if overlaps || action.get("physicalSave").is_some() {
+                    report(
+                        format!("{path}/physicalWeb"),
+                        "La ragnatela richiede difese distinte e un attacco fisico.",
+                    );
+                }
+            }
             if group == "legendary/actions"
                 && action["cost"].as_u64() > economy["legendary"]["maximum"].as_u64()
             {

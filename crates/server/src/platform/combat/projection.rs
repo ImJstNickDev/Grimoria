@@ -134,6 +134,10 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                 if !benefits.is_empty() {
                     item["help"] = json!(benefits);
                 }
+                let webs = super::webs::view(p, false, None);
+                if !webs.is_empty() {
+                    item["webs"] = json!(webs);
+                }
             }
             if !pc {
                 if let Some(h) = health(p) {
@@ -244,6 +248,10 @@ pub(super) async fn read(
             if include_mechanics && let Some(focus) = super::creature_focus::view(p) {
                 p["concentration"] = focus;
             }
+            let webs = super::webs::view(p, true, fields.get("effects"));
+            if !webs.is_empty() {
+                p["webs"] = json!(webs);
+            }
             for key in [
                 "epoch",
                 "account",
@@ -252,6 +260,7 @@ pub(super) async fn read(
                 "creatureActionState",
                 "creatureConcentration",
                 creature_actions::TEMPORARY_DURATION,
+                super::webs::WEBS,
             ] {
                 p.as_object_mut().unwrap().remove(key);
             }
@@ -333,6 +342,9 @@ pub(super) async fn read(
             // Never project a creature's private stat block or raw defenses to its controller.
             if let Some(e) = fields.get("economy") {
                 item["economy"] = e.clone();
+            }
+            if item.get("webs").is_some() {
+                item["webs"] = json!(super::webs::view(p, false, fields.get("effects")));
             }
         }
     }

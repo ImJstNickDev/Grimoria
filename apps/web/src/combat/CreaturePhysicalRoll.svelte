@@ -3,13 +3,14 @@
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
-  import type { CreaturePhysicalAttack, CreaturePhysicalSave } from './model';
+  import type { CreaturePhysicalAttack, CreaturePhysicalSave, CreaturePhysicalWeb } from './model';
   import type { CombatSession } from './session.svelte';
 
   type PhysicalChoice =
     | { kind: 'attack'; id: string; name: string; windowId: string; rule: CreaturePhysicalAttack;
         temporaryHitPoints?: number; healingRoll?: {count: number; sides: number} }
-    | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave };
+    | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave }
+    | { kind: 'web'; id: string; name: string; visit: number; rule: CreaturePhysicalWeb };
 
   let { choice, participantId, revision, temporaryHp, session, onclose }: {
     choice: PhysicalChoice; participantId: string; revision?: number; temporaryHp: number;
@@ -29,9 +30,9 @@
     && (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))));
   const hit = $derived(natural !== 1 && (natural === 20 || outcome === 'hit' || outcome === 'critical'));
   const critical = $derived(hit && (natural === 20 || outcome === 'critical'));
-  const needsDamage = $derived(choice.kind === 'save' || hit);
+  const needsDamage = $derived(choice.kind === 'save' || (choice.kind === 'attack' && hit));
   const stale = $derived(revision !== session.view?.active?.revision);
-  const limits = $derived(choice.rule.damage.map(({type, dice}) => {
+  const limits = $derived((choice.kind === 'web' ? [] : choice.rule.damage).map(({type, dice}) => {
     const count = dice.count * (choice.kind === 'attack' && critical ? 2 : 1);
     return { type, count, sides: dice.sides, bonus: dice.bonus,
       minimum: Math.max(0, count + dice.bonus), maximum: Math.max(0, count * dice.sides + dice.bonus) };
@@ -41,9 +42,10 @@
   }
   const ready = $derived(
     (!needsDamage || limits.every((part, index) => within(damage[index], part.minimum, part.maximum))) &&
-    (choice.kind === 'attack'
+    (choice.kind !== 'save'
       ? !!targetId && within(natural, 1, 20) && (natural === 1 || natural === 20 || !!outcome)
-        && (!choice.healingRoll || within(healingTotal, choice.healingRoll.count, choice.healingRoll.count * choice.healingRoll.sides))
+        && (choice.kind !== 'attack' || !choice.healingRoll
+          || within(healingTotal, choice.healingRoll.count, choice.healingRoll.count * choice.healingRoll.sides))
       : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id])))
   );
 
@@ -54,6 +56,9 @@
       operation: 'useLegendary', actionId: choice.id, windowId: choice.windowId, replaceTemporary, healingTotal,
       physicalAttack: { targetParticipantId: targetId, natural, hit, critical,
         damage: hit ? limits.map((_, index) => damage[index]) : [] },
+    } : choice.kind === 'web' ? {
+      operation: 'useRecharge', actionId: choice.id, visit: choice.visit,
+      physicalWeb: {targetParticipantId: targetId, natural, hit},
     } : {
       operation: 'useRecharge', actionId: choice.id, visit: choice.visit, confirmed: true,
       physicalSave: { targets: targets.map(id => ({ targetParticipantId: id, total: saves[id] })),
@@ -67,8 +72,8 @@
   <CombatCommandStatus {session} onresolved={onclose} />
   {#if stale && !session.busy}<p class="shell-hint">L’incontro è cambiato. Riapri la capacità per usare lo stato aggiornato.</p>{/if}
   <form class="cb-form" onsubmit={submit}>
-    {#if choice.kind === 'attack'}
-      <p>{choice.rule.name} · Bonus della fonte {choice.rule.modifier >= 0 ? '+' : ''}{choice.rule.modifier}</p>
+    {#if choice.kind !== 'save'}
+      <p>{choice.kind === 'attack' ? choice.rule.name : 'Attacco della ragnatela'} · Bonus della fonte {choice.rule.modifier >= 0 ? '+' : ''}{choice.rule.modifier}</p>
       <label class="shell-field">Bersaglio<select bind:value={targetId} required>
         <option value="">Seleziona un partecipante</option>
         {#each participants as target (target.id)}<option value={target.id}>{target.name}</option>{/each}
@@ -79,14 +84,14 @@
       {:else}
         <label class="shell-field">Esito al tavolo<select bind:value={outcome}>
           <option value="">Seleziona l’esito</option><option value="miss">Mancato</option>
-          <option value="hit">Colpito</option><option value="critical">Colpo critico</option>
+          <option value="hit">Colpito</option>{#if choice.kind === 'attack'}<option value="critical">Colpo critico</option>{/if}
         </select></label>
       {/if}
-      {#if choice.healingRoll}
+      {#if choice.kind === 'attack' && choice.healingRoll}
         <NumberKeypad label="Totale fisico di guarigione" min={choice.healingRoll.count}
           max={choice.healingRoll.count * choice.healingRoll.sides} value={healingTotal} onchange={value => healingTotal = value} />
       {/if}
-      {#if choice.temporaryHitPoints && temporaryHp > 0}
+      {#if choice.kind === 'attack' && choice.temporaryHitPoints && temporaryHp > 0}
         <label><input type="checkbox" bind:checked={replaceTemporary} /> Sostituisci i {temporaryHp} PF temporanei con {choice.temporaryHitPoints}</label>
       {/if}
     {:else}

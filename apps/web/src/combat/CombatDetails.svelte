@@ -17,6 +17,7 @@
   import CombatPools from './CombatPools.svelte';
   import CombatEffects from './CombatEffects.svelte';
   import CreatureActions from './CreatureActions.svelte';
+  import CreatureWebs from './CreatureWebs.svelte';
   import CombatHelp from './CombatHelp.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
   import CreatureConcentration from './CreatureConcentration.svelte';
@@ -114,6 +115,7 @@
   </p>
 </header>
 <CombatHealth {campaignId} {participant} {session} {revision} />
+{#if participant.webs?.length}<CreatureWebs {participant} {session} isDm />{/if}
 {#if participant.characterId && session.view?.active}
   {#key participant.id}<CombatHelp encounter={session.view.active} {participant} {session} />{/key}
 {/if}

@@ -8,6 +8,7 @@
   import Icon from '../ui/Icon.svelte';
   import CombatPools from './CombatPools.svelte';
   import CreatureConcentration from './CreatureConcentration.svelte';
+  import CreatureWebs from './CreatureWebs.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
   import { currentTurnNotice } from './presentation';
@@ -153,6 +154,7 @@
               onclick={() => session.command('withdrawHelp', { participantId: participant.id, helpId: help.id }, participant.economy?.revision)}>Rinuncia</button>
           </div>
         {/each}
+        {#if participant.webs?.length}<CreatureWebs {participant} {session} isDm={false} />{/if}
         <CombatCommandStatus {session} />
       {/if}
     </div>

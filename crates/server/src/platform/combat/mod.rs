@@ -15,6 +15,7 @@ mod spell_effects;
 mod summons;
 pub(in crate::platform) mod suppression;
 mod turns;
+mod webs;
 
 use super::{Problem, Result, events, game, narrative_rolls, options, runtime_timing};
 use axum::{
@@ -342,7 +343,7 @@ async fn command(
     if !actor.is_dm
         && !matches!(
             c.kind.as_str(),
-            "economy" | "withdrawHelp" | "dismissSummon"
+            "economy" | "withdrawHelp" | "dismissSummon" | "escapeCreatureWeb"
         )
         && !creature_focus::accepts_player(&c.kind)
     {
@@ -376,6 +377,8 @@ async fn command(
             | "expireSummon"
             | "creatureHp"
             | "creatureAction"
+            | "escapeCreatureWeb"
+            | "damageCreatureWeb"
             | "creatureLife"
             | "control"
             | "returnCreature"

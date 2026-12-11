@@ -92,6 +92,10 @@ export type CreaturePhysicalAttack = {name: string; modifier: number; mode: 'mel
   damage: CreatureDamageDice[]};
 export type CreaturePhysicalSave = {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; dc: number;
   success: 'half' | 'none'; canTargetSource: boolean; damage: CreatureDamageDice[]};
+export type CreaturePhysicalWeb = {modifier: number; armorClass: number; hitPoints: number; escapeDc: number;
+  immunities: CreatureDamageType[]; vulnerabilities: CreatureDamageType[]};
+export type CreatureWeb = {id: string; escapeDc: number; armorClass?: number; hitPoints?: number; maximum?: number;
+  immunities?: CreatureDamageType[]; vulnerabilities?: CreatureDamageType[]};
 export type CreatureActionDamage = {id: string; actionId: string; targetId: string; sourceId: string; critical: boolean;
   attackMode: 'melee' | 'ranged' | null;
   attackSource: CreatureAttackSource | 'notAttack';
@@ -100,7 +104,7 @@ export type CreatureActionView = {
   visit: number | null;
   recharge: { id: string; name: string; minimum: number | null; maximum: number; remaining: number;
     recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null;
-    canRoll: boolean; canUse: boolean; physicalSave?: CreaturePhysicalSave | null }[];
+    canRoll: boolean; canUse: boolean; physicalSave?: CreaturePhysicalSave | null; physicalWeb?: CreaturePhysicalWeb | null }[];
   legendary: {
     maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
     actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean;
@@ -142,6 +146,7 @@ export type CombatParticipant = {
   health?: string;
   dead?: boolean;
   conditions?: string[];
+  webs?: CreatureWeb[];
   statBlock?: Record<string, unknown>;
   reference?: CreatureSeed['reference'];
   notes?: string;

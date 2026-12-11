@@ -52,6 +52,8 @@ Quando la scelta assegna PF temporanei fino al turno seguente, Il Dungeon Master
 
 Quando la revisione dichiara un attacco collegato, Il Dungeon Master registra il bersaglio, il d20 fisico e l’esito al tavolo. Per una capacità ad area seleziona i bersagli coinvolti, registra il totale del tiro salvezza di ciascuno e immette i danni fisici una volta. Combat verifica gli intervalli dei dadi e determina la riduzione del danno per i tiri salvezza riusciti. Il Dungeon Master vede il risultato presso il bersaglio e lo applica una sola volta attraverso la normale risoluzione dei punti ferita, con difese e condizioni per quell’esemplare o personaggio.
 
+Un attacco con ragnatela può trattenere il bersaglio e creare una ragnatela attaccabile con la propria CA, PF e difese. Il bersaglio può spendere un’azione nel proprio turno per registrare la prova fisica di Forza. Un successo o la distruzione della ragnatela rimuove il suo effetto. Il Dungeon Master vede i dati della ragnatela. Il bersaglio vede la prova per liberarsi.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.

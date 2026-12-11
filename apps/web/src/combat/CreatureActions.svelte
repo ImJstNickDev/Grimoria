@@ -101,8 +101,10 @@
                 onclick={() => {
                   if (action.physicalSave && actions.visit !== null) {
                     openPhysical({ kind: 'save', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalSave });
+                  } else if (action.physicalWeb && actions.visit !== null) {
+                    openPhysical({ kind: 'web', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalWeb });
                   } else void apply('useRecharge', { actionId: action.id, visit: actions.visit, confirmed: action.attestation !== null });
-                }}>{action.physicalSave ? 'Registra tiri salvezza' : action.attestation === 'cast' ? 'Registra lancio' : action.attestation === 'failedSave' ? 'Usa dopo il tiro fallito' : 'Registra uso'}</button>
+                }}>{action.physicalSave ? 'Registra tiri salvezza' : action.physicalWeb ? 'Registra attacco' : action.attestation === 'cast' ? 'Registra lancio' : action.attestation === 'failedSave' ? 'Usa dopo il tiro fallito' : 'Registra uso'}</button>
             {/if}
             {#if action.canRoll && actions.visit !== null && action.minimum !== null}
               <button type="button" class="shell-button" disabled={writing}

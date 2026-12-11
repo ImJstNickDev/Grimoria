@@ -696,6 +696,9 @@
         }
       ]
     },
+    "creatureWebDamageType": {
+      "enum": ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"]
+    },
     "creatureActionEconomy": {
       "type": "object",
       "additionalProperties": false,
@@ -765,6 +768,19 @@
                   "canTargetSource": {"type": "boolean"}
                 },
                 "required": ["ability", "dc", "success"]
+              },
+              "physicalWeb": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "modifier": {"type": "integer", "minimum": -40, "maximum": 40},
+                  "armorClass": {"type": "integer", "minimum": 1, "maximum": 40},
+                  "hitPoints": {"type": "integer", "minimum": 1, "maximum": 1000000},
+                  "escapeDc": {"type": "integer", "minimum": 1, "maximum": 40},
+                  "immunities": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/creatureWebDamageType"}},
+                  "vulnerabilities": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/creatureWebDamageType"}}
+                },
+                "required": ["modifier", "armorClass", "hitPoints", "escapeDc"]
               }
             },
             "required": [

@@ -533,6 +533,62 @@ pub(super) fn immune_to_condition(participant: &Value, condition: &str) -> bool 
     health::condition_immunity(participant, condition)
 }
 
+pub(super) fn object_health(object: &mut Value, operation: Value) -> Result<Value> {
+    health::apply(object, &health::decode(operation)?)
+}
+
+pub(super) async fn apply_web_restraint(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    member: &mut Value,
+) -> Result<Uuid> {
+    let detail = edit_effect(
+        tx,
+        context,
+        member,
+        Edit::Apply(json!({"name":"Ragnatela","condition":"restrained",
+        "concentration":false,"description":"","modifiers":[]})),
+        None,
+    )
+    .await?;
+    uid(&detail["after"], "id").ok_or_else(Problem::internal)
+}
+
+pub(super) async fn web_restraint_active(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    member: &Value,
+    effect_id: Uuid,
+) -> Result<bool> {
+    Ok(super::suppression::present(member)
+        && creature_effects(tx, context, member)
+            .await?
+            .condition_code(effect_id)
+            .as_deref()
+            == Some("restrained"))
+}
+
+pub(super) async fn end_web_restraint(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    member: &mut Value,
+    effect_id: Uuid,
+) -> Result<()> {
+    let (effects, revision) = if let Some(character) = uid(member, "characterId") {
+        let sheet = sheets(tx, context.campaign, &[character], true, None)
+            .await?
+            .pop()
+            .ok_or_else(Problem::missing)?;
+        (sheet.effects, Some(sheet.revision))
+    } else {
+        (Effects::read(member.get("ruleEffects"))?, None)
+    };
+    if effects.condition_code(effect_id).as_deref() == Some("restrained") {
+        edit_effect(tx, context, member, Edit::End(effect_id), revision).await?;
+    }
+    Ok(())
+}
+
 async fn edit_effect(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
@@ -602,7 +658,13 @@ async fn edit_effect(
         changes
     };
     advance_action_revision(participant)?;
-    Ok(change[0].detail())
+    let detail = change[0].detail();
+    if let Some(effect_id) = uid(&detail["before"], "id")
+        && (detail["after"].is_null() || detail["after"]["condition"] != "restrained")
+    {
+        super::webs::clear_effect(participant, effect_id)?;
+    }
+    Ok(detail)
 }
 
 async fn resume(
