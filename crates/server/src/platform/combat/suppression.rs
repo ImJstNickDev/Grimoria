@@ -91,16 +91,17 @@ pub(super) async fn apply(
             Some(effect_id)
         }
         Target::Summon => {
+            if uid(participant, "transformedObject").is_some() {
+                return Err(Problem::bad(
+                    "Per un oggetto trasformato attesta la posizione in antimagia.",
+                ));
+            }
             if participant["summonId"].is_null() {
                 return Err(Problem::bad(
                     "Il partecipante non è un’evocazione registrata.",
                 ));
             }
-            let applies = object_form_origin(participant)?
-                .map_or(source.profile.suppresses_summons, |origin| {
-                    source.profile.suppresses_ongoing_spell(origin)
-                });
-            if edit.enabled && !applies {
+            if edit.enabled && !source.profile.suppresses_summons {
                 return Err(Problem::conflict(
                     "Questa fonte non sospende la presenza dell’evocazione.",
                 ));

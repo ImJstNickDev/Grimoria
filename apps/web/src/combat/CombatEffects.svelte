@@ -117,7 +117,7 @@
       <Icon name="plus" size={16} /> Applica
     </button>
   </div>
-  {#if participant.summonId && summonSuppressors.length}
+  {#if participant.summonId && !participant.transformedObject && summonSuppressors.length}
     <button class="shell-button" type="button" disabled={session.busy || session.uncertain} onclick={() => open('magicSuppression')}>
       {participant.magicSuppressedSummon?.length ? 'Evocazione temporaneamente assente' : 'Attesta posizione dell’evocazione'}
     </button>

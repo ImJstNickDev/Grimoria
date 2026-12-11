@@ -273,6 +273,20 @@ async fn exercise(db: PgPool, case: Case) {
             "target":{"kind":"creature"},"enabled":true}),
         )
         .await;
+        let combat = get(&table, &table.dm, "/combat").await;
+        let bypass = json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedMembershipEpoch":combat["membershipEpoch"],
+            "expectedSessionId":combat["sessionId"],
+            "expectedRevision":combat["active"]["revision"],
+            "encounterId":combat["active"]["id"],"kind":"magicSuppression",
+            "payload":{"participantId":creature,"sourceId":zone,
+                "target":{"kind":"summon"},"enabled":false}
+        });
+        let (status, denied) = table
+            .request(&table.dm, Method::POST, "/combat/commands", Some(&bypass))
+            .await;
+        assert_eq!(status, 400, "{denied}");
         let hidden = get(&table, &table.player, "/combat").await;
         assert!(
             hidden["active"]["participants"]
@@ -302,6 +316,8 @@ async fn exercise(db: PgPool, case: Case) {
             .iter()
             .find(|row| row["id"] == *creature)
             .unwrap();
+        assert!(creature_view["antimagicZones"].is_null());
+        assert!(creature_view["magicSuppressedSummon"].is_null());
         assert!(creature_view["controller"].is_null());
         assert_eq!(creature_view["summonControlLost"], true);
         fight_command(&table, "conclude", json!({})).await;
