@@ -2120,6 +2120,7 @@
     "resource": {
       "type": "object",
       "properties": {
+        "proficiencyMultiplier": {"type": "integer", "minimum": 1, "maximum": 10},
         "maximum": {
           "type": "integer",
           "minimum": 0
@@ -2157,6 +2158,7 @@
         ]
       },
       "dependentSchemas": {
+        "proficiencyMultiplier": {"required": ["maximumByProficiency"]},
         "restRecovery": {
           "required": [
             "recovery"
@@ -5232,6 +5234,7 @@
     "effect": {
       "type": "object",
       "properties": {
+        "effectLifecycle": {"$ref": "#/$defs/effectLifecycle"},
         "restReduction": {"$ref": "#/$defs/restReduction"},
         "modifiers": {
           "type": "array",
