@@ -93,25 +93,27 @@
 
 {#if open}
   <CompanionDialog title={activeZone ? `Disattiva ${activeZone.name}` : 'Attesta una zona di antimagia'} onclose={() => { if (!busy && !retry) open = false; }}>
-    {#if error}<p class="shell-alert" role="alert">{error}</p>{/if}
-    {#if retry}
-      <button class="shell-button shell-primary" type="button" disabled={busy} onclick={() => void submit()}>Riprova il comando</button>
-    {:else if activeZone}
-      {#if activeZone.durationMinutes !== null}
-        <label>Minuti di gioco trascorsi<input type="number" step="1" min={activeZone.durationMinutes} bind:value={elapsed} disabled={busy} /></label>
+    <div class="cb-form">
+      {#if error}<p class="shell-alert" role="alert">{error}</p>{/if}
+      {#if retry}
+        <button class="shell-button shell-primary" type="button" disabled={busy} onclick={() => void submit()}>Riprova il comando</button>
+      {:else if activeZone}
+        {#if activeZone.durationMinutes !== null}
+          <label class="shell-field">Minuti di gioco trascorsi<input type="number" step="1" min={activeZone.durationMinutes} bind:value={elapsed} disabled={busy} /></label>
+        {/if}
+        <button class="shell-button shell-primary" type="button"
+          disabled={busy || activeZone.durationMinutes !== null && (!Number.isInteger(elapsed) || elapsed! < activeZone.durationMinutes)}
+          onclick={() => void submit({kind: 'end', zoneId: activeZone!.id, elapsedMinutes: elapsed})}>Conferma</button>
+      {:else}
+        <label class="shell-field">Fonte<select bind:value={selected} disabled={busy}>
+          {#each view?.sources ?? [] as row (row.source.entryId)}<option value={row.source.entryId}>{row.name}</option>{/each}
+        </select></label>
+        <label class="shell-field">Nome della zona<input type="text" bind:value={name} maxlength="100" disabled={busy} /></label>
+        {#if source?.requiresTotal}<label class="shell-field">Totale del tiro fisico<input type="number" step="1" bind:value={total} disabled={busy} /></label>{/if}
+        <button class="shell-button shell-primary" type="button"
+          disabled={!source || !name.trim() || busy || source.requiresTotal && !Number.isInteger(total)}
+          onclick={() => { if (source) void submit({kind: 'attest', source: source.source, name, physicalTotal: source.requiresTotal ? total : undefined}); }}>Attesta</button>
       {/if}
-      <button class="shell-button shell-primary" type="button"
-        disabled={busy || activeZone.durationMinutes !== null && (!Number.isInteger(elapsed) || elapsed! < activeZone.durationMinutes)}
-        onclick={() => void submit({kind: 'end', zoneId: activeZone!.id, elapsedMinutes: elapsed})}>Conferma</button>
-    {:else}
-      <label>Fonte<select bind:value={selected} disabled={busy}>
-        {#each view?.sources ?? [] as row (row.source.entryId)}<option value={row.source.entryId}>{row.name}</option>{/each}
-      </select></label>
-      <label>Nome della zona<input type="text" bind:value={name} maxlength="100" disabled={busy} /></label>
-      {#if source?.requiresTotal}<label>Totale del tiro fisico<input type="number" step="1" bind:value={total} disabled={busy} /></label>{/if}
-      <button class="shell-button shell-primary" type="button"
-        disabled={!source || !name.trim() || busy || source.requiresTotal && !Number.isInteger(total)}
-        onclick={() => { if (source) void submit({kind: 'attest', source: source.source, name, physicalTotal: source.requiresTotal ? total : undefined}); }}>Attesta</button>
-    {/if}
+    </div>
   </CompanionDialog>
 {/if}
