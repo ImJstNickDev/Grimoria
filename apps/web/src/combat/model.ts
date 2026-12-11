@@ -104,6 +104,22 @@ export type CreatureActionDamage = {id: string; actionId: string; targetId: stri
   title?: string | null;
   attackSource: CreatureAttackSource | 'notAttack';
   damage: {type: CreatureDamageType; amount: number}[]};
+export type CreatureHitReaction = {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  name: string;
+  canUse: boolean;
+  triggerReachFeet: number | null;
+  attacks: (CreaturePhysicalAttack & {
+    index: number;
+    reachFeet: number;
+    requiresReachConfirmation: boolean;
+    withinReach: boolean;
+    criticalOnHit: boolean;
+    rollMode: 'normal' | 'advantage' | 'disadvantage';
+  })[];
+};
 export type CreatureRetaliation = {id: string; sourceId: string; targetId: string; title: string; damage: CreatureDamageDice};
 export type RetaliationAttackRoll = {rollId: string; revision: number; attackerId: string; targetId: string; label: string;
   critical: boolean; attackSource: CreatureAttackSource | null; withinFiveFeet: boolean | null};
@@ -203,6 +219,7 @@ export type Encounter = {
   suppressionSources?: SuppressionSource[];
   creatureActionDamage?: CreatureActionDamage[];
   retaliations?: CreatureRetaliation[];
+  hitReactions?: CreatureHitReaction[];
   retaliationAttackRolls?: RetaliationAttackRoll[];
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };

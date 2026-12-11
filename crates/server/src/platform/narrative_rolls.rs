@@ -1,5 +1,5 @@
 use super::{
-    Problem, Result, builder, game,
+    Problem, Result, builder, events, game,
     narrative_notices::{self as notices, NoticePolicy, Tx, begin},
     options,
 };
@@ -957,6 +957,7 @@ struct LockedTarget {
     attack: bool,
     attack_critical_on_hit: bool,
     attack_outcome: Option<String>,
+    attack_observed_visit: Option<i32>,
     attack_critical_cause: Option<String>,
     joined_at: OffsetDateTime,
     roll_kind: String,
@@ -999,12 +1000,12 @@ async fn change(
     if (input.action == "resolveEffectSave" || substitute) && actor.is_dm {
         game::concentration::lock(&mut tx, campaign).await?;
     }
-    let retaliation_witness =
-        if actor.is_dm && input.action == "resolveAttack" && input.attack_hit == Some(true) {
-            super::combat::confirmed_narrative_hit(&mut tx, campaign, id, character).await?
-        } else {
-            None
-        };
+    let physical_attack = if actor.is_dm && input.action == "resolveAttack" {
+        super::combat::hit_reactions::lock_narrative_attack(&mut tx, campaign, id, character)
+            .await?
+    } else {
+        None
+    };
     let concentration = game::concentration::lock_roll(&mut tx, campaign, id, character).await?;
     let encounter = super::combat::lock_roll(&mut tx, campaign, id).await?;
     let turn = if let Some(selected) = input.substitution.as_ref() {
@@ -1044,12 +1045,12 @@ async fn change(
     let source = super::narrative::lock_roll_run(&mut tx, campaign, id, character).await?;
     let LockedTarget { owner, status, total, revision, expired, observed_ms, automatic_failure,
         effect_save, effect_save_success, session_id, dc, attack, attack_critical_on_hit,
-        attack_outcome, attack_critical_cause, joined_at, roll_kind, roll_stat, request_mode, help_context, help_attack, base_roll_modes,
+        attack_outcome, attack_observed_visit, attack_critical_cause, joined_at, roll_kind, roll_stat, request_mode, help_context, help_attack, base_roll_modes,
         modifier, effective_mode: frozen_mode, has_bonus_dice, substituted_d20, roller_active }: LockedTarget=sqlx::query_as(
         "SELECT t.account_id AS owner,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false) AS expired,
         floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS observed_ms,
         t.automatic_failure,t.effect_save,t.effect_save_success,r.session_id,r.dc,
-        r.attack_context IS NOT NULL AS attack,r.attack_critical_on_hit,t.attack_outcome,t.attack_critical_cause,
+        r.attack_context IS NOT NULL AS attack,r.attack_critical_on_hit,t.attack_outcome,t.attack_observed_visit,t.attack_critical_cause,
         t.joined_at,r.kind AS roll_kind,r.stat AS roll_stat,r.mode AS request_mode,r.help_context,
         r.attack_context AS help_attack,t.base_roll_modes,t.modifier,t.effective_mode,
         t.bonus_dice <> '[]'::jsonb AS has_bonus_dice,t.d20_substitution AS substituted_d20,
@@ -1133,8 +1134,31 @@ async fn change(
         }
         let (outcome, cause) =
             physical_attack::outcome(hit, attack_critical_on_hit, declared_critical);
-        sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=$3,attack_critical_cause=$4,retaliation_witness=$5,revision=revision+1 WHERE roll_id=$1 AND character_id=$2")
-            .bind(id).bind(character).bind(outcome).bind(cause).bind(retaliation_witness).execute(&mut *tx).await?;
+        let observed_visit = attack_observed_visit
+            .unwrap_or_else(|| physical_attack.as_ref().map_or(0, |attack| attack.visit()));
+        let witness = match (&physical_attack, hit) {
+            (Some(attack), true) => attack.passive_witness()?,
+            _ => None,
+        };
+        sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=$3,attack_critical_cause=$4,
+            retaliation_witness=$5,attack_observed_visit=$6,revision=revision+1 WHERE roll_id=$1 AND character_id=$2")
+            .bind(id).bind(character).bind(outcome).bind(cause).bind(witness).bind(observed_visit).execute(&mut *tx).await?;
+        let offered = match (&physical_attack, hit) {
+            (Some(attack), true) => {
+                attack
+                    .open(&mut tx, id, character, revision + 1, observed_visit)
+                    .await?
+            }
+            _ => false,
+        };
+        if offered {
+            events::changed_for_dms(&mut tx, campaign, "combat.changed").await?;
+        } else if attack_outcome.is_some() {
+            super::combat::hit_reactions::notify_invalidated(
+                &mut tx, campaign, id, character, revision,
+            )
+            .await?;
+        }
         let mut done = json!({"id":id,"revision":revision+1,"attackOutcome":outcome});
         if let Some(cause) = cause {
             done["attackCriticalCause"] = json!(cause);
@@ -1376,6 +1400,10 @@ async fn change(
     if attack && attack_outcome.is_some() {
         sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=NULL,attack_critical_cause=NULL,retaliation_witness=NULL WHERE roll_id=$1 AND character_id=$2")
             .bind(id).bind(character).execute(&mut *tx).await?;
+        super::combat::hit_reactions::notify_invalidated(
+            &mut tx, campaign, id, character, revision,
+        )
+        .await?;
     }
     if input.action == "cancel"
         && let Some(window) = effect_save.as_deref().and_then(|link| link.window)

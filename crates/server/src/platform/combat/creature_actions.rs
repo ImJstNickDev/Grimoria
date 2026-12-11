@@ -192,6 +192,8 @@ struct Profile {
     phase: Option<PhaseRule>,
     #[serde(default)]
     retaliations: Vec<retaliations::Recipe>,
+    #[serde(default)]
+    hit_reactions: Vec<hit_reactions::Recipe>,
 }
 
 fn label<'a>(block: &'a Value, section: &str, index: usize) -> Option<&'a str> {
@@ -225,7 +227,8 @@ impl Profile {
             && (!data.recharge.is_empty()
                 || data.legendary.is_some()
                 || data.phase.is_some()
-                || !data.retaliations.is_empty())
+                || !data.retaliations.is_empty()
+                || !data.hit_reactions.is_empty())
             && data.states.len() == states.len()
             && data.states.iter().all(|state| {
                 valid_id(&state.id)
@@ -293,6 +296,13 @@ impl Profile {
                                     && legendary.actions.iter().any(|other| other.id == *choice)
                             })
                     })
+            })
+            && data.hit_reactions.len() <= 32
+            && data.hit_reactions.iter().all(|rule| {
+                valid_id(&rule.id)
+                    && ids.insert(&rule.id)
+                    && indices.insert((Section::Reactions, rule.index))
+                    && rule.valid(block)
             })
             && data.retaliations.len() <= 32
             && data.retaliations.iter().all(|rule| {
@@ -497,7 +507,13 @@ fn can_record_recharge(member: &Value, rule: &Recharge) -> Result<bool> {
     can_act(member)
 }
 
-fn can_act(member: &Value) -> Result<bool> {
+pub(super) fn hit_reactions(member: &Value) -> Result<Vec<hit_reactions::Recipe>> {
+    Ok(Profile::read(member)?
+        .map(|profile| profile.hit_reactions)
+        .unwrap_or_default())
+}
+
+pub(super) fn can_act(member: &Value) -> Result<bool> {
     let tags = Effects::read(member.get("ruleEffects"))?.tags();
     Ok(!dead(member)
         && suppression::present(member)

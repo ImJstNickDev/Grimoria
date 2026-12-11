@@ -159,6 +159,8 @@ La fonte può indicare `endsAtZero`, `endsOnDeath`, `durationMinutes` e `dismiss
 
 Con `persistsBetweenEncounters`, la conclusione mette la creatura in pausa conservando l’istanza, il limite attivo e i round residui. La ripresa riusa il blocco fissato e accetta un’attestazione del tempo trascorso fra gli incontri per le durate finite.
 
+Le reazioni immediate a un colpo possono dichiarare `data.statBlock.actionEconomy.hitReactions`. Il profilo indica la reazione nello stat block, distingue un colpo con tiro per colpire da un colpo in mischia e collega le scelte alle azioni tipizzate della stessa creatura. La portata dell’attacco è dichiarata in piedi. `withinFiveFeet` impone un limite di 5 piedi anche al trigger. `advantage` aggiunge il vantaggio della fonte alle circostanze attive al tavolo. Il Dungeon Master attesta il tiro e, quando manca un’osservazione della portata, la posizione al momento del colpo.
+
 Per una transizione guidata dai PF, `data.statBlock.actionEconomy.phase.summon` può dichiarare un riferimento `statBlock` esatto, `rangeFeet` e un elenco `variants` di nomi e indici di azione. Ogni variante riceve un partecipante distinto. Il Dungeon Master attesta le posizioni in un solo comando dopo la transizione. Le varianti seguono il turno della creatura che le evoca.
 
 Per gli oggetti `itemActivation` indica il costo di azione, l’eventuale requisito di equipaggiamento e il recupero all’alba. `instanceProperty` richiede un’attestazione sulla singola istanza. Con `limitPerCreator`, il limite vale per controllore e proprietà, anche se il controllore possiede più esemplari. Per i lanci l’azione si paga alla conferma nel dominio Magic. [Esempi sintetici importabili](domains/summon.fixture.json)

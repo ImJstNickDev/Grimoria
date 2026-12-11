@@ -92,6 +92,10 @@ impl Effects {
         attacks::Conditions::from_effects(&self.0)
     }
 
+    pub(in crate::platform) fn condition_modes(&self, key: &str) -> (bool, bool) {
+        super::condition_modes(&self.0, key)
+    }
+
     pub(in crate::platform) fn condition_code(&self, id: Uuid) -> Option<String> {
         let condition = self
             .0

@@ -743,7 +743,10 @@ pub(in crate::platform) fn automatic_save_failure(state: &Value, key: &str) -> R
 }
 
 pub(in crate::platform) fn roll_condition_modes(state: &Value, key: &str) -> Result<(bool, bool)> {
-    let effects = decode_effects(state.get("effects"))?;
+    Ok(condition_modes(&decode_effects(state.get("effects"))?, key))
+}
+
+fn condition_modes(effects: &[Effect], key: &str) -> (bool, bool) {
     let mut advantage = false;
     let mut disadvantage = false;
     for (operation, _) in effects
@@ -751,12 +754,12 @@ pub(in crate::platform) fn roll_condition_modes(state: &Value, key: &str) -> Res
         .filter_map(Effect::rule)
         .flat_map(QualifiedRule::modifiers)
         .filter_map(|modifier| modifier.stat_adjustment(key))
-        .chain(exhaustion::active(&effects).and_then(|value| value.adjust(key)))
+        .chain(exhaustion::active(effects).and_then(|value| value.adjust(key)))
     {
         advantage |= operation == ModifierOperation::Advantage;
         disadvantage |= operation == ModifierOperation::Disadvantage;
     }
-    Ok((advantage, disadvantage))
+    (advantage, disadvantage)
 }
 
 #[cfg(test)]

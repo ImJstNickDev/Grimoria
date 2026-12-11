@@ -268,6 +268,43 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
             );
         }
     }
+    for (i, rule) in economy["hitReactions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let path = format!("{base}/hitReactions/{i}");
+        if !ids.insert(rule["id"].as_str()) {
+            report(
+                format!("{path}/id"),
+                "Identificatore di capacità duplicato nel profilo.",
+            );
+        }
+        let index = rule["index"].as_u64().unwrap_or_default() as usize;
+        if !block["reactions"][index]["name"]
+            .as_str()
+            .is_some_and(|name| !name.trim().is_empty())
+            || !positions.insert(("reactions", index))
+        {
+            report(
+                format!("{path}/index"),
+                "Il riferimento deve identificare una sola reazione della creatura.",
+            );
+        }
+        let mut attacks = HashSet::new();
+        for (j, choice) in rule["attacks"].as_array().into_iter().flatten().enumerate() {
+            let action = choice["definition"]["actionIndex"]
+                .as_u64()
+                .unwrap_or_default() as usize;
+            if !attacks.insert(action) || !physical_damage(&block["actions"][action]) {
+                report(
+                    format!("{path}/attacks/{j}/definition/actionIndex"),
+                    "La scelta deve indicare un attacco distinto con dadi di danno tipizzati.",
+                );
+            }
+        }
+    }
     let legendary = &economy["legendary"];
     if let Some(lair) = legendary.get("lairMaximum")
         && lair.as_u64() < legendary["maximum"].as_u64()

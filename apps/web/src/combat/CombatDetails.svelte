@@ -19,6 +19,7 @@
   import CreatureActions from './CreatureActions.svelte';
   import CreatureWebs from './CreatureWebs.svelte';
   import CreatureRetaliations from './CreatureRetaliations.svelte';
+  import CreatureHitReactions from './CreatureHitReactions.svelte';
   import CombatHelp from './CombatHelp.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
   import CreatureConcentration from './CreatureConcentration.svelte';
@@ -118,7 +119,10 @@
 </header>
 <CombatHealth {campaignId} {participant} {session} {revision} />
 {#if session.view?.active}
-  {#key participant.id}<CreatureRetaliations {participant} {participants} {session} />{/key}
+  {#key participant.id}
+    <CreatureHitReactions participantId={participant.id} {participants} {session} />
+    <CreatureRetaliations {participant} {participants} {session} />
+  {/key}
 {/if}
 {#if participant.webs?.length}<CreatureWebs {participant} {session} isDm />{/if}
 {#if participant.characterId && session.view?.active}

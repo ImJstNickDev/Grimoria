@@ -582,7 +582,7 @@ pub(super) async fn spend_ability_bonus(
     Ok(detail)
 }
 
-async fn creature_effects(
+pub(super) async fn creature_effects(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participant: &Value,

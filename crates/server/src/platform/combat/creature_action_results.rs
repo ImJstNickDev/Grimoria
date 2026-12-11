@@ -1,5 +1,5 @@
 //! Recorded physical results that the normal HP command can apply once.
-use super::{Stored, Tx, model::uid, retaliations, rules};
+use super::{Stored, Tx, hit_reactions, model::uid, retaliations, rules};
 use crate::platform::{
     Problem, Result,
     game::{
@@ -16,12 +16,12 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Attack {
-    action_index: usize,
+    pub(super) action_index: usize,
     modifier: i16,
-    mode: AttackMode,
+    pub(super) mode: AttackMode,
     source: AttackSource,
 }
 
@@ -56,14 +56,14 @@ enum Ability {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct PhysicalAttack {
-    target_participant_id: Uuid,
-    natural: u8,
-    hit: bool,
-    within_five_feet: Option<bool>,
+    pub(super) target_participant_id: Uuid,
+    pub(super) natural: u8,
+    pub(super) hit: bool,
+    pub(super) within_five_feet: Option<bool>,
     #[serde(default)]
-    critical: bool,
+    pub(super) critical: bool,
     #[serde(default)]
-    damage: Vec<u32>,
+    pub(super) damage: Vec<u32>,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +283,18 @@ pub(super) async fn attack(
             roll.within_five_feet,
             witness,
             &damage,
+        )
+        .await?;
+        hit_reactions::open(
+            tx,
+            &stored.enc,
+            hit_reactions::Origin::Creature(id),
+            hit_reactions::Hit {
+                attacker: source,
+                subject: roll.target_participant_id,
+                mode: Some(definition.mode),
+                within_five_feet: roll.within_five_feet,
+            },
         )
         .await?;
         (Some(id), damage)
@@ -527,9 +539,10 @@ pub(super) async fn pending(tx: &mut Tx<'_>, encounter: Uuid) -> Result<Vec<Valu
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id',r.id,'actionId',r.action_id,'targetId',r.target_participant_id,
                 'sourceId',r.source_participant_id,'critical',r.critical,'damage',r.damage,'attackMode',r.attack_mode,
-                'attackSource',r.attack_source,'withinFiveFeet',r.within_five_feet,'title',retaliation.title)
+                'attackSource',r.attack_source,'withinFiveFeet',r.within_five_feet,'title',COALESCE(retaliation.title,reaction.attack_name))
          FROM grimoria.combat_creature_action_results r JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
          LEFT JOIN grimoria.combat_creature_retaliations retaliation ON retaliation.damage_result_id=r.id
+         LEFT JOIN grimoria.combat_creature_hit_reactions reaction ON reaction.damage_result_id=r.id
          WHERE r.encounter_id=$1 AND e.ended_at IS NULL AND r.applied_command_id IS NULL
            AND EXISTS (SELECT FROM jsonb_array_elements(e.state->'participants') p
                WHERE p->>'id'=r.target_participant_id::text)

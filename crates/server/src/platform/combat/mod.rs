@@ -7,13 +7,13 @@ pub(super) mod creature_focus;
 mod creature_stats;
 pub(in crate::platform) mod effect_saves;
 pub(in crate::platform) mod help;
+pub(in crate::platform) mod hit_reactions;
 mod initiative;
 mod library;
 pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
 mod projection;
 mod retaliations;
-pub(in crate::platform) use retaliations::confirmed_narrative_hit;
 mod rules;
 mod spell_effects;
 mod summons;
@@ -390,6 +390,7 @@ async fn command(
             | "endEffect"
             | "endCreatureForm"
             | "resolveCreatureEffectSave"
+            | "resolveHitReaction"
     ) || creature_focus::is_command(&c.kind)
     {
         game::concentration::lock(&mut tx, campaign).await?;

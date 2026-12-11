@@ -302,42 +302,6 @@ pub(super) fn witness(visit: i32, participant: &Value) -> Result<Option<Witness>
     Ok((!active.is_empty()).then_some(Witness { visit, active }))
 }
 
-pub(in crate::platform) async fn confirmed_narrative_hit(
-    tx: &mut Tx<'_>,
-    campaign: Uuid,
-    roll: Uuid,
-    character: Uuid,
-) -> Result<Option<Value>> {
-    // As with applying damage, acquire the encounter before the roll target.
-    let source: Option<(sqlx::types::Json<Encounter>, String)> = sqlx::query_as(
-        "SELECT e.state,r.attack_context#>>'{target,participantId}'
-         FROM grimoria.narrative_rolls r JOIN grimoria.narrative_roll_targets t ON t.roll_id=r.id
-         JOIN grimoria.combat_encounters e ON e.id::text=r.attack_context#>>'{target,encounterId}'
-             AND e.campaign_id=r.campaign_id AND e.session_id=r.session_id
-         WHERE r.campaign_id=$1 AND r.id=$2 AND t.character_id=$3 AND e.ended_at IS NULL
-           AND r.kind='attack' AND r.attack_context#>>'{target,kind}'='creature'
-           AND r.attack_context->>'attackMode'='melee'
-         FOR SHARE OF e",
-    )
-    .bind(campaign)
-    .bind(roll)
-    .bind(character)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some((encounter, participant)) = source else {
-        return Ok(None);
-    };
-    if !encounter.active_visit() {
-        return Ok(None);
-    }
-    let Ok(target) =
-        encounter.participant(Uuid::parse_str(&participant).map_err(|_| Problem::internal())?)
-    else {
-        return Ok(None);
-    };
-    Ok(witness(encounter.frontier, target)?.map(|witness| json!(witness)))
-}
-
 #[derive(Serialize, Deserialize)]
 pub(super) struct Active {
     pub recipe: Recipe,
