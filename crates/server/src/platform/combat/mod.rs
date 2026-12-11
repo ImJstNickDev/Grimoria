@@ -130,6 +130,20 @@ impl Stored {
             frontier: self.enc.frontier,
         }
     }
+    async fn reconcile(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        reconcile_suppression: bool,
+    ) -> Result<()> {
+        spell_effects::reconcile(tx, campaign, self).await?;
+        creature_focus::reconcile(tx, campaign, self).await?;
+        summons::reconcile(tx, campaign, self).await?;
+        if reconcile_suppression {
+            suppression::reconcile(tx, campaign, self).await?;
+        }
+        Ok(())
+    }
     async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
         self.revision = sqlx::query_scalar(
             "UPDATE grimoria.combat_encounters SET state=$2, roll_id=$3, revision=GREATEST(revision+1,$5),
@@ -200,12 +214,9 @@ async fn load_inner(
     if let Some(stored) = stored.as_mut()
         && stored.enc.phase != Phase::Concluded
     {
-        spell_effects::reconcile(tx, campaign, stored).await?;
-        creature_focus::reconcile(tx, campaign, stored).await?;
-        summons::reconcile(tx, campaign, stored).await?;
-        if reconcile_suppression {
-            suppression::reconcile(tx, campaign, stored).await?;
-        }
+        stored
+            .reconcile(tx, campaign, reconcile_suppression)
+            .await?;
     }
     Ok(stored)
 }

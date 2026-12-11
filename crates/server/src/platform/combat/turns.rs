@@ -53,6 +53,9 @@ async fn boundary_members(
     if !members.is_empty() {
         let context = s.context(scope);
         rules::boundaries(tx, &context, &mut s.enc.participants, &members, edge).await?;
+        s.reconcile(tx, scope.campaign, true).await?;
+        let context = s.context(scope);
+        creature_focus::end_incapacitated(tx, &context, &mut s.enc.participants).await?;
         summons::reconcile(tx, scope.campaign, s).await?;
         if label == "start" {
             help::expire(tx, scope, s, &members).await?;

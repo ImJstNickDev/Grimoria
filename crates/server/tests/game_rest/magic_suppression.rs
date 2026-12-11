@@ -342,7 +342,7 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
     fight_command(
         &table,
         "startCreatureConcentration",
-        json!({"participantId":enemy["id"],"spell":reference(spell,1),"castLevel":1}),
+        json!({"participantId":enemy["id"],"spell":reference(spell,1),"castLevel":1,"expectedConcentrationId":null}),
     )
     .await;
     let concentrating = participant(&get(&table, &table.dm, "/combat").await, "Eco");
