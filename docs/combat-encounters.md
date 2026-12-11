@@ -36,6 +36,14 @@ Il Dungeon Master può divulgare separatamente identità, iniziativa, salute qua
 
 La barra sopra la navigazione presenta il turno corrente autorizzato. Espandila per consultare le righe visibili e le disponibilità del personaggio o della creatura controllata. Il tracciamento è facoltativo. Per esempio puoi registrare parte del movimento dopo avere spostato fisicamente la miniatura. La reazione è utilizzabile anche durante il turno altrui, se la fonte la consente. Si ripristina nella finestra del partecipante. La scheda continua a mostrare le statistiche effettive delle armi. Bersagli, dadi e risultati degli attacchi si risolvono al tavolo.
 
+## Ricariche e fasi delle creature
+
+Il Dungeon Master registra un uso dal dettaglio dell’esemplare. Il profilo della revisione stabilisce il numero di usi e la ricarica al riposo o al d6. Il d6 si comunica all’inizio del turno della singola creatura. La soglia indica quando il server ripristina gli usi consumati. Se un tratto richiede un tiro fallito o un’azione richiede un lancio, Il Dungeon Master conferma l’evento risolto al tavolo.
+
+Il Dungeon Master apre la finestra leggendaria terminando il turno del partecipante pertinente. Le opzioni consumano il saldo dell’esemplare e il saldo torna al massimo al suo prossimo turno. Una scelta può richiedere uno stato o vincolare la prossima opzione. Il profilo può far entrare o uscire dallo stato usando la scelta. Le correzioni rimangono nel registro.
+
+Una fase dichiarata dalla revisione interviene se un danno ridurrebbe la creatura a zero PF. L’anteprima mostra i PF della nuova fase. La conferma ripristina gli usi indicati e abilita le azioni mitiche nel saldo leggendario. Il Dungeon Master registra il tempo trascorso se la fonte prevede una scadenza e il riposo completato se il tratto può essere recuperato. Ogni esemplare conserva questi dati fra i propri turni e quando viene richiamato.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.

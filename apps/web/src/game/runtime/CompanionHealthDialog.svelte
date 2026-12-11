@@ -357,6 +357,7 @@
                   <p class="problem" role="alert">{previewProblem}</p>
                 {:else if result?.resolution}
                   {@const resolved = result.resolution}
+                  {#if result.phase}<p class="shell-hint">{result.phase.name} ripristina {result.phase.restoredHp} PF.</p>{/if}
                   {@const life = result.life}
                   {#if tab.value === 'damage'}
                     <dl class="breakdown">

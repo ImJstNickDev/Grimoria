@@ -21,6 +21,7 @@
     grantHelp:'Aiuto concesso', withdrawHelp:'Aiuto ritirato', 'help.used':'Aiuto utilizzato', 'help.expired':'Aiuto scaduto',
     openLegendaryWindow:'Finestra leggendaria aperta', closeLegendaryWindow:'Finestra leggendaria chiusa',
     useRecharge:'Uso registrato', rollRecharge:'Ricarica a dado', correctRecharge:'Ricarica corretta',
+    attestState:'Stato della creatura aggiornato', recover:'Riposo della creatura', recordPhaseTime:'Durata della fase aggiornata',
     useLegendary:'Azione leggendaria', correctLegendary:'Usi leggendari corretti', setLair:'Contesto della tana aggiornato',
     'hp.current_corrected': 'PF correnti corretti', 'hp.maximum_corrected': 'PF massimi corretti',
     'hp.temporary_corrected': 'PF temporanei corretti', 'hp.temporary_granted': 'PF temporanei concessi',
@@ -85,6 +86,8 @@
     show('PF', balance(oldHp), balance(newHp));
     show('PF temporanei', typeof oldHp.temporary === 'number' ? oldHp.temporary : undefined,
       typeof newHp.temporary === 'number' ? newHp.temporary : undefined);
+    const phase = fields(after.phase);
+    if (typeof phase.name === 'string') lines.push(`${phase.name} · ${phase.restoredHp} PF`);
     if (typeof after.totalDamage === 'number') lines.push(`Danno ${after.totalDamage} PF`);
     if (typeof after.natural === 'number' && typeof after.total === 'number') lines.push(`D20 naturale ${after.natural} · Totale ${after.total}`);
     if (typeof before.resourceId === 'string' && before.resourceId === after.resourceId) {
@@ -109,7 +112,7 @@
     return [
       name, typeof data.round === 'number' && data.round > 0 ? 'Round ' + data.round : undefined,
       typeof data.actionName === 'string' ? data.actionName : undefined,
-      typeof data.face === 'number' ? `d6 ${data.face} · ${data.after === true ? 'Ricaricata' : 'Non ricaricata'}` : undefined,
+      typeof data.face === 'number' ? `d6 ${data.face} · ${data.recharged === true || data.after === true ? 'Ricaricata' : 'Non ricaricata'}` : undefined,
       typeof data.before === 'number' && typeof data.after === 'number' ? `Saldo ${data.before} → ${data.after}` : undefined,
       typeof data.amount === 'number' ? String(data.amount) : undefined,
       typeof data.total === 'number' ? 'Totale ' + data.total : undefined,

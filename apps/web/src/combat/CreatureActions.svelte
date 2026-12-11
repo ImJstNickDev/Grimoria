@@ -10,14 +10,22 @@
   } = $props();
   type Dialog =
     | { kind: 'rollRecharge'; id: string; name: string; minimum: number; visit: number }
-    | { kind: 'correctRecharge'; id: string; name: string }
+    | { kind: 'correctRecharge'; id: string; name: string; maximum: number }
+    | { kind: 'attestState'; id: string; name: string }
+    | { kind: 'recover'; name: string }
+    | { kind: 'useLegendary'; id: string; name: string; windowId: string; count: number; sides: number }
+    | { kind: 'recordPhaseTime'; name: string }
     | { kind: 'correctLegendary'; name: string }
     | { kind: 'setLair'; name: string };
   let dialog = $state<Dialog>();
   let revision = $state<number>();
   let face = $state<number>();
   let remaining = $state<number>();
-  let ready = $state(false);
+  let enabled = $state(false);
+  let rest = $state<'short' | 'long'>('long');
+  let minutes = $state<number>();
+  const recoveryLabels = {shortRest:'Riposo breve', longRest:'Riposo lungo', shortOrLongRest:'Riposo breve o lungo'};
+  const canRecover = $derived(actions.recharge.some(action => action.recovery && action.remaining < action.maximum) || actions.phase?.used);
   let inLair = $state(false);
   let reason = $state('');
   let unlockAction = $state('');
@@ -30,7 +38,8 @@
     revision = session.view?.active?.revision;
     dialog = next;
     face = undefined;
-    remaining = actions.legendary?.remaining;
+    remaining = next.kind === 'correctRecharge' ? actions.recharge.find(action => action.id === next.id)?.remaining : actions.legendary?.remaining;
+    minutes = undefined;
     reason = '';
     unlockAction = '';
     reopenWindow = false;
@@ -44,7 +53,11 @@
     const current = dialog;
     if (!current) return;
     const payload = current.kind === 'rollRecharge' ? { actionId: current.id, visit: current.visit, face }
-      : current.kind === 'correctRecharge' ? { actionId: current.id, ready, reason: reason.trim() }
+      : current.kind === 'correctRecharge' ? { actionId: current.id, remaining, reason: reason.trim() }
+      : current.kind === 'attestState' ? { stateId: current.id, active: enabled, reason: reason.trim() }
+      : current.kind === 'recover' ? { rest }
+      : current.kind === 'useLegendary' ? { actionId: current.id, windowId: current.windowId, healingTotal: face }
+      : current.kind === 'recordPhaseTime' ? { elapsedMinutes: minutes }
       : current.kind === 'correctLegendary' ? { remaining, reason: reason.trim(), unlockActionId: unlockAction || undefined,
         reopenWindowId: reopenWindow ? spentWindow : undefined }
       : { inLair, reason: reason.trim() };
@@ -59,19 +72,23 @@
       {#each actions.recharge as action (action.id)}
         <li>
           <strong>{action.name}</strong>
-          <p class="shell-hint">{action.ready ? 'Disponibile' : 'Da ricaricare'} · d6 {action.minimum}{action.minimum < 6 ? '–6' : ''}{action.lastRoll !== null ? ` · Ultimo risultato ${action.lastRoll}` : ''}</p>
+          <p class="shell-hint">{action.maximum > 1 ? `${action.remaining} / ${action.maximum} usi` : action.ready ? 'Disponibile' : 'Da ricaricare'}
+            {#if action.minimum !== null} · d6 {action.minimum}{action.minimum < 6 ? '–6' : ''}{/if}
+            {#if action.recovery} · {recoveryLabels[action.recovery]}{/if}
+            {#if action.lastRoll !== null} · Ultimo risultato {action.lastRoll}{/if}
+          </p>
           <div class="cb-actions">
             {#if action.canUse}
               <button type="button" class="shell-button" disabled={writing}
-                onclick={() => apply('useRecharge', { actionId: action.id, visit: actions.visit })}>Registra uso</button>
+                onclick={() => apply('useRecharge', { actionId: action.id, visit: actions.visit, confirmed: action.attestation !== null })}>{action.attestation === 'cast' ? 'Registra lancio' : action.attestation === 'failedSave' ? 'Usa dopo il tiro fallito' : 'Registra uso'}</button>
             {/if}
-            {#if action.canRoll && actions.visit !== null}
+            {#if action.canRoll && actions.visit !== null && action.minimum !== null}
               <button type="button" class="shell-button" disabled={writing}
-                onclick={() => open({ kind: 'rollRecharge', id: action.id, name: action.name, minimum: action.minimum, visit: actions.visit! })}>Registra d6</button>
+                onclick={() => open({ kind: 'rollRecharge', id: action.id, name: action.name, minimum: action.minimum!, visit: actions.visit! })}>Registra d6</button>
             {/if}
             <button type="button" class="shell-button shell-plain" disabled={writing}
               aria-label={'Correggi la ricarica di ' + action.name}
-              onclick={() => { ready = action.ready; open({ kind: 'correctRecharge', id: action.id, name: 'Correggi ricarica' }); }}>Correggi</button>
+              onclick={() => open({ kind: 'correctRecharge', id: action.id, name: 'Correggi ricarica', maximum: action.maximum })}>Correggi</button>
           </div>
         </li>
       {/each}
@@ -87,10 +104,14 @@
     <ul class="cb-list">
       {#each legendary.actions as action (action.id)}
         <li>
-          <strong>{action.name}</strong> · {action.cost} {action.cost === 1 ? 'uso' : 'usi'}
+          <strong>{action.name}</strong> · {action.cost} {action.cost === 1 ? 'uso' : 'usi'}{action.mythic ? ' · Mitica' : ''}
           {#if action.canUse}
             <button type="button" class="shell-button" disabled={writing} aria-label={'Registra ' + action.name}
-              onclick={() => apply('useLegendary', { actionId: action.id, windowId: legendary.windowId })}>Registra</button>
+              onclick={() => {
+                if (action.healingRoll && legendary.windowId) {
+                  open({ kind: 'useLegendary', id: action.id, name: action.name, windowId: legendary.windowId, ...action.healingRoll });
+                } else void apply('useLegendary', { actionId: action.id, windowId: legendary.windowId });
+              }}>Registra</button>
           {/if}
         </li>
       {/each}
@@ -106,6 +127,26 @@
   </section>
 {/if}
 
+{#if actions.phase}
+  {@const phase = actions.phase}
+  <section class="cb-stat-section" aria-label="Fase della creatura">
+    <h4>{phase.name}</h4>
+    <p class="shell-hint">{phase.active ? 'In corso' : phase.used ? 'Conclusa' : 'Disponibile al prossimo azzeramento per danno'}</p>
+    {#if phase.active && phase.maximumMinutes !== null}
+      <button type="button" class="shell-button" disabled={writing}
+        onclick={() => open({ kind: 'recordPhaseTime', name: 'Tempo trascorso dall’inizio della fase' })}>Registra tempo trascorso</button>
+    {/if}
+  </section>
+{/if}
+{#each actions.states as state (state.id)}
+  <button type="button" class="shell-button" disabled={writing} aria-pressed={state.active}
+    onclick={() => { enabled = state.active; open({ kind: 'attestState', id: state.id, name: state.label }); }}>{state.label}</button>
+{/each}
+{#if canRecover}
+  <button type="button" class="shell-button" disabled={writing}
+    onclick={() => open({ kind: 'recover', name: 'Registra riposo della creatura' })}>Registra riposo</button>
+{/if}
+
 {#if dialog}
   <CompanionDialog title={dialog.name} busy={session.busy} onclose={close}>
     <CombatCommandStatus {session} onresolved={close} />
@@ -115,9 +156,21 @@
     <form class="cb-form" onsubmit={submit}>
       {#if dialog.kind === 'rollRecharge'}
         <NumberKeypad label="Risultato fisico del d6" min={1} max={6} value={face} onchange={value => face = value} />
+      {:else if dialog.kind === 'useLegendary'}
+        <NumberKeypad label={`Totale fisico di ${dialog.count}d${dialog.sides}`} min={dialog.count}
+          max={dialog.count*dialog.sides} value={face} onchange={value => face = value} />
       {:else}
         {#if dialog.kind === 'correctRecharge'}
-          <label><input type="checkbox" bind:checked={ready} /> Ricarica disponibile</label>
+          <NumberKeypad label="Usi rimanenti" min={0} max={dialog.maximum} value={remaining} onchange={value => remaining = value} />
+        {:else if dialog.kind === 'attestState'}
+          <label><input type="checkbox" bind:checked={enabled} /> Stato attivo</label>
+        {:else if dialog.kind === 'recover'}
+          <label class="shell-field">Riposo completato<select bind:value={rest}>
+            <option value="short">Riposo breve</option><option value="long">Riposo lungo</option>
+          </select></label>
+        {:else if dialog.kind === 'recordPhaseTime'}
+          <NumberKeypad label="Minuti trascorsi" min={(actions.phase?.elapsedMinutes ?? 0)+1} max={1440}
+            value={minutes} onchange={value => minutes = value} />
         {:else if dialog.kind === 'correctLegendary'}
           <NumberKeypad label="Usi rimanenti" min={0} max={actions.legendary?.maximum ?? 0}
             value={remaining} onchange={value => remaining = value} />
@@ -131,10 +184,14 @@
         {:else}
           <label><input type="checkbox" bind:checked={inLair} /> La creatura è nella sua tana</label>
         {/if}
-        <label class="shell-field">Motivo<input maxlength="500" required bind:value={reason} /></label>
+        {#if dialog.kind !== 'recover' && dialog.kind !== 'recordPhaseTime'}
+          <label class="shell-field">Motivo<input maxlength="500" required bind:value={reason} /></label>
+        {/if}
       {/if}
       <button type="submit" class="shell-button shell-primary" disabled={writing || revision !== session.view?.active?.revision
-        || (dialog.kind === 'rollRecharge' ? face === undefined : !reason.trim() || (dialog.kind === 'correctLegendary' && remaining === undefined))}>Conferma</button>
+        || ((dialog.kind === 'rollRecharge' || dialog.kind === 'useLegendary') ? face === undefined : (dialog.kind !== 'recover' && dialog.kind !== 'recordPhaseTime' && !reason.trim())
+          || ((dialog.kind === 'correctLegendary' || dialog.kind === 'correctRecharge') && remaining === undefined)
+          || (dialog.kind === 'recordPhaseTime' && minutes === undefined))}>Conferma</button>
     </form>
   </CompanionDialog>
 {/if}

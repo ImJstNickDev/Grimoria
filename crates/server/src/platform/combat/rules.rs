@@ -159,6 +159,13 @@ struct EndInput {
     expected_sheet_revision: Option<i32>,
 }
 
+pub(super) fn heal_creature(participant: &mut Value, amount: u16) -> Result<Value> {
+    health::apply(
+        participant,
+        &health::decode(json!({"kind":"heal","amount":amount}))?,
+    )
+}
+
 pub(super) fn preview(participants: &[Value], payload: Value, revision: i32) -> Result<Value> {
     let input: HealthInput = decode(payload)?;
     let index = participant_index(participants, input.participant_id)?;

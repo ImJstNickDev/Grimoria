@@ -1,6 +1,6 @@
 //! Resource availability pinned to a creature's stat block and encounter instance.
 use super::{model::*, *};
-use game::effects::combat::Effects;
+use game::effects::combat::{Edit, Effects};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -38,7 +38,88 @@ struct Recharge {
     id: String,
     section: Section,
     index: usize,
-    minimum: u8,
+    minimum: Option<u8>,
+    #[serde(default = "one")]
+    maximum: u8,
+    recovery: Option<Recovery>,
+    requires_state: Option<String>,
+    attestation: Option<Attestation>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Attestation {
+    Cast,
+    FailedSave,
+}
+
+fn one() -> u8 {
+    1
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Recovery {
+    ShortRest,
+    LongRest,
+    ShortOrLongRest,
+}
+
+impl Recovery {
+    fn accepts(self, rest: Rest) -> bool {
+        matches!(
+            (self, rest),
+            (Self::ShortOrLongRest, _)
+                | (Self::ShortRest, Rest::Short)
+                | (Self::LongRest, Rest::Long)
+        )
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Rest {
+    Short,
+    Long,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreatureState {
+    id: String,
+    label: String,
+    #[serde(default)]
+    restrained: bool,
+    #[serde(default)]
+    resists_all_damage: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PhaseRule {
+    trait_index: usize,
+    restored_hp: u32,
+    #[serde(default)]
+    recharge: Vec<String>,
+    maximum_minutes: Option<u16>,
+    recovery: Recovery,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum LegendarySection {
+    #[default]
+    LegendaryActions,
+    MythicActions,
+}
+
+impl LegendarySection {
+    fn key(self) -> &'static str {
+        match self {
+            Self::LegendaryActions => "legendaryActions",
+            Self::MythicActions => "mythicActions",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -49,6 +130,27 @@ struct LegendaryAction {
     cost: u8,
     #[serde(default)]
     once_per_turn_cycle: bool,
+    #[serde(default)]
+    section: LegendarySection,
+    requires_state: Option<String>,
+    enter_state: Option<String>,
+    leave_state: Option<String>,
+    #[serde(default)]
+    next_choices: Vec<String>,
+    healing_roll: Option<HealingRoll>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HealingRoll {
+    count: u16,
+    sides: u16,
+}
+
+impl HealingRoll {
+    fn contains(&self, total: u16) -> bool {
+        (self.count..=self.count * self.sides).contains(&total)
+    }
 }
 
 #[derive(Deserialize)]
@@ -76,6 +178,9 @@ struct Profile {
     #[serde(default)]
     recharge: Vec<Recharge>,
     legendary: Option<Legendary>,
+    #[serde(default)]
+    states: Vec<CreatureState>,
+    phase: Option<PhaseRule>,
 }
 
 fn label<'a>(block: &'a Value, section: &str, index: usize) -> Option<&'a str> {
@@ -104,12 +209,27 @@ impl Profile {
         let data: Self = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
         let mut ids = BTreeSet::new();
         let mut indices = BTreeSet::new();
+        let states: BTreeSet<_> = data.states.iter().map(|state| state.id.as_str()).collect();
         let valid = data.version == 1
-            && (!data.recharge.is_empty() || data.legendary.is_some())
+            && (!data.recharge.is_empty() || data.legendary.is_some() || data.phase.is_some())
+            && data.states.len() == states.len()
+            && data.states.iter().all(|state| {
+                valid_id(&state.id)
+                    && !state.label.trim().is_empty()
+                    && state.label.chars().count() <= 100
+            })
             && data.recharge.iter().all(|action| {
                 valid_id(&action.id)
                     && ids.insert(&action.id)
-                    && (1..=6).contains(&action.minimum)
+                    && (1..=20).contains(&action.maximum)
+                    && action.minimum.is_some() != action.recovery.is_some()
+                    && action
+                        .minimum
+                        .is_none_or(|minimum| (1..=6).contains(&minimum))
+                    && action
+                        .requires_state
+                        .as_deref()
+                        .is_none_or(|state| states.contains(state))
                     && action.index <= 255
                     && indices.insert((action.section, action.index))
                     && label(block, action.section.key(), action.index).is_some()
@@ -126,9 +246,39 @@ impl Profile {
                             && ids.insert(&action.id)
                             && (1..=legendary.maximum).contains(&action.cost)
                             && action.index <= 255
-                            && indices.insert(action.index)
-                            && label(block, "legendaryActions", action.index).is_some()
+                            && indices.insert((action.section, action.index))
+                            && label(block, action.section.key(), action.index).is_some()
+                            && (action.section != LegendarySection::MythicActions
+                                || data.phase.is_some())
+                            && [
+                                action.requires_state.as_deref(),
+                                action.enter_state.as_deref(),
+                                action.leave_state.as_deref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .all(|state| states.contains(state))
+                            && action.healing_roll.as_ref().is_none_or(|roll| {
+                                (1..=20).contains(&roll.count) && (2..=100).contains(&roll.sides)
+                            })
+                            && action.next_choices.iter().all(|choice| {
+                                choice != &action.id
+                                    && legendary.actions.iter().any(|other| other.id == *choice)
+                            })
                     })
+            })
+            && data.phase.as_ref().is_none_or(|phase| {
+                phase.restored_hp > 0
+                    && phase.restored_hp <= 1_000_000
+                    && phase
+                        .maximum_minutes
+                        .is_none_or(|minutes| (1..=1440).contains(&minutes))
+                    && phase.trait_index <= 255
+                    && label(block, "traits", phase.trait_index).is_some()
+                    && phase
+                        .recharge
+                        .iter()
+                        .all(|id| data.recharge.iter().any(|action| action.id == *id))
             });
         if !valid {
             return Err(invalid());
@@ -148,10 +298,24 @@ pub(super) struct LegendaryWindow {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct RechargeState {
-    used: bool,
+    // Encounter JSON from the first edition of this profile used a boolean.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    used: Option<bool>,
+    spent: u8,
     used_visit: Option<i32>,
     rolled_visit: Option<i32>,
     last_roll: Option<u8>,
+}
+
+impl RechargeState {
+    fn spent(&self) -> u8 {
+        self.spent.max(u8::from(self.used.unwrap_or(false)))
+    }
+
+    fn set_spent(&mut self, spent: u8) {
+        self.spent = spent;
+        self.used = None;
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -162,6 +326,12 @@ struct State {
     legendary_spent: u8,
     legendary_repeated: BTreeSet<String>,
     in_lair: bool,
+    active_states: BTreeSet<String>,
+    state_effects: BTreeMap<String, Uuid>,
+    next_legendary_choices: BTreeSet<String>,
+    phase_used: bool,
+    phase_active: bool,
+    phase_minutes: u16,
 }
 
 impl State {
@@ -174,6 +344,10 @@ impl State {
 
     fn store(&self, member: &mut Value) {
         member["creatureActionState"] = json!(self);
+    }
+
+    fn has_state(&self, required: Option<&str>) -> bool {
+        required.is_none_or(|id| self.active_states.contains(id))
     }
 }
 
@@ -218,6 +392,15 @@ pub(super) fn close_recharge(member: &mut Value, visit: i32) -> Result<()> {
 
 fn dead(member: &Value) -> bool {
     member["dead"] == true || member["life"] == "dead"
+}
+
+fn can_record_recharge(member: &Value, rule: &Recharge) -> Result<bool> {
+    if rule.section == Section::Traits {
+        return Ok(!dead(member)
+            && suppression::present(member)
+            && member["hp"].as_i64().is_some_and(|hp| hp > 0));
+    }
+    can_act(member)
 }
 
 fn can_act(member: &Value) -> Result<bool> {
@@ -271,15 +454,26 @@ fn legendary_allowed(legendary: &Legendary, action: &LegendaryAction, state: &St
             .maximum(state.in_lair)
             .saturating_sub(state.legendary_spent)
         && (!action.once_per_turn_cycle || !state.legendary_repeated.contains(&action.id))
+        && (action.section != LegendarySection::MythicActions || state.phase_active)
+        && state.has_state(action.requires_state.as_deref())
+        && (state.next_legendary_choices.is_empty()
+            || state.next_legendary_choices.contains(&action.id))
 }
 
-fn can_roll(enc: &Encounter, member: &Value, state: &State, action: &RechargeState) -> bool {
+fn can_roll(
+    enc: &Encounter,
+    member: &Value,
+    state: &State,
+    definition: &Recharge,
+    action: &RechargeState,
+) -> bool {
     enc.active_visit()
         && enc.legendary_window.is_none()
         && uid(member, "id").is_some_and(|id| enc.is_acting(id))
         && !dead(member)
         && suppression::present(member)
-        && action.used
+        && definition.minimum.is_some()
+        && action.spent() > 0
         && action.used_visit != Some(enc.frontier)
         && action.rolled_visit != Some(enc.frontier)
         && state.recharge_closed_visit != Some(enc.frontier)
@@ -301,22 +495,25 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
     let block = &member["statBlock"];
     let unused = RechargeState::default();
     let active = enc.active_visit();
-    let recharge: Vec<_> = profile.recharge.iter().map(|action| {
+    let recharge: Vec<_> = profile.recharge.iter().map(|action| -> Result<_> {
         let row = state.recharge.get(&action.id).unwrap_or(&unused);
         let has_payment = action.section.pool().is_none_or(|pool| {
             economy["pools"].as_array().is_some_and(|pools| pools.iter().any(|p| {
                 p["id"] == pool && p["available"] == true
             }))
         });
-        json!({"id":action.id,"name":label(block,action.section.key(),action.index),"minimum":action.minimum,
-            "ready":!row.used,"lastRoll":row.last_roll,"canRoll":can_roll(enc,member,&state,row),
-            "canUse":active && ready && !row.used && has_payment})
-    }).collect();
+        let remaining = action.maximum.saturating_sub(row.spent());
+        Ok(json!({"id":action.id,"name":label(block,action.section.key(),action.index),"minimum":action.minimum,
+            "maximum":action.maximum,"remaining":remaining,"recovery":action.recovery,"attestation":action.attestation,
+            "ready":remaining>0,"lastRoll":row.last_roll,"canRoll":can_roll(enc,member,&state,action,row),
+            "canUse":active && can_record_recharge(member,action)? && remaining>0 && has_payment && state.has_state(action.requires_state.as_deref())}))
+    }).collect::<Result<_>>()?;
     let legendary = profile.legendary.map(|legendary| {
         let maximum = legendary.maximum(state.in_lair);
         let window = legendary_window(enc, participant);
         let actions: Vec<_> = legendary.actions.iter().map(|action| {
-            json!({"id":action.id,"name":label(block,"legendaryActions",action.index),"cost":action.cost,
+            json!({"id":action.id,"name":label(block,action.section.key(),action.index),"cost":action.cost,
+                "mythic":action.section==LegendarySection::MythicActions,"healingRoll":action.healing_roll,
                 "usedThisCycle":state.legendary_repeated.contains(&action.id),
                 "canUse":window.is_some() && ready && legendary_allowed(&legendary,action,&state)})
         }).collect();
@@ -325,8 +522,17 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
             "hasLair":legendary.lair_maximum.is_some(),"inLair":state.in_lair,
             "windowId":window.map(|w| w.id),"spentWindowId":spent_window.map(|w|w.id),"actions":actions})
     });
+    let states: Vec<_> = profile.states.iter().map(|rule| {
+        json!({"id":rule.id,"label":rule.label,"active":state.active_states.contains(&rule.id)})
+    }).collect();
+    let phase = profile.phase.map(|rule| {
+        json!({"name":label(block,"traits",rule.trait_index),
+        "active":state.phase_active,"used":state.phase_used,"elapsedMinutes":state.phase_minutes,
+        "maximumMinutes":rule.maximum_minutes,"recovery":rule.recovery})
+    });
     Ok(Some(
-        json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary}),
+        json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary,
+        "states":states,"phase":phase}),
     ))
 }
 
@@ -341,6 +547,8 @@ enum Input {
     UseRecharge {
         action_id: String,
         visit: i32,
+        #[serde(default)]
+        confirmed: bool,
     },
     RollRecharge {
         action_id: String,
@@ -350,11 +558,24 @@ enum Input {
     UseLegendary {
         action_id: String,
         window_id: Uuid,
+        healing_total: Option<u16>,
     },
     CorrectRecharge {
         action_id: String,
-        ready: bool,
+        ready: Option<bool>,
+        remaining: Option<u8>,
         reason: String,
+    },
+    AttestState {
+        state_id: String,
+        active: bool,
+        reason: String,
+    },
+    Recover {
+        rest: Rest,
+    },
+    RecordPhaseTime {
+        elapsed_minutes: u16,
     },
     CorrectLegendary {
         remaining: u8,
@@ -401,17 +622,25 @@ pub(super) async fn apply(
     let mut state = State::read(member)?;
     let context = stored.context(scope);
     let detail = match input {
-        Input::UseRecharge { action_id, visit } => {
+        Input::UseRecharge {
+            action_id,
+            visit,
+            confirmed,
+        } => {
             let action = profile
                 .recharge
                 .iter()
                 .find(|action| action.id == action_id)
                 .ok_or_else(Problem::missing)?;
+            let permitted = state.has_state(action.requires_state.as_deref());
             let entry = state.recharge.entry(action_id.clone()).or_default();
+            let before = action.maximum.saturating_sub(entry.spent());
             if !stored.enc.active_visit()
                 || stored.enc.frontier != visit
-                || entry.used
-                || !can_act(member)?
+                || before == 0
+                || !permitted
+                || (action.attestation.is_some() && !confirmed)
+                || !can_record_recharge(member, action)?
             {
                 return Err(unavailable());
             }
@@ -429,12 +658,12 @@ pub(super) async fn apply(
                 )
                 .await?;
             }
-            entry.used = true;
+            entry.set_spent(action.maximum - before + 1);
             entry.used_visit = Some(visit);
             if own_turn {
                 state.recharge_closed_visit = Some(visit);
             }
-            json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":true,"after":false})
+            json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1})
         }
         Input::RollRecharge {
             action_id,
@@ -446,6 +675,7 @@ pub(super) async fn apply(
                 .iter()
                 .find(|action| action.id == action_id)
                 .ok_or_else(Problem::missing)?;
+            let minimum = action.minimum.ok_or_else(unavailable)?;
             if !(1..=6).contains(&face) {
                 return Err(Problem::bad(
                     "Inserisci il risultato fisico del d6, da 1 a 6.",
@@ -455,20 +685,24 @@ pub(super) async fn apply(
                 || !state
                     .recharge
                     .get(&action_id)
-                    .is_some_and(|entry| can_roll(&stored.enc, member, &state, entry))
+                    .is_some_and(|entry| can_roll(&stored.enc, member, &state, action, entry))
             {
                 return Err(unavailable());
             }
             let entry = state.recharge.entry(action_id.clone()).or_default();
-            entry.used = face < action.minimum;
+            let before = action.maximum.saturating_sub(entry.spent());
+            if face >= minimum {
+                entry.set_spent(0);
+            }
             entry.rolled_visit = Some(visit);
             entry.last_roll = Some(face);
             json!({"operation":"rollRecharge","actionId":action_id,"actionName":label(&member["statBlock"],action.section.key(),action.index),
-                "visit":visit,"face":face,"minimum":action.minimum,"before":false,"after":!entry.used})
+                "visit":visit,"face":face,"minimum":minimum,"before":before,"after":action.maximum.saturating_sub(entry.spent()),"recharged":face>=minimum})
         }
         Input::UseLegendary {
             action_id,
             window_id,
+            healing_total,
         } => {
             let legendary = profile.legendary.as_ref().ok_or_else(Problem::missing)?;
             let action = legendary
@@ -488,10 +722,42 @@ pub(super) async fn apply(
             if action.once_per_turn_cycle {
                 state.legendary_repeated.insert(action_id.clone());
             }
+            let after_participant = window.participant;
+            let action_name =
+                label(&member["statBlock"], action.section.key(), action.index).map(str::to_owned);
+            let member = &mut stored.enc.participants[index];
+            let healing = match (&action.healing_roll, healing_total) {
+                (Some(roll), Some(total)) if roll.contains(total) => {
+                    Some(rules::heal_creature(member, total)?)
+                }
+                (None, None) => None,
+                _ => return Err(Problem::bad("Controlla il totale fisico della guarigione.")),
+            };
+            for (id, enabled) in [
+                (action.enter_state.as_ref(), true),
+                (action.leave_state.as_ref(), false),
+            ] {
+                if let Some(id) = id {
+                    let definition = profile
+                        .states
+                        .iter()
+                        .find(|state| state.id == *id)
+                        .ok_or_else(Problem::internal)?;
+                    set_state(
+                        member,
+                        &mut state,
+                        definition,
+                        enabled,
+                        context.encounter,
+                        participant_id,
+                    )?;
+                }
+            }
+            state.next_legendary_choices = action.next_choices.iter().cloned().collect();
             let detail = json!({"operation":"useLegendary","actionId":action_id,
-                "actionName":label(&member["statBlock"],"legendaryActions",action.index),
-                "windowId":window_id,"afterParticipantId":window.participant,"visit":stored.enc.frontier,
-                "amount":action.cost,"before":before,"after":maximum-state.legendary_spent});
+                "actionName":action_name,
+                "windowId":window_id,"afterParticipantId":after_participant,"visit":stored.enc.frontier,
+                "amount":action.cost,"before":before,"after":maximum-state.legendary_spent,"healing":healing});
             stored
                 .enc
                 .legendary_window
@@ -504,6 +770,7 @@ pub(super) async fn apply(
         Input::CorrectRecharge {
             action_id,
             ready,
+            remaining,
             reason,
         } => {
             let action = profile
@@ -513,13 +780,95 @@ pub(super) async fn apply(
                 .ok_or_else(Problem::missing)?;
             let reason = correction_reason(&reason)?;
             let entry = state.recharge.entry(action_id.clone()).or_default();
-            let before = !entry.used;
-            entry.used = !ready;
-            if !ready && stored.enc.active_visit() {
+            let before = action.maximum.saturating_sub(entry.spent());
+            let after = match (ready, remaining) {
+                (Some(ready), None) => {
+                    if ready {
+                        action.maximum
+                    } else {
+                        0
+                    }
+                }
+                (None, Some(remaining)) if remaining <= action.maximum => remaining,
+                _ => return Err(Problem::bad("Controlla il saldo della ricarica.")),
+            };
+            entry.set_spent(action.maximum - after);
+            if after < before && stored.enc.active_visit() {
                 entry.used_visit = Some(stored.enc.frontier);
             }
             json!({"operation":"correctRecharge","actionId":action_id,
-                "actionName":label(&member["statBlock"],action.section.key(),action.index),"reason":reason,"before":before,"after":ready})
+                "actionName":label(&member["statBlock"],action.section.key(),action.index),"reason":reason,"before":before,"after":after})
+        }
+        Input::AttestState {
+            state_id,
+            active,
+            reason,
+        } => {
+            let definition = profile
+                .states
+                .iter()
+                .find(|state| state.id == state_id)
+                .ok_or_else(Problem::missing)?;
+            let reason = correction_reason(&reason)?;
+            let before = state.active_states.contains(&state_id);
+            set_state(
+                &mut stored.enc.participants[index],
+                &mut state,
+                definition,
+                active,
+                context.encounter,
+                participant_id,
+            )?;
+            if !active {
+                if let Some(legendary) = &profile.legendary {
+                    state.next_legendary_choices.retain(|id| {
+                        legendary.actions.iter().any(|action| {
+                            action.id == *id && action.requires_state.as_deref() != Some(&state_id)
+                        })
+                    });
+                }
+            }
+            json!({"operation":"attestState","state":definition.label,"reason":reason,"before":before,"after":active})
+        }
+        Input::Recover { rest } => {
+            let mut recovered = Vec::new();
+            for action in &profile.recharge {
+                if action.recovery.is_some_and(|rule| rule.accepts(rest))
+                    && let Some(entry) = state.recharge.get_mut(&action.id)
+                    && entry.spent() > 0
+                {
+                    entry.set_spent(0);
+                    recovered.push(&action.id);
+                }
+            }
+            let phase_recovered = profile
+                .phase
+                .as_ref()
+                .is_some_and(|phase| phase.recovery.accepts(rest))
+                && state.phase_used;
+            if phase_recovered {
+                state.phase_used = false;
+                state.phase_active = false;
+                state.phase_minutes = 0;
+            }
+            if recovered.is_empty() && !phase_recovered {
+                return Err(unavailable());
+            }
+            json!({"operation":"recover","rest":rest,"recovered":recovered,"phaseRecovered":phase_recovered})
+        }
+        Input::RecordPhaseTime { elapsed_minutes } => {
+            let maximum = profile
+                .phase
+                .as_ref()
+                .and_then(|phase| phase.maximum_minutes)
+                .ok_or_else(Problem::missing)?;
+            if !state.phase_active || elapsed_minutes <= state.phase_minutes {
+                return Err(unavailable());
+            }
+            let before = state.phase_minutes;
+            state.phase_minutes = elapsed_minutes.min(maximum);
+            state.phase_active = elapsed_minutes < maximum;
+            json!({"operation":"recordPhaseTime","before":before,"after":state.phase_minutes,"phaseActive":state.phase_active})
         }
         Input::CorrectLegendary {
             remaining,
@@ -573,10 +922,128 @@ pub(super) async fn apply(
     Ok(detail)
 }
 
+fn set_state(
+    member: &mut Value,
+    state: &mut State,
+    definition: &CreatureState,
+    enabled: bool,
+    encounter: Uuid,
+    participant: Uuid,
+) -> Result<()> {
+    if enabled == state.active_states.contains(&definition.id) {
+        return Ok(());
+    }
+    if enabled {
+        state.active_states.insert(definition.id.clone());
+        if definition.restrained || definition.resists_all_damage {
+            let mut effects = Effects::read(member.get("ruleEffects"))?;
+            let modifier = definition
+                .resists_all_damage
+                .then(|| json!({"kind":"resistance","damageType":null}));
+            let applied = effects.edit(Edit::Apply(
+                json!({"name":definition.label,"description":"",
+                "concentration":false,"condition":definition.restrained.then_some("restrained"),
+                "modifiers":modifier.into_iter().collect::<Vec<_>>()}),
+            ))?;
+            let id = uid(&applied.detail()["after"], "id").ok_or_else(Problem::internal)?;
+            state.state_effects.insert(definition.id.clone(), id);
+            member["ruleEffects"] = effects.value();
+        }
+    } else {
+        state.active_states.remove(&definition.id);
+        if let Some(id) = state.state_effects.remove(&definition.id) {
+            let mut effects = Effects::read(member.get("ruleEffects"))?;
+            effects.settle_cast(id, None, encounter, participant)?;
+            member["ruleEffects"] = effects.value();
+        }
+    }
+    Ok(())
+}
+
+/// Evaluate the transition against the result of the damage, before any derived
+/// effects or concentration rules observe the new hit point total.
+pub(super) fn phase_at_zero(
+    member: &Value,
+    before: u32,
+    after: u32,
+    maximum: u32,
+) -> Result<Option<Value>> {
+    if before == 0 || after != 0 {
+        return Ok(None);
+    }
+    let Some(profile) = Profile::read(member)? else {
+        return Ok(None);
+    };
+    let Some(phase) = profile.phase else {
+        return Ok(None);
+    };
+    if State::read(member)?.phase_used || dead(member) {
+        return Ok(None);
+    }
+    Ok(Some(
+        json!({"name":label(&member["statBlock"],"traits",phase.trait_index),
+        "restoredHp":phase.restored_hp.min(maximum),"recharged":phase.recharge}),
+    ))
+}
+
+pub(super) fn start_phase(member: &mut Value, transition: &Value) -> Result<()> {
+    let mut state = State::read(member)?;
+    state.phase_used = true;
+    state.phase_active = true;
+    state.phase_minutes = 0;
+    for id in transition["recharged"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        state.recharge.remove(id);
+    }
+    state.store(member);
+    Ok(())
+}
+
 fn correction_reason(reason: &str) -> Result<&str> {
     let reason = reason.trim();
     if reason.is_empty() || reason.chars().count() > 500 {
         return Err(Problem::bad("Indica un motivo valido per la correzione."));
     }
     Ok(reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_spent_flags_keep_the_original_availability() {
+        let mut row: RechargeState =
+            serde_json::from_value(json!({"used":true,"lastRoll":3})).unwrap();
+        assert_eq!(row.spent(), 1);
+        assert_eq!(row.last_roll, Some(3));
+        row.set_spent(0);
+        assert_eq!(row.spent(), 0);
+        assert!(json!(row).get("used").is_none());
+    }
+
+    #[test]
+    fn phase_starts_once_and_preserves_unrelated_counts() {
+        let mut row = json!({"hp":10,"maxHp":30,"statBlock":{
+            "traits":[{"name":"Fase di prova"}], "actions":[{"name":"Scintilla"},{"name":"Lampo"}],
+            "actionEconomy":{"version":1,"phase":{"traitIndex":0,"restoredHp":22,"recovery":"shortOrLongRest","recharge":["spark"]},
+                "recharge":[{"id":"spark","section":"actions","index":0,"minimum":5},
+                            {"id":"flash","section":"actions","index":1,"minimum":6}]}
+        },"creatureActionState":{"recharge":{"spark":{"used":true},"flash":{"spent":1}}}});
+        assert!(phase_at_zero(&row, 0, 0, 30).unwrap().is_none());
+        assert!(phase_at_zero(&row, 10, 1, 30).unwrap().is_none());
+        let transition = phase_at_zero(&row, 10, 0, 30).unwrap().unwrap();
+        assert_eq!(transition["restoredHp"], 22);
+        assert!(row["creatureActionState"].get("phaseUsed").is_none());
+        start_phase(&mut row, &transition).unwrap();
+        let state = State::read(&row).unwrap();
+        assert!(state.phase_active && state.phase_used);
+        assert!(!state.recharge.contains_key("spark"));
+        assert_eq!(state.recharge["flash"].spent(), 1);
+        assert!(phase_at_zero(&row, 10, 0, 30).unwrap().is_none());
+    }
 }

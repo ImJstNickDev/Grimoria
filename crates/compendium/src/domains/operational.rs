@@ -30,9 +30,55 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
     let Some(economy) = block.get("actionEconomy") else {
         return;
     };
+    let base = format!("{root}/statBlock/actionEconomy");
+    let mut states = HashSet::new();
+    for (index, state) in economy["states"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if !states.insert(state["id"].as_str()) {
+            report(
+                format!("{base}/states/{index}/id"),
+                "Stato duplicato nel profilo.",
+            );
+        }
+    }
+    let recharge_ids: HashSet<_> = economy["recharge"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action["id"].as_str())
+        .collect();
+    let legendary_ids: HashSet<_> = economy["legendary"]["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action["id"].as_str())
+        .collect();
+    if let Some(phase) = economy.get("phase") {
+        let index = phase["traitIndex"].as_u64().unwrap_or_default() as usize;
+        if block["traits"].get(index).is_none() {
+            report(
+                format!("{base}/phase/traitIndex"),
+                "La fase deve indicare un tratto presente nella creatura.",
+            );
+        }
+        if phase["recharge"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|id| !id.as_str().is_some_and(|id| recharge_ids.contains(id)))
+        {
+            report(
+                format!("{base}/phase/recharge"),
+                "Il recupero della fase deve riferirsi alle disponibilità dichiarate.",
+            );
+        }
+    }
     let mut ids = HashSet::new();
     let mut positions = HashSet::new();
-    let base = format!("{root}/statBlock/actionEconomy");
     for (group, actions) in [
         ("recharge", &economy["recharge"]),
         ("legendary/actions", &economy["legendary"]["actions"]),
@@ -46,6 +92,38 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
                 );
             }
             let section = action["section"].as_str().unwrap_or("legendaryActions");
+            if section == "mythicActions" && economy.get("phase").is_none() {
+                report(
+                    format!("{path}/section"),
+                    "Le azioni mitiche richiedono una fase dichiarata.",
+                );
+            }
+            for field in ["requiresState", "enterState", "leaveState"] {
+                if action
+                    .get(field)
+                    .is_some_and(|state| !states.contains(&state.as_str()))
+                {
+                    report(
+                        format!("{path}/{field}"),
+                        "Lo stato deve essere dichiarato nel profilo.",
+                    );
+                }
+            }
+            if action["nextChoices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|choice| {
+                    !choice.as_str().is_some_and(|choice| {
+                        legendary_ids.contains(choice) && Some(choice) != action["id"].as_str()
+                    })
+                })
+            {
+                report(
+                    format!("{path}/nextChoices"),
+                    "Le scelte successive devono riferirsi ad altre azioni dichiarate.",
+                );
+            }
             let index = action["index"].as_u64().unwrap_or_default() as usize;
             if block[section].get(index).is_none() || !positions.insert((section, index)) {
                 report(

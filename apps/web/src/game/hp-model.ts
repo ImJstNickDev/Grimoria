@@ -73,7 +73,8 @@ export type HitPointResolution = {
   excessDamage: number;
   healingPrevented?: boolean;
 };
-export type HitPointPreview = {revision: number; requiresConfirmation: boolean; life: LifeState; resolution: HitPointResolution | null};
+export type HitPointPreview = {revision: number; requiresConfirmation: boolean; life: LifeState; resolution: HitPointResolution | null;
+  phase?: {name: string; restoredHp: number} | null};
 export type PreparedOperation = HitPointContext & {operation: HitPointOperation};
 export type CastResultLink = {castId: string; resultIndex: number; reportedTotal: number};
 export type HitPointResult = {revision: number; commandId: string; eventId: string; life?: LifeState; resolution: HitPointResolution | null};

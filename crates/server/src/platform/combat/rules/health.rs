@@ -159,6 +159,56 @@ pub(super) fn condition_immunity(participant: &Value, condition: &str) -> bool {
         })
 }
 
+fn phase_transition(
+    participant: &Value,
+    operation: &Operation,
+    before: HitPoints,
+    resolution: &mut Option<grimoria_compendium::hit_points::Resolution>,
+) -> Result<Option<Value>> {
+    if matches!(operation, Operation::Damage { .. })
+        && let Some(result) = resolution
+        && let Some(transition) = super::super::creature_actions::phase_at_zero(
+            participant,
+            before.current,
+            result.after.current,
+            result.after.maximum,
+        )?
+    {
+        result.after.current = transition["restoredHp"]
+            .as_u64()
+            .and_then(|value| value.try_into().ok())
+            .ok_or_else(Problem::internal)?;
+        return Ok(Some(transition));
+    }
+    Ok(None)
+}
+
+/// A form resolves damage against its own hit points first. Damage carried
+/// into the restored body can trigger that body's phase independently.
+fn apply_resolution(
+    participant: &mut Value,
+    operation: &Operation,
+    before: HitPoints,
+    resolution: &mut Option<grimoria_compendium::hit_points::Resolution>,
+) -> Result<(bool, Option<Value>)> {
+    let mut phase = phase_transition(participant, operation, before, resolution)?;
+    let Some(result) = resolution else { return Ok((false, phase)); };
+    let change = creature::after_health_change(participant, result, operation.replaces_temporary())?;
+    let ended = change.ended;
+    let original_before = change.life_resolution.as_ref().map(|original| original.before);
+    creature::persist_health_change(participant, result, change)?;
+    if phase.is_none() && let Some(original) = original_before {
+        phase = phase_transition(participant, operation, original, resolution)?;
+        if let Some(transition) = &phase {
+            participant["hp"] = transition["restoredHp"].clone();
+        }
+    }
+    if let Some(transition) = &phase {
+        super::super::creature_actions::start_phase(participant, transition)?;
+    }
+    Ok((ended, phase))
+}
+
 pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32) -> Result<Value> {
     let before = points(participant)?;
     let rules = rules(participant)?;
@@ -166,10 +216,8 @@ pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32)
     let blocked = matches!(operation, Operation::Heal { .. })
         && effects::prevents_healing(participant.get("ruleEffects"))?;
     let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
-    if let Some(resolution) = &mut resolution {
-        creature::after_health_change(participant, resolution, operation.replaces_temporary())?;
-    }
-    Ok(json!({"revision":revision,"resolution":resolution,
+    let (_, phase) = apply_resolution(&mut participant.clone(), operation, before, &mut resolution)?;
+    Ok(json!({"revision":revision,"resolution":resolution,"phase":phase,
         "requiresConfirmation":operation.needs_confirmation(rules.mode)}))
 }
 
@@ -185,13 +233,7 @@ pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Va
     let blocked = matches!(operation, Operation::Heal { .. })
         && effects::prevents_healing(participant.get("ruleEffects"))?;
     let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
-    let mut ended = false;
-    if let Some(resolution) = &mut resolution {
-        let change =
-            creature::after_health_change(participant, resolution, operation.replaces_temporary())?;
-        ended = change.ended;
-        creature::persist_health_change(participant, resolution, change)?;
-    }
+    let (ended, phase) = apply_resolution(participant, operation, before, &mut resolution)?;
     if let Operation::ConfigureRules { mode, defenses } = operation {
         participant["hpRules"] = json!(Rules {
             mode: *mode,
@@ -201,6 +243,9 @@ pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Va
     let (before, mut after) = operation.history(rules.mode, resolution.as_ref());
     if ended {
         after["transformationEnded"] = json!(true);
+    }
+    if let Some(phase) = phase {
+        after["phase"] = phase;
     }
     Ok(json!({"operation":operation.kind(), "before":before, "after":after}))
 }

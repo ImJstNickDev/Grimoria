@@ -680,13 +680,46 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 6
+              },
+              "maximum": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "recovery": {
+                "enum": [
+                  "shortRest",
+                  "longRest",
+                  "shortOrLongRest"
+                ]
+              },
+              "requiresState": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              },
+              "attestation": {
+                "enum": [
+                  "cast",
+                  "failedSave"
+                ]
               }
             },
             "required": [
               "id",
               "section",
-              "index",
-              "minimum"
+              "index"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "minimum"
+                ]
+              },
+              {
+                "required": [
+                  "recovery"
+                ]
+              }
             ]
           }
         },
@@ -728,6 +761,54 @@
                   },
                   "oncePerTurnCycle": {
                     "type": "boolean"
+                  },
+                  "section": {
+                    "enum": [
+                      "legendaryActions",
+                      "mythicActions"
+                    ]
+                  },
+                  "requiresState": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "enterState": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "leaveState": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "nextChoices": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                    }
+                  },
+                  "healingRoll": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20
+                      },
+                      "sides": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "sides"
+                    ]
                   }
                 },
                 "required": [
@@ -741,6 +822,79 @@
           "required": [
             "maximum",
             "actions"
+          ]
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "restrained": {
+                "type": "boolean"
+              },
+              "resistsAllDamage": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        },
+        "phase": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "traitIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "restoredHp": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "recharge": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              }
+            },
+            "maximumMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440
+            },
+            "recovery": {
+              "enum": [
+                "shortRest",
+                "longRest",
+                "shortOrLongRest"
+              ]
+            }
+          },
+          "required": [
+            "traitIndex",
+            "restoredHp",
+            "recovery"
           ]
         }
       },
@@ -756,6 +910,11 @@
         {
           "required": [
             "legendary"
+          ]
+        },
+        {
+          "required": [
+            "phase"
           ]
         }
       ]

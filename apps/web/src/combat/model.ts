@@ -84,13 +84,18 @@ export type Economy = {
   pools: EconomyPool[];
   restrictions?: string[];
 };
+export type CreatureRecovery = 'shortRest' | 'longRest' | 'shortOrLongRest';
 export type CreatureActionView = {
   visit: number | null;
-  recharge: { id: string; name: string; minimum: number; ready: boolean; lastRoll: number | null; canRoll: boolean; canUse: boolean }[];
+  recharge: { id: string; name: string; minimum: number | null; maximum: number; remaining: number;
+    recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null; canRoll: boolean; canUse: boolean }[];
   legendary: {
     maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
-    actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean }[];
+    actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean; healingRoll: {count: number; sides: number} | null }[];
   } | null;
+  states: { id: string; label: string; active: boolean }[];
+  phase: { name: string; active: boolean; used: boolean; elapsedMinutes: number; maximumMinutes: number | null;
+    recovery: CreatureRecovery } | null;
 };
 export type HelpScope = { kind: 'task'; task: string } | { kind: 'skill'; stat: string }
   | { kind: 'tool'; tool: string } | { kind: 'attack'; target: string };

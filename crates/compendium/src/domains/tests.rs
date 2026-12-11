@@ -289,3 +289,49 @@ fn study_and_recovery_profiles_require_their_authoritative_sources() {
         .remove("blockingEffect");
     invalid("effect", &effect);
 }
+
+#[test]
+fn creature_action_profiles_validate_recovery_states_and_mythic_references() {
+    let mut data = atlas()
+        .entries
+        .into_iter()
+        .find(|e| e.kind == "creature")
+        .unwrap()
+        .data;
+    let block = &mut data["statBlock"];
+    block["traits"] = json!([{"name":"Seconda fase","description":"Tratto di prova."}]);
+    let action = block["actions"][0].clone();
+    block["legendaryActions"] = json!([action]);
+    block["mythicActions"] = json!([action]);
+    block["actionEconomy"] = json!({"version":1,
+    "recharge":[{"id":"echo","section":"actions","index":0,"maximum":3,"recovery":"longRest","requiresState":"sheltered"}],
+    "states":[{"id":"sheltered","label":"Al riparo","restrained":true,"resistsAllDamage":true}],
+    "phase":{"traitIndex":0,"restoredHp":12,"maximumMinutes":60,"recovery":"shortOrLongRest","recharge":["echo"]},
+    "legendary":{"maximum":3,"actions":[
+        {"id":"step","index":0,"cost":1,"enterState":"sheltered","nextChoices":["sweep"]},
+        {"id":"sweep","index":0,"section":"mythicActions","cost":2,"leaveState":"sheltered","healingRoll":{"count":2,"sides":8}}
+    ]}});
+    let errors = validate_data("creature", &data, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (field, value) in [
+        ("/recharge/0/requiresState", json!("absent")),
+        ("/phase/traitIndex", json!(4)),
+        ("/phase/recharge/0", json!("absent")),
+        ("/legendary/actions/0/nextChoices/0", json!("step")),
+        ("/legendary/actions/1/section", json!("legendaryActions")),
+    ] {
+        let mut bad = data.clone();
+        *bad["statBlock"]["actionEconomy"]
+            .pointer_mut(field)
+            .unwrap() = value;
+        invalid("creature", &bad);
+    }
+    let mut bad = data.clone();
+    bad["statBlock"]["actionEconomy"]["recharge"][0]["minimum"] = json!(5);
+    invalid("creature", &bad);
+    data["statBlock"]["actionEconomy"]
+        .as_object_mut()
+        .unwrap()
+        .remove("phase");
+    invalid("creature", &data);
+}
