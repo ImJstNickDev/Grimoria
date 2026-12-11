@@ -1262,7 +1262,7 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "expertise"
+              "enum": ["expertise", "proficiencyOrExpertise"]
             },
             "entry": {
               "type": "object",
