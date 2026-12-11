@@ -70,6 +70,12 @@ enum RecipientEnd {
     BonusAction,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ConcentrationCompletion {
+    UntilDispelled,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::platform) struct Definition {
@@ -94,6 +100,10 @@ pub(in crate::platform) struct Definition {
     target_save: Option<TargetSave>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recipient_end: Option<RecipientEnd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    concentration_completion: Option<ConcentrationCompletion>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ends_on_death: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activation: Option<feature::Activation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -285,6 +295,8 @@ pub(super) struct Active {
     profile: Profile,
     original: Option<Reserve>,
     owns_temporary: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    until_dispelled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     suspended: Option<suppression::Suspended>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -292,6 +304,10 @@ pub(super) struct Active {
 }
 
 impl Active {
+    pub(super) fn ends_on_death(&self) -> bool {
+        self.definition.ends_on_death
+    }
+
     pub(super) fn bonus_exit(&self) -> bool {
         !self.suspended() && self.definition.recipient_end.is_some()
     }
@@ -338,6 +354,9 @@ impl Active {
         });
         if self.suspended() {
             view["suppressed"] = json!(true);
+        }
+        if self.until_dispelled {
+            view["untilDispelled"] = json!(true);
         }
         if visible {
             view["form"] = json!(self.form);
@@ -567,6 +586,7 @@ pub(super) async fn start(tx: &mut Tx<'_>, state: &mut Value, start: Start<'_>) 
             profile,
             original: None,
             owns_temporary: false,
+            until_dispelled: false,
             suspended: None,
             worn: BTreeSet::new(),
         },
@@ -596,6 +616,30 @@ fn finish(state: &mut Value, active: &Active) {
         .as_object_mut()
         .expect("sheet state")
         .remove("transformation");
+}
+
+pub(in crate::platform) fn stabilize(state: &mut Value, effect: Uuid) -> Result<bool> {
+    let Some(mut active) = Active::read(state.get("transformation"))? else {
+        return Ok(false);
+    };
+    if !active.belongs_to(effect) || active.definition.concentration_completion.is_none() {
+        return Ok(false);
+    }
+    active.until_dispelled = true;
+    state["transformation"] = json!(active);
+    Ok(true)
+}
+
+pub(in crate::platform) fn end_on_death(state: &mut Value) -> Result<bool> {
+    let Some(active) = Active::read(state.get("transformation"))? else {
+        return Ok(false);
+    };
+    if !active.definition.ends_on_death {
+        return Ok(false);
+    }
+    remove_form_effect(&mut state["effects"], &active)?;
+    reconcile_effects(state, false)?;
+    Ok(true)
 }
 
 pub(super) fn reconcile_effects(state: &mut Value, incapacitated: bool) -> Result<Option<Uuid>> {

@@ -97,7 +97,41 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
         && ids.len() == options.len()
 }
 
+fn valid_form_concentration_duration(duration: &Value) -> bool {
+    let turns = match duration["unit"].as_str() {
+        Some("round") => 1,
+        Some("minute") => 10,
+        Some("hour") => 600,
+        Some("day") => 14_400,
+        Some("week") => 100_800,
+        _ => return false,
+    };
+    duration["amount"]
+        .as_u64()
+        .is_some_and(|amount| amount > 0 && amount <= u64::from(u32::MAX / turns))
+        && duration["endsOn"].as_array().is_some_and(|ends| {
+            ends.iter().any(|cause| cause == "elapsed")
+                && ends.iter().any(|cause| cause == "concentration-lost")
+        })
+}
+
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if data
+        .pointer("/transformation/concentrationCompletion")
+        .is_some()
+        && (kind != "spell"
+            || data["concentration"] != true
+            || data["duration"]["kind"] != "timed"
+            || !valid_form_concentration_duration(&data["duration"])
+            || data.pointer("/transformation/activation").is_some()
+            || data.pointer("/transformation/reselection").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/transformation/concentrationCompletion"),
+            "invalid_form_concentration_completion",
+            "La stabilizzazione richiede una trasformazione da incantesimo con durata a concentrazione.",
+        )];
+    }
     if kind != "spell" && data.pointer("/transformation/recipientEnd").is_some() {
         return vec![ValidationError::new(
             format!("{path}/transformation/recipientEnd"),

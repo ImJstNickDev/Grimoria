@@ -30,7 +30,7 @@
   let circumstance = $state('');
   type EditAction = {
     kind: 'apply' | 'correct' | 'end' | 'endForm' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'
-      | 'recordExhaustionCause' | 'resolveExhaustionCause' | 'setSuppression' | 'liftItemCurse';
+      | 'recordExhaustionCause' | 'resolveExhaustionCause' | 'setSuppression' | 'liftItemCurse' | 'completeFormConcentration';
     context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
   };
@@ -41,10 +41,15 @@
   const sources = $derived(new Map(view?.effects.map(effect => [effect.id, effect.reference])));
   const canResolveExhaustion = $derived(Boolean(view?.canResolveExhaustion ?? view?.canManage));
   const hasExhaustion = $derived(view?.effects.some(effect => effect.exhaustionLevel != null));
+  const durationUnits = {
+    round: ['round', 'round'], minute: ['minuto', 'minuti'], hour: ['ora', 'ore'],
+    day: ['giorno', 'giorni'], week: ['settimana', 'settimane'],
+  };
   $effect(() => { count = effects.length + Number(!!view?.concentration); });
 
   function canAct(kind: EditAction['kind'], current: EffectView) {
     if (kind === 'endConcentration') return current.concentration?.canEnd;
+    if (kind === 'completeFormConcentration') return !!current.concentration?.formCompletion;
     if (kind === 'endForm') return current.formExit?.available;
     if (kind === 'resolveExhaustionCause') return current.canResolveExhaustion ?? current.canManage;
     return current.canManage;
@@ -91,7 +96,9 @@
     saveDc = undefined;
     circumstance = '';
     action = {kind, context: view, effect: view.effects.find(effect => effect.id === id)};
-    if (kind === 'end' || kind === 'endConcentration' || kind === 'endForm') { await tick(); confirmEnd?.focus(); }
+    if (kind === 'end' || kind === 'endConcentration' || kind === 'endForm' || kind === 'completeFormConcentration') {
+      await tick(); confirmEnd?.focus();
+    }
     else if (kind === 'resumeConcentration' && view.concentration) {
       await commit({kind, concentrationId: view.concentration.id});
     }
@@ -168,6 +175,10 @@
       {#if concentration.canEnd}
         <button type="button" class="shell-button" disabled={busy || loading}
           onclick={() => begin('endConcentration')}>Termina concentrazione</button>
+      {/if}
+      {#if concentration.formCompletion}
+        <button type="button" class="shell-button" disabled={busy || loading}
+          onclick={() => begin('completeFormConcentration')}>Stabilizza forma</button>
       {/if}
       {#if view.canManage && concentration.duration?.status === 'suspended'}
         <button type="button" class="shell-button" disabled={busy || loading}
@@ -256,6 +267,18 @@
           onclick={() => commit({kind: 'endForm', effectId: exit.effectId, expectedTurn: exit.expectedTurn, confirmedAtTable: !exit.expectedTurn})}>Conferma azione bonus</button>
         <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
       </div>
+    {:else if action?.kind === 'completeFormConcentration' && action.context.concentration?.formCompletion}
+      {@const concentration = action.context.concentration}
+      {@const completion = concentration.formCompletion}
+      {#if completion}
+        <h3>Stabilizzare la forma?</h3>
+        <p>Attesta {completion.amount} {durationUnits[completion.unit][Number(completion.amount !== 1)]} di concentrazione ininterrotta. La forma può essere dissolta dopo la conferma.</p>
+        <div class="effect-actions">
+          <button type="button" class="shell-button shell-primary" bind:this={confirmEnd} disabled={busy || loading}
+            onclick={() => commit({kind: 'completeFormConcentration', concentrationId: concentration.id, maintainedRounds: completion.rounds, confirmedAtTable: true})}>Conferma durata completa</button>
+          <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
+        </div>
+      {/if}
     {:else if action?.kind === 'endConcentration' && action.context.concentration}
       {@const concentration = action.context.concentration}
       <h3>Terminare {concentration.title}?</h3>

@@ -16,10 +16,12 @@ use crate::platform::{
 };
 
 mod checks;
+mod completion;
 pub(in crate::platform) use checks::{
     ConcentrationDamage, Decision, Environment, RollResult, after_hit_points, apply_roll,
     damage_dc, lock_roll, request_environment, restrict_pending,
 };
+pub(super) use completion::{complete_form, form_completion};
 
 /// Lock before taking encounter, sheet or concentration-roll locks. Ending
 /// concentration can update dependent effects on multiple sheets.
@@ -55,7 +57,11 @@ pub(in crate::platform) async fn set_duration(
     save_advantage: Option<bool>,
 ) -> Result<()> {
     let updated = sqlx::query(
-        "UPDATE grimoria.character_concentrations SET duration=$4,save_advantage=COALESCE($5,save_advantage)
+        "UPDATE grimoria.character_concentrations f SET
+         duration=CASE WHEN EXISTS (SELECT FROM grimoria.catalog_entries e
+           WHERE (e.release_id,e.entry_id,e.revision)=(f.release_id,f.entry_id,f.source_revision)
+             AND e.entry#>>'{data,transformation,concentrationCompletion}'='untilDispelled')
+           THEN NULL ELSE $4 END,save_advantage=COALESCE($5,save_advantage)
          WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND ended_at IS NULL",
     )
     .bind(campaign)
@@ -137,6 +143,11 @@ pub(in crate::platform) async fn replace(
         cast.source,
     )
     .await?;
+    let duration = if completion::requires_attestation(tx, cast.release, cast.source).await? {
+        None
+    } else {
+        cast.duration
+    };
     sqlx::query(
         "INSERT INTO grimoria.character_concentrations
          (campaign_id,character_id,id,release_id,entry_id,source_revision,edition,save_advantage,duration)
@@ -153,7 +164,7 @@ pub(in crate::platform) async fn replace(
         Edition::Revised => "2024",
     })
     .bind(cast.save_advantage)
-    .bind(cast.duration.map(DbJson))
+    .bind(duration.map(DbJson))
     .execute(&mut **tx)
     .await?;
     record_event(

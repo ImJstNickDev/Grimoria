@@ -1068,7 +1068,17 @@ async fn view(
         let can_end = super::policy::effective(&mut tx, campaign, &actor, &target)
             .await?
             .runtime[&super::policy::RuntimeAction::EndAbility];
-        concentration::projection(&mut tx, campaign, character, &references, can_end).await?
+        let mut current =
+            concentration::projection(&mut tx, campaign, character, &references, can_end).await?;
+        if actor.is_dm
+            && sheet.playable
+            && let Some(id) = concentration_id
+            && let Some(window) =
+                concentration::form_completion(&mut tx, campaign, character, id).await?
+        {
+            current["formCompletion"] = window;
+        }
+        current
     } else {
         Value::Null
     };
@@ -1303,6 +1313,12 @@ enum Operation {
         #[serde(default)]
         confirmed_at_table: bool,
     },
+    CompleteFormConcentration {
+        concentration_id: Uuid,
+        maintained_rounds: u32,
+        #[serde(default)]
+        confirmed_at_table: bool,
+    },
     SetSuppression {
         source_id: Uuid,
         target: suppression::Target,
@@ -1434,6 +1450,13 @@ async fn command(
     }
     require_enrollment(&actor, input.expected_membership_epoch)?;
     concentration::lock(&mut tx, campaign).await?;
+    if let Operation::CompleteFormConcentration {
+        concentration_id, ..
+    } = &input.operation
+    {
+        crate::platform::combat::lock_concentration_forms(&mut tx, campaign, *concentration_id)
+            .await?;
+    }
     let mut combat = if matches!(
         input.operation,
         Operation::ResumeConcentration { .. } | Operation::EndForm { .. }
@@ -1585,6 +1608,34 @@ async fn command(
         .ok_or_else(concentration::stale)?;
         let outcome =
             json!({"commandId":meta.command_id,"revision": sheet.revision + 1,"eventId": event_id});
+        complete(&mut tx, campaign, &actor, &meta, &outcome).await?;
+        tx.commit().await?;
+        return Ok(Json(outcome));
+    }
+    if let Operation::CompleteFormConcentration {
+        concentration_id,
+        maintained_rounds,
+        confirmed_at_table,
+    } = input.operation
+    {
+        let (event, effect) = concentration::complete_form(
+            &mut tx,
+            &actor,
+            concentration::End {
+                campaign,
+                character,
+                id: concentration_id,
+                session: session_id,
+                command: meta.command_id,
+                reason: "maintainedDuration",
+                bump_caster: true,
+            },
+            maintained_rounds,
+            confirmed_at_table,
+        )
+        .await?;
+        let outcome = json!({"commandId":meta.command_id,"revision":sheet.revision+1,
+            "eventId":event,"effectId":effect});
         complete(&mut tx, campaign, &actor, &meta, &outcome).await?;
         tx.commit().await?;
         return Ok(Json(outcome));
@@ -1845,6 +1896,7 @@ async fn command(
             ("character.exhaustion_cause_resolved", Some(previous), next)
         }
         Operation::EndConcentration { .. }
+        | Operation::CompleteFormConcentration { .. }
         | Operation::ResumeConcentration { .. }
         | Operation::RequestConcentrationCheck { .. } => {
             unreachable!()
@@ -1980,6 +2032,7 @@ async fn command(
     let incapacitated = concentration_incapacitated(&state)?;
     super::transformation::reconcile_effects(&mut state, incapacitated)?;
     if level == Some(6) && !fatal_exhaustion {
+        super::transformation::end_on_death(&mut state)?;
         sqlx::query(
             "INSERT INTO grimoria.character_sheet_lifecycle (character_id,death_state)
              VALUES($1,'pending') ON CONFLICT(character_id) DO UPDATE SET
@@ -2098,6 +2151,29 @@ async fn command(
     }
     tx.commit().await?;
     Ok(Json(outcome))
+}
+
+pub(in crate::platform) fn stabilize_form(
+    state: &mut Value,
+    effects_field: &str,
+    concentration: Uuid,
+    instance: Uuid,
+) -> Result<bool> {
+    let mut effects = decode_effects(state.get(effects_field))?;
+    let Some(effect) = effects
+        .iter_mut()
+        .find(|effect| effect.id == instance && effect.concentration_id == Some(concentration))
+    else {
+        return Ok(false);
+    };
+    if !super::transformation::stabilize(state, instance)? {
+        return Ok(false);
+    }
+    effect.concentration = false;
+    effect.concentration_id = None;
+    effect.duration = None;
+    state[effects_field] = json!(effects);
+    Ok(true)
 }
 
 /// Remove only effects that point to this cast, and materialize their

@@ -397,6 +397,8 @@ async fn death(
         .await?;
     }
     command.lifecycle.death_state = next;
+    let form_ended =
+        next != DeathState::Alive && game::transformation::end_on_death(&mut command.sheet.state)?;
     let finalized = next == DeathState::Finalized;
     let canceled = if finalized {
         game::inventory::end_attunements_on_death(
@@ -424,6 +426,14 @@ async fn death(
     } else {
         None
     };
+    if form_ended {
+        sqlx::query("UPDATE grimoria.character_sheets SET state=$3 WHERE campaign_id=$1 AND character_id=$2")
+            .bind(campaign)
+            .bind(character)
+            .bind(&command.sheet.state)
+            .execute(&mut *command.tx)
+            .await?;
+    }
     command
         .record(
             action,

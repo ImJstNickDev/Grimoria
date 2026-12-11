@@ -628,7 +628,7 @@ impl<'a> HpContext<'a> {
         resolution: Option<&Resolution>,
         life: Life,
         form: &HealthChange,
-    ) -> Result<(i32, usize, usize, bool)> {
+    ) -> Result<(i32, usize, usize, bool, bool)> {
         let previous_stable = self.life.state == life::State::Stable;
         let stable = life.state == life::State::Stable;
         let pending = life.state == life::State::Pending;
@@ -678,7 +678,7 @@ impl<'a> HpContext<'a> {
         let incapacitated = self.life.state == life::State::Healthy
             && matches!(life.state, life::State::Dying | life::State::Pending);
         let damaged = resolution.is_some_and(|value| value.total_damage > 0);
-        let (effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
+        let (mut effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
             self.state.get("effects")
             && (incapacitated || damaged || form.ended)
         {
@@ -713,13 +713,35 @@ impl<'a> HpContext<'a> {
         } else {
             (None, 0, 0, false)
         };
-        let stored_points = resolution.map(|value| HitPoints {
+        let mut stored_points = resolution.map(|value| HitPoints {
             maximum: form.stored_maximum.unwrap_or(match operation {
                 Operation::SetMaximum { maximum } => *maximum,
                 _ => self.base_maximum,
             }),
             ..value.after
         });
+        let mut form_ended = form.ended;
+        if pending
+            && !form_ended
+            && self
+                .transformation
+                .as_ref()
+                .is_some_and(Active::ends_on_death)
+        {
+            let mut state = self.state.clone();
+            if let Some(points) = stored_points {
+                state["hitPoints"] = json!(points);
+            }
+            if let Some(rows) = effects {
+                state["effects"] = rows;
+            }
+            form_ended = transformation::end_on_death(&mut state)?;
+            effects = Some(std::mem::take(&mut state["effects"]));
+            stored_points = Some(
+                serde_json::from_value(std::mem::take(&mut state["hitPoints"]))
+                    .map_err(|_| Problem::internal())?,
+            );
+        }
         let revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets
              SET state = (CASE WHEN $5 THEN state - 'transformation' ELSE state END)
@@ -737,11 +759,17 @@ impl<'a> HpContext<'a> {
         .bind(self.character.id)
         .bind(stored_points.map(DbJson))
         .bind(effects)
-        .bind(form.ended)
-        .bind(&form.active)
+        .bind(form_ended)
+        .bind(form.active.as_ref().filter(|_| !form_ended))
         .fetch_one(&mut *self.tx)
         .await?;
-        Ok((revision, ended, damage_ended, consequence_incapacitated))
+        Ok((
+            revision,
+            ended,
+            damage_ended,
+            consequence_incapacitated,
+            form_ended,
+        ))
     }
 }
 
@@ -949,7 +977,7 @@ async fn apply(
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
-    let (revision, abilities_ended, damage_ended, consequence_incapacitated) = context
+    let (revision, abilities_ended, damage_ended, consequence_incapacitated, form_ended) = context
         .save(operation, resolution.as_ref(), life, &form)
         .await?;
     super::concentration::after_hit_points(
@@ -984,7 +1012,7 @@ async fn apply(
     if damage_ended > 0 {
         after["effectsEndedOnDamage"] = json!(damage_ended);
     }
-    if form.ended {
+    if form_ended {
         after["transformationEnded"] = json!(true);
     }
     let event_id = record_event(

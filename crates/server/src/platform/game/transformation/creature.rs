@@ -120,6 +120,7 @@ pub(in crate::platform) async fn start(
             profile,
             original: None,
             owns_temporary: false,
+            until_dispelled: false,
             suspended: None,
             worn: BTreeSet::new(),
         },

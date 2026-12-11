@@ -442,6 +442,8 @@
           ]
         },
         "recipientEnd": {"const": "bonusAction"},
+        "concentrationCompletion": {"const": "untilDispelled"},
+        "endsOnDeath": {"type": "boolean"},
         "criteria": {
           "type": "object",
           "additionalProperties": false,
@@ -588,6 +590,7 @@
       ],
       "anyOf": [
         {"required": ["creatureType"]},
+        {"required": ["concentrationCompletion"]},
         {
           "required": ["criteria", "reselection"],
           "properties": {"criteria": {"required": ["forbiddenTypes"],

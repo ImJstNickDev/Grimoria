@@ -64,7 +64,10 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   endOnSave?: {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; when: 'endOfTargetTurn'; available: boolean; opportunityId?: string};
   physicalRollBonus?: {scopes: ('attack' | 'save' | 'abilityCheck' | 'concentration')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
-export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
+export type Concentration = {
+  id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration;
+  formCompletion?: {amount: number; unit: 'round' | 'minute' | 'hour' | 'day' | 'week'; rounds: number};
+};
 type FormTurn = {encounterId: string; participantId: string; actionRevision: number};
 type FormExit = {effectId: string; expectedTurn: FormTurn | null; available: boolean};
 export type ConcentrationTarget = {id: string; title: string; characterId: string; characterName: string};
@@ -92,6 +95,7 @@ export type EffectOperation =
   | {kind: 'endForm'; effectId: string; expectedTurn: FormTurn | null; confirmedAtTable: boolean}
   | {kind: 'liftItemCurse'; effectId: string; reason: string}
   | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string}
+  | {kind: 'completeFormConcentration'; concentrationId: string; maintainedRounds: number; confirmedAtTable: boolean}
   | {kind: 'recordExhaustionCause'; effectId?: string; reference?: EntryRef; exposure: ExhaustionExposure; total?: number}
   | {kind: 'resolveExhaustionCause'; effectId: string; cause: ExhaustionCause}
   | {kind: 'requestConcentrationCheck'; concentrationId: string; dc: number; circumstance: string}

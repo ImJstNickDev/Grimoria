@@ -77,6 +77,42 @@ fn mythic_profile(block: &mut Value, phase: &str, restored_hp: u32) {
     });
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn two_dms_can_only_stabilize_a_classic_form_once_and_zero_hp_still_ends_it(db: PgPool) {
+    exercise(db, "formWithOverflow", "completeClassic").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn revised_form_stabilizes_only_on_attestation_and_ends_on_death_not_zero_hp(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeSuppressed").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn losing_concentration_and_stabilizing_are_mutually_exclusive(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeInterrupt").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_stabilization_keeps_the_same_effect_and_can_be_dispelled(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeCreature").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn ending_early_cancels_pending_checks_and_forbids_late_stabilization(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeCancelled").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_declared_death_ends_a_stabilized_form_even_with_positive_hp(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeDeclared").await;
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -92,7 +128,11 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let creature = Uuid::new_v4();
     let encounter = Uuid::new_v4();
     let has_mythic = matches!(ending, "mythicClassic" | "mythicTemporary");
-    let creature_target = matches!(ending, "creature" | "suppressedCreature") || has_mythic;
+    let completion = ending.starts_with("complete");
+    let creature_target = matches!(
+        ending,
+        "creature" | "suppressedCreature" | "completeCreature"
+    ) || has_mythic;
     let mut retained = vec!["alignment", "personality"];
     if hit_points == "formTemporary" {
         retained.extend(["creatureType", "hitDice"]);
@@ -100,10 +140,10 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
 
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
     let mut field = None;
-    if ending.starts_with("suppressed") {
+    if ending.starts_with("suppressed") || ending == "completeSuppressed" {
         field = Some(start_suppressor(&db, &table, &catalog, class, &cl).await);
     }
-    catalog.entry(&db,spell,"spell",1,json!({
+    let mut definition = json!({
         "level":1,"castingTime":{"amount":1,"unit":"action"},"school":"transmutation",
         "components":{},"duration":{"kind":"timed","amount":1,"unit":"minute"},
         "concentration":true,"range":{"kind":"touch"},"save":{"ability":"wis","success":"custom"},
@@ -111,7 +151,19 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             "version":1,"hitPoints":hit_points,"retain":retained,
             "creatureType":"beast","equipment":"melded","blocksSpeech":true,"blocksCasting":true,"targetSave":"failedSave"
         }
-    }),true).await;
+    });
+    if completion {
+        definition["duration"] = json!({"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]});
+        definition["transformation"]["concentrationCompletion"] = json!("untilDispelled");
+        definition["transformation"]["endsOnDeath"] = json!(true);
+        definition["transformation"]
+            .as_object_mut()
+            .unwrap()
+            .remove("creatureType");
+    }
+    catalog
+        .entry(&db, spell, "spell", 1, definition, true)
+        .await;
     let mut form_block = json!({
         "type":"beast","challenge":1,"size":"small","armorClass":13,"hitPoints":8,
         "abilities":{"str":8,"dex":16,"con":12,"int":4,"wis":13,"cha":8},
@@ -291,7 +343,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         application["participantId"] = json!(creature);
         application["encounterId"] = json!(encounter);
     }
-    if hit_points == "formTemporary" {
+    if matches!(hit_points, "formTemporary" | "retainedTemporary") {
         application["transformation"]["temporaryChoice"] = json!("replace");
     }
     let mut unavailable = application.clone();
@@ -324,6 +376,23 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             .1,
         applied
     );
+    if completion {
+        check_completion(
+            &db,
+            &table,
+            CompletionTest {
+                ending,
+                caster,
+                recipient,
+                creature,
+                effect: &applied["effectId"],
+                independent: original_effect,
+                suppression: field.as_ref().map(|(source, _)| source),
+            },
+        )
+        .await;
+        return;
+    }
     if has_mythic {
         check_mythic_creature(&db, &table, encounter, creature, hit_points).await;
         return;
@@ -495,6 +564,311 @@ async fn read_dm(table: &Table, path: &str) -> Value {
     let (status, view) = table.request(&table.dm, Method::GET, path, None).await;
     assert_eq!(status, 200, "{view}");
     view
+}
+
+struct CompletionTest<'a> {
+    ending: &'a str,
+    caster: Uuid,
+    recipient: Uuid,
+    creature: Uuid,
+    effect: &'a Value,
+    independent: Uuid,
+    suppression: Option<&'a Value>,
+}
+
+async fn check_completion(db: &PgPool, table: &Table, test: CompletionTest<'_>) {
+    let caster_path = format!("/characters/{}/effects", test.caster);
+    let target_path = format!("/characters/{}/effects", test.recipient);
+    let view = read_dm(table, &caster_path).await;
+    let focus = &view["concentration"]["id"];
+    assert_eq!(
+        view["concentration"]["formCompletion"],
+        json!({"amount":1,"unit":"hour","rounds":600})
+    );
+    assert!(view["concentration"]["duration"].is_null());
+    let owner = table
+        .request(&table.player, Method::GET, &caster_path, None)
+        .await
+        .1;
+    assert!(owner["concentration"]["formCompletion"].is_null());
+    let command = |view: &Value, operation| {
+        json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":view["sessionId"],
+            "expectedMembershipEpoch":view["membershipEpoch"],"expectedRevision":view["revision"],"operation":operation,
+        })
+    };
+    let completion = |rounds, confirmed| {
+        json!({"kind":"completeFormConcentration","concentrationId":focus,
+        "maintainedRounds":rounds,"confirmedAtTable":confirmed})
+    };
+    for (actor, view, rounds, confirmed, expected) in [
+        (&table.player, &owner, 600, true, 403),
+        (&table.dm, &view, 600, false, 400),
+        (&table.dm, &view, 599, true, 400),
+    ] {
+        let input = command(view, completion(rounds, confirmed));
+        let (status, error) = table
+            .request(actor, Method::POST, &caster_path, Some(&input))
+            .await;
+        assert_eq!(status, expected, "{error}");
+    }
+    if test.ending == "completeCancelled" {
+        effect_command(
+            table,
+            &caster_path,
+            json!({"kind":"requestConcentrationCheck",
+            "concentrationId":focus,"dc":10,"circumstance":"Prova ambientale della forma"}),
+        )
+        .await;
+        let (_, canceled) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &caster_path,
+                Some(&command(
+                    &owner,
+                    json!({"kind":"endConcentration","concentrationId":focus}),
+                )),
+            )
+            .await;
+        assert!(canceled["eventId"].is_string(), "{canceled}");
+        let current = read_dm(table, &caster_path).await;
+        let (status, error) = table
+            .request(
+                &table.dm,
+                Method::POST,
+                &caster_path,
+                Some(&command(&current, completion(600, true))),
+            )
+            .await;
+        assert_eq!(status, 409, "{error}");
+        assert_eq!(
+            read_dm(table, "/narrative/rolls?pending=true").await["items"],
+            json!([])
+        );
+        let target = read_dm(table, &target_path).await;
+        assert!(target["transformation"].is_null());
+        assert_eq!(target["effects"][0]["id"], json!(test.independent));
+        return;
+    }
+    if let Some(source) = test.suppression {
+        effect_command(
+            table,
+            &target_path,
+            json!({"kind":"setSuppression","sourceId":source,
+            "target":effect_target(test.effect),"enabled":true}),
+        )
+        .await;
+        let roll = effect_command(
+            table,
+            &caster_path,
+            json!({"kind":"requestConcentrationCheck",
+            "concentrationId":focus,"dc":10,"circumstance":"Prova ambientale della forma"}),
+        )
+        .await;
+        let (_, blocked) = table
+            .request(
+                &table.dm,
+                Method::POST,
+                &caster_path,
+                Some(&command(&view, completion(600, true))),
+            )
+            .await;
+        assert!(
+            blocked["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("prove di concentrazione"),
+            "{blocked}"
+        );
+        let target_roll = format!(
+            "/narrative/rolls/{}/{}",
+            roll["rollId"].as_str().unwrap(),
+            test.caster
+        );
+        let (status, saved) = table.request(&table.player, Method::PUT, &target_roll, Some(&json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":owner["membershipEpoch"],
+            "expectedRevision":1,"action":"answer","total":20,
+        }))).await;
+        assert_eq!(status, 200, "{saved}");
+        sqlx::query("UPDATE grimoria.character_concentrations SET started_at=now()-INTERVAL '2 hours' WHERE id=$1")
+            .bind(serde_json::from_value::<Uuid>(focus.clone()).unwrap()).execute(db).await.unwrap();
+        let suspended = read_dm(table, &target_path).await;
+        assert_eq!(suspended["transformation"]["suppressed"], true);
+        assert!(suspended["transformation"]["untilDispelled"].is_null());
+        assert_eq!(
+            read_dm(table, &caster_path).await["concentration"]["id"],
+            *focus
+        );
+    }
+
+    let view = read_dm(table, &caster_path).await;
+    let input = command(&view, completion(600, true));
+    let attempt = table.request(&table.dm, Method::POST, &caster_path, Some(&input));
+    let (status, receipt) = match test.ending {
+        "completeClassic" => {
+            let second = actor(db).await;
+            sqlx::query(
+                "INSERT INTO grimoria.memberships (campaign_id,account_id,role) VALUES($1,$2,'dm')",
+            )
+            .bind(table.campaign)
+            .bind(second.id)
+            .execute(db)
+            .await
+            .unwrap();
+            let (status, second_view) = table
+                .request(&second, Method::GET, &caster_path, None)
+                .await;
+            assert_eq!(status, 200, "{second_view}");
+            let second_input = command(&second_view, completion(600, true));
+            let (first, second_result) = tokio::join!(
+                attempt,
+                table.request(&second, Method::POST, &caster_path, Some(&second_input))
+            );
+            if first.0 == 200 {
+                assert_eq!(second_result.0, 409, "{second_result:?}");
+                assert_eq!(
+                    table
+                        .request(&table.dm, Method::POST, &caster_path, Some(&input))
+                        .await,
+                    first
+                );
+                first
+            } else {
+                assert_eq!(first.0, 409, "{first:?}");
+                assert_eq!(second_result.0, 200, "{second_result:?}");
+                assert_eq!(
+                    table
+                        .request(&second, Method::POST, &caster_path, Some(&second_input))
+                        .await,
+                    second_result
+                );
+                second_result
+            }
+        }
+        "completeInterrupt" => {
+            let hp = format!("/characters/{}/hp", test.caster);
+            let damage_input = command(&read_dm(table, &hp).await, damage(100));
+            let (completed, hit) = tokio::join!(
+                attempt,
+                table.request(&table.dm, Method::POST, &hp, Some(&damage_input))
+            );
+            if hit.0 == 200 {
+                assert_eq!(completed.0, 409, "{completed:?}");
+                assert!(read_dm(table, &target_path).await["transformation"].is_null());
+            } else {
+                assert_eq!(hit.0, 409, "{hit:?}");
+                assert_eq!(completed.0, 200, "{completed:?}");
+                effect_command(table, &hp, damage(100)).await;
+                assert_eq!(
+                    read_dm(table, &target_path).await["transformation"]["untilDispelled"],
+                    true
+                );
+            }
+            assert!(read_dm(table, &caster_path).await["concentration"].is_null());
+            return;
+        }
+        _ => {
+            let completed = attempt.await;
+            assert_eq!(
+                table
+                    .request(&table.dm, Method::POST, &caster_path, Some(&input))
+                    .await,
+                completed
+            );
+            completed
+        }
+    };
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(receipt["effectId"], *test.effect);
+    assert!(read_dm(table, &caster_path).await["concentration"].is_null());
+    let event_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grimoria.game_events WHERE campaign_id=$1 AND kind='character.form_concentration_completed'"
+    ).bind(table.campaign).fetch_one(db).await.unwrap();
+    assert_eq!(event_count, 1);
+    if test.ending == "completeCreature" {
+        let combat = read_dm(table, "/combat").await;
+        let target = &combat["active"]["participants"][0];
+        assert_eq!(target["transformation"]["effectId"], *test.effect);
+        assert_eq!(target["transformation"]["untilDispelled"], true);
+        fight_command(
+            table,
+            "endEffect",
+            json!({"participantId":test.creature,"effectId":test.effect}),
+        )
+        .await;
+        let combat = read_dm(table, "/combat").await;
+        let target = &combat["active"]["participants"][0];
+        assert!(target["transformation"].is_null());
+        assert_eq!(target["effects"][0]["id"], json!(test.independent));
+        return;
+    }
+
+    let target = read_dm(table, &target_path).await;
+    assert_eq!(target["transformation"]["untilDispelled"], true);
+    let applied = target["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == *test.effect)
+        .unwrap();
+    assert_eq!(applied["concentration"], false);
+    let hp = format!("/characters/{}/hp", test.recipient);
+    if let Some(source) = test.suppression {
+        assert_eq!(target["transformation"]["suppressed"], true);
+        effect_command(
+            table,
+            &target_path,
+            json!({"kind":"setSuppression","sourceId":source,
+            "target":effect_target(test.effect),"enabled":false}),
+        )
+        .await;
+        effect_command(table, &hp, damage(8)).await;
+        assert_eq!(
+            read_dm(table, &hp).await["hitPoints"],
+            json!({"current":12,"maximum":24,"temporary":0})
+        );
+        let down = effect_command(table, &hp, damage(12)).await;
+        assert_eq!(down["life"]["state"], "dying");
+        assert_eq!(
+            read_dm(table, &target_path).await["transformation"]["effectId"],
+            *test.effect
+        );
+        effect_command(
+            table,
+            &hp,
+            json!({"kind":"correctDeathSaves","successes":0,"failures":2,"stable":false}),
+        )
+        .await;
+        let dead = effect_command(
+            table,
+            &hp,
+            json!({"kind":"deathSave","natural":5,"total":5}),
+        )
+        .await;
+        assert_eq!(dead["life"]["state"], "pending");
+    } else if test.ending == "completeDeclared" {
+        let route = format!("/characters/{}/death", test.recipient);
+        let (status, response) = table
+            .request(
+                &table.dm,
+                Method::POST,
+                &route,
+                Some(&json!({"action":"declare","revision":target["revision"]})),
+            )
+            .await;
+        assert_eq!(status, 200, "{response}");
+        assert_eq!(
+            read_dm(table, &hp).await["hitPoints"],
+            json!({"current":12,"maximum":24,"temporary":0})
+        );
+    } else {
+        effect_command(table, &hp, damage(13)).await;
+        assert_eq!(read_dm(table, &hp).await["hitPoints"]["current"], 9);
+    }
+    let ended = read_dm(table, &target_path).await;
+    assert!(ended["transformation"].is_null());
+    assert_eq!(ended["effects"][0]["id"], json!(test.independent));
 }
 
 async fn check_suppressed_character(

@@ -391,6 +391,79 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
     )
 }
 
+/// The attestation command takes encounter locks before locking any sheets.
+pub(in crate::platform) async fn lock_concentration_forms(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    concentration: Uuid,
+) -> Result<()> {
+    sqlx::query(
+        "SELECT id FROM grimoria.combat_encounters e
+         WHERE e.campaign_id=$1 AND (e.ended_at IS NULL OR EXISTS (
+            SELECT FROM grimoria.magic_cast_creature_effects l
+            WHERE l.campaign_id=$1 AND l.concentration_id=$2 AND l.encounter_id=e.id AND l.ended_at IS NULL))
+         ORDER BY e.id FOR UPDATE",
+    )
+    .bind(campaign)
+    .bind(concentration)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(in crate::platform) async fn stabilize_concentration_forms(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    concentration: Uuid,
+) -> Result<Vec<Uuid>> {
+    let links: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT encounter_id,participant_id,effect_id FROM grimoria.magic_cast_creature_effects
+         WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL ORDER BY effect_id",
+    )
+    .bind(campaign)
+    .bind(concentration)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut stabilized = Vec::new();
+    for (encounter, participant, effect) in links {
+        let current = load(tx, campaign, None, false).await?;
+        let candidate = current.filter(|stored| {
+            stored
+                .enc
+                .participants
+                .iter()
+                .any(|row| uid(row, "id") == Some(participant))
+        });
+        let Some(mut stored) = (match candidate {
+            Some(active) => Some(active),
+            None => load(tx, campaign, Some(encounter), false).await?,
+        }) else {
+            continue;
+        };
+        let previous = stored.clone();
+        let Some(target) = stored
+            .enc
+            .participants
+            .iter_mut()
+            .find(|row| uid(row, "id") == Some(participant))
+        else {
+            continue;
+        };
+        if !game::effects::stabilize_form(target, "ruleEffects", concentration, effect)? {
+            continue;
+        }
+        rules::advance_action_revision(target)?;
+        stored.persist(tx).await?;
+        sqlx::query("UPDATE grimoria.magic_cast_creature_effects SET concentration_id=NULL WHERE effect_id=$1")
+            .bind(effect).execute(&mut **tx).await?;
+        if stored.enc.phase != Phase::Concluded {
+            projection::notify(tx, campaign, Some(&previous), Some(&stored)).await?;
+        }
+        stabilized.push(effect);
+    }
+    Ok(stabilized)
+}
+
 /// A PF command can end a concentration while it owns a sheet lock. The
 /// durable transition is stored separately so the command never needs to
 /// acquire an encounter write lock after that sheet lock.
