@@ -20,10 +20,22 @@ export const attackSources = {
 } as const;
 export type AttackSource = keyof typeof attackSources;
 export const attackSourceKeys = Object.keys(attackSources) as AttackSource[];
+export const targetLightLabels = {bright: 'Luce intensa', dim: 'Luce fioca', darkness: 'Oscurità'} as const;
+export type TargetLight = keyof typeof targetLightLabels;
+export const targetLightKeys = Object.keys(targetLightLabels) as TargetLight[];
+export type DamageContextFields = {
+  sourceMagic: boolean;
+  silvered: boolean;
+  adamantine: boolean;
+  targetLight: boolean;
+};
 type ShieldRevision = {itemId: string; itemRevision: number};
 type DamageProvenance = {
   attackSource?: AttackSource;
   magical?: boolean;
+  silvered?: boolean;
+  adamantine?: boolean;
+  targetLight?: TargetLight;
   heldShield?: ShieldRevision & {held: boolean};
 };
 

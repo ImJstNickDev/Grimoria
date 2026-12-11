@@ -2,8 +2,8 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { latestRequest } from '../../campaigns/view';
   import { hitPointError } from '../hp-api';
-  import { attackSourceKeys, attackSources, damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches } from '../hp-model';
-  import type { AttackSource, DamageDraftPart, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from '../hp-model';
+  import { attackSourceKeys, attackSources, damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches, targetLightKeys, targetLightLabels } from '../hp-model';
+  import type { AttackSource, DamageContextFields, DamageDraftPart, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation, TargetLight } from '../hp-model';
   import NumberKeypad from './NumberKeypad.svelte';
   import Icon, { type IconName } from '../../ui/Icon.svelte';
   import { errorMessage } from '../../ui/api';
@@ -14,12 +14,13 @@
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
 
-  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged }: {
+  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged, damageContext }: {
     snapshot: HitPointView;
     initial?: Operation;
     subject?: string;
     recovery?: Snippet;
     reactionTarget?: ReactionTarget;
+    damageContext?: DamageContextFields;
     onReactionChanged?: () => void;
     busy: boolean;
     checking: boolean;
@@ -62,6 +63,14 @@
   let rangedWeapon = $state(false);
   let attackSource = $state<AttackSource>();
   let magical = $state<boolean>();
+  let silvered = $state<boolean>();
+  let adamantine = $state<boolean>();
+  let targetLight = $state<TargetLight>();
+  const showMagical = $derived(attackSource !== 'spellAttack'
+    && (damageContext?.sourceMagic || !!attackSource && attackSource !== 'notAttack'));
+  const materialApplies = $derived(attackSource !== 'notAttack' && attackSource !== 'spellAttack');
+  const showSilvered = $derived(materialApplies && damageContext?.silvered);
+  const showAdamantine = $derived(materialApplies && damageContext?.adamantine);
   let heldShield = $state<boolean>();
   const rangedWeaponShield = $derived(snapshot.rangedWeaponShields?.[0]);
   let reactionBusy = $state(false);
@@ -93,14 +102,18 @@
     if (operation === 'damage') {
       const draft = damageDraft(basis, groups, basis === 'original' && override && snapshot.capabilities.overrideDamage);
       if (!draft) return null;
-      if (draft.basis === 'original' && !draft.overrideFinal && snapshot.capabilities.overrideDamage && attackSource) {
-        draft.provenance = {
+      if (draft.basis === 'original' && !draft.overrideFinal && snapshot.capabilities.overrideDamage) {
+        const provenance = {
           attackSource,
-          magical: attackSource === 'spellAttack' || attackSource === 'notAttack' ? undefined : magical,
+          magical: showMagical ? magical : undefined,
+          silvered: showSilvered ? silvered : undefined,
+          adamantine: showAdamantine ? adamantine : undefined,
+          targetLight: damageContext?.targetLight ? targetLight : undefined,
           heldShield: attackSource === 'rangedWeapon' && rangedWeaponShield && heldShield !== undefined
             ? {itemId: rangedWeaponShield.itemId, itemRevision: rangedWeaponShield.itemRevision, held: heldShield}
             : undefined,
         };
+        if (Object.values(provenance).some(value => value !== undefined)) draft.provenance = provenance;
       }
       return {...draft, ...(canRecordCritical && critical ? { critical } : {})};
     }
@@ -246,6 +259,13 @@
     void submit(prepareHitPointOperation(snapshot, command));
   }
 </script>
+
+{#snippet attestationOptions()}
+  <option value="">Non verificato al tavolo</option>
+  <option value="true">Sì</option>
+  <option value="false">No</option>
+{/snippet}
+
 <dialog class="health-dialog" bind:this={dialog} aria-label={subject ? "Punti ferita · " + subject : "Punti ferita"} aria-busy={checking || busy} onclose={onclose} data-pwa-update-blocked
   oncancel={(event) => { if (busy || reactionBusy) event.preventDefault(); }}>
   <form onsubmit={apply}>
@@ -318,21 +338,53 @@
                       attackSource = (event.currentTarget.value || undefined) as AttackSource | undefined;
                       heldShield = undefined;
                       magical = undefined;
+                      silvered = undefined;
+                      adamantine = undefined;
                       rangedWeapon = attackSource === 'rangedWeapon';
                     }}>
                       <option value="">Non verificata al tavolo</option>
                       {#each attackSourceKeys as source (source)}<option value={source}>{attackSources[source]}</option>{/each}
                     </select>
                   </label>
-                  {#if attackSource && attackSource !== 'notAttack' && attackSource !== 'spellAttack'}
-                    <label class="choice">Attacco magico
+                  {#if showMagical}
+                    <label class="choice">Danno magico
                       <select value={magical === undefined ? '' : String(magical)} onchange={event => {
                         const value = event.currentTarget.value;
                         magical = value ? value === 'true' : undefined;
                       }}>
-                        <option value="">Non verificato al tavolo</option>
-                        <option value="true">Sì</option>
-                        <option value="false">No</option>
+                        {@render attestationOptions()}
+                      </select>
+                    </label>
+                  {/if}
+                  {#if showSilvered}
+                    <label class="choice">Fonte argentata
+                      <select value={silvered === undefined ? '' : String(silvered)} onchange={event => {
+                        const value = event.currentTarget.value;
+                        silvered = value ? value === 'true' : undefined;
+                      }}>
+                        {@render attestationOptions()}
+                      </select>
+                    </label>
+                  {/if}
+                  {#if showAdamantine}
+                    <label class="choice">Fonte di adamantio
+                      <select value={adamantine === undefined ? '' : String(adamantine)} onchange={event => {
+                        const value = event.currentTarget.value;
+                        adamantine = value ? value === 'true' : undefined;
+                      }}>
+                        {@render attestationOptions()}
+                      </select>
+                    </label>
+                  {/if}
+                  {#if damageContext?.targetLight}
+                    <label class="choice">Luce sul bersaglio
+                      <select value={targetLight ?? ''} onchange={event => {
+                        targetLight = (event.currentTarget.value || undefined) as TargetLight | undefined;
+                      }}>
+                        <option value="">Non verificata al tavolo</option>
+                        {#each targetLightKeys as light (light)}
+                          <option value={light}>{targetLightLabels[light]}</option>
+                        {/each}
                       </select>
                     </label>
                   {/if}

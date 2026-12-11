@@ -6,7 +6,7 @@
   import DamageReactionPrompt from '../game/runtime/DamageReactionPrompt.svelte';
   import HitPointForm from '../game/HitPointForm.svelte';
   import { applyHitPoints, hitPointError, previewHitPoints, readHitPoints, uncertainHitPointResult } from '../game/hp-api';
-  import type { HitPointView, PreparedOperation } from '../game/hp-model';
+  import type { DamageContextFields, HitPointView, PreparedOperation } from '../game/hp-model';
   import Icon from '../ui/Icon.svelte';
   import { previewCreatureHp } from './api';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
@@ -28,6 +28,18 @@
   let pending = $state.raw<{ operation: PreparedOperation; commandId: string }>();
   const characterId = $derived(participant.characterId);
   const encounter = $derived(session.view?.active);
+  const damageContext = $derived.by((): DamageContextFields | undefined => {
+    if (characterId) return;
+    const defenses = participant.statBlock?.defenses as Record<string, {qualifier?: string}[]> | undefined;
+    if (!defenses) return;
+    const qualifiers = new Set(Object.values(defenses).flatMap(rows => rows.map(row => row.qualifier)));
+    return {
+      sourceMagic: qualifiers.has('nonmagical'),
+      silvered: qualifiers.has('nonmagicalAttackWithoutSilver'),
+      adamantine: qualifiers.has('nonmagicalAttackWithoutAdamantine'),
+      targetLight: qualifiers.has('targetInDimLightOrDarkness') || qualifiers.has('nonmagicalAttackInDimLightOrDarkness'),
+    };
+  });
   const snapshot = $derived.by((): HitPointView | undefined => {
     if (characterId) return sheet;
     if (!session.view || !encounter || encounter.revision === undefined || participant.hp === undefined || !participant.maxHp) return;
@@ -138,7 +150,7 @@
 {/snippet}
 
 {#if snapshot && (dialog === 'damage' || dialog === 'heal')}
-  <CompanionHealthDialog {snapshot} initial={dialog} subject={participant.name} busy={busy || session.busy}
+  <CompanionHealthDialog {snapshot} {damageContext} initial={dialog} subject={participant.name} busy={busy || session.busy}
     reactionTarget={characterId ? {campaignId, characterId} : undefined} onReactionChanged={() => attempt++}
     checking={reading} {problem} {recovery} onclose={close} onadmin={switchToAdministration} {preview} {submit} />
 {:else if snapshot && dialog === 'admin'}
