@@ -9,10 +9,12 @@ export type Participant = {
   characterId: string; name: string; revision: number;
   needsExhaustionRecoveryConfirmation?: boolean; exhaustionRecoveryBlocked?: boolean;
   dailySlotRecoveryUsed?: boolean;
+  restSongDie?: number; restSongBeneficiary?: boolean;
 } & Record<RestKind, Requirement[]>;
 export type Selection = {
   characterId: string; expectedRevision: number; overrideReason?: string;
   exhaustionRecoveryConfirmed?: boolean; newGameDay?: boolean;
+  restSongPerformerId?: string;
 };
 export type Roster = Omit<HitPointContext, 'revision'> & {
   participants: Participant[]; attestations: Record<RestKind, string[]>;
@@ -44,7 +46,8 @@ type SlotRecoveryPlan = {
   budget: number; slots: {resourceId: string; level: number; recoverable: number}[];
 };
 export type Choice =
-  | {kind: 'spendHitDice'; constitutionModifier: number; dice: Die[]}
+  | {kind: 'spendHitDice'; constitutionModifier: number; dice: Die[]; songFaces?: number}
+  | {kind: 'restSong'; faces: number}
   | {kind: 'recoverHitDice'; limit: number; dice: Die[]}
   | {kind: 'convertWildShape'; conversions: RuntimeConversion[]}
   | {kind: 'grantResourceful'; source:EntryRef}
@@ -60,6 +63,7 @@ export type Resolution =
   | {kind: 'prepareSpells'; changes:PreparationChange[]}
   | {kind: 'skip' | 'acknowledgePreparation' | 'meditateForKi' | 'grantResourceful'}
   | {kind: 'spendHitDice'; rolls: {resourceId: string; result: number}[]}
+  | {kind: 'restSong'; result: number}
   | {kind: 'recoverHitDice'; allocations: {resourceId: string; amount: number}[]}
   | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean}
   | {kind: 'recoverSorceryPoints'; amount:number}
@@ -67,6 +71,7 @@ export type Resolution =
   | {kind: 'recordPortent'; results: number[]};
 export const choiceName: Record<Choice['kind'], string> = {
   spendHitDice: 'Tirare i Dadi Vita',
+  restSong: 'Canto del Riposo',
   recoverHitDice: 'Recuperare Dadi Vita',
   convertWildShape: 'Conversione di Forma Selvatica',
   grantResourceful: 'Intraprendente',
@@ -130,6 +135,10 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
         for (const result of results) rolls.push({resourceId:die.resourceId, result});
       }
       return rolls.length ? {kind:choice.kind, rolls} : null;
+    }
+    case 'restSong': {
+      const results = physicalRolls(fields.song ?? '', choice.faces, 1);
+      return results?.length === 1 ? {kind: choice.kind, result: results[0]} : null;
     }
     case 'recoverHitDice': {
       const allocations = [];

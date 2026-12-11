@@ -22,6 +22,14 @@ test('physical dice preserve order and validate the printed faces and available 
   assert.deepEqual(physicalRolls('', 8, 3), []);
 });
 
+test('a rest song accepts one natural physical result for the offered die', () => {
+  const choice = {kind:'restSong',faces:10};
+  for (const song of ['', '0', '11', '2 3']) {
+    assert.equal(choiceResolution(choice,{song}),null);
+  }
+  assert.deepEqual(choiceResolution(choice,{song:'10'}),{kind:'restSong',result:10});
+});
+
 test('hit dice form preserves each physical result and validates a multiclass recovery budget', async () => {
   const {choiceResolution} = await import('../src/game/rest/model.ts');
   const dice = [{resourceId:'wizard',faces:6,current:1,maximum:3},{resourceId:'fighter',faces:10,current:2,maximum:4}];

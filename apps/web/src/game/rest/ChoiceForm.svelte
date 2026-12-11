@@ -33,6 +33,13 @@
         </label>
       {:else}<p>d{die.faces} · {die.current}/{die.maximum} disponibili</p>{/if}
     {/each}
+    {#if choice.songFaces}<p>Se recuperi punti ferita con i Dadi Vita, puoi aggiungere il d{choice.songFaces} del Canto del Riposo.</p>{/if}
+  {:else if choice.kind === 'restSong'}
+    {#if canResolve}
+      <label>Risultato del d{choice.faces} tirato al tavolo
+        <input type="text" inputmode="numeric" bind:value={fields.song} disabled={busy} />
+      </label>
+    {:else}<p>Recupero con d{choice.faces}.</p>{/if}
   {:else if choice.kind === 'recoverHitDice'}
     <p>Distribuisci fino a {choice.limit} Dadi Vita tra le riserve.</p>
     {#each choice.dice as die (die.resourceId)}

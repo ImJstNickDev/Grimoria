@@ -17,7 +17,7 @@
     restKind?: RestKind;
     pendingChoices?: number;
     overrideReason?: string;
-    resolution?: {kind: keyof typeof choiceName | 'skip'; classesChanged?:number; results?:number[]; rolls?:{result:number}[]};
+    resolution?: {kind: keyof typeof choiceName | 'skip'; classesChanged?:number; result?:number; results?:number[]; rolls?:{result:number}[]};
 
     mode?: RuleMode;
     field?: string;
@@ -259,6 +259,7 @@
                 <p>{choiceName[after.resolution.kind]}
                   {#if after.resolution.classesChanged} · Classi aggiornate {after.resolution.classesChanged}{/if}
                   {#if after.resolution.rolls?.length} · Risultati {after.resolution.rolls.map(roll => roll.result).join(' · ')}{/if}
+                  {#if after.resolution.kind === 'restSong' && after.resolution.result != null} · Risultato {after.resolution.result}{/if}
                 </p>
               {/if}
               {#if entry.before && (after.hitPoints || after.resources?.length || after.portent || after.inspiration || after.wildShapeToSlotUsed != null)}

@@ -26,8 +26,10 @@ use crate::platform::{
 
 pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
 
+pub(super) mod feature_data;
 mod preparation;
 pub(in crate::platform::game) mod rest_choice;
+pub(super) mod rest_song;
 pub(super) mod slot_recovery;
 mod sorcery;
 mod traits;
@@ -59,6 +61,11 @@ pub(super) enum Choice {
     SpendHitDice {
         constitution_modifier: i32,
         dice: Vec<DiePool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        song_faces: Option<u8>,
+    },
+    RestSong {
+        faces: u8,
     },
     RecoverHitDice {
         limit: u64,
@@ -125,6 +132,7 @@ impl Choice {
             Self::ConvertWildShape { .. }
                 | Self::RecoverHitDice { .. }
                 | Self::SpendHitDice { .. }
+                | Self::RestSong { .. }
                 | Self::RecoverSorceryPoints { .. }
                 | Self::RecoverSpellSlots { .. }
                 | Self::MeditateForKi { .. }
@@ -189,6 +197,9 @@ pub(super) enum Resolution {
     Skip,
     SpendHitDice {
         rolls: Vec<DieRoll>,
+    },
+    RestSong {
+        result: u8,
     },
     RecoverHitDice {
         allocations: Vec<DieAllocation>,
@@ -313,6 +324,25 @@ fn dice(pools: &[Pool]) -> impl Iterator<Item = DiePool> {
             maximum: pool.maximum,
         })
     })
+}
+
+pub(super) fn short_hit_dice_choice(
+    sheet: &LockedSheet,
+    references: &[SheetReference],
+    pools: &[Pool],
+) -> Result<Option<Choice>> {
+    if !rest_song::can_heal(sheet)? {
+        return Ok(None);
+    }
+    let dice: Vec<_> = dice(pools).filter(|pool| pool.current > 0).collect();
+    let Some(constitution_modifier) = constitution(sheet, references) else {
+        return Ok(None);
+    };
+    Ok((!dice.is_empty()).then_some(Choice::SpendHitDice {
+        constitution_modifier,
+        dice,
+        song_faces: None,
+    }))
 }
 
 fn recover(state: &mut Value, pools: &[Pool], pool: &Pool, amount: u64) -> Result<()> {
@@ -499,18 +529,7 @@ pub(super) fn begin_attested(
     let prevents_healing =
         crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))?;
     match kind {
-        RestKind::Short if before.points.current < before.points.maximum && !prevents_healing => {
-            let dice: Vec<_> = dice(&pools).filter(|pool| pool.current > 0).collect();
-            if !dice.is_empty()
-                && let Some(constitution_modifier) = constitution(sheet, references)
-            {
-                pending.push(Choice::SpendHitDice {
-                    constitution_modifier,
-                    dice,
-                });
-            }
-        }
-        RestKind::Short => {}
+        RestKind::Short => pending.extend(short_hit_dice_choice(sheet, references, &pools)?),
         RestKind::Long => {
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
@@ -624,6 +643,7 @@ pub(super) fn resolve(
 ) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
+    let mut pending = Vec::new();
     match (choice, resolution) {
         (Choice::ConvertWildShape { deferred, .. }, Resolution::Skip) => {
             if kind == RestKind::Long {
@@ -668,7 +688,12 @@ pub(super) fn resolve(
             }
             refresh(kind, sheet, references, |id| deferred.contains(&id))?;
         }
-        (Choice::SpendHitDice { dice, .. }, Resolution::SpendHitDice { rolls }) => {
+        (
+            Choice::SpendHitDice {
+                dice, song_faces, ..
+            },
+            Resolution::SpendHitDice { rolls },
+        ) => {
             spend_dice(
                 edition,
                 sheet,
@@ -678,6 +703,17 @@ pub(super) fn resolve(
                 rolls,
                 before.points,
             )?;
+            if let Some(faces) = song_faces
+                && hit_points(&sheet.state)?.current > before.points.current
+                && rest_song::can_heal(sheet)?
+            {
+                pending.push(Choice::RestSong { faces: *faces });
+            }
+        }
+        (Choice::RestSong { faces }, Resolution::RestSong { result })
+            if kind == RestKind::Short =>
+        {
+            rest_song::heal(sheet, *faces, result)?;
         }
         (Choice::RecoverHitDice { limit, dice }, Resolution::RecoverHitDice { allocations }) => {
             allocate_dice(sheet, &pools, dice, *limit, allocations)?;
@@ -761,7 +797,7 @@ pub(super) fn resolve(
         }
     }
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
-    Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, Vec::new()))
+    Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, pending))
 }
 
 fn spend_dice(

@@ -18,7 +18,9 @@ use super::{
     changed_for_character, complete, lock_sheets, policy, read_private, record_event,
     require_enrollment, reserve,
     resources::{self, WILD_RESURGENCE, active_capability},
-    rest_rules::{self, Choice, Outcome, Resolution, RestEdition, RestKind, slot_recovery},
+    rest_rules::{
+        self, Choice, Outcome, Resolution, RestEdition, RestKind, rest_song, slot_recovery,
+    },
     save,
 };
 use crate::platform::{
@@ -169,6 +171,10 @@ struct Participant {
     exhaustion_recovery_blocked: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     daily_slot_recovery_used: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rest_song_die: Option<u8>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    rest_song_beneficiary: bool,
     short: Vec<Requirement>,
     long: Vec<Requirement>,
 }
@@ -223,6 +229,17 @@ async fn roster(
             .await?
             .slot_recovery_uses
             .daily_used();
+        let (rest_song_die, rest_song_beneficiary) =
+            if playable && exhaustion::hit_points(&sheet.state).is_ok() {
+                let references = owner_references(&mut tx, campaign, sheet).await?;
+                let die = rest_song::performer_die(&mut tx, sheet, &references).await?;
+                let pools = resources::visible_pools(&sheet.state, &sheet.report, &references);
+                let can_benefit =
+                    rest_rules::short_hit_dice_choice(sheet, &references, &pools)?.is_some();
+                (die, can_benefit)
+            } else {
+                (None, false)
+            };
         participants.push(Participant {
             character_id: sheet.character_id,
             name: candidate.name,
@@ -231,6 +248,8 @@ async fn roster(
             needs_exhaustion_recovery_confirmation,
             exhaustion_recovery_blocked,
             daily_slot_recovery_used,
+            rest_song_die,
+            rest_song_beneficiary,
             short: checks.short,
             long: checks.long,
         });
@@ -284,6 +303,8 @@ struct ParticipantInput {
     exhaustion_recovery_confirmed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     new_game_day: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rest_song_performer_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -326,6 +347,20 @@ async fn declare(
     if !input.requirements_confirmed && selected.values().any(|row| row.override_reason.is_none()) {
         return Err(unconfirmed_requirements());
     }
+    let performers: BTreeSet<_> = selected
+        .values()
+        .filter_map(|row| row.rest_song_performer_id)
+        .collect();
+    if !performers.is_empty()
+        && (input.kind != RestKind::Short
+            || performers
+                .iter()
+                .any(|performer| !selected.contains_key(performer)))
+    {
+        return Err(Problem::bad(
+            "Scegli un esecutore che partecipi allo stesso riposo breve.",
+        ));
+    }
     let ids = selected.keys().copied().collect::<Vec<_>>();
     // Lock all the affected sheets before reserving the command or touching the
     // outbox. Participants of concurrent declarations share the same lock order
@@ -344,6 +379,22 @@ async fn declare(
         return Ok(Json(result));
     }
     let session_id = require_session(&mut tx, campaign, input.expected_session_id).await?;
+    let mut rest_song_dice = BTreeMap::new();
+    for candidate in candidates
+        .iter()
+        .filter(|row| performers.contains(&row.sheet.character_id))
+    {
+        let sheet = &candidate.sheet;
+        let references = owner_references(&mut tx, campaign, sheet).await?;
+        let faces = rest_song::performer_die(&mut tx, sheet, &references)
+            .await?
+            .ok_or_else(|| {
+                Problem::conflict(
+                    "L’esecutore scelto non dispone di un canto di riposo applicabile.",
+                )
+            })?;
+        rest_song_dice.insert(sheet.character_id, faces);
+    }
     let configured = configured_ruleset(&mut tx, campaign).await?;
     let rest_id = Uuid::new_v4();
     sqlx::query(
@@ -415,6 +466,12 @@ async fn declare(
             &references,
             selection.exhaustion_recovery_confirmed,
         )?;
+        let song_faces = selection
+            .rest_song_performer_id
+            .map(|performer| rest_song_dice[&performer]);
+        if let Some(faces) = song_faces {
+            rest_song::attach(&mut outcome, faces)?;
+        }
         if let Some(items) = original_items {
             sheet.state["items"] = items;
         }
@@ -485,6 +542,7 @@ async fn declare(
                         "requirementsConfirmed":input.requirements_confirmed, "overrideReason":override_reason,
                         "exhaustionRecoveryConfirmed":selection.exhaustion_recovery_confirmed,
                         "newGameDay":selection.new_game_day,
+                        "restSongDie":song_faces,
                         "pendingChoices":pending_choices.len(), "expiredChoices":expired_choices,
                     }),
                 )?,
@@ -881,9 +939,13 @@ async fn character_view(
                 )
                 .await?;
             if visible || active_participant {
-                let ready = !matches!(choice, Choice::GrantResourceful { .. })
-                    || private.inspiration.is_none()
-                    || private.excess_inspiration.is_none();
+                let ready = match choice {
+                    Choice::GrantResourceful { .. } => {
+                        private.inspiration.is_none() || private.excess_inspiration.is_none()
+                    }
+                    Choice::RestSong { .. } => rest_song::can_heal(&sheet)?,
+                    _ => true,
+                };
                 choices.push(ChoiceView {
                     id,
                     can_resolve: visible
@@ -973,6 +1035,7 @@ fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
         Choice::SpendHitDice { .. } => {
             effective.runtime[&RuntimeAction::SpendResource] && effective.hit_points.heal
         }
+        Choice::RestSong { .. } => effective.hit_points.heal,
         Choice::RecoverHitDice { .. }
         | Choice::MeditateForKi { .. }
         | Choice::RecoverSorceryPoints { .. }

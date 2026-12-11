@@ -12,6 +12,8 @@ use uuid::Uuid;
 mod class_recovery;
 #[path = "game_rest/qualified.rs"]
 mod qualified;
+#[path = "game_rest/rest_song.rs"]
+mod rest_song;
 #[path = "game_rest/slot_recovery.rs"]
 mod slot_recovery;
 
