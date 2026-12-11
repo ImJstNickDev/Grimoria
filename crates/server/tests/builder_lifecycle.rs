@@ -1013,6 +1013,154 @@ async fn advancement_preserves_operational_inventory_after_legacy_import(db: PgP
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn advancement_resolves_active_subclass_of_pinned_historical_class(db: PgPool) {
+    let mut fixture = Fixture::with_pack(&db, |pack| {
+        pack["manifest"]["sources"][0]["edition"] = json!("2014");
+        pack["manifest"]["sources"][0]["family"] = json!("phb");
+    })
+    .await;
+    fixture.state["level"] = json!(4);
+    let keeper = reference("class.lantern.keeper");
+    fixture.build["classes"] = json!(vec![keeper.clone(); 4]);
+    let character = fixture.sheet(&db).await;
+
+    let install = |pack| {
+        request(
+            &fixture.app,
+            &fixture.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            pack,
+        )
+    };
+    let (status, newer) = install(json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.new-atlas","name":"New Atlas","version":"1.0.0",
+            "sources":[{"id":"new-atlas","name":"New Atlas","edition":"2024","family":"phb"}],
+            "languages":["en"],"dependencies":[]},
+        "entries":[{"id":"feature.new-atlas.marker","kind":"feature","source":"new-atlas","revision":1,
+            "visibility":"public","translations":{"en":{"name":"Marker","description":"A synthetic feature."}},
+            "data":{},"relations":[]}]
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{newer}");
+    let subclass_id = "subclass.supplement.margin-reader";
+    let (status, supplement) = install(json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.supplement","name":"Atlas Supplement","version":"1.0.0",
+            "sources":[{"id":"supplement","name":"Atlas Supplement","edition":"2014","family":"atlas"}],
+            "languages":["en"],"dependencies":[{"id":"synthetic.lantern","version":"1.0.0"}]},
+        "entries":[{"id":subclass_id,"kind":"subclass","source":"supplement","revision":1,"visibility":"public",
+            "translations":{"en":{"name":"Margin Reader","description":"A synthetic subclass."}},
+            "data":{"parent":{"target":"class.lantern.keeper"},"levels":[{"level":5}]},"relations":[]}]
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{supplement}");
+
+    let campaign = format!("/api/v1/campaigns/{}", fixture.campaign);
+    let lock_path = format!("{campaign}/catalog/lock");
+    let lock = |releases, expected| {
+        request(
+            &fixture.app,
+            &fixture.dm,
+            Method::PUT,
+            &lock_path,
+            json!({"ruleset":"2024","releaseIds":releases,"expectedReleaseIds":expected}),
+        )
+    };
+    let mixed = json!([fixture.release, newer["releaseId"], supplement["releaseId"]]);
+    let without_supplement = json!([fixture.release, newer["releaseId"]]);
+    let (status, locked) = lock(mixed.clone(), json!([fixture.release])).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+
+    let drafts = format!("{campaign}/builder/drafts");
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"guided"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id = draft["id"].as_str().unwrap();
+    let (status, fresh) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &format!("{drafts}/{draft_id}"),
+        json!({"revision":draft["revision"],"name":"New Keeper","targetLevel":1,"build":{"classes":[keeper]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert_eq!(fresh["evaluation"]["complete"], false);
+    assert!(
+        fresh["evaluation"]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["path"] == "/classes/0"),
+        "{fresh}"
+    );
+
+    let (status, unlocked) = fixture
+        .advance(&fixture.dm, character, "unlock", json!({"revision":1}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    let command = json!({"revision":unlocked["revision"],"advancementId":unlocked["lifecycle"]["advancement"]["id"],
+        "build":{"classes":vec![keeper; 5]},"constitutionModifier":2});
+    let preview = || fixture.advance(&fixture.player, character, "preview", command.clone());
+    let option = |view: &Value| {
+        view["evaluation"]["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|group| {
+                group["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|option| {
+                        option["available"] == true && option["entry"]["entryId"] == subclass_id
+                    })
+                    .map(|option| {
+                        (
+                            group["id"].as_str().unwrap().to_owned(),
+                            option["id"].clone(),
+                        )
+                    })
+            })
+    };
+    let (status, available) = preview().await;
+    assert_eq!(status, StatusCode::OK, "{available}");
+    let (choice, selection) =
+        option(&available).expect("active supplement offered for pinned class");
+
+    let (status, revoked) = lock(without_supplement.clone(), mixed.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let (status, hidden) = preview().await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    assert!(option(&hidden).is_none(), "{hidden}");
+
+    let (status, restored) = lock(mixed, without_supplement).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    let mut selected = command;
+    selected["build"]["choices"] = json!({(choice):[selection]});
+    let (status, completed) = fixture
+        .advance(&fixture.player, character, "complete", selected)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["state"]["level"], 5);
+    assert!(
+        completed["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["entryId"] == subclass_id && entry["releaseId"] == supplement["releaseId"]
+            }),
+        "{completed}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn a_declared_spell_replacement_preserves_other_choices_and_historical_pins(db: PgPool) {
     let mut fixture = Fixture::new(&db).await;
     let class_key = "class.lantern.keeper@synthetic.lantern@1.0.0@1";
