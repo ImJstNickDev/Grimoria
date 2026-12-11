@@ -16,6 +16,7 @@ pub(in crate::platform) struct Form<'a> {
     pub item: Uuid,
     pub item_revision: i32,
     pub size: Size,
+    pub maximum_challenge: f64,
     pub appearance: &'a EntryRef,
     pub range_feet: u32,
     pub distance_feet: u32,
@@ -59,10 +60,10 @@ pub(in crate::platform) async fn materialize(
     if !form.size.allows(&block)
         || !block["challenge"]
             .as_f64()
-            .is_some_and(|challenge| (0.0..=9.0).contains(&challenge))
+            .is_some_and(|challenge| (0.0..=form.maximum_challenge).contains(&challenge))
     {
         return Err(Problem::conflict(
-            "La forma deve rientrare nella taglia attestata e avere GS massimo 9.",
+            "La forma supera la taglia attestata o il grado di sfida consentito dal lancio.",
         ));
     }
     let ground =

@@ -63,6 +63,12 @@ async fn exercise(db: PgPool, case: Case) {
     let class = "class.phb-2024.fixture-object-caster";
     let spell = "spell.phb-2024.fixture-transformed-object";
     let form = "creature.phb-2024.fixture-object-wolf";
+    let over_limit = "creature.phb-2024.fixture-object-bear";
+    let profile = if case == Case::Loss {
+        json!({"initiative":"afterController","maximumChallenge":0.25})
+    } else {
+        json!({"initiative":"afterController"})
+    };
     let class_ref = reference(class, 1);
     let spell_ref = reference(spell, 1);
     let form_ref = reference(form, 1);
@@ -72,10 +78,14 @@ async fn exercise(db: PgPool, case: Case) {
         "concentration":true,"duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
         "transformation":{"version":1,"hitPoints":"retainedTemporary","retain":["hitDice"],"equipment":"melded",
             "targetSave":"willingOrFailedSave","concentrationCompletion":"untilDispelled","endsOnDeath":true},
-        "objectToCreature":{"initiative":"afterController"}
+        "objectToCreature":profile
     }),true).await;
     catalog.entry(&db,form,"creature",1,json!({"statBlock":{"size":"medium","type":"beast","challenge":0.25,
         "armorClass":13,"hitPoints":11,"movement":[{"mode":"walk","feet":40}],"abilities":{"str":12,"dex":15,"con":12,"int":3,"wis":12,"cha":6}}}),true).await;
+    if case == Case::Loss {
+        catalog.entry(&db,over_limit,"creature",1,json!({"statBlock":{"size":"medium","type":"beast","challenge":0.5,
+            "armorClass":12,"hitPoints":13,"movement":[{"mode":"walk","feet":30}],"abilities":{"str":12,"dex":12,"con":12,"int":3,"wis":12,"cha":6}}}),true).await;
+    }
     for entry in [class, spell] {
         catalog.pin(&db, &table, caster, entry, 1).await;
     }
@@ -184,6 +194,22 @@ async fn exercise(db: PgPool, case: Case) {
     ] {
         let mut bad = apply.clone();
         bad[field] = invalid;
+        let (status, result) = table
+            .request(&table.dm, Method::POST, &apply_path, Some(&bad))
+            .await;
+        assert_eq!(status, 409, "{result}");
+    }
+    if case == Case::Loss {
+        let reference = reference(over_limit, 1);
+        assert!(
+            forms["forms"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["form"] != reference)
+        );
+        let mut bad = apply.clone();
+        bad["form"] = reference;
         let (status, result) = table
             .request(&table.dm, Method::POST, &apply_path, Some(&bad))
             .await;

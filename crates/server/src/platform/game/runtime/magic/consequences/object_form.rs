@@ -1,18 +1,27 @@
 use super::*;
 use transformation::reselection::Size;
 
-fn object(cast: &Cast) -> Option<Uuid> {
-    if cast
-        .spell_data
-        .as_ref()?
-        .pointer("/objectToCreature/initiative")?
-        .as_str()?
-        != "afterController"
-    {
+struct ObjectTarget {
+    id: Uuid,
+    maximum_challenge: f64,
+}
+
+fn object(cast: &Cast) -> Option<ObjectTarget> {
+    let profile = cast.spell_data.as_ref()?.get("objectToCreature")?;
+    if profile["initiative"].as_str()? != "afterController" {
         return None;
     }
+    let maximum_challenge = match profile.get("maximumChallenge") {
+        Some(value) => value
+            .as_f64()
+            .filter(|value| (0.0..=30.0).contains(value))?,
+        None => 9.0,
+    };
     match cast.selection.targets.as_slice() {
-        [Target::Object { id }] => Some(*id),
+        [Target::Object { id }] => Some(ObjectTarget {
+            id: *id,
+            maximum_challenge,
+        }),
         _ => None,
     }
 }
@@ -27,7 +36,7 @@ pub(super) async fn options(
     let Some(target) = object(cast) else {
         return Ok(None);
     };
-    let mut result = json!({"objectId":target,"available":false});
+    let mut result = json!({"objectId":target.id,"available":false});
     let used: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT FROM grimoria.combat_summons WHERE cast_id=$1)")
             .bind(id)
@@ -41,10 +50,10 @@ pub(super) async fn options(
         && let Some(row) = inventory::object_form::targets(tx, campaign, actor, cast.character_id)
             .await?
             .into_iter()
-            .find(|row| row["id"] == target.to_string())
+            .find(|row| row["id"] == target.id.to_string())
     {
         let (encounter, revision) = combat.encounter_version();
-        result = json!({"objectId":target,"name":row["name"],"objectRevision":row["revision"],
+        result = json!({"objectId":target.id,"name":row["name"],"objectRevision":row["revision"],
             "encounterId":encounter,"encounterRevision":revision,"available":true});
     }
     Ok(Some(result))
@@ -72,7 +81,8 @@ pub(super) async fn forms(
         .await?
         .ok_or_else(Problem::missing)?;
     let cast = read(&mut tx, campaign, id, session).await?;
-    if object(&cast).is_none() || !cast.available(&mut tx, campaign).await? {
+    let target = object(&cast).ok_or_else(Problem::missing)?;
+    if !cast.available(&mut tx, campaign).await? {
         return Err(Problem::missing());
     }
     if input.q.chars().count() > 80 {
@@ -83,7 +93,13 @@ pub(super) async fn forms(
     let definition = cast.transformation.as_ref().ok_or_else(Problem::missing)?;
     let forms = definition
         .0
-        .object_forms(&mut tx, campaign, input.size, input.q.trim())
+        .object_forms(
+            &mut tx,
+            campaign,
+            input.size,
+            target.maximum_challenge,
+            input.q.trim(),
+        )
         .await?;
     tx.commit().await?;
     Ok(Json(json!({"forms":forms})))
@@ -145,7 +161,8 @@ pub(super) async fn apply(
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-    if object(&cast) != Some(input.object_id)
+    let target = object(&cast).ok_or_else(stale)?;
+    if target.id != input.object_id
         || cast.revision != revision
         || input.cast_revision != revision
         || cast
@@ -183,6 +200,7 @@ pub(super) async fn apply(
             item: input.object_id,
             item_revision: input.object_revision,
             size: input.size,
+            maximum_challenge: target.maximum_challenge,
             appearance: &input.form,
             range_feet: range,
             distance_feet: input.distance_feet,

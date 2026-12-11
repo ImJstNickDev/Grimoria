@@ -72,6 +72,7 @@ impl Definition {
         tx: &mut Tx<'_>,
         campaign: Uuid,
         size: Size,
+        maximum_challenge: f64,
         search: &str,
     ) -> Result<Value> {
         let mut definition = self.clone();
@@ -80,7 +81,9 @@ impl Definition {
             maximum_size: Some(size),
             ..Criteria::default()
         });
-        definition.forms(tx, campaign, 9.0, search, &[]).await
+        definition
+            .forms(tx, campaign, maximum_challenge, search, &[])
+            .await
     }
 
     pub(super) fn challenge_limit(&self, original: f64) -> f64 {

@@ -4521,7 +4521,9 @@
       "properties": {
         "transformation": {"$ref":"#/$defs/transformation"},
         "objectToCreature": {"type":"object","additionalProperties":false,
-          "properties":{"initiative":{"const":"afterController"}},"required":["initiative"]},
+          "properties":{"initiative":{"const":"afterController"},
+            "maximumChallenge":{"type":"number","minimum":0,"maximum":30,"default":9}},
+          "required":["initiative"]},
         "magicSuppression": {
           "$ref": "#/$defs/magicSuppression"
         },
