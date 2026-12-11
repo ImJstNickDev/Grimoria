@@ -4,6 +4,7 @@
   import { authorizedIllustrationUrl, catalogError, languageNames, pageSize, readEntry, relationName, readLanguage, saveLanguage, searchCatalog } from './api';
   import EntryIllustration from './EntryIllustration.svelte';
   import EntryFacts from './EntryFacts.svelte';
+  import CatalogTable from './CatalogTable.svelte';
   import EntryRevelations from './EntryRevelations.svelte';
   import { kindLabel } from './homebrew/fields/schema';
   import type { CatalogDetail, CatalogItem, EntryTarget, Language, SearchFilters, SearchResult } from './api';
@@ -339,7 +340,11 @@
             </ul>
           </div>
         {/if}
-        {#if detail.price || Object.keys(detail.data).some(key => key !== 'cost')}
+        {#if detail.kind === 'table' && (detail.data.physicalLookup || detail.data.notes)}
+          {#key `${campaignId}:${detail.releaseId}:${detail.id}:${detail.revision}:${detail.language}`}
+            <CatalogTable {campaignId} {detail} {language} />
+          {/key}
+        {:else if detail.price || Object.keys(detail.data).some(key => key !== 'cost')}
           <EntryFacts data={detail.data} language={detail.language} price={detail.price} />
         {/if}
         {#if onDuplicate && !target.releaseId && detail.visibility === 'dm'}

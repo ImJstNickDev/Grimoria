@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
 };
-use grimoria_compendium::{Entry, domain_schema::creature_token};
+use grimoria_compendium::{Entry, domain_schema::creature_token, physical_lookup::PhysicalLookup};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgPool};
@@ -25,6 +25,7 @@ pub(super) struct DetailQuery {
     pack_version: Option<String>,
     include_links: Option<bool>,
     projection: Option<Projection>,
+    physical_total: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -143,7 +144,15 @@ pub(super) async fn get(
     .fetch_one(&mut *tx)
     .await?;
     let entry = &mut detail.entry.0;
+    if query.physical_total.is_some() && !viewer.dm {
+        return Err(Problem::forbidden());
+    }
     let response = if matches!(query.projection, Some(Projection::Vtt)) {
+        if query.physical_total.is_some() {
+            return Err(Problem::bad(
+                "Il totale fisico si consulta nella voce della tabella.",
+            ));
+        }
         let token = creature_token(entry).ok_or_else(Problem::missing)?;
         json!({"id":token.entry_id, "releaseId":detail.summary["releaseId"],
             "revision":token.revision,"name":detail.summary["name"], "language":detail.summary["language"],
@@ -161,6 +170,23 @@ pub(super) async fn get(
         // such as charges and a link to a base item, are projected separately.
         let fields = entry.data.as_object_mut().ok_or_else(Problem::internal)?;
         project_fields(fields, &allowed);
+        let has_lookup = entry.kind == "table" && entry.data.get("physicalLookup").is_some();
+        if has_lookup {
+            detail.summary["canLookupPhysicalTotal"] = json!(viewer.dm);
+        }
+        if let Some(total) = query.physical_total {
+            if !has_lookup {
+                return Err(Problem::bad(
+                    "La voce non offre una consultazione per un totale fisico.",
+                ));
+            }
+            let lookup = PhysicalLookup::from_data(&entry.data, "/data")
+                .ok()
+                .flatten()
+                .ok_or_else(|| Problem::conflict("Controlla gli intervalli della tabella."))?;
+            detail.summary["physicalLookupResult"] =
+                json!({"total":total,"rowIndex":lookup.locate(total)});
+        }
         let release_id = &detail.release_id;
         let mut illustrations = Vec::with_capacity(entry.illustrations.len());
         for (index, image) in entry.illustrations.iter().enumerate() {

@@ -85,7 +85,7 @@ const fields: Record<string, string> = {
   kind: 'Tipo', label: 'Etichetta', languages: 'Lingue', length: 'Lunghezza', level: 'Livello',
   levels: 'Progressione per livello', magnitude: 'Intensità', material: 'Materiale',
   max: 'Massimo', maximum: 'Massimo', min: 'Minimo', minimum: 'Minimo', modifiers: 'Modificatori',
-  movement: 'Movimento', name: 'Nome', operation: 'Operazione', options: 'Opzioni',
+  movement: 'Movimento', name: 'Nome', notes: 'Note', operation: 'Operazione', options: 'Opzioni',
   origin: 'Origine sulla mappa', parent: 'Classe base', persistence: 'Persistenza',
   prerequisites: 'Prerequisiti', proficiency: 'Competenza', radius: 'Raggio', range: 'Gittata',
   rarity: 'Rarità', recovery: 'Recupero', references: 'Riferimenti', resources: 'Risorse', ritual: 'Rituale',

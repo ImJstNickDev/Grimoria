@@ -1,0 +1,68 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.wayfinder-table",
+    "name": "Tavola sintetica dei percorsi",
+    "version": "1.0.0",
+    "sources": [
+      {"id": "wayfinder", "name": "Percorsi sintetici", "edition": "system", "family": "demo"}
+    ],
+    "languages": ["en", "it"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "table.wayfinder.paths",
+      "kind": "table",
+      "source": "wayfinder",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Trail guide", "description": "A table of fictional routes."},
+        "it": {"name": "Guida ai sentieri", "description": "Una tabella di percorsi immaginari."}
+      },
+      "data": {
+        "physicalLookup": {"version": 1},
+        "columns": ["Tiro · Totale", "Percorso · Esito"],
+        "notes": ["Il tavolo verifica il totale dopo aver sommato le facce e gli eventuali modificatori."],
+        "rows": [
+          {"cells": ["Oltre 10", "Sentiero settentrionale"], "bounds": {"min": 10, "minExclusive": true}},
+          {"cells": ["Fino a −1", "Passaggio occidentale"], "bounds": {"max": -1}},
+          {"cells": ["Da 1 a 4", "Argine orientale"], "bounds": {"min": 1, "max": 5, "maxExclusive": true}},
+          {"cells": ["Da 6 a 10", "Passaggio riservato"], "bounds": {"min": 6, "max": 10},
+           "references": [{"target": "rule.wayfinder.gate"}]}
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "rule.wayfinder.gate",
+      "kind": "rule",
+      "source": "wayfinder",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {
+        "en": {"name": "Sealed gate", "description": "A synthetic private outcome."},
+        "it": {"name": "Varco sigillato", "description": "Un esito sintetico riservato."}
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "table.wayfinder.archive",
+      "kind": "table",
+      "source": "wayfinder",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Archived trail", "description": "A synthetic table with historical coverage."},
+        "it": {"name": "Sentiero archiviato", "description": "Una tabella sintetica con intervallo storico."}
+      },
+      "data": {
+        "columns": ["Tiro", "Esito"],
+        "rows": [{"cells": ["Da 1 a 20", "Radura"], "roll": {"min": 1, "max": 20}}]
+      },
+      "relations": []
+    }
+  ]
+}

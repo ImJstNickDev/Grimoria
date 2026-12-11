@@ -71,6 +71,12 @@ Quando il Dungeon Master duplica una voce illustrata, la bozza conserva la prove
 
 La disponibilità per il Builder dipende dalle impostazioni di campagna e dall'autorizzazione del destinatario. La stessa autorizzazione vale per ricerca, dettagli, riferimenti RTDungeon, creature collegate a token VTT, risposte API, eventi e cache client. Il Platform Core risolve l’identità selettiva. La stessa autorizzazione può coprire classe, specie, background, illustrazione, identità dei PNG e proprietà segrete di oggetti. Una revoca interrompe gli accessi successivi.
 
+### Tabelle con esito da un totale fisico
+
+Il Compendium mostra le intestazioni complete e le note della fonte. Il Dungeon Master può inserire il totale ottenuto al tavolo nelle tabelle con profilo `physicalLookup` v1 e consultare la riga corrispondente nella revisione visualizzata. Se il totale cade in un intervallo privo di esito, la consultazione segnala l’assenza di una riga. Le celle con contenuto riservato seguono la proiezione autorizzata della voce. Il tavolo decide quale colonna, dado o variante usare quando la fonte richiede una scelta. L’esito consultato resta disponibile per l’applicazione delle conseguenze al tavolo.
+
+Nell’editor Homebrew l’opzione **Consulta per totale fisico** abilita i limiti di ogni riga. Lasciare un estremo vuoto per una soglia illimitata da quel lato. Gli estremi dichiarati sono inclusivi salvo selezione di **Escludi il minimo** o **Escludi il massimo**. La validazione rifiuta intervalli vuoti e sovrapposti. Le righe storiche con `roll` restano consultabili nel loro formato. [Fixture di esempio](../contracts/compendium/domains/table.fixture.json) · [Qualifica #471](https://github.com/ImJstNickDev/Grimoria/issues/471)
+
 ## Rules Engine e autorità del Dungeon Master
 
 La v0.4 applica le tre modalità alla classe armatura. Il Dungeon Master configura la campagna in **Impostazioni**. In manuale il tavolo inserisce la CA, in assistita il giocatore può accettare il valore suggerito, in automatica il motore applica il calcolo e il Dungeon Master può correggerlo. Un’eccezione a un prerequisito si concede a un talento preciso nella bozza. La motivazione e l’autore restano consultabili. Un’eccezione regolamentare richiede comunque accesso alla voce di catalogo interessata.

@@ -1,5 +1,7 @@
 #[path = "catalog_browse/manuals.rs"]
 mod manuals;
+#[path = "catalog_browse/physical_lookup.rs"]
+mod physical_lookup;
 
 use axum::{
     Router,

@@ -387,6 +387,11 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         .collect();
     if errors.is_empty() {
         check_semantics(data, path, &mut errors);
+        if kind == "table"
+            && let Err(issue) = crate::physical_lookup::PhysicalLookup::from_data(data, path)
+        {
+            errors.push(issue);
+        }
     }
     errors
 }

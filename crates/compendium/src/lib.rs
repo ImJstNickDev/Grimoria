@@ -7,6 +7,7 @@ pub mod hit_points;
 pub mod legacy;
 pub mod magic;
 mod model;
+pub mod physical_lookup;
 mod price_numbers;
 mod relations;
 pub mod rests;
