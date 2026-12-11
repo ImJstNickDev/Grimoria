@@ -22,6 +22,65 @@ pub(in crate::platform) struct CastCreatureEffect<'a> {
     pub whole_target_inside: bool,
 }
 
+pub(in crate::platform) struct CastAttackCreature {
+    pub id: Uuid,
+    pub name: String,
+    participant: Uuid,
+}
+
+impl CastAttackCreature {
+    pub(in crate::platform) fn matches_declared(&self, id: Uuid) -> bool {
+        self.id == id || self.participant == id
+    }
+}
+
+pub(in crate::platform) async fn visible_cast_attack_creatures(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    caster: Uuid,
+    owner: &game::GameActor,
+) -> Result<Vec<CastAttackCreature>> {
+    let Some(stored) = load(tx, campaign, None, false)
+        .await?
+        .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
+    else {
+        return Ok(Vec::new());
+    };
+    let viewer = projection::Viewer {
+        account: owner.account_id,
+        epoch: owner.membership_epoch,
+        character: caster,
+    };
+    let projected = projection::player(&stored, &viewer, &Default::default());
+    Ok(stored
+        .enc
+        .participants
+        .iter()
+        .filter_map(|row| {
+            if row["kind"] == "character" || row["dead"] == true {
+                return None;
+            }
+            let participant = uid(row, "id")?;
+            let presentation = uid(row, "presentationId").unwrap_or(participant);
+            let visible = projected["participants"]
+                .as_array()?
+                .iter()
+                .find(|visible| {
+                    uid(visible, "id").is_some_and(|id| id == participant || id == presentation)
+                })?;
+            if row["visibility"]["identity"] != true && visible["own"] != true {
+                return None;
+            }
+            Some(CastAttackCreature {
+                participant,
+                id: uid(visible, "id")?,
+                name: visible["name"].as_str()?.to_owned(),
+            })
+        })
+        .collect())
+}
+
 pub(in crate::platform) async fn cast_creature_effect_targets(
     tx: &mut Tx<'_>,
     campaign: Uuid,

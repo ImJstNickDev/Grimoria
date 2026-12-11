@@ -681,7 +681,10 @@ async fn shield_redirection_shares_reaction_authority_across_physical_and_magic_
         .bind(json!({"equipped":true,"attuned":true}))
         .execute(&db).await.unwrap();
     combat::apply(&f, &f.dm, "startEncounter", json!({
-        "title":"Prova","mode":"public","characters":[attacker.character,original.character,interceptor.character],"creatures":[]
+        "title":"Prova","mode":"public","characters":[attacker.character,original.character,interceptor.character],"creatures":[
+            {"name":"Sentinella esposta","kind":"enemy","maxHp":8,"quantity":1,"visibility":{"identity":true,"initiative":true,"health":true}},
+            {"name":"Sentinella velata","kind":"enemy","maxHp":8,"quantity":1,"visibility":{"identity":false,"initiative":true,"health":false}}
+        ]
     })).await;
     let view = combat::snapshot(&f, &f.dm).await;
     let participants = view["active"]["participants"].as_array().unwrap();
@@ -832,6 +835,94 @@ async fn shield_redirection_shares_reaction_authority_across_physical_and_magic_
         "{}",
         body(duplicate).await
     );
+
+    let visible = participants
+        .iter()
+        .find(|row| row["name"] == "Sentinella esposta")
+        .unwrap();
+    let hidden = participants
+        .iter()
+        .find(|row| row["name"] == "Sentinella velata")
+        .unwrap();
+    let prepared_attack = async |target: Value| {
+        let fresh = Uuid::new_v4();
+        sqlx::query("INSERT INTO grimoria.magic_casts
+           (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+           SELECT $1,campaign_id,character_id,membership_epoch,session_id,'confirmed',
+             jsonb_set(selection,'{targets}',$2),'{}',spell_release_id FROM grimoria.magic_casts WHERE id=$3")
+            .bind(fresh).bind(json!([target])).bind(cast).execute(&db).await.unwrap();
+        format!("{}/magic/{fresh}/attack-defense", f.base)
+    };
+    let unknown =
+        prepared_attack(json!({"kind":"description","text":"Una sentinella al tavolo"})).await;
+    let view = success(call(&f.app, &f.dm, Method::GET, &unknown, None).await).await;
+    assert_eq!(view["targets"][0]["kind"], "description");
+    assert_eq!(view["creatures"].as_array().unwrap().len(), 1);
+    assert_eq!(view["creatures"][0]["name"], "Sentinella esposta");
+    let attestation = |id: &Value| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedMembershipEpoch":options["membershipEpoch"],"expectedSessionId":session["id"],
+            "castRevision":1,"targetIndex":0,"attackMode":"ranged","attestedTarget":{"kind":"creature","id":id,"withinRange":true}
+        })
+    };
+    for guessed in [&hidden["id"], &hidden["presentationId"]] {
+        assert_eq!(
+            call(
+                &f.app,
+                &f.dm,
+                Method::POST,
+                &unknown,
+                Some(attestation(guessed))
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let mut unconfirmed = attestation(&view["creatures"][0]["id"]);
+    unconfirmed["attestedTarget"]["withinRange"] = json!(false);
+    assert_eq!(
+        call(&f.app, &f.dm, Method::POST, &unknown, Some(unconfirmed))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let bound = success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &unknown,
+            Some(attestation(&view["creatures"][0]["id"])),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(bound["target"]["name"], "Sentinella esposta");
+    assert_eq!(bound["castRevision"], 2);
+    let hidden_cast =
+        prepared_attack(json!({"kind":"creature","id":hidden["presentationId"]})).await;
+    let view = success(call(&f.app, &f.dm, Method::GET, &hidden_cast, None).await).await;
+    assert!(view["targets"].as_array().unwrap().is_empty());
+    let guess = call(&f.app, &f.dm, Method::POST, &hidden_cast, Some(magic(1))).await;
+    assert_eq!(guess.status(), StatusCode::NOT_FOUND);
+
+    let rows = combat::snapshot(&f, &f.dm).await["active"]["rows"]
+        .as_array()
+        .unwrap()
+        .len();
+    for _ in 0..rows {
+        combat::apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let known_cast =
+        prepared_attack(json!({"kind":"creature","id":visible["presentationId"]})).await;
+    let retargeted =
+        success(call(&f.app, &f.dm, Method::POST, &known_cast, Some(magic(1))).await).await;
+    assert_eq!(
+        retargeted["target"]["characterId"],
+        json!(interceptor.character)
+    );
+    assert_eq!(retargeted["contextualArmorClass"]["value"], 16.0);
 }
 
 #[sqlx::test(migrations = false)]

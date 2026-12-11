@@ -260,9 +260,12 @@ export function readCastForms(campaign: string, cast: string, target: CastEffect
 
 export type CastAttackDefenseOptions = {
   sessionId: string; membershipEpoch: string; castRevision: number;
-  targets: {index: number; characterId: string; name: string; redirected: boolean}[];
+  targets: ({index: number; name: string; redirected: boolean} &
+    ({kind: 'character'; characterId: string} | {kind: 'creature'; id: string} | {kind: 'description'}))[];
   candidates: {characterId: string; name: string}[];
+  creatures: {id: string; name: string}[];
 };
+export type AttestedCastTarget = {kind: 'character' | 'creature'; id: string; withinRange: boolean};
 
 function castAttackDefensePath(campaign: string, cast: string) {
   return `${campaignPath(campaign)}/magic/${encodeURIComponent(cast)}/attack-defense`;
@@ -274,12 +277,14 @@ export function readCastAttackDefense(campaign: string, cast: string, signal: Ab
 
 export function applyCastAttackDefense(campaign: string, cast: string, options: CastAttackDefenseOptions,
     targetIndex: number, attackMode: 'melee' | 'ranged', targetShieldHeld?: boolean,
-    redirect?: import('../../narrative/rolls').AttackRedirect) {
-  return api<{castRevision: number; target: {name: string}; contextualArmorClass?: {value: number; bonus: number}}>(
+    redirect?: import('../../narrative/rolls').AttackRedirect, attestedTarget?: AttestedCastTarget) {
+  return api<{castRevision: number; target: {name: string} &
+    ({kind: 'character'; characterId: string} | {kind: 'creature'; id: string});
+    contextualArmorClass?: {value: number; bonus: number}}>(
     castAttackDefensePath(campaign, cast), {method:'POST', body:{
       protocolVersion:1, commandId:crypto.randomUUID(), expectedMembershipEpoch:options.membershipEpoch,
       expectedSessionId:options.sessionId, castRevision:options.castRevision,
-      targetIndex, attackMode, targetShieldHeld, redirect,
+      targetIndex, attackMode, targetShieldHeld, redirect, attestedTarget,
     }});
 }
 

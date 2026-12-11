@@ -1,7 +1,8 @@
 use super::{consequences, *};
 use crate::platform::{
     builder::storage::attack_armor_context,
-    game::{equipment::attack_redirection, require_session},
+    combat::{CastAttackCreature, visible_cast_attack_creatures},
+    game::{enroll, equipment::attack_redirection, require_session},
 };
 use grimoria_compendium::rules::AttackMode;
 
@@ -34,11 +35,73 @@ async fn people(tx: &mut Tx<'_>, campaign: Uuid, caster: Uuid) -> Result<Vec<Per
     .bind(campaign).bind(caster).fetch_all(&mut **tx).await?)
 }
 
-fn target<'a>(selected: &Target, people: &'a [Person]) -> Option<&'a Person> {
-    let Target::Person { id } = selected else {
-        return None;
-    };
-    people.iter().find(|person| person.token == *id)
+#[derive(Clone, Copy)]
+enum Recipient<'a> {
+    Character(&'a Person),
+    Creature(&'a CastAttackCreature),
+}
+
+impl Recipient<'_> {
+    fn character_id(self) -> Option<Uuid> {
+        match self {
+            Self::Character(person) => Some(person.character_id),
+            Self::Creature(_) => None,
+        }
+    }
+
+    fn view(self) -> Value {
+        match self {
+            Self::Character(person) => {
+                json!({"kind":"character","characterId":person.character_id,"name":person.name})
+            }
+            Self::Creature(creature) => {
+                json!({"kind":"creature","id":creature.id,"name":creature.name})
+            }
+        }
+    }
+
+    fn selection(self) -> Target {
+        match self {
+            Self::Character(person) => Target::Person { id: person.token },
+            Self::Creature(creature) => Target::Creature { id: creature.id },
+        }
+    }
+}
+
+fn target<'a>(
+    selected: &Target,
+    people: &'a [Person],
+    creatures: &'a [CastAttackCreature],
+) -> Option<Recipient<'a>> {
+    match selected {
+        Target::Person { id } => people
+            .iter()
+            .find(|person| person.token == *id)
+            .map(Recipient::Character),
+        Target::Creature { id } => creatures
+            .iter()
+            .find(|creature| creature.matches_declared(*id))
+            .map(Recipient::Creature),
+        _ => None,
+    }
+}
+
+async fn creatures(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    cast: &consequences::Cast,
+) -> Result<Vec<CastAttackCreature>> {
+    if !cast
+        .selection
+        .targets
+        .iter()
+        .any(|target| matches!(target, Target::Creature { .. } | Target::Description { .. }))
+    {
+        return Ok(Vec::new());
+    }
+    let caster = enroll(tx, campaign, cast.owner, false).await?;
+    visible_cast_attack_creatures(tx, campaign, session, cast.character_id, &caster).await
 }
 
 async fn open(tx: &mut Tx<'_>, cast_id: Uuid, cast: &consequences::Cast) -> Result<bool> {
@@ -69,19 +132,43 @@ async fn view(
     let cast = consequences::read(&mut tx, campaign, cast_id, session).await?;
     let mut recipients = Vec::new();
     let mut candidates = Vec::new();
+    let mut visible_creatures = Vec::new();
     if open(&mut tx, cast_id, &cast).await? {
         candidates = people(&mut tx, campaign, cast.character_id).await?;
-        recipients = cast.selection.targets.iter().enumerate().filter_map(|(index, selected)| {
-            let person = target(selected, &candidates)?;
-            let redirected = cast.preview["redirectedAttackTargets"].as_array()
-                .is_some_and(|indexes| indexes.iter().any(|entry| entry.as_u64() == Some(index as u64)));
-            Some(json!({"index":index,"characterId":person.character_id,"name":person.name,"redirected":redirected}))
-        }).collect();
+        let creatures = creatures(&mut tx, campaign, session, &cast).await?;
+        visible_creatures = creatures
+            .iter()
+            .map(|creature| Recipient::Creature(creature).view())
+            .collect();
+        recipients = cast
+            .selection
+            .targets
+            .iter()
+            .enumerate()
+            .filter_map(|(index, selected)| {
+                let mut view = match selected {
+                    Target::Description { text } => {
+                        json!({"kind":"description","name":text})
+                    }
+                    _ => target(selected, &candidates, &creatures)?.view(),
+                };
+                let redirected = cast.preview["redirectedAttackTargets"]
+                    .as_array()
+                    .is_some_and(|indexes| {
+                        indexes
+                            .iter()
+                            .any(|entry| entry.as_u64() == Some(index as u64))
+                    });
+                view["index"] = json!(index);
+                view["redirected"] = json!(redirected);
+                Some(view)
+            })
+            .collect();
     }
     tx.commit().await?;
     Ok(Json(
         json!({"sessionId":session,"membershipEpoch":actor.membership_epoch,
-        "castRevision":cast.revision,"targets":recipients,"candidates":candidates}),
+        "castRevision":cast.revision,"targets":recipients,"candidates":candidates,"creatures":visible_creatures}),
     ))
 }
 
@@ -94,9 +181,32 @@ struct Apply {
     expected_session_id: Uuid,
     cast_revision: i32,
     target_index: usize,
+    attested_target: Option<AttestedTarget>,
     attack_mode: AttackMode,
     target_shield_held: Option<bool>,
     redirect: Option<attack_redirection::Declaration>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum AttestedTarget {
+    Character { id: Uuid, within_range: bool },
+    Creature { id: Uuid, within_range: bool },
+}
+
+impl AttestedTarget {
+    fn within_range(self) -> bool {
+        match self {
+            Self::Character { within_range, .. } | Self::Creature { within_range, .. } => {
+                within_range
+            }
+        }
+    }
 }
 
 async fn apply(
@@ -140,12 +250,38 @@ async fn apply(
         ));
     }
     let candidates = people(&mut tx, campaign, cast.character_id).await?;
+    let creatures = creatures(&mut tx, campaign, session, &cast).await?;
     let selected = cast
         .selection
         .targets
-        .get_mut(input.target_index)
+        .get(input.target_index)
         .ok_or_else(Problem::missing)?;
-    let original = target(selected, &candidates).ok_or_else(Problem::missing)?;
+    if input
+        .attested_target
+        .is_some_and(|target| !target.within_range())
+    {
+        return Err(Problem::bad(
+            "Attesta che il bersaglio rientra nella portata dell’incantesimo.",
+        ));
+    }
+    let original = match (selected, input.attested_target) {
+        (Target::Description { .. }, Some(AttestedTarget::Character { id, .. })) => candidates
+            .iter()
+            .find(|person| person.character_id == id)
+            .map(Recipient::Character),
+        (Target::Description { .. }, Some(AttestedTarget::Creature { id, .. })) => creatures
+            .iter()
+            .find(|creature| creature.id == id)
+            .map(Recipient::Creature),
+        (Target::Description { .. }, None) => {
+            return Err(Problem::bad(
+                "Attesta il bersaglio prima di risolvere l’attacco.",
+            ));
+        }
+        (_, Some(_)) => return Err(Problem::bad("Il lancio indica già un bersaglio specifico.")),
+        (_, None) => target(selected, &candidates, &creatures),
+    }
+    .ok_or_else(Problem::missing)?;
     let (defender, shield_held) = if let Some(redirect) = &input.redirect {
         let redirected = cast.preview["redirectedAttackTargets"]
             .as_array()
@@ -166,16 +302,30 @@ async fn apply(
         attack_redirection::apply(&mut tx, campaign, session, &actor, attack_redirection::Attack {
             mode: Some(input.attack_mode),
             attacker_id: cast.character_id,
-            original_character_id: Some(original.character_id),
-            original_target: json!({"characterId":original.character_id,"castId":cast_id,"targetIndex":input.target_index}),
+            original_character_id: original.character_id(),
+            original_target: json!({"target":original.view(),"castId":cast_id,"targetIndex":input.target_index}),
             command_id: meta.command_id,
         }, redirect).await?;
-        *selected = Target::Person {
-            id: interceptor.token,
-        };
         let mut indexes = redirected;
         indexes.push(json!(input.target_index));
         cast.preview["redirectedAttackTargets"] = json!(indexes);
+        (Recipient::Character(interceptor), Some(true))
+    } else {
+        (original, input.target_shield_held)
+    };
+    if input.attested_target.is_some() {
+        record_event(&mut tx, campaign, &actor, GameEvent {
+            kind: "magic.attack_target_attested",
+            session_id: Some(session),
+            character_id: None,
+            command_id: Some(meta.command_id),
+            before: json!({"castId":cast_id,"targetIndex":input.target_index,"_dmDetails":true}),
+            after: json!({"target":original.view(),"withinRange":true,"_dmDetails":true}),
+            disclosure: None,
+        }).await?;
+    }
+    if input.attested_target.is_some() || input.redirect.is_some() {
+        cast.selection.targets[input.target_index] = defender.selection();
         cast.revision = sqlx::query_scalar(
             "UPDATE grimoria.magic_casts SET selection=$2,preview=$3,revision=revision+1,updated_at=clock_timestamp()
              WHERE id=$1 RETURNING revision"
@@ -183,20 +333,22 @@ async fn apply(
         .bind(cast_id).bind(DbJson(&cast.selection.0)).bind(&cast.preview)
         .fetch_one(&mut *tx).await?;
         changed_for_character(&mut tx, campaign, cast.owner, "magic.changed").await?;
-        (interceptor, Some(true))
+    }
+    let armor = if let Some(character) = defender.character_id() {
+        attack_armor_context(
+            &mut tx,
+            campaign,
+            &actor,
+            character,
+            input.attack_mode,
+            shield_held,
+        )
+        .await?
     } else {
-        (original, input.target_shield_held)
+        None
     };
-    let armor = attack_armor_context(
-        &mut tx,
-        campaign,
-        &actor,
-        defender.character_id,
-        input.attack_mode,
-        shield_held,
-    )
-    .await?;
-    let done = json!({"castRevision":cast.revision,"target":defender,"contextualArmorClass":armor});
+    let done =
+        json!({"castRevision":cast.revision,"target":defender.view(),"contextualArmorClass":armor});
     complete(&mut tx, campaign, &actor, &meta, &done).await?;
     tx.commit().await?;
     Ok(Json(done))
