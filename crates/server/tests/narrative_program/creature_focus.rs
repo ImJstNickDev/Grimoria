@@ -163,7 +163,7 @@ async fn creature_focus_keeps_instance_rules_dependencies_and_physical_responses
     let start_guide = command(
         &snapshot(&f, &f.dm).await,
         "startCreatureConcentration",
-        declaration(&guide, Value::Null, SPELL_A),
+        declaration(&guide, Value::Null, SPELL_B),
     );
     assert_eq!(send(&f, &f.dm, &start_guide).await.status(), StatusCode::OK);
     let guide_focus =
