@@ -88,8 +88,8 @@ export type CreatureActionView = {
   visit: number | null;
   recharge: { id: string; name: string; minimum: number; ready: boolean; lastRoll: number | null; canRoll: boolean; canUse: boolean }[];
   legendary: {
-    maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null;
-    actions: { id: string; name: string; cost: number; canUse: boolean }[];
+    maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
+    actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean }[];
   } | null;
 };
 export type HelpScope = { kind: 'task'; task: string } | { kind: 'skill'; stat: string }
