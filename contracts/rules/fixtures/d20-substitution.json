@@ -1,0 +1,33 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.pending-d20",
+    "name": "Pending d20",
+    "version": "1.0.0",
+    "languages": ["en"],
+    "sources": [{"id":"pending-d20","name":"Pending d20","family":"demo","edition":"system"}],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "feature.pending-d20.recorded-signs",
+      "kind": "feature",
+      "source": "pending-d20",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Recorded Signs","description":"An original synthetic roll replacement pool."}},
+      "data": {"d20Substitution":{"version":1,"kind":"pool","count":2,"rollKinds":["abilityCheck","savingThrow","attackRoll"],"targets":"selfOrVisibleCreature","limit":"oncePerTurn","recovery":"longRest"}},
+      "relations": []
+    },
+    {
+      "id": "feature.pending-d20.additional-sign",
+      "kind": "feature",
+      "source": "pending-d20",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Additional Sign","description":"An original upgrade of the Recorded Signs pool."}},
+      "data": {"d20Substitution":{"version":1,"kind":"increasePool","source":{"target":"feature.pending-d20.recorded-signs"},"count":3}},
+      "relations": []
+    }
+  ]
+}

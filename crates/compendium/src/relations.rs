@@ -67,17 +67,13 @@ pub fn validate_relations(
     pack: &Pack,
     dependency_entries: &BTreeMap<String, String>,
 ) -> Vec<ValidationError> {
-    let local: BTreeMap<_, _> = pack
-        .entries
-        .iter()
-        .map(|e| (e.id.as_str(), e.kind.as_str()))
-        .collect();
+    let local: BTreeMap<_, _> = pack.entries.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut errors = Vec::new();
     for (index, entry) in pack.entries.iter().enumerate() {
         let mut resolve = |target: &str, path: String| {
             let actual = local
                 .get(target)
-                .copied()
+                .map(|entry| entry.kind.as_str())
                 .or_else(|| dependency_entries.get(target).map(String::as_str));
             match actual {
                 None => errors.push(ValidationError::new(
@@ -103,6 +99,20 @@ pub fn validate_relations(
         }
         for (path, target) in domain_schema::references(&entry.data) {
             resolve(&target, format!("/entries/{index}/data{path}"));
+        }
+        let profile = &entry.data["d20Substitution"];
+        if profile["kind"] == "increasePool"
+            && let Some(base) = profile["source"]["target"]
+                .as_str()
+                .and_then(|id| local.get(id))
+            && (base.data["d20Substitution"]["kind"] != "pool"
+                || base.data["d20Substitution"]["count"].as_u64() >= profile["count"].as_u64())
+        {
+            errors.push(ValidationError::new(
+                format!("/entries/{index}/data/d20Substitution/source/target"),
+                "invalid_d20_substitution_upgrade",
+                "Il privilegio deve aumentare il numero di risultati della riserva indicata.",
+            ));
         }
     }
     errors

@@ -137,6 +137,10 @@ Un incantesimo istantaneo a contatto senza concentrazione può dichiarare `spell
 
 La dichiarazione può coesistere con `removesItemCurses` sullo stesso incantesimo. Il Dungeon Master seleziona una sola conseguenza per ciascun lancio confermato. I pack v1 senza queste dichiarazioni continuano a usare i propri profili.
 
+### D20 registrati e sostituiti prima del tiro
+
+In `feature.data.d20Substitution`, il profilo `pool` versione 1 dichiara quanti d20 naturali registrare a fine riposo lungo e quali tiri sono ammessi fra `abilityCheck`, `savingThrow` e `attackRoll`. Il campo `targets` permette l’uso sul titolare o anche su una creatura che vede. Il profilo `increasePool` rimanda con `source.target` alla riserva da aumentare. Il motore verifica l’acquisizione e la revisione fissata di entrambe le fonti e usa il numero maggiore per la stessa riserva. [Esempio sintetico importabile](../rules/fixtures/d20-substitution.json)
+
 ### Creature evocate
 
 `data.summon` versione 1 è disponibile per incantesimi e oggetti magici. `statBlock` identifica un blocco `creature` o `npc` tramite `packId`, `packVersion`, `entryId` e `revision`. Il blocco deve essere presente nel catalogo adottato dalla campagna. Questo riferimento operativo può essere opzionale per il catalogo e resta vincolato alla versione dichiarata. Combat conserva lo snapshot e il riferimento effettivo di ciascuna partecipazione.

@@ -10,6 +10,8 @@ mod combat_summons;
 mod combat_visibility;
 #[path = "narrative_program/creature_focus.rs"]
 mod creature_focus;
+#[path = "narrative_program/d20_substitution.rs"]
+mod d20_substitution;
 #[path = "narrative_program/engine.rs"]
 mod engine;
 #[path = "narrative_program/interactions.rs"]

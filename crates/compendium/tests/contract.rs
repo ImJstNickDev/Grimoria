@@ -1,4 +1,28 @@
 use grimoria_compendium::{parse_pack, validate_relations};
+
+#[test]
+fn a_d20_substitution_upgrade_increases_an_exact_pool() {
+    let data: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../contracts/rules/fixtures/d20-substitution.json"
+    ))
+    .unwrap();
+    let pack = parse_pack(&data).expect("importable d20 profiles");
+    assert!(validate_relations(&pack, &std::collections::BTreeMap::new()).is_empty());
+
+    let mut invalid_count = data.clone();
+    invalid_count["entries"][1]["data"]["d20Substitution"]["count"] = serde_json::json!(2);
+    let pack = parse_pack(&invalid_count).expect("count is valid within its own field");
+    assert!(
+        validate_relations(&pack, &std::collections::BTreeMap::new())
+            .iter()
+            .any(|error| error.code == "invalid_d20_substitution_upgrade")
+    );
+
+    let mut wrong_edition_shape = data;
+    wrong_edition_shape["entries"][0]["data"]["d20Substitution"]["rollKinds"] =
+        serde_json::json!(["custom"]);
+    assert!(parse_pack(&wrong_edition_shape).is_err());
+}
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
