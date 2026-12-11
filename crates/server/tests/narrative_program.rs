@@ -10,10 +10,10 @@ mod combat_visibility;
 mod engine;
 #[path = "narrative_program/interactions.rs"]
 mod interactions;
-#[path = "narrative_program/physical_attack.rs"]
-mod physical_attack;
 #[path = "narrative_program/permissions.rs"]
 mod permissions;
+#[path = "narrative_program/physical_attack.rs"]
+mod physical_attack;
 #[path = "narrative_program/playback.rs"]
 mod playback;
 #[path = "narrative_program/rest_choice.rs"]

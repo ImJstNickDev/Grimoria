@@ -61,7 +61,9 @@ pub(in super::super) async fn attuned_sources(
         if bound.contains(&item.id)
             && item.runtime["attuned"] == true
             && !crate::platform::game::effects::suppression::item_suppressed(
-                &sheet.state, item.id, &item.definition,
+                &sheet.state,
+                item.id,
+                &item.definition,
             )?
             && visible_book(tx, campaign, actor, item).await?
         {
@@ -127,7 +129,9 @@ async fn options(
         || !held(item)
         || !declared(&item.definition)
         || crate::platform::game::effects::suppression::item_suppressed(
-            &sheet.state, item.id, &item.definition,
+            &sheet.state,
+            item.id,
+            &item.definition,
         )?
         || rule["minutes"] != 1
         || rule["charges"] != 1
