@@ -1062,7 +1062,7 @@
           "type": "object",
           "properties": {
             "kind": {
-              "const": "gamingSet"
+              "enum": ["gamingSet", "equipmentFromProficiency"]
             },
             "fromChoice": {
               "type": "string",
