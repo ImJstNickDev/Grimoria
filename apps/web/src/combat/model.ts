@@ -104,6 +104,14 @@ export type CombatParticipant = {
   sheetRevision?: number;
   controller?: string;
   own?: boolean;
+  actionRevision?: number;
+  summonId?: string;
+  summoner?: string;
+  summonCanDismiss?: boolean;
+  summonControlLost?: boolean;
+  summonPlacement?: string;
+  sharesControllerLanguages?: boolean;
+  summonDurationMinutes?: number;
   turnActive?: boolean;
   rowId: string | null;
   visibility?: Visibility;

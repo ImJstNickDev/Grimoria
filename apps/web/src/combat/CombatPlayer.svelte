@@ -8,6 +8,7 @@
   import Icon from '../ui/Icon.svelte';
   import CombatPools from './CombatPools.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import SummonLifecycle from './SummonLifecycle.svelte';
   import { currentTurnNotice } from './presentation';
   import type { CombatSession } from './session.svelte';
   import './combat.css';
@@ -139,6 +140,9 @@
         {/if}
         {#key participant.id}
           {#if !suppressed}<CombatPools {participant} {session} onDialog={open => dialogActor = open ? participant?.id : undefined} />{/if}
+          {#if !suppressed && participant.summonCanDismiss}
+            <SummonLifecycle {participant} participants={own} {session} isDm={false} />
+          {/if}
         {/key}
         {#each participant.help ?? [] as help (help.id)}
           <div class="cb-actions">

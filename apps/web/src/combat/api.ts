@@ -23,6 +23,27 @@ export function readEncounter(campaignId: string, encounterId: string, signal: A
   return api<Encounter>(combatPath(campaignId) + '/' + encodeURIComponent(encounterId), { signal });
 }
 
+type SummonSource = {
+  characterId: string;
+  name: string;
+  rangeFeet: number;
+  initiative: 'independent' | 'withController' | 'afterController';
+};
+export type SummonItem = SummonSource & {
+  itemId: string;
+  itemRevision: number;
+  ready: boolean;
+  dawnPending: boolean;
+  dawnOccurrence: number | null;
+  requiresProperty: boolean;
+  propertyPresent: boolean;
+};
+export type SummonCast = SummonSource & { castId: string; castRevision: number };
+
+export function readSummons(campaignId: string, signal: AbortSignal) {
+  return api<{ items: SummonItem[]; casts: SummonCast[] }>(`${combatPath(campaignId)}/summons`, { signal });
+}
+
 export function postCombat(campaignId: string, command: Command) {
   return api<{ id: string; revision: number }>(`${combatPath(campaignId)}/commands`, { method: 'POST', body: command });
 }

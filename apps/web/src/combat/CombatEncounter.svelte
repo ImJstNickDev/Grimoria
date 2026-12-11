@@ -10,6 +10,7 @@
   import CombatDetails from './CombatDetails.svelte';
   import CombatLog from './CombatLog.svelte';
   import CombatRolls from './CombatRolls.svelte';
+  import CombatSummons from './CombatSummons.svelte';
   import CreatureFields from './CreatureFields.svelte';
   import CreaturePicker from './CreaturePicker.svelte';
   import { combatModes, combatPhases, creatureKinds, defaultVisibility, visibilityLabels,
@@ -68,7 +69,7 @@
     || (activeRow?.members[0] && participants.get(activeRow.members[0])) || encounter.participants[0]);
   const target = $derived(targetId ? participants.get(targetId) : undefined);
   const gatheredCreatures = $derived(returning?.participants.filter(participant => participant.kind !== 'character'
-    && !participants.has(participant.id)) ?? []);
+    && !participant.summonId && !participants.has(participant.id)) ?? []);
   const running = $derived(encounter.phase === 'running');
   const rollId = $derived(encounter.rollId);
   const writing = $derived(session.busy || session.uncertain);
@@ -165,6 +166,7 @@
         <Icon name={encounter.mode === 'hidden' ? 'eye-off' : 'eye'} size={18} /> {combatModes[encounter.mode]}
       </button>
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('reinforce')}><Icon name="plus" size={18} /> Rinforzi</button>
+      {#if compendiumAvailable}<CombatSummons {campaignId} {encounter} {session} />{/if}
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('conclude')}>Concludi</button>
     </div>
   </header>
@@ -280,10 +282,12 @@
               <button class="shell-button" type="button" disabled={writing} onclick={() => open('visibility')}>Visibilità</button>
               {#if selected.kind !== 'character'}
                 <button class="shell-button" type="button" disabled={writing} onclick={() => open('rename')}>Rinomina</button>
-                <button class="shell-button" type="button" disabled={writing} onclick={() => open('control')}>Controllore</button>
+                {#if !selected.summonControlLost}<button class="shell-button" type="button" disabled={writing} onclick={() => open('control')}>Controllore</button>{/if}
               {/if}
-              {#if selected.kind !== 'character'}<button class="shell-button" type="button" disabled={writing} onclick={() => open('regroup')}>Modifica gruppo</button>{/if}
-              <button class="shell-button" type="button" disabled={writing} onclick={() => open('remove')}>Rimuovi dall’incontro</button>
+              {#if !selected.summonId}
+                {#if selected.kind !== 'character'}<button class="shell-button" type="button" disabled={writing} onclick={() => open('regroup')}>Modifica gruppo</button>{/if}
+                <button class="shell-button" type="button" disabled={writing} onclick={() => open('remove')}>Rimuovi dall’incontro</button>
+              {/if}
             </div>
           </details>
         </div>
