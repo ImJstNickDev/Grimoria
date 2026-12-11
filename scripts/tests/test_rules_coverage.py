@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from pathlib import Path
 import sys
 import tempfile
@@ -302,6 +303,27 @@ class RulesCoverageTests(unittest.TestCase):
         report = self.audit()
         self.assertEqual(report["scope"]["eligibleCensusedObligations"], 0)
         self.assertEqual(report["obligations"][0]["level"], "L4")
+
+    def test_parity_projection_counts_only_applicable_l4_and_hashes_the_sorted_lock(self):
+        report = self.audit()
+        original_pack = report["packs"][0]
+        earlier_pack = {**original_pack, "id": "test.annex", "sha256": "1" * 64}
+        report["packs"].append(earlier_pack)
+        expected = [{
+            "id": row["id"], "version": row["version"], "sha256": row["sha256"],
+        } for row in (earlier_pack, original_pack)]
+        lock_bytes = (json.dumps(expected, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        legacy = coverage.public_summary(report)
+        self.assertNotIn("lockSha256", legacy)
+        self.assertNotIn("eligibleL4", legacy["scope"])
+        parity = coverage.public_summary(report, parity=True)
+        self.assertEqual(parity["scope"]["eligibleL4"], 1)
+        self.assertEqual(parity["lockSha256"], sha256(lock_bytes).hexdigest())
+
+        report["obligations"][0]["mode"] = "not-applicable"
+        parity = coverage.public_summary(report, parity=True)
+        self.assertEqual(parity["levels"]["L4"], 1)
+        self.assertEqual(parity["scope"]["eligibleL4"], 0)
 
     def test_structured_data_is_a_separate_gate(self):
         self.pack["entries"][0]["data"] = {}

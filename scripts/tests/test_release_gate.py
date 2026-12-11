@@ -3,8 +3,10 @@ import json
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
-from scripts.release_gate import GateError, GitHub, select_candidate
+from scripts.release_gate import PARITY_AGGREGATE, GateError, GitHub, read_candidate_coverage, select_candidate
 
 REPO = "ImJstNickDev/Grimoria"
 FIRST = "a" * 40
@@ -12,8 +14,43 @@ LAST = "b" * 40
 LATER = "c" * 40
 OTHER = "d" * 40
 HEAD = "e" * 40
+PARITY_TAG = "v0.5.11"
+LOCK = "1" * 64
+AUDIT = "2" * 64
+BINARY = "3" * 64
+EVIDENCE = "4" * 64
 CREATED = "2026-10-01T10:00:00Z"
 MERGED = "2026-10-01T12:00:00Z"
+
+
+def parity_aggregate():
+    return {
+        "schemaVersion": 1,
+        "lockSha256": LOCK,
+        "scope": {"mechanicalDenominator": 3, "eligibleCensusedObligations": 3, "censusedObligations": 4,
+                  "eligibleL4": 3, "uncensused": 0, "unverified": 0},
+        "inventory": {"packs": 14, "releases": 14, "entries": 25},
+        "entityReviews": {"reviewed": 20, "consultative": 5, "unreviewed": 0, "stale": 0},
+        "legacyRegister": {"reviewed": 41, "out-of-scope": 10, "partly-linked": 0, "unreconciled": 0},
+        "modes": {"automatic": 1, "interactive": 1, "assisted": 1, "manual-uncovered": 0, "not-applicable": 1},
+        "levels": {"L0": 1, "L1": 0, "L2": 0, "L3": 0, "L4": 3},
+        "missingProofObligations": 0,
+        "backlog": dict.fromkeys(("dependency", "integration", "legacyUnreconciled", "platform", "qualification", "regression"), 0)
+        | {"content": dict.fromkeys(("acquisition", "activation", "conditions", "durations",
+                                     "modifiers", "movement", "resources", "rolls"), 0)},
+    }
+
+
+def parity_attestation(payload):
+    return {
+        "schemaVersion": 1, "tag": PARITY_TAG, "candidateSha": LAST,
+        "aggregateSha256": hashlib.sha256(payload).hexdigest(),
+        "lockSha256": LOCK,
+        "qualification": {"candidateSha": LAST, "lockSha256": LOCK,
+                          "binarySha256": BINARY, "evidenceSha256": EVIDENCE},
+        "audit": {"candidateSha": LAST, "lockSha256": LOCK, "evidenceSha256": EVIDENCE,
+                  "reportSha256": AUDIT, "replaySha256": AUDIT},
+    }
 
 
 def issue(number, sha):
@@ -155,6 +192,99 @@ class ReleaseGateTests(unittest.TestCase):
         self.github.members[1].reverse()
         self.history.insert(0, HEAD)
         self.assertEqual(self.select(), result)
+
+    def test_v0511_requires_coverage_in_exact_candidate_even_for_resume(self):
+        self.github.versions[0]["title"] = PARITY_TAG
+        with self.assertRaisesRegex(GateError, "Manca l’attestazione"):
+            self.select()
+        payload = json.dumps(parity_aggregate()).encode()
+        approval = json.dumps(parity_attestation(payload))
+        with patch("scripts.release_gate.read_candidate_coverage", return_value=payload) as reader:
+            candidate = self.select(parity_attestation=approval)
+            self.assertEqual(candidate.sha, LAST)
+            reader.assert_called_once_with(LAST)
+            revalidated = self.select(expected_tag=PARITY_TAG, expected_sha=LAST, parity_attestation=approval)
+            self.assertEqual(revalidated, candidate)
+        self.publish_previous(PARITY_TAG, LAST)
+        with self.assertRaisesRegex(GateError, "Manca l’attestazione"):
+            self.select(resume_tag=PARITY_TAG)
+        with patch("scripts.release_gate.read_candidate_coverage", return_value=payload):
+            self.assertTrue(self.select(resume_tag=PARITY_TAG, parity_attestation=approval).published)
+
+    def test_exact_v0511_candidate_blob_is_read_from_git(self):
+        with patch("scripts.release_gate.subprocess.check_output", return_value=b"aggregate") as command:
+            self.assertEqual(read_candidate_coverage(LAST), b"aggregate")
+            self.assertEqual(command.call_args.args[0], ["git", "show", f"{LAST}:{PARITY_AGGREGATE}"])
+
+    def test_v0511_rejects_the_z8_public_aggregate(self):
+        self.github.versions[0]["title"] = PARITY_TAG
+        payload = (Path(__file__).resolve().parents[2] / "contracts/rules/coverage-v0510.aggregate.json").read_bytes()
+        with patch("scripts.release_gate.read_candidate_coverage", return_value=payload):
+            with self.assertRaisesRegex(GateError, "denominatore meccanico verificato"):
+                self.select(parity_attestation=json.dumps(parity_attestation(payload)))
+
+    def test_v0511_rejects_incomplete_aggregate_even_with_matching_digest(self):
+        self.github.versions[0]["title"] = PARITY_TAG
+        for section, key, value in (
+            ("scope", "mechanicalDenominator", None),
+            ("scope", "mechanicalDenominator", 5),
+            ("scope", "uncensused", 1),
+            ("scope", "unverified", 1),
+            ("scope", "eligibleL4", 2),
+            ("scope", "eligibleL4", True),
+            ("inventory", "packs", 13),
+            ("entityReviews", "unreviewed", 1),
+            ("entityReviews", "stale", 1),
+            ("entityReviews", "reviewed", 19),
+            ("legacyRegister", "partly-linked", 1),
+            ("legacyRegister", "unreconciled", 1),
+            ("legacyRegister", "reviewed", 40),
+            ("modes", "manual-uncovered", 1),
+            ("levels", "L4", 2),
+            ("backlog", "regression", 1),
+            ("backlog", "dependency", 1),
+        ):
+            with self.subTest(section=section, key=key, value=value):
+                aggregate = parity_aggregate()
+                aggregate[section][key] = value
+                payload = json.dumps(aggregate).encode()
+                with patch("scripts.release_gate.read_candidate_coverage", return_value=payload):
+                    with self.assertRaises(GateError):
+                        self.select(parity_attestation=json.dumps(parity_attestation(payload)))
+
+    def test_v0511_allows_an_inapplicable_obligation_with_or_without_L4(self):
+        self.github.versions[0]["title"] = PARITY_TAG
+        for qualified_inapplicable in (0, 1):
+            with self.subTest(qualified_inapplicable=qualified_inapplicable):
+                aggregate = parity_aggregate()
+                aggregate["levels"].update(L0=1 - qualified_inapplicable, L4=3 + qualified_inapplicable)
+                payload = json.dumps(aggregate).encode()
+                with patch("scripts.release_gate.read_candidate_coverage", return_value=payload):
+                    self.assertEqual(self.select(parity_attestation=json.dumps(parity_attestation(payload))).sha, LAST)
+
+    def test_v0511_rejects_stale_candidate_lock_evidence_or_digest(self):
+        self.github.versions[0]["title"] = PARITY_TAG
+        payload = json.dumps(parity_aggregate()).encode()
+        for section, key, value in (
+            (None, "candidateSha", LATER),
+            (None, "aggregateSha256", "5" * 64),
+            (None, "lockSha256", "5" * 64),
+            ("qualification", "candidateSha", FIRST),
+            ("qualification", "lockSha256", "5" * 64),
+            ("qualification", "binarySha256", ""),
+            ("qualification", "evidenceSha256", "5" * 64),
+            ("audit", "candidateSha", FIRST),
+            ("audit", "lockSha256", "5" * 64),
+            ("audit", "evidenceSha256", None),
+            ("audit", "replaySha256", "5" * 64),
+        ):
+            with self.subTest(section=section, key=key):
+                approval = parity_attestation(payload)
+                target = approval[section] if section else approval
+                target[key] = value
+                with patch("scripts.release_gate.read_candidate_coverage", return_value=payload):
+                    with self.assertRaises(GateError):
+                        self.select(parity_attestation=json.dumps(approval))
 
     def test_open_milestone_is_ineligible(self):
         self.github.versions[0]["open"]["totalCount"] = 1

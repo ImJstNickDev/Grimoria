@@ -5,7 +5,7 @@ import argparse
 from base64 import b64encode
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 import re
@@ -222,9 +222,9 @@ def pack_summary(key, pack):
     }
 
 
-def public_summary(report):
+def public_summary(report, *, parity=False):
     scope, packs, obligations = (report[key] for key in ("scope", "packs", "obligations"))
-    return {
+    summary = {
         "schemaVersion": 1,
         "inventory": {
             "packs": len({pack["id"] for pack in packs}),
@@ -251,6 +251,14 @@ def public_summary(report):
                            for status in ("reviewed", "partly-linked", "unreconciled", "out-of-scope")},
         "backlog": report["backlog"],
     }
+    if parity:
+        # Use the UTF-8 bytes from json_text (sorted keys, two-space indent and a final LF).
+        lock = [{key: row[key] for key in ("id", "version", "sha256")}
+                for row in sorted(packs, key=lambda row: (row["id"], row["version"]))]
+        summary["lockSha256"] = sha256(json_text(lock).encode("utf-8")).hexdigest()
+        summary["scope"]["eligibleL4"] = sum(row["level"] == "L4" and row["mode"] != "not-applicable"
+                                            for row in obligations)
+    return summary
 
 
 def dashboard(current, history):
@@ -293,6 +301,7 @@ def main():
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--dashboard", type=Path)
     parser.add_argument("--history", type=Path, action="append", default=[])
+    parser.add_argument("--parity-summary", action="store_true", help="Include the lock digest and eligible L4 count")
     parser.add_argument("--render-report", type=Path, help="Build the dashboard from a previously verified report")
     args = parser.parse_args()
 
@@ -311,7 +320,7 @@ def main():
     validate_packs(args.cli.resolve(), packs)
     report = audit(packs, read(args.configuration), read(args.proofs), args.artifact_root)
     args.report.write_text(json_text(report), encoding="utf-8")
-    args.summary.write_text(json_text(public_summary(report)), encoding="utf-8")
+    args.summary.write_text(json_text(public_summary(report, parity=args.parity_summary)), encoding="utf-8")
     if args.dashboard:
         args.dashboard.write_text(dashboard(report, [read(path) for path in args.history]), encoding="utf-8")
 
