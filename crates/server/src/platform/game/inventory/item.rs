@@ -441,7 +441,7 @@ pub(super) async fn load(tx: &mut Tx<'_>, campaign: Uuid, id: Uuid) -> Result<It
     .ok_or_else(Problem::missing)
 }
 
-pub(super) async fn owned(
+pub(in crate::platform) async fn owned(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     character: Uuid,

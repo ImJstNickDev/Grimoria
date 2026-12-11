@@ -28,7 +28,7 @@ mod reward;
 mod secret;
 mod wallet;
 
-pub(in crate::platform) use item::{Field, Item, items};
+pub(in crate::platform) use item::{Field, Item, items, owned};
 pub(in crate::platform) use reward::{
     InventoryReward, grant_narrative_reward, validate_reward_references,
 };

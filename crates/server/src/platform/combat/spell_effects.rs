@@ -182,6 +182,7 @@ pub(in crate::platform) async fn retire_concentration(
     concentration: Uuid,
     at_start: bool,
 ) -> Result<()> {
+    summons::concentration_ended(tx, campaign, concentration, at_start).await?;
     let links: Vec<(Uuid, Uuid, Option<Value>)> = sqlx::query_as(
         "SELECT effect_id,participant_id,potential_consequence FROM grimoria.magic_cast_creature_effects
          WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL",

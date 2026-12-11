@@ -121,6 +121,9 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                     item["characterId"] = json!(v.character);
                 } else {
                     item["controller"] = json!(v.character);
+                    if p["summonCanDismiss"] == true {
+                        item["summonCanDismiss"] = json!(true);
+                    }
                 }
                 // Used for comparison; replaced by computed economy on reads.
                 item["actionRevision"] = json!(rules::action_revision(p));

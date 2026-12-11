@@ -3623,6 +3623,9 @@
         "magicSuppression": {
           "$ref": "#/$defs/magicSuppression"
         },
+        "summon": {
+          "$ref": "#/$defs/summon"
+        },
         "level": {
           "type": "integer",
           "minimum": 0,
@@ -4318,6 +4321,9 @@
     "magic-item": {
       "type": "object",
       "properties": {
+        "summon": {
+          "$ref": "#/$defs/summon"
+        },
         "cost": {
           "$ref": "#/$defs/cost"
         },
@@ -4463,6 +4469,165 @@
       },
       "additionalProperties": false
     },
+      "summon": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "statBlock": {
+            "type": "object",
+            "properties": {
+              "packId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$"
+              },
+              "packVersion": {
+                "type": "string",
+                "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
+              },
+              "entryId": {
+                "type": "string",
+                "pattern": "^(creature|npc)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "packId",
+              "packVersion",
+              "entryId",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          "initiative": {
+            "enum": [
+              "independent",
+              "withController",
+              "afterController"
+            ]
+          },
+          "maxActive": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "rangeFeet": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 52800
+          },
+          "endsAtZero": {
+            "type": "boolean"
+          },
+          "endsOnDeath": {
+            "type": "boolean"
+          },
+          "durationMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          },
+          "dismissAction": {
+            "enum": [
+              "action",
+              "bonusAction",
+              "free"
+            ]
+          },
+          "concentrationEnd": {
+            "enum": [
+              "dismiss",
+              "loseControl",
+              "keepControl"
+            ]
+          },
+          "itemActivation": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "enum": [
+                  "action",
+                  "bonusAction",
+                  "free"
+                ]
+              },
+              "requiresEquipped": {
+                "type": "boolean"
+              },
+              "instanceProperty": {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "limitPerCreator": {
+                "type": "boolean"
+              },
+              "recoverAtDawn": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          "variations": {
+            "type": "object",
+            "properties": {
+              "creatureType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "alignment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "sharesControllerLanguages": {
+                "type": "boolean"
+              },
+              "actionDescriptions": {
+                "type": "array",
+                "maxItems": 24,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8000
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "description"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "version",
+          "statBlock",
+          "initiative",
+          "rangeFeet"
+        ],
+        "additionalProperties": false
+      },
     "abilityText": {
       "type": "object",
       "properties": {

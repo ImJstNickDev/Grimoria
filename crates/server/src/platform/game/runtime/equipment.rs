@@ -103,7 +103,7 @@ fn healing_formula(definition: &Value) -> Option<HealingRoll> {
     })
 }
 
-fn attunement_required(definition: &Value) -> bool {
+pub(in crate::platform) fn attunement_required(definition: &Value) -> bool {
     let data = &definition["mechanics"]["data"];
     data["attunement"] == true
         || data["attunementRequirement"].is_string()
@@ -111,8 +111,12 @@ fn attunement_required(definition: &Value) -> bool {
 }
 
 pub(in crate::platform::game) fn requires_instance(definition: &Value, runtime: &Value) -> bool {
-    attunement_required(definition) || !runtime["charges"].is_null()
+    attunement_required(definition)
+        || !runtime["charges"].is_null()
+        || definition.pointer("/mechanics/data/summon").is_some()
 }
+
+pub(in crate::platform) use attunement::meets_stored_requirement;
 
 async fn save_runtime(tx: &mut Tx<'_>, campaign: Uuid, item: Uuid, runtime: &Value) -> Result<()> {
     sqlx::query("UPDATE grimoria.inventory_items SET runtime=$3, revision=revision+1 WHERE campaign_id=$1 AND id=$2")

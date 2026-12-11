@@ -10,6 +10,7 @@ mod model;
 mod projection;
 mod rules;
 mod spell_effects;
+mod summons;
 pub(in crate::platform) mod suppression;
 mod turns;
 
@@ -36,6 +37,10 @@ pub(in crate::platform) use spell_effects::{
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/api/v1/campaigns/{campaign}/combat", get(snapshot))
+        .route(
+            "/api/v1/campaigns/{campaign}/combat/summons",
+            get(summons::options),
+        )
         .route(
             "/api/v1/campaigns/{campaign}/combat/commands",
             post(command),
@@ -195,6 +200,7 @@ async fn load_inner(
         && stored.enc.phase != Phase::Concluded
     {
         spell_effects::reconcile(tx, campaign, stored).await?;
+        summons::reconcile(tx, campaign, stored).await?;
         if reconcile_suppression {
             suppression::reconcile(tx, campaign, stored).await?;
         }
@@ -314,7 +320,7 @@ async fn command(
     runtime_timing::command("received", c.command_id, None);
     let (mut tx, actor) = game::begin_mechanics(&db, &h, campaign).await?;
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
-    if !actor.is_dm && !matches!(c.kind.as_str(), "economy" | "withdrawHelp") {
+    if !actor.is_dm && !matches!(c.kind.as_str(), "economy" | "withdrawHelp" | "dismissSummon") {
         return Err(Problem::forbidden());
     }
     let session = game::require_session(&mut tx, campaign, c.expected_session_id).await?;
@@ -337,8 +343,19 @@ async fn command(
             | "remove"
             | "conclude"
             | "magicSuppression"
+            | "summon"
+            | "dismissSummon"
+            | "expireSummon"
+            | "creatureHp"
+            | "creatureLife"
     ) {
         game::concentration::lock(&mut tx, campaign).await?;
+    }
+    if matches!(
+        c.kind.as_str(),
+        "summon" | "attestSummonProperty" | "recoverSummon"
+    ) {
+        game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     }
     let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
     let new = c.kind == "startEncounter";

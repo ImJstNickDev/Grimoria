@@ -1,0 +1,116 @@
+//! Data for a creature granted by a pinned spell or item property.
+use crate::builder::EntryRef;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    Action,
+    BonusAction,
+    Free,
+}
+
+impl Action {
+    pub fn pool(self) -> Option<&'static str> {
+        match self {
+            Self::Action => Some("action"),
+            Self::BonusAction => Some("bonusAction"),
+            Self::Free => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Initiative {
+    Independent,
+    WithController,
+    AfterController,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConcentrationEnd {
+    Dismiss,
+    LoseControl,
+    KeepControl,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Variations {
+    pub creature_type: Option<String>,
+    pub alignment: Option<String>,
+    #[serde(default)]
+    pub shares_controller_languages: bool,
+    #[serde(default)]
+    pub action_descriptions: Vec<ActionDescription>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActionDescription {
+    pub index: usize,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ItemActivation {
+    pub action: Action,
+    #[serde(default)]
+    pub requires_equipped: bool,
+    pub instance_property: Option<String>,
+    #[serde(default)]
+    pub limit_per_creator: bool,
+    #[serde(default)]
+    pub recover_at_dawn: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Definition {
+    pub version: u8,
+    pub stat_block: EntryRef,
+    pub initiative: Initiative,
+    pub max_active: Option<u8>,
+    pub range_feet: u32,
+    #[serde(default)]
+    pub ends_at_zero: bool,
+    #[serde(default)]
+    pub ends_on_death: bool,
+    pub duration_minutes: Option<u32>,
+    pub dismiss_action: Option<Action>,
+    pub concentration_end: Option<ConcentrationEnd>,
+    pub item_activation: Option<ItemActivation>,
+    #[serde(default)]
+    pub variations: Variations,
+}
+
+impl Definition {
+    pub(crate) fn valid_source(&self, kind: &str, data: &serde_json::Value) -> bool {
+        let concentrated = data["concentration"] == true
+            || data["castDurationSteps"]
+                .as_array()
+                .is_some_and(|steps| steps.iter().any(|step| step["concentration"] == true));
+        let source = match kind {
+            "magic-item" => self.item_activation.is_some() && self.concentration_end.is_none(),
+            "spell" => {
+                self.item_activation.is_none() && concentrated == self.concentration_end.is_some()
+            }
+            _ => false,
+        };
+        let mut indexes = std::collections::BTreeSet::new();
+        source
+            && self.item_activation.as_ref().is_none_or(|activation| {
+                !activation.limit_per_creator || activation.instance_property.is_some()
+            })
+            && self
+                .variations
+                .action_descriptions
+                .iter()
+                .all(|edit| indexes.insert(edit.index))
+            && (self.concentration_end != Some(ConcentrationEnd::LoseControl)
+                || self.duration_minutes.is_some())
+    }
+}
