@@ -1,6 +1,7 @@
 //! An encounter owns initiative and creature instances. Character state stays in its domain.
 mod activation;
 mod commands;
+mod creature_actions;
 pub(in crate::platform) mod effect_saves;
 mod initiative;
 mod library;
@@ -110,8 +111,14 @@ impl Stored {
             session: self.session,
             actor: s.actor,
             command_id: s.cmd,
-            running: self.enc.phase == Phase::Running && self.enc.frontier == self.enc.cursor,
-            turn_members: self.enc.turn_members.clone(),
+            running: self.enc.active_visit(),
+            turn_members: self
+                .enc
+                .turn_members
+                .iter()
+                .copied()
+                .filter(|id| self.enc.is_acting(*id))
+                .collect(),
             frontier: self.enc.frontier,
         }
     }
@@ -193,7 +200,9 @@ pub(super) async fn attack_conditions(
         .ok_or_else(Problem::missing)?;
     let target = active.enc.participant(participant)?;
     if target["kind"] == "character" {
-        return Err(Problem::bad("Per un personaggio usa la scheda come bersaglio."));
+        return Err(Problem::bad(
+            "Per un personaggio usa la scheda come bersaglio.",
+        ));
     }
     let effects = game::effects::combat::Effects::read(target.get("ruleEffects"))?;
     let name = target["name"].as_str().ok_or_else(Problem::internal)?;
@@ -302,7 +311,13 @@ async fn command(
     };
     if matches!(
         c.kind.as_str(),
-        "startTurns" | "nextTurn" | "skipTurn" | "condition" | "remove" | "conclude"
+        "startTurns"
+            | "nextTurn"
+            | "skipTurn"
+            | "openLegendaryWindow"
+            | "condition"
+            | "remove"
+            | "conclude"
     ) {
         game::concentration::lock(&mut tx, campaign).await?;
     }

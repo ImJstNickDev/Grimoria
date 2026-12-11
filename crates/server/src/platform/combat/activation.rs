@@ -66,7 +66,7 @@ impl AbilityCombat {
         if let Some(participant) = uid(member, "id")
             && self.encounter.enc.phase == Phase::Running
             && self.encounter.enc.frontier == self.encounter.enc.cursor
-            && self.encounter.enc.turn_members.contains(&participant)
+            && self.encounter.enc.is_acting(participant)
         {
             Duration::new(
                 self.encounter.enc.id,
@@ -137,8 +137,7 @@ impl AbilityCombat {
         let (encounter, _) = self.casting_boundary()?;
         self.encounter
             .enc
-            .turn_members
-            .contains(&self.turn().participant_id)
+            .is_acting(self.turn().participant_id)
             .then_some((encounter, self.encounter.enc.round))
     }
 

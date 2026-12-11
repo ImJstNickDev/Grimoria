@@ -16,6 +16,7 @@
   import CombatHealth from './CombatHealth.svelte';
   import CombatPools from './CombatPools.svelte';
   import CombatEffects from './CombatEffects.svelte';
+  import CreatureActions from './CreatureActions.svelte';
 
   let { campaignId, participant, participants, session, revision }: {
     campaignId: string; participant: CombatParticipant; participants: CombatParticipant[]; session: CombatSession; revision: number;
@@ -110,6 +111,11 @@
   </p>
 </header>
 <CombatHealth {campaignId} {participant} {session} {revision} />
+{#if participant.creatureActions && session.view?.active}
+  {#key participant.id}
+    <CreatureActions participantId={participant.id} actions={participant.creatureActions} {session} />
+  {/key}
+{/if}
 {#if participant.notes}<p class="reading-prose cb-stat-notes">{participant.notes}</p>{/if}
 {#if abilityScores}
   <section class="cb-abilities" aria-label="Caratteristiche">

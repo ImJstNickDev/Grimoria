@@ -63,7 +63,7 @@ pub(super) fn new_encounter(participant: &mut Value) -> Result<()> {
     let mut economy = Economy::read(participant)?;
     economy.reset_encounter();
     economy.store(participant);
-    Ok(())
+    super::creature_actions::on_return(participant)
 }
 
 pub(super) fn advance_action_revision(participant: &mut Value) -> Result<()> {
@@ -653,6 +653,7 @@ pub(super) async fn boundaries(
             let mut economy = Economy::read(owner)?;
             economy.reset_start();
             economy.store(owner);
+            super::creature_actions::on_start(owner)?;
         }
     }
     update_durations(tx, context, participants, true, |effects, _| {

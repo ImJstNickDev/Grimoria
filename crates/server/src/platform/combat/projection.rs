@@ -110,7 +110,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
             };
             let mut item = json!({"id":projected_id, "name":name, "rowId":row.id, "kind":kind});
             if s.enc.phase == Phase::Running {
-                item["turnActive"] = json!(s.enc.turn_members.contains(pid));
+                item["turnActive"] = json!(s.enc.is_acting(*pid));
             }
             if own {
                 item["own"] = json!(true);
@@ -208,7 +208,18 @@ pub(super) async fn read(
             } else {
                 Value::Null
             };
-            for key in ["epoch", "account", "ruleEconomy", "ruleEffects"] {
+            if include_mechanics
+                && let Some(actions) = creature_actions::view(&s.enc, p, &fields["economy"])?
+            {
+                p["creatureActions"] = actions;
+            }
+            for key in [
+                "epoch",
+                "account",
+                "ruleEconomy",
+                "ruleEffects",
+                "creatureActionState",
+            ] {
                 p.as_object_mut().unwrap().remove(key);
             }
             if let Some(fields) = fields.as_object() {
@@ -217,8 +228,24 @@ pub(super) async fn read(
         }
         let mut log = history(tx, scope.campaign, s.enc.id, 0).await?;
         log.truncate(30);
+        let legendary_ends: Vec<_> = if include_mechanics {
+            creature_actions::eligible_ends(&s.enc)?
+                .into_iter()
+                .filter_map(|id| {
+                    let member = s.enc.participant(id).ok()?;
+                    Some(json!({"id":id,"name":member["name"]}))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let legendary_window = s.enc.legendary_window.as_ref()
+            .filter(|_| include_mechanics && s.enc.active_visit()).map(|window| {
+                let member = s.enc.participant(window.participant).ok();
+                json!({"id":window.id,"participantId":window.participant,"name":member.and_then(|m| m["name"].as_str())})
+            });
         return Ok(
-            json!({"id":s.enc.id,"revision":s.revision,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll}),
+            json!({"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll}),
         );
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;

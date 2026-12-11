@@ -322,3 +322,296 @@ async fn regroup_cannot_move_a_boundary_and_reinforcement_waits_for_its_slot(db:
             .is_empty()
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_action_economy_resolves_physical_recharge_and_individual_legendary_windows(
+    db: PgPool,
+) {
+    let f = Fixture::new(&db).await;
+    let release = catalog_fixture(&db, f.campaign).await;
+    let pack: Uuid =
+        sqlx::query_scalar("SELECT pack_key FROM grimoria.catalog_releases WHERE id=$1")
+            .bind(release)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let entry_id = "creature.codex.silt-warden";
+    let stat_block = json!({
+        "hitPoints":32,
+        "actions":[{"name":"Raffica di limo","description":"Il tavolo risolve l’attacco."}],
+        "legendaryActions":[
+            {"name":"Scivola","description":"Il tavolo risolve il movimento."},
+            {"name":"Arco di limo","description":"Il tavolo risolve l’attacco."}
+        ],
+        "actionEconomy": {
+            "version":1,
+            "recharge":[{"id":"silt-burst","section":"actions","index":0,"minimum":5}],
+            "legendary":{"maximum":3,"lairMaximum":4,"actions":[
+                {"id":"slide","index":0,"cost":1,"oncePerTurnCycle":true},
+                {"id":"silt-arc","index":1,"cost":2}
+            ]}
+        }
+    });
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+        VALUES ($1,$2,1,'synthetic')",
+    )
+    .bind(pack)
+    .bind(entry_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entries
+        (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+        VALUES ($1,$2,$3,'codex','creature',1,'synthetic','dm',$4)",
+    )
+    .bind(release)
+    .bind(pack)
+    .bind(entry_id)
+    .bind(json!({"data":{"statBlock":stat_block}}))
+    .execute(&db)
+    .await
+    .unwrap();
+    opened(&f).await;
+    let seed = json!({"name":"Custode del limo","kind":"enemy","quantity":1,"group":"Custodi",
+        "reference":{"entryId":entry_id,"releaseId":release,"revision":1}});
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({"title":"Le cisterne","mode":"hidden",
+        "creatures":[seed,seed],"characters":[f.players[0].character,f.players[1].character]}),
+    )
+    .await;
+    let view = snapshot(&f, &f.dm).await;
+    let creatures: Vec<_> = view["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["name"] == "Custode del limo")
+        .map(|p| p["id"].clone())
+        .collect();
+    assert_eq!(creatures.len(), 2);
+    let a = &creatures[0];
+    let b = &creatures[1];
+    let grouped = row_for(&view, a)["id"].clone();
+    assert_eq!(row_for(&view, b)["id"], grouped);
+    for (row, total) in [
+        (&grouped, 20),
+        (&participant(&view, "Viandante 0")["rowId"], 15),
+        (&participant(&view, "Viandante 1")["rowId"], 10),
+    ] {
+        apply(&f, &f.dm, "initiative", json!({"rowId":row,"total":total})).await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let begin = snapshot(&f, &f.dm).await;
+    let visit = creature_action_view(&begin, a)["visit"].clone();
+    for id in [a, b] {
+        apply(&f,&f.dm,"creatureAction",json!({"operation":"useRecharge","participantId":id,"actionId":"silt-burst","visit":visit})).await;
+    }
+    let spent = snapshot(&f, &f.dm).await;
+    for id in [a, b] {
+        assert_eq!(
+            creature_action_view(&spent, id)["recharge"][0]["ready"],
+            false
+        );
+        assert_eq!(
+            creature_action_view(&spent, id)["recharge"][0]["canRoll"],
+            false
+        );
+    }
+    apply(&f, &f.dm, "openLegendaryWindow", json!({"participantId":a})).await;
+    let opened = snapshot(&f, &f.dm).await;
+    let window = &opened["active"]["legendaryWindow"]["id"];
+    let use_legendary = |id: &Value, action: &str, window: &Value| json!({"operation":"useLegendary","participantId":id,"actionId":action,"windowId":window});
+    let own_turn = command(&opened, "creatureAction", use_legendary(a, "slide", window));
+    assert_eq!(
+        send(&f, &f.dm, &own_turn).await.status(),
+        StatusCode::CONFLICT
+    );
+    let use_b = command(&opened, "creatureAction", use_legendary(b, "slide", window));
+    let first = send(&f, &f.dm, &use_b).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let stored = body(first).await;
+    let replay = send(&f, &f.dm, &use_b).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(body(replay).await, stored);
+    let result = snapshot(&f, &f.codm).await;
+    assert_eq!(
+        creature_action_view(&result, a)["legendary"]["remaining"],
+        3
+    );
+    assert_eq!(
+        creature_action_view(&result, b)["legendary"]["remaining"],
+        2
+    );
+    let second_same_window = command(
+        &result,
+        "creatureAction",
+        use_legendary(b, "silt-arc", window),
+    );
+    assert_eq!(
+        send(&f, &f.codm, &second_same_window).await.status(),
+        StatusCode::CONFLICT
+    );
+    apply(
+        &f,
+        &f.dm,
+        "closeLegendaryWindow",
+        json!({"windowId":window}),
+    )
+    .await;
+    let reopen = command(
+        &snapshot(&f, &f.dm).await,
+        "openLegendaryWindow",
+        json!({"participantId":a}),
+    );
+    assert_eq!(
+        send(&f, &f.dm, &reopen).await.status(),
+        StatusCode::CONFLICT
+    );
+    apply(&f, &f.dm, "openLegendaryWindow", json!({"participantId":b})).await;
+    let after_b = snapshot(&f, &f.dm).await;
+    let b_end = &after_b["active"]["legendaryWindow"]["id"];
+    apply(
+        &f,
+        &f.dm,
+        "creatureAction",
+        use_legendary(a, "silt-arc", b_end),
+    )
+    .await;
+    let view = snapshot(&f, &f.dm).await;
+    assert_eq!(creature_action_view(&view, a)["legendary"]["remaining"], 1);
+    assert_eq!(creature_action_view(&view, b)["legendary"]["remaining"], 2);
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let player = &f.players[0];
+    let public = snapshot(&f, player).await;
+    assert!(public["active"].get("legendaryWindow").is_none());
+    assert!(!public.to_string().contains("Raffica di limo"));
+    let pc = &participant(&view, "Viandante 0")["id"];
+    let forbidden = command(&public, "openLegendaryWindow", json!({"participantId":pc}));
+    assert_eq!(
+        send(&f, player, &forbidden).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    apply(
+        &f,
+        &f.dm,
+        "openLegendaryWindow",
+        json!({"participantId":pc}),
+    )
+    .await;
+    let after_pc = snapshot(&f, &f.dm).await;
+    let pc_end = &after_pc["active"]["legendaryWindow"]["id"];
+    let repeated = command(
+        &after_pc,
+        "creatureAction",
+        use_legendary(b, "slide", pc_end),
+    );
+    assert_eq!(
+        send(&f, &f.dm, &repeated).await.status(),
+        StatusCode::CONFLICT
+    );
+    apply(
+        &f,
+        &f.dm,
+        "creatureAction",
+        use_legendary(b, "silt-arc", pc_end),
+    )
+    .await;
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let grouped_again = snapshot(&f, &f.dm).await;
+    let roll_visit = &creature_action_view(&grouped_again, a)["visit"];
+    assert_ne!(*roll_visit, visit);
+    for id in [a, b] {
+        assert_eq!(
+            creature_action_view(&grouped_again, id)["legendary"]["remaining"],
+            3
+        );
+        assert_eq!(
+            creature_action_view(&grouped_again, id)["recharge"][0]["canRoll"],
+            true
+        );
+    }
+    let roll = |id: &Value, face| {
+        json!({"operation":"rollRecharge","participantId":id,
+        "actionId":"silt-burst","visit":roll_visit,"face":face})
+    };
+    let out_of_range = command(&grouped_again, "creatureAction", roll(a, 7));
+    assert_eq!(
+        send(&f, &f.dm, &out_of_range).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    apply(&f, &f.dm, "creatureAction", roll(a, 2)).await;
+    let failed = snapshot(&f, &f.codm).await;
+    assert_eq!(
+        creature_action_view(&failed, a)["recharge"][0]["lastRoll"],
+        2
+    );
+    assert_eq!(
+        creature_action_view(&failed, a)["recharge"][0]["ready"],
+        false
+    );
+    assert_eq!(
+        creature_action_view(&failed, a)["recharge"][0]["canRoll"],
+        false
+    );
+    assert_eq!(
+        creature_action_view(&failed, b)["recharge"][0]["canRoll"],
+        true
+    );
+    let reroll = command(&failed, "creatureAction", roll(a, 6));
+    assert_eq!(
+        send(&f, &f.codm, &reroll).await.status(),
+        StatusCode::CONFLICT
+    );
+    apply(&f, &f.dm, "creatureAction", roll(b, 6)).await;
+    let succeeded = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        creature_action_view(&succeeded, b)["recharge"][0]["ready"],
+        true
+    );
+    assert_eq!(
+        creature_action_view(&succeeded, b)["recharge"][0]["canUse"],
+        true
+    );
+    apply(&f, &f.dm, "previousTurn", json!({})).await;
+    let past = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        creature_action_view(&past, b)["recharge"][0]["canUse"],
+        false
+    );
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let resumed = snapshot(&f, &f.codm).await;
+    assert_eq!(
+        creature_action_view(&resumed, b),
+        creature_action_view(&succeeded, b)
+    );
+    let correction = json!({"operation":"setLair","participantId":a,"inLair":true,"reason":"La scena si è spostata nella tana."});
+    apply(&f, &f.dm, "creatureAction", correction).await;
+    let corrected = snapshot(&f, &f.codm).await;
+    assert_eq!(
+        creature_action_view(&corrected, a)["legendary"]["remaining"],
+        4
+    );
+    assert_eq!(
+        creature_action_view(&corrected, b)["legendary"]["remaining"],
+        3
+    );
+    assert_eq!(
+        corrected["active"]["log"][0]["detail"]["reason"],
+        "La scena si è spostata nella tana."
+    );
+}
+
+fn creature_action_view<'a>(view: &'a Value, participant: &Value) -> &'a Value {
+    &view["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == *participant)
+        .unwrap()["creatureActions"]
+}

@@ -18,6 +18,9 @@
     creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
     resolveCreatureEffectSave:'Tiro salvezza di fine turno',
+    openLegendaryWindow:'Finestra leggendaria aperta', closeLegendaryWindow:'Finestra leggendaria chiusa',
+    useRecharge:'Uso registrato', rollRecharge:'Ricarica a dado', correctRecharge:'Ricarica corretta',
+    useLegendary:'Azione leggendaria', correctLegendary:'Usi leggendari corretti', setLair:'Contesto della tana aggiornato',
     'hp.current_corrected': 'PF correnti corretti', 'hp.maximum_corrected': 'PF massimi corretti',
     'hp.temporary_corrected': 'PF temporanei corretti', 'hp.temporary_granted': 'PF temporanei concessi',
     'hp.healed': 'Cura ricevuta', 'hp.damaged': 'Danno subito', 'hp.rules_configured': 'Calcolo dei danni aggiornato',
@@ -50,7 +53,8 @@
   onDestroy(request.cancel);
 
   function label(item: LogEvent) {
-    const operation = asDetail(item).operation;
+    const data = asDetail(item);
+    const operation = data.operation === 'creatureAction' ? data.action : data.operation;
     const bare = typeof operation === 'string' ? operation : item.kind.replace(/^combat\./, '');
     const key = bare.replace(/\.([a-z])/g, (_, letter: string) => letter.toUpperCase());
     return labels[bare] ?? labels[key] ?? 'Evento di combattimento';
@@ -103,6 +107,9 @@
       ?? encounter.rows.find(row => row.id === rowId)?.name;
     return [
       name, typeof data.round === 'number' && data.round > 0 ? 'Round ' + data.round : undefined,
+      typeof data.actionName === 'string' ? data.actionName : undefined,
+      typeof data.face === 'number' ? `d6 ${data.face} · ${data.after === true ? 'Ricaricata' : 'Non ricaricata'}` : undefined,
+      typeof data.before === 'number' && typeof data.after === 'number' ? `Saldo ${data.before} → ${data.after}` : undefined,
       typeof data.amount === 'number' ? String(data.amount) : undefined,
       typeof data.total === 'number' ? 'Totale ' + data.total : undefined,
       ...changes(data), typeof data.reason === 'string' ? data.reason : undefined,

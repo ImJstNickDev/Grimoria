@@ -133,6 +133,10 @@ pub(super) struct Encounter {
     pub current_row: Option<Uuid>,
     #[serde(default)]
     pub turn_members: Vec<Uuid>,
+    #[serde(default)]
+    pub ended_turn_members: BTreeSet<Uuid>,
+    #[serde(default)]
+    pub legendary_window: Option<super::creature_actions::LegendaryWindow>,
     pub rows: Vec<Row>,
     pub participants: Vec<Value>,
     pub discovered: BTreeSet<Uuid>,
@@ -152,6 +156,8 @@ impl Encounter {
             round: 0,
             current_row: None,
             turn_members: vec![],
+            ended_turn_members: BTreeSet::new(),
+            legendary_window: None,
             rows: vec![],
             participants: vec![],
             discovered: BTreeSet::new(),
@@ -161,6 +167,15 @@ impl Encounter {
             acted: BTreeSet::new(),
         }
     }
+    pub fn active_visit(&self) -> bool {
+        self.phase == Phase::Running && self.frontier == self.cursor
+    }
+
+    pub fn is_acting(&self, id: Uuid) -> bool {
+        self.turn_members.contains(&id)
+            && (self.cursor != self.frontier || !self.ended_turn_members.contains(&id))
+    }
+
     pub fn row_mut(&mut self, id: Uuid) -> Result<&mut Row> {
         self.rows
             .iter_mut()

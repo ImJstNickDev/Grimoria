@@ -20,9 +20,19 @@ async fn boundary(
             .turn_members
             .iter()
             .copied()
-            .filter(|id| s.enc.participant(*id).is_ok())
+            .filter(|id| s.enc.is_acting(*id) && s.enc.participant(*id).is_ok())
             .collect(),
     };
+    boundary_members(tx, scope, s, &ids, edge).await
+}
+
+async fn boundary_members(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    ids: &[Uuid],
+    edge: rules::Boundary,
+) -> Result<()> {
     let label = match edge {
         rules::Boundary::Start => "start",
         rules::Boundary::End => "end",
@@ -32,9 +42,13 @@ async fn boundary(
          SELECT $1,$2,m,$4 FROM unnest($3::uuid[]) m WHERE $4='start' OR EXISTS(
            SELECT FROM grimoria.combat_boundaries WHERE encounter_id=$1 AND cycle=$2 AND member_id=m AND boundary='start'
          ) ON CONFLICT DO NOTHING RETURNING member_id")
-        .bind(s.enc.id).bind(s.enc.cycle).bind(&ids).bind(label).fetch_all(&mut **tx).await?;
+        .bind(s.enc.id).bind(s.enc.cycle).bind(ids).bind(label).fetch_all(&mut **tx).await?;
     if label == "start" {
         s.enc.turn_members = members.clone();
+        s.enc.ended_turn_members.clear();
+        s.enc.legendary_window = None;
+    } else {
+        s.enc.ended_turn_members.extend(members.iter().copied());
     }
     if !members.is_empty() {
         let context = s.context(scope);
@@ -45,6 +59,43 @@ async fn boundary(
     }
     Ok(())
 }
+pub(super) async fn open_legendary_window(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    participant: Uuid,
+) -> Result<Value> {
+    if !creature_actions::eligible_ends(&s.enc)?.contains(&participant) {
+        return Err(Problem::conflict(
+            "Nessuna azione leggendaria disponibile alla fine di questo turno.",
+        ));
+    }
+    boundary_members(tx, scope, s, &[participant], rules::Boundary::End).await?;
+    if !s.enc.ended_turn_members.contains(&participant) {
+        return Err(Problem::conflict("Questo turno è già terminato."));
+    }
+    let id = Uuid::new_v4();
+    s.enc.legendary_window = Some(creature_actions::LegendaryWindow {
+        id,
+        participant,
+        spent: Default::default(),
+    });
+    Ok(json!({"windowId":id,"visit":s.enc.frontier,"afterParticipantId":participant}))
+}
+
+pub(super) fn close_legendary_window(s: &mut Stored, id: Uuid) -> Result<Value> {
+    if !s.enc.active_visit()
+        || s.enc
+            .legendary_window
+            .as_ref()
+            .is_none_or(|window| window.id != id)
+    {
+        return Err(Problem::conflict("La finestra leggendaria è cambiata."));
+    }
+    s.enc.legendary_window = None;
+    Ok(json!({"windowId":id,"visit":s.enc.frontier}))
+}
+
 async fn activate(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored, row: Uuid) -> Result<()> {
     if s.enc.row_mut(row)?.total.is_none() {
         return Err(Problem::bad(

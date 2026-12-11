@@ -80,6 +80,14 @@ export type Economy = {
   pools: EconomyPool[];
   restrictions?: string[];
 };
+export type CreatureActionView = {
+  visit: number | null;
+  recharge: { id: string; name: string; minimum: number; ready: boolean; lastRoll: number | null; canRoll: boolean; canUse: boolean }[];
+  legendary: {
+    maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null;
+    actions: { id: string; name: string; cost: number; canUse: boolean }[];
+  } | null;
+};
 export type CombatParticipant = {
   id: string;
   name: string;
@@ -104,6 +112,7 @@ export type CombatParticipant = {
   notes?: string;
   effects?: CombatEffect[];
   effectSaves?: CreatureEffectSave[];
+  creatureActions?: CreatureActionView;
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
 };
@@ -128,6 +137,8 @@ export type Encounter = {
   participants: CombatParticipant[];
   log?: LogEvent[];
   rollId?: string | null;
+  legendaryEnds?: { id: string; name: string }[];
+  legendaryWindow?: { id: string; participantId: string; name?: string } | null;
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

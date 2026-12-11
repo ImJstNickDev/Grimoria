@@ -184,6 +184,33 @@
     </div>
   {/if}
 
+  {#if encounter.legendaryWindow}
+    {@const window = encounter.legendaryWindow}
+    <section class="cb-preparation" aria-label="Finestra leggendaria">
+      <div>
+        <strong>Azioni leggendarie</strong>
+        {#if window.name}<p class="shell-hint">Fine del turno di {window.name}</p>{/if}
+      </div>
+      <div class="cb-actions">
+        {#each encounter.participants.filter(p => p.creatureActions?.legendary?.actions.some(a => a.canUse)) as creature (creature.id)}
+          <button type="button" class="shell-button" onclick={() => selectParticipant(creature.id)}>{creature.name}</button>
+        {/each}
+        <button type="button" class="shell-button" disabled={writing}
+          onclick={() => session.command('closeLegendaryWindow', { windowId: window.id })}>Chiudi finestra</button>
+      </div>
+    </section>
+  {:else if encounter.legendaryEnds?.length}
+    <section class="cb-preparation" aria-label="Fine turno e azioni leggendarie">
+      <strong>Azioni leggendarie a fine turno</strong>
+      <div class="cb-actions">
+        {#each encounter.legendaryEnds as member (member.id)}
+          <button type="button" class="shell-button" disabled={writing}
+            onclick={() => session.command('openLegendaryWindow', { participantId: member.id })}>Termina il turno di {member.name}</button>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
   <div class="cb-mobile-tabs" aria-label="Pannelli dell’incontro">
     <button type="button" class="shell-button" aria-pressed={tab === 'initiative'} onclick={() => tab = 'initiative'}>Iniziativa</button>
     <button type="button" class="shell-button" aria-pressed={tab === 'participant'} onclick={() => tab = 'participant'}>Dettaglio</button>

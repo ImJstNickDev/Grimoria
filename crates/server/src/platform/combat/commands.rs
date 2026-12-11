@@ -62,6 +62,16 @@ pub(super) async fn apply(
                 return Err(Problem::conflict("È il primo turno disponibile."));
             }
         }
+        "openLegendaryWindow" => {
+            let id = required(p, "participantId")?;
+            detail = turns::open_legendary_window(tx, scope, s, id).await?;
+        }
+        "closeLegendaryWindow" => {
+            detail = turns::close_legendary_window(s, required(p, "windowId")?)?;
+        }
+        "creatureAction" => {
+            detail = creature_actions::apply(tx, scope, s, p.clone()).await?;
+        }
         "correctRound" => turns::correct_round(tx, s, decode(p["round"].clone())?).await?,
         "reorder" => {
             let ids: Vec<Uuid> = decode(p["rows"].clone())?;
@@ -217,6 +227,18 @@ pub(super) async fn apply(
                 None
             };
             detail = rules::command(tx, &context, &mut s.enc.participants, kind, p.clone()).await?;
+            if kind == "economy" && p["operation"] == "spend" {
+                let participant = required(p, "participantId")?;
+                if s.enc.is_acting(participant)
+                    && let Some(member) = s
+                        .enc
+                        .participants
+                        .iter_mut()
+                        .find(|row| uid(row, "id") == Some(participant))
+                {
+                    creature_actions::close_recharge(member, s.enc.frontier)?;
+                }
+            }
             if let Some((pid, hp, max)) = observed {
                 let subject = s
                     .enc
@@ -249,6 +271,7 @@ pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -
     let context = s.context(scope);
     rules::suspend(tx, &context, &mut s.enc.participants, None).await?;
     initiative::retire(tx, scope.campaign, s).await?;
+    s.enc.legendary_window = None;
     s.enc.phase = Phase::Concluded;
     s.enc.current_row = None;
     Ok(())

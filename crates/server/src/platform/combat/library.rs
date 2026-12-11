@@ -246,7 +246,9 @@ pub(super) async fn add_creatures(
                     members: vec![pid],
                 });
             }
-            enc.participants.push(json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes}));
+            let member = json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes});
+            creature_actions::validate(&member)?;
+            enc.participants.push(member);
         }
     }
     Ok(())

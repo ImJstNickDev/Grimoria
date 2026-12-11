@@ -206,7 +206,7 @@ pub(in crate::platform) async fn retire_concentration(
                 .position(|row| uid(row, "id") == Some(participant))
         {
             let duration = if stored.enc.phase == Phase::Running {
-                let current = stored.enc.turn_members.contains(&participant);
+                let current = stored.enc.is_acting(participant);
                 Duration::new(
                     stored.enc.id,
                     participant,
