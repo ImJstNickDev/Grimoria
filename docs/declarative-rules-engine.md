@@ -21,6 +21,10 @@ Per i valori numerici sono disponibili `constant`, `abilityModifier`, `maximum` 
 
 Una capacità acquisita può dichiarare `concentrationCheck` versione 1. Il trigger `damage` considera ogni evento di danno effettivo, mentre `anySave` comprende anche la richiesta ambientale del Dungeon Master. Il beneficio `advantage` entra nel normale confronto con lo svantaggio. Il beneficio `maintain` evita il tiro per danno e dichiara la scuola, il riferimento a un singolo incantesimo oppure il campo esplicito `allSpells: true` per una fonte che protegge ogni incantesimo. Il server confronta la fonte della concentrazione con la release fissata e conserva le altre cause di cessazione, inclusa l’incapacitazione. Per esempio, un privilegio Homebrew può proteggere soltanto l’invocazione acquisita dal suo pack.
 
+`statBlock.actionEconomy.lairClairvoyance` dichiara la regola di tana, il riferimento all’incantesimo 2024 e la caratteristica. Combat legge la revisione autorizzata della creatura, verifica i collegamenti dichiarati e richiede che la regola di tana referenzi lo stesso incantesimo nella stessa release. Il Dungeon Master attesta il lancio e la posizione del sensore. Il server conserva il sensore insieme alla concentrazione della creatura.
+
+`statBlock.actionEconomy.flamingSphere` dichiara il riferimento diretto all’incantesimo 2014. I due profili richiedono la release esatta nel lock della campagna. Le autorizzazioni di consultazione del Compendium e le proiezioni per i giocatori continuano a seguire le proprie regole.
+
 ```json
 {"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain","spell":{"target":"spell.homebrew.lanterna"}}}
 ```

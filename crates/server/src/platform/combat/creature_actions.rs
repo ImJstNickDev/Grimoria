@@ -208,6 +208,8 @@ struct Profile {
     hit_reactions: Vec<hit_reactions::Recipe>,
     damage_reaction: Option<damage_reactions::Recipe>,
     grapple: Option<grapples::Rule>,
+    lair_clairvoyance: Option<creature_focus::lair::Grant>,
+    flaming_sphere: Option<creature_focus::grants::DirectGrant>,
 }
 
 fn label<'a>(block: &'a Value, section: &str, index: usize) -> Option<&'a str> {
@@ -245,8 +247,20 @@ impl Profile {
                 || !data.retaliations.is_empty()
                 || !data.hit_reactions.is_empty()
                 || data.damage_reaction.is_some()
-                || data.grapple.is_some())
+                || data.grapple.is_some()
+                || data.flaming_sphere.is_some())
             && data.grapple.is_none_or(|rule| rule.valid(block))
+            && data
+                .flaming_sphere
+                .as_ref()
+                .is_none_or(creature_focus::grants::DirectGrant::valid)
+            && data.lair_clairvoyance.as_ref().is_none_or(|grant| {
+                grant.valid()
+                    && data
+                        .legendary
+                        .as_ref()
+                        .is_some_and(|rule| rule.lair_maximum.is_some())
+            })
             && data.states.len() == states.len()
             && data.states.iter().all(|state| {
                 valid_id(&state.id)
@@ -728,6 +742,7 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         .transpose()?;
     let retaliation = active_retaliations(member)?;
     let mut result = json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary,
+    "lairClairvoyance":profile.lair_clairvoyance.is_some() && state.in_lair && ready,
     "states":states,"phase":phase,
     "canAttestContact":active && retaliation.iter().any(|rule|rule.recipe.takes_contact()),
     "contactNeedsDistance":retaliation.iter().any(|rule|rule.recipe.takes_contact() && rule.recipe.needs_distance()),
@@ -771,6 +786,13 @@ enum Input {
         action_id: String,
         visit: i32,
         face: u8,
+    },
+    AttestLairConcentration {
+        attestation: creature_focus::lair::Attestation,
+    },
+    SetLairConcentrationSense {
+        concentration_id: Uuid,
+        sense: creature_focus::lair::Sense,
     },
     UseGrappleAttack {
         visit: i32,
@@ -899,6 +921,43 @@ pub(super) async fn apply(
             state.recharge_closed_visit = Some(visit);
             json!({"operation":"usePhysicalAttack","actionId":action_id,
                 "visit":visit,"distanceFeet":distance_feet,"physicalAttack":result,"_dmDetails":true})
+        }
+        Input::AttestLairConcentration { attestation } => {
+            let grant = profile
+                .lair_clairvoyance
+                .as_ref()
+                .ok_or_else(Problem::missing)?;
+            if !state.in_lair {
+                return Err(Problem::conflict(
+                    "La creatura deve trovarsi nella sua tana per questo lancio.",
+                ));
+            }
+            let mut value = creature_focus::lair::attest(
+                tx,
+                &context,
+                &mut stored.enc.participants,
+                participant_id,
+                grant,
+                attestation,
+            )
+            .await?;
+            value["operation"] = json!("attestLairConcentration");
+            value
+        }
+        Input::SetLairConcentrationSense {
+            concentration_id,
+            sense,
+        } => {
+            let mut value = creature_focus::lair::set_sense(
+                tx,
+                &context,
+                &mut stored.enc.participants[index],
+                concentration_id,
+                sense,
+            )
+            .await?;
+            value["operation"] = json!("setLairConcentrationSense");
+            value
         }
         Input::UseGrappleAttack {
             visit,

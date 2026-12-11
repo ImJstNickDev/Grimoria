@@ -36,6 +36,7 @@ async fn progression_benefit(
         spell,
         release,
         school,
+        ..
     } = &state.source
     else {
         return Ok((false, false));

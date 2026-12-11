@@ -4,6 +4,7 @@
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CreatureActionConcentration, { type ActionConcentration } from './CreatureActionConcentration.svelte';
+  import CreatureLairClairvoyance from './CreatureLairClairvoyance.svelte';
   import CreaturePhysicalRoll from './CreaturePhysicalRoll.svelte';
   import type { CombatParticipant, CreatureActionView } from './model';
   import type { CombatSession } from './session.svelte';
@@ -93,6 +94,10 @@
     if (await apply(current.kind, payload, revision)) close();
   }
 </script>
+
+{#if actions.lairClairvoyance}
+  <CreatureLairClairvoyance {participantId} {session} />
+{/if}
 
 {#if actions.grapple?.canUse && actions.visit !== null}
   {@const grapple = actions.grapple}

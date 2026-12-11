@@ -47,6 +47,15 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
         return;
     };
     let base = format!("{root}/statBlock/actionEconomy");
+    if economy.get("lairClairvoyance").is_some()
+        && economy["legendary"].get("lairMaximum").is_none()
+    {
+        report(
+            format!("{base}/lairClairvoyance"),
+            "Il lancio dichiarato richiede un contesto di tana.",
+        );
+    }
+
     if let Some(grapple) = economy.get("grapple") {
         let source = grapple["actionIndex"].as_u64().unwrap_or_default() as usize;
         if !physical_damage(&block["actions"][source]) {

@@ -124,7 +124,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                     if p["summonCanDismiss"] == true {
                         item["summonCanDismiss"] = json!(true);
                     }
-                    if let Some(focus) = super::creature_focus::view(p) {
+                    if let Some(focus) = super::creature_focus::view(p, false) {
                         item["concentration"] = focus;
                     }
                 }
@@ -250,7 +250,7 @@ pub(super) async fn read(
             {
                 p["creatureActions"] = actions;
             }
-            if include_mechanics && let Some(focus) = super::creature_focus::view(p) {
+            if include_mechanics && let Some(focus) = super::creature_focus::view(p, true) {
                 p["concentration"] = focus;
             }
             if include_mechanics {

@@ -140,6 +140,16 @@
     <p><strong>Concentrazione</strong> · {focus.name}
       {#if focus.durationStatus === 'suspended'} · Attivo{:else if focus.roundsRemaining !== null} · {focus.roundsRemaining} round{/if}
     </p>
+    {#if focus.lair}
+      <p>Sensore · {focus.lair.sensor.location} · {focus.lair.sensor.sense === 'seeing' ? 'Vista' : 'Udito'}</p>
+      {#if isDm && participant.economy?.pools.some(pool => pool.id === 'bonusAction' && pool.available)}
+        <button type="button" class="shell-button" disabled={busy}
+          onclick={() => session.command('creatureAction', {participantId:participant.id, operation:'setLairConcentrationSense',
+            concentrationId:focus.id, sense:focus.lair?.sensor.sense === 'seeing' ? 'hearing' : 'seeing'}, revision)}>
+          {focus.lair.sensor.sense === 'seeing' ? 'Passa all’udito' : 'Passa alla vista'} · Azione bonus
+        </button>
+      {/if}
+    {/if}
   {/if}
   <div class="cb-actions">
     {#if !participant.dead && participant.hp !== 0}

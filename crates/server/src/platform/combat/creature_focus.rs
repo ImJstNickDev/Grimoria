@@ -11,6 +11,8 @@ use game::effects::{
 };
 use grimoria_compendium::{builder::EntryRef, magic::Edition};
 
+pub(super) mod grants;
+pub(super) mod lair;
 mod physical;
 pub(in crate::platform) use physical::change_roll;
 pub(super) use physical::{after_damage, restrict_checks, retire_checks};
@@ -61,6 +63,8 @@ enum Source {
         spell: EntryRef,
         release: Uuid,
         school: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grant: Option<grants::Origin>,
     },
     Action {
         action: RecordedAction,
@@ -82,12 +86,25 @@ fn focus(participant: &Value) -> Result<Option<Focus>> {
         .transpose()
 }
 
-pub(super) fn view(participant: &Value) -> Option<Value> {
+pub(super) fn view(participant: &Value, is_dm: bool) -> Option<Value> {
     let state = participant.get("creatureConcentration")?;
-    let mut view = json!({"id":state["id"],"name":state["name"],
+    let granted = state.get("grant").is_some();
+    let name = if granted && !is_dm {
+        json!("Concentrazione")
+    } else {
+        state["name"].clone()
+    };
+    let mut view = json!({"id":state["id"],"name":name,
         "roundsRemaining":state["duration"]["roundsRemaining"],"durationStatus":state["duration"]["status"]});
-    if state.get("action").is_some() {
+    if granted || state.get("action").is_some() {
         view["canApplyEffects"] = json!(false);
+    }
+    if is_dm
+        && let Some(lair_cast) = state["grant"]
+            .get("lair")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+    {
+        view["lair"] = lair::detail(&lair_cast);
     }
     Some(view)
 }
@@ -362,6 +379,7 @@ pub(super) async fn command(
                     spell: input.spell,
                     release,
                     school: data["school"].as_str().map(str::to_owned),
+                    grant: None,
                 },
                 name,
                 edition,
@@ -550,7 +568,13 @@ async fn attach(
     state: &Focus,
     targets: Vec<Uuid>,
 ) -> Result<Value> {
-    let Source::Spell { spell, release, .. } = &state.source else {
+    let Source::Spell {
+        spell,
+        release,
+        grant: None,
+        ..
+    } = &state.source
+    else {
         return Err(Problem::conflict(
             "La capacità richiede la risoluzione dei suoi effetti al tavolo.",
         ));

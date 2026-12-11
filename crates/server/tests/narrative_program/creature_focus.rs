@@ -1183,3 +1183,274 @@ async fn creature_grapple_results_require_the_same_holder_and_end_only_the_held_
             .all(|name| participant(&after_loss, name).get("grapples").is_none())
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_lair_clairvoyance_needs_exact_selected_sources_and_maintains_its_own_sensor(
+    db: PgPool,
+) {
+    const PROVIDER: &str = "creature.test-witness.sand-oracle";
+    const LAIR: &str = "rule.test-witness.saffron-hall";
+    const SENSOR: &str = "spell.test-witness.listen-to-stone";
+    const DISTRACTION: &str = "spell.test-witness.follow-the-wind";
+    let spell = json!({"level":3,"school":"divination","concentration":true,
+        "castingTime":{"amount":10,"unit":"minute"},"range":{"kind":"distance","feet":5280},
+        "duration":{"kind":"timed","amount":10,"unit":"minute"}});
+    let f = Fixture::new(&db).await;
+    let release = installed(&db, f.campaign).await;
+    for (id, kind, visibility, data) in [
+        (PROVIDER, "creature", "public", json!({"statBlock":{}})),
+        (LAIR, "rule", "dm", json!({"tags":["lair"]})),
+        (SENSOR, "spell", "dm", spell.clone()),
+        (DISTRACTION, "spell", "dm", spell),
+    ] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+            SELECT pack_key,$2,1,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+        )
+        .bind(release)
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+            SELECT id,pack_key,$2,'codex',$3,1,'synthetic',$4,$5 FROM grimoria.catalog_releases WHERE id=$1")
+            .bind(release).bind(id).bind(kind).bind(visibility).bind(json!({"data":data})).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+            VALUES($1,$2,'it',$2,'Prova sintetica','{}')")
+            .bind(release).bind(id).execute(&db).await.unwrap();
+    }
+    let block = json!({"hitPoints":120,"armorClass":10,"abilities":{"con":14,"int":21},
+        "legendaryActions":[{"name":"Eco","description":"Capacità della creatura."}],
+        "actionEconomy":{"version":1,"legendary":{"maximum":3,"lairMaximum":4,"actions":[{"id":"echo","index":0,"cost":1}]},
+        "lairClairvoyance":{"rule":{"target":LAIR},"spell":{"target":SENSOR},"ability":"int"}}});
+    let data = json!({"statBlock":block});
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data}',$3)
+        WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(release)
+    .bind(PROVIDER)
+    .bind(&data)
+    .execute(&db)
+    .await
+    .unwrap();
+    let add_relation = |from: &str, kind: &str, to: &str| {
+        sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id)
+            VALUES ($1,$2,$3,$1,$4)")
+            .bind(release).bind(from.to_owned()).bind(kind.to_owned()).bind(to.to_owned())
+    };
+    add_relation(PROVIDER, "references", LAIR)
+        .execute(&db)
+        .await
+        .unwrap();
+    add_relation(PROVIDER, "references", SENSOR)
+        .execute(&db)
+        .await
+        .unwrap();
+    add_relation(LAIR, "references", DISTRACTION)
+        .execute(&db)
+        .await
+        .unwrap();
+    let opened = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    let seed = |name| {
+        json!({"name":name,"kind":"ally","group":"Echi","quantity":1,
+        "controller":f.players[0].character,"reference":{"releaseId":release,"entryId":PROVIDER,"revision":1}})
+    };
+    apply(&f,&f.dm,"startEncounter",json!({"title":"Colloquio nella tana","mode":"hidden",
+        "characters":[f.players[0].character,f.players[1].character],"creatures":[seed("Primo mago"),seed("Secondo mago")]})).await;
+    let prep = snapshot(&f, &f.dm).await;
+    for (name, total) in [("Primo mago", 20), ("Viandante 0", 14), ("Viandante 1", 12)] {
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":participant(&prep,name)["rowId"],"total":total}),
+        )
+        .await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let current = snapshot(&f, &f.dm).await;
+    let first = &participant(&current, "Primo mago")["id"];
+    let second = &participant(&current, "Secondo mago")["id"];
+    let payload = |id: &Value, cast_minutes: u32, distance: u32, uninterrupted: bool| {
+        json!({"operation":"attestLairConcentration","participantId":id,"attestation":{
+            "expectedConcentrationId":null,"castingMinutes":cast_minutes,"uninterrupted":uninterrupted,
+            "sensor":{"location":"Dietro la porta","distanceFeet":distance,"familiarity":"obvious","sense":"hearing"}}})
+    };
+    assert_eq!(
+        participant(&current, "Primo mago")["creatureActions"]["lairClairvoyance"],
+        false
+    );
+    let outside = command(&current, "creatureAction", payload(first, 10, 5280, true));
+    assert_eq!(
+        send(&f, &f.dm, &outside).await.status(),
+        StatusCode::CONFLICT
+    );
+    apply(&f,&f.dm,"creatureAction",json!({"operation":"setLair","participantId":first,"inLair":true,"reason":"Tana attestata"})).await;
+    let ready = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&ready, "Primo mago")["creatureActions"]["lairClairvoyance"],
+        true
+    );
+    assert_eq!(
+        participant(&ready, "Secondo mago")["creatureActions"]["lairClairvoyance"],
+        false
+    );
+    let missing_declaration_edges =
+        command(&ready, "creatureAction", payload(first, 10, 5280, true));
+    assert_eq!(
+        send(&f, &f.dm, &missing_declaration_edges).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    for (kind, target) in grimoria_compendium::domain_schema::references(&data) {
+        add_relation(PROVIDER, &kind, &target)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let missing_lair_edge = command(&ready, "creatureAction", payload(first, 10, 5280, true));
+    assert_eq!(
+        send(&f, &f.dm, &missing_lair_edge).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    add_relation(LAIR, "references", SENSOR)
+        .execute(&db)
+        .await
+        .unwrap();
+    for (minutes, distance, uninterrupted) in [(9, 5280, true), (10, 5281, true), (10, 5280, false)]
+    {
+        let rejected = command(
+            &ready,
+            "creatureAction",
+            payload(first, minutes, distance, uninterrupted),
+        );
+        assert_eq!(
+            send(&f, &f.dm, &rejected).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(snapshot(&f, &f.dm).await, ready);
+    }
+    let out = command(&ready, "creatureAction", payload(second, 10, 5280, true));
+    assert_eq!(send(&f, &f.dm, &out).await.status(), StatusCode::CONFLICT);
+    let player = snapshot(&f, &f.players[0]).await;
+    let ordinary_cast = player_command(
+        &player,
+        "Primo mago",
+        "startCreatureConcentration",
+        declaration(first, Value::Null, SENSOR),
+    );
+    assert_eq!(
+        send(&f, &f.players[0], &ordinary_cast).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let unauthorized = player_command(
+        &player,
+        "Primo mago",
+        "creatureAction",
+        payload(first, 10, 5280, true),
+    );
+    assert_eq!(
+        send(&f, &f.players[0], &unauthorized).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let completed = command(&ready, "creatureAction", payload(first, 10, 5280, true));
+    let response = send(&f, &f.dm, &completed).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        body(response).await
+    );
+    let result = body(response).await;
+    let retry = send(&f, &f.dm, &completed).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body(retry).await, result);
+    let after_cast = snapshot(&f, &f.dm).await;
+    let focus = &participant(&after_cast, "Primo mago")["concentration"];
+    let origin: Value = sqlx::query_scalar(
+        "SELECT member->'creatureConcentration' FROM grimoria.combat_encounters c
+        CROSS JOIN LATERAL jsonb_array_elements(c.state->'participants') AS p(member)
+        WHERE c.campaign_id=$1 AND member->>'id'=$2",
+    )
+    .bind(f.campaign)
+    .bind(first.as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(origin["spell"]["entryId"], SENSOR);
+    assert_eq!(origin["release"], json!(release));
+    assert_eq!(origin["edition"], "2024");
+    assert_eq!(focus["roundsRemaining"], 100);
+    assert_eq!(
+        focus["lair"],
+        json!({"ability":"int","sensor":{"location":"Dietro la porta","distanceFeet":5280,"familiarity":"obvious","sense":"hearing"}})
+    );
+    assert_eq!(focus["canApplyEffects"], false);
+    assert!(participant(&after_cast, "Secondo mago")["concentration"].is_null());
+    assert!(
+        !snapshot(&f, &f.players[1])
+            .await
+            .to_string()
+            .contains("Dietro la porta")
+    );
+    let controller = snapshot(&f, &f.players[0]).await;
+    let private_focus = &participant(&controller, "Primo mago")["concentration"];
+    assert_eq!(private_focus["id"], focus["id"]);
+    assert_eq!(private_focus["name"], "Concentrazione");
+    assert!(private_focus.get("lair").is_none());
+    assert!(!controller.to_string().contains(SENSOR));
+    assert!(!controller.to_string().contains(LAIR));
+    let forbidden_effect = command(
+        &after_cast,
+        "applyCreatureConcentration",
+        json!({
+            "participantId":first,"concentrationId":focus["id"],"targetParticipantIds":[second]
+        }),
+    );
+    assert_eq!(
+        send(&f, &f.dm, &forbidden_effect).await.status(),
+        StatusCode::CONFLICT
+    );
+    let switch = |view: &Value, sense| {
+        command(
+            view,
+            "creatureAction",
+            json!({"operation":"setLairConcentrationSense",
+        "participantId":first,"concentrationId":focus["id"],"sense":sense}),
+        )
+    };
+    let changed = send(&f, &f.dm, &switch(&after_cast, "seeing")).await;
+    assert_eq!(changed.status(), StatusCode::OK, "{}", body(changed).await);
+    let active = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&active, "Primo mago")["concentration"]["lair"]["sensor"]["sense"],
+        "seeing"
+    );
+    let duplicate_bonus = send(&f, &f.dm, &switch(&active, "hearing")).await;
+    assert_eq!(duplicate_bonus.status(), StatusCode::CONFLICT);
+    let hit = damage(&f, first, 68).await;
+    let result = send(&f, &f.dm, &hit).await;
+    assert_eq!(result.status(), StatusCode::OK, "{}", body(result).await);
+    let checks = rolls(&f, &f.dm).await;
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0]["dc"], 30);
+    assert_eq!(checks[0]["recipients"][0]["participantId"], *first);
+    apply(
+        &f,
+        &f.dm,
+        "endCreatureConcentration",
+        json!({"participantId":first,"concentrationId":focus["id"]}),
+    )
+    .await;
+    assert!(participant(&snapshot(&f, &f.dm).await, "Primo mago")["concentration"].is_null());
+    assert!(rolls(&f, &f.dm).await.is_empty());
+}

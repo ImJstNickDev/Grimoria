@@ -905,6 +905,36 @@
             "required": ["id", "index", "trigger", "attacks"]
           }
         },
+        "lairClairvoyance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"target": {"type": "string", "pattern": "^rule\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["rule"]}},
+              "required": ["target"]
+            },
+            "spell": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"target": {"type": "string", "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["spell"]}},
+              "required": ["target"]
+            },
+            "ability": {"const": "int"}
+          },
+          "required": ["rule", "spell", "ability"]
+        },
+        "flamingSphere": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "spell": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"target": {"type": "string", "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["spell"]}},
+              "required": ["target"]
+            }
+          },
+          "required": ["spell"]
+        },
         "grapple": {
           "type": "object",
           "additionalProperties": false,
@@ -1238,6 +1268,7 @@
       "anyOf": [
         {"required": ["physicalAttacks"]},
         {"required": ["grapple"]},
+        {"required": ["flamingSphere"]},
         {
           "required": [
             "recharge"

@@ -150,6 +150,7 @@ export type CreatureActionView = {
       disruptGrappledConcentration?: CreatureDamageDice[] | null }[];
   } | null;
   grapple?: (CreatureGrappleAttack & {canUse: boolean}) | null;
+  lairClairvoyance?: boolean;
   states: { id: string; label: string; active: boolean }[];
   phase: { name: string; active: boolean; used: boolean; elapsedMinutes: number; maximumMinutes: number | null;
     recovery: CreatureRecovery; summon?: { rangeFeet: number; names: string[] } | null } | null;
@@ -201,7 +202,10 @@ export type CombatParticipant = {
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
-  concentration?: { id: string; name: string; roundsRemaining: number | null; durationStatus: 'suspended' | 'counting' | null; canApplyEffects?: boolean };
+  concentration?: { id: string; name: string; roundsRemaining: number | null;
+    durationStatus: 'suspended' | 'counting' | null; canApplyEffects?: boolean;
+    lair?: { ability: 'int'; sensor: {location: string; distanceFeet: number; familiarity: 'familiar' | 'obvious'; sense: 'seeing' | 'hearing'} };
+  };
   creatureProgression?: { source: NonNullable<CreatureSeed['reference']>; level: number } | null;
 };
 export type CreatureEffectSave = {
