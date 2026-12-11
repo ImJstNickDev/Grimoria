@@ -98,6 +98,22 @@ docker compose exec -T db pg_dump -U grimoria -d grimoria -Fc > "$backup" &&
 
 Dopo un backup riuscito, applicare `docker compose pull` e `docker compose up -d --wait`. Il migratore conserva il volume e aggiunge le tabelle per bozze, schede e avanzamenti. Il server v0.3.0 richiede lo schema della propria versione. Per tornare alla v0.3.0, usare un database ripristinato dal backup precedente su un volume separato, tenendo disponibile il volume aggiornato.
 
+### Controllo di pubblicazione di Rules Parity
+
+Per la v0.5.11 il release manager verifica la qualifica privata sul commit candidato, conserva il lock e confronta i digest delle due esecuzioni indipendenti dell’audit. Il commit include la proiezione pubblica in `contracts/rules/coverage-v0511.aggregate.json`. La pipeline legge la variabile di repository `GRIMORIA_V0511_PARITY` solo dopo che questi riscontri sono disponibili.
+
+| Campo dell’attestazione JSON | Valore verificato |
+| --- | --- |
+| `schemaVersion`, `tag`, `candidateSha` | Intero 1, `v0.5.11`, SHA Git completo del candidato |
+| `aggregateSha256`, `lockSha256` | SHA-256 dei byte dell’aggregato nel commit e del lock privato |
+| `audit.candidateSha`, `audit.lockSha256` | Commit e lock sui quali sono stati eseguiti i due audit |
+| `audit.reportSha256`, `audit.replaySha256` | Digest del rapporto di ciascuna esecuzione |
+| `qualification.candidateSha`, `qualification.lockSha256` | Commit e lock sottoposti a qualifica |
+| `qualification.binarySha256` | Digest del binario effettivamente esercitato |
+| `qualification.evidenceSha256`, `audit.evidenceSha256` | Digest comune del fascicolo di prove usato anche per l’audit |
+
+Il gate legge l’aggregato dal commit indicato, controlla il perimetro dei quattordici archivi, il riesame delle voci, il raccordo storico, i conteggi e le prove L4. Un candidato di sviluppo con denominatore sconosciuto resta nella milestone aperta. Il fascicolo, gli ZIP dei manuali e la dashboard popolata restano locali. [Implementazione del gate](../scripts/release_gate.py)
+
 ### Aggiornamento dalla v0.5.9 per Magic & Conditions
 
 Prima dell’aggiornamento ferma le scritture e salva insieme database PostgreSQL, volume `media-data`, configurazione Compose e indici dei pack privati. Verifica che il dump sia leggibile con `pg_restore --list` e che i file del volume corrispondano al backup. Per provare l’aggiornamento, ripristina una copia su volumi separati. [Backup e ripristino](media.md#backup-e-ripristino)

@@ -57,6 +57,8 @@ La v0.5.11 assume il criterio di chiusura della #387 come requisito di pubblicaz
 
 La #457 comprende il censimento. Le famiglie iniziali riguardano Builder e varianti (#361, #468), risorse e riposi (#421–#425), creature e combattimento (#453, #455, #461, #466), oggetti (#456, #462, #465, #467), soppressioni e trasformazioni (#463, #464). La qualifica integrata verifica le interazioni, i percorsi con dado fisico, le migrazioni dalla v0.5.10 e le prove indipendenti per revisione e digest. Le fotografie, le attestazioni puntuali e i pack rimangono nel repository privato. [Milestone v0.5.11](https://github.com/ImJstNickDev/Grimoria/milestone/29) · [Qualifica integrata #469](https://github.com/ImJstNickDev/Grimoria/issues/469)
 
+La #471 copre le tabelle con risultati fisici, soglie aperte, intestazioni composte e lacune negli intervalli. Il risultato consultato conserva la revisione del manuale e le condizioni applicabili del tavolo. [Qualifica delle tabelle](https://github.com/ImJstNickDev/Grimoria/issues/471)
+
 ## Contratti trasversali
 
 - Tutti i dadi sono fisici. Il giocatore sceglie azioni e bersagli e risolve gli attacchi al tavolo. Il Dungeon Master decide esiti, eccezioni e danni applicati. La scheda rende consultabili armi e maestrie. La futura [economia del turno](#combattimento) può tracciare azione, azione bonus e reazione.
