@@ -188,6 +188,17 @@ pub(super) async fn add_creatures(
     enc: &mut Encounter,
     seeds: Vec<Seed>,
 ) -> Result<()> {
+    add_creatures_with_cast(tx, campaign, actor, enc, seeds, None).await
+}
+
+pub(super) async fn add_creatures_with_cast(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    enc: &mut Encounter,
+    seeds: Vec<Seed>,
+    cast_level: Option<u8>,
+) -> Result<()> {
     let mut groups = BTreeMap::new();
     if seeds.len() > 150 {
         return Err(Problem::bad("Troppi partecipanti."));
@@ -219,9 +230,23 @@ pub(super) async fn add_creatures(
         let hp = seed
             .max_hp
             .or(block["hitPoints"].as_i64())
+            .or(creature_stats::cast_hit_points(&block, cast_level)?)
             .filter(|v| *v > 0)
             .ok_or_else(|| Problem::bad("Indica i PF massimi della creatura."))?;
-        let ac = seed.armor_class.or(block["armorClass"].as_i64());
+        let ac = if let Some(value) = seed.armor_class {
+            Some(value)
+        } else {
+            let source = creature_stats::Source {
+                campaign,
+                actor,
+                reference: seed.reference.as_ref(),
+                creator: seed
+                    .controller
+                    .filter(|_| cast_level.is_some() || seed.creator_binding == Some(true)),
+                cast_level,
+            };
+            creature_stats::armor(tx, source, &block).await?
+        };
         let speed = seed.speed_feet.or_else(|| {
             block["movement"]
                 .as_array()?

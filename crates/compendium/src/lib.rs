@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod builder;
+pub mod creature_stats;
 pub mod domain_schema;
 pub mod hit_points;
 pub mod legacy;

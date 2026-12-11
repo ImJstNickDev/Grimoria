@@ -40,6 +40,8 @@ pub(super) struct Seed {
     pub speed_feet: Option<i64>,
     pub group: Option<String>,
     pub controller: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_binding: Option<bool>,
     #[serde(default)]
     pub shared_turn: bool,
     pub reference: Option<Reference>,
@@ -65,6 +67,10 @@ impl Seed {
                 "enemy" | "ally" | "neutral" | "familiar" | "summon"
             )
             || (self.shared_turn && self.controller.is_none())
+            || (self.creator_binding == Some(true)
+                && (self.controller.is_none()
+                    || self.reference.is_none()
+                    || !matches!(self.kind.as_str(), "ally" | "familiar" | "summon")))
             || (self.reference.is_none() && self.max_hp.is_none())
         {
             return Err(Problem::bad(

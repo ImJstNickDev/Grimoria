@@ -29,6 +29,7 @@ export type CreatureSeed = {
   speedFeet?: number;
   group?: string;
   controller?: string;
+  creatorBinding?: boolean;
   sharedTurn?: boolean;
   reference?: Required<Pick<EntryTarget, 'entryId' | 'releaseId' | 'revision'>>;
   visibility?: Visibility;

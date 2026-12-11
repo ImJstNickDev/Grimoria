@@ -38,6 +38,7 @@ pub(in crate::platform) use magic::{CastResultLink, HealthDecision, HealthRecipi
 mod offense;
 mod resource_recovery;
 mod resources;
+pub(in crate::platform) use resources::acquired as acquired_sheet_feature;
 mod rest;
 mod rest_rules;
 use offense::Favorite;

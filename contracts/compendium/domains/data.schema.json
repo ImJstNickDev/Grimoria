@@ -5622,9 +5622,63 @@
       },
       "additionalProperties": false
     },
+    "creatureArmorClassFormula": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "input"],
+      "properties": {
+        "base": {"type": "integer", "minimum": 0, "maximum": 1000},
+        "input": {
+          "oneOf": [
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind"],
+              "properties": {"kind": {"const": "castLevel"}}
+            },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind", "ability", "feature"],
+              "properties": {
+                "kind": {"const": "creatorAbility"},
+                "ability": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+                "feature": {"$ref": "#/$defs/creatureArmorCreatorFeature"}
+              }
+            },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind", "feature"],
+              "properties": {
+                "kind": {"const": "creatorProficiency"},
+                "feature": {"$ref": "#/$defs/creatureArmorCreatorFeature"}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "creatureArmorCreatorFeature": {
+      "type": "object", "additionalProperties": false,
+      "required": ["target"],
+      "properties": {"target": {"type": "string", "pattern": "^feature\\.", "x-target-kinds": ["feature"]}}
+    },
+    "castCreatureHitPointsFormula": {
+      "type": "object", "additionalProperties": false,
+      "required": ["base", "minimumLevel", "perLevelAboveMinimum"],
+      "properties": {
+        "base": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "minimumLevel": {"type": "integer", "minimum": 1, "maximum": 9},
+        "perLevelAboveMinimum": {"type": "integer", "minimum": 0, "maximum": 1000000}
+      }
+    },
     "statBlock": {
       "type": "object",
+      "allOf": [
+        {"not": {"required": ["armorClass", "armorClassFormula"]}},
+        {"not": {"required": ["hitPoints", "castHitPointsFormula"]}}
+      ],
       "properties": {
+        "armorClassFormula": {"$ref": "#/$defs/creatureArmorClassFormula"},
+        "castHitPointsFormula": {"$ref": "#/$defs/castCreatureHitPointsFormula"},
         "actionEconomy": {
           "$ref": "#/$defs/creatureActionEconomy"
         },

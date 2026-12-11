@@ -4,6 +4,7 @@ mod commands;
 mod creature_action_results;
 mod creature_actions;
 pub(super) mod creature_focus;
+mod creature_stats;
 pub(in crate::platform) mod effect_saves;
 pub(in crate::platform) mod help;
 mod initiative;

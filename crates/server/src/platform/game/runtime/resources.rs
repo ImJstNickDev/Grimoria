@@ -189,7 +189,7 @@ pub(super) fn entry_reference(source: &SheetReference) -> EntryRef {
     }
 }
 
-pub(super) fn acquired<'a>(
+pub(in crate::platform) fn acquired<'a>(
     source: &'a SheetReference,
     report: &Value,
 ) -> Option<&'a SheetReference> {
