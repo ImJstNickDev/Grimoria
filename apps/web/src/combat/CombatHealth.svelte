@@ -52,6 +52,8 @@
   function damageName(result: CreatureActionDamage) {
     if (result.title) return result.title;
     const source = encounter?.participants.find(row => row.id === result.sourceId);
+    const reaction = source?.creatureActions?.damageReaction;
+    if (reaction?.id === result.actionId) return reaction.name;
     const action = source?.creatureActions?.legendary?.actions.find(row => row.id === result.actionId)
       ?? source?.creatureActions?.recharge.find(row => row.id === result.actionId);
     return action?.name ?? source?.name ?? 'Capacità della creatura';

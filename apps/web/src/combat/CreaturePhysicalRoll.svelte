@@ -7,13 +7,15 @@
   import type { CreatureDamageDice, CreatureGrappleAttack, CreaturePhysicalAttack,
     CreaturePhysicalSave, CreaturePhysicalWeb, CreatureSize } from './model';
   import type { CombatSession } from './session.svelte';
+  import { movementText } from './presentation';
 
   type PhysicalChoice =
     | { kind: 'attack'; id: string; name: string; windowId?: string; visit?: number; rule: CreaturePhysicalAttack;
         grapple?: CreatureGrappleAttack; temporaryHitPoints?: number; healingRoll?: {count: number; sides: number} }
     | { kind: 'disruption'; id: string; name: string; windowId: string; damage: CreatureDamageDice[] }
     | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave; spell: boolean }
-    | { kind: 'web'; id: string; name: string; visit: number; rule: CreaturePhysicalWeb; spell: boolean };
+    | { kind: 'web'; id: string; name: string; visit: number; rule: CreaturePhysicalWeb; spell: boolean }
+    | { kind: 'damageReaction'; id: string; name: string; radiusFeet: number; eligibleTargets: string[]; rule: CreaturePhysicalSave };
 
   let { choice, participantId, revision, temporaryHp, previousFocus, session, onclose }: {
     choice: PhysicalChoice; participantId: string; revision?: number; temporaryHp: number;
@@ -31,21 +33,23 @@
   let outcome = $state('');
   let damage = $state<(number | undefined)[]>([]);
   let targets = $state<string[]>([]);
+  let areaConfirmed = $state(false);
   let saves = $state<Record<string, number | undefined>>({});
   let replaceTemporary = $state(false);
   let healingTotal = $state<number>();
   let concentration = $state<ActionConcentration | null>();
   const abilities = {str: 'Forza', dex: 'Destrezza', con: 'Costituzione', int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma'};
   const participants = $derived((session.view?.active?.participants ?? []).filter(p => !p.dead
-    && (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))
-    && (choice.kind !== 'disruption' || p.grapples?.some(grapple => grapple.holderId === participantId))));
+    && (choice.kind === 'damageReaction' ? choice.eligibleTargets.includes(p.id)
+      : (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))
+        && (choice.kind !== 'disruption' || p.grapples?.some(grapple => grapple.holderId === participantId)))));
   const selectedSize = $derived.by(() => {
     const size = participants.find(row => row.id === targetId)?.statBlock?.size;
     return typeof size === 'string' && Object.hasOwn(sizes, size) ? size : undefined;
   });
   const hit = $derived(natural !== 1 && (natural === 20 || outcome === 'hit' || outcome === 'critical'));
   const critical = $derived(hit && (natural === 20 || outcome === 'critical'));
-  const needsDamage = $derived(choice.kind === 'save' || choice.kind === 'disruption' || (choice.kind === 'attack' && hit));
+  const needsDamage = $derived(choice.kind === 'save' || choice.kind === 'damageReaction' || choice.kind === 'disruption' || (choice.kind === 'attack' && hit));
   const stale = $derived(revision !== session.view?.active?.revision);
   const limits = $derived((choice.kind === 'web' ? [] : choice.kind === 'disruption' ? choice.damage : choice.rule.damage).map(({type, dice}) => {
     const count = dice.count * (choice.kind === 'attack' && critical ? 2 : 1);
@@ -57,18 +61,29 @@
   }
   const ready = $derived(
     (!needsDamage || limits.every((part, index) => within(damage[index], part.minimum, part.maximum))) &&
-    (choice.kind === 'disruption' ? !!targetId : choice.kind !== 'save'
+    (choice.kind === 'disruption' ? !!targetId : choice.kind !== 'save' && choice.kind !== 'damageReaction'
       ? !!targetId && within(natural, 1, 20) && (natural === 1 || natural === 20 || !!outcome)
         && (choice.kind !== 'attack' || !choice.healingRoll
           || within(healingTotal, choice.healingRoll.count, choice.healingRoll.count * choice.healingRoll.sides))
         && (choice.kind !== 'attack' || !choice.grapple
           || (within(distanceFeet, 0, choice.grapple.rangeFeet) && (!hit || !!selectedSize || !!targetSize)))
-      : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id])))
+      : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id]))
+        && (choice.kind !== 'damageReaction' || areaConfirmed))
   );
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (!ready || stale || concentration === null) return;
+    const physicalSave = {
+      targets: targets.map(id => ({ targetParticipantId: id, total: saves[id] })),
+      damage: limits.map((_, index) => damage[index]),
+    };
+    if (choice.kind === 'damageReaction') {
+      if (await session.command('resolveDamageReaction', {
+        participantId, opportunityId: choice.id, areaConfirmed, physicalSave,
+      }, revision)) onclose();
+      return;
+    }
     const attack = {targetParticipantId: targetId, natural, hit, critical,
       damage: hit ? limits.map((_, index) => damage[index]) : []};
     const grapplePlacement = choice.kind === 'attack' && choice.grapple
@@ -86,8 +101,7 @@
       physicalWeb: {targetParticipantId: targetId, natural, hit},
     } : {
       operation: 'useRecharge', actionId: choice.id, visit: choice.visit, confirmed: true,
-      physicalSave: { targets: targets.map(id => ({ targetParticipantId: id, total: saves[id] })),
-        damage: limits.map((_, index) => damage[index]) },
+      physicalSave,
     };
     if (await session.command('creatureAction', {participantId, ...payload, concentration}, revision)) onclose();
   }
@@ -97,7 +111,7 @@
   <CombatCommandStatus {session} onresolved={onclose} />
   {#if stale && !session.busy}<p class="shell-hint">L’incontro è cambiato. Riapri la capacità per usare lo stato aggiornato.</p>{/if}
   <form class="cb-form" onsubmit={submit}>
-    {#if choice.kind !== 'save'}
+    {#if choice.kind !== 'save' && choice.kind !== 'damageReaction'}
       {#if choice.kind !== 'disruption'}
         <p>{choice.kind === 'attack' ? choice.rule.name : 'Attacco della ragnatela'} · Bonus della fonte {choice.rule.modifier >= 0 ? '+' : ''}{choice.rule.modifier}</p>
       {/if}
@@ -147,6 +161,10 @@
           {/if}
         {/each}
       </fieldset>
+      {#if choice.kind === 'damageReaction'}
+        <label><input type="checkbox" bind:checked={areaConfirmed} />
+          Ho incluso tutte le creature coinvolte entro {movementText(choice.radiusFeet)} al momento del danno</label>
+      {/if}
     {/if}
     {#if needsDamage}
       {#each limits as part, index}

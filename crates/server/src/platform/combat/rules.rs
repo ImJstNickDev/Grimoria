@@ -340,6 +340,12 @@ pub(super) async fn command(
                     advance_action_revision(participant)?;
                     outcome["after"]["effectsEndedOnDamage"] = json!(ended);
                 }
+                super::damage_reactions::observe(
+                    context,
+                    participants,
+                    index,
+                    &outcome["after"]["parts"],
+                )?;
             }
             Ok(outcome)
         }

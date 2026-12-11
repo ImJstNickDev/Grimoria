@@ -87,14 +87,7 @@ impl Recipe {
         eligible_trigger
             && (!self.within_five_feet || origin.within_five_feet == Some(true))
             && (self.incoming_damage_types.is_empty()
-                || damage.as_array().is_some_and(|parts| {
-                    parts.iter().any(|part| {
-                        part["finalAmount"].as_u64().unwrap_or_default() > 0
-                            && serde_json::from_value::<DamageType>(part["damageType"].clone())
-                                .ok()
-                                .is_some_and(|kind| self.incoming_damage_types.contains(&kind))
-                    })
-                }))
+                || creature_action_results::has_effective_type(damage, &self.incoming_damage_types))
     }
 }
 

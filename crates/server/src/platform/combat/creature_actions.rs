@@ -196,6 +196,7 @@ struct Profile {
     retaliations: Vec<retaliations::Recipe>,
     #[serde(default)]
     hit_reactions: Vec<hit_reactions::Recipe>,
+    damage_reaction: Option<damage_reactions::Recipe>,
     grapple: Option<grapples::Rule>,
 }
 
@@ -232,6 +233,7 @@ impl Profile {
                 || data.phase.is_some()
                 || !data.retaliations.is_empty()
                 || !data.hit_reactions.is_empty()
+                || data.damage_reaction.is_some()
                 || data.grapple.is_some())
             && data.grapple.is_none_or(|rule| rule.valid(block))
             && data.states.len() == states.len()
@@ -311,6 +313,12 @@ impl Profile {
             })
             && data.hit_reactions.len() <= 32
             && data.hit_reactions.iter().all(|rule| {
+                valid_id(&rule.id)
+                    && ids.insert(&rule.id)
+                    && indices.insert((Section::Reactions, rule.index))
+                    && rule.valid(block)
+            })
+            && data.damage_reaction.as_ref().is_none_or(|rule| {
                 valid_id(&rule.id)
                     && ids.insert(&rule.id)
                     && indices.insert((Section::Reactions, rule.index))
@@ -519,6 +527,10 @@ fn can_record_recharge(member: &Value, rule: &Recharge) -> Result<bool> {
     can_act(member)
 }
 
+pub(super) fn damage_reaction(member: &Value) -> Result<Option<damage_reactions::Recipe>> {
+    Ok(Profile::read(member)?.and_then(|profile| profile.damage_reaction))
+}
+
 pub(super) fn hit_reactions(member: &Value) -> Result<Vec<hit_reactions::Recipe>> {
     Ok(Profile::read(member)?
         .map(|profile| profile.hit_reactions)
@@ -670,13 +682,18 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         "active":state.phase_active,"used":state.phase_used,"elapsedMinutes":state.phase_minutes,
         "maximumMinutes":rule.maximum_minutes,"recovery":rule.recovery,"summon":summon})
     });
+    let damage_reaction = profile
+        .damage_reaction
+        .as_ref()
+        .map(|rule| damage_reactions::view(enc, member, rule, economy))
+        .transpose()?;
     let retaliation = active_retaliations(member)?;
     Ok(Some(
         json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary,
         "states":states,"phase":phase,"canAttestContact":active && retaliation.iter().any(|rule|rule.recipe.takes_contact()),
         "contactNeedsDistance":retaliation.iter().any(|rule|rule.recipe.takes_contact() && rule.recipe.needs_distance()),
         "retaliationNeedsDistance":retaliation_needs_distance,
-        "retaliationCanUseMeleeHit":has_retaliation,
+        "retaliationCanUseMeleeHit":has_retaliation,"damageReaction":damage_reaction,
         "grapple":profile.grapple.map(|rule| {
             let mut view = rule.view(block);
             let available = economy["pools"].as_array().is_some_and(|pools| pools.iter().any(|pool| {

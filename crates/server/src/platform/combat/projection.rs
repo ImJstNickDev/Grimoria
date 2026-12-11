@@ -269,6 +269,7 @@ pub(super) async fn read(
                 "ruleEconomy",
                 "ruleEffects",
                 "creatureActionState",
+                super::damage_reactions::STATE,
                 "creatureConcentration",
                 creature_actions::TEMPORARY_DURATION,
                 creature_actions::TEMPORARY_ORIGIN,

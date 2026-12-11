@@ -83,6 +83,10 @@ pub(super) async fn apply(
             let context = s.context(scope);
             detail = hit_reactions::resolve(tx, &context, s, p.clone()).await?;
         }
+        "resolveDamageReaction" => {
+            let context = s.context(scope);
+            detail = damage_reactions::resolve(tx, &context, s, p.clone()).await?;
+        }
         "attestCreatureContact" | "resolveRetaliation" => {
             let context = s.context(scope);
             detail = if kind == "attestCreatureContact" {

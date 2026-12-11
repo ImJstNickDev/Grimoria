@@ -798,6 +798,17 @@
       },
       "required": ["actionIndex", "modifier", "mode", "source"]
     },
+    "creaturePhysicalSave": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ability": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+        "dc": {"type": "integer", "minimum": 1, "maximum": 40},
+        "success": {"enum": ["half", "none"]},
+        "canTargetSource": {"type": "boolean"}
+      },
+      "required": ["ability", "dc", "success"]
+    },
     "creatureActionEconomy": {
       "type": "object",
       "additionalProperties": false,
@@ -892,6 +903,23 @@
           },
           "required": ["actionIndex", "modifier", "escapeDc", "rangeFeet", "maximumTargets", "maximumSize"]
         },
+        "damageReaction": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,79}$"},
+            "index": {"type": "integer", "minimum": 0, "maximum": 255},
+            "incomingDamageTypes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/creatureWebDamageType"}
+            },
+            "radiusFeet": {"type": "integer", "minimum": 1, "maximum": 120},
+            "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"}
+          },
+          "required": ["id", "index", "incomingDamageTypes", "radiusFeet", "physicalSave"]
+        },
         "recharge": {
           "type": "array",
           "minItems": 1,
@@ -944,17 +972,7 @@
                   "failedSave"
                 ]
               },
-              "physicalSave": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "ability": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
-                  "dc": {"type": "integer", "minimum": 1, "maximum": 40},
-                  "success": {"enum": ["half", "none"]},
-                  "canTargetSource": {"type": "boolean"}
-                },
-                "required": ["ability", "dc", "success"]
-              },
+              "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"},
               "physicalWeb": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1211,7 +1229,8 @@
           ]
         },
         {"required": ["retaliations"]},
-        {"required": ["hitReactions"]}
+        {"required": ["hitReactions"]},
+        {"required": ["damageReaction"]}
       ]
     },
     "ability": {

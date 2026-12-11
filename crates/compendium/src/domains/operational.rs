@@ -324,6 +324,49 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
             }
         }
     }
+    if let Some(rule) = economy.get("damageReaction") {
+        let path = format!("{base}/damageReaction");
+        if !ids.insert(rule["id"].as_str()) {
+            report(
+                format!("{path}/id"),
+                "Identificatore di capacità duplicato nel profilo.",
+            );
+        }
+        let index = rule["index"].as_u64().unwrap_or_default() as usize;
+        let action = &block["reactions"][index];
+        if !action["name"]
+            .as_str()
+            .is_some_and(|name| !name.trim().is_empty())
+            || !positions.insert(("reactions", index))
+        {
+            report(
+                format!("{path}/index"),
+                "Il riferimento deve identificare una sola reazione della creatura.",
+            );
+        }
+        if !physical_damage(action) {
+            report(
+                format!("{path}/physicalSave"),
+                "Il tiro salvezza richiede i dadi di danno tipizzati della reazione.",
+            );
+        } else if rule["physicalSave"]["success"] == "half" {
+            let damage = action["damage"].as_array().unwrap();
+            let kind = damage[0]["type"]["target"]
+                .as_str()
+                .and_then(|kind| kind.rsplit('.').next());
+            if damage.iter().any(|part| {
+                part["type"]["target"]
+                    .as_str()
+                    .and_then(|kind| kind.rsplit('.').next())
+                    != kind
+            }) {
+                report(
+                    format!("{path}/physicalSave/success"),
+                    "Il dimezzamento richiede un solo tipo di danno dichiarato.",
+                );
+            }
+        }
+    }
     let legendary = &economy["legendary"];
     if let Some(lair) = legendary.get("lairMaximum")
         && lair.as_u64() < legendary["maximum"].as_u64()

@@ -5,6 +5,7 @@ mod creature_action_results;
 mod creature_actions;
 pub(super) mod creature_focus;
 mod creature_stats;
+mod damage_reactions;
 pub(in crate::platform) mod effect_saves;
 mod grapples;
 pub(in crate::platform) mod help;
@@ -397,6 +398,7 @@ async fn command(
             | "resolveHitReaction"
             | "prepareShieldBash"
             | "resolveShieldBash"
+            | "resolveDamageReaction"
     ) || creature_focus::is_command(&c.kind)
     {
         game::concentration::lock(&mut tx, campaign).await?;

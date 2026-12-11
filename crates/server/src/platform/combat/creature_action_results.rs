@@ -32,7 +32,7 @@ pub(super) struct Save {
     dc: u8,
     success: Success,
     #[serde(default)]
-    can_target_source: bool,
+    pub(super) can_target_source: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -69,14 +69,14 @@ pub(super) struct PhysicalAttack {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct PhysicalSave {
-    targets: Vec<SavingThrow>,
+    pub(super) targets: Vec<SavingThrow>,
     damage: Vec<u32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SavingThrow {
-    target_participant_id: Uuid,
+pub(super) struct SavingThrow {
+    pub(super) target_participant_id: Uuid,
     total: i32,
 }
 
@@ -129,6 +129,17 @@ impl Formula {
             })
             .collect()
     }
+}
+
+pub(super) fn has_effective_type(parts: &Value, types: &BTreeSet<DamageType>) -> bool {
+    parts.as_array().is_some_and(|parts| {
+        parts.iter().any(|part| {
+            part["finalAmount"].as_u64().unwrap_or_default() > 0
+                && serde_json::from_value::<DamageType>(part["damageType"].clone())
+                    .ok()
+                    .is_some_and(|kind| types.contains(&kind))
+        })
+    })
 }
 
 fn original_amounts(formula: Vec<Formula>, totals: &[u32], critical: bool) -> Result<Vec<Damage>> {
