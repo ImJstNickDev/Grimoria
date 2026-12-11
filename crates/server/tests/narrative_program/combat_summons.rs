@@ -414,7 +414,7 @@ async fn creature_focus_ends_durably_when_the_summoners_sheet_despawns_it(db: Pg
         &f,
         &f.dm,
         "startCreatureConcentration",
-        json!({"participantId":pid,"spell":reference(SPELL),"castLevel":1}),
+        json!({"participantId":pid,"spell":reference(SPELL),"castLevel":1,"expectedConcentrationId":null}),
     )
     .await;
     let focus: Uuid = serde_json::from_value(
