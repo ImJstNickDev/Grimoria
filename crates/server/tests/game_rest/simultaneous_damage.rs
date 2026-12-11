@@ -1,5 +1,6 @@
 use super::qualified::{Catalog, reference};
 use super::*;
+use axum::http::StatusCode;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
@@ -180,7 +181,7 @@ async fn simultaneous_cast_damage_uses_one_typed_hp_event_per_recipient(db: PgPo
                 Some(&report_command)
             )
             .await,
-        (200, reported.clone())
+        (StatusCode::OK, reported.clone())
     );
     assert_eq!(
         table
@@ -280,7 +281,7 @@ async fn simultaneous_cast_damage_uses_one_typed_hp_event_per_recipient(db: PgPo
         table
             .request(&table.dm, Method::POST, &hp, Some(&valid))
             .await,
-        (200, applied)
+        (StatusCode::OK, applied)
     );
     let checks: Vec<i32> = sqlx::query_scalar(
         "SELECT r.dc FROM grimoria.concentration_checks c JOIN grimoria.narrative_rolls r
