@@ -1715,3 +1715,167 @@ fn unavailable_feat_grants_are_diagnosed_before_taking_the_feat() {
                 && grant.entry == previous_spell.reference)
     );
 }
+
+#[test]
+fn casting_feature_prerequisites_require_the_acquired_class_capability() {
+    let choices = json!([{"id":"training","anyEligible":true}]);
+    let levels = json!([
+        {"level":1,"featChoices":choices}, {"level":2,"featChoices":choices},
+        {"level":3,"featChoices":choices,"subclasses":[{"target":"subclass.demo.spellsword"}]},
+        {"level":4,"featChoices":choices}
+    ]);
+    let martial = entry(
+        "class.demo.martial",
+        "demo.core",
+        json!({"hitDie":"d8","levels":levels}),
+    );
+    let slots = json!([{"level":1,"progression":{"target":"progression.demo.spell-slots"}}]);
+    let paladin = entry(
+        "class.demo.paladin",
+        "demo.core",
+        json!({"hitDie":"d8","levels":levels,
+        "spellcasting":{"slots":slots}}),
+    );
+    let subclass = entry(
+        "subclass.demo.spellsword",
+        "demo.core",
+        json!({
+        "parent":{"target":martial.reference.entry_id},"levels":[{"level":3}],
+        "spellcasting":{"slots":slots}}),
+    );
+    let warlock = entry(
+        "class.demo.warlock",
+        "demo.core",
+        json!({"hitDie":"d8","levels":levels,
+        "spellcasting":{"pact":{"count":{"target":"progression.demo.pact-count"},
+          "level":{"target":"progression.demo.pact-rank"}}}}),
+    );
+    let spellcasting = json!({"kind":"castingFeature","feature":"spellcasting"});
+    let pact_magic = json!({"kind":"castingFeature","feature":"pactMagic"});
+    let book = entry(
+        "feat.demo.arcane-cards",
+        "demo.core",
+        json!({"prerequisites":[spellcasting]}),
+    );
+    let adept = entry(
+        "feat.demo.battle-mage",
+        "demo.core",
+        json!({"prerequisites":[
+            {"kind":"all","conditions":[{"kind":"level","minimum":4},{"kind":"any","conditions":[spellcasting,pact_magic]}]}
+        ]}),
+    );
+    let spell = entry("spell.demo.glow", "demo.core", json!({"level":0}));
+    let species = entry(
+        "species.demo.faerie",
+        "demo.core",
+        json!({"grants":[{"kind":"entry","entry":{"target":spell.reference.entry_id}}]}),
+    );
+    let item = entry(
+        "magic-item.demo.lantern",
+        "demo.core",
+        json!({"itemCasting":[
+            {"version":1,"target":spell.reference.entry_id,"ability":"cha","minLevel":1,"edition":"2024",
+            "castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"}
+        ]}),
+    );
+    let catalog: Vec<_> = [
+        martial.clone(),
+        paladin.clone(),
+        subclass.clone(),
+        warlock.clone(),
+        book.clone(),
+        adept.clone(),
+        spell.clone(),
+        species.clone(),
+        item.clone(),
+    ]
+    .into_iter()
+    .chain(casting_track("spell-slots", &[0, 2, 2, 3]))
+    .chain(casting_track("pact-count", &[1, 2, 2, 2]))
+    .chain(casting_track("pact-rank", &[1, 1, 2, 2]))
+    .collect();
+    for (class, level, wants_spellcasting, wants_war_caster) in [
+        (&martial, 4, false, false),
+        (&paladin, 1, false, false),
+        (&paladin, 2, true, false),
+        (&paladin, 4, true, true),
+        (&warlock, 4, false, true),
+    ] {
+        let input = BuilderInput {
+            classes: vec![class.reference.clone(); level],
+            species: Some(species.reference.clone()),
+            equipped: vec![item.reference.clone()],
+            ..Default::default()
+        };
+        let report = evaluate(&catalog, &input);
+        assert!(
+            report
+                .granted_spells
+                .iter()
+                .any(|grant| grant.source == species.reference && grant.entry == spell.reference)
+        );
+        let group = report
+            .choices
+            .iter()
+            .find(|row| row.level == level as u8 && row.id.ends_with("/feat-training"))
+            .unwrap();
+        for (feat, available) in [(&book, wants_spellcasting), (&adept, wants_war_caster)] {
+            let option = group
+                .options
+                .iter()
+                .find(|option| option.entry.as_ref() == Some(&feat.reference))
+                .unwrap();
+            assert_eq!(
+                option.available, available,
+                "{} at level {level} for {}",
+                class.name, feat.name
+            );
+            if !available {
+                assert!(
+                    option
+                        .issues
+                        .iter()
+                        .all(|issue| issue.code == "prerequisite")
+                );
+            }
+            let mut selected = input.clone();
+            selected
+                .choices
+                .insert(group.id.clone(), vec![option.id.clone()]);
+            let updated = evaluate(&catalog, &selected);
+            assert_eq!(updated.retained_choices.contains_key(&group.id), available);
+        }
+    }
+
+    let mut martial_build = BuilderInput {
+        classes: vec![martial.reference.clone(); 4],
+        ..Default::default()
+    };
+    let preview = evaluate(&catalog, &martial_build);
+    let lineage = preview
+        .choices
+        .iter()
+        .find(|row| {
+            row.options
+                .iter()
+                .any(|option| option.entry.as_ref() == Some(&subclass.reference))
+        })
+        .unwrap();
+    let spellsword = lineage
+        .options
+        .iter()
+        .find(|option| option.entry.as_ref() == Some(&subclass.reference))
+        .unwrap();
+    martial_build
+        .choices
+        .insert(lineage.id.clone(), vec![spellsword.id.clone()]);
+    let preview = evaluate(&catalog, &martial_build);
+    assert!(
+        preview
+            .choices
+            .iter()
+            .filter(|row| row.level == 4 && row.id.ends_with("/feat-training"))
+            .flat_map(|group| &group.options)
+            .any(|option| option.available && option.entry.as_ref() == Some(&adept.reference))
+    );
+}

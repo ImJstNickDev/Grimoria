@@ -406,3 +406,14 @@ fn feature_transformation_orders_thresholds_by_at_and_progressions_by_level() {
         assert_eq!(diagnostics[0].path, "/data/levels/1/level");
     }
 }
+
+#[test]
+fn casting_prerequisites_accept_only_recognized_class_features() {
+    use grimoria_compendium::domain_schema::validate_data;
+
+    let rule = |feature| json!({"prerequisites":[{"kind":"castingFeature","feature":feature}]});
+    for feature in ["spellcasting", "pactMagic"] {
+        assert!(validate_data("feat", &rule(feature), "/data").is_empty());
+    }
+    assert!(!validate_data("feat", &rule("innate"), "/data").is_empty());
+}

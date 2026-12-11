@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    AppliedGrant, Benefit, BuilderInput, Catalog, CatalogEntry, Diagnostic, EntryRef, Modifier,
-    ModifierOperation,
+    AppliedGrant, Benefit, BuilderInput, CastingFeature, Catalog, CatalogEntry, Diagnostic,
+    EntryRef, Modifier, ModifierOperation,
 };
 
 mod class_recovery;
@@ -1132,6 +1132,52 @@ fn resource_role(owner: &CatalogEntry, entry: &CatalogEntry) -> ResourceRole {
             }
         }
         _ => ResourceRole::General,
+    }
+}
+
+pub(super) fn has_casting_feature(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    level: u8,
+    feature: CastingFeature,
+) -> bool {
+    let legacy = owner.reference.pack_id.starts_with("official.")
+        && owner.data.get("spellcasting").is_none();
+    let mut references = BTreeSet::new();
+    let mut diagnostics = Vec::new();
+    let is_relevant = |role| match (feature, role) {
+        (CastingFeature::Spellcasting, ResourceRole::SpellSlot(_))
+        | (CastingFeature::PactMagic, ResourceRole::PactCount | ResourceRole::PactLevel) => true,
+        (_, ResourceRole::General) => legacy,
+        _ => false,
+    };
+    let mut candidates = declared_resources(owner, level)
+        .into_iter()
+        .filter(|&(_, role)| is_relevant(role))
+        .filter_map(|(id, role)| {
+            resource_candidate(
+                catalog,
+                owner,
+                id,
+                level,
+                role,
+                &mut references,
+                &mut diagnostics,
+            )
+        });
+    match feature {
+        CastingFeature::Spellcasting => {
+            candidates.any(|row| matches!(row.role, ResourceRole::SpellSlot(_)) && row.maximum > 0)
+        }
+        CastingFeature::PactMagic => {
+            let mut has_count = false;
+            let mut has_level = false;
+            for row in candidates {
+                has_count |= row.role == ResourceRole::PactCount && row.maximum > 0;
+                has_level |= row.role == ResourceRole::PactLevel && (1..=9).contains(&row.maximum);
+            }
+            has_count && has_level
+        }
     }
 }
 

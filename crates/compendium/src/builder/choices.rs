@@ -343,6 +343,7 @@ impl<'a> Evaluation<'a> {
             catalog: self.catalog,
             level: self.level,
             class_levels: &self.class_levels,
+            subclasses: &self.subclasses,
             abilities: scores,
             acquired: &self.acquired,
         }

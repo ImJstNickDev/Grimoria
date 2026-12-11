@@ -1183,6 +1183,25 @@
           "type": "object",
           "properties": {
             "kind": {
+              "const": "castingFeature"
+            },
+            "feature": {
+              "enum": [
+                "spellcasting",
+                "pactMagic"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "feature"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
               "type": "string",
               "const": "classFeatureChoice"
             },
