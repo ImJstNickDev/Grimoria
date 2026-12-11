@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::{Problem, Result, auth, campaigns, events};
 
+pub(in crate::platform) mod concentration;
 pub(in crate::platform) mod effects;
 mod history;
 pub(in crate::platform) mod hp;
@@ -17,6 +18,7 @@ pub(in crate::platform) mod inventory;
 mod policy;
 mod receipt;
 mod runtime;
+pub(in crate::platform) use runtime::{CastResultLink, HealthDecision, HealthRecipient};
 pub(in crate::platform) use runtime::{
     action_surge_used, combat_action_sources, equipment, grant_narrative_inspiration,
     save_action_surge,

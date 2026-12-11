@@ -86,6 +86,8 @@ pub(super) async fn enqueue(
         "publication" => "Nuovo contenuto ricevuto.",
         "chat" => "Nuovo messaggio privato.",
         "inventoryOffer" => "Nuova offerta di un oggetto.",
+        "magicCast" => "Lancio di un incantesimo.",
+        "spellReaction" | "damageReaction" => "Opportunità di reazione.",
         _ => return Err(Problem::internal()),
     };
     let inserted = sqlx::query(

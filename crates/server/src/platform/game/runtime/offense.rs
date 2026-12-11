@@ -14,6 +14,7 @@ use super::{
 use crate::platform::{
     Result,
     builder::{runtime_statistics, storage::SheetReference},
+    equipment_errata::EquipmentRule,
     game::{GameActor, Tx},
 };
 
@@ -160,19 +161,41 @@ struct WeaponLoadout {
     shield: bool,
     attack: i32,
     damage: i32,
+    bow_training: bool,
 }
 
-fn weapon_loadout(items: &[mechanics::CombatItem], item_id: Uuid) -> WeaponLoadout {
+fn weapon_loadout(
+    items: &[mechanics::CombatItem],
+    item_id: Uuid,
+    at_half_hp: bool,
+) -> WeaponLoadout {
     let mut loadout = WeaponLoadout {
         other_weapons: false,
         shield: false,
         attack: 0,
         damage: 0,
+        bow_training: false,
     };
     for item in items {
         if item.id == item_id {
-            loadout.attack = item.weapon_adjustment("attack");
-            loadout.damage = item.weapon_adjustment("damage");
+            loadout.attack = item.weapon_adjustment("attack", at_half_hp);
+            loadout.damage = item.weapon_adjustment("damage", at_half_hp);
+            loadout.bow_training = item.equipped
+                && weapon_base(&item.definition).is_some_and(|(_, id)| {
+                    matches!(
+                        id,
+                        "weapon.phb-2014.longbow"
+                            | "weapon.phb-2014.shortbow"
+                            | "weapon.phb-2024.longbow"
+                            | "weapon.phb-2024.shortbow"
+                    )
+                })
+                && items.iter().any(|gear| {
+                    gear.active() && gear.rule() == Some(EquipmentRule::BracersOfArchery)
+                });
+            if loadout.bow_training {
+                loadout.damage = loadout.damage.saturating_add(2);
+            }
         } else if item.equipped {
             match mechanics::kind(&item.definition) {
                 Some("weapon") => loadout.other_weapons = true,
@@ -182,6 +205,11 @@ fn weapon_loadout(items: &[mechanics::CombatItem], item_id: Uuid) -> WeaponLoado
         }
     }
     loadout
+}
+
+fn at_half_hp(state: &Value) -> bool {
+    crate::platform::game::effects::exhaustion::hit_points(state)
+        .is_ok_and(|points| points.current <= points.maximum / 2)
 }
 
 fn weapon_options(
@@ -375,7 +403,14 @@ pub(super) async fn candidates(
         references,
     );
     if active_inventory {
-        equipment::apply_statistics(&mut stats, &items, Some(report), &sheet.build);
+        equipment::apply_statistics(
+            &mut stats,
+            &items,
+            Some(report),
+            &sheet.build,
+            state,
+            references,
+        );
     }
     crate::platform::game::effects::apply_statistics(&mut stats, state, references)?;
     let acquired: BTreeSet<_> = rows(&state["references"])
@@ -513,29 +548,28 @@ pub(super) async fn candidates(
         });
     }
     let styles = Styles::from_report(report);
+    let at_half_hp = at_half_hp(state);
     for item in weapons {
         let base = mechanics::base_data(&item.definition);
         let base_key = weapon_base(&item.definition);
         let reference = item.reference().filter(|_| item.visible_reference);
         let pinned = base_key.and_then(|key| data.get(&key));
         let names = pinned.map(|row| &row.damage_names).unwrap_or(&Value::Null);
-        let proficiency = weapon_proficiency(
-            base,
-            reference.as_ref(),
-            base_key,
-            &trained,
-            &categories,
-            &sheet.mode,
-            report,
-        );
-        let options = weapon_options(
-            base,
-            names,
-            &stats,
-            proficiency,
-            &styles,
-            weapon_loadout(&items, item.id),
-        );
+        let loadout = weapon_loadout(&items, item.id, at_half_hp);
+        let proficiency = if loadout.bow_training {
+            Some(true)
+        } else {
+            weapon_proficiency(
+                base,
+                reference.as_ref(),
+                base_key,
+                &trained,
+                &categories,
+                &sheet.mode,
+                report,
+            )
+        };
+        let options = weapon_options(base, names, &stats, proficiency, &styles, loadout);
         let best = best_weapon_option(&options);
         let attack_bonus = best.and_then(|row| row.attack_bonus);
         let damage = best
@@ -650,6 +684,7 @@ mod tests {
             damage: 1,
             other_weapons: false,
             shield: true,
+            bow_training: false,
         };
         let results = weapon_options(
             &data,
@@ -682,6 +717,7 @@ pub(super) struct WeaponContext {
     pins: Vec<SheetReference>,
     stats: RuntimeStatistics,
     items: Vec<mechanics::CombatItem>,
+    at_half_hp: bool,
     trained: BTreeSet<EntryRef>,
     trained_categories: BTreeSet<String>,
     dependencies: Vec<Mechanics>,
@@ -762,7 +798,14 @@ pub(super) async fn inventory_weapon_context(
         &pins,
     );
     if active {
-        equipment::apply_statistics(&mut stats, &items, Some(&sheet.report), &sheet.build);
+        equipment::apply_statistics(
+            &mut stats,
+            &items,
+            Some(&sheet.report),
+            &sheet.build,
+            &sheet.state,
+            &pins,
+        );
     }
     crate::platform::game::effects::apply_statistics(&mut stats, &sheet.state, &pins)?;
     let trained: BTreeSet<_> = super::rest_rules::rest_choice::permanent_training(&sheet.report)
@@ -825,6 +868,7 @@ pub(super) async fn inventory_weapon_context(
         pins,
         stats,
         items,
+        at_half_hp: at_half_hp(&sheet.state),
         trained,
         trained_categories,
         dependencies,
@@ -841,6 +885,7 @@ pub(super) fn inventory_weapon_details(
         pins,
         stats,
         items,
+        at_half_hp,
         trained,
         trained_categories,
         dependencies,
@@ -849,15 +894,20 @@ pub(super) fn inventory_weapon_details(
     let data = mechanics::base_data(&item.definition);
     let base = weapon_base(&item.definition);
     let reference = reference(&item.definition["reference"]);
-    let proficiency = weapon_proficiency(
-        data,
-        reference.as_ref(),
-        base,
-        trained,
-        trained_categories,
-        &sheet.mode,
-        &sheet.report,
-    );
+    let loadout = weapon_loadout(items, item.id, *at_half_hp);
+    let proficiency = if loadout.bow_training {
+        Some(true)
+    } else {
+        weapon_proficiency(
+            data,
+            reference.as_ref(),
+            base,
+            trained,
+            trained_categories,
+            &sheet.mode,
+            &sheet.report,
+        )
+    };
     let names = dependencies
         .iter()
         .find(|row| Some((row.release_id, row.entry_id.as_str())) == base)
@@ -869,7 +919,7 @@ pub(super) fn inventory_weapon_details(
         stats,
         proficiency,
         &Styles::from_report(&sheet.report),
-        weapon_loadout(items, item.id),
+        loadout,
     );
     let best = best_weapon_option(&options);
     let attack_bonus = best.and_then(|row| row.attack_bonus);

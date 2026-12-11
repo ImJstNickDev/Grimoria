@@ -74,6 +74,16 @@ pub(super) fn preparation_sources(
     classes
         .into_iter()
         .filter_map(|(class, level)| {
+            if rows(&sheet.report["formulaPreparationSources"])
+                .filter_map(read_reference)
+                .any(|s| s == class)
+                && references.iter().any(|pin| same_reference(pin, &class))
+            {
+                return Some(PreparationSource {
+                    reference: class,
+                    limit: None,
+                });
+            }
             let (minimum, limit) = match (class.pack_id.as_str(), class.entry_id.as_str()) {
                 (
                     PHB_2024,

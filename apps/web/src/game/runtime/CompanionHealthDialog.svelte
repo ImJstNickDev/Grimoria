@@ -6,15 +6,21 @@
   import type { DamageDraftPart, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from '../hp-model';
   import NumberKeypad from './NumberKeypad.svelte';
   import Icon, { type IconName } from '../../ui/Icon.svelte';
+  import { errorMessage } from '../../ui/api';
+  import { newCommandId } from '../command';
+  import { uncertainHitPointResult } from '../hp-api';
+  import { listDamageReactions, offerDamageReaction, type ReactionOption, type ReactionTarget } from '../damage-reactions';
 
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
 
-  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery }: {
+  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged }: {
     snapshot: HitPointView;
     initial?: Operation;
     subject?: string;
     recovery?: Snippet;
+    reactionTarget?: ReactionTarget;
+    onReactionChanged?: () => void;
     busy: boolean;
     checking: boolean;
     problem: string;
@@ -49,6 +55,13 @@
   let previewProblem = $state('');
   let accepted = $state.raw<{ input: PreparedOperation; reply: HitPointPreview }>();
   let partList = $state<HTMLDivElement>();
+  let reactionOptions = $state.raw<ReactionOption[]>([]);
+  let reactionChoice = $state('');
+  let attackHit = $state(false);
+  let attackerVisible = $state(false);
+  let rangedWeapon = $state(false);
+  let reactionBusy = $state(false);
+  let reactionProblem = $state('');
 
   const visibleTabs = $derived(tabs.filter(tab => snapshot.capabilities[tab.permission]));
   const operation = $derived(visibleTabs.some(tab => tab.value === selection) ? selection : visibleTabs[0]?.value);
@@ -56,6 +69,7 @@
   const activePart = $derived(parts.find(part => part.id === activeId));
   const incompleteCount = $derived(parts.filter(part => !hpInteger(part.amount)).length);
   const basis = $derived((finalDamage ?? (snapshot.mode === 'manual' && !override)) ? 'final' : 'original');
+  const canRecordCritical = $derived(current === 0 || snapshot.capabilities.overrideDamage);
 
   // Defense and rounding apply once to the subtotal for each type.
   const groups = $derived.by(() => {
@@ -74,7 +88,7 @@
   const requested = $derived.by((): HitPointOperation | null => {
     if (operation === 'damage') {
       const draft = damageDraft(basis, groups, basis === 'original' && override && snapshot.capabilities.overrideDamage);
-      return draft && { ...draft, ...(current === 0 && critical ? { critical } : {}) };
+      return draft && { ...draft, ...(canRecordCritical && critical ? { critical } : {}) };
     }
     if (operation === 'heal' && hpInteger(healAmount, 1)) return { kind: 'heal', amount: healAmount };
     if (operation === 'temporary' && hpInteger(temporaryAmount, 1) && (temporary === 0 || replace !== undefined)) {
@@ -85,6 +99,24 @@
 
   const result = $derived(accepted && previewMatches(accepted.input, snapshot, requested) ? accepted.reply : null);
   const ready = $derived(!!result?.resolution && !busy && !checking && (operation !== 'damage' || incompleteCount === 0));
+
+  const selectedReaction = $derived(reactionOptions.find(option => option.source.entryId === reactionChoice));
+  const eligibleReaction = $derived(selectedReaction && attackHit && (
+    selectedReaction.trigger === 'hit' || (selectedReaction.trigger === 'visibleHit' && attackerVisible)
+      || (selectedReaction.trigger === 'rangedWeaponHit' && rangedWeapon)
+  ) && (!selectedReaction.damageTypes.length || groups.some(part =>
+    part.amount > 0 && selectedReaction.damageTypes.includes(part.type))));
+
+  $effect(() => {
+    const target = reactionTarget;
+    void snapshot.revision;
+    if (!target || !snapshot.capabilities.overrideDamage || !snapshot.sessionId) return;
+    const request = new AbortController();
+    void listDamageReactions(target, request.signal).then(result => {
+      if (!request.signal.aborted) reactionOptions = result.pending ? [] : result.options;
+    }).catch(() => { if (!request.signal.aborted) reactionOptions = []; });
+    return () => request.abort();
+  });
 
   onMount(() => {
     const opener = document.activeElement;
@@ -165,9 +197,35 @@
     dialog.querySelector<HTMLButtonElement>(`[data-part="${activeId}"]`)?.focus();
   }
 
+  async function requestReaction() {
+    if (!reactionTarget || !selectedReaction || !eligibleReaction || !ready || reactionBusy
+      || requested?.kind !== 'damage' || requested.basis !== 'original' || requested.overrideFinal) return;
+    const command = result?.requiresConfirmation ? {...requested, confirmAssisted: true} : requested;
+    const input = prepareHitPointOperation(snapshot, command);
+    const context = {attackHit, attackerVisible, rangedWeapon};
+    const commandId = newCommandId();
+    const target = reactionTarget;
+    const option = selectedReaction;
+    reactionBusy = true;
+    reactionProblem = '';
+    const send = () => offerDamageReaction(target, input, option, context, commandId);
+    try {
+      try { await send(); } catch (error) {
+        if (!uncertainHitPointResult(error)) throw error;
+        await send();
+      }
+      onReactionChanged?.();
+      dialog.close();
+    } catch (error) {
+      reactionProblem = errorMessage(error, 'Impossibile proporre la reazione.');
+    } finally {
+      reactionBusy = false;
+    }
+  }
+
   function apply(event: SubmitEvent) {
     event.preventDefault();
-    if (!ready || !result || !requested) return;
+    if (!ready || !result || !requested || reactionBusy) return;
     const command = requested.kind === 'damage' && result.requiresConfirmation
       ? { ...requested, confirmAssisted: true }
       : requested;
@@ -175,7 +233,7 @@
   }
 </script>
 <dialog class="health-dialog" bind:this={dialog} aria-label={subject ? "Punti ferita · " + subject : "Punti ferita"} aria-busy={checking || busy} onclose={onclose} data-pwa-update-blocked
-  oncancel={(event) => { if (busy) event.preventDefault(); }}>
+  oncancel={(event) => { if (busy || reactionBusy) event.preventDefault(); }}>
   <form onsubmit={apply}>
     {#if subject}<p class="subject">{subject}</p>{/if}
     {#if recovery}{@render recovery()}{/if}
@@ -240,7 +298,27 @@
             {/if}
             {#if tab.value === 'damage'}
               <div class="damage-options">
-                {#if current === 0}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico</label>{/if}
+                {#if canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
+                {#if reactionOptions.length && basis === 'original' && !override}
+                  <details>
+                    <summary>Reazione prima del danno</summary>
+                    <label class="choice"><input type="checkbox" bind:checked={attackHit} /> Attacco a segno</label>
+                    <label class="choice"><input type="checkbox" bind:checked={attackerVisible} /> Attaccante visibile</label>
+                    <label class="choice"><input type="checkbox" bind:checked={rangedWeapon} /> Attacco con arma a distanza</label>
+                    <label class="choice">Capacità
+                      <select bind:value={reactionChoice}>
+                        <option value="">Scegli una capacità</option>
+                        {#each reactionOptions as option (option.source.entryId)}
+                          <option value={option.source.entryId}>{option.title}</option>
+                        {/each}
+                      </select>
+                    </label>
+                    {#if groups.length > 1}<p class="hint">La riduzione segue l’ordine dei tipi di danno qui sopra.</p>{/if}
+                    <button type="button" class="shell-button" disabled={!ready || !eligibleReaction || reactionBusy}
+                      onclick={requestReaction}>Proponi reazione</button>
+                    {#if reactionProblem}<p class="problem" role="alert">{reactionProblem}</p>{/if}
+                  </details>
+                {/if}
                 <details>
                   <summary>Danno deciso al tavolo</summary>
                   <label class="choice"><input type="checkbox" checked={basis === 'final'}
@@ -305,7 +383,9 @@
                       <p class="hint">{incompleteCount === 1 ? '1 componente da completare' : incompleteCount + ' componenti da completare'}</p>
                     {/if}
                   {:else if tab.value === 'heal'}
-                    <p class="explanation">{resolved.after.current - resolved.before.current} PF recuperati.</p>
+                    <p class="explanation">{resolved.healingPrevented
+                      ? 'Un effetto impedisce il recupero dei PF.'
+                      : `${resolved.after.current - resolved.before.current} PF recuperati.`}</p>
                   {/if}
                   {#if life?.state === 'pending' && snapshot.life?.state !== 'pending'}
                     <p class="problem">{life.failures === 3 ? 'Tre fallimenti contro morte.' : 'Danno massiccio.'}
@@ -341,7 +421,7 @@
       {#if onadmin}<button type="button" class="shell-button shell-plain" disabled={busy} onclick={onadmin}>Correzioni</button>{/if}
       <div class="footer-actions">
         <button type="button" class="shell-button shell-plain" disabled={busy} onclick={() => dialog.close()}>Annulla</button>
-        <button type="submit" class="shell-button shell-primary" disabled={!ready}>
+        <button type="submit" class="shell-button shell-primary" disabled={!ready || reactionBusy}>
           {#each visibleTabs as tab}
             <span class="action-label" class:inactive={tab.value !== operation} aria-hidden={tab.value !== operation}>{tab.value === 'temporary' && temporary > 0 && replace === false ? 'Conserva i PF attuali' : verbs[tab.value]}</span>
           {/each}

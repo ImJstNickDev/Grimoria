@@ -68,6 +68,66 @@ impl<'a> Evaluation<'a> {
         group.selection_track = Some(track);
     }
 
+    // A gain from another class can increase the casting ability at this level.
+    // Allocate each increase once, after all class, feat and subclass grants.
+    pub(super) fn add_formula_preparations(&mut self, step_scope: &str) -> bool {
+        let sources: Vec<_> = self
+            .class_levels
+            .iter()
+            .filter_map(|(reference, level)| {
+                let owner = self.catalog.get(reference)?;
+                owner.data.pointer("/spellcasting/preparedFormula")?;
+                Some((owner, *level))
+            })
+            .collect();
+        if sources.is_empty() {
+            return false;
+        }
+        let scores = self.scores();
+        let mut added = false;
+        for (owner, level) in sources {
+            let ability = owner
+                .data
+                .pointer("/spellcasting/ability")
+                .and_then(serde_json::Value::as_str);
+            let modifier = ability
+                .and_then(|key| scores.get(key))
+                .map(|score| (score - 10).div_euclid(2));
+            let Some(capacity) =
+                dynamic_choices::formula_capacity(self.catalog, owner, level, modifier)
+            else {
+                continue;
+            };
+            let limit = self
+                .preparation_limits
+                .entry(owner.reference.clone())
+                .or_default();
+            if capacity <= *limit {
+                continue;
+            }
+            added = true;
+            let gain = capacity - *limit;
+            *limit = capacity;
+            let source_key = owner.reference.key();
+            let track = format!("{source_key}/{}", dynamic_choices::PREPARED_SELECTION);
+            let mut choice = dynamic_choices::restore_preparation(
+                self.catalog,
+                owner,
+                level,
+                gain as usize,
+                &track,
+            );
+            choice["id"] = serde_json::json!(dynamic_choices::PREPARED_SELECTION);
+            choice["label"] = serde_json::json!("Incantesimi preparati");
+            self.add_choice(
+                owner,
+                &format!("{step_scope}/preparation/{source_key}"),
+                &choice,
+            );
+        }
+        added
+    }
+
     pub(super) fn add_preparation_refills(
         &mut self,
         current_class: &EntryRef,

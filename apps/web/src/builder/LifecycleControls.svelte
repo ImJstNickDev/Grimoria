@@ -3,6 +3,7 @@
   import { campaignPath, errorStatus } from '../campaigns/api';
   import { api } from '../ui/api';
   import { changeDeath, dmError, unlockLevel } from './dm-api';
+  import ResurrectionForm from './ResurrectionForm.svelte';
   import type { AdvancementWindow, DeathAction, DeathState } from './dm-api';
   import './dm-controls.css';
 
@@ -91,6 +92,11 @@
       <p class="campaign-muted">Il Dungeon Master può verificare le origini nel Compendium.</p>
     {:else if deathState === 'finalized'}
       <p class="campaign-muted">Scheda archiviata dopo la conferma della morte.</p>
+      {#if isDm}<ResurrectionForm {campaignId} {characterId} onUpdate={() => {
+        problem = '';
+        notice = 'Resurrezione registrata. La scheda è attiva.';
+        onUpdate();
+      }} />{/if}
     {:else if deathState === 'pending'}
       <p class="campaign-muted">Esito di morte in attesa di conferma. La scheda è ancora attiva.</p>
       {#if isDm}

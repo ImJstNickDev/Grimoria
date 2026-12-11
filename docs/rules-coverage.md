@@ -45,8 +45,77 @@ I due obblighi L4 riguardano il contributo numerico di Scudo e il contributo all
 
 Su un clone di prova con i dodici pack del Builder già installati, l’Owner ha installato entrambi i Ravenloft e Il Dungeon Master ha selezionato il lock a quattordici release. Il collaudo ha controllato la ripetizione dell’importazione, il rifiuto del lock senza una dipendenza, la consultazione delle voci pubbliche, il fallback inglese e l’accesso alle voci riservate. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
 
+## Qualifica delle nuove primitive Magia e Condizioni
+
+| Famiglia | Percorso verificato con fixture sintetiche | Casi ancora al tavolo |
+| --- | --- | --- |
+| Concentrazione | Evento di danno, CD per edizione, PF temporanei, tiro fisico su circostanza ambientale dichiarata, scadenza durante turni effettivi, sospensione e rimozione selettiva | Scelta della CD ambientale e durate senza conversione qualificata |
+| Reazione prima dei PF | Attesa persistente, dado fisico o dimezzamento dichiarato, costo di reazione e danno residuo atomici | Eventuali rilanci o effetti successivi che richiedono altre risorse o un bersaglio |
+| Effetti | Modificatori numerici, dadi fisici, condizione legata a un’istanza di lancio, fine al danno o al tiro confermato a fine turno, fallimento automatico su una richiesta ordinaria | Prove sensoriali, trascinamento, inizio e cessazione della presa e altri inneschi da dichiarare al tavolo |
+| Attacco fisico | Condizioni dell’attaccante e del bersaglio, visibilità nei due sensi, distanza per Prono, relazione con l’afferrante 2024 e critico condizionale dopo conferma del colpo | Geometria, osservatori, identità dell’afferrante, CA, colpo e totale di danno dichiarati al tavolo |
+| Esaurimento | Livelli, PF massimi effettivi 2014, penalità 2024, riposo e resurrezione nelle due edizioni, attribuzione a privazione o soffocamento e recupero selettivo | Tempi, quantità necessarie, turni senza respiro, tiri di cura e contagio |
+
+Le prove di runtime sintetiche verificano il comportamento attraverso scheda, combattimento, riposo e RTDungeon. Il rapporto del corpus associa a ogni obbligo il livello dimostrabile per le revisioni e i digest verificati. [Magia e condizioni](magic-conditions.md) · [Test PF e runtime](../crates/server/tests/game_hp.rs) · [Test del tiro fisico](../crates/server/tests/narrative_program/physical_attack.rs)
+
 ## Riprodurre l’audit
 
 Serve Python 3.11 o successivo e la CLI `grimoria-compendium` compilata con `cargo build --locked -p grimoria-compendium --bin grimoria-compendium`. Lo script pubblico accetta gli indici con i percorsi relativi alla radice degli archivi, la configurazione secondo lo schema v1 e le prove secondo `#/$defs/proofs`. `--artifact-root` indica la radice locale degli artefatti di qualifica e dell’inventario legacy. I file sono risolti sotto questa radice e verificati col digest del manifest. Accetta `--index` più volte per indici complementari nello stesso lock. `--history` aggiunge una fotografia precedente alla dashboard; si può ripetere per più fotografie. Gli input con la stessa fotografia, configurazione, evidenza e storico producono gli stessi file. [Audit v1](../scripts/rules_coverage.py)
 
 Nel repository locale dei manuali, `python mapping/coverage_v059.py --product /percorso/Grimoria --cli /percorso/grimoria-compendium` prepara le prove e rigenera l’audit e la dashboard HTML. Le prove di integrazione usano `DATABASE_URL` con un PostgreSQL di test. La dashboard funziona come un file locale. Si può cercare una voce e filtrare per dominio, famiglia, livello, modalità, manuale, edizione, primitiva, issue o stato della revisione. Il confronto storico mostra cambiamenti alle voci e ai livelli di copertura fra le fotografie. L’aggregato pubblico è una proiezione a campi fissi di conteggi. Archivi, testi, traduzioni, revisioni per voce, attestazioni e dashboard appartengono al repository locale dei manuali.
+
+## Esplorare le fotografie
+
+Apri il file HTML generato in un browser. Le fotografie, gli stili, le font e lo script sono inclusi nel file. La dashboard si consulta offline. Per ricostruire il solo HTML da un rapporto già verificato usa, dal repository della piattaforma:
+
+```sh
+python scripts/rules_coverage.py \
+  --render-report /percorso/audit.private.json \
+  --history /percorso/fotografia-precedente.private.json \
+  --dashboard /percorso/dashboard.private.html
+```
+
+Ometti `--history` per aprire un’unica fotografia. L’opzione è ripetibile. Il comando usa il rapporto verificato come fonte. Il percorso di audit completo continua a verificare archivi e prove quando rigenera il rapporto.
+
+La panoramica mostra la parità qualificata se il rapporto conosce il numero degli obblighi applicabili nel corpus. «Da determinare» corrisponde a un denominatore assente. «Non applicabile» corrisponde a un perimetro verificato con zero obblighi applicabili. La qualifica del sottoinsieme censito si legge separatamente. Per esempio, nella v0.5.9 due obblighi L4 su ventuno applicabili censiti corrispondono al 9,52% del sottoinsieme censito. La parità del corpus in quella fotografia è indeterminata.
+
+Le barre di riesame contano le voci attribuite a un esito. Lo stato consultivo conta come riesaminato nel riepilogo. La distribuzione della maturità conta ogni obbligo censito una volta nel livello più alto raggiunto. I livelli cumulativi contano anche gli obblighi che hanno superato la soglia selezionata. Le modalità di esecuzione hanno una distribuzione distinta. Le barre delle primitive contano le dipendenze dichiarate dagli obblighi e usano una scala comune. Le occorrenze candidate dallo screening si trovano nelle lacune dei Content Pack.
+
+Lo screening orienta il riesame delle fonti. Una voce priva di segnali resta da classificare finché il controllo della fonte ne attesta la pertinenza o il carattere consultivo. Cinque sezioni di Van Richten prive di segnali hanno restituito nove obblighi e il riesame delle 487 sezioni residue ne ha individuati altri 87. Il controllo degli altri pack ha individuato falsi negativi nelle definizioni ereditate, nei modelli di oggetti e nelle azioni annidate. Il denominatore di Magia e Condizioni e quello del corpus complessivo restano da determinare. [Censimento Magia e Condizioni #457](https://github.com/ImJstNickDev/Grimoria/issues/457)
+
+Dalla panoramica, seleziona un dominio o un manuale. Un dominio porta alle famiglie di obblighi. Un manuale porta alle categorie, alle voci e ai dati della release. Dal dettaglio di un obbligo seleziona un livello per consultare i riscontri richiesti. «Torna indietro» ripristina la fotografia, i filtri, la pagina e la posizione precedenti. Il campo di ricerca filtra la lista corrente quando può. Premi Invio per cercare in tutte le sezioni. I filtri avanzati nella lista mostrano i criteri attivi e permettono di rimuoverli separatamente.
+
+Per confrontare due fotografie usa i due selettori nell’intestazione e apri Storico. L’espansione del corpus può cambiare il denominatore. Il confronto mostra separatamente le variazioni di inventario, gli obblighi aggiunti al censimento e le modifiche del denominatore verificato. Elenca anche i cambiamenti di livello o modalità e le prove che richiedono un nuovo riscontro. Dal dettaglio di una prova da riverificare si può aprire il riscontro della fotografia precedente.
+
+Le schede delle evidenze mostrano descrizione, esito, requisiti, interazioni, revisioni, digest e percorso locale quando il rapporto lo include. Il percorso è testo consultabile. La risoluzione e verifica dei file locali avviene durante l’audit sotto la radice dichiarata. La dashboard riporta lo stato assegnato dall’audit e il risultato registrato dalla prova. Quando l’audit esclude una prova con un archivio non corrispondente, il dettaglio mostra il digest atteso e quello registrato nella prova.
+
+### Conservazione dei dati della v0.5.9
+
+| Dato o funzione v0.5.9 | Superficie | Modalità di accesso |
+| --- | --- | --- |
+| Fotografie, confronto | Intestazione, Storico | Selettori globali, conteggi e dettagli delle variazioni |
+| Provenienza e perimetro | Provenienza, Panoramica | Fotografia, commit, data, modifiche locali, schema e denominatori |
+| Obblighi e maturità | Obblighi | Lista paginata, dettaglio, riscontri per singolo livello |
+| Domini, famiglie, modalità | Domini, Obblighi | Progresso, famiglie, filtri e distribuzioni |
+| Primitive | Primitive, dettaglio obbligo | Impatto, disponibilità del registro e obblighi collegati |
+| Fonti e revisioni degli obblighi | Dettaglio obbligo | Sezione Fonti e revisioni, collegamento alla voce |
+| Interazioni e issue | Dettaglio obbligo, Domini | Collegamenti agli obblighi e alla pianificazione |
+| Requisiti, prove e prove mancanti | Dettaglio obbligo, Evidenze | Livelli di maturità, digest, archivi ed esito del singolo riscontro |
+| Voci, manuali ed edizioni | Manuali e pack, Entità | Release e categorie, ricerca e filtri della lista |
+| Stato del riesame e segnali meccanici | Panoramica, Entità | Distribuzione, filtro e dettaglio della voce |
+| Revisioni, digest e forme dichiarate delle voci | Dettaglio entità | Identità e forme dichiarate |
+| Backlog e impatto | Lacune | Categorie, screening e famiglie degli obblighi da coprire |
+| Registro precedente | Provenienza, dettaglio obbligo | Filtro per raccordo, riferimenti, test e obblighi associati |
+| Fonti da censire o verificare | Provenienza, Lacune | Stato e motivazione della lacuna |
+| Inventario release, dipendenze, relazioni, varianti | Dettaglio manuale | Informazioni della release e sezioni espandibili |
+| Ricerca e filtri originali | Intestazione e liste | Titoli e identificatori, filtri contestuali e riepilogo dei criteri |
+| Paginazione, voci aggiunte, aggiornate o rimosse | Entità, Storico | Fino a cinquanta righe per pagina, conteggi e liste delle variazioni |
+
+### Prove della dashboard
+
+```sh
+python -m unittest discover -s scripts/tests -p test_rules_coverage.py
+npm ci --prefix tests/builder
+CHROMIUM=/usr/bin/chromium node tests/builder/rules-coverage-dashboard.mjs
+```
+
+Lo stesso test Chromium genera fotografie sintetiche dei perimetri ignoto, completo e non applicabile. Usa la fixture pubblica per navigare offline. Per rigenerare un HTML sintetico autonomo, eseguire `python scripts/tests/rules_coverage_dashboard_fixture.py dashboard.synthetic.html`. L’opzione `--scale` produce due fotografie sintetiche grandi per ripetere una prova di carico.

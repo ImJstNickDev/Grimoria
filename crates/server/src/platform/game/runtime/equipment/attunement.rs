@@ -1,4 +1,5 @@
 use grimoria_compendium::builder::EntryRef;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -8,9 +9,125 @@ use crate::platform::{
     builder::storage::{SheetReference, sheet_references},
     game::{
         GameActor, Tx,
-        inventory::{self, Sheet},
+        inventory::{self, Item, Sheet},
     },
 };
+
+use super::super::{LockedSheet, magic, resources};
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Gate {
+    Class { version: u8, class_ids: Vec<String> },
+    Spellcaster { version: u8 },
+}
+
+fn class_matches(pin: &SheetReference, reference: &EntryRef, declared: &[String]) -> bool {
+    let official_pack = match reference.entry_id.split('.').nth(1) {
+        Some("phb-2014") => Some("official.phb-2014"),
+        Some("phb-2024") => Some("official.phb-2024"),
+        Some("tasha") => Some("official.tasha"),
+        Some("forge-of-the-artificer") => Some("official.forge-of-the-artificer"),
+        _ => None,
+    };
+    pin.kind == "class"
+        && same_reference(pin, reference)
+        && official_pack.is_none_or(|pack| pack == pin.pack_id)
+        && declared.contains(&reference.entry_id)
+}
+
+pub(in super::super) fn gate(item: &Item) -> Option<&Value> {
+    item.definition.pointer("/mechanics/data/attunementGate")
+}
+
+pub(in super::super) async fn permits(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &LockedSheet,
+    pins: &[SheetReference],
+    item: &Item,
+) -> Result<bool> {
+    let Some(required) = gate(item) else {
+        return Ok(true);
+    };
+    let Ok(gate) = serde_json::from_value::<Gate>(required.clone()) else {
+        return Ok(false);
+    };
+    let savant = pins.iter().any(|pin| {
+        pin.kind == "feature"
+            && qualify(&resources::entry_reference(pin)).is_some_and(|(_, savant)| savant)
+            && resources::acquired(pin, &sheet.report).is_some()
+    });
+    let override_applies = item.runtime["attuned"] == true
+        && item.runtime["attunementGateOverride"]["characterId"] == json!(sheet.character_id)
+        && item.runtime["attunementGateOverride"]["gate"] == *required;
+    match gate {
+        Gate::Class {
+            version: 1,
+            class_ids,
+        } if !class_ids.is_empty() => Ok(savant
+            || override_applies
+            || resources::rows(&sheet.build["classes"])
+                .filter_map(read_reference)
+                .any(|reference| {
+                    pins.iter()
+                        .any(|pin| class_matches(pin, &reference, &class_ids))
+                })),
+        Gate::Spellcaster { version: 1 } => {
+            if savant || override_applies {
+                return Ok(true);
+            }
+            magic::has_nonitem_spell(tx, campaign, actor, sheet, pins).await
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(super) async fn meets_requirement(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &Sheet,
+    item: &Item,
+) -> Result<bool> {
+    if gate(item).is_none() {
+        return Ok(true);
+    }
+    let pins = sheet_references(tx, campaign, sheet.account_id, true, sheet.id).await?;
+    let snapshot = LockedSheet {
+        character_id: sheet.id,
+        account_id: sheet.account_id,
+        revision: sheet.revision,
+        active: sheet.active,
+        mode: sheet.mode.clone(),
+        build: sheet.build.clone(),
+        state: sheet.state.clone(),
+        report: sheet.report.clone(),
+    };
+    permits(tx, campaign, actor, &snapshot, &pins, item).await
+}
+
+pub(super) async fn meets_stored_requirement(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    item: &Item,
+) -> Result<bool> {
+    if gate(item).is_none() {
+        return Ok(true);
+    }
+    let Some(character) = item.character_id else {
+        return Ok(false);
+    };
+    let sheet = inventory::sheet(tx, campaign, character, actor).await?;
+    meets_requirement(tx, campaign, actor, &sheet, item).await
+}
 
 pub(super) struct Capacity {
     pub maximum: usize,

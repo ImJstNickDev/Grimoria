@@ -1,0 +1,205 @@
+//! Effective definitions for historical archives with flattened item modifiers.
+
+use serde_json::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EquipmentRule {
+    ArrowCatchingShield,
+    BloodrageGreataxe,
+    BracersOfArchery,
+    BracersOfDefense,
+    UnboundTemplate,
+    DeferredArmorBonus(i64),
+    PlantedAura,
+    StaffOfPower,
+}
+
+impl EquipmentRule {
+    pub(super) fn for_entry(pack: &str, version: &str, id: &str, revision: i32) -> Option<Self> {
+        let archive = match version {
+            "1.1.0" => 1,
+            "1.2.0" => 2,
+            "1.3.0" => 3,
+            "1.4.0" => 4,
+            "1.5.0" => 5,
+            _ => return None,
+        };
+        match (pack, id) {
+            (
+                "official.book-of-many-things",
+                "magic-item.book-of-many-things.bloodrage-greataxe",
+            ) if revision == 1 => Some(Self::BloodrageGreataxe),
+            ("official.dmg", id) if revision == archive => match id {
+                "magic-item.dmg.arrow-catching-shield" => Some(Self::ArrowCatchingShield),
+                "magic-item.dmg.bracers-of-archery" => Some(Self::BracersOfArchery),
+                "magic-item.dmg.bracers-of-defense" => Some(Self::BracersOfDefense),
+                "magic-item.dmg.defender"
+                | "magic-item.dmg.dragon-scale-mail"
+                | "magic-item.dmg.demon-armor"
+                | "magic-item.dmg.dwarven-plate"
+                | "magic-item.dmg.efreeti-chain"
+                | "magic-item.dmg.elven-chain"
+                | "magic-item.dmg.plus-1-armor"
+                | "magic-item.dmg.plus-2-armor"
+                | "magic-item.dmg.plus-3-armor"
+                | "magic-item.dmg.plus-1-shield"
+                | "magic-item.dmg.plus-2-shield"
+                | "magic-item.dmg.plus-3-shield" => Some(Self::UnboundTemplate),
+                "magic-item.dmg.ioun-stone-protection" => Some(Self::DeferredArmorBonus(1)),
+                "magic-item.dmg.rod-of-alertness" => Some(Self::PlantedAura),
+                "magic-item.dmg.staff-of-power" => Some(Self::StaffOfPower),
+                _ => None,
+            },
+            ("official.fizban", "magic-item.fizban.scaled-ornament") if revision == 1 => {
+                Some(Self::UnboundTemplate)
+            }
+            ("official.fizban", "magic-item.fizban.platinum-scarf") if revision == 1 => {
+                Some(Self::DeferredArmorBonus(1))
+            }
+            ("official.tasha", "magic-item.tasha.teeth-of-dahlver-nar") if revision == archive => {
+                Some(Self::DeferredArmorBonus(2))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn for_item(definition: &Value) -> Option<Self> {
+        let reference = definition.get("reference")?;
+        Self::for_entry(
+            reference["packId"].as_str()?,
+            reference["packVersion"].as_str()?,
+            reference["entryId"].as_str()?,
+            reference["revision"].as_i64()?.try_into().ok()?,
+        )
+    }
+
+    pub(super) fn wears_bracers(self) -> bool {
+        matches!(self, Self::BracersOfArchery | Self::BracersOfDefense)
+    }
+
+    pub(super) fn catalog_only(self) -> bool {
+        self == Self::UnboundTemplate
+    }
+
+    pub(super) fn suppresses(self, modifier: &Value) -> bool {
+        if self.catalog_only() {
+            return true;
+        }
+        let statistic = modifier["stat"].as_str();
+        let value = modifier["value"].as_i64();
+        modifier["operation"] == "add"
+            && match self {
+                Self::ArrowCatchingShield | Self::BracersOfDefense => {
+                    statistic == Some("armorClass") && value == Some(2)
+                }
+                Self::DeferredArmorBonus(expected) => {
+                    statistic == Some("armorClass") && value == Some(expected)
+                }
+                Self::BloodrageGreataxe => {
+                    matches!(statistic, Some("attack" | "damage")) && value == Some(2)
+                }
+                Self::BracersOfArchery => statistic == Some("damage") && value == Some(2),
+                Self::PlantedAura => {
+                    matches!(statistic, Some("armorClass" | "savingThrow")) && value == Some(1)
+                }
+                Self::StaffOfPower => {
+                    matches!(
+                        statistic,
+                        Some("armorClass" | "savingThrow" | "spellAttack")
+                    ) && value == Some(2)
+                }
+                Self::UnboundTemplate => false,
+            }
+    }
+
+    pub(super) fn project_data(self, data: &mut Value) {
+        let Some(fields) = data.as_object_mut() else {
+            return;
+        };
+        if let Some(modifiers) = fields.get_mut("modifiers").and_then(Value::as_array_mut) {
+            modifiers.retain(|modifier| !self.suppresses(modifier));
+            if modifiers.is_empty() {
+                fields.remove("modifiers");
+            }
+        }
+        if self.catalog_only() {
+            fields.remove("base");
+        }
+    }
+
+    pub(super) fn project_mechanics(self, mechanics: &mut Value) {
+        if let Some(data) = mechanics.get_mut("data") {
+            self.project_data(data);
+        }
+        if self.catalog_only()
+            && let Some(fields) = mechanics.as_object_mut()
+        {
+            for key in ["baseKind", "baseData", "baseReleaseId", "baseEntryId"] {
+                fields.remove(key);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn deferred_contributions_leave_other_item_data_intact() {
+        let cases = [
+            (
+                "official.dmg",
+                "magic-item.dmg.rod-of-alertness",
+                5,
+                "savingThrow",
+                1,
+            ),
+            (
+                "official.dmg",
+                "magic-item.dmg.ioun-stone-protection",
+                5,
+                "armorClass",
+                1,
+            ),
+            (
+                "official.dmg",
+                "magic-item.dmg.staff-of-power",
+                5,
+                "savingThrow",
+                2,
+            ),
+            (
+                "official.tasha",
+                "magic-item.tasha.teeth-of-dahlver-nar",
+                5,
+                "armorClass",
+                2,
+            ),
+            (
+                "official.fizban",
+                "magic-item.fizban.platinum-scarf",
+                1,
+                "armorClass",
+                1,
+            ),
+        ];
+        for (pack, item, revision, stat, modifier) in cases {
+            let rule = EquipmentRule::for_entry(pack, "1.5.0", item, revision).unwrap();
+            let mut view = json!({"attunement":true,"itemCasting":[{}],"modifiers":[
+                {"stat":stat,"operation":"add","value":modifier},
+                {"stat":"attack","operation":"add","value":2}
+            ]});
+            rule.project_data(&mut view);
+            assert_eq!(
+                view,
+                json!({"attunement":true,"itemCasting":[{}],"modifiers":[
+                    {"stat":"attack","operation":"add","value":2}
+                ]})
+            );
+            assert!(EquipmentRule::for_entry("another.pack", "1.5.0", item, revision).is_none());
+            assert!(EquipmentRule::for_entry(pack, "1.5.1", item, revision).is_none());
+        }
+    }
+}

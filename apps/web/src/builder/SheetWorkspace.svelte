@@ -140,6 +140,7 @@
     'character.death.declare': 'Esito di morte registrato',
     'character.death.reverse': 'Esito di morte revocato',
     'character.death.finalize': 'Morte confermata, scheda archiviata',
+    'character.resurrected': 'Resurrezione registrata',
     'character.advancement.unlock': 'Avanzamento sbloccato',
     'character.advancement.complete': 'Avanzamento completato',
     packMigrated: 'Riferimenti al Compendium aggiornati',
@@ -647,7 +648,7 @@
       </div>
     </div>
     {#if down}<div class="death-save-vignette" aria-hidden="true"></div>{/if}
-    <SheetEffects {campaignId} {characterId} {revision} {onUpdate} bind:count={effectCount} open={effectsOpen} onclose={() => { effectsOpen = false; }} />
+    <SheetEffects {campaignId} {characterId} {revision} {combatRevision} {onUpdate} bind:count={effectCount} open={effectsOpen} onclose={() => { effectsOpen = false; }} />
     <RuntimeVitals {campaignId} {characterId} {revision} {onUpdate} healthOpen={dialog === 'hp'}
       deathOpen={dialog === 'death' || dialog === 'death-correction'} preferDeathCorrection={dialog === 'death-correction'} inspirationOpen={dialog === 'inspiration'} onClose={closeVitals}
       onVitals={(state) => { vitals = state; }} inspiration={runtime?.inspiration} canGrantResourceful={runtime?.canGrantResourceful}

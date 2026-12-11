@@ -123,6 +123,7 @@ pub(super) async fn start(
         definition_revision: rev,
         roll: None,
         enc,
+        settled_cast_effects: Vec::new(),
     })
 }
 pub(super) async fn record_character_entries(
@@ -299,5 +300,6 @@ pub(super) async fn return_creature(
         members: vec![participant],
     });
     current.enc.participants.push(creature);
+    super::spell_effects::reconcile(tx, scope.campaign, current).await?;
     Ok(())
 }

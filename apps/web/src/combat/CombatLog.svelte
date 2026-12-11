@@ -17,6 +17,7 @@
     economy:'Utilizzo registrato', configureEconomy:'Disponibilità configurate', creatureHp:'Punti ferita aggiornati',
     creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
+    resolveCreatureEffectSave:'Tiro salvezza di fine turno',
     'hp.current_corrected': 'PF correnti corretti', 'hp.maximum_corrected': 'PF massimi corretti',
     'hp.temporary_corrected': 'PF temporanei corretti', 'hp.temporary_granted': 'PF temporanei concessi',
     'hp.healed': 'Cura ricevuta', 'hp.damaged': 'Danno subito', 'hp.rules_configured': 'Calcolo dei danni aggiornato',

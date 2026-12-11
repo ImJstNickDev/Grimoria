@@ -60,7 +60,195 @@ fn validator(kind: &str) -> Option<&'static Validator> {
     }))
 }
 
+fn casting_choice_exists(data: &Value, id: &str) -> bool {
+    let explicit = data["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|group| group["id"] == id);
+    let mut matching = explicit.collect::<Vec<_>>();
+    let generated = id
+        .strip_prefix("ability-increase-")
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| id == format!("ability-increase-{n}"))
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|n| data["abilityOptions"].get(n));
+    if let Some(increase) = generated {
+        return matching.is_empty() && increase["choose"] == 1;
+    }
+    let Some(group) = matching.pop() else {
+        return false;
+    };
+    let Some(options) = group["options"].as_array() else {
+        return false;
+    };
+    let ids = options
+        .iter()
+        .filter_map(|o| serde_json::from_value::<crate::builder::Ability>(o["id"].clone()).ok())
+        .map(|ability| ability.key())
+        .collect::<std::collections::BTreeSet<_>>();
+    matching.is_empty()
+        && group["min"] == 1
+        && group["max"] == 1
+        && !ids.is_empty()
+        && ids.len() == options.len()
+}
+
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if let Some(window) = data.get("castEffectWindow") {
+        let applied = data
+            .pointer("/rules/trigger")
+            .is_some_and(|trigger| trigger == "effectApplied")
+            || data.get("effectLifecycle").is_some();
+        let concentrated = data["concentration"] == true
+            || data["castDurationSteps"]
+                .as_array()
+                .is_some_and(|steps| steps.iter().any(|step| step["concentration"] == true));
+        let independent_clock = window.get("until").is_some() || window.get("rounds").is_some();
+        if !applied || independent_clock && concentrated {
+            return vec![ValidationError::new(
+                format!("{path}/castEffectWindow"),
+                "invalid_effect_window",
+                "La finestra richiede un effetto operativo. Il confine di turno indipendente richiede un effetto senza concentrazione.",
+            )];
+        }
+    }
+    for (index, grant) in data["spellGrants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(scaling) = grant.get("scaling")
+            && !serde_json::from_value::<crate::magic::GrantScaling>(scaling.clone())
+                .is_ok_and(|limits| limits.valid())
+        {
+            return vec![ValidationError::new(
+                format!("{path}/spellGrants/{index}/scaling"),
+                "invalid_spell_grant_scaling",
+                "I livelli della classe e i massimi di spesa devono crescere a ogni gradino.",
+            )];
+        }
+        if let Some(id) = grant["targetChoice"].as_str() {
+            let mut groups = data["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|group| group["id"] == id);
+            let valid = groups
+                .next()
+                .and_then(|group| group["options"].as_array())
+                .is_some_and(|options| {
+                    !options.is_empty()
+                        && options.iter().all(|option| {
+                            option
+                                .pointer("/entry/target")
+                                .and_then(Value::as_str)
+                                .is_some_and(|entry| entry.starts_with("spell."))
+                        })
+                });
+            if !valid || groups.next().is_some() {
+                return vec![ValidationError::new(
+                    format!("{path}/spellGrants/{index}/targetChoice"),
+                    "invalid_spell_choice",
+                    "La concessione richiede un gruppo locale le cui opzioni identificano incantesimi.",
+                )];
+            }
+        }
+        if let Some(id) = grant["abilityChoice"].as_str()
+            && !casting_choice_exists(data, id)
+        {
+            return vec![ValidationError::new(
+                format!("{path}/spellGrants/{index}/abilityChoice"),
+                "invalid_casting_choice",
+                "La concessione richiede una scelta della stessa fonte con una sola caratteristica selezionabile.",
+            )];
+        }
+    }
+    for (index, option) in data["itemCasting"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if option["baseLevel"].as_u64() > option["maxLevel"].as_u64() {
+            return vec![ValidationError::new(
+                format!("{path}/itemCasting/{index}/maxLevel"),
+                "invalid_cast_range",
+                "Il livello massimo è inferiore al livello iniziale.",
+            )];
+        }
+    }
+    if data.get("castReaction").is_some()
+        && (data.pointer("/castingTime/unit").and_then(Value::as_str) != Some("reaction")
+            || data.pointer("/castingTime/amount").and_then(Value::as_u64) != Some(1))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/castReaction"),
+            "invalid_reaction_time",
+            "La fonte richiede un tempo di lancio di una reazione.",
+        )];
+    }
+    if let Some(steps) = data
+        .pointer("/castTargetLimit/steps")
+        .and_then(Value::as_array)
+    {
+        let character = data
+            .pointer("/castTargetLimit/scale")
+            .is_some_and(|s| s == "characterLevel");
+        let (first, last) = if character {
+            (Some(1), 20)
+        } else {
+            (data["level"].as_u64(), 9)
+        };
+        if steps.first().and_then(|s| s["at"].as_u64()) != first
+            || steps
+                .windows(2)
+                .any(|s| s[1]["at"].as_u64() <= s[0]["at"].as_u64())
+            || steps
+                .last()
+                .and_then(|s| s["at"].as_u64())
+                .is_none_or(|n| n > last)
+        {
+            return vec![ValidationError::new(
+                format!("{path}/castTargetLimit"),
+                "invalid_cast_threshold",
+                "Controlla la soglia iniziale, l’ordinamento e il livello massimo dei bersagli.",
+            )];
+        }
+    }
+    if let Some(steps) = data["castDurationSteps"].as_array() {
+        let mut previous = data["level"].as_u64().unwrap_or(0);
+        for (index, step) in steps.iter().enumerate() {
+            let at = step["at"].as_u64().unwrap_or(0);
+            if at <= previous {
+                return vec![ValidationError::new(
+                    format!("{path}/castDurationSteps/{index}/at"),
+                    "invalid_cast_threshold",
+                    "Le soglie devono crescere a partire dal livello base.",
+                )];
+            }
+            previous = at;
+        }
+    }
+    if let Some(formula) = data.get("castFormula") {
+        let validated = serde_json::from_value::<crate::magic::Formula>(formula.clone())
+            .map_err(|_| "Formula del tiro fisico non valida.")
+            .and_then(|formula| {
+                let base = data["level"]
+                    .as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or("Livello base non valido.")?;
+                formula.validate(base)
+            });
+        if let Err(message) = validated {
+            return vec![ValidationError::new(
+                format!("{path}/castFormula"),
+                "invalid_cast_formula",
+                message,
+            )];
+        }
+    }
     if let Some(rule) = data.get("rules") {
         if !crate::rules::within_limits(rule) {
             return vec![ValidationError::new(

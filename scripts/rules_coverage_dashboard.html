@@ -1,231 +1,53 @@
 <!doctype html>
-<html lang="it">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Copertura delle regole · Grimoria</title>
-<style>
-  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-  body { margin: 0 auto; max-width: 90rem; padding: 2rem clamp(1rem, 3vw, 3rem); }
-  h1, h2 { font-family: Georgia, serif; line-height: 1.15; }
-  h1 { margin-top: 0; font-size: clamp(2rem, 5vw, 3rem); }
-  h2 { margin: 2.5rem 0 0.75rem; }
-  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; }
-  label { display: grid; gap: .25rem; font-weight: 600; }
-  input, select { font: inherit; padding: .5rem; min-width: 0; }
-  .table-scroll { overflow: auto; }
-  .pages { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: .75rem; }
-  button { font: inherit; padding: .35rem .65rem; }
-  table { width: 100%; border-collapse: collapse; text-align: left; }
-  th, td { padding: .6rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); vertical-align: top; }
-  details > summary { cursor: pointer; }
-  ul { padding-inline-start: 1.25rem; }
-  code { overflow-wrap: anywhere; }
-</style>
-<main>
-  <h1>Copertura delle regole</h1>
-  <div class="controls">
-    <label>Fotografia <select id="snapshot"></select></label>
-    <label>Confronta con <select id="comparison"></select></label>
-    <label>Cerca <input type="search" id="search" placeholder="Obbligo, manuale o issue"></label>
-    <label>Primitiva <select id="primitive"></select></label>
-    <label>Dominio <select id="domain"></select></label>
-    <label>Famiglia <select id="family"></select></label>
-    <label>Livello <select id="level"></select></label>
-    <label>Modalità <select id="mode"></select></label>
-    <label>Manuale <select id="manual"></select></label>
-    <label>Edizione <select id="edition"></select></label>
-    <label>Issue <select id="issue"></select></label>
-    <label>Stato della revisione <select id="gap-type"></select></label>
+<html lang="it" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:">
+  <title>Copertura delle regole · Grimoria</title>
+  <style>{{TOKENS}}
+{{STYLES}}</style>
+</head>
+<body>
+  <a class="skip" href="#workspace">Vai al contenuto</a>
+  <header class="topbar">
+    <div class="brand">
+      <img src="{{ICON}}" alt="" width="42" height="42">
+      <div><p>Grimoria</p><span>Copertura delle regole</span></div>
+    </div>
+    <div class="snapshots">
+      <label for="snapshot">Fotografia</label>
+      <select id="snapshot"></select>
+      <label class="sr-only" for="comparison">Confronta con</label>
+      <select id="comparison"></select>
+    </div>
+    <form class="global-search" role="search" id="search-form">
+      <label class="sr-only" for="search">Cerca nel rapporto</label>
+      <div class="search-field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input id="search" type="search" placeholder="Cerca nel rapporto" autocomplete="off">
+      </div>
+    </form>
+    <button class="theme" id="theme" type="button" aria-label="Tema"></button>
+    <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="sidebar">Navigazione</button>
+  </header>
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <nav aria-label="Copertura delle regole" id="navigation"></nav>
+      <div class="sidebar-foot">
+        <span>Rapporto locale</span>
+        <p id="sidebar-origin"></p>
+      </div>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <noscript>Attiva JavaScript per esplorare la fotografia locale.</noscript>
+    </main>
   </div>
-  <p id="status" role="status" aria-live="polite"></p>
-  <p id="scope"></p>
-  <p id="provenance"></p>
-  <p id="difference"></p>
-  <h2>Obblighi</h2>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Obblighi censiti">
-    <table>
-      <thead><tr><th>Obbligo</th><th>Dominio e famiglia</th><th>Livello</th><th>Modalità</th><th>Primitive</th><th>Fonti, interazioni e prove</th></tr></thead>
-      <tbody id="obligations"></tbody>
-    </table>
-  </div>
-  <h2>Voci dei manuali</h2>
-  <div class="pages">
-    <button id="previous" type="button">Indietro</button>
-    <button id="next" type="button">Avanti</button>
-    <span id="entry-page" aria-live="polite"></span>
-  </div>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Voci dei manuali">
-    <table>
-      <thead><tr><th>Voce</th><th>Manuale</th><th>Stato</th><th>Segnali meccanici</th><th>Revisioni e obblighi</th></tr></thead>
-      <tbody id="entities"></tbody>
-    </table>
-  </div>
-  <h2>Riscontri da completare</h2>
-  <ul id="backlog"></ul>
-  <details>
-    <summary>Registro precedente</summary>
-    <ul id="legacy"></ul>
-  </details>
-  <h2>Fonti da censire o verificare</h2>
-  <ul id="gaps"></ul>
-  <h2>Inventario delle release</h2>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Inventario delle release">
-    <table>
-      <thead><tr><th>Manuale</th><th>Release</th><th>Voci</th><th>Voci strutturate</th><th>Relazioni e dipendenze</th></tr></thead>
-      <tbody id="packs"></tbody>
-    </table>
-  </div>
-</main>
-<script type="application/json" id="reports">{{REPORTS}}</script>
-<script>
-  const reports = JSON.parse(document.querySelector('#reports').textContent);
-  const find = id => document.getElementById(id);
-  const control = {
-    snapshot: find('snapshot'), comparison: find('comparison'), search: find('search'), primitive: find('primitive'),
-    domain: find('domain'), family: find('family'), level: find('level'), mode: find('mode'),
-    manual: find('manual'), edition: find('edition'), issue: find('issue'), gap: find('gap-type'),
-  };
-  const modes = {automatic: 'Automatica', interactive: 'Interattiva', assisted: 'Assistita',
-    'manual-uncovered': 'Manuale · da coprire', 'not-applicable': 'Fuori dal perimetro'};
-  const gapStatuses = {uncensused: 'Fonte da censire', unverified: 'Fonte da verificare', unreviewed: 'Voce da esaminare',
-    reviewed: 'Voce esaminata', consultative: 'Consultazione', stale: 'Revisione da aggiornare'};
-  const families = {activation: 'Attivazioni', resources: 'Risorse', conditions: 'Condizioni', movement: 'Movimento',
-    rolls: 'Tiri', modifiers: 'Difese e modificatori', durations: 'Durate', acquisition: 'Acquisizioni'};
-  const backlogLabels = {platform: 'Piattaforma', integration: 'Integrazione', dependency: 'Dipendenze e fonti',
-    qualification: 'Qualifica', regression: 'Regressioni o prove mancanti', legacyUnreconciled: 'Obblighi storici da raccordare'};
-  const legacyStatuses = {reviewed: 'Raccordato', 'partly-linked': 'Raccordo parziale', unreconciled: 'Da raccordare', 'out-of-scope': 'Fuori dal perimetro'};
-  const pageSize = 50;
-  let page = 0;
-  const dates = new Intl.DateTimeFormat('it-IT', {dateStyle: 'medium', timeZone: 'UTC'});
-  const normalize = value => String(value).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-  const searchText = value => normalize(JSON.stringify(value));
-  const element = (name, value) => {
-    const node = document.createElement(name);
-    if (value !== undefined) node.textContent = value;
-    return node;
-  };
-  const details = (summary, rows) => {
-    const wrapper = element('details');
-    const list = element('ul');
-    list.replaceChildren(...rows.map(text => element('li', text)));
-    wrapper.append(element('summary', summary), list);
-    return wrapper;
-  };
-  const row = values => {
-    const result = element('tr');
-    for (const value of values) {
-      const cell = element('td');
-      cell.append(value instanceof Node ? value : String(value));
-      result.append(cell);
-    }
-    return result;
-  };
-
-  control.comparison.add(new Option('Nessun confronto', ''));
-  reports.forEach((report, index) => {
-    control.snapshot.add(new Option(report.label, index));
-    control.comparison.add(new Option(report.label, index));
-  });
-
-  function options(field, values, names = {}) {
-    const selected = field.value;
-    const sorted = [...new Set(values)].filter(Boolean).sort((a, b) => String(a).localeCompare(String(b), 'it', {numeric: true}));
-    field.replaceChildren(new Option('Tutti', ''), ...sorted.map(value => new Option(names[value] ?? value, value)));
-    if (sorted.map(String).includes(selected)) field.value = selected;
-  }
-
-  function render() {
-    const report = reports[control.snapshot.value];
-    const prior = control.comparison.value === '' ? undefined : reports[control.comparison.value];
-    const priorLevels = new Map(prior?.obligations.map(obligation => [obligation.id, obligation.level]));
-    const priorIds = prior?.obligations.map(obligation => obligation.id) ?? [];
-    const currentIds = new Set(report.obligations.map(obligation => obligation.id));
-    const allEntities = report.entities ?? [];
-    const term = normalize(control.search.value.trim());
-    options(control.primitive, report.obligations.flatMap(obligation => obligation.primitives));
-    options(control.domain, report.obligations.map(obligation => obligation.domain));
-    options(control.family, report.obligations.map(obligation => obligation.family));
-    options(control.level, report.obligations.map(obligation => obligation.level));
-    options(control.mode, report.obligations.map(obligation => obligation.mode), modes);
-    const manualNames = Object.fromEntries(report.packs.map(pack => [pack.id, pack.name]));
-    options(control.manual, report.packs.map(pack => pack.id), manualNames);
-    options(control.edition, allEntities.map(entity => entity.edition));
-    options(control.issue, report.obligations.flatMap(obligation => obligation.issues));
-    options(control.gap, [...allEntities.map(entity => entity.status), ...report.scope.sourceGaps.map(gap => gap.status)], gapStatuses);
-    const byEntry = new Map(allEntities.map(entity => [entity.entry, entity]));
-    const matches = (field, value) => !field.value || field.value === String(value);
-    const obligations = report.obligations.filter(obligation => searchText(obligation).includes(term)
-      && (!control.primitive.value || obligation.primitives.includes(control.primitive.value))
-      && (!control.issue.value || obligation.issues.includes(Number(control.issue.value)))
-      && matches(control.domain, obligation.domain) && matches(control.family, obligation.family)
-      && matches(control.level, obligation.level) && matches(control.mode, obligation.mode)
-      && obligation.references.some(ref => matches(control.manual, ref.pack)
-        && matches(control.edition, byEntry.get(ref.entry)?.edition)
-        && matches(control.gap, byEntry.get(ref.entry)?.status)));
-    const activeObligations = new Set(obligations.map(row => row.id));
-    const needsObligation = [control.domain, control.family, control.level, control.mode, control.primitive, control.issue]
-      .some(field => field.value);
-    const entities = allEntities.filter(entity => matches(control.manual, entity.pack) && matches(control.edition, entity.edition)
-      && matches(control.gap, entity.status) && searchText([entity.title, entity.entry, entity.pack, entity.families, entity.declaredShapes]).includes(term)
-      && (!needsObligation || entity.obligations.some(id => activeObligations.has(id))));
-    const gaps = report.scope.sourceGaps.filter(gap => searchText(gap).includes(term) && matches(control.gap, gap.status));
-    const packs = report.packs.filter(pack => searchText(pack).includes(term) && matches(control.manual, pack.id));
-    find('obligations').replaceChildren(...obligations.map(item => {
-      const previous = priorLevels.get(item.id);
-      const level = prior && previous !== item.level ? `${previous ?? 'Nuovo'} → ${item.level}` : item.level;
-      return row([item.title, `${item.domain} · ${item.family}`, level, modes[item.mode], item.primitives.join(', '), details('Mostra riscontri', [
-        ...(item.reason ? [item.reason] : []),
-        ...item.references.map(ref => `${ref.pack}@${ref.version} · ${ref.entry} r${ref.revision}`),
-        ...item.interactions.map(id => `Interazione · ${id}`),
-        ...item.issues.map(id => `Issue #${id}`),
-        ...Object.entries(item.requirements).map(([stage, ids]) => `${stage} · ${ids.join(', ')}`),
-        ...item.missingProofs.map(id => `Prova mancante · ${id}`),
-      ])]);
-    }));
-    const pageCount = Math.ceil(entities.length / pageSize);
-    if (page >= pageCount) page = Math.max(0, pageCount - 1);
-    const active = entities.slice(page * pageSize, (page + 1) * pageSize);
-    find('entities').replaceChildren(...active.map(item => row([item.title, `${manualNames[item.pack] ?? item.pack} · ${item.edition}`, gapStatuses[item.status],
-      Object.entries(item.families).map(([family, type]) => `${families[family]}${type === 'textual' ? ' · testo' : ''}`).join(', '),
-      details('Mostra riscontri', [item.entry, `${item.version} r${item.revision}`, `SHA-256 · ${item.digest}`,
-        ...(item.declaredShapes ?? []), ...item.obligations, ...(item.reason ? [item.reason] : [])]),
-    ])));
-    find('previous').disabled = page === 0;
-    find('next').disabled = page + 1 >= pageCount;
-    find('entry-page').textContent = pageCount ? `Pagina ${page + 1} di ${pageCount} · ${entities.length} voci` : 'Nessuna voce';
-    const backlog = report.backlog ?? {};
-    find('backlog').replaceChildren(...Object.entries(backlog).flatMap(([group, count]) => group === 'content'
-      ? Object.entries(count).map(([family, total]) => element('li', `${families[family]} · ${total} voci candidate`))
-      : [element('li', `${backlogLabels[group]} · ${count}`)]));
-    const legacy = (report.legacyRegister ?? []).filter(item => searchText(item).includes(term));
-    find('legacy').replaceChildren(...legacy.map(item => element('li', `${item.id} · ${legacyStatuses[item.status]} ${item.linkedObligations.join(', ')}`)));
-    find('gaps').replaceChildren(...gaps.map(gap => element('li', `${gap.source} · ${gapStatuses[gap.status]} · ${gap.reason}`)));
-    find('packs').replaceChildren(...packs.map(pack => row([
-      pack.name ?? pack.id, pack.version, pack.entries, pack.structuredEntries,
-      details('Mostra riscontri', [
-        pack.id, `SHA-256 · ${pack.sha256}`,
-        ...pack.dependencies.map(ref => `Dipendenza · ${ref.id}@${ref.version}`),
-        ...Object.entries(pack.relations).map(([kind, count]) => `${kind} · ${count}`),
-        ...pack.variants.map(ref => `Variante · ${ref.entry} r${ref.revision} → ${ref.target}`),
-      ]),
-    ])));
-    const removed = priorIds.filter(id => !currentIds.has(id));
-    find('status').textContent = `${obligations.length} obblighi, ${packs.length} release e ${gaps.length} fonti nella ricerca.`
-      + (removed.length ? ` Obblighi assenti rispetto al confronto · ${removed.join(', ')}.` : '');
-    const denominator = report.scope.mechanicalDenominator ?? 'ignoto';
-    find('scope').textContent = `${report.scope.censusedObligations} obblighi censiti, ${report.scope.eligibleCensusedObligations} applicabili. Denominatore meccanico · ${denominator}.`;
-    const origin = report.provenance ?? {};
-    find('provenance').textContent = origin.date && origin.commit ? `${dates.format(new Date(origin.date))} · ${origin.commit.slice(0, 12)}${origin.dirty ? ' · modifiche locali' : ''}` : '';
-    const entityKey = entry => `${entry.pack}/${entry.entry}`;
-    const priorEntities = new Map(prior?.entities?.map(entry => [entityKey(entry), entry]));
-    const added = allEntities.filter(entry => !priorEntities.has(entityKey(entry))).length;
-    const changed = allEntities.filter(entry => priorEntities.has(entityKey(entry)) && priorEntities.get(entityKey(entry)).digest !== entry.digest).length;
-    const removedEntries = priorEntities.size - allEntities.length + added;
-    find('difference').textContent = prior ? `${added} voci aggiunte, ${changed} aggiornate, ${removedEntries} rimosse rispetto alla fotografia di confronto.` : '';
-  }
-  for (const field of Object.values(control)) field.addEventListener('input', () => { page = 0; render(); });
-  find('previous').addEventListener('click', () => { page--; render(); });
-  find('next').addEventListener('click', () => { page++; render(); });
-  render();
-</script>
+  <p id="notice" class="sr-only" role="status" aria-live="polite"></p>
+  <script type="application/json" id="reports">{{REPORTS}}</script>
+  <script type="application/json" id="registry">{{REGISTRY}}</script>
+  <script>{{MODEL}}</script>
+  <script>{{APPLICATION}}</script>
+</body>
 </html>

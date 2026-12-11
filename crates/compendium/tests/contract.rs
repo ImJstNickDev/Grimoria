@@ -289,3 +289,27 @@ fn only_safe_local_raster_illustration_paths_are_accepted() {
         assert!(parse_pack(&input).is_err(), "{path}");
     }
 }
+
+#[test]
+fn ritual_grants_validate_fixed_and_choice_targets_across_exact_dependencies() {
+    use grimoria_compendium::validate_ritual_grants;
+    use std::collections::BTreeSet;
+    let mut pack = parse_pack(&fixture(ALMANAC)).unwrap();
+    let local = "spell.demo.local-vigil";
+    let external = "spell.demo.other-vigil";
+    pack.entries[0].kind = "spell".into();
+    pack.entries[0].id = local.into();
+    pack.entries[0].data = json!({"ritual":true});
+    pack.entries[1].data = json!({
+        "choices":[{"id":"tradition","options":[{"entry":{"target":external}}]}],
+        "spellGrants":[{"target":local,"ritualOnly":true},{"targetChoice":"tradition","ritualOnly":true}]});
+    assert!(validate_ritual_grants(&pack, &BTreeSet::from([external])).is_empty());
+    let errors = validate_ritual_grants(&pack, &BTreeSet::new());
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].path,
+        "/entries/1/data/choices/0/options/0/entry/target"
+    );
+    pack.entries[0].data["ritual"] = json!(false);
+    assert_eq!(validate_ritual_grants(&pack, &BTreeSet::new()).len(), 2);
+}

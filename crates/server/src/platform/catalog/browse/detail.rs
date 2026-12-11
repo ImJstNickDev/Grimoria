@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use super::{context, language};
-use crate::platform::{Problem, Result};
+use crate::platform::{Problem, Result, equipment_errata::EquipmentRule};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -150,6 +150,13 @@ pub(super) async fn get(
             "vtt":{"size":token.size,"tokenAsset":token.token_asset,"footprint":token.footprint}})
     } else {
         let allowed = detail.allowed_targets.into_iter().collect();
+        if let Some((pack, version)) = detail.summary["packId"]
+            .as_str()
+            .zip(detail.summary["version"].as_str())
+            && let Some(rule) = EquipmentRule::for_entry(pack, version, &entry.id, entry.revision)
+        {
+            rule.project_data(&mut entry.data);
+        }
         // The root describes the authorized entry. Its independent fields,
         // such as charges and a link to a base item, are projected separately.
         let fields = entry.data.as_object_mut().ok_or_else(Problem::internal)?;

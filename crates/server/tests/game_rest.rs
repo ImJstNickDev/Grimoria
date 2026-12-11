@@ -819,3 +819,10 @@ async fn revoked_catalog_visibility_redacts_rest_history_and_portent_preview(db:
         json!(wild)
     );
 }
+
+#[path = "game_rest/haste_concentration.rs"]
+mod haste_concentration;
+#[path = "game_rest/magic_casting.rs"]
+mod magic_casting;
+#[path = "game_rest/spell_grants.rs"]
+mod spell_grants;

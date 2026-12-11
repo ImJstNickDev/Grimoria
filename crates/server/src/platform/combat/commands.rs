@@ -198,8 +198,15 @@ pub(super) async fn apply(
         "conclude" => {
             finish(tx, scope, s).await?;
         }
-        "creatureHp" | "creatureLife" | "condition" | "economy" | "configureEconomy"
-        | "anchorEffect" | "resumeEffect" | "endEffect" => {
+        "creatureHp"
+        | "creatureLife"
+        | "condition"
+        | "economy"
+        | "configureEconomy"
+        | "anchorEffect"
+        | "resumeEffect"
+        | "endEffect"
+        | "resolveCreatureEffectSave" => {
             let context = s.context(scope);
             let observed = if matches!(kind, "creatureHp" | "creatureLife") {
                 let pid = required(p, "participantId")?;

@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extendAtlas } from './performance-fixture-size.mjs';
 
+import { addMagicToFixture } from './fixtures/magic.mjs';
+
 const origin = process.env.GRIMORIA_PUBLIC_ORIGIN;
 export const campaignName = 'Il porto delle lanterne';
 export const password = 'Frase sintetica per la prova del porto #7';
@@ -92,7 +94,7 @@ const actors = [
   ['previewBuilder', 'player-preview', 'Bruno delle Vele'],
 ];
 
-export async function provision(browser, { legacyOnly = false, published = false, performance = false, extraEntries = 0 } = {}) {
+export async function provision(browser, { legacyOnly = false, published = false, performance = false, extraEntries = 0, magic = false } = {}) {
   const previous = process.env.GRIMORIA_BUILDER_LEGACY_STATE
     ? JSON.parse(await readFile(process.env.GRIMORIA_BUILDER_LEGACY_STATE, 'utf8'))
     : null;
@@ -115,6 +117,7 @@ export async function provision(browser, { legacyOnly = false, published = false
   if (!legacyOnly && !performance) packNames.push('estuary');
   const packs = await Promise.all(packNames.map(async name => {
     const pack = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+    if (magic) addMagicToFixture(name, pack);
     return name === 'atlas' && extraEntries > 0 ? extendAtlas(pack, extraEntries) : pack;
   }));
   const releases = { ...previous?.releases };

@@ -6,6 +6,8 @@ import {
 } from '../builder/support.mjs';
 import { evidence, origin, playwright, readBaseline } from './checkpoint-fixture.mjs';
 
+import { addMagicToFixture } from '../builder/fixtures/magic.mjs';
+
 const fixture = await readBaseline();
 const context = await playwright.request.newContext({ baseURL: origin });
 const request = api({ request: context });
@@ -16,6 +18,7 @@ try {
   const refs = new Map();
   for (const name of ['atlas', 'handbooks', 'estuary']) {
     const data = JSON.parse(await readFile(new URL('../builder/fixtures/' + name + '.json', import.meta.url), 'utf8'));
+    if (fixture.magic) addMagicToFixture(name, data);
     for (const entry of data.entries) refs.set(entry.id, {
       packId: data.manifest.id, packVersion: data.manifest.version, entryId: entry.id, revision: entry.revision,
     });

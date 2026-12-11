@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::{Pack, ValidationError};
 
+pub const WEAPON: &str = "grimoria:equipment/weapon";
 pub const SHIELD: &str = "grimoria:equipment/shield";
 pub const ARMOR: &str = "grimoria:equipment/armor";
 
@@ -78,6 +79,16 @@ pub fn equipment_has_tag(mechanics: &Value, tag: &str) -> bool {
                     .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some(tag)))
             }),
     }
+}
+
+pub fn casting_implement(mechanics: &Value) -> bool {
+    COMMON
+        .keys()
+        .filter(|tag| {
+            tag.starts_with("grimoria:focus/")
+                || tag.as_str() == "grimoria:equipment/component-pouch"
+        })
+        .any(|tag| equipment_has_tag(mechanics, tag))
 }
 
 fn compatible(membership: &Membership, kind: &str, data: &Value) -> bool {

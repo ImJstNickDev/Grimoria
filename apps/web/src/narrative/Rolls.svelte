@@ -2,11 +2,12 @@
   import { getNarrativeDrafts } from './drafts';
   import { abilityLabels, skillLabels } from '../builder/labels';
   import Audience from './Audience.svelte';
+  import AttackContextFields from './AttackContextFields.svelte';
   import NoticeFields from './NoticeFields.svelte';
   import RollResponse from './RollResponse.svelte';
   import { commandWriter, message, read } from './api';
   import { defaultNotice, type Person, type Target, type Page } from './model';
-  import { rollTypes, advantages, type RollKind, type Roll } from './rolls';
+  import { rollTypes, advantages, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
   let {
     campaignId,
     epoch,
@@ -40,6 +41,8 @@
     deadline = $state(saved?.deadline ?? ''),
     adjustment = $state(saved?.adjustment ?? 0),
     notice = $state(saved?.notice ?? defaultNotice());
+  let attackTarget = $state<AttackTarget | undefined>(saved?.attackTarget);
+  let attackCircumstances = $state<AttackCircumstances>(saved?.attackCircumstances ?? {});
   let rolls = $state<Roll[]>([]),
     next = $state<string | null>(null),
     cursor = $state(''),
@@ -64,6 +67,8 @@
         publicDc,
         deadline,
         adjustment,
+        attackTarget: $state.snapshot(attackTarget),
+        attackCircumstances: $state.snapshot(attackCircumstances),
         notice: $state.snapshot(notice),
         open,
       };
@@ -112,8 +117,15 @@
     const timer = setTimeout(() => local++, Math.min(until, 2147483647));
     return () => clearTimeout(timer);
   });
+  const ready = $derived(Boolean(label.trim() && (kind === 'attack'
+    ? targets.length === 1 && targets[0].characterId && attackTarget
+    : targets.length)));
+  function selectAttacker(characterId: string) {
+    const person = people.find(candidate => candidate.characterId === characterId);
+    targets = person ? [{ characterId: person.characterId, accountId: person.accountId }] : [];
+  }
   async function create() {
-    if (!label.trim() || !targets.length || busy) return;
+    if (!ready || busy) return;
     failed = '';
     sent = '';
     busy = true;
@@ -124,8 +136,9 @@
         label: label.trim(),
         instructions,
         mode,
-        dc: dc ?? null,
-        publicDc: dc != null && publicDc,
+        dc: kind === 'attack' ? null : dc ?? null,
+        publicDc: kind !== 'attack' && dc != null && publicDc,
+        attackContext: kind === 'attack' && attackTarget ? { ...attackCircumstances, target: attackTarget } : undefined,
         deadline: deadline ? new Date(deadline).toISOString() : null,
         adjustment,
         recipients: targets.map((r) => r.characterId),
@@ -136,6 +149,8 @@
       label = '';
       instructions = '';
       targets = [];
+      attackTarget = undefined;
+      attackCircumstances = {};
       cursor = '';
       previous = [];
       updated();
@@ -161,51 +176,72 @@
   {#if isDm && open}
     <form
       class="n-roll-form"
+      class:attack-form={kind === 'attack'}
       onsubmit={(e) => {
         e.preventDefault();
         void create();
       }}
       data-pwa-update-blocked={label || instructions ? '' : undefined}
     >
-      <Audience {people} bind:targets charactersOnly />
       <fieldset class="n-stack" disabled={busy}>
-        <div class="n-fields">
+        <label>
+          Tipo di tiro<select value={kind} onchange={event => {
+            kind = event.currentTarget.value as RollKind;
+            if (kind === 'attack' && targets.length !== 1) targets = [];
+          }}>
+            {#each Object.entries(rollTypes) as [key, title]}<option value={key}>{title}</option>{/each}
+          </select>
+        </label>
+        {#if kind === 'attack'}
           <label>
-            Tipo di tiro<select bind:value={kind}>
-              {#each Object.entries(rollTypes) as [key, title]}<option value={key}>{title}</option>{/each}
+            Chi tira
+            <select required value={targets[0]?.characterId ?? ''} onchange={event => selectAttacker(event.currentTarget.value)}>
+              <option value="">Seleziona un personaggio</option>
+              {#each people.filter(person => person.characterId) as person (person.characterId)}
+                <option value={person.characterId}>{person.name}</option>
+              {/each}
             </select>
           </label>
-          {#if kind === 'skill'}<label>
-              Abilità<select bind:value={skill}>
-                {#each skillLabels as [key, , title]}<option value={key}>{title}</option>{/each}
-              </select>
-            </label>
-          {:else if kind === 'ability' || kind === 'save'}<label>
-              Caratteristica<select bind:value={ability}>
-                {#each Object.entries(abilityLabels) as [key, title]}<option value={key}>{title}</option>{/each}
-              </select>
-            </label>{/if}
-        </div>
+          <AttackContextFields {campaignId} {people} attackerId={targets[0]?.characterId}
+            bind:target={attackTarget} bind:circumstances={attackCircumstances} />
+        {:else}<Audience {people} bind:targets charactersOnly />{/if}
+      </fieldset>
+      <fieldset class="n-stack" disabled={busy}>
+        {#if kind === 'skill'}
+          <label>
+            Abilità<select bind:value={skill}>
+              {#each skillLabels as [key, , title]}<option value={key}>{title}</option>{/each}
+            </select>
+          </label>
+        {:else if kind === 'ability' || kind === 'save'}
+          <label>
+            Caratteristica<select bind:value={ability}>
+              {#each Object.entries(abilityLabels) as [key, title]}<option value={key}>{title}</option>{/each}
+            </select>
+          </label>
+        {/if}
         <label>Titolo della richiesta<input required maxlength="160" bind:value={label} /></label>
         <label>Istruzioni<textarea rows="3" maxlength="4000" bind:value={instructions}></textarea></label>
         <div class="n-fields">
           <label>
-            Modalità<select bind:value={mode}>
+            {kind === 'attack' ? 'Modalità del tiro' : 'Modalità'}<select bind:value={mode}>
               {#each Object.entries(advantages) as [key, title]}<option value={key}>{title}</option>{/each}
             </select>
           </label>
-          <label>Modificatore aggiuntivo<input type="number" step="1" required bind:value={adjustment} /></label>
+          <label>{kind === 'attack' ? 'Modificatore del tiro al tavolo' : 'Modificatore aggiuntivo'}
+            <input type="number" step="1" required bind:value={adjustment} />
+          </label>
         </div>
         <div class="n-fields">
-          <label>Classe difficoltà (facoltativa)<input type="number" step="1" bind:value={dc} /></label>
+          {#if kind !== 'attack'}<label>Classe difficoltà (facoltativa)<input type="number" step="1" bind:value={dc} /></label>{/if}
           <label>Scadenza (facoltativa)<input type="datetime-local" bind:value={deadline} /></label>
         </div>
-        <label class="n-check">
+        {#if kind !== 'attack'}<label class="n-check">
           <input type="checkbox" disabled={dc == null} bind:checked={publicDc} />Mostra la CD ai destinatari
-        </label>
+        </label>{/if}
         <NoticeFields bind:value={notice} />
         <div class="n-actions">
-          <button type="submit" class="n-primary" disabled={!targets.length || !label.trim()}>
+          <button type="submit" class="n-primary" disabled={!ready}>
             Invia richiesta
           </button>
         </div>
@@ -242,3 +278,14 @@
       </button>
     </nav>{/if}
 </section>
+
+<style>
+  .attack-form {
+    max-inline-size: 64rem;
+    grid-template-columns: minmax(13rem, 0.95fr) minmax(20rem, 1.65fr);
+    column-gap: clamp(1.5rem, 4vw, 3rem);
+  }
+  @media (max-width: 48rem) {
+    .attack-form { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

@@ -34,6 +34,9 @@ La v0.5.8 **Combat & Encounters** collega la Libreria incontri ai turni effettiv
 
 La v0.5.9 **Declarative Rules Foundation** introduce capacità componibili, tag dell’equipaggiamento e un tracker degli obblighi per revisione. Il censimento include anche *Ravenloft: The Horrors Within* e *Van Richten’s Guide to Ravenloft*. La parità del ciclo rimane aperta nella #387. [Regole dichiarative](declarative-rules-engine.md) · [Censimento](rules-coverage.md) · [Qualifica e misure](evidenze/v059/README.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/27)
 
+La selezione **v0.5.10 Magic & Conditions** riguarda il lancio, la risoluzione al tavolo e la qualifica delle meccaniche abilitate. Le decisioni del tavolo su incantesimi, effetti e oggetti sono registrate per revisione. La #457 conserva la coda del censimento residuo nella Development Pool. [Decisioni del tavolo](magic-conditions.md#decisioni-del-tavolo-per-revisione) · [Censimento #457](https://github.com/ImJstNickDev/Grimoria/issues/457) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
+
+
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |
@@ -73,6 +76,7 @@ L’ordine operativo è tracciato nelle [milestone GitHub](https://github.com/Im
 | [v0.5.5](https://github.com/ImJstNickDev/Grimoria/milestone/23) | Narrative Engine · Esperienze interattive, runtime e simulazioni private. |
 | [v0.5.8](https://github.com/ImJstNickDev/Grimoria/milestone/26) | Combat & Encounters · Incontri, iniziativa, turni ed effetti. |
 | [v0.5.9](https://github.com/ImJstNickDev/Grimoria/milestone/27) | Declarative Rules Foundation · Regole dei pack, scelte persistenti e qualifica del corpus. |
+| [v0.5.10](https://github.com/ImJstNickDev/Grimoria/milestone/28) | Magic & Conditions · Lancio, risoluzioni fisiche, concentrazione, condizioni e audit del dominio. |
 | [v0.5.7](https://github.com/ImJstNickDev/Grimoria/milestone/25) | Inventory & Economy · Beni fisici, transazioni e assegnazioni narrative. |
 | [v0.5.6](https://github.com/ImJstNickDev/Grimoria/milestone/24) | Narrative Studio · Editor Blocchi e Nodi, preset, modelli e debug visuale. |
 | [v0.6](https://github.com/ImJstNickDev/Grimoria/milestone/6) | Director, scene, Preview/Program, Take e Cue multi-modulo; integra Live/RTDungeon già disponibili. |

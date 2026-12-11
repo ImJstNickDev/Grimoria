@@ -154,7 +154,17 @@ impl<'a> Command<'a> {
         character: Uuid,
         dm_command: bool,
     ) -> Result<Self> {
-        let (mut tx, viewer) = storage::context(pool, headers, campaign).await?;
+        let (tx, viewer) = storage::context(pool, headers, campaign).await?;
+        Self::with_viewer(tx, viewer, campaign, character, dm_command).await
+    }
+
+    async fn with_viewer(
+        mut tx: Tx<'a>,
+        viewer: Viewer,
+        campaign: Uuid,
+        character: Uuid,
+        dm_command: bool,
+    ) -> Result<Self> {
         if viewer.is_dm != dm_command {
             return Err(Problem::forbidden());
         }
@@ -355,7 +365,12 @@ async fn death(
     headers: HeaderMap,
     Json(input): Json<DeathInput>,
 ) -> Result<Json<Sheet>> {
-    let mut command = Command::begin(&pool, &headers, campaign, character, true).await?;
+    let (mut tx, viewer) = storage::context(&pool, &headers, campaign).await?;
+    if !viewer.is_dm {
+        return Err(Problem::forbidden());
+    }
+    game::concentration::lock(&mut tx, campaign).await?;
+    let mut command = Command::with_viewer(tx, viewer, campaign, character, true).await?;
     let action = input.action.action();
     if command.replay(input.revision, action, None).await? {
         return command.response().await;
@@ -367,6 +382,11 @@ async fn death(
     }
     command.ensure_active()?;
     if next == DeathState::Alive {
+        if game::effects::exhaustion::level(&command.sheet.state)? == Some(6) {
+            return Err(Problem::conflict(
+                "Correggi l’Esaurimento prima di annullare la morte.",
+            ));
+        }
         sqlx::query(
             "UPDATE grimoria.character_sheet_lifecycle
              SET death_save_successes = 0, death_save_failures = 0, stable = false
@@ -379,6 +399,13 @@ async fn death(
     command.lifecycle.death_state = next;
     let finalized = next == DeathState::Finalized;
     let canceled = if finalized {
+        game::inventory::end_attunements_on_death(
+            &mut command.tx,
+            campaign,
+            character,
+            command.sheet.account_id,
+        )
+        .await?;
         sqlx::query(
             "UPDATE grimoria.characters SET status = 'archived' WHERE campaign_id = $1 AND id = $2",
         )
@@ -399,6 +426,24 @@ async fn death(
         .await?;
     let actor = game::enroll(&mut command.tx, campaign, command.viewer.account, true).await?;
     let session_id = game::live_session(&mut command.tx, campaign).await?;
+    if next != DeathState::Alive
+        && let Some(id) = game::concentration::current(&mut command.tx, campaign, character).await?
+    {
+        game::concentration::finish(
+            &mut command.tx,
+            &actor,
+            game::concentration::End {
+                campaign,
+                character,
+                id,
+                session: session_id,
+                command: Uuid::new_v4(),
+                reason: "incapacitated",
+                bump_caster: false,
+            },
+        )
+        .await?;
+    }
     game::record_event(
         &mut command.tx,
         campaign,

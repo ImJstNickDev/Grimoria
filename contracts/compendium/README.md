@@ -6,6 +6,8 @@ Un background 2024 senza aumenti di caratteristica dichiara `originAbilityIncrea
 
 Il documento canonico contiene `manifest` ed `entries`. Nell’archivio ZIP i valori delle due proprietà occupano rispettivamente `manifest.json` ed `entries.json`. Il manifest può dichiarare un elenco `assets` con percorsi relativi sotto `assets/` e digest SHA-256 esadecimali minuscoli. Ogni asset dichiarato deve essere presente e verificabile. Il percorso occupa al massimo 1024 byte UTF-8.
 
+Una scelta esplicita può dichiarare `excludeOwned: true` sull’opzione che contiene un riferimento `entry`. Il Builder rende indisponibile l’opzione già acquisita nelle scelte successive e conserva la selezione storica. La verifica si applica al riferimento acquisito nella scheda.
+
 ## Identità, provenienza e lingue
 
 La release di un pacchetto è la coppia `id`, `version`. La versione segue SemVer e le dipendenze fissano una release esatta. Ogni fonte ha una chiave, un nome editoriale, una famiglia e un’edizione. Gli identificativi indicizzati di pacchetto, fonte e voce e le versioni hanno un massimo di 256 caratteri ASCII, per consentire anche gli indici composti del catalogo. La famiglia accomuna le varianti dello stesso libro. Ogni voce dichiara la propria fonte, anche se il pacchetto contiene più manuali.
@@ -99,3 +101,32 @@ La [qualifica sintetica dei contratti dei manuali](manual-verification.md) elenc
 ## Categorie e meccaniche dichiarative
 
 Le proprietà opzionali dei domini permettono di definire categorie locali, composizioni di regole, risorse recuperabili e opportunità al riposo. Il validatore verifica il tipo della voce, i limiti delle formule, la coerenza delle classificazioni e i riferimenti nelle dipendenze fissate. [Schema dei domini](domains/data.schema.json) · [Tag semantici](../../docs/semantic-tags.md) · [Comandi e contributi](../../docs/declarative-rules-engine.md)
+
+## Estensioni per il lancio e gli effetti
+
+I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichiarano la propria versione nel campo della voce. Il resolver fissa i riferimenti meccanici alle release del pack importato. Il registro identifica il dominio che applica ciascun contratto. [Registro operativo](../rules/registry.v1.json) · [Guida alle definizioni](../../docs/declarative-rules-engine.md#adattatori-della-magia)
+
+### Concessioni che usano una riserva
+
+In `spellGrants` versione 1, `resource.target` identifica la riserva della fonte. `resource.amount` indica la spesa base, con valore predefinito 1. `class.target` rende `minLevel` relativo ai livelli effettivamente acquisiti nella classe collegata. La classe e la riserva devono risolversi ai riferimenti fissati nel catalogo. In assenza di `class`, `minLevel` usa il livello complessivo del personaggio.
+
+`scaling` richiede sia `class` sia `resource`. `costPerLevel` indica il costo di ogni cerchia aggiuntiva. `limits` contiene gradini `{ "classLevel": 5, "maximumCost": 3 }` con livelli e spesa massima crescenti. Il massimo comprende la spesa base, si applica al primo livello dichiarato del gradino e resta valido fino al successivo. Sotto il primo gradino si usa la cerchia base. Il pack dichiara i gradini sulle concessioni con un beneficio effettivo a livello superiore. La disponibilità dipende dal saldo attuale della riserva comune e la conferma verifica nuovamente quel saldo.
+
+`targetScope: "self"` limita il lancio via concessione al solo lanciatore. Le modalità con slot continuano ad applicare il targeting proprio dell’incantesimo. `freeComponents: "without-material"` conserva le altre componenti.
+
+
+### Componenti composte
+
+In `spell.data.components.material`, `parts` descrive fino a dodici parti, di cui almeno una consumata alla conferma. Una parte con `consumed: false` deve essere disponibile e viene conservata. Ciascuna richiede `description` e ammette `item.target`, `quantity` e `cost`. Un riferimento esatto richiede un’istanza autorizzata di Inventory. Il valore minimo si riferisce alla quantità della parte per singolo destinatario. Quando manca un riferimento o il valore non è confrontabile, la parte richiede un’attestazione. Con `perRecipientIncludingCaster: true` il server include il lanciatore e moltiplica le quantità per i singoli destinatari dichiarati. Un eventuale costo riepilogativo alla radice è consultivo. Per una componente singola con `optionalConsumption: true` il consumo differito `effectEnd` o `laterUse` si registra solo quando viene scelto.
+
+
+Una modalità `itemCasting` può fissare `targetScope: "self"`. In quel caso si dichiara come unico destinatario `{"kind":"self"}`. Il vincolo appartiene a quella specifica fonte: le altre fonti dello stesso incantesimo conservano il proprio targeting.
+
+
+Per un oggetto che usa la caratteristica di lancio del portatore, `itemCasting[].abilitySource` accetta `"wielder"`. La fonte offre una scelta per ciascuna caratteristica acquisita con una capacità di lancio propria. La CD usa 8 + competenza + modificatore, l’attacco competenza + modificatore. In assenza di caratteristica si applica modificatore zero. Per una scheda trascritta il giocatore attesta questo dato al tavolo. La scelta resta associata all’intenzione di lancio.
+
+### Rituali concessi da un privilegio
+
+Una concessione può dichiarare `ritualOnly: true`, `castWithSlots: false`, il bersaglio e la normale policy delle componenti. Il Compendium controlla il contrassegno rituale dell’incantesimo nella release esatta, anche per tutte le alternative di `targetChoice`. La caratteristica può essere omessa se la fonte tace. Il ramo rituale usa il livello base, aggiunge dieci minuti al tempo di lancio e non accetta risorse, livelli gratuiti o scaling del costo.
+
+Una concessione 2024 può indicare `alwaysPrepared: true` anche con `targetChoice`. Il runtime offre la modalità rituale al livello base per gli incantesimi scelti che portano il contrassegno rituale nella revisione acquisita. L’uso gratuito, con i suoi eventuali benefici speciali, rimane disponibile separatamente. La modalità rituale utilizza componenti, concentrazione e bersagli ordinari. Per i privilegi che concedono esclusivamente un rituale resta valido `ritualOnly`.

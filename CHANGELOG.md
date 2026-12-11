@@ -1,5 +1,13 @@
 # Note di versione
 
+## v0.5.10 · Magic & Conditions (in qualifica)
+
+- Dal dettaglio di un incantesimo, il giocatore può confrontare le fonti e le modalità, verificare componenti e costi, confermare il lancio e comunicare i risultati fisici. Il Dungeon Master riceve un riepilogo privato e decide le conseguenze sui destinatari.
+- Il pannello Effetti mostra la concentrazione e i suoi effetti dipendenti. Il danno subito può aprire una richiesta di mantenimento anche quando i PF temporanei assorbono tutto il danno. Il Dungeon Master può aprire una finestra di reazione prima di consolidare il danno finale.
+- La dashboard locale permette di seguire una voce dal manuale fino alla prova di un singolo obbligo e confrontarla con le fotografie precedenti. Il riesame delle voci e la qualifica degli obblighi hanno denominatori distinti.
+
+[Magia e condizioni](docs/magic-conditions.md) · [Censimento](docs/rules-coverage.md) · [Passaggio dalla v0.5.9](docs/deploy.md#aggiornamento-dalla-v059-per-magic--conditions)
+
 ## v0.5.9 · Declarative Rules Foundation
 
 - Il Compendium verifica categorie di equipaggiamento e capacità dichiarate nei Content Pack. Una capacità acquisita può consumare una risorsa, applicare contributi alla scheda e terminare quando viene meno un requisito.

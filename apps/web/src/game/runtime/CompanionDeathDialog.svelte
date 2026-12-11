@@ -107,6 +107,7 @@
     </fieldset>
 
     {#if previewProblem || problem}<p class="problem" role="alert">{problem || previewProblem}</p>{/if}
+    {#if result?.resolution?.healingPrevented}<p role="status">Un effetto impedisce il recupero del punto ferita.</p>{/if}
     {#if result?.life.state === 'stable'}<p role="status">Stabilizzato a 0 PF.</p>{/if}
     {#if result?.life.state === 'pending'}<p role="status">Esito in attesa del Dungeon Master.</p>{/if}
     <footer>

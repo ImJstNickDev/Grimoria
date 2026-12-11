@@ -3,6 +3,7 @@
   import { newCommandId } from '../game/command';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import CompanionHealthDialog from '../game/runtime/CompanionHealthDialog.svelte';
+  import DamageReactionPrompt from '../game/runtime/DamageReactionPrompt.svelte';
   import HitPointForm from '../game/HitPointForm.svelte';
   import { applyHitPoints, hitPointError, previewHitPoints, readHitPoints, uncertainHitPointResult } from '../game/hp-api';
   import type { HitPointView, PreparedOperation } from '../game/hp-model';
@@ -120,6 +121,11 @@
     {#if !characterId}<button type="button" class="shell-button" disabled={session.busy}
       onclick={() => { reason = ''; dialog = 'life'; }}>{participant.dead ? 'Correggi stato vitale' : 'Stato vitale'}</button>{/if}
   </div>
+  {#if characterId && snapshot?.sessionId}
+    <DamageReactionPrompt target={{campaignId, characterId}} revision={snapshot.revision}
+      membershipEpoch={snapshot.membershipEpoch} canCancel={snapshot.capabilities.overrideDamage}
+      onchange={() => attempt++} />
+  {/if}
   {#if participant.dead}<small class="shell-hint">Morto</small>{/if}
   {#if !dialog && problem}<p class="shell-alert" role="alert">{problem}</p>{/if}
 </div>
@@ -133,6 +139,7 @@
 
 {#if snapshot && (dialog === 'damage' || dialog === 'heal')}
   <CompanionHealthDialog {snapshot} initial={dialog} subject={participant.name} busy={busy || session.busy}
+    reactionTarget={characterId ? {campaignId, characterId} : undefined} onReactionChanged={() => attempt++}
     checking={reading} {problem} {recovery} onclose={close} onadmin={switchToAdministration} {preview} {submit} />
 {:else if snapshot && dialog === 'admin'}
   <CompanionDialog title="Correggi punti ferita" busy={busy || session.busy} onclose={close}>

@@ -103,8 +103,15 @@ export type CombatParticipant = {
   reference?: CreatureSeed['reference'];
   notes?: string;
   effects?: CombatEffect[];
+  effectSaves?: CreatureEffectSave[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
+};
+export type CreatureEffectSave = {
+  id: string;
+  effectId: string;
+  ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+  visit: number;
 };
 export type LogEvent = { id?: string; kind: string; at: string; detail: unknown };
 export type Encounter = {

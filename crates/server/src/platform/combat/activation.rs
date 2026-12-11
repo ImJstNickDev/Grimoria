@@ -123,3 +123,112 @@ impl AbilityCombat {
         Ok(detail)
     }
 }
+
+impl AbilityCombat {
+    /// The sequence is kept on the server. An opaque turn token can be exposed
+    /// to the caster without disclosing unseen participants or how many acted.
+    pub(in crate::platform) fn casting_boundary(&self) -> Option<(Uuid, i32)> {
+        let encounter = &self.encounter.enc;
+        (encounter.phase == Phase::Running && encounter.frontier == encounter.cursor)
+            .then_some((encounter.id, encounter.frontier))
+    }
+
+    pub(in crate::platform) fn own_cast_round(&self) -> Option<(Uuid, i32)> {
+        let (encounter, _) = self.casting_boundary()?;
+        self.encounter
+            .enc
+            .turn_members
+            .contains(&self.turn().participant_id)
+            .then_some((encounter, self.encounter.enc.round))
+    }
+
+    pub(in crate::platform) fn until_next_start(&self, character: Uuid) -> Duration {
+        self.until_next_boundary(character, Anchor::TurnStart)
+    }
+
+    pub(in crate::platform) fn until_next_boundary(
+        &self,
+        character: Uuid,
+        anchor: Anchor,
+    ) -> Duration {
+        let Some((encounter, _)) = self.casting_boundary() else {
+            return Duration::unanchored_at(character, anchor, 1);
+        };
+        let duration = Duration::new(
+            encounter,
+            self.turn().participant_id,
+            Some(character),
+            anchor,
+            1,
+        );
+        if anchor == Anchor::TurnEnd && self.own_cast_round().is_some() {
+            duration.after_current_end()
+        } else {
+            duration
+        }
+    }
+
+    pub(in crate::platform) fn casting_targets(
+        &self,
+        actor: &game::GameActor,
+        character: Uuid,
+    ) -> Vec<Value> {
+        let projected = if actor.is_dm {
+            json!({"participants": self.encounter.enc.participants})
+        } else {
+            let viewer = projection::Viewer {
+                account: actor.account_id,
+                epoch: actor.membership_epoch,
+                character,
+            };
+            projection::player(&self.encounter, &viewer, &Default::default())
+        };
+        projected["participants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let id = uid(row, "id")?;
+                let original =
+                    self.encounter.enc.participants.iter().find(|p| {
+                        uid(p, "id") == Some(id) || uid(p, "presentationId") == Some(id)
+                    })?;
+                if original["kind"] == "character" {
+                    return None;
+                }
+                Some(json!({"kind":"creature","id":id,"name":row["name"]}))
+            })
+            .collect()
+    }
+
+    pub(in crate::platform) async fn spell_payment(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        actor: &game::GameActor,
+        pool: &str,
+        recorded: Option<Uuid>,
+        spend: bool,
+    ) -> Result<Value> {
+        let before = self.encounter.clone();
+        let ctx = self.encounter.context(&Scope {
+            campaign,
+            actor,
+            cmd: None,
+        });
+        let result = rules::spell_payment(
+            tx,
+            &ctx,
+            &mut self.encounter.enc.participants[self.index],
+            pool,
+            recorded,
+            spend,
+        )
+        .await?;
+        if spend {
+            self.encounter.persist(tx).await?;
+            projection::notify(tx, campaign, Some(&before), Some(&self.encounter)).await?;
+        }
+        Ok(result)
+    }
+}

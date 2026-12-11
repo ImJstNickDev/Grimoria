@@ -28,8 +28,8 @@ struct Spell {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in super::super) struct PreparedSpells {
-    class: EntryRef,
-    prepared: Vec<EntryRef>,
+    pub(in super::super) class: EntryRef,
+    pub(in super::super) prepared: Vec<EntryRef>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -39,7 +39,11 @@ struct SavedPreparation {
     baseline: BTreeSet<EntryRef>,
 }
 
-fn tracked_spells(report: &Value, class: &EntryRef, key: &str) -> Option<BTreeSet<EntryRef>> {
+pub(in super::super) fn tracked_spells(
+    report: &Value,
+    class: &EntryRef,
+    key: &str,
+) -> Option<BTreeSet<EntryRef>> {
     let track = format!("{}/{}", class.key(), key);
     if let Some(selected) = report["spellSelectionTracks"].get(&track) {
         return serde_json::from_value(selected.clone()).ok();
@@ -177,11 +181,44 @@ async fn plans(
             ))
         })
         .collect();
+    let formula_classes: BTreeSet<_> = rows(&sheet.report["formulaPreparationSources"])
+        .filter_map(read_reference)
+        .collect();
+    let runtime = if inputs
+        .iter()
+        .any(|(class, ..)| formula_classes.contains(*class))
+    {
+        let owner = crate::platform::game::enroll(tx, campaign, sheet.account_id, false).await?;
+        crate::platform::builder::storage::combat_runtime(
+            tx,
+            campaign,
+            &owner,
+            sheet.character_id,
+            false,
+        )
+        .await?
+    } else {
+        None
+    };
     let requests: Vec<_> = inputs
         .iter()
         .map(|(class, level, _, _, _, book)| rest_preparation::Class {
             reference: class,
             level: *level,
+            modifier: references
+                .iter()
+                .find(|pin| same_reference(pin, class))
+                .and_then(|pin| pin.casting_ability.as_deref())
+                .and_then(|ability| {
+                    runtime
+                        .as_ref()?
+                        .statistics
+                        .values
+                        .get(&format!("ability.{ability}.modifier"))
+                        .map(|v| v.value)
+                })
+                .filter(|value| value.is_finite() && value.fract() == 0. && value.abs() <= 100.)
+                .map(|value| value as i32),
             spellbook: book.as_ref(),
         })
         .collect();
@@ -204,7 +241,7 @@ async fn plans(
                 |prep| updated_selection(prep, &baseline),
             );
             let ordinary: Vec<_> = current.difference(&always).collect();
-            if ordinary.len() as u64 != options.capacity {
+            if ordinary.len() as u64 != options.capacity && !formula_classes.contains(class) {
                 return None;
             }
             let sort = |mut spells: Vec<Spell>| {
@@ -257,6 +294,12 @@ async fn plans(
     Ok((plans, options))
 }
 
+impl PreparationPlan {
+    fn can_change(&self) -> bool {
+        !self.candidates.is_empty() || self.prepared.len() as u64 > self.capacity
+    }
+}
+
 pub(in super::super) async fn prepare_choices(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -284,7 +327,7 @@ pub(in super::super) async fn prepare_choices(
             }
         }
         outcome.pending.retain(|choice| !matches!(choice, Choice::AcknowledgePreparation {sources} if sources.is_empty()));
-        classes.retain(|class| !class.candidates.is_empty());
+        classes.retain(PreparationPlan::can_change);
         if !classes.is_empty() {
             outcome.pending.push(Choice::PrepareSpells { classes });
         }
@@ -308,7 +351,7 @@ fn intersect_plans(
                     .iter()
                     .any(|old| old.reference == spell.reference)
             });
-            (!class.candidates.is_empty()).then_some(class)
+            class.can_change().then_some(class)
         })
         .collect()
 }
@@ -392,7 +435,7 @@ fn additions<'a>(
             if !seen.insert(&change.class)
                 || selected.len() != change.prepared.len()
                 || selected.len() as u64 != plan.capacity
-                || added.is_empty()
+                || selected == old
                 || plan
                     .limit
                     .is_some_and(|limit| added.len() > usize::from(limit))
@@ -429,4 +472,45 @@ pub(super) fn apply(
     }
     sheet.state["restPreparedSpells"] = json!(stored);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lower_formula_capacity_allows_removal_even_without_a_new_candidate() {
+        let reference = |entry: &str| EntryRef {
+            entry_id: entry.to_owned(),
+            pack_id: "homebrew.atelier".into(),
+            pack_version: "1.0.0".into(),
+            revision: 1,
+        };
+        let class = reference("class.atelier.scholar");
+        let a = reference("spell.atelier.reflection");
+        let b = reference("spell.atelier.echo");
+        let plan = PreparationPlan {
+            class: class.clone(),
+            name: "Studioso".into(),
+            capacity: 1,
+            limit: None,
+            prepared: [&a, &b]
+                .into_iter()
+                .map(|r| Spell {
+                    reference: r.clone(),
+                    name: r.entry_id.clone(),
+                    spell_level: 1,
+                })
+                .collect(),
+            candidates: vec![],
+            always_prepared: vec![],
+        };
+        assert!(plan.can_change());
+        let changes = [PreparedSpells {
+            class,
+            prepared: vec![a],
+        }];
+        let plans = [plan];
+        assert!(additions(&plans, &changes).unwrap()[0].1.is_empty());
+    }
 }

@@ -4,30 +4,37 @@ use crate::builder::EntryRef;
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
-static BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+static BUILDER_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/legacy-bindings.v1.json"
     ))
     .expect("validated legacy adapter bindings")
 });
 
+static MAGIC_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.5.0.json"
+    ))
+    .expect("validated Magic & Conditions adapter bindings")
+});
+
 pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option<i32> {
-    match version {
-        "1.3.0" => Some(revision),
-        "1.4.0" => {
-            let mut hash = Sha256::new();
-            hash.update(pack.as_bytes());
-            hash.update(b"/");
-            hash.update(entry.as_bytes());
-            let key = hex::encode(hash.finalize());
-            let index = BINDINGS
-                .binary_search_by(|(digest, _, _)| digest.cmp(&key))
-                .ok()?;
-            let (_, qualified, old) = &BINDINGS[index];
-            (*qualified == revision).then_some(*old)
-        }
-        _ => None,
-    }
+    let bindings = match version {
+        "1.3.0" => return Some(revision),
+        "1.4.0" => &BUILDER_BINDINGS,
+        "1.5.0" => &MAGIC_BINDINGS,
+        _ => return None,
+    };
+    let mut hash = Sha256::new();
+    hash.update(pack.as_bytes());
+    hash.update(b"/");
+    hash.update(entry.as_bytes());
+    let key = hex::encode(hash.finalize());
+    let index = bindings
+        .binary_search_by(|(digest, _, _)| digest.cmp(&key))
+        .ok()?;
+    let (_, qualified, old) = &bindings[index];
+    (*qualified == revision).then_some(*old)
 }
 
 impl EntryRef {
@@ -38,5 +45,31 @@ impl EntryRef {
             &self.entry_id,
             self.revision,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::revision;
+
+    #[test]
+    fn resolves_only_the_qualified_magic_conditions_revisions() {
+        let condition = "condition.phb-2014.condition-grappled";
+        let phb = "official.phb-2014";
+        assert_eq!(revision(phb, "1.5.0", condition, 5), Some(3));
+        assert_eq!(revision(phb, "1.5.0", condition, 4), None);
+        assert_eq!(revision(phb, "1.4.0", condition, 4), Some(3));
+        assert_eq!(revision(phb, "1.4.0", condition, 5), None);
+        assert_eq!(revision(phb, "1.6.0", condition, 5), None);
+        assert_eq!(revision("unverified.phb", "1.5.0", condition, 5), None);
+        assert_eq!(
+            revision(
+                "official.phb-2024",
+                "1.5.0",
+                "condition.phb-2024.condition-exhaustion",
+                1,
+            ),
+            Some(1)
+        );
     }
 }

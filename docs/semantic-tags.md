@@ -32,3 +32,9 @@ cargo run --locked -p grimoria-compendium --bin grimoria-compendium -- validate 
 ```
 
 Per una campagna di prova, l’Owner installa il pack e Il Dungeon Master seleziona quella release nelle impostazioni del Compendium. Nell’editor Homebrew usare la categoria Scudo e il campo Bonus alla classe armatura per creare un altro esemplare. Il predicato `equippedTag` osserva il cambiamento quando Inventory conferma l’equipaggiamento. Un esemplare nello zaino resta disponibile tra i beni posseduti.
+
+## Focus e materiali
+
+Una fonte elenca le categorie utilizzabili in `castPolicy.focusTags` o nella concessione dell’incantesimo. I tag condivisi comprendono focus arcano, druidico, sacro, strumento musicale e utensili. Una borsa delle componenti equipaggiata sostituisce i materiali ordinari quando la fonte lo permette. Per un componente con costo il server risolve il riferimento del materiale e la sua valuta. Un valore o una circostanza sconosciuti richiedono un’attestazione. Il consumo riguarda la quantità dell’istanza selezionata.
+
+Un oggetto Homebrew può dichiarare `grimoria:focus/arcane`. Dopo l’importazione e l’acquisizione, il giocatore può equipaggiarlo e sceglierlo per il lancio con una fonte compatibile. Quando la fonte richiede un particolare strumento, l’anteprima distingue addestramento documentato e uso attestato al tavolo. Le proiezioni usano i beni visibili all’attore. [Esempio completo](../contracts/rules/fixtures/glasswork.json) · [Categorie registrate](../contracts/rules/semantic-tags.v1.json)

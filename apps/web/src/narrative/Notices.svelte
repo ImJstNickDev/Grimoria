@@ -13,6 +13,9 @@
   import Rolls from './Rolls.svelte';
   import RollResponse from './RollResponse.svelte';
   import OfferNotice from '../game/inventory/OfferNotice.svelte';
+  import DungeonMasterCastNotice from '../game/magic/DungeonMasterCastNotice.svelte';
+  import SpellReactionPrompt from '../game/magic/SpellReactionPrompt.svelte';
+  import DamageReactionPrompt from '../game/runtime/DamageReactionPrompt.svelte';
   import EnginePlayer from './engine/EnginePlayer.svelte';
   import { playerView, type Run } from './engine/engine-api';
   let {
@@ -84,7 +87,11 @@
     restoreReturnPoint(point, ctl.signal);
     return () => ctl.abort();
   });
-  const labels = { inventoryOffer:'Offerta di trasferimento', roll: 'Richiesta di tiro', publication: 'Contenuto narrativo', chat: 'Messaggio privato', experience: 'Interazione narrativa' };
+  const labels: Record<Notice['kind'], string> = {
+    inventoryOffer: 'Offerta di trasferimento', roll: 'Richiesta di tiro', publication: 'Contenuto narrativo',
+    chat: 'Messaggio privato', experience: 'Interazione narrativa', magicCast: 'Lancio di un incantesimo',
+    spellReaction: 'Opportunità di reazione', damageReaction: 'Reazione prima del danno',
+  };
   const delivered = new Set<string>();
   let faded = $state<string[]>([]);
   const recent = $derived(
@@ -229,6 +236,12 @@
       busy = false;
     }
   }
+  function resolved() {
+    manual = undefined;
+    local += 1;
+    onUpdate();
+  }
+
   function open(notice: Notice) {
     if (notice.kind === 'chat') void action(notice, 'open');
     else {
@@ -251,7 +264,7 @@
           onclick={() => open(recent!)}
         >
           {#if recent.mode === 'important'}Importante ·
-          {/if}{labels[recent.kind]} · {recent.mode === 'interactive' && recent.kind === 'roll'
+          {/if}{labels[recent.kind]} · {recent.mode === 'interactive' && ['roll', 'spellReaction', 'damageReaction'].includes(recent.kind)
             ? 'Rispondi'
             : 'Apri'}
         </button>{/if}
@@ -313,6 +326,15 @@
         />
       {:else if shown.kind === 'inventoryOffer' && program.activeCharacterId}
         <OfferNotice {campaignId} characterId={program.activeCharacterId} offerId={shown.targetId} {revision} onDone={()=>{manual=undefined;local++;onUpdate();}} />
+      {:else if shown.kind === 'magicCast' && isDm}
+        <DungeonMasterCastNotice {campaignId} castId={shown.targetId} {revision} />
+      {:else if shown.kind === 'spellReaction' && program.activeCharacterId}
+        <SpellReactionPrompt {campaignId} characterId={program.activeCharacterId} reactionId={shown.targetId}
+          {revision} onDone={resolved} />
+      {:else if shown.kind === 'damageReaction' && program.activeCharacterId}
+        <DamageReactionPrompt target={{campaignId, characterId:program.activeCharacterId}}
+          membershipEpoch={program.membershipEpoch} reactionId={shown.targetId} {revision}
+          canCancel={isDm} embedded onchange={resolved} />
       {:else if shown.kind === 'experience'}
         {#if experience && experienceView}
           <EnginePlayer {campaignId} epoch={program.membershipEpoch} run={experience} view={experienceView} {onUpdate} onSuccess={() => { if (shown) void action(shown, 'open'); }} standalone />

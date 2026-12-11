@@ -321,6 +321,49 @@ async fn healing_potion_checks_physical_roll_and_commits_hp_and_quantity_togethe
         f.get(&f.dm, &path(&f, "inventory")).await["items"][0]["quantity"],
         1
     );
+    let release = effects::seed_effect_sources(&db, &f).await;
+    let source = lifecycle::enter(
+        &db,
+        release,
+        "rimedio-sospeso",
+        json!({"version":1,"preventHealing":true}),
+    )
+    .await;
+    let hp = f.get(&f.dm, &f.hp()).await;
+    f.post(
+        &f.dm,
+        &f.hp(),
+        command(&hp, json!({"kind":"setCurrent","current":4})),
+    )
+    .await;
+    let endpoint = format!("/characters/{}/effects", f.character);
+    let current = f.get(&f.dm, &endpoint).await;
+    f.post(
+        &f.dm,
+        &endpoint,
+        command(
+            &current,
+            json!({"kind":"apply","effect":{
+                "name":"","description":"","reference":source,"modifiers":[],"concentration":false
+            }}),
+        ),
+    )
+    .await;
+    let inventory = f.get(&f.dm, &path(&f, "inventory")).await;
+    let potion = command(
+        &inventory,
+        json!({"kind":"useItem","itemId":id,"healingRoll":7}),
+    );
+    let receipt = f.post(&f.dm, &path(&f, "inventory"), potion.clone()).await;
+    assert_eq!(f.post(&f.dm, &path(&f, "inventory"), potion).await, receipt);
+    assert_eq!(f.get(&f.dm, &f.hp()).await["hitPoints"]["current"], 4);
+    assert!(
+        f.get(&f.dm, &path(&f, "inventory")).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != json!(id) || row["quantity"] == 0)
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -395,6 +438,355 @@ async fn rest_recovers_instance_charges_and_attunes_once_per_short_rest(db: PgPo
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn distinct_catalog_items_without_local_names_can_both_attune(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":8,"maximum":12})).await;
+    let session = f.post(&f.dm, "/sessions", json!({})).await["id"].clone();
+    let first = json!({"packId":"qa.attunement.one","packVersion":"1.0.0","entryId":"magic-item.qa.synthetic-eyes","revision":1});
+    let second = json!({"packId":"qa.attunement.two","packVersion":"1.0.0","entryId":"magic-item.qa.synthetic-ring","revision":1});
+    let data = json!({"attunement":true});
+    pin_synthetic_item(&db, &f, &first, "Lenti sintetiche", data.clone()).await;
+    pin_synthetic_item(&db, &f, &second, "Anello sintetico", data.clone()).await;
+    let instance = async |reference: &Value| {
+        insert_item(
+            &db,
+            &f,
+            json!({"reference":reference,"mechanics":{"kind":"magic-item","data":data}}),
+            json!({"attuned":false}),
+            json!([]),
+        )
+        .await
+    };
+    let initial = instance(&first).await;
+    let distinct = instance(&second).await;
+    let duplicate = instance(&first).await;
+    let endpoint = path(&f, "inventory");
+    let attempt = async |item| {
+        let roster = f.get(&f.dm, "/rests").await;
+        let rest = f.post(&f.dm,"/rests",json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedMembershipEpoch":roster["membershipEpoch"],"expectedSessionId":session,"kind":"short",
+            "requirementsConfirmed":true,"participants":[{"characterId":f.character,"expectedRevision":roster["participants"][0]["revision"]}]})).await;
+        let view = f.get(&f.player, &endpoint).await;
+        f.request(
+            &f.player,
+            Method::POST,
+            &endpoint,
+            command(
+                &view,
+                json!({"kind":"attune","itemId":item,"attuned":true,"restId":rest["restId"]}),
+            ),
+        )
+        .await
+    };
+    let (status, result) = attempt(initial).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (status, result) = attempt(distinct).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (status, result) = attempt(duplicate).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(
+        f.get(&f.player, &endpoint).await["attunement"]["current"],
+        2
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn typed_attunement_uses_acquired_classes_spells_and_savant_and_checks_legacy_instances(
+    db: PgPool,
+) {
+    let f = Fixture::new(&db, json!({"current":8,"maximum":12})).await;
+    let session = f.post(&f.dm, "/sessions", json!({})).await["id"].clone();
+    let release = effects::seed_effect_sources(&db, &f).await;
+    let wizard = "class.phb-2024.wizard";
+    let fighter = "class.phb-2024.fighter";
+    let cantrip = "spell.phb-2024.c-0-light";
+    let trait_id = "trait.synthetic.light";
+    let savant = "feature.tasha.classfeature-artificer-tce-14-magic-item-savant";
+    let tasha = Uuid::new_v4();
+    let pack = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.catalog_packs(id,pack_id) VALUES($1,'official.tasha')")
+        .bind(pack)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_releases(id,pack_key,pack_id,version,name,manifest,digest)
+        VALUES($1,$2,'official.tasha','1.5.0','Fixture sintetica','{}',repeat('0',64))",
+    )
+    .bind(tasha)
+    .bind(pack)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources(release_id,source_id,name,edition,family)
+        VALUES($1,'synthetic','Fixture sintetica','2014','tasha')",
+    )
+    .bind(tasha)
+    .execute(&db)
+    .await
+    .unwrap();
+    for (release, id, revision, kind, data) in [
+        (
+            release,
+            wizard,
+            1,
+            "class",
+            json!({"spellcasting":{"ability":"int","castPolicy":{
+            "version":1,"edition":"2024","ritual":"book","focusTags":[]}}}),
+        ),
+        (release, fighter, 1, "class", json!({})),
+        (release, cantrip, 1, "spell", json!({"level":0})),
+        (
+            release,
+            trait_id,
+            1,
+            "trait",
+            json!({"spellGrants":[{"target":cantrip,"minLevel":3,"ability":"int"}]}),
+        ),
+        (tasha, savant, 5, "feature", json!({})),
+    ] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+            SELECT pack_key,$2,$3,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+        )
+        .bind(release)
+        .bind(id)
+        .bind(revision)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_entries
+            (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+            SELECT id,pack_key,$2,'synthetic',$3,$4,'synthetic','public',$5
+            FROM grimoria.catalog_releases WHERE id=$1",
+        )
+        .bind(release)
+        .bind(id)
+        .bind(kind)
+        .bind(revision)
+        .bind(json!({"data":data}))
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+            VALUES($1,$2,'en','Fonte sintetica','Fixture','{}')")
+            .bind(release).bind(id).execute(&db).await.unwrap();
+    }
+    sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id)
+        VALUES($1,$2,'/spellGrants/0/target',$1,$3)")
+        .bind(release).bind(trait_id).bind(cantrip).execute(&db).await.unwrap();
+    let pin = async |release: Uuid, id: &str, revision: i32| {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_references
+            (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+            VALUES(gen_random_uuid(),$1,$2,$3,'test-attunement',$4,$5,$6)",
+        )
+        .bind(f.campaign)
+        .bind(f.player.id)
+        .bind(f.character)
+        .bind(release)
+        .bind(id)
+        .bind(revision)
+        .execute(&db)
+        .await
+        .unwrap();
+    };
+    pin(release, fighter, 1).await;
+    pin(release, cantrip, 1).await;
+    pin(release, trait_id, 1).await;
+    let reference =
+        |id| json!({"packId":"official.phb-2024","packVersion":"1.3.0","entryId":id,"revision":1});
+    let grant = |reference| json!({"benefit":{"kind":"entry","entry":reference}});
+    let update = async |classes: Value, report: Value, level: u8| {
+        sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+            .bind(f.character).bind(json!({"classes":classes})).bind(report)
+            .bind(json!({"level":level,"abilityScores":{"strength":10,"dexterity":10,"constitution":10,
+                "intelligence":10,"wisdom":10,"charisma":10},
+                "resources":[{"id":Uuid::new_v4(),"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
+            .execute(&db).await.unwrap();
+    };
+    let classes = json!([reference(fighter), reference(wizard)]);
+    update(
+        classes.clone(),
+        json!({"grants":[grant(reference(trait_id))]}),
+        2,
+    )
+    .await;
+    let class_item = insert_item(&db,&f,json!({"name":"Anello sintetico","mechanics":{"kind":"magic-item","data":{
+        "attunementGate":{"version":1,"kind":"class","classIds":["class.phb-2014.wizard",wizard]}}}}),
+        json!({"attuned":false}),json!([])).await;
+    let wand = insert_item(&db,&f,json!({"name":"Bacchetta sintetica","mechanics":{"kind":"magic-item","data":{
+        "attunementGate":{"version":1,"kind":"spellcaster"},"charges":{"maximum":3,"recharge":"none"},
+        "modifiers":[{"stat":"armorClass","operation":"add","value":2}]}}}),
+        json!({"attuned":true,"equipped":true,"charges":{"current":3,"maximum":3}}),json!([])).await;
+    let inventory = path(&f, "inventory");
+    let sheet = path(&f, "sheet");
+    let armor_class = async || {
+        f.get(&f.player, &sheet).await["runtimeStatistics"]["values"]["armor.class"]["value"]
+            .as_f64()
+    };
+    let gear = |view: &Value, item| {
+        view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(item))
+            .unwrap()["gear"]
+            .clone()
+    };
+    let initial = f.get(&f.player, &inventory).await;
+    assert_eq!(gear(&initial, class_item)["attunementEligible"], false);
+    assert_eq!(gear(&initial, wand)["canUse"], false);
+    assert_eq!(armor_class().await, Some(10.0));
+    let request = |view: &Value, item, operation| {
+        command(
+            view,
+            json!({"kind":operation,"itemId":item,"attuned":true,"confirmRequirement":true}),
+        )
+    };
+    assert_eq!(
+        f.request(
+            &f.player,
+            Method::POST,
+            &inventory,
+            request(&initial, class_item, "attune")
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        f.request(
+            &f.player,
+            Method::POST,
+            &inventory,
+            command(&initial, json!({"kind":"useItem","itemId":wand}))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        gear(&f.get(&f.player, &inventory).await, wand)["charges"]["current"],
+        3
+    );
+
+    pin(release, wizard, 1).await;
+    let view = f.get(&f.player, &inventory).await;
+    assert_eq!(gear(&view, class_item)["attunementEligible"], true);
+    assert_eq!(gear(&view, class_item)["requiresConfirmation"], false);
+    assert_eq!(gear(&view, wand)["attunementEligible"], false);
+    let roster = f.get(&f.dm, "/rests").await;
+    let rest = f.post(&f.dm,"/rests",json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":roster["membershipEpoch"],
+        "expectedSessionId":session,"kind":"short","requirementsConfirmed":true,
+        "participants":[{"characterId":f.character,"expectedRevision":roster["participants"][0]["revision"]}]})).await;
+    let view = f.get(&f.player, &inventory).await;
+    let attune = command(
+        &view,
+        json!({"kind":"attune","itemId":class_item,"attuned":true,"restId":rest["restId"]}),
+    );
+    let receipt = f.post(&f.player, &inventory, attune.clone()).await;
+    assert_eq!(f.post(&f.player, &inventory, attune).await, receipt);
+    update(classes.clone(),json!({"spellSelectionTracks":{format!("{wizard}@official.phb-2024@1.3.0@1/spell-cantrips"):[reference(cantrip)]}}),2).await;
+    assert_eq!(
+        gear(&f.get(&f.player, &inventory).await, wand)["canUse"],
+        true
+    );
+    update(
+        json!([reference(fighter)]),
+        json!({"grants":[grant(reference(trait_id))]}),
+        3,
+    )
+    .await;
+    assert_eq!(
+        gear(&f.get(&f.player, &inventory).await, wand)["canUse"],
+        true
+    );
+    assert_eq!(
+        gear(&f.get(&f.player, &inventory).await, class_item)["attunementEligible"],
+        false
+    );
+
+    let savant_ref =
+        json!({"packId":"official.tasha","packVersion":"1.5.0","entryId":savant,"revision":5});
+    pin(tasha, savant, 5).await;
+    update(json!([reference(fighter)]), json!({}), 2).await;
+    assert_eq!(
+        gear(&f.get(&f.player, &inventory).await, wand)["canUse"],
+        false
+    );
+    update(
+        json!([reference(fighter)]),
+        json!({"grants":[grant(savant_ref)]}),
+        2,
+    )
+    .await;
+    let with_savant = f.get(&f.player, &inventory).await;
+    assert_eq!(gear(&with_savant, wand)["canUse"], true);
+    assert_eq!(gear(&with_savant, class_item)["attunementEligible"], true);
+    assert_eq!(armor_class().await, Some(12.0));
+    let runtime = path(&f, "runtime");
+    let resource = f.get(&f.player, &runtime).await["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pool| pool["key"] == format!("item-charge.{wand}"))
+        .unwrap()["id"]
+        .clone();
+
+    update(json!([reference(fighter)]), json!({}), 2).await;
+    let view = f.get(&f.player, &runtime).await;
+    assert_eq!(
+        f.request(
+            &f.player,
+            Method::POST,
+            &runtime,
+            command(
+                &view,
+                json!({
+                    "kind":"spendResource","resourceId":resource,"amount":1
+                })
+            )
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(armor_class().await, Some(10.0));
+    let reconciliation = |view: &Value| {
+        command(
+            view,
+            json!({"kind":"attune","itemId":wand,"attuned":true,"overrideReason":"Deroga sintetica"}),
+        )
+    };
+    assert_eq!(
+        f.request(
+            &f.player,
+            Method::POST,
+            &inventory,
+            reconciliation(&f.get(&f.player, &inventory).await)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    f.post(
+        &f.dm,
+        &inventory,
+        reconciliation(&f.get(&f.dm, &inventory).await),
+    )
+    .await;
+    assert_eq!(
+        gear(&f.get(&f.player, &inventory).await, wand)["canUse"],
+        true
+    );
+    assert_eq!(armor_class().await, Some(12.0));
 }
 
 #[sqlx::test(migrations = false)]

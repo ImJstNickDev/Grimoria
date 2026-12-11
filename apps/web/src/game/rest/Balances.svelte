@@ -18,6 +18,9 @@
       values.unshift({name:'Punti Ferita',from:a.current + '/' + a.maximum,to:b.current + '/' + b.maximum});
       if (a.temporary !== b.temporary) values.push({name:'PF temporanei',from:String(a.temporary),to:String(b.temporary)});
     }
+    if (before.exhaustionLevel != null && after.exhaustionLevel != null) {
+      values.push({name:'Esaurimento',from:String(before.exhaustionLevel),to:String(after.exhaustionLevel)});
+    }
     if (before.wildShapeToSlotUsed != null && after.wildShapeToSlotUsed != null) values.push({name:'Conversione in slot',
       from:before.wildShapeToSlotUsed ? 'Usata' : 'Disponibile', to:after.wildShapeToSlotUsed ? 'Usata' : 'Disponibile'});
     if (after.inspiration && before.inspiration) {

@@ -1,0 +1,398 @@
+//! A confirmed cast can contribute an effect to several sheets. Il Dungeon
+//! Master resolves the declared targets before applying each consequence.
+use super::*;
+use crate::platform::combat;
+use crate::platform::game::{effects, membership_epoch, require_session};
+
+const PATH: &str = "/api/v1/campaigns/{campaign}/magic/{cast}/effects";
+
+pub(super) fn routes() -> Router<PgPool> {
+    Router::new().route(PATH, get(view).post(apply))
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Outcome {
+    AttackHit,
+    FailedSave,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum EffectBoundary {
+    StartOfCasterNextTurn,
+    EndOfCasterNextTurn,
+}
+
+impl EffectBoundary {
+    fn anchor(&self) -> effects::timing::Anchor {
+        match self {
+            Self::StartOfCasterNextTurn => effects::timing::Anchor::TurnStart,
+            Self::EndOfCasterNextTurn => effects::timing::Anchor::TurnEnd,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+pub(super) struct Cast {
+    owner: Uuid,
+    epoch: Uuid,
+    joined: time::OffsetDateTime,
+    pub(super) character_id: Uuid,
+    revision: i32,
+    pub(super) status: String,
+    pub(super) projectiles: bool,
+    pub(super) result: Option<Value>,
+    pub(super) selection: DbJson<Selection>,
+    preview: Value,
+    spell_release_id: Option<Uuid>,
+    encounter_id: Option<Uuid>,
+    turn_number: Option<i32>,
+    whole_target_inside: bool,
+    outcome: Option<DbJson<Outcome>>,
+    effect_boundary: Option<DbJson<EffectBoundary>>,
+    effect_rounds: Option<DbJson<u32>>,
+}
+
+pub(super) async fn read(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    cast: Uuid,
+    session: Uuid,
+) -> Result<Cast> {
+    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.projectiles_at IS NOT NULL AS projectiles,v.result,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
+            (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
+            e.entry#>'{data,castEffectWindow,on}' AS outcome,
+            e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
+            e.entry#>'{data,castEffectWindow,rounds}' AS effect_rounds,
+            v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
+            FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
+            JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
+            LEFT JOIN grimoria.catalog_entry_details e ON e.release_id=v.spell_release_id AND e.entry_id=v.selection#>>'{spell,entryId}'
+            WHERE v.campaign_id=$1 AND v.id=$2 AND v.session_id=$3 AND c.status='active' AND m.revoked_at IS NULL")
+        .bind(campaign).bind(cast).bind(session).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?;
+    if membership_epoch(campaign, row.owner, row.joined) != row.epoch {
+        return Err(Problem::missing());
+    }
+    Ok(row)
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RecipientRow {
+    pub(super) character_id: Uuid,
+    pub(super) name: String,
+    pub(super) revision: i32,
+    applied: bool,
+    #[serde(skip)]
+    pub(super) token: Uuid,
+}
+
+impl Cast {
+    fn concentration_id(&self) -> Result<Option<Uuid>> {
+        serde_json::from_value(self.preview["concentrationAfter"].clone())
+            .map_err(|_| Problem::internal())
+    }
+    async fn available(&self, tx: &mut Tx<'_>, campaign: Uuid) -> Result<bool> {
+        if self.spell_release_id.is_none()
+            || self.preview.pointer("/option/appliesEffect") != Some(&Value::Bool(true))
+            || !matches!(self.status.as_str(), "confirmed" | "resolved")
+            || self.selection.reaction_id.is_some()
+        {
+            return Ok(false);
+        }
+        let linked = self.concentration_id()?;
+        if self.preview["option"]["concentration"] == true && linked.is_none() {
+            return Ok(false);
+        }
+        Ok(linked.is_none()
+            || concentration::current(tx, campaign, self.character_id).await? == linked)
+    }
+    fn described(&self) -> bool {
+        self.selection.targets.is_empty()
+            || self
+                .selection
+                .targets
+                .iter()
+                .any(|t| matches!(t, Target::Description { .. } | Target::Area { .. }))
+    }
+    pub(super) async fn creatures(
+        &self,
+        tx: &mut Tx<'_>,
+        actor: &GameActor,
+        campaign: Uuid,
+        cast: Uuid,
+    ) -> Result<Vec<Value>> {
+        let rows =
+            combat::cast_creature_effect_targets(tx, campaign, actor, self.character_id, cast)
+                .await?;
+        Ok(rows.into_iter().filter(|row| self.described() || self.selection.targets.iter().any(|t|
+            matches!(t,Target::Creature { id } if row["presentationId"] == id.to_string() || row["participantId"] == id.to_string())
+        )).collect())
+    }
+    pub(super) async fn recipients(
+        &self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        cast: Uuid,
+    ) -> Result<Vec<RecipientRow>> {
+        let rows: Vec<RecipientRow> = sqlx::query_as("SELECT c.id AS character_id,c.name,s.revision,
+            grimoria.character_reveal_target(c.reveal_target_id,m.joined_at) AS token,
+            EXISTS(SELECT FROM grimoria.magic_cast_effects f WHERE f.cast_id=$2 AND f.character_id=c.id) AS applied
+            FROM grimoria.characters c JOIN grimoria.character_sheets s ON s.character_id=c.id
+            JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
+            JOIN grimoria.accounts a ON a.id=c.account_id
+            WHERE c.campaign_id=$1 AND c.status='active' AND m.revoked_at IS NULL AND NOT a.suspended
+            ORDER BY c.name,c.id").bind(campaign).bind(cast).fetch_all(&mut **tx).await?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| {
+                self.described()
+                    || self.selection.targets.iter().any(|t| match t {
+                        Target::Caster => row.character_id == self.character_id,
+                        Target::Person { id } => row.token == *id,
+                        _ => false,
+                    })
+            })
+            .collect())
+    }
+}
+
+async fn view(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let session = live_session(&mut tx, campaign)
+        .await?
+        .ok_or_else(Problem::missing)?;
+    let cast = read(&mut tx, campaign, id, session).await?;
+    let available = cast.available(&mut tx, campaign).await?;
+    let targets = if available {
+        cast.recipients(&mut tx, campaign, id).await?
+    } else {
+        Vec::new()
+    };
+    let creatures = if available {
+        cast.creatures(&mut tx, &actor, campaign, id).await?
+    } else {
+        Vec::new()
+    };
+    tx.commit().await?;
+    Ok(Json(
+        json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
+        "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,"requiredOutcome":cast.outcome,"available":available}),
+    ))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Apply {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_membership_epoch: Uuid,
+    expected_session_id: Uuid,
+    expected_revision: i32,
+    cast_revision: i32,
+    character_id: Option<Uuid>,
+    encounter_id: Option<Uuid>,
+    participant_id: Option<Uuid>,
+    attested_outcome: Option<Outcome>,
+    #[serde(default)]
+    whole_target_inside: bool,
+}
+
+async fn apply(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<Apply>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    let session = input.expected_session_id;
+    require_session(&mut tx, campaign, Some(session)).await?;
+    concentration::lock(&mut tx, campaign).await?;
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    if let Some(receipt) = reserve(
+        &mut tx,
+        campaign,
+        &actor,
+        &meta,
+        "magic.effect_applied",
+        &(id, &input),
+    )
+    .await?
+    {
+        tx.commit().await?;
+        return Ok(Json(receipt));
+    }
+    let cast = read(&mut tx, campaign, id, session).await?;
+    let combat = AbilityCombat::read(&mut tx, campaign, cast.character_id, &actor, true).await?;
+    let revision: i32 =
+        sqlx::query_scalar("SELECT revision FROM grimoria.magic_casts WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if revision != input.cast_revision
+        || revision != cast.revision
+        || !cast.available(&mut tx, campaign).await?
+    {
+        return Err(stale());
+    }
+    if input.attested_outcome != cast.outcome.as_ref().map(|value| value.0) {
+        return Err(Problem::conflict(
+            "Conferma l’esito previsto dalla fonte per questo destinatario.",
+        ));
+    }
+    if input.whole_target_inside && !cast.whole_target_inside {
+        return Err(Problem::bad(
+            "Questa fonte non prevede una verifica di inclusione nell’area.",
+        ));
+    }
+    let applied: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM grimoria.magic_cast_effects WHERE cast_id=$1) + (SELECT count(*) FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1)")
+        .bind(id).fetch_one(&mut *tx).await?;
+    let max = cast
+        .preview
+        .pointer("/option/targetLimit/maximum")
+        .and_then(Value::as_u64);
+    let declarations = &cast.selection.targets;
+    let bounded_list = !declarations.is_empty()
+        && !declarations
+            .iter()
+            .any(|t| matches!(t, Target::Area { .. }));
+    if max.is_some_and(|n| applied as u64 >= n)
+        || bounded_list && applied as usize >= declarations.len()
+    {
+        return Err(Problem::conflict(
+            "Tutti i destinatari consentiti hanno già ricevuto l’effetto.",
+        ));
+    }
+    let concentration = cast.concentration_id()?;
+    // The concentration clock already advances all of its dependants. Other
+    // timed effects start at the actual cast boundary, even after a retry.
+    let rounds = if cast.effect_boundary.is_some() {
+        Some(1)
+    } else if let Some(rounds) = &cast.effect_rounds {
+        Some(rounds.0)
+    } else {
+        concentration::rounds(&cast.preview["option"]["duration"])
+    };
+    let duration = if concentration.is_some() {
+        None
+    } else if let Some(rounds) = rounds {
+        let boundary = match cast.preview.get("completionBoundary") {
+            Some(value) => value["encounterId"]
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .zip(
+                    value["turnNumber"]
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok()),
+                ),
+            None => cast.encounter_id.zip(cast.turn_number),
+        };
+        if boundary != combat.as_ref().and_then(AbilityCombat::casting_boundary) {
+            return Err(Problem::conflict(
+                "Il turno del lancio è terminato. Verifica la durata residua nel pannello Effetti.",
+            ));
+        }
+        Some(if let Some(boundary) = &cast.effect_boundary {
+            let anchor = boundary.anchor();
+            combat.as_ref().map_or_else(
+                || Duration::unanchored_at(cast.character_id, anchor, 1),
+                |c| c.until_next_boundary(cast.character_id, anchor),
+            )
+        } else {
+            combat.as_ref().map_or_else(
+                || Duration::unanchored(cast.character_id, rounds),
+                |c| c.duration(cast.character_id, rounds),
+            )
+        })
+    } else {
+        None
+    };
+    let release = cast.spell_release_id.ok_or_else(stale)?;
+    let mut receipt = match (input.character_id, input.encounter_id, input.participant_id) {
+        (Some(character), None, None) => {
+            let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
+            if sheet.revision != input.expected_revision
+                || !cast
+                    .recipients(&mut tx, campaign, id)
+                    .await?
+                    .iter()
+                    .any(|row| row.character_id == character && !row.applied)
+            {
+                return Err(stale());
+            }
+            let revision = save(&mut tx, campaign, character, None, None).await?;
+            effects::apply_cast_effect(
+                &mut tx,
+                &actor,
+                effects::CastEffect {
+                    campaign,
+                    character,
+                    source: &cast.selection.spell,
+                    release,
+                    session,
+                    command: meta.command_id,
+                    duration,
+                    concentration,
+                    whole_target_inside: input.whole_target_inside,
+                },
+            )
+            .await?;
+            sqlx::query("INSERT INTO grimoria.magic_cast_effects(cast_id,character_id,effect_id) VALUES($1,$2,$3)")
+                .bind(id).bind(character).bind(meta.command_id).execute(&mut *tx).await?;
+            json!({"effectId":meta.command_id,"revision":revision})
+        }
+        (None, Some(encounter), Some(participant)) => {
+            let recipients = cast.creatures(&mut tx, &actor, campaign, id).await?;
+            if !recipients.iter().any(|r| {
+                r["encounterId"] == encounter.to_string()
+                    && r["participantId"] == participant.to_string()
+                    && r["applied"] == false
+            }) {
+                return Err(stale());
+            }
+            combat::apply_cast_creature_effect(
+                &mut tx,
+                &actor,
+                combat::CastCreatureEffect {
+                    campaign,
+                    encounter,
+                    participant,
+                    session,
+                    expected_revision: input.expected_revision,
+                    cast_id: id,
+                    command: meta.command_id,
+                    source: &cast.selection.spell,
+                    release,
+                    duration,
+                    concentration,
+                    whole_target_inside: input.whole_target_inside,
+                },
+            )
+            .await?
+        }
+        _ => {
+            return Err(Problem::bad(
+                "Seleziona un personaggio oppure un partecipante all’incontro.",
+            ));
+        }
+    };
+    receipt["intentId"] = json!(id);
+    complete(&mut tx, campaign, &actor, &meta, &receipt).await?;
+    tx.commit().await?;
+    Ok(Json(receipt))
+}

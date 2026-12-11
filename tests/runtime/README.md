@@ -26,6 +26,8 @@ Ripristinare una copia della baseline, applicare `grimoria-server migrate` e avv
 
 Il percorso dei comandi modifica account, sessioni e personaggi sintetici. Eseguirlo su un clone dedicato e ripetibile. La qualifica Studio Linux usa un profilo effimero e Xvfb. La prova Windows nativa segue il workflow `desktop.yml`. I test dei viewport touch in browser documentano l'emulazione e sono distinti dalla verifica su dispositivi fisici.
 
+Da v0.5.10 la qualifica del consumo degli slot si svolge nel percorso [Lancio, risultati fisici e concentrazione](#lancio-risultati-fisici-e-concentrazione). Il comando `checkpoint-spells.mjs` riproduce il dialogo storico fino a v0.5.9.
+
 ## Qualifica integrata di Rest & Recovery
 
 Avviare il server dal tag `v0.5.1` su un database sintetico vuoto. Con le stesse variabili descritte per la baseline, eseguire `GRIMORIA_QA_BASELINE_RELEASE=0.5.1 node tests/runtime/checkpoint-fixture.mjs seed`. La scheda trascritta parte con PF, slot e riserve di Dadi Vita parzialmente consumati. Esportare il database e ripristinarlo in una copia dedicata prima di migrare alla candidata.
@@ -91,3 +93,21 @@ Su una copia migrata v0.5.6 con sessione attiva e la fixture sintetica in `GRIMO
 Eseguire `node tests/runtime/combat-journey.mjs` su una copia locale dedicata con una sessione aperta, una sequenza multimediale in Libreria e tre personaggi attivi. Impostare `GRIMORIA_COMBAT_QA_ACCOUNTS` sul file privato dei cinque account sintetici, con le chiavi `dm`, `secondDm`, `a`, `b` ed `excluded`. Ogni account indica `token`, `campaign`, `character` e `name`. Il percorso salva screenshot e riepilogo in `GRIMORIA_QA_OUT`. Conservare il file con i token fuori dal repository.
 
 Per le misure di conduzione, usare una copia separata della campagna, con il server avviato con `GRIMORIA_RUNTIME_TIMING=1`. Impostare `GRIMORIA_QA_DISPOSABLE=1`, `GRIMORIA_QA_ORIGIN` sull’origine di loopback, `GRIMORIA_QA_CLIENTS` sullo stesso formato degli account, `GRIMORIA_QA_SERVER_LOG` sul log del server e `GRIMORIA_QA_REPORT` sul file di risultati. Eseguire `node tests/runtime/combat-timing.mjs`. Il banco popola un inventario, apre incontri con 6, 24 e 90 partecipanti e li conclude. Per il confronto fra versioni usare lo script `run-realtime-qualification.sh` su database distinti e con lo stesso numero di campioni. [Risultati e condizioni della prova](../../docs/evidenze/v058/README.md)
+
+## Lancio, risultati fisici e concentrazione
+
+Su un’istanza locale usa il token di configurazione iniziale e una directory di evidenze dedicata. L’indice sintetico di Magia usa una release di prova separata e lascia disponibili le fixture delle migrazioni precedenti.
+
+```sh
+export GRIMORIA_PUBLIC_ORIGIN=http://127.0.0.1:18602
+export GRIMORIA_QA_OUT=/percorso/locale/evidenze
+export GRIMORIA_QA_MAGIC_FIXTURE=1
+node tests/runtime/checkpoint-fixture.mjs seed
+node tests/runtime/checkpoint-caster.mjs
+node tests/runtime/magic-conditions.mjs
+node tests/runtime/magic-long-cast.mjs
+```
+
+La prova segue il lancio guidato in Chromium, riprende la bozza dopo il rientro e confronta i saldi con la proiezione del server. Il secondo Dungeon Master è già collegato quando il giocatore conferma. La prova misura il tempo dalla richiesta di conferma all’evento WebSocket e alla comparsa della notifica. Il riepilogo del secondo Dungeon Master rimane aperto fino all’aggiornamento automatico con il risultato fisico, mentre i PF restano invariati. La prova verifica anche applicazione degli effetti dal riepilogo, concentrazione e rimozione selettiva dei suoi effetti, reazione preventiva e conservazione dei permessi. I PNG restano in `GRIMORIA_QA_OUT/magic-screens`.
+
+La prova del rituale interrompe un primo lancio e riapre il secondo dal registro dopo la riconnessione. Verifica che il completamento richieda l’attestazione, che il rituale preservi i saldi e che la concentrazione rimanga associata allo stesso lancio.

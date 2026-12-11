@@ -1,6 +1,7 @@
 """Bind qualification and review decisions to immutable local evidence."""
 
 import json
+import re
 from hashlib import sha256
 
 
@@ -101,6 +102,42 @@ def migrated_runtime_matches(location, scope, archives, references, root):
     return True
 
 
+def cast_runtime_matches(artifact, scope, archives, references, root):
+    expected = scope["castRuntime"]
+    report = attestation(artifact.get("runtime"), root)
+    if not report or (report["schemaVersion"], report["runner"]) != (1, "grimoria-magic-casts-http") or type(report["schemaVersion"]) is not int:
+        return False
+    run = artifact["run"]
+    invocation = report["invocation"]
+    if (run["runner"] != report["runner"] or run["exitCode"] != 0 or type(run["exitCode"]) is not int
+            or invocation != run["command"] or invocation != expected["invocation"]
+            or invocation[:3] != ["node", "mapping/qa_magic_casts.mjs", report["index"]]):
+        return False
+    if any(not re.fullmatch(pattern, report[key]) or report[key] != expected[key]
+           for key, pattern in (("binarySha256", r"[a-f0-9]{64}"), ("productRevision", r"[a-f0-9]{40}"))):
+        return False
+    if (report["roles"] != {"dm": 2, "players": 3} or report["productDirty"] is not False
+            or report["failures"] != [] or any(report[key] is not True for key in ("stableBinary", "sameCommit", "restarted"))):
+        return False
+    locked = {f"{row['id']}@{row['version']}": row["sha256"] for row in report["archives"]}
+    if (len(locked) != len(report["archives"]) or locked != expected["archives"]
+            or any(not re.fullmatch(r"[a-f0-9]{64}", digest) for digest in locked.values())
+            or any(locked.get(release) != digest for release, digest in archives.items())):
+        return False
+    cases = {row["id"]: row for row in report["cases"]}
+    if len(cases) != len(report["cases"]):
+        return False
+    case = cases[expected["case"]]
+    if any(type(row["revision"]) is not int for row in case["references"]):
+        return False
+    actual_refs = {(row["packId"], row["packVersion"], row["entryId"], row["revision"]) for row in case["references"]}
+    if case["result"] is not True or actual_refs != references or len(actual_refs) != len(case["references"]):
+        return False
+    assertions = expected["assertions"]
+    actual_assertions = {key: case[key] for key in assertions}
+    return bool(assertions) and json.dumps(actual_assertions, sort_keys=True) == json.dumps(assertions, sort_keys=True)
+
+
 def qualification(proof, obligation, entries, fingerprints, archives, root):
     artifact = attestation(proof.get("artifact"), root)
     if not artifact:
@@ -112,9 +149,14 @@ def qualification(proof, obligation, entries, fingerprints, archives, root):
             return None
         kind = artifact["kind"]
         scope = obligation.get("qualification", {})
-        if (kind == "qualification-run" and test_run_matches(artifact["run"], scope)
-                and migrated_runtime_matches(artifact.get("runtime"), scope, archives, refs(obligation), root)):
-            return kind
+        if kind == "qualification-run":
+            references = refs(obligation)
+            if "castRuntime" in scope:
+                if "runtimeCases" not in scope and cast_runtime_matches(artifact, scope, archives, references, root):
+                    return kind
+            elif (test_run_matches(artifact["run"], scope)
+                  and migrated_runtime_matches(artifact.get("runtime"), scope, archives, references, root)):
+                return kind
         if kind == "source-review" and source_review_matches(artifact, scope, entries, fingerprints):
             return kind
     except (KeyError, IndexError, TypeError, ValueError):
