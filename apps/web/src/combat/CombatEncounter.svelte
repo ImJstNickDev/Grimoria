@@ -68,8 +68,8 @@
   const selected = $derived((selectedId && participants.get(selectedId))
     || (activeRow?.members[0] && participants.get(activeRow.members[0])) || encounter.participants[0]);
   const target = $derived(targetId ? participants.get(targetId) : undefined);
-  const gatheredCreatures = $derived(returning?.participants.filter(participant => participant.kind !== 'character'
-    && !participant.summonId && !participants.has(participant.id)) ?? []);
+  const gatheredCreatures = $derived([...(returning?.participants ?? []), ...(returning?.suspendedCreatures ?? [])].filter(participant => participant.kind !== 'character'
+    && !participant.summonId && !participants.has(participant.id)));
   const running = $derived(encounter.phase === 'running');
   const rollId = $derived(encounter.rollId);
   const writing = $derived(session.busy || session.uncertain);

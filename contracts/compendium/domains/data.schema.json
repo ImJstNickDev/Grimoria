@@ -6767,8 +6767,7 @@
       "not": {"required": ["school", "spell"]},
       "if": {"properties": {"benefit": {"const": "maintain"}}},
       "then": {
-        "properties": {"on": {"const": "damage"}},
-        "anyOf": [{"required": ["school"]}, {"required": ["spell"]}]
+        "properties": {"on": {"const": "damage"}}
       }
     },
     "castingException": {

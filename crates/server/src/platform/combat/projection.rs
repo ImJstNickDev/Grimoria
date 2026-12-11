@@ -124,6 +124,9 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                     if p["summonCanDismiss"] == true {
                         item["summonCanDismiss"] = json!(true);
                     }
+                    if let Some(focus) = super::creature_focus::view(p) {
+                        item["concentration"] = focus;
+                    }
                 }
                 // Used for comparison; replaced by computed economy on reads.
                 item["actionRevision"] = json!(rules::action_revision(p));
@@ -238,12 +241,16 @@ pub(super) async fn read(
             {
                 p["creatureActions"] = actions;
             }
+            if include_mechanics && let Some(focus) = super::creature_focus::view(p) {
+                p["concentration"] = focus;
+            }
             for key in [
                 "epoch",
                 "account",
                 "ruleEconomy",
                 "ruleEffects",
                 "creatureActionState",
+                "creatureConcentration",
             ] {
                 p.as_object_mut().unwrap().remove(key);
             }
@@ -255,6 +262,13 @@ pub(super) async fn read(
             game::effects::suppression::source_views(tx, scope.campaign, scope.actor).await?;
         let mut log = history(tx, scope.campaign, s.enc.id, 0).await?;
         log.truncate(30);
+        let suspended: Vec<Value> = if s.enc.phase == Phase::Concluded {
+            sqlx::query_scalar("SELECT jsonb_build_object('id',participant_id,'name',state->>'name','kind',state->>'kind',
+                'hp',state->'hp','maxHp',state->'maxHp') FROM grimoria.combat_creature_suspensions WHERE encounter_id=$1")
+                .bind(s.enc.id).fetch_all(&mut **tx).await?
+        } else {
+            Vec::new()
+        };
         let helps = help::view(&s.enc, None);
         let help_sources = if include_mechanics && s.enc.phase == Phase::Running {
             help::sources(tx, scope).await?
@@ -278,7 +292,7 @@ pub(super) async fn read(
                 json!({"id":window.id,"participantId":window.participant,"name":member.and_then(|m| m["name"].as_str())})
             });
         return Ok(
-            json!({"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources}),
+            json!({"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources}),
         );
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;

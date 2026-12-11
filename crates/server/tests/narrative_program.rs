@@ -8,14 +8,16 @@ mod combat_journeys;
 mod combat_summons;
 #[path = "narrative_program/combat_visibility.rs"]
 mod combat_visibility;
+#[path = "narrative_program/creature_focus.rs"]
+mod creature_focus;
 #[path = "narrative_program/engine.rs"]
 mod engine;
 #[path = "narrative_program/interactions.rs"]
 mod interactions;
-#[path = "narrative_program/physical_attack.rs"]
-mod physical_attack;
 #[path = "narrative_program/permissions.rs"]
 mod permissions;
+#[path = "narrative_program/physical_attack.rs"]
+mod physical_attack;
 #[path = "narrative_program/playback.rs"]
 mod playback;
 #[path = "narrative_program/rest_choice.rs"]

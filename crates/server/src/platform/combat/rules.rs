@@ -73,6 +73,12 @@ pub(super) fn advance_action_revision(participant: &mut Value) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn creature_health_mode(
+    participant: &Value,
+) -> Result<grimoria_compendium::hit_points::Mode> {
+    Ok(health::rules(participant)?.mode)
+}
+
 pub(super) fn condition_names(participant: &Value) -> Vec<String> {
     Effects::read(participant.get("ruleEffects"))
         .map_or_else(|_| Vec::new(), |effects| effects.names())
@@ -682,6 +688,7 @@ pub(super) async fn boundaries(
         )
         .await?;
     }
+    super::creature_focus::tick(tx, context, participants, &members, boundary).await?;
     if boundary == Boundary::End {
         let members: Vec<_> = members.iter().copied().collect();
         effect_saves::record_boundary(tx, context, participants, &members).await?;

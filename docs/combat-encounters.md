@@ -44,6 +44,14 @@ A fine incontro il conteggio si sospende. La scheda mostra **Attivo**. Il residu
 
 Per ritrovare la stessa civetta ferita un’altra sera, usa **Rinforzi → Richiama una creatura** e scegli la sua partecipazione più recente. Ritrovi PF, effetti sospesi e configurazione. Il Dungeon Master assegna la nuova iniziativa, decide chi la controlla e cosa divulgare. Può poi riprendere i singoli conteggi. Un nuovo esemplare aggiunto dalla Libreria parte invece dai valori della definizione.
 
+## Concentrazione delle creature
+
+Nel dettaglio dell’istanza, **Configura progressione** registra per quella creatura la revisione della classe e il livello acquisito indicati dal Dungeon Master. Le concessioni della progressione si applicano dal relativo livello. Una capacità che mantiene la concentrazione dopo i danni può dichiarare un filtro per incantesimo o scuola. Un beneficio privo di filtro si applica al danno indipendentemente da scuola e grado. Un’altra creatura nella stessa riga conserva le proprie concessioni e richieste.
+
+**Dichiara concentrazione** registra l’incantesimo e il grado già risolti al tavolo. Il Dungeon Master o il giocatore che controlla la creatura può dichiarare la concentrazione, confermarne la sostituzione o terminarla. Il Dungeon Master può applicare l’effetto operativo della fonte a più partecipanti dell’incontro e richiedere un tiro ambientale. La sostituzione, la cessazione volontaria, il fallimento, la scadenza, l’incapacitazione e la cessazione della creatura ritirano la concentrazione e i soli effetti che dipendono dalla stessa istanza.
+
+Ogni evento di danno effettivo può aprire una richiesta fisica separata, anche quando viene assorbito interamente dai PF temporanei. In RTDungeon soltanto il Dungeon Master vede la CD e può registrare, correggere o confermare l’esito secondo la modalità PF. Il controllore autorizzato può inviare il totale. Il server collega la richiesta all’istanza, alla concentrazione e all’iscrizione valida al momento della richiesta. Un cambio di controllore, una sostituzione o la chiusura dell’incontro ritira le richieste pendenti. Dopo un riavvio restano disponibili quelle ancora valide. Se la creatura esce dall’iniziativa o l’incontro si conclude, la concentrazione resta attiva e il conteggio si sospende. Richiama la stessa creatura per riprendere il conteggio.
+
 ## Contratti di integrazione
 
 Le definizioni revisionate appartengono alla campagna. Un solo incontro può essere aperto per campagna e richiede una sessione attiva. L’istanza registra ordine, gruppi, partecipanti, visite e transizioni in PostgreSQL. Il limite è di 150 partecipanti. Una transizione effettiva identifica incontro, giro interno, partecipante e confine di inizio o fine. La correzione del numero di round visualizzato conserva questa identità. Il registro degli eventi conserva autore e correlazione del comando.

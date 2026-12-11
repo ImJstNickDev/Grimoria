@@ -19,6 +19,7 @@
   import CreatureActions from './CreatureActions.svelte';
   import CombatHelp from './CombatHelp.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
+  import CreatureConcentration from './CreatureConcentration.svelte';
 
   let { campaignId, participant, participants, session, revision }: {
     campaignId: string; participant: CombatParticipant; participants: CombatParticipant[]; session: CombatSession; revision: number;
@@ -125,6 +126,9 @@
   {#if participant.summonPlacement}<p class="shell-hint">Posizione iniziale · {participant.summonPlacement}</p>{/if}
   {#if participant.sharesControllerLanguages}<p class="shell-hint">Comprende le lingue di chi l’ha evocata.</p>{/if}
   <SummonLifecycle {participant} {participants} {session} isDm />
+{/if}
+{#if participant.kind !== 'character' && !session.view?.mechanicsSuspended}
+  {#key participant.id}<CreatureConcentration {campaignId} {participant} {participants} {session} isDm />{/key}
 {/if}
 {#if participant.notes}<p class="reading-prose cb-stat-notes">{participant.notes}</p>{/if}
 {#if abilityScores}

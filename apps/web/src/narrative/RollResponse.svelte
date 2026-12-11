@@ -38,17 +38,17 @@
   const drafts = getNarrativeDrafts();
   // Two surfaces can show the same request. Store only explicitly typed input.
   function edit(r: RollPerson) {
-    active = r.characterId;
+    active = targetId(r);
     value = isDm ? (r.total ?? undefined) : undefined;
     error = '';
     status = '';
     const saved = drafts.totals.get(roll.id);
-    if (saved?.active === r.characterId && saved.helpId === r.helpId) value = saved.value;
+    if (saved?.active === targetId(r) && saved.helpId === r.helpId) value = saved.value;
     drafts.totals.set(roll.id, { active, value, helpId: r.helpId });
   }
   function changeValue(n: number | undefined) {
     value = n;
-    drafts.totals.set(roll.id, { active, value, helpId: roll.recipients.find(r => r.characterId === active)?.helpId });
+    drafts.totals.set(roll.id, { active, value, helpId: roll.recipients.find(r => targetId(r) === active)?.helpId });
   }
   function clear() {
     drafts.totals.delete(roll.id);
@@ -58,7 +58,7 @@
   $effect(() => {
     const saved = drafts.totals.get(roll.id);
     active = saved?.active ?? '';
-    const recipient = roll.recipients.find(r => r.characterId === saved?.active);
+    const recipient = roll.recipients.find(r => targetId(r) === saved?.active);
     if (saved && recipient?.status === 'pending' && saved.helpId !== recipient.helpId) {
       drafts.totals.set(roll.id, { active: saved.active, helpId: recipient.helpId });
       value = undefined;
@@ -81,9 +81,10 @@
     cancelled: 'Annullata',
     expired: 'Scaduta',
   };
+  const targetId = (recipient: RollPerson) => recipient.participantId ?? recipient.characterId;
   async function submit(action: 'answer' | 'correct' | 'cancel' | 'confirmFailure' | 'resolveEffectSave' | 'resolveAttack', r: RollPerson,
       concentrationOutcome?: 'retained' | 'lost') {
-    const total = concentrationOutcome && active !== r.characterId ? r.total : value;
+    const total = concentrationOutcome && active !== targetId(r) ? r.total : value;
     const needsTotal = action === 'answer' || action === 'correct';
     if (busy || (needsTotal && !Number.isSafeInteger(total)) || (action === 'resolveAttack' && !attackDecision)) return;
     if (action === 'cancel' && !window.confirm('Annullare la richiesta per ' + r.name + '?')) return;
@@ -91,7 +92,7 @@
     error = '';
     status = '';
     try {
-      await write(campaignId, '/rolls/' + roll.id + '/' + r.characterId, 'PUT', epoch, {
+      await write(campaignId, '/rolls/' + roll.id + '/' + targetId(r), 'PUT', epoch, {
         expectedRevision: r.revision,
         expectedHelpId: needsTotal && r.status === 'pending' ? r.helpId : undefined,
         action,
@@ -158,7 +159,7 @@
       ? ' · Scade ' + campaignDate.format(new Date(roll.deadline))
       : ''}
   </p>
-  {#each roll.recipients as r (r.characterId)}
+  {#each roll.recipients as r (targetId(r))}
     <div class="n-roll-recipient">
       {#if isDm}<strong>{r.name}</strong>{/if}
       <p>{states[r.status]}{r.total != null ? ' · Totale ' + r.total : ''}</p>
@@ -170,7 +171,7 @@
       {#if isDm && r.attackOutcome}<small>
         Esito al tavolo · {attackOutcomes[r.attackOutcome]}{r.attackCriticalCause === 'condition' ? ' per una condizione del bersaglio' : ''}
       </small>{/if}
-      {#if isDm && r.canResolveAttack && active !== r.characterId && (!r.attackOutcome || editingOutcome)}
+      {#if isDm && r.canResolveAttack && active !== targetId(r) && (!r.attackOutcome || editingOutcome)}
         <form class="n-answer" onsubmit={event => {
           event.preventDefault();
           void submit('resolveAttack', r);
@@ -192,14 +193,14 @@
             }}>Annulla correzione esito</button>{/if}
           </div>
         </form>
-      {:else if isDm && r.canResolveAttack && r.attackOutcome && active !== r.characterId}
+      {:else if isDm && r.canResolveAttack && r.attackOutcome && active !== targetId(r)}
         <div class="n-actions">
           <button type="button" disabled={busy} onclick={() => (editingOutcome = true)}>Correggi esito</button>
         </div>
       {/if}
       {#if r.effectSaveOutcome}<small>{r.effectSaveOutcome === 'ended'
         ? 'Effetto terminato' : 'Effetto ancora attivo'}</small>{/if}
-      {#if r.canResolveEffectSave && active !== r.characterId}
+      {#if r.canResolveEffectSave && active !== targetId(r)}
         <div class="n-actions">
           <button type="button" class="n-primary" disabled={busy}
             onclick={() => submit('resolveEffectSave', r)}>Conferma esito del tiro salvezza</button>
@@ -210,7 +211,7 @@
           ? 'Fallimento automatico'
           : 'La condizione causa un fallimento automatico. Consulta Il Dungeon Master.'}</small>
       {/if}
-      {#if isDm && r.status === 'answered' && r.concentrationActive && active !== r.characterId}
+      {#if isDm && r.status === 'answered' && r.concentrationActive && active !== targetId(r)}
         <div class="n-actions">
           <button type="button" disabled={busy} onclick={() => submit('correct', r, 'retained')}>Mantieni la concentrazione</button>
           <button type="button" disabled={busy} onclick={() => submit('correct', r, 'lost')}>Interrompi la concentrazione</button>
@@ -230,7 +231,7 @@
       {#if isDm && typeof r.suggestedSuccess === 'boolean'}<small>
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
         </small>{/if}
-      {#if active === r.characterId && ((r.status === 'pending' && (isDm || !r.canConfirmAutomaticFailure)) || (isDm && r.status === 'answered'))}
+      {#if active === targetId(r) && ((r.status === 'pending' && (isDm || !r.canConfirmAutomaticFailure)) || (isDm && r.status === 'answered'))}
         <div class="n-answer" data-pwa-update-blocked>
           {#if isDm && r.attackOutcome}<small>Correggendo il totale, l’esito va confermato di nuovo.</small>{/if}
           <NumberKeypad

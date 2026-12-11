@@ -24,8 +24,8 @@ type ProjectedAttackContext = AttackContext & {
   contextualArmorClass?: { value: number; bonus: number };
 };
 export type PhysicalDie = {count: number; sides: number; sign: 'add' | 'subtract'};
-export type RollPerson = {
-  characterId: string;
+export type RollPerson = ({ characterId: string; participantId?: never }
+  | { participantId: string; characterId?: never }) & {
   name: string;
   revision: number;
   modifier: number | null;

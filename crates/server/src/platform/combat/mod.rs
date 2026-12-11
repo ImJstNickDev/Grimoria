@@ -2,6 +2,7 @@
 mod activation;
 mod commands;
 mod creature_actions;
+pub(super) mod creature_focus;
 pub(in crate::platform) mod effect_saves;
 pub(in crate::platform) mod help;
 mod initiative;
@@ -320,7 +321,13 @@ async fn command(
     runtime_timing::command("received", c.command_id, None);
     let (mut tx, actor) = game::begin_mechanics(&db, &h, campaign).await?;
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
-    if !actor.is_dm && !matches!(c.kind.as_str(), "economy" | "withdrawHelp" | "dismissSummon") {
+    if !actor.is_dm
+        && !matches!(
+            c.kind.as_str(),
+            "economy" | "withdrawHelp" | "dismissSummon"
+        )
+        && !creature_focus::accepts_player(&c.kind)
+    {
         return Err(Problem::forbidden());
     }
     let session = game::require_session(&mut tx, campaign, c.expected_session_id).await?;
@@ -348,7 +355,12 @@ async fn command(
             | "expireSummon"
             | "creatureHp"
             | "creatureLife"
-    ) {
+            | "control"
+            | "returnCreature"
+            | "endEffect"
+            | "resolveCreatureEffectSave"
+    ) || creature_focus::is_command(&c.kind)
+    {
         game::concentration::lock(&mut tx, campaign).await?;
     }
     if matches!(
@@ -556,6 +568,7 @@ pub(super) async fn close_session(
     session: Uuid,
     account: Uuid,
 ) -> Result<()> {
+    game::concentration::lock(tx, campaign).await?;
     if let Some(mut s) = load(tx, campaign, None, true).await?
         && s.session == session
     {

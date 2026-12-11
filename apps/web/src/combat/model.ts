@@ -134,6 +134,8 @@ export type CombatParticipant = {
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
+  concentration?: { id: string; name: string; roundsRemaining: number | null; durationStatus: 'suspended' | 'counting' | null };
+  creatureProgression?: { source: NonNullable<CreatureSeed['reference']>; level: number } | null;
 };
 export type CreatureEffectSave = {
   id: string;
@@ -154,6 +156,7 @@ export type Encounter = {
   currentRow: string | null;
   rows: InitiativeRow[];
   participants: CombatParticipant[];
+  suspendedCreatures?: CombatParticipant[];
   log?: LogEvent[];
   rollId?: string | null;
   legendaryEnds?: { id: string; name: string }[];

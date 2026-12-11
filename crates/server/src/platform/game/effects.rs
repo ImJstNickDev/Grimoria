@@ -1795,6 +1795,39 @@ pub(super) async fn remove_concentration_dependents(
     Ok(modified)
 }
 
+pub(in crate::platform) async fn retire_creature_concentration_dependents(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    actor: &GameActor,
+    command: Uuid,
+    id: Uuid,
+    at_start: bool,
+) -> Result<()> {
+    let affected =
+        remove_concentration_dependents(tx, campaign, Uuid::nil(), id, true, at_start).await?;
+    for (character, owner, incapacitated) in affected {
+        if incapacitated && let Some(id) = concentration::current(tx, campaign, character).await? {
+            concentration::finish(
+                tx,
+                actor,
+                concentration::End {
+                    campaign,
+                    character,
+                    id,
+                    session: Some(session),
+                    command,
+                    reason: "incapacitated",
+                    bump_caster: false,
+                },
+            )
+            .await?;
+        }
+        changed_for_character(tx, campaign, owner, "character.sheet_changed").await?;
+    }
+    Ok(())
+}
+
 async fn require_unarmored(
     tx: &mut Tx<'_>,
     campaign: Uuid,
