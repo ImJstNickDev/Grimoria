@@ -290,6 +290,7 @@ pub(super) async fn apply(
         | "anchorEffect"
         | "resumeEffect"
         | "endEffect"
+        | "endCreatureForm"
         | "resolveCreatureEffectSave" => {
             let context = s.context(scope);
             let observed = if matches!(kind, "creatureHp" | "creatureLife") {
@@ -320,6 +321,7 @@ pub(super) async fn apply(
                     | "condition"
                     | "magicSuppression"
                     | "endEffect"
+                    | "endCreatureForm"
                     | "resolveCreatureEffectSave"
             ) {
                 creature_focus::end_incapacitated(tx, &context, &mut s.enc.participants).await?;

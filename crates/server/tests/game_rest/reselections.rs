@@ -6,25 +6,25 @@ use super::{
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn caster_changes_seen_form_with_a_cap_on_remaining_hp(db: PgPool) {
-    exercise(db, "capCurrent", false, None).await;
+    exercise(db, "capCurrent", false, None, None).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn group_changes_keep_independent_originals_and_grant_new_classic_bodies(db: PgPool) {
-    exercise(db, "newForm", true, None).await;
+    exercise(db, "newForm", true, None, None).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn group_changes_retain_temporary_hp_without_regrant_or_ending_at_zero(db: PgPool) {
-    exercise(db, "unchanged", true, None).await;
+    exercise(db, "unchanged", true, None, None).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn both_antimagic_profiles_block_ordinary_reselection_and_roll_back_the_action(db: PgPool) {
-    exercise(db, "newForm", true, Some(SpellOrigin::Ordinary)).await;
+    exercise(db, "newForm", true, Some(SpellOrigin::Ordinary), None).await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -32,13 +32,25 @@ async fn both_antimagic_profiles_block_ordinary_reselection_and_roll_back_the_ac
 async fn both_antimagic_profiles_exempt_an_ongoing_artifact_spell_using_an_ordinary_action(
     db: PgPool,
 ) {
-    exercise(db, "newForm", true, Some(SpellOrigin::Artifact)).await;
+    exercise(db, "newForm", true, Some(SpellOrigin::Artifact), None).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn only_the_magic_action_block_stops_an_exempt_artifact_spell_from_changing_form(db: PgPool) {
-    exercise(db, "unchanged", true, Some(SpellOrigin::Artifact)).await;
+    exercise(db, "unchanged", true, Some(SpellOrigin::Artifact), None).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn chosen_equipment_deposits_dropped_instances_and_rolls_back_invalid_changes(db: PgPool) {
+    exercise(db, "capCurrent", false, None, Some("chosen")).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn adapted_equipment_can_drop_but_does_not_require_a_worn_choice(db: PgPool) {
+    exercise(db, "unchanged", false, None, Some("adapted")).await;
 }
 
 #[derive(Clone, Copy)]
@@ -52,7 +64,13 @@ const FIELDS: [(&str, bool); 2] = [
     ("spell.form-test.zone-modern", false),
 ];
 
-async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<SpellOrigin>) {
+async fn exercise(
+    db: PgPool,
+    policy: &str,
+    group: bool,
+    suppression: Option<SpellOrigin>,
+    gear_policy: Option<&str>,
+) {
     let table = Table::new(&db).await;
     let caster = table.character(&db, &table.player, 15).await;
     let other = table.character(&db, &table.other, 12).await;
@@ -74,11 +92,12 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
         "baseCharges":0,"chargesPerLevel":0,"consumeItem":false,"requiresEquipped":false,
         "requiresAttuned":false,"components":"none","abilitySource":"wielder"
     }]});
+    let voluntary_exit = temporary && group;
 
     let mut definition = json!({
         "version":1,"hitPoints":if temporary {"retainedTemporary"} else {"formWithOverflow"},
         "retain":["mentalAbilities","alignment"],
-        "equipment":"melded","blocksSpeech":true,"blocksCasting":true,
+        "equipment":gear_policy.unwrap_or("melded"),"blocksSpeech":true,"blocksCasting":true,
         "reselection":{"action":if temporary {"magicAction"} else {"action"},
             "targets":if group {"affected"} else {"caster"},"hitPoints":policy, "subsequentTurn":true}
     });
@@ -88,6 +107,9 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
         definition["criteria"] = json!({"maximumSize":"large","maximumChallenge":4});
     } else {
         definition["criteria"] = json!({"seen":true,"forbiddenTypes":["undead","construct"]});
+    }
+    if voluntary_exit {
+        definition["recipientEnd"] = json!("bonusAction");
     }
     let mut entries = vec![
         entry(
@@ -103,8 +125,8 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
             "spell",
             json!({
                 "level":1,"castingTime":{"amount":1,"unit":"action"},"school":"transmutation",
-                "components":{},"duration":{"kind":"timed","amount":1,"unit":"minute","endsOn":["elapsed","concentration-lost"]},
-                "concentration":true,"range":if group {json!({"kind":"distance","feet":30})} else {json!({"kind":"self"})},
+                "components":{},"duration":{"kind":"timed","amount":1,"unit":"minute","endsOn":if voluntary_exit {json!(["elapsed"])} else {json!(["elapsed","concentration-lost"])}},
+                "concentration":!voluntary_exit,"range":if group {json!({"kind":"distance","feet":30})} else {json!({"kind":"self"})},
                 "transformation":definition
             }),
         ),
@@ -317,8 +339,14 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
     let route = format!("/magic/{}/effects", cast["intentId"].as_str().unwrap());
     let forms_route = format!("{route}/forms");
     let primary = if group { other } else { caster };
+    let gear = if gear_policy.is_some() {
+        Some(grant_shape_gear(&table, caster).await)
+    } else {
+        None
+    };
     let before = get(&table, &route).await;
     assert_eq!(before["requiresSeenForm"], !group);
+    assert_eq!(before["gearChoices"], json!(gear_policy));
     assert_eq!(
         before["requiredOutcome"],
         if group { json!("willing") } else { Value::Null }
@@ -339,6 +367,13 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
         }
         if temporary {
             data["transformation"]["temporaryChoice"] = json!("replace");
+        }
+        if let Some((worn, dropped)) = &gear {
+            if gear_policy == Some("chosen") {
+                data["transformation"]["worn"] = json!([worn["id"]]);
+            }
+            data["transformation"]["dropped"] =
+                json!([{"itemId":dropped["id"],"revision":dropped["revision"]}]);
         }
         if character {
             data["characterId"] = json!(primary);
@@ -361,10 +396,22 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
             .0
             .is_client_error()
     );
+    let initial_apply = apply(&before, true);
     let (status, applied) = table
-        .request(&table.dm, Method::POST, &route, Some(&apply(&before, true)))
+        .request(&table.dm, Method::POST, &route, Some(&initial_apply))
         .await;
     assert_eq!(status, 200, "{applied}");
+    if let Some((worn, dropped)) = &gear {
+        assert_eq!(
+            table
+                .request(&table.dm, Method::POST, &route, Some(&initial_apply))
+                .await,
+            (status, applied.clone())
+        );
+        assert!(!applied["depositId"].is_null());
+        assert_ground(&db, &worn["id"], &json!(caster), &Value::Null).await;
+        assert_ground(&db, &dropped["id"], &Value::Null, &applied["depositId"]).await;
+    }
     let applied_creature = if group {
         let current = get(&table, &route).await;
         let (status, result) = table
@@ -445,6 +492,10 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
         choices.push(json!({"recipient":{"kind":"creature","encounterId":encounter,"participantId":creature,"expectedRevision":panel["creatures"][0]["expectedRevision"]},
             "effectId":applied_creature["effectId"],"expectedForm":initial,"transformation":{"form":replacement}}));
     }
+    if let Some((worn, _)) = &gear {
+        choices[0]["transformation"]["dropped"] =
+            json!([{"itemId":worn["id"],"revision":worn["revision"]}]);
+    }
     let change = |forms| {
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
         "expectedMembershipEpoch":panel["membershipEpoch"],"castRevision":panel["castRevision"],
@@ -459,6 +510,16 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
     invalid[0]["transformation"]["form"] = reference(denied, 1);
     let (status, failure) = mutate(&change(invalid)).await;
     assert_eq!(status, 404, "{failure}");
+    if let Some((worn, _)) = &gear {
+        assert_ground(&db, &worn["id"], &json!(caster), &Value::Null).await;
+        let mut changed_revision = choices.clone();
+        changed_revision[0]["transformation"]["dropped"][0]["revision"] = json!(99);
+        assert_eq!(mutate(&change(changed_revision)).await.0, 409);
+        let mut repeated = choices.clone();
+        repeated[0]["transformation"]["worn"] = json!([worn["id"]]);
+        assert_eq!(mutate(&change(repeated)).await.0, 400);
+        assert_ground(&db, &worn["id"], &json!(caster), &Value::Null).await;
+    }
     assert_eq!(
         get(&table, &route).await["castRevision"],
         panel["castRevision"]
@@ -596,6 +657,33 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
     assert_eq!(status, 200, "{receipt}");
     assert_eq!(receipt["forms"].as_array().unwrap().len(), choices.len());
     assert_eq!(mutate(&command).await.1, receipt);
+    if let Some((worn, _)) = &gear {
+        assert_ground(
+            &db,
+            &worn["id"],
+            &Value::Null,
+            &receipt["forms"][0]["depositId"],
+        )
+        .await;
+        assert!(!receipt["forms"][0]["depositId"].is_null());
+        let (status, outsider) = table
+            .request(
+                &table.other,
+                Method::GET,
+                &format!("/characters/{other}/inventory"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 200, "{outsider}");
+        assert!(
+            !outsider["deposits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == receipt["forms"][0]["depositId"])
+        );
+    }
+
     if running {
         assert_eq!(used_action(&db, encounter).await, 1);
     }
@@ -611,7 +699,7 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
         &match policy {
             "newForm" => json!({"current":13,"maximum":13,"temporary":0}),
             "capCurrent" => json!({"current":6,"maximum":13,"temporary":0}),
-            _ => json!({"current":12,"maximum":24,"temporary":4}),
+            _ => json!({"current":if group {12} else {15},"maximum":24,"temporary":4}),
         }
     );
     if group {
@@ -627,7 +715,7 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
         assert_eq!(row["hp"], if temporary { 21 } else { 13 });
         assert_eq!(row["temporaryHp"], if temporary { 8 } else { 0 });
     }
-    if temporary {
+    if voluntary_exit {
         assert_eq!(
             table
                 .request(&table.dm, Method::POST, &hp, Some(&damage(&revised_hp, 4)))
@@ -640,12 +728,100 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
             replacement
         );
     }
-    let concentration = get(&table, &format!("/characters/{caster}/effects")).await;
-    let (status, ended) = table.request(&table.player,Method::POST,&format!("/characters/{caster}/effects"),
-        Some(&json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
-            "expectedMembershipEpoch":opts["membershipEpoch"],"expectedRevision":concentration["revision"],
-            "operation":{"kind":"endConcentration","concentrationId":concentration["concentration"]["id"]}}))).await;
-    assert_eq!(status, 200, "{ended}");
+    if voluntary_exit {
+        let path = format!("/characters/{primary}/effects");
+        let (status, view) = table.request(&table.other, Method::GET, &path, None).await;
+        assert_eq!(status, 200);
+        assert!(view["concentration"].is_null());
+        assert_eq!(view["formExit"]["effectId"], applied["effectId"]);
+        assert_eq!(view["formExit"]["available"], true);
+        let end = |view: &Value, effect_id, expected_turn| {
+            json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedSessionId":table.session,"expectedMembershipEpoch":view["membershipEpoch"],"expectedRevision":view["revision"],
+            "operation":{"kind":"endForm","effectId":effect_id,"expectedTurn":expected_turn}})
+        };
+        for (command, code) in [
+            (end(&view, applied["effectId"].clone(), Value::Null), 400),
+            (end(&view, json!(Uuid::new_v4()), Value::Null), 404),
+        ] {
+            let (status, denied) = table
+                .request(&table.other, Method::POST, &path, Some(&command))
+                .await;
+            assert_eq!(status, code, "{denied}");
+        }
+        start_form_exit_turns(
+            &db,
+            &table,
+            encounter,
+            caster,
+            primary,
+            &opts["membershipEpoch"],
+            &view["membershipEpoch"],
+        )
+        .await;
+        let (status, stale) = table
+            .request(
+                &table.other,
+                Method::POST,
+                &path,
+                Some(&end(&view, applied["effectId"].clone(), Value::Null)),
+            )
+            .await;
+        assert_eq!(status, 409, "{stale}");
+        let (status, view) = table.request(&table.other, Method::GET, &path, None).await;
+        assert_eq!(status, 200);
+        let exit = end(
+            &view,
+            applied["effectId"].clone(),
+            view["formExit"]["expectedTurn"].clone(),
+        );
+        let (status, ended) = table
+            .request(&table.other, Method::POST, &path, Some(&exit))
+            .await;
+        assert_eq!(status, 200, "{ended}");
+        assert_eq!(
+            table
+                .request(&table.other, Method::POST, &path, Some(&exit))
+                .await
+                .1,
+            ended
+        );
+        assert_eq!(used_bonus(&db, encounter, 2).await, 1);
+        assert_eq!(used_bonus(&db, encounter, 0).await, 0);
+        let combat = get(&table, "/combat").await;
+        assert_eq!(
+            combat["active"]["participants"][0]["transformation"]["effectId"],
+            applied_creature["effectId"]
+        );
+        assert_eq!(
+            combat["active"]["participants"][0]["formExit"]["available"],
+            false
+        );
+        let (status, advanced) = table.request(&table.dm, Method::POST, "/combat/commands", Some(&json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
+            "expectedMembershipEpoch":combat["membershipEpoch"],"encounterId":encounter,
+            "expectedRevision":combat["active"]["revision"],"kind":"nextTurn","payload":{}
+        }))).await;
+        assert_eq!(status, 200, "{advanced}");
+        end_controlled_creature(
+            &db,
+            &table,
+            encounter,
+            creature,
+            &opts["membershipEpoch"],
+            &applied_creature["effectId"],
+        )
+        .await;
+    } else {
+        let view = get(&table, &format!("/characters/{primary}/effects")).await;
+        assert!(!view.as_object().unwrap().contains_key("formExit"));
+        let concentration = get(&table, &format!("/characters/{caster}/effects")).await;
+        let (status, ended) = table.request(&table.player,Method::POST,&format!("/characters/{caster}/effects"),
+            Some(&json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
+                "expectedMembershipEpoch":opts["membershipEpoch"],"expectedRevision":concentration["revision"],
+                "operation":{"kind":"endConcentration","concentrationId":concentration["concentration"]["id"]}}))).await;
+        assert_eq!(status, 200, "{ended}");
+    }
     assert!(
         get(&table, &format!("/characters/{primary}/effects")).await["transformation"].is_null()
     );
@@ -660,6 +836,168 @@ async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<Spe
         assert_eq!(row["temporaryHp"], 0);
         assert!(row["transformation"].is_null());
     }
+    if let Some((worn, dropped)) = &gear {
+        assert_ground(
+            &db,
+            &worn["id"],
+            &Value::Null,
+            &receipt["forms"][0]["depositId"],
+        )
+        .await;
+        assert_ground(&db, &dropped["id"], &Value::Null, &applied["depositId"]).await;
+    }
+}
+
+async fn grant_shape_gear(table: &Table, caster: Uuid) -> (Value, Value) {
+    let path = format!("/characters/{caster}/inventory");
+    let mut ids = Vec::new();
+    for name in ["Cappa da prova", "Oggetto da prova"] {
+        let view = get(table, &path).await;
+        let command = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedSessionId":table.session,"expectedMembershipEpoch":view["membershipEpoch"],"expectedRevision":view["revision"],
+            "operation":{"kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,"item":{"name":name}}}});
+        let (status, result) = table
+            .request(&table.dm, Method::POST, &path, Some(&command))
+            .await;
+        assert_eq!(status, 200, "{result}");
+        ids.push(result["itemId"].clone());
+    }
+    let inventory = get(table, &path).await;
+    let items = inventory["items"].as_array().unwrap();
+    (
+        items
+            .iter()
+            .find(|row| row["id"] == ids[0])
+            .unwrap()
+            .clone(),
+        items
+            .iter()
+            .find(|row| row["id"] == ids[1])
+            .unwrap()
+            .clone(),
+    )
+}
+
+async fn assert_ground(db: &PgPool, item: &Value, character: &Value, deposit: &Value) {
+    let state: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('character',character_id,'deposit',deposit_id,'quantity',quantity)
+         FROM grimoria.inventory_items WHERE id=$1"
+    ).bind(serde_json::from_value::<Uuid>(item.clone()).unwrap()).fetch_one(db).await.unwrap();
+    assert_eq!(
+        state,
+        json!({"character":character,"deposit":deposit,"quantity":1})
+    );
+}
+
+async fn start_form_exit_turns(
+    db: &PgPool,
+    table: &Table,
+    encounter: Uuid,
+    caster: Uuid,
+    recipient: Uuid,
+    caster_epoch: &Value,
+    recipient_epoch: &Value,
+) {
+    let caster_participant = Uuid::new_v4();
+    let recipient_participant = Uuid::new_v4();
+    let recipient_row = Uuid::new_v4();
+    let creature_row = Uuid::new_v4();
+    let caster_row = Uuid::new_v4();
+    let mut state: Value =
+        sqlx::query_scalar("SELECT state FROM grimoria.combat_encounters WHERE id=$1")
+            .bind(encounter)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    state["participants"][0]["controller"] = json!(caster);
+    let creature = state["participants"][0]["id"].clone();
+    state["participants"].as_array_mut().unwrap().push(json!({
+        "id":caster_participant,"characterId":caster,"account":table.player.id,"epoch":caster_epoch,"name":"Lanciatore","kind":"character"
+    }));
+    state["participants"].as_array_mut().unwrap().push(json!({
+        "id":recipient_participant,"characterId":recipient,"account":table.other.id,"epoch":recipient_epoch,"name":"Destinatario","kind":"character"
+    }));
+    state["phase"] = json!("running");
+    state["round"] = json!(1);
+    state["currentRow"] = json!(recipient_row);
+    state["turnMembers"] = json!([recipient_participant]);
+    state["rows"] = json!([
+        {"id":recipient_row,"name":"Destinatario","total":15,"members":[recipient_participant]},
+        {"id":creature_row,"name":"Creatura","total":10,"members":[creature]},
+        {"id":caster_row,"name":"Lanciatore","total":5,"members":[caster_participant]}
+    ]);
+    sqlx::query("UPDATE grimoria.combat_encounters SET state=$2 WHERE id=$1")
+        .bind(encounter)
+        .bind(&state)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+async fn end_controlled_creature(
+    db: &PgPool,
+    table: &Table,
+    encounter: Uuid,
+    creature: Uuid,
+    epoch: &Value,
+    effect: &Value,
+) {
+    let (status, view) = table
+        .request(&table.player, Method::GET, "/combat", None)
+        .await;
+    assert_eq!(status, 200, "{view}");
+    let participants = view["active"]["participants"].as_array().unwrap();
+    let target = participants
+        .iter()
+        .find(|row| row["id"] == json!(creature))
+        .unwrap();
+    assert_eq!(target["formExit"]["effectId"], *effect);
+    assert_eq!(target["formExit"]["available"], true);
+    let command = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
+        "expectedMembershipEpoch":epoch,"encounterId":encounter,"expectedRevision":target["actionRevision"],
+        "kind":"endCreatureForm","payload":{"participantId":creature,"effectId":effect}});
+    let (status, receipt) = table
+        .request(
+            &table.player,
+            Method::POST,
+            "/combat/commands",
+            Some(&command),
+        )
+        .await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                "/combat/commands",
+                Some(&command)
+            )
+            .await
+            .1,
+        receipt
+    );
+    assert_eq!(used_bonus(db, encounter, 0).await, 1);
+    assert_eq!(used_bonus(db, encounter, 1).await, 0);
+}
+
+async fn used_bonus(db: &PgPool, encounter: Uuid, index: usize) -> i32 {
+    let path = [
+        "participants".to_owned(),
+        index.to_string(),
+        "ruleEconomy".to_owned(),
+        "used".to_owned(),
+        "bonusAction".to_owned(),
+    ];
+    sqlx::query_scalar::<_, Option<i32>>(
+        "SELECT (state #>> $2)::int FROM grimoria.combat_encounters WHERE id=$1",
+    )
+    .bind(encounter)
+    .bind(&path[..])
+    .fetch_one(db)
+    .await
+    .unwrap()
+    .unwrap_or_default()
 }
 
 async fn get(table: &Table, path: &str) -> Value {

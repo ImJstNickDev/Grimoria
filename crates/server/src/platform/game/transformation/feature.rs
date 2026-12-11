@@ -122,6 +122,11 @@ pub(in crate::platform::game) async fn start(
     class_level: u8,
     limit: &Level,
 ) -> Result<()> {
+    if !start.selected.dropped.is_empty() {
+        return Err(Problem::bad(
+            "Questa capacità conserva gli oggetti nell’inventario.",
+        ));
+    }
     let (release, profile, _) =
         load_form(tx, start.campaign, &start.selected.form, &start.definition).await?;
     validate(&profile, limit)?;

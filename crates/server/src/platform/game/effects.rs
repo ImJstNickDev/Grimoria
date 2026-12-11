@@ -23,6 +23,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::storage::{SheetReference, append_history, pin_reference, sheet_references},
+    combat::{AbilityCombat, AbilityTurn},
     options::require_module_tx,
 };
 
@@ -1028,6 +1029,37 @@ async fn view(
         && sheet.playable
         && concentration_id.is_some()
         && crate::platform::options::module_available_tx(&mut tx, campaign, "rtdungeon").await?;
+    let form_exit = if let Some(effect) = super::transformation::bonus_exit(&sheet.state)?
+        && session_id.is_some()
+        && sheet.playable
+        && !activation_incapacitated(&sheet.state)?
+    {
+        let target = super::policy::CharacterAccess {
+            id: character,
+            account_id: sheet.account_id,
+            active: sheet.active,
+            alive: sheet.playable,
+        };
+        if super::policy::effective(&mut tx, campaign, &actor, &target)
+            .await?
+            .runtime[&super::policy::RuntimeAction::EndAbility]
+        {
+            let combat = AbilityCombat::read(&mut tx, campaign, character, &actor, false).await?;
+            let available = if let Some(combat) = &combat {
+                combat.bonus_available(&mut tx, campaign, &actor).await?
+            } else {
+                true
+            };
+            Some(
+                json!({"effectId":effect,"expectedTurn":combat.as_ref().map(AbilityCombat::turn),
+                "available":available}),
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut active_rules = BTreeSet::new();
     let mut response = json!({
         "revision":sheet.revision,
@@ -1075,6 +1107,9 @@ async fn view(
             view
         }).collect::<Vec<_>>(),
     });
+    if let Some(exit) = form_exit {
+        response["formExit"] = exit;
+    }
     if actor.is_dm && sheet.playable {
         let sources = suppression::source_views(&mut tx, campaign, &actor).await?;
         if !sources.is_empty() {
@@ -1214,6 +1249,12 @@ enum Operation {
     End {
         effect_id: Uuid,
     },
+    EndForm {
+        effect_id: Uuid,
+        expected_turn: Option<AbilityTurn>,
+        #[serde(default)]
+        confirmed_at_table: bool,
+    },
     SetSuppression {
         source_id: Uuid,
         target: suppression::Target,
@@ -1335,14 +1376,21 @@ async fn command(
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     let Json(input) = input.map_err(|_| Problem::bad("Comando effetti non valido."))?;
-    if !actor.is_dm && !matches!(input.operation, Operation::EndConcentration { .. }) {
+    if !actor.is_dm
+        && !matches!(
+            input.operation,
+            Operation::EndConcentration { .. } | Operation::EndForm { .. }
+        )
+    {
         return Err(Problem::forbidden());
     }
     require_enrollment(&actor, input.expected_membership_epoch)?;
     concentration::lock(&mut tx, campaign).await?;
-    let combat = if matches!(input.operation, Operation::ResumeConcentration { .. }) {
-        crate::platform::combat::AbilityCombat::read(&mut tx, campaign, character, &actor, true)
-            .await?
+    let mut combat = if matches!(
+        input.operation,
+        Operation::ResumeConcentration { .. } | Operation::EndForm { .. }
+    ) {
+        AbilityCombat::read(&mut tx, campaign, character, &actor, true).await?
     } else {
         None
     };
@@ -1493,6 +1541,45 @@ async fn command(
         tx.commit().await?;
         return Ok(Json(outcome));
     }
+    if let Operation::EndForm {
+        effect_id,
+        expected_turn,
+        confirmed_at_table,
+    } = &input.operation
+    {
+        let target = super::policy::CharacterAccess {
+            id: character,
+            account_id: sheet.account_id,
+            active: sheet.active,
+            alive: sheet.playable,
+        };
+        super::policy::authorize(
+            &mut tx,
+            campaign,
+            &actor,
+            &target,
+            super::policy::Action::Runtime(super::policy::RuntimeAction::EndAbility),
+            session_id,
+        )
+        .await?;
+        if super::transformation::bonus_exit(&sheet.state)? != Some(*effect_id) {
+            return Err(Problem::missing());
+        }
+        if activation_incapacitated(&sheet.state)?
+            || combat.as_ref().map(AbilityCombat::turn) != *expected_turn
+        {
+            return Err(Problem::conflict(
+                "Lo stato o il turno del destinatario è cambiato.",
+            ));
+        }
+        if let Some(combat) = &mut combat {
+            combat.spend_bonus(&mut tx, campaign, &actor).await?;
+        } else if !confirmed_at_table {
+            return Err(Problem::bad(
+                "Conferma l’azione bonus del destinatario al tavolo.",
+            ));
+        }
+    }
     let mut effects = decode_effects(sheet.state.get("effects"))?;
     let mut suppression_presence = None;
     let suppression_audit = match &input.operation {
@@ -1574,7 +1661,7 @@ async fn command(
             let previous = std::mem::replace(current, effect.clone());
             ("character.effect_corrected", Some(previous), Some(effect))
         }
-        Operation::End { effect_id } => {
+        Operation::End { effect_id } | Operation::EndForm { effect_id, .. } => {
             let index = effects
                 .iter()
                 .position(|row| row.id == effect_id)

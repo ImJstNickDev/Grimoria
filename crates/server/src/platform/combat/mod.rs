@@ -348,7 +348,7 @@ async fn command(
     if !actor.is_dm
         && !matches!(
             c.kind.as_str(),
-            "economy" | "withdrawHelp" | "dismissSummon" | "escapeCreatureWeb"
+            "economy" | "withdrawHelp" | "dismissSummon" | "escapeCreatureWeb" | "endCreatureForm"
         )
         && !creature_focus::accepts_player(&c.kind)
     {
@@ -388,6 +388,7 @@ async fn command(
             | "control"
             | "returnCreature"
             | "endEffect"
+            | "endCreatureForm"
             | "resolveCreatureEffectSave"
     ) || creature_focus::is_command(&c.kind)
     {

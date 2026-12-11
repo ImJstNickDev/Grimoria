@@ -250,7 +250,8 @@ export type CastEffectTarget = {characterId: string; name: string; revision: num
 export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm | null};
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
 export type CastForm = {name: string; challenge: number; form: EntryRef};
-export type CastFormSelection = {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false; seen?: boolean; worn?: string[]};
+export type CastFormGear = {worn?: string[]; dropped?: {itemId: string; revision: number}[]};
+export type CastFormSelection = CastFormGear & {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false; seen?: boolean};
 export type CastReduction = {effectId: string; name: string; stat: 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; amount: number; attestEquivalent: boolean};
 export type CastRestoration = {effectId: string; targetTouched: boolean; equivalenceNote?: string};
 export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
@@ -259,6 +260,7 @@ export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   requiresForm?: boolean; permitsWilling?: boolean;
   requiresShapechangerAttestation?: boolean; offersTemporaryChoice?: boolean;
   requiresSeenForm?: boolean;
+  gearChoices?: 'chosen' | 'adapted' | null;
   formReselection?: {casterId: string; expectedTurn: Turn | null; rule: {targets: 'caster' | 'affected'}} | null;
   requiresCurseTargetTouched?: boolean;
   restoresReduction?: boolean;

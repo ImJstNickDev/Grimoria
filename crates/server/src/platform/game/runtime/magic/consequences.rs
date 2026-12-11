@@ -2,7 +2,9 @@
 //! Master resolves the declared targets before applying each consequence.
 use super::*;
 use crate::platform::combat;
-use crate::platform::game::{effects, membership_epoch, require_session, transformation};
+use crate::platform::game::{
+    effects, inventory, membership_epoch, require_session, transformation,
+};
 use axum::extract::Query;
 
 mod reselection;
@@ -397,6 +399,7 @@ async fn view(
     let mut view = json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
         "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,
         "requiresForm":cast.transformation.is_some(),
+        "gearChoices":cast.transformation.as_ref().and_then(|rule|rule.0.gear_choices()),
         "formReselection":reselection,
         "requiresSeenForm":cast.transformation.as_ref().is_some_and(|rule|rule.0.requires_seen()),
         "offersTemporaryChoice":cast.transformation.as_ref().is_some_and(|rule| rule.0.offers_temporary_choice()),
@@ -543,6 +546,13 @@ async fn apply(
     let session = input.expected_session_id;
     require_session(&mut tx, campaign, Some(session)).await?;
     concentration::lock(&mut tx, campaign).await?;
+    if input
+        .transformation
+        .as_ref()
+        .is_some_and(transformation::Selection::selects_gear)
+    {
+        inventory::lock_campaign(&mut tx, campaign, true).await?;
+    }
     let meta = CommandMeta {
         protocol_version: input.protocol_version,
         command_id: input.command_id,
@@ -715,6 +725,27 @@ async fn apply(
                 concentration,
                 whole_target_inside: input.whole_target_inside,
             };
+            let ground = if let Some((definition, selection)) = cast
+                .transformation
+                .as_ref()
+                .zip(input.transformation.as_ref())
+            {
+                inventory::shape::apply(
+                    &mut tx,
+                    &actor,
+                    inventory::shape::Change {
+                        campaign,
+                        character,
+                        session,
+                        command: meta,
+                        definition: &definition.0,
+                        selection,
+                    },
+                )
+                .await?
+            } else {
+                None
+            };
             let revision = if let Some(selected) = input.restoration.as_ref() {
                 restoration::apply(&mut tx, &actor, &consequence, &sheet, selected).await?
             } else {
@@ -734,7 +765,11 @@ async fn apply(
             };
             sqlx::query("INSERT INTO grimoria.magic_cast_effects(cast_id,character_id,effect_id) VALUES($1,$2,$3)")
                 .bind(id).bind(character).bind(meta.command_id).execute(&mut *tx).await?;
-            json!({"effectId":meta.command_id,"revision":revision})
+            let mut receipt = json!({"effectId":meta.command_id,"revision":revision});
+            if let Some(ground) = ground {
+                receipt["depositId"] = json!(ground);
+            }
+            receipt
         }
         (None, Some(encounter), Some(participant)) => {
             if cast.blocks_creature(participant) {

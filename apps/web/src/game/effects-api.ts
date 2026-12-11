@@ -65,6 +65,8 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   physicalRollBonus?: {scopes: ('attack' | 'save' | 'abilityCheck' | 'concentration')[]; count: number; sides: number; sign: 'add' | 'subtract'};
 };
 export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
+type FormTurn = {encounterId: string; participantId: string; actionRevision: number};
+type FormExit = {effectId: string; expectedTurn: FormTurn | null; available: boolean};
 export type ConcentrationTarget = {id: string; title: string; characterId: string; characterName: string};
 export type ExhaustionSource = {reference: EntryRef; title: string; edition: '2014' | '2024'};
 export type SuppressionOrigin = 'ordinarySpell' | 'artifactOrDeitySpell' | 'ordinaryMagic' | 'artifactOrDeityMagic';
@@ -77,6 +79,7 @@ export type SetSuppression = {kind: 'setSuppression'; sourceId: string; target: 
 export type EffectView = HitPointContext & {
   canManage: boolean; effects: RuntimeEffect[]; concentration?: Concentration | null;
   canRequestConcentrationCheck?: boolean;
+  formExit?: FormExit;
   canResolveExhaustion?: boolean;
   concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
   magicBlocked?: boolean; magicActionBlocked?: boolean;
@@ -86,6 +89,7 @@ export type EffectOperation =
   | {kind: 'apply'; effect: EffectInput}
   | {kind: 'correct'; effectId: string; effect: EffectInput}
   | {kind: 'end'; effectId: string}
+  | {kind: 'endForm'; effectId: string; expectedTurn: FormTurn | null; confirmedAtTable: boolean}
   | {kind: 'liftItemCurse'; effectId: string; reason: string}
   | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string}
   | {kind: 'recordExhaustionCause'; effectId?: string; reference?: EntryRef; exposure: ExhaustionExposure; total?: number}

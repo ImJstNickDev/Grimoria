@@ -193,7 +193,7 @@ pub(super) async fn replace(
             "La nuova scelta conserva le decisioni già attestate per l’effetto.",
         ));
     }
-    active.definition.validate_worn(&choice.selection.worn)?;
+    active.definition.validate_gear_choices(choice.selection)?;
     let (release, profile, block) =
         load_form(tx, campaign, &choice.selection.form, &active.definition).await?;
     if profile.challenge > active.definition.challenge_limit(challenge_limit) {

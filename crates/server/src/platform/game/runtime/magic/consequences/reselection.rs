@@ -107,6 +107,13 @@ pub(super) async fn apply(
     let session = input.expected_session_id;
     require_session(&mut tx, campaign, Some(session)).await?;
     concentration::lock(&mut tx, campaign).await?;
+    if input
+        .forms
+        .iter()
+        .any(|choice| choice.transformation.selects_gear())
+    {
+        inventory::lock_campaign(&mut tx, campaign, true).await?;
+    }
     let meta = CommandMeta {
         protocol_version: input.protocol_version,
         command_id: input.command_id,
@@ -132,7 +139,8 @@ pub(super) async fn apply(
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-    let rule = cast.form_reselection().ok_or_else(Problem::missing)?;
+    let definition = cast.transformation.as_ref().ok_or_else(Problem::missing)?;
+    let rule = definition.0.reselection().ok_or_else(Problem::missing)?;
     if revision != input.cast_revision
         || revision != cast.revision
         || !cast.available(&mut tx, campaign).await?
@@ -251,7 +259,27 @@ pub(super) async fn apply(
         if suppression::suppresses_ongoing_spell(&sheet.state, origin)? {
             return Err(protected());
         }
-        let mut state = sheet.state;
+        let ground = inventory::shape::apply(
+            &mut tx,
+            &actor,
+            inventory::shape::Change {
+                campaign,
+                character: character_id,
+                session,
+                command: meta,
+                definition: &definition.0,
+                selection: &selected.transformation,
+            },
+        )
+        .await?;
+        let mut state = if ground.is_some() {
+            lock_sheets(&mut tx, campaign, character_id, &actor, None, true)
+                .await?
+                .0
+                .state
+        } else {
+            sheet.state
+        };
         form::character(
             &mut tx,
             campaign,
@@ -262,8 +290,11 @@ pub(super) async fn apply(
         )
         .await?;
         let revision = save(&mut tx, campaign, character_id, Some(&state), None).await?;
-        let changed =
+        let mut changed =
             json!({"characterId":character_id,"effectId":selected.effect_id,"revision":revision});
+        if let Some(ground) = ground {
+            changed["depositId"] = json!(ground);
+        }
         let kind = "character.form_reselected";
         let event = record_event(
             &mut tx,

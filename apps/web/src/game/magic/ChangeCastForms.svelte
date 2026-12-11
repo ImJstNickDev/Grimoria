@@ -3,7 +3,8 @@
   import { referenceKey } from '../../builder/api';
   import { newCommandId } from '../command';
   import { uncertainHitPointResult } from '../hp-api';
-  import { readCastForms, reselectCastForms, type CastEffectOptions, type CastEffectRecipient, type CastForm, type CastFormSelection } from './api';
+  import FormGearChoices from './FormGearChoices.svelte';
+  import { readCastForms, reselectCastForms, type CastEffectOptions, type CastEffectRecipient, type CastForm, type CastFormGear, type CastFormSelection } from './api';
 
   let {campaignId, castId, options, refresh}: {
     campaignId: string; castId: string; options: CastEffectOptions; refresh: () => void;
@@ -11,6 +12,7 @@
   let picked = $state('');
   let search = $state('');
   let formKey = $state('');
+  let gear = $state<CastFormGear>({});
   let seen = $state(false);
   let confirmed = $state(false);
   let forms = $state<CastForm[]>([]);
@@ -47,9 +49,10 @@
 
   function choose() {
     if (!canChoose || !target || !form) return;
-    const choice = {target, transformation:{form:form.form, seen}, label:form.name};
+    const choice = {target, transformation:{form:form.form, seen, ...gear}, label:form.name};
     pending = [...pending.filter(row => key(row.target) !== key(choice.target)), choice];
     formKey = '';
+    gear = {};
     seen = false;
   }
 
@@ -84,7 +87,7 @@
     <h4>Cambia forma</h4>
     {#if targets.length > 1}
       <label>Destinatario
-        <select bind:value={picked} disabled={busy} onchange={() => {formKey = ''; seen = false; forms = [];}}>
+        <select bind:value={picked} disabled={busy} onchange={() => {formKey = ''; gear = {}; seen = false; forms = [];}}>
           <option value="">Scegli un destinatario</option>
           {#each targets as row (key(row))}<option value={key(row)}>{row.name}</option>{/each}
         </select>
@@ -103,6 +106,10 @@
       </label>
       {#if options.requiresSeenForm}
         <label class="attest"><input type="checkbox" bind:checked={seen} disabled={busy} /> Il lanciatore ha osservato la forma.</label>
+      {/if}
+      {#if form && options.gearChoices && 'characterId' in target}
+        <FormGearChoices {campaignId} characterId={target.characterId} policy={options.gearChoices} {busy}
+          bind:selection={gear} />
       {/if}
       <button class="shell-button" type="button" disabled={!canChoose} onclick={choose}>Aggiungi alla scelta</button>
     {/if}

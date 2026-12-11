@@ -182,7 +182,7 @@ async fn scope(
     Ok(())
 }
 
-async fn insert(
+pub(super) async fn insert(
     tx: &mut Tx<'_>,
     mutation: &Mutation<'_>,
     origin: Option<&Sheet>,
@@ -235,7 +235,7 @@ async fn update_coins(tx: &mut Tx<'_>, campaign: Uuid, deposit: Uuid, coins: Coi
     Ok(())
 }
 
-async fn register(
+pub(super) async fn register(
     mutation: &mut Mutation<'_>,
     tx: &mut Tx<'_>,
     deposit: Uuid,

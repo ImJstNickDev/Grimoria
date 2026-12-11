@@ -22,6 +22,7 @@
   import CombatHelp from './CombatHelp.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
   import CreatureConcentration from './CreatureConcentration.svelte';
+  import CreatureFormExit from './CreatureFormExit.svelte';
 
   let { campaignId, participant, participants, session, revision }: {
     campaignId: string; participant: CombatParticipant; participants: CombatParticipant[]; session: CombatSession; revision: number;
@@ -134,7 +135,10 @@
   <SummonLifecycle {participant} {participants} {session} isDm />
 {/if}
 {#if participant.kind !== 'character' && !session.view?.mechanicsSuspended}
-  {#key participant.id}<CreatureConcentration {campaignId} {participant} {participants} {session} isDm />{/key}
+  {#key participant.id}
+    <CreatureConcentration {campaignId} {participant} {participants} {session} isDm />
+    <CreatureFormExit {participant} {session} isDm />
+  {/key}
 {/if}
 {#if participant.notes}<p class="reading-prose cb-stat-notes">{participant.notes}</p>{/if}
 {#if abilityScores}

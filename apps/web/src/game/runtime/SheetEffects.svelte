@@ -29,7 +29,7 @@
   let saveDc = $state<number | undefined>();
   let circumstance = $state('');
   type EditAction = {
-    kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'
+    kind: 'apply' | 'correct' | 'end' | 'endForm' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'
       | 'recordExhaustionCause' | 'resolveExhaustionCause' | 'setSuppression' | 'liftItemCurse';
     context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
@@ -45,6 +45,7 @@
 
   function canAct(kind: EditAction['kind'], current: EffectView) {
     if (kind === 'endConcentration') return current.concentration?.canEnd;
+    if (kind === 'endForm') return current.formExit?.available;
     if (kind === 'resolveExhaustionCause') return current.canResolveExhaustion ?? current.canManage;
     return current.canManage;
   }
@@ -90,7 +91,7 @@
     saveDc = undefined;
     circumstance = '';
     action = {kind, context: view, effect: view.effects.find(effect => effect.id === id)};
-    if (kind === 'end' || kind === 'endConcentration') { await tick(); confirmEnd?.focus(); }
+    if (kind === 'end' || kind === 'endConcentration' || kind === 'endForm') { await tick(); confirmEnd?.focus(); }
     else if (kind === 'resumeConcentration' && view.concentration) {
       await commit({kind, concentrationId: view.concentration.id});
     }
@@ -188,6 +189,10 @@
     {@const causeKeys = exhaustionCauseKeys.filter(key => (causes?.[key]?.levels ?? 0) > 0)}
     {@const hasLockedCause = causeKeys.some(key => causes?.[key]?.locked)}
     {#if reference}<EffectSource {campaignId} {reference} {revision} />{/if}
+    {#if view?.formExit?.effectId === id}
+      <button type="button" class="shell-button" disabled={busy || loading || !view.formExit.available}
+        onclick={() => begin('endForm', id)}>Termina forma · Azione bonus</button>
+    {/if}
     {#if effect?.magicallySuppressed}<p>Contributi sospesi dalla soppressione magica.</p>{/if}
     {#if causeKeys.length}
       <h4>Cause di Esaurimento</h4>
@@ -242,7 +247,16 @@
     {#if view?.magicBlocked}
       <p>{view.magicActionBlocked ? 'Lancio di incantesimi e azioni Magia sospesi nella zona.' : 'Lancio di incantesimi sospeso nella zona.'}</p>
     {/if}
-    {#if action?.kind === 'endConcentration' && action.context.concentration}
+    {#if action?.kind === 'endForm' && action.context.formExit}
+      {@const exit = action.context.formExit}
+      <h3>Terminare la forma?</h3>
+      <p>Il personaggio spende la propria azione bonus per tornare alla forma originale.</p>
+      <div class="effect-actions">
+        <button type="button" class="shell-button shell-primary" bind:this={confirmEnd} disabled={busy || loading}
+          onclick={() => commit({kind: 'endForm', effectId: exit.effectId, expectedTurn: exit.expectedTurn, confirmedAtTable: !exit.expectedTurn})}>Conferma azione bonus</button>
+        <button type="button" class="shell-button" disabled={busy} onclick={finish}>Annulla</button>
+      </div>
+    {:else if action?.kind === 'endConcentration' && action.context.concentration}
       {@const concentration = action.context.concentration}
       <h3>Terminare {concentration.title}?</h3>
       <p>Gli effetti legati a questa concentrazione termineranno.</p>

@@ -415,7 +415,8 @@
           "enum": [
             "melded",
             "retained",
-            "chosen"
+            "chosen",
+            "adapted"
           ]
         },
         "blocksCasting": {
@@ -440,6 +441,7 @@
             "willing"
           ]
         },
+        "recipientEnd": {"const": "bonusAction"},
         "criteria": {
           "type": "object",
           "additionalProperties": false,

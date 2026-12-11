@@ -362,6 +362,9 @@ pub(super) async fn read(
             if let Some(e) = fields.get("economy") {
                 item["economy"] = e.clone();
             }
+            if let Some(exit) = fields.get("formExit") {
+                item["formExit"] = exit.clone();
+            }
             if item.get("webs").is_some() {
                 item["webs"] = json!(super::webs::view(p, false, fields.get("effects")));
             }

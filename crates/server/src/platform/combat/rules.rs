@@ -162,6 +162,13 @@ struct EndInput {
     expected_sheet_revision: Option<i32>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EndCreatureForm {
+    participant_id: Uuid,
+    effect_id: Uuid,
+}
+
 pub(super) fn heal_creature(participant: &mut Value, amount: u16) -> Result<Value> {
     health::apply(
         participant,
@@ -197,7 +204,7 @@ pub(super) async fn command(
     kind: &str,
     payload: Value,
 ) -> Result<Value> {
-    if kind != "economy" && !context.actor.is_dm {
+    if !matches!(kind, "economy" | "endCreatureForm") && !context.actor.is_dm {
         return Err(Problem::forbidden());
     }
     match kind {
@@ -471,6 +478,18 @@ pub(super) async fn command(
                 input.expected_sheet_revision,
             )
             .await
+        }
+        "endCreatureForm" => {
+            let input: EndCreatureForm = decode(payload)?;
+            let participant =
+                &mut participants[participant_index(participants, input.participant_id)?];
+            if uid(participant, "characterId").is_some()
+                || game::transformation::bonus_exit(participant)? != Some(input.effect_id)
+            {
+                return Err(Problem::missing());
+            }
+            spend_ability_bonus(tx, context, participant).await?;
+            edit_effect(tx, context, participant, Edit::End(input.effect_id), None).await
         }
         _ => Err(Problem::bad("Comando delle regole non valido.")),
     }
@@ -1171,6 +1190,12 @@ pub(super) async fn project(
         return Ok(json!({}));
     }
     let mut fields = json!({"economy":Economy::read(participant)?.view(&mechanics.window(context, participant))});
+    if uid(participant, "characterId").is_none()
+        && let Some(effect) = game::transformation::bonus_exit(participant)?
+    {
+        fields["formExit"] = json!({"effectId":effect,
+            "available":Economy::read(participant)?.bonus_available(&mechanics.window(context, participant))});
+    }
     if context.actor.is_dm {
         let creature_sources;
         let references = if let Some(sheet) = &mechanics.sheet {

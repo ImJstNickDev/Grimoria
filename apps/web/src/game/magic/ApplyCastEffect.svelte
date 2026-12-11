@@ -5,6 +5,8 @@
   import { referenceKey } from '../../builder/api';
   import { reductionTargets } from '../runtime/effect-model';
   import ChangeCastForms from './ChangeCastForms.svelte';
+  import FormGearChoices from './FormGearChoices.svelte';
+  import type { CastFormGear } from './api';
   import { applyCastEffect, readCastEffectOptions, readCastForms, type CastEffectOptions, type CastEffectRecipient, type CastForm } from './api';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
@@ -19,6 +21,7 @@
   let query = $state('');
   let forms = $state<CastForm[]>([]);
   let formKey = $state('');
+  let gear = $state<CastFormGear>({});
   let targetTouched = $state(false);
   let remedyKind = $state<'curse' | 'reduction' | ''>('');
   let reductionId = $state('');
@@ -98,6 +101,7 @@
     temporaryChoice = '';
     query = '';
     formKey = '';
+    gear = {};
     forms = [];
   }
 
@@ -113,6 +117,7 @@
     const outcome = context.permitsWilling && willing ? 'willing' : context.requiredOutcome ?? undefined;
     const transformation = context.requiresForm && form ? {
       form: form.form,
+      ...gear,
       temporaryChoice: temporaryChoice || undefined,
       targetIsShapechanger: context.requiresShapechangerAttestation ? false as const : undefined,
       seen: context.requiresSeenForm ? seen : undefined,
@@ -194,6 +199,10 @@
         {/if}
         {#if view.requiresSeenForm}
           <label class="attest"><input type="checkbox" bind:checked={seen} disabled={busy} /> Il lanciatore ha osservato la forma.</label>
+        {/if}
+        {#if form && view.gearChoices && 'characterId' in target}
+          <FormGearChoices {campaignId} characterId={target.characterId} policy={view.gearChoices} {busy}
+            bind:selection={gear} />
         {/if}
         {#if view.offersTemporaryChoice}
           <label>Punti ferita temporanei

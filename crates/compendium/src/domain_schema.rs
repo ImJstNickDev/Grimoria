@@ -98,6 +98,13 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if kind != "spell" && data.pointer("/transformation/recipientEnd").is_some() {
+        return vec![ValidationError::new(
+            format!("{path}/transformation/recipientEnd"),
+            "invalid_recipient_form_end",
+            "Il termine da parte del destinatario richiede un effetto di incantesimo.",
+        )];
+    }
     if let Some(reselection) = data.pointer("/transformation/reselection")
         && (kind != "spell"
             || data.pointer("/transformation/activation").is_some()

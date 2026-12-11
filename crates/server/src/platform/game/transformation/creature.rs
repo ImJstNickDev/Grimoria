@@ -99,6 +99,11 @@ pub(in crate::platform) async fn start(
     definition: Definition,
     selected: &Selection,
 ) -> Result<()> {
+    if selected.selects_gear() {
+        return Err(Problem::conflict(
+            "Questa creatura non ha un inventario a istanze da trasformare.",
+        ));
+    }
     let (release, profile, mut form) = load_form(tx, campaign, &selected.form, &definition).await?;
     let temporary_grant = profile.hit_points;
     let limit = challenge_limit(participant, &definition)?;
@@ -137,6 +142,11 @@ pub(in crate::platform) async fn replace(
     participant: &mut Value,
     choice: &reselection::Choice<'_>,
 ) -> Result<()> {
+    if choice.selection.selects_gear() {
+        return Err(Problem::conflict(
+            "Questa creatura non ha un inventario a istanze da trasformare.",
+        ));
+    }
     let active =
         Active::effective(participant.get("transformation"))?.ok_or_else(Problem::missing)?;
     let mut state = form_state(participant);

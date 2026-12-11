@@ -139,6 +139,7 @@ export type CombatParticipant = {
   controller?: string;
   own?: boolean;
   actionRevision?: number;
+  formExit?: {effectId: string; available: boolean};
   summonId?: string;
   summoner?: string;
   summonCanDismiss?: boolean;

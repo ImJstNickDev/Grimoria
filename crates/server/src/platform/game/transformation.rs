@@ -53,6 +53,7 @@ enum Gear {
     Melded,
     Retained,
     Chosen,
+    Adapted,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -61,6 +62,12 @@ enum TargetSave {
     FailedSave,
     WillingOrFailedSave,
     Willing,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RecipientEnd {
+    BonusAction,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -85,6 +92,8 @@ pub(in crate::platform) struct Definition {
     ends_on_unconscious: bool,
     #[serde(default)]
     target_save: Option<TargetSave>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipient_end: Option<RecipientEnd>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activation: Option<feature::Activation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +149,24 @@ impl Definition {
         Ok(())
     }
 
+    pub(in crate::platform) fn gear_choices(&self) -> Option<&'static str> {
+        match self.equipment {
+            Gear::Chosen => Some("chosen"),
+            Gear::Adapted => Some("adapted"),
+            Gear::Melded | Gear::Retained => None,
+        }
+    }
+
+    pub(in crate::platform) fn validate_gear_choices(&self, selected: &Selection) -> Result<()> {
+        self.validate_worn(&selected.worn)?;
+        if !selected.dropped.is_empty() && self.gear_choices().is_none() {
+            return Err(Problem::bad(
+                "La fonte non consente di lasciare cadere gli oggetti.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::platform) async fn forms(
         &self,
         tx: &mut Tx<'_>,
@@ -181,9 +208,16 @@ pub(in crate::platform) struct Selection {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     seen: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    worn: BTreeSet<Uuid>,
+    pub(super) worn: BTreeSet<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) dropped: Vec<super::inventory::shape::DropItem>,
 }
 
+impl Selection {
+    pub(in crate::platform) fn selects_gear(&self) -> bool {
+        !self.worn.is_empty() || !self.dropped.is_empty()
+    }
+}
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Movement {
@@ -258,6 +292,10 @@ pub(super) struct Active {
 }
 
 impl Active {
+    pub(super) fn bonus_exit(&self) -> bool {
+        !self.suspended() && self.definition.recipient_end.is_some()
+    }
+
     pub(super) fn belongs_to(&self, effect: Uuid) -> bool {
         self.effect_id == effect
     }
@@ -336,6 +374,12 @@ impl Active {
     }
 }
 
+pub(in crate::platform) fn bonus_exit(state: &Value) -> Result<Option<Uuid>> {
+    Ok(Active::effective(state.get("transformation"))?
+        .filter(Active::bonus_exit)
+        .map(|form| form.effect_id))
+}
+
 pub(in crate::platform) fn melds_equipment(state: &Value) -> Result<bool> {
     Ok(Active::effective(state.get("transformation"))?
         .is_some_and(|active| active.definition.equipment == Gear::Melded))
@@ -351,7 +395,7 @@ pub(in crate::platform) fn require_equipment_available(state: &Value) -> Result<
 pub(in crate::platform) fn equipment_available(state: &Value, id: Option<Uuid>) -> Result<bool> {
     Ok(
         Active::effective(state.get("transformation"))?.is_none_or(|active| {
-            active.definition.equipment == Gear::Retained
+            matches!(active.definition.equipment, Gear::Retained | Gear::Adapted)
                 || active.definition.equipment == Gear::Chosen
                     && id.is_some_and(|id| active.worn.contains(&id))
         }),
@@ -443,7 +487,7 @@ fn begin_form(
     if source.version != 1 {
         return Err(Problem::internal());
     }
-    source.validate_worn(&selected.worn)?;
+    source.validate_gear_choices(selected)?;
     if source.excludes_shapechangers && selected.target_is_shapechanger != Some(false) {
         return Err(Problem::conflict(
             "Conferma che il bersaglio è idoneo alla trasformazione.",

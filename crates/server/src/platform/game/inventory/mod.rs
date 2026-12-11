@@ -26,6 +26,7 @@ mod item;
 mod offer;
 mod reward;
 mod secret;
+pub(in crate::platform::game) mod shape;
 mod wallet;
 
 pub(in crate::platform) use item::{Field, Item, items, owned};
