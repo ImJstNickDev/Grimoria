@@ -196,6 +196,8 @@ async fn rest_recovers_only_source_bound_health_and_ability_reductions(db: PgPoo
 async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(db: PgPool) {
     const TIMED: &str = "effect.phb-2024.fixture-rest-expiring-poison";
     const LINKED: &str = "effect.phb-2024.fixture-rest-linked-hp";
+    const LONG_TIMED: &str = "effect.phb-2024.fixture-long-rest-expiring-poison";
+    const AFTER_LONG: &str = "effect.phb-2024.fixture-rest-after-long-poison";
     let table = Table::new(&db).await;
     let character = table.character(&db, &table.player, 24).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -213,6 +215,12 @@ async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(
             }}),
         ),
         (
+            LONG_TIMED,
+            json!({"effectLifecycle":{
+                "version":1,"condition":{"kind":"poisoned","edition":"2024"},"endOnRest":"long"
+            }}),
+        ),
+        (
             LINKED,
             json!({"restReduction":{
                 "version":1,"stat":"hpMaximum","restoration":"sourceConditionEnds",
@@ -226,15 +234,22 @@ async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(
                 "blockingCondition":"poisoned","blockingEffect":{"target":TIMED}
             }}),
         ),
+        (
+            AFTER_LONG,
+            json!({"restReduction":{
+                "version":1,"stat":"hpMaximum","restoration":"longAfterSourceCondition",
+                "blockingCondition":"poisoned","blockingEffect":{"target":LONG_TIMED}
+            }}),
+        ),
     ];
     for (source, data) in &entries {
         catalog
             .entry(&db, source, "effect", 1, data.clone(), true)
             .await;
     }
-    for linked in [LINKED, BLOCKED] {
+    for (linked, cause) in [(LINKED, TIMED), (BLOCKED, TIMED), (AFTER_LONG, LONG_TIMED)] {
         sqlx::query("INSERT INTO grimoria.catalog_relations VALUES ($1,$2,'/restReduction/blockingEffect/target',$1,$3)")
-            .bind(catalog.release).bind(linked).bind(TIMED).execute(&db).await.unwrap();
+            .bind(catalog.release).bind(linked).bind(cause).execute(&db).await.unwrap();
     }
     let effects = format!("/characters/{character}/effects");
     let sheet = format!("/characters/{character}/sheet");
@@ -252,10 +267,12 @@ async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(
     let one = add(&table, &effects, effect(TIMED, &[])).await;
     let two = add(&table, &effects, effect(TIMED, &[])).await;
     let unrelated = add(&table, &effects, effect(UNRELATED, &[])).await;
+    let long = add(&table, &effects, effect(LONG_TIMED, &[])).await;
     let first = add(&table, &effects, reduction(LINKED, 3, Some(&one))).await;
     let second = add(&table, &effects, reduction(LINKED, 4, Some(&two))).await;
     let at_long_rest = add(&table, &effects, reduction(BLOCKED, 2, Some(&two))).await;
-    assert_eq!(points().await, (15, 15));
+    let next_long_rest = add(&table, &effects, reduction(AFTER_LONG, 1, Some(&long))).await;
+    assert_eq!(points().await, (14, 14));
 
     let successor = catalog.successor(&db, &table).await;
     for (source, data) in entries {
@@ -302,11 +319,11 @@ async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{reply}");
-    assert_eq!(points().await, (15, 15));
+    assert_eq!(points().await, (14, 14));
 
     let (status, reply) = post_effect(&table, &effects, json!({"kind":"end","effectId":one})).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
-    assert_eq!(points().await, (15, 18));
+    assert_eq!(points().await, (14, 17));
     let history: Value = sqlx::query_scalar(
         "SELECT details FROM grimoria.character_sheet_history
          WHERE character_id=$1 AND action='character.effect_ended' ORDER BY revision DESC LIMIT 1",
@@ -342,7 +359,7 @@ async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(
             .await,
         (StatusCode::OK, receipt)
     );
-    assert_eq!(points().await, (15, 22));
+    assert_eq!(points().await, (14, 21));
     let state: Value =
         sqlx::query_scalar("SELECT state FROM grimoria.character_sheets WHERE character_id=$1")
             .bind(character)
@@ -355,16 +372,22 @@ async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(
         .iter()
         .map(|row| row["id"].clone())
         .collect::<Vec<_>>();
-    assert_eq!(ids, vec![unrelated.clone(), at_long_rest]);
+    assert_eq!(
+        ids,
+        vec![unrelated.clone(), long, at_long_rest, next_long_rest]
+    );
     let rest = format!("/characters/{character}/rests");
     let pending = table
         .request(&table.player, Method::GET, &rest, None)
         .await
         .1;
     let changes = &pending["pending"][0]["changes"];
-    assert_eq!(changes["before"]["hitPoints"]["maximum"], 18);
-    assert_eq!(changes["after"]["hitPoints"]["maximum"], 22);
-    assert_eq!(changes["after"]["hitPoints"]["current"], 15);
+    assert_eq!(changes["before"]["hitPoints"]["maximum"], 17);
+    assert_eq!(changes["after"]["hitPoints"]["maximum"], 21);
+    assert_eq!(changes["after"]["hitPoints"]["current"], 14);
+
+    declare(&table, character, "long", None).await;
+    assert_eq!(points().await, (23, 23));
 
     declare(&table, character, "long", None).await;
     assert_eq!(points().await, (24, 24));

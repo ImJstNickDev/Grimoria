@@ -498,12 +498,12 @@ pub(in crate::platform) fn recover(
             "Conferma soltanto le riduzioni che dipendono dal luogo del riposo lungo.",
         ));
     }
-    let before = effects.len();
-    effects.retain(|effect| !super::lifecycle::ends_at_rest(effect, kind));
-    remove_without_cause(&mut effects);
     let ended: BTreeSet<_> = effects
         .iter()
         .filter_map(|effect| {
+            if super::lifecycle::ends_at_rest(effect, kind) {
+                return Some(effect.id);
+            }
             let entry = attached(effect)?;
             let eligible = match entry.profile.restoration {
                 Restoration::ShortOrLong => true,
@@ -519,8 +519,9 @@ pub(in crate::platform) fn recover(
             eligible.then_some(effect.id)
         })
         .collect();
-    if before != effects.len() || !ended.is_empty() {
+    if !ended.is_empty() {
         effects.retain(|effect| !ended.contains(&effect.id));
+        remove_without_cause(&mut effects);
         state["effects"] = json!(effects);
     }
     Ok(())
