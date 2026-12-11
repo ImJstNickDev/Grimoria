@@ -218,6 +218,56 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
             }
         }
     }
+    for (i, rule) in economy["retaliations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let path = format!("{base}/retaliations/{i}");
+        if !ids.insert(rule["id"].as_str()) {
+            report(
+                format!("{path}/id"),
+                "Identificatore di capacità duplicato nel profilo.",
+            );
+        }
+        let section = rule["section"].as_str().unwrap_or("traits");
+        let index = rule["index"].as_u64().unwrap_or_default() as usize;
+        let damage_index = rule["damageIndex"].as_u64().unwrap_or_default() as usize;
+        let source = &block[section][index];
+        if !physical_damage(source) || source["damage"].get(damage_index).is_none() {
+            report(
+                format!("{path}/damageIndex"),
+                "La rappresaglia deve indicare un dado di danno nella capacità.",
+            );
+        }
+        if rule
+            .get("requiresState")
+            .is_some_and(|state| !states.contains(&state.as_str()))
+        {
+            report(
+                format!("{path}/requiresState"),
+                "Lo stato deve essere dichiarato nel profilo.",
+            );
+        }
+        if let Some(action) = rule.get("temporaryAction")
+            && !economy["legendary"]["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|entry| {
+                    entry["id"] == *action
+                        && entry.get("temporaryHitPoints").is_some()
+                        && entry["section"] == section
+                        && entry["index"] == rule["index"]
+                })
+        {
+            report(
+                format!("{path}/temporaryAction"),
+                "I PF temporanei devono provenire dalla stessa capacità.",
+            );
+        }
+    }
     let legendary = &economy["legendary"];
     if let Some(lair) = legendary.get("lairMaximum")
         && lair.as_u64() < legendary["maximum"].as_u64()

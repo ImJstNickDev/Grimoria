@@ -52,6 +52,8 @@ Quando la scelta assegna PF temporanei fino al turno seguente, Il Dungeon Master
 
 Quando la revisione dichiara un attacco collegato, Il Dungeon Master registra il bersaglio, il d20 fisico e l’esito al tavolo. Per una capacità ad area seleziona i bersagli coinvolti, registra il totale del tiro salvezza di ciascuno e immette i danni fisici una volta. Combat verifica gli intervalli dei dadi e determina la riduzione del danno per i tiri salvezza riusciti. Il Dungeon Master vede il risultato presso il bersaglio e lo applica una sola volta attraverso la normale risoluzione dei punti ferita, con difese e condizioni per quell’esemplare o personaggio.
 
+Una rappresaglia dichiarata dalla revisione usa il profilo attivo quando Il Dungeon Master conferma il colpo. Nel dettaglio del bersaglio, applica il danno dal tiro fisico registrato. Attesta la distanza del colpo quando la fonte lo richiede e il tiro non la contiene. Per una capacità che reagisce anche al contatto, usa **Registra contatto** e seleziona chi ha toccato la creatura. La richiesta appare nel dettaglio della creatura che reagisce. Registra il totale dei suoi dadi fisici e applica il risultato dal dettaglio di chi ha innescato la rappresaglia. Combat conserva una sola risoluzione per ogni innesco e associa le richieste alla singola istanza.
+
 Un attacco con ragnatela può trattenere il bersaglio e creare una ragnatela attaccabile con la propria CA, PF e difese. Il bersaglio può spendere un’azione nel proprio turno per registrare la prova fisica di Forza. Un successo o la distruzione della ragnatela rimuove il suo effetto. Il Dungeon Master vede i dati della ragnatela. Il bersaglio vede la prova per liberarsi.
 
 ## Durata degli effetti

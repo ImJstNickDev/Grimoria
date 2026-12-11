@@ -15,13 +15,16 @@
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
 
-  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged, damageContext }: {
+  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged, damageContext, recordedAttack, evidence, evidenceReady = true }: {
     snapshot: HitPointView;
     initial?: Operation;
     subject?: string;
     recovery?: Snippet;
     reactionTarget?: ReactionTarget;
     damageContext?: DamageContextFields;
+    recordedAttack?: {critical: boolean; attackSource?: DamageProvenance['attackSource']};
+    evidence?: Snippet;
+    evidenceReady?: boolean;
     onReactionChanged?: () => void;
     busy: boolean;
     checking: boolean;
@@ -68,7 +71,7 @@
   let reactionBusy = $state(false);
   let reactionProblem = $state('');
 
-  const visibleTabs = $derived(tabs.filter(tab => snapshot.capabilities[tab.permission]));
+  const visibleTabs = $derived(tabs.filter(tab => snapshot.capabilities[tab.permission] && (!recordedAttack || tab.value === 'damage')));
   const operation = $derived(visibleTabs.some(tab => tab.value === selection) ? selection : visibleTabs[0]?.value);
   const { current, maximum, temporary } = $derived(snapshot.hitPoints);
   const activePart = $derived(parts.find(part => part.id === activeId));
@@ -95,10 +98,10 @@
       const draft = damageDraft(basis, groups, basis === 'original' && override && snapshot.capabilities.overrideDamage);
       if (!draft) return null;
       if (draft.basis === 'original' && !draft.overrideFinal && snapshot.capabilities.overrideDamage) {
-        const provenance = damageProvenance(attestations, damageContext, undefined, rangedWeaponShield);
+        const provenance = damageProvenance(attestations, damageContext, recordedAttack?.attackSource, rangedWeaponShield);
         if (Object.values(provenance).some(value => value !== undefined)) draft.provenance = provenance;
       }
-      return {...draft, ...(canRecordCritical && critical ? { critical } : {})};
+      return {...draft, critical: recordedAttack?.critical ?? (canRecordCritical && critical ? true : undefined)};
     }
     if (operation === 'heal' && hpInteger(healAmount, 1)) return { kind: 'heal', amount: healAmount };
     if (operation === 'temporary' && hpInteger(temporaryAmount, 1) && (temporary === 0 || replace !== undefined)) {
@@ -108,7 +111,7 @@
   });
 
   const result = $derived(accepted && previewMatches(accepted.input, snapshot, requested) ? accepted.reply : null);
-  const ready = $derived(!!result?.resolution && !busy && !checking && (operation !== 'damage' || incompleteCount === 0));
+  const ready = $derived(evidenceReady && !!result?.resolution && !busy && !checking && (operation !== 'damage' || incompleteCount === 0));
 
   const selectedReaction = $derived(reactionOptions.find(option => option.source.entryId === reactionChoice));
   const eligibleReaction = $derived(selectedReaction && attackHit && (
@@ -310,10 +313,12 @@
             {#if tab.value === 'damage'}
               <div class="damage-options">
                 {#if basis === 'original' && !override && snapshot.capabilities.overrideDamage}
-                  <DamageAttestations bind:value={attestations} {damageContext} shield={rangedWeaponShield}
+                  <DamageAttestations bind:value={attestations} {damageContext} fixedSource={recordedAttack?.attackSource} shield={rangedWeaponShield}
                     onSourceChanged={source => rangedWeapon = source === 'rangedWeapon'} />
                 {/if}
-                {#if canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
+                {#if evidence}{@render evidence()}{/if}
+                {#if recordedAttack?.critical}<p>Colpo critico</p>{/if}
+                {#if !recordedAttack && canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
                 {#if reactionOptions.length && basis === 'original' && !override}
                   <details>
                     <summary>Reazione prima del danno</summary>

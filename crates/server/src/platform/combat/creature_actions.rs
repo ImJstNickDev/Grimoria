@@ -5,6 +5,7 @@ use grimoria_compendium::summons::PhaseSummon;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::platform) const TEMPORARY_DURATION: &str = "creatureActionTemporaryUntilStart";
+pub(in crate::platform) const TEMPORARY_ORIGIN: &str = "creatureActionTemporaryOrigin";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,6 +190,8 @@ struct Profile {
     #[serde(default)]
     states: Vec<CreatureState>,
     phase: Option<PhaseRule>,
+    #[serde(default)]
+    retaliations: Vec<retaliations::Recipe>,
 }
 
 fn label<'a>(block: &'a Value, section: &str, index: usize) -> Option<&'a str> {
@@ -219,7 +222,10 @@ impl Profile {
         let mut indices = BTreeSet::new();
         let states: BTreeSet<_> = data.states.iter().map(|state| state.id.as_str()).collect();
         let valid = data.version == 1
-            && (!data.recharge.is_empty() || data.legendary.is_some() || data.phase.is_some())
+            && (!data.recharge.is_empty()
+                || data.legendary.is_some()
+                || data.phase.is_some()
+                || !data.retaliations.is_empty())
             && data.states.len() == states.len()
             && data.states.iter().all(|state| {
                 valid_id(&state.id)
@@ -286,6 +292,27 @@ impl Profile {
                                 choice != &action.id
                                     && legendary.actions.iter().any(|other| other.id == *choice)
                             })
+                    })
+            })
+            && data.retaliations.len() <= 32
+            && data.retaliations.iter().all(|rule| {
+                valid_id(&rule.id)
+                    && ids.insert(&rule.id)
+                    && rule.valid(block)
+                    && label(block, rule.section.key(), rule.index).is_some()
+                    && rule
+                        .requires_state
+                        .as_deref()
+                        .is_none_or(|state| states.contains(state))
+                    && rule.temporary_action.as_ref().is_none_or(|id| {
+                        data.legendary.as_ref().is_some_and(|legendary| {
+                            legendary.actions.iter().any(|action| {
+                                action.id == *id
+                                    && action.temporary_hit_points.is_some()
+                                    && action.section.key() == rule.section.key()
+                                    && action.index == rule.index
+                            })
+                        })
                     })
             })
             && data.phase.as_ref().is_none_or(|phase| {
@@ -378,6 +405,39 @@ pub(super) fn validate(member: &Value) -> Result<()> {
     Profile::read(member).map(|_| ())
 }
 
+pub(super) fn active_retaliations(member: &Value) -> Result<Vec<retaliations::Active>> {
+    if member["dead"] == true || !suppression::present(member) {
+        return Ok(Vec::new());
+    }
+    let Some(profile) = Profile::read(member)? else {
+        return Ok(Vec::new());
+    };
+    let state = State::read(member)?;
+    let block = &member["statBlock"];
+    profile
+        .retaliations
+        .into_iter()
+        .filter(|rule| {
+            state.has_state(rule.requires_state.as_deref())
+                && rule.temporary_action.as_ref().is_none_or(|id| {
+                    member[TEMPORARY_ORIGIN].as_str() == Some(id)
+                        && member["temporaryHp"].as_u64().unwrap_or_default() > 0
+                })
+        })
+        .map(|recipe| {
+            let title = label(block, recipe.section.key(), recipe.index)
+                .ok_or_else(Problem::internal)?
+                .to_owned();
+            let damage = recipe.formula(block).ok_or_else(Problem::internal)?;
+            Ok(retaliations::Active {
+                recipe,
+                title,
+                damage,
+            })
+        })
+        .collect()
+}
+
 pub(super) fn on_start(member: &mut Value) -> Result<()> {
     if member[TEMPORARY_DURATION] == true {
         member["temporaryHp"] = json!(0);
@@ -395,6 +455,7 @@ pub(super) fn on_start(member: &mut Value) -> Result<()> {
 pub(in crate::platform) fn clear_temporary_duration(member: &mut Value) {
     if let Some(fields) = member.as_object_mut() {
         fields.remove(TEMPORARY_DURATION);
+        fields.remove(TEMPORARY_ORIGIN);
     }
 }
 
@@ -543,6 +604,11 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
             "ready":remaining>0,"lastRoll":row.last_roll,"canRoll":can_roll(enc,member,&state,action,row),
             "canUse":active && can_record_recharge(member,action)? && remaining>0 && has_payment && state.has_state(action.requires_state.as_deref())}))
     }).collect::<Result<_>>()?;
+    let retaliation_needs_distance = profile
+        .retaliations
+        .iter()
+        .any(|rule| rule.needs_distance());
+    let has_retaliation = !profile.retaliations.is_empty();
     let legendary = profile.legendary.map(|legendary| {
         let maximum = legendary.maximum(state.in_lair);
         let window = legendary_window(enc, participant);
@@ -574,9 +640,13 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         "active":state.phase_active,"used":state.phase_used,"elapsedMinutes":state.phase_minutes,
         "maximumMinutes":rule.maximum_minutes,"recovery":rule.recovery,"summon":summon})
     });
+    let retaliation = active_retaliations(member)?;
     Ok(Some(
         json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary,
-        "states":states,"phase":phase}),
+        "states":states,"phase":phase,"canAttestContact":active && retaliation.iter().any(|rule|rule.recipe.takes_contact()),
+        "contactNeedsDistance":retaliation.iter().any(|rule|rule.recipe.takes_contact() && rule.recipe.needs_distance()),
+        "retaliationNeedsDistance":retaliation_needs_distance,
+        "retaliationCanUseMeleeHit":has_retaliation}),
     ))
 }
 
@@ -871,6 +941,7 @@ pub(super) async fn apply(
                         rules::grant_creature_temporary(member, amount, replace_temporary)?;
                     if takes_award {
                         member[TEMPORARY_DURATION] = json!(true);
+                        member[TEMPORARY_ORIGIN] = json!(&action_id);
                     }
                     Some(change)
                 }

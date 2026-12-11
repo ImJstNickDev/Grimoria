@@ -90,6 +90,8 @@ pub(super) fn condition_names(participant: &Value) -> Vec<String> {
 struct HealthInput {
     cast_result: Option<crate::platform::game::CastResultLink>,
     creature_action_result_id: Option<Uuid>,
+    attack_roll: Option<super::retaliations::NarrativeAttack>,
+    within_five_feet: Option<bool>,
     participant_id: Uuid,
     operation: Value,
 }
@@ -219,17 +221,25 @@ pub(super) async fn command(
         }
         "creatureHp" => {
             let input: HealthInput = decode(payload)?;
-            let participant =
-                &mut participants[participant_index(participants, input.participant_id)?];
-            if !super::suppression::present(participant) {
+            let index = participant_index(participants, input.participant_id)?;
+            if !super::suppression::present(&participants[index]) {
                 return Err(Problem::conflict("La creatura è temporaneamente assente."));
             }
             let mut operation = health::decode(input.operation)?;
-            if let Some(result_id) = input.creature_action_result_id {
-                if input.cast_result.is_some() {
-                    return Err(Problem::bad("Collega una sola fonte del danno."));
-                }
-                super::creature_action_results::register(
+            if [
+                input.cast_result.is_some(),
+                input.attack_roll.is_some(),
+                input.creature_action_result_id.is_some(),
+            ]
+            .into_iter()
+            .filter(|linked| *linked)
+            .count()
+                > 1
+            {
+                return Err(Problem::bad("Collega una sola fonte del danno."));
+            }
+            let origin = if let Some(result_id) = input.creature_action_result_id {
+                let result = super::creature_action_results::register(
                     tx,
                     context.campaign,
                     Some(context.session),
@@ -243,8 +253,49 @@ pub(super) async fn command(
                     context.command_id.ok_or_else(Problem::internal)?,
                 )
                 .await?;
+                Some(super::retaliations::Origin::creature(
+                    result_id,
+                    result,
+                    input.within_five_feet,
+                )?)
+            } else if let Some(link) = input.attack_roll {
+                Some(
+                    super::retaliations::narrative_hit(
+                        tx,
+                        context,
+                        participants,
+                        input.participant_id,
+                        link,
+                        input.within_five_feet,
+                        &mut operation,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
+            if input.within_five_feet.is_some()
+                && !origin
+                    .as_ref()
+                    .is_some_and(super::retaliations::Origin::is_attack)
+            {
+                return Err(Problem::bad("La distanza richiede un attacco registrato."));
             }
+            let participant = &mut participants[index];
             let mut outcome = health::apply(participant, &operation)?;
+            if let Some(origin) = origin {
+                let queued = super::retaliations::open(
+                    tx,
+                    context,
+                    input.participant_id,
+                    origin,
+                    &outcome["after"]["parts"],
+                )
+                .await?;
+                if !queued.is_empty() {
+                    outcome["after"]["retaliations"] = json!(queued);
+                }
+            }
             if let Some(link) = &input.cast_result {
                 let recipient = crate::platform::game::HealthRecipient::Creature {
                     participant: input.participant_id,

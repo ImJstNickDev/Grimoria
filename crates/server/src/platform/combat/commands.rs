@@ -79,6 +79,14 @@ pub(super) async fn apply(
         "creatureAction" => {
             detail = creature_actions::apply(tx, scope, s, p.clone()).await?;
         }
+        "attestCreatureContact" | "resolveRetaliation" => {
+            let context = s.context(scope);
+            detail = if kind == "attestCreatureContact" {
+                retaliations::contact(tx, &context, s, p.clone()).await?
+            } else {
+                retaliations::resolve(tx, &context, s, p.clone()).await?
+            };
+        }
         "escapeCreatureWeb" | "damageCreatureWeb" => {
             detail = webs::command(tx, scope, s, kind, p.clone()).await?;
         }

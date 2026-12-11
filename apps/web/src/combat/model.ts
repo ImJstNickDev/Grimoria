@@ -99,9 +99,18 @@ export type CreatureWeb = {id: string; escapeDc: number; armorClass?: number; hi
   immunities?: CreatureDamageType[]; vulnerabilities?: CreatureDamageType[]};
 export type CreatureActionDamage = {id: string; actionId: string; targetId: string; sourceId: string; critical: boolean;
   attackMode: 'melee' | 'ranged' | null;
+  withinFiveFeet?: boolean | null;
+  title?: string | null;
   attackSource: CreatureAttackSource | 'notAttack';
   damage: {type: CreatureDamageType; amount: number}[]};
+export type CreatureRetaliation = {id: string; sourceId: string; targetId: string; title: string; damage: CreatureDamageDice};
+export type RetaliationAttackRoll = {rollId: string; revision: number; attackerId: string; targetId: string; label: string;
+  critical: boolean; attackSource: CreatureAttackSource | null; withinFiveFeet: boolean | null};
 export type CreatureActionView = {
+  canAttestContact?: boolean;
+  contactNeedsDistance?: boolean;
+  retaliationNeedsDistance?: boolean;
+  retaliationCanUseMeleeHit?: boolean;
   visit: number | null;
   recharge: { id: string; name: string; minimum: number | null; maximum: number; remaining: number;
     recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null;
@@ -189,6 +198,8 @@ export type Encounter = {
   legendaryWindow?: { id: string; participantId: string; name?: string } | null;
   suppressionSources?: SuppressionSource[];
   creatureActionDamage?: CreatureActionDamage[];
+  retaliations?: CreatureRetaliation[];
+  retaliationAttackRolls?: RetaliationAttackRoll[];
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

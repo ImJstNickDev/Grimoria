@@ -1,5 +1,5 @@
 //! Recorded physical results that the normal HP command can apply once.
-use super::{Stored, Tx, model::uid, rules};
+use super::{Stored, Tx, model::uid, retaliations, rules};
 use crate::platform::{
     Problem, Result,
     game::{
@@ -59,6 +59,7 @@ pub(super) struct PhysicalAttack {
     target_participant_id: Uuid,
     natural: u8,
     hit: bool,
+    within_five_feet: Option<bool>,
     #[serde(default)]
     critical: bool,
     #[serde(default)]
@@ -88,16 +89,24 @@ struct Dice {
     bonus: i16,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Formula {
+pub(super) struct Formula {
     #[serde(rename = "type")]
-    kind: DamageType,
+    pub(super) kind: DamageType,
     dice: Dice,
 }
 
 impl Formula {
-    fn parse(action: &Value) -> Option<Vec<Self>> {
+    pub(super) fn accepts(&self, amount: u32, critical: bool) -> bool {
+        let dice = i32::from(self.dice.count) * if critical { 2 } else { 1 };
+        let bonus = i32::from(self.dice.bonus);
+        let minimum = (dice + bonus).max(0) as u32;
+        let maximum = (dice * i32::from(self.dice.sides) + bonus).max(0) as u32;
+        (minimum..=maximum).contains(&amount)
+    }
+
+    pub(super) fn parse(action: &Value) -> Option<Vec<Self>> {
         let parts = action["damage"].as_array()?;
         if parts.is_empty() || parts.len() > 16 {
             return None;
@@ -130,11 +139,7 @@ fn original_amounts(formula: Vec<Formula>, totals: &[u32], critical: bool) -> Re
     }
     let mut totals_by_type = BTreeMap::<DamageType, u32>::new();
     for (part, amount) in formula.into_iter().zip(totals.iter().copied()) {
-        let dice = i32::from(part.dice.count) * if critical { 2 } else { 1 };
-        let bonus = i32::from(part.dice.bonus);
-        let minimum = (dice + bonus).max(0) as u32;
-        let maximum = (dice * i32::from(part.dice.sides) + bonus).max(0) as u32;
-        if !(minimum..=maximum).contains(&amount) {
+        if !part.accepts(amount, critical) {
             return Err(Problem::bad(
                 "Il totale fisico è fuori dall’intervallo dei dadi della fonte.",
             ));
@@ -213,17 +218,19 @@ async fn insert(
     critical: bool,
     mode: Option<AttackMode>,
     attack_source: AttackSource,
+    within_five_feet: Option<bool>,
+    witness: Option<retaliations::Witness>,
     damage: &[Damage],
 ) -> Result<Uuid> {
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO grimoria.combat_creature_action_results
-        (id,encounter_id,source_participant_id,target_participant_id,target_character_id,action_id,damage,critical,attack_mode,attack_source)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        (id,encounter_id,source_participant_id,target_participant_id,target_character_id,action_id,damage,critical,attack_mode,attack_source,within_five_feet,retaliation_witness)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
         .bind(id).bind(encounter).bind(source)
         .bind(uid(target,"id").ok_or_else(Problem::internal)?)
         .bind(uid(target,"characterId")).bind(action).bind(json!(damage)).bind(critical)
         .bind(mode.map(|mode| match mode { AttackMode::Melee => "melee", AttackMode::Ranged => "ranged" }))
-        .bind(sqlx::types::Json(attack_source))
+        .bind(sqlx::types::Json(attack_source)).bind(within_five_feet).bind(witness.map(sqlx::types::Json))
         .execute(&mut **tx).await?;
     Ok(id)
 }
@@ -259,6 +266,11 @@ pub(super) async fn attack(
     let (result, damage) = if roll.hit {
         let formula = Formula::parse(rule).ok_or_else(Problem::internal)?;
         let damage = original_amounts(formula, &roll.damage, critical)?;
+        let witness = if context.running && definition.mode == AttackMode::Melee {
+            retaliations::witness(context.frontier, target)?
+        } else {
+            None
+        };
         let id = insert(
             tx,
             context.encounter,
@@ -268,6 +280,8 @@ pub(super) async fn attack(
             critical,
             Some(definition.mode),
             definition.source,
+            roll.within_five_feet,
+            witness,
             &damage,
         )
         .await?;
@@ -338,6 +352,8 @@ pub(super) async fn saving_throws(
                         false,
                         None,
                         AttackSource::NotAttack,
+                        None,
+                        None,
                         &damage,
                     )
                     .await?,
@@ -352,8 +368,44 @@ pub(super) async fn saving_throws(
     Ok(json!({"ability":definition.ability,"dc":definition.dc,"results":results}))
 }
 
+pub(super) async fn consequence(
+    tx: &mut Tx<'_>,
+    encounter: Uuid,
+    source: Uuid,
+    target: &Value,
+    action: &str,
+    kind: DamageType,
+    amount: u32,
+) -> Result<Uuid> {
+    insert(
+        tx,
+        encounter,
+        source,
+        target,
+        action,
+        false,
+        None,
+        AttackSource::NotAttack,
+        None,
+        None,
+        &[Damage { kind, amount }],
+    )
+    .await
+}
+
+pub(in crate::platform) struct AppliedAttack {
+    pub(super) attacker: Uuid,
+    pub(super) mode: Option<AttackMode>,
+    pub(super) within_five_feet: Option<bool>,
+    pub(super) witness: Option<retaliations::Witness>,
+}
+
 #[derive(sqlx::FromRow)]
 struct StoredResult {
+    source_participant_id: Uuid,
+    attack_mode: Option<String>,
+    within_five_feet: Option<bool>,
+    retaliation_witness: Option<sqlx::types::Json<retaliations::Witness>>,
     damage: Value,
     critical: bool,
     attack_source: sqlx::types::Json<AttackSource>,
@@ -374,7 +426,7 @@ pub(in crate::platform) async fn register(
     recipient: Recipient,
     operation: &mut Operation,
     command: Uuid,
-) -> Result<()> {
+) -> Result<AppliedAttack> {
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
@@ -387,7 +439,7 @@ pub(in crate::platform) async fn register(
         } => (None, Some(encounter), Some(participant)),
     };
     let result: StoredResult = sqlx::query_as(
-        "SELECT r.damage,r.critical,r.attack_source,r.applied_command_id
+        "SELECT r.damage,r.critical,r.attack_source,r.applied_command_id,r.source_participant_id,r.attack_mode,r.within_five_feet,r.retaliation_witness
          FROM grimoria.combat_creature_action_results r
          JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
          WHERE r.id=$1 AND e.campaign_id=$2 AND e.session_id=$3 AND e.ended_at IS NULL
@@ -445,7 +497,16 @@ pub(in crate::platform) async fn register(
     if character.is_some() {
         crate::platform::events::changed_for_dms(tx, campaign, "combat.changed").await?;
     }
-    Ok(())
+    Ok(AppliedAttack {
+        attacker: result.source_participant_id,
+        mode: match result.attack_mode.as_deref() {
+            Some("melee") => Some(AttackMode::Melee),
+            Some("ranged") => Some(AttackMode::Ranged),
+            _ => None,
+        },
+        within_five_feet: result.within_five_feet,
+        witness: result.retaliation_witness.map(|witness| witness.0),
+    })
 }
 
 fn same_damage(parts: &[PartInput], expected: &[Damage]) -> bool {
@@ -466,8 +527,9 @@ pub(super) async fn pending(tx: &mut Tx<'_>, encounter: Uuid) -> Result<Vec<Valu
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id',r.id,'actionId',r.action_id,'targetId',r.target_participant_id,
                 'sourceId',r.source_participant_id,'critical',r.critical,'damage',r.damage,'attackMode',r.attack_mode,
-                'attackSource',r.attack_source)
+                'attackSource',r.attack_source,'withinFiveFeet',r.within_five_feet,'title',retaliation.title)
          FROM grimoria.combat_creature_action_results r JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
+         LEFT JOIN grimoria.combat_creature_retaliations retaliation ON retaliation.damage_result_id=r.id
          WHERE r.encounter_id=$1 AND e.ended_at IS NULL AND r.applied_command_id IS NULL
            AND EXISTS (SELECT FROM jsonb_array_elements(e.state->'participants') p
                WHERE p->>'id'=r.target_participant_id::text)

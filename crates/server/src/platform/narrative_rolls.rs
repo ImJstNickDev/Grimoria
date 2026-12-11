@@ -999,6 +999,12 @@ async fn change(
     if (input.action == "resolveEffectSave" || substitute) && actor.is_dm {
         game::concentration::lock(&mut tx, campaign).await?;
     }
+    let retaliation_witness =
+        if actor.is_dm && input.action == "resolveAttack" && input.attack_hit == Some(true) {
+            super::combat::confirmed_narrative_hit(&mut tx, campaign, id, character).await?
+        } else {
+            None
+        };
     let concentration = game::concentration::lock_roll(&mut tx, campaign, id, character).await?;
     let encounter = super::combat::lock_roll(&mut tx, campaign, id).await?;
     let turn = if let Some(selected) = input.substitution.as_ref() {
@@ -1127,8 +1133,8 @@ async fn change(
         }
         let (outcome, cause) =
             physical_attack::outcome(hit, attack_critical_on_hit, declared_critical);
-        sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=$3,attack_critical_cause=$4,revision=revision+1 WHERE roll_id=$1 AND character_id=$2")
-            .bind(id).bind(character).bind(outcome).bind(cause).execute(&mut *tx).await?;
+        sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=$3,attack_critical_cause=$4,retaliation_witness=$5,revision=revision+1 WHERE roll_id=$1 AND character_id=$2")
+            .bind(id).bind(character).bind(outcome).bind(cause).bind(retaliation_witness).execute(&mut *tx).await?;
         let mut done = json!({"id":id,"revision":revision+1,"attackOutcome":outcome});
         if let Some(cause) = cause {
             done["attackCriticalCause"] = json!(cause);
@@ -1368,7 +1374,7 @@ async fn change(
             .bind(id).bind(character).bind(effective).bind(help).execute(&mut *tx).await?;
     }
     if attack && attack_outcome.is_some() {
-        sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=NULL,attack_critical_cause=NULL WHERE roll_id=$1 AND character_id=$2")
+        sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=NULL,attack_critical_cause=NULL,retaliation_witness=NULL WHERE roll_id=$1 AND character_id=$2")
             .bind(id).bind(character).execute(&mut *tx).await?;
     }
     if input.action == "cancel"

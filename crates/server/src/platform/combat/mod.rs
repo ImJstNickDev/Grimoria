@@ -12,6 +12,8 @@ mod library;
 pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
 mod projection;
+mod retaliations;
+pub(in crate::platform) use retaliations::confirmed_narrative_hit;
 mod rules;
 mod spell_effects;
 mod summons;

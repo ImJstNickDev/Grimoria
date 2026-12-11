@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { type Person } from '../campaigns/api';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
@@ -78,6 +78,13 @@
     && !encounter.participants.some(participant => participant.characterId === person.activeCharacterId)));
   const controllers = $derived(encounter.participants.filter(participant => !!participant.characterId));
   const canRequest = $derived(!running && encounter.participants.some(participant => !!participant.characterId));
+
+  $effect(() => {
+    void rollsRevision;
+    if (untrack(() => encounter.participants.some(row => row.creatureActions?.retaliationCanUseMeleeHit))) {
+      void session.refresh(true);
+    }
+  });
 
   $effect(() => {
     const source = sourceEncounterId;
