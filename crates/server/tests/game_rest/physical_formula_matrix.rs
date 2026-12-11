@@ -212,6 +212,17 @@ fn test_roll(case: &Case, rank: u32, char_level: u32) -> Value {
     json!({"kind":case.formula["kind"],"count":expected["count"],"sides":expected["sides"],"bonus":bonus})
 }
 
+fn test_limit(case: &Case, rank: u32, char_level: u32) -> Option<Value> {
+    let limit = case.target_limit.as_ref()?;
+    let at = if limit["scale"] == "characterLevel" {
+        char_level
+    } else {
+        rank
+    };
+    let maximum = &effective_at(&limit["steps"], at)["maximum"];
+    Some(json!({"kind":limit["kind"],"maximum":maximum}))
+}
+
 fn command(table: &Table, context: &Value, revision: Value, operation: Value) -> Value {
     json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":revision,
         "expectedSessionId":table.session,"expectedMembershipEpoch":context["membershipEpoch"],"operation":operation})
@@ -265,19 +276,9 @@ async fn case_rank(
     assert_eq!(preview["ready"], true, "{id} rank {rank}: {preview}");
     assert_eq!(preview["option"]["formula"], expected, "{id} rank {rank}");
     let mut maximum = None;
-    if let Some(limit) = &case.target_limit {
-        let at = if limit["scale"] == "characterLevel" {
-            char_level
-        } else {
-            rank
-        };
-        let cap = effective_at(&limit["steps"], at)["maximum"]
-            .as_u64()
-            .unwrap();
-        assert_eq!(
-            preview["option"]["targetLimit"]["maximum"], cap,
-            "{id} rank {rank}"
-        );
+    if let Some(limit) = test_limit(case, rank, char_level) {
+        let cap = limit["maximum"].as_u64().unwrap();
+        assert_eq!(preview["option"]["targetLimit"], limit, "{id} rank {rank}");
         let mut too_many = selection.clone();
         too_many["targets"] = json!((0..=cap).map(|candidate| json!({"kind":"description","text":format!("Bersaglio {candidate}")})).collect::<Vec<_>>());
         assert_eq!(
@@ -544,6 +545,11 @@ async fn physical_formula_matrix_checks_exact_imports_through_cast_and_health(db
                     assert_eq!(
                         option["formula"],
                         test_roll(case, rank, char_level),
+                        "{entry} rank {rank}"
+                    );
+                    assert_eq!(
+                        option["targetLimit"],
+                        test_limit(case, rank, char_level).unwrap_or(Value::Null),
                         "{entry} rank {rank}"
                     );
                 }
