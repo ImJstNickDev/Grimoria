@@ -285,7 +285,7 @@ pub(super) async fn return_creature(
     }
     if uid(&creature, "summonId").is_some() {
         return Err(Problem::conflict(
-            "Questa evocazione è terminata con l’incontro.",
+            "Riprendi una creatura evocata dal pannello Evocazioni.",
         ));
     }
     crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &creature).await?;
@@ -297,20 +297,12 @@ pub(super) async fn return_creature(
             "Questa partecipazione è già stata ripresa. Seleziona l’ultimo incontro della creatura.",
         ));
     }
-    rules::new_encounter(&mut creature)?;
     let row = Uuid::new_v4();
     let name = creature["name"]
         .as_str()
         .ok_or_else(Problem::missing)?
         .to_owned();
-    creature["rowId"] = json!(row);
-    creature["visibility"] = json!(Visibility::default());
-    creature["presentationId"] = json!(Uuid::new_v4());
-    creature["controller"] = Value::Null;
-    creature
-        .as_object_mut()
-        .ok_or_else(Problem::missing)?
-        .remove("lastObservedHealth");
+    reset_returning_creature(&mut creature, row, None)?;
     current.enc.rows.push(Row {
         id: row,
         name,
@@ -321,5 +313,22 @@ pub(super) async fn return_creature(
         .await?;
     current.enc.participants.push(creature);
     super::spell_effects::reconcile(tx, scope.campaign, current).await?;
+    Ok(())
+}
+
+pub(super) fn reset_returning_creature(
+    creature: &mut Value,
+    row: Uuid,
+    controller: Option<Uuid>,
+) -> Result<()> {
+    rules::new_encounter(creature)?;
+    creature["rowId"] = json!(row);
+    creature["visibility"] = json!(Visibility::default());
+    creature["presentationId"] = json!(Uuid::new_v4());
+    creature["controller"] = json!(controller);
+    creature
+        .as_object_mut()
+        .ok_or_else(Problem::missing)?
+        .remove("lastObservedHealth");
     Ok(())
 }

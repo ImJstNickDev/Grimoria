@@ -365,6 +365,9 @@ async fn command(
             | "conclude"
             | "magicSuppression"
             | "summon"
+            | "summonPhase"
+            | "restoreSummon"
+            | "endParkedSummon"
             | "dismissSummon"
             | "expireSummon"
             | "creatureHp"
@@ -387,6 +390,12 @@ async fn command(
     }
     let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
     let new = c.kind == "startEncounter";
+    let parked_end = c.kind == "endParkedSummon";
+    if parked_end && (c.encounter_id.is_some() || c.expected_revision != 0) {
+        return Err(Problem::bad(
+            "La cessazione dell’evocazione in pausa appartiene alla campagna.",
+        ));
+    }
     if new {
         // Serialize the empty-to-active transition while retaining the platform campaign lease.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,58))")
@@ -394,7 +403,7 @@ async fn command(
             .execute(&mut *tx)
             .await?;
     }
-    let mut stored = if library || new {
+    let mut stored = if library || new || parked_end {
         None
     } else {
         let id = c
@@ -426,7 +435,25 @@ async fn command(
         return Ok(Json(done));
     }
     runtime_timing::command("authorized", c.command_id, None);
-    let outcome = if library {
+    let outcome = if parked_end {
+        let detail = summons::end_parked(&mut tx, &scope, &c.payload).await?;
+        game::record_event(
+            &mut tx,
+            campaign,
+            &actor,
+            game::GameEvent {
+                kind: "combat.command",
+                session_id: session,
+                character_id: None,
+                command_id: Some(c.command_id),
+                before: Value::Null,
+                after: json!({"operation":"endParkedSummon","summon":detail,"_dmDetails":true}),
+                disclosure: None,
+            },
+        )
+        .await?;
+        detail
+    } else if library {
         let result = library::save(&mut tx, campaign, &actor, &c).await?;
         game::record_event(
             &mut tx,

@@ -79,12 +79,43 @@ pub struct Definition {
     pub ends_at_zero: bool,
     #[serde(default)]
     pub ends_on_death: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persists_between_encounters: bool,
     pub duration_minutes: Option<u32>,
     pub dismiss_action: Option<Action>,
     pub concentration_end: Option<ConcentrationEnd>,
     pub item_activation: Option<ItemActivation>,
     #[serde(default)]
     pub variations: Variations,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PhaseSummon {
+    pub stat_block: EntryRef,
+    pub range_feet: u32,
+    pub variants: Vec<PhaseSummonVariant>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PhaseSummonVariant {
+    pub name: String,
+    pub action_index: usize,
+}
+
+impl PhaseSummon {
+    pub fn valid(&self) -> bool {
+        let mut indexes = std::collections::BTreeSet::new();
+        (1..=6).contains(&self.variants.len())
+            && self.range_feet <= 52800
+            && self.variants.iter().all(|variant| {
+                indexes.insert(variant.action_index)
+                    && variant.action_index <= 255
+                    && (1..=100).contains(&variant.name.trim().chars().count())
+                    && !variant.name.chars().any(char::is_control)
+            })
+    }
 }
 
 impl Definition {

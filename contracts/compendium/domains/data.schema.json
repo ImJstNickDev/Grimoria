@@ -940,6 +940,26 @@
               "minimum": 1,
               "maximum": 1440
             },
+            "summon": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "statBlock": {"$ref": "#/$defs/summon/properties/statBlock"},
+                "rangeFeet": {"type": "integer", "minimum": 0, "maximum": 52800},
+                "variants": {
+                  "type": "array", "minItems": 1, "maxItems": 6,
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "properties": {
+                      "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                      "actionIndex": {"type": "integer", "minimum": 0, "maximum": 255}
+                    },
+                    "required": ["name", "actionIndex"]
+                  }
+                }
+              },
+              "required": ["statBlock", "rangeFeet", "variants"]
+            },
             "recovery": {
               "enum": [
                 "shortRest",
@@ -5168,6 +5188,9 @@
             "type": "boolean"
           },
           "endsOnDeath": {
+            "type": "boolean"
+          },
+          "persistsBetweenEncounters": {
             "type": "boolean"
           },
           "durationMinutes": {

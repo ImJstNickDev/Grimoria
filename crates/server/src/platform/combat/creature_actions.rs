@@ -1,6 +1,7 @@
 //! Resource availability pinned to a creature's stat block and encounter instance.
 use super::{model::*, *};
 use game::effects::combat::{Edit, Effects};
+use grimoria_compendium::summons::PhaseSummon;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::platform) const TEMPORARY_DURATION: &str = "creatureActionTemporaryUntilStart";
@@ -105,6 +106,7 @@ struct PhaseRule {
     recharge: Vec<String>,
     maximum_minutes: Option<u16>,
     recovery: Recovery,
+    summon: Option<PhaseSummon>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -281,6 +283,7 @@ impl Profile {
                         .is_none_or(|minutes| (1..=1440).contains(&minutes))
                     && phase.trait_index <= 255
                     && label(block, "traits", phase.trait_index).is_some()
+                    && phase.summon.as_ref().is_none_or(PhaseSummon::valid)
                     && phase
                         .recharge
                         .iter()
@@ -338,6 +341,7 @@ struct State {
     phase_used: bool,
     phase_active: bool,
     phase_minutes: u16,
+    phase_summon_pending: bool,
 }
 
 impl State {
@@ -543,9 +547,16 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         json!({"id":rule.id,"label":rule.label,"active":state.active_states.contains(&rule.id)})
     }).collect();
     let phase = profile.phase.map(|rule| {
+        let summon = rule
+            .summon
+            .filter(|_| state.phase_summon_pending)
+            .map(|summon| {
+                json!({"rangeFeet":summon.range_feet,
+                "names":summon.variants.into_iter().map(|variant|variant.name).collect::<Vec<_>>()})
+            });
         json!({"name":label(block,"traits",rule.trait_index),
         "active":state.phase_active,"used":state.phase_used,"elapsedMinutes":state.phase_minutes,
-        "maximumMinutes":rule.maximum_minutes,"recovery":rule.recovery})
+        "maximumMinutes":rule.maximum_minutes,"recovery":rule.recovery,"summon":summon})
     });
     Ok(Some(
         json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary,
@@ -888,6 +899,7 @@ pub(super) async fn apply(
                 state.phase_used = false;
                 state.phase_active = false;
                 state.phase_minutes = 0;
+                state.phase_summon_pending = false;
             }
             if recovered.is_empty() && !phase_recovered {
                 return Err(unavailable());
@@ -1020,7 +1032,8 @@ pub(super) fn phase_at_zero(
     }
     Ok(Some(
         json!({"name":label(&member["statBlock"],"traits",phase.trait_index),
-        "restoredHp":phase.restored_hp.min(maximum),"recharged":phase.recharge}),
+        "restoredHp":phase.restored_hp.min(maximum),"recharged":phase.recharge,
+        "summonPending":phase.summon.is_some()}),
     ))
 }
 
@@ -1029,6 +1042,7 @@ pub(super) fn start_phase(member: &mut Value, transition: &Value) -> Result<()> 
     state.phase_used = true;
     state.phase_active = true;
     state.phase_minutes = 0;
+    state.phase_summon_pending = transition["summonPending"] == true;
     for id in transition["recharged"]
         .as_array()
         .into_iter()
@@ -1039,6 +1053,20 @@ pub(super) fn start_phase(member: &mut Value, transition: &Value) -> Result<()> 
     }
     state.store(member);
     Ok(())
+}
+
+pub(super) fn take_phase_summon(member: &mut Value) -> Result<PhaseSummon> {
+    let mut state = State::read(member)?;
+    if !state.phase_summon_pending || !state.phase_active || dead(member) {
+        return Err(unavailable());
+    }
+    let summon = Profile::read(member)?
+        .and_then(|profile| profile.phase)
+        .and_then(|phase| phase.summon)
+        .ok_or_else(unavailable)?;
+    state.phase_summon_pending = false;
+    state.store(member);
+    Ok(summon)
 }
 
 fn correction_reason(reason: &str) -> Result<&str> {

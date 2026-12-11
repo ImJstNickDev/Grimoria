@@ -19,6 +19,7 @@
     | { kind: 'correctLegendary'; name: string }
     | { kind: 'setLair'; name: string };
   let dialog = $state<Dialog>();
+  let phasePlacements = $state<{ position: string; distanceFeet: number | undefined; unoccupied: boolean }[]>();
   let revision = $state<number>();
   let face = $state<number>();
   let remaining = $state<number>();
@@ -35,6 +36,13 @@
   const spentWindow = $derived(actions.legendary?.spentWindowId);
   const usedOptions = $derived(actions.legendary?.actions.filter(row => row.usedThisCycle) ?? []);
   const writing = $derived(session.busy || session.uncertain);
+  const phaseSummon = $derived(actions.phase?.summon);
+
+  async function summonPhase(event: SubmitEvent) {
+    event.preventDefault();
+    if (!phasePlacements) return;
+    if (await session.command('summonPhase', { participantId, placements: phasePlacements })) phasePlacements = undefined;
+  }
 
   function open(next: Dialog) {
     revision = session.view?.active?.revision;
@@ -140,7 +148,31 @@
       <button type="button" class="shell-button" disabled={writing}
         onclick={() => open({ kind: 'recordPhaseTime', name: 'Tempo trascorso dall’inizio della fase' })}>Registra tempo trascorso</button>
     {/if}
+    {#if phaseSummon}
+      <button type="button" class="shell-button" disabled={writing}
+        onclick={() => { phasePlacements = phaseSummon.names.map(() => ({ position: '', distanceFeet: undefined, unoccupied: false })); }}>
+        Colloca le creature evocate
+      </button>
+    {/if}
   </section>
+{/if}
+{#if phasePlacements && phaseSummon}
+  <CompanionDialog title="Evocazioni della fase" busy={session.busy} onclose={() => phasePlacements = undefined}>
+    <form class="cb-form" onsubmit={summonPhase}>
+      {#each phasePlacements as placement, index}
+        <fieldset>
+          <legend>{phaseSummon.names[index]}</legend>
+          <label class="shell-field">Posizione <input bind:value={placement.position} maxlength="240" required /></label>
+          <label class="shell-field">Distanza in piedi
+            <input type="number" min="0" max={phaseSummon.rangeFeet} bind:value={placement.distanceFeet} required />
+          </label>
+          <label><input type="checkbox" bind:checked={placement.unoccupied} required /> Lo spazio è libero</label>
+        </fieldset>
+      {/each}
+      <button type="submit" class="shell-button shell-primary" disabled={writing}>Evoca</button>
+      <CombatCommandStatus {session} />
+    </form>
+  </CompanionDialog>
 {/if}
 {#each actions.states as state (state.id)}
   <button type="button" class="shell-button" disabled={writing} aria-pressed={state.active}

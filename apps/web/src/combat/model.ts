@@ -96,7 +96,7 @@ export type CreatureActionView = {
   } | null;
   states: { id: string; label: string; active: boolean }[];
   phase: { name: string; active: boolean; used: boolean; elapsedMinutes: number; maximumMinutes: number | null;
-    recovery: CreatureRecovery } | null;
+    recovery: CreatureRecovery; summon?: { rangeFeet: number; names: string[] } | null } | null;
 };
 export type HelpScope = { kind: 'task'; task: string } | { kind: 'skill'; stat: string }
   | { kind: 'tool'; tool: string } | { kind: 'attack'; target: string };

@@ -109,8 +109,10 @@ pub(super) async fn apply(
             let id = required(p, "participantId")?;
             let previous = uid(s.enc.participant(id)?, "controller");
             assign_controller(tx, scope, s, p).await?;
-            if previous != uid(s.enc.participant(id)?, "controller") {
+            let controller = uid(s.enc.participant(id)?, "controller");
+            if previous != controller {
                 creature_focus::retire_checks(tx, scope.campaign, s.enc.id, id, None).await?;
+                summons::phase_control(tx, scope, s, id, controller).await?;
             }
             detail = json!({"controller":p["controller"]});
         }
@@ -127,6 +129,8 @@ pub(super) async fn apply(
             library::add_creatures(tx, scope.campaign, scope.actor, &mut s.enc, seeds).await?;
         }
         "summon" => detail = summons::create(tx, scope, s, p).await?,
+        "summonPhase" => detail = summons::create_phase(tx, scope, s, p).await?,
+        "restoreSummon" => detail = summons::restore(tx, scope, s, p).await?,
         "attestSummonProperty" | "recoverSummon" => {
             detail = summons::item_change(tx, scope, s, kind, p).await?;
         }
@@ -188,6 +192,7 @@ pub(super) async fn apply(
                         }
                     }
                 }
+                summons::phase_control(tx, scope, s, pid, None).await?;
                 s.enc.participants.retain(|v| uid(v, "id") != Some(pid));
                 help::remove(&mut s.enc, pid);
             }
@@ -211,6 +216,16 @@ pub(super) async fn apply(
                     .iter_mut()
                     .find(|v| uid(v, "id") == Some(pid))
                     .unwrap()["rowId"] = json!(target);
+                for follower in &mut s.enc.participants {
+                    if uid(follower, "initiativeFollows").is_some()
+                        && (uid(follower, "summonCreatorParticipant") == Some(pid)
+                            || uid(&member, "characterId")
+                                .is_some_and(|id| uid(follower, "summoner") == Some(id)))
+                    {
+                        follower["initiativeFollows"] = json!(target);
+                    }
+                }
+                summons::order_followers(&mut s.enc);
             }
             detail = json!({"participantId":pid,"name":member["name"]});
         }
@@ -406,6 +421,11 @@ async fn assign_controller(
     if creature["kind"] == "character" {
         return Err(Problem::bad(
             "Il controllo del personaggio proviene dalla campagna.",
+        ));
+    }
+    if uid(creature, "summonCreatorParticipant").is_some() {
+        return Err(Problem::conflict(
+            "Il controllo dipende dalla creatura che ha evocato il servitore.",
         ));
     }
     if uid(creature, "summonId").is_some()

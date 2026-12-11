@@ -39,9 +39,12 @@ export type SummonItem = SummonSource & {
   propertyPresent: boolean;
 };
 export type SummonCast = SummonSource & { castId: string; castRevision: number };
+export type ParkedSummon = Pick<SummonSource, 'characterId' | 'name' | 'initiative'> & {
+  summonId: string; remainingRounds: number | null; canDismiss: boolean; endsAtZero: boolean; endsOnDeath: boolean;
+};
 
 export function readSummons(campaignId: string, signal: AbortSignal) {
-  return api<{ items: SummonItem[]; casts: SummonCast[] }>(`${combatPath(campaignId)}/summons`, { signal });
+  return api<{ items: SummonItem[]; casts: SummonCast[]; parked?: ParkedSummon[] }>(`${combatPath(campaignId)}/summons`, { signal });
 }
 
 export function postCombat(campaignId: string, command: Command) {

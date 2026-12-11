@@ -8,6 +8,7 @@
   import HorizontalNavigation from '../ui/HorizontalNavigation.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CombatEncounter from './CombatEncounter.svelte';
+  import CombatSummons from './CombatSummons.svelte';
   import EncounterLibrary from './EncounterLibrary.svelte';
   import type { CombatSession } from './session.svelte';
   import './combat.css';
@@ -53,6 +54,9 @@
     <CombatCommandStatus {session} onresolved={() => library?.resolvePending()} />
     {#if session.view?.mechanicsSuspended}
       <p class="shell-alert" role="status">Meccaniche sospese durante la verifica delle origini nel Compendium.</p>
+    {/if}
+    {#if session.view && !session.view.active && !session.view.mechanicsSuspended && compendiumAvailable}
+      <CombatSummons {campaignId} {session} />
     {/if}
     {#if tab === 'library'}
       {#if !session.view?.mechanicsSuspended}

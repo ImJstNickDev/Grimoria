@@ -64,6 +64,31 @@ struct End {
     elapsed_minutes: Option<u32>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Restore {
+    summon_id: Uuid,
+    elapsed_minutes: Option<u32>,
+    initiative_total: Option<i32>,
+    position: String,
+    unoccupied: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PhaseCreation {
+    participant_id: Uuid,
+    placements: Vec<Placement>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParkedEnd {
+    summon_id: Uuid,
+    outcome: String,
+    elapsed_minutes: Option<u32>,
+}
+
 #[derive(sqlx::FromRow)]
 struct Cast {
     id: Uuid,
@@ -117,6 +142,7 @@ async fn casts(
          WHERE v.campaign_id=$1 AND v.session_id=$2 AND (v.encounter_id IS NULL OR v.encounter_id=$3)
            AND ($4::uuid IS NULL OR v.id=$4) AND v.status IN ('confirmed','resolved')
            AND v.selection->>'reactionId' IS NULL
+           AND NOT v.preview ? 'sentientCasting'
            AND e.entry#>'{data,summon}' IS NOT NULL AND c.status='active'
            AND m.revoked_at IS NULL AND NOT a.suspended
            AND NOT EXISTS (SELECT FROM grimoria.combat_summons x WHERE x.cast_id=v.id)
@@ -225,18 +251,28 @@ async fn participant_index(
     s: &Stored,
     cid: Uuid,
 ) -> Result<usize> {
+    enrolled_participant_index(tx, scope, s, cid)
+        .await?
+        .ok_or_else(unavailable)
+}
+
+async fn enrolled_participant_index(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &Stored,
+    cid: Uuid,
+) -> Result<Option<usize>> {
     let enrolled = projection::viewers(tx, scope.campaign)
         .await?
         .into_iter()
         .any(|v| v.character == cid && projection::enrolled(s, &v));
     if !enrolled {
-        return Err(unavailable());
+        return Ok(None);
     }
-    s.enc
+    Ok(s.enc
         .participants
         .iter()
-        .position(|p| uid(p, "characterId") == Some(cid))
-        .ok_or_else(unavailable)
+        .position(|p| uid(p, "characterId") == Some(cid)))
 }
 
 async fn consume_action(
@@ -333,19 +369,7 @@ pub(super) async fn create(
         return Err(Problem::bad("L’azione è già contabilizzata nel lancio."));
     }
     let shared_turn = profile.initiative == Initiative::WithController;
-    if profile.initiative == Initiative::Independent
-        && s.enc.phase == Phase::Running
-        && request.initiative_total.is_none()
-    {
-        return Err(Problem::bad(
-            "Indica il totale di iniziativa della creatura.",
-        ));
-    }
-    if profile.initiative != Initiative::Independent && request.initiative_total.is_some() {
-        return Err(Problem::bad(
-            "La creatura condivide l’iniziativa del controllore.",
-        ));
-    }
+    validate_initiative(s.enc.phase, profile.initiative, request.initiative_total)?;
     let owner_row = required(&s.enc.participants[index], "rowId")?;
     library::add_creatures(
         tx,
@@ -428,6 +452,154 @@ pub(super) async fn create(
         save_item_state(tx, scope, &item, &runtime).await?;
     }
     Ok(json!({"summonId":participant,"characterId":source.caster,"placement":placement}))
+}
+
+fn validate_initiative(phase: Phase, initiative: Initiative, total: Option<i32>) -> Result<()> {
+    if initiative == Initiative::Independent && phase == Phase::Running && total.is_none() {
+        return Err(Problem::bad(
+            "Indica il totale di iniziativa della creatura.",
+        ));
+    }
+    if initiative != Initiative::Independent && total.is_some() {
+        return Err(Problem::bad(
+            "La creatura condivide l’iniziativa del controllore.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn create_phase(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    payload: &Value,
+) -> Result<Value> {
+    let request: PhaseCreation = decode(payload.clone())?;
+    let parent = s
+        .enc
+        .participants
+        .iter_mut()
+        .find(|row| uid(row, "id") == Some(request.participant_id))
+        .ok_or_else(Problem::missing)?;
+    if !suppression::present(parent) {
+        return Err(Problem::missing());
+    }
+    let source: Reference = decode(parent["reference"].clone())?;
+    let owner_row = required(parent, "rowId")?;
+    let controller = uid(parent, "controller");
+    let declaration = creature_actions::take_phase_summon(parent)?;
+    let mut positions = std::collections::BTreeSet::new();
+    if request.placements.len() != declaration.variants.len()
+        || request.placements.iter().any(|placement| {
+            let position = placement.position.trim();
+            !placement.unoccupied
+                || !(1..=240).contains(&position.chars().count())
+                || position.chars().any(char::is_control)
+                || placement.distance_feet > declaration.range_feet
+                || !positions.insert(position.to_lowercase())
+        })
+    {
+        return Err(Problem::bad(
+            "Attesta uno spazio distinto e libero per ogni creatura della fase.",
+        ));
+    }
+    let (reference, _) = target(tx, scope, &declaration.stat_block).await?;
+    let start = s.enc.participants.len();
+    library::add_creatures(
+        tx,
+        scope.campaign,
+        scope.actor,
+        &mut s.enc,
+        declaration
+            .variants
+            .iter()
+            .map(|variant| Seed {
+                name: variant.name.trim().to_owned(),
+                kind: "summon".into(),
+                quantity: 1,
+                max_hp: None,
+                armor_class: None,
+                speed_feet: None,
+                group: None,
+                controller,
+                shared_turn: false,
+                reference: Some(reference.clone()),
+                visibility: Visibility::default(),
+                notes: String::new(),
+                creature_progression: None,
+            })
+            .collect(),
+    )
+    .await?;
+    let profile = Definition {
+        version: 1,
+        stat_block: declaration.stat_block,
+        initiative: Initiative::AfterController,
+        max_active: None,
+        range_feet: declaration.range_feet,
+        ends_at_zero: false,
+        ends_on_death: false,
+        persists_between_encounters: false,
+        duration_minutes: None,
+        dismiss_action: None,
+        concentration_end: None,
+        item_activation: None,
+        variations: Default::default(),
+    };
+    let mut created = Vec::new();
+    for ((member, variant), mut placement) in s.enc.participants[start..]
+        .iter_mut()
+        .zip(declaration.variants)
+        .zip(request.placements)
+    {
+        let id = required(member, "id")?;
+        placement.position = placement.position.trim().to_owned();
+        let action = member["statBlock"]["actions"][variant.action_index].clone();
+        if !action.is_object() {
+            return Err(unavailable());
+        }
+        member["statBlock"]["actions"] = json!([action]);
+        creature_actions::validate(member)?;
+        member["summonId"] = json!(id);
+        member["summonPlacement"] = json!(placement.position);
+        member["summonCreatorParticipant"] = json!(request.participant_id);
+        member["initiativeFollows"] = json!(owner_row);
+        sqlx::query("INSERT INTO grimoria.combat_summons(id,campaign_id,encounter_id,creator_id,
+            origin_participant_id,source_release_id,source_entry_id,source_revision,profile,placement)
+            VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9)")
+            .bind(id).bind(scope.campaign).bind(s.enc.id).bind(request.participant_id)
+            .bind(source.release_id).bind(&source.entry_id).bind(source.revision)
+            .bind(DbJson(&profile)).bind(DbJson(&placement)).execute(&mut **tx).await?;
+        created.push(id);
+    }
+    order_followers(&mut s.enc);
+    Ok(json!({"summonIds":created,"creatorParticipantId":request.participant_id}))
+}
+
+pub(super) async fn phase_control(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    parent: Uuid,
+    controller: Option<Uuid>,
+) -> Result<()> {
+    for member in &mut s.enc.participants {
+        if uid(member, "summonCreatorParticipant") == Some(parent)
+            && uid(member, "controller") != controller
+        {
+            member["controller"] = json!(controller);
+            rules::advance_action_revision(member)?;
+            creature_focus::retire_checks(
+                tx,
+                scope.campaign,
+                s.enc.id,
+                required(member, "id")?,
+                None,
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 fn apply_variations(member: &mut Value, profile: &Definition) -> Result<()> {
@@ -601,7 +773,12 @@ pub(super) async fn update_health(
     participant: Uuid,
 ) -> Result<()> {
     let member = s.enc.participant(participant)?;
-    if uid(member, "summonId").is_none() || (member["hp"] != 0 && member["dead"] != true) {
+    let dead = member["dead"] == true || member["life"] == "dead";
+    if dead {
+        phase_control(tx, scope, s, participant, None).await?;
+    }
+    let member = s.enc.participant(participant)?;
+    if uid(member, "summonId").is_none() || (member["hp"] != 0 && !dead) {
         return Ok(());
     }
     let profile: DbJson<Definition> = sqlx::query_scalar(
@@ -610,7 +787,7 @@ pub(super) async fn update_health(
     .bind(participant)
     .fetch_one(&mut **tx)
     .await?;
-    let reason = if profile.ends_on_death && member["dead"] == true {
+    let reason = if profile.ends_on_death && dead {
         "dead"
     } else if profile.ends_at_zero && member["hp"] == 0 {
         "zeroHitPoints"
@@ -657,14 +834,206 @@ async fn despawn_focus(
 }
 
 pub(super) async fn conclude(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    sqlx::query(
+        "UPDATE grimoria.combat_summons SET parked_at=clock_timestamp(),
+         remaining_rounds=CASE WHEN expires_cycle IS NOT NULL THEN GREATEST(expires_cycle-$2,0) END,
+         expires_cycle=NULL
+         WHERE encounter_id=$1 AND ended_at IS NULL AND parked_at IS NULL
+           AND profile->'persistsBetweenEncounters'='true'::jsonb",
+    )
+    .bind(s.enc.id)
+    .bind(s.enc.cycle.max(1))
+    .execute(&mut **tx)
+    .await?;
     let ended: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE grimoria.combat_summons SET ended_at=clock_timestamp(),end_reason='encounterClosed'
-        WHERE encounter_id=$1 AND ended_at IS NULL RETURNING id",
+        WHERE encounter_id=$1 AND ended_at IS NULL AND parked_at IS NULL RETURNING id",
     )
     .bind(s.enc.id)
     .fetch_all(&mut **tx)
     .await?;
     settle_ended(tx, scope, s, ended).await
+}
+
+#[derive(sqlx::FromRow)]
+struct Parked {
+    encounter_id: Uuid,
+    creator_id: Uuid,
+    profile: DbJson<Definition>,
+    control_lost: bool,
+    remaining_rounds: Option<i32>,
+}
+
+async fn parked(tx: &mut Tx<'_>, campaign: Uuid, summon: Uuid) -> Result<Parked> {
+    sqlx::query_as(
+        "SELECT encounter_id,creator_id,profile,control_lost,remaining_rounds
+         FROM grimoria.combat_summons
+         WHERE id=$1 AND campaign_id=$2 AND parked_at IS NOT NULL AND ended_at IS NULL FOR UPDATE",
+    )
+    .bind(summon)
+    .bind(campaign)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(Problem::missing)
+}
+
+fn remaining(parked: &Parked, elapsed: Option<u32>) -> Result<Option<i32>> {
+    match (parked.remaining_rounds, elapsed) {
+        (Some(rounds), Some(minutes)) => Ok(Some(
+            (i64::from(rounds) - i64::from(minutes) * 10).max(0) as i32,
+        )),
+        (None, None) => Ok(None),
+        _ => Err(Problem::bad(
+            "Attesta il tempo trascorso fra gli incontri quando previsto dalla fonte.",
+        )),
+    }
+}
+
+async fn end_parked_row(tx: &mut Tx<'_>, summon: Uuid, reason: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE grimoria.combat_summons SET parked_at=NULL, remaining_rounds=NULL,
+         ended_at=clock_timestamp(), end_reason=$2 WHERE id=$1",
+    )
+    .bind(summon)
+    .bind(reason)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn parked_encounter(tx: &mut Tx<'_>, campaign: Uuid, source: Uuid) -> Result<Stored> {
+    load(tx, campaign, Some(source), false)
+        .await?
+        .filter(|s| s.enc.phase == Phase::Concluded)
+        .ok_or_else(Problem::missing)
+}
+
+async fn retire_parked(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    saved: &Parked,
+    summon: Uuid,
+    reason: &str,
+) -> Result<()> {
+    let mut previous = parked_encounter(tx, scope.campaign, saved.encounter_id).await?;
+    if reason == "dismissed"
+        && (uid(previous.enc.participant(summon)?, "controller") != Some(saved.creator_id)
+            || !projection::viewers(tx, scope.campaign)
+                .await?
+                .into_iter()
+                .any(|viewer| viewer.character == saved.creator_id))
+    {
+        return Err(unavailable());
+    }
+    despawn_focus(tx, scope, &mut previous, summon).await?;
+    end_parked_row(tx, summon, reason).await
+}
+
+pub(super) async fn end_parked(tx: &mut Tx<'_>, scope: &Scope<'_>, body: &Value) -> Result<Value> {
+    let input: ParkedEnd = decode(body.clone())?;
+    let saved = parked(tx, scope.campaign, input.summon_id).await?;
+    let profile = &saved.profile.0;
+    let elapsed = input.elapsed_minutes;
+    match input.outcome.as_str() {
+        "expired" if remaining(&saved, elapsed)? == Some(0) => {}
+        "dead" if elapsed.is_none() && profile.ends_on_death => {}
+        "zeroHitPoints" if elapsed.is_none() && profile.ends_at_zero => {}
+        "dismissed"
+            if elapsed.is_none() && !saved.control_lost && profile.dismiss_action.is_some() => {}
+        _ => return Err(unavailable()),
+    }
+    retire_parked(tx, scope, &saved, input.summon_id, &input.outcome).await?;
+    Ok(json!({"summonId":input.summon_id,"reason":input.outcome}))
+}
+
+pub(super) async fn restore(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    body: &Value,
+) -> Result<Value> {
+    let input: Restore = decode(body.clone())?;
+    let saved = parked(tx, scope.campaign, input.summon_id).await?;
+    let remaining = remaining(&saved, input.elapsed_minutes)?;
+    if remaining == Some(0) {
+        retire_parked(tx, scope, &saved, input.summon_id, "expired").await?;
+        return Ok(json!({"summonId":input.summon_id,"reason":"expired"}));
+    }
+    let profile = &saved.profile.0;
+    validate_initiative(s.enc.phase, profile.initiative, input.initiative_total)?;
+    let position = input.position.trim();
+    if !input.unoccupied
+        || !(1..=240).contains(&position.chars().count())
+        || position.chars().any(char::is_control)
+        || s.enc.participants.len() >= 150
+    {
+        return Err(Problem::bad(
+            "Attesta una posizione libera per riprendere l’evocazione.",
+        ));
+    }
+    let previous = parked_encounter(tx, scope.campaign, saved.encounter_id).await?;
+    let mut member = previous.enc.participant(input.summon_id)?.clone();
+    if member["dead"] == true || (profile.ends_at_zero && member["hp"] == 0) {
+        return Err(unavailable());
+    }
+    crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &member).await?;
+    let owner_row = enrolled_participant_index(tx, scope, s, saved.creator_id)
+        .await?
+        .map(|index| required(&s.enc.participants[index], "rowId"))
+        .transpose()?;
+    if owner_row.is_none() && profile.initiative != Initiative::Independent {
+        return Err(unavailable());
+    }
+    let shared = owner_row.filter(|_| profile.initiative == Initiative::WithController);
+    let row = shared.unwrap_or_else(Uuid::new_v4);
+    let controller = (!saved.control_lost
+        && owner_row.is_some()
+        && uid(&member, "controller") == Some(saved.creator_id))
+    .then_some(saved.creator_id);
+    library::reset_returning_creature(&mut member, row, controller)?;
+    member["initiativeFollows"] =
+        json!(owner_row.filter(|_| profile.initiative == Initiative::AfterController));
+    member["summonPlacement"] = json!(position);
+    member
+        .as_object_mut()
+        .ok_or_else(Problem::internal)?
+        .remove("magicSuppressedSummon");
+    if shared.is_some() {
+        s.enc.row_mut(row)?.members.push(input.summon_id);
+    } else {
+        s.enc.rows.push(Row {
+            id: row,
+            name: member["name"]
+                .as_str()
+                .ok_or_else(Problem::missing)?
+                .to_owned(),
+            total: input.initiative_total,
+            members: vec![input.summon_id],
+        });
+        if input.initiative_total.is_some() {
+            s.enc.sort();
+        }
+    }
+    sqlx::query("INSERT INTO grimoria.combat_creature_returns(source_encounter_id,participant_id,encounter_id)
+        VALUES($1,$2,$3)").bind(saved.encounter_id).bind(input.summon_id).bind(s.enc.id).execute(&mut **tx).await?;
+    sqlx::query(
+        "UPDATE grimoria.combat_summons SET encounter_id=$2, parked_at=NULL,
+         remaining_rounds=NULL, expires_cycle=$3 WHERE id=$1",
+    )
+    .bind(input.summon_id)
+    .bind(s.enc.id)
+    .bind(remaining.map(|rounds| s.enc.cycle.max(1).saturating_add(rounds)))
+    .execute(&mut **tx)
+    .await?;
+    creature_focus::reconcile_return(tx, &mut member, scope.campaign, s.enc.id).await?;
+    s.enc.participants.push(member);
+    order_followers(&mut s.enc);
+    spell_effects::reconcile(tx, scope.campaign, s).await?;
+    suppression::reconcile(tx, scope.campaign, s).await?;
+    Ok(
+        json!({"summonId":input.summon_id,"sourceEncounterId":saved.encounter_id,
+        "position":position,"elapsedMinutes":input.elapsed_minutes}),
+    )
 }
 
 pub(super) async fn expire_cycle(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
@@ -712,10 +1081,32 @@ pub(super) async fn concentration_ended(
     }
     let mut current = load(tx, campaign, None, false).await?;
     let before = current.clone();
+    let scope = Scope {
+        campaign,
+        actor,
+        cmd: Some(end.command),
+    };
+    let parked: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id,encounter_id FROM grimoria.combat_summons
+         WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL
+           AND NOT control_lost AND parked_at IS NOT NULL
+           AND ($3 OR profile->>'concentrationEnd'='dismiss')",
+    )
+    .bind(campaign)
+    .bind(concentration)
+    .bind(expired)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (id, encounter) in parked {
+        let mut previous = parked_encounter(tx, campaign, encounter).await?;
+        despawn_focus(tx, &scope, &mut previous, id).await?;
+    }
     let changes: Vec<(Uuid,bool)> = sqlx::query_as(
         "UPDATE grimoria.combat_summons SET
          ended_at=CASE WHEN $3 OR profile->>'concentrationEnd'='dismiss' THEN clock_timestamp() END,
          end_reason=CASE WHEN $3 OR profile->>'concentrationEnd'='dismiss' THEN 'concentration' END,
+         parked_at=CASE WHEN $3 OR profile->>'concentrationEnd'='dismiss' THEN NULL ELSE parked_at END,
+         remaining_rounds=CASE WHEN $3 OR profile->>'concentrationEnd'='dismiss' THEN NULL ELSE remaining_rounds END,
          control_lost=NOT $3 AND profile->>'concentrationEnd'='loseControl'
          WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL AND NOT control_lost
             AND ($3 OR profile->>'concentrationEnd'<>'keepControl') RETURNING id,ended_at IS NOT NULL",
@@ -726,13 +1117,11 @@ pub(super) async fn concentration_ended(
     .fetch_all(&mut **tx).await?;
     if !changes.is_empty() {
         if let Some(stored) = current.as_mut() {
-            let scope = Scope {
-                campaign,
-                actor,
-                cmd: Some(end.command),
-            };
             let mut ended = Vec::new();
-            for (id, gone) in changes {
+            for (id, gone) in changes
+                .into_iter()
+                .filter(|(id, _)| stored.enc.participant(*id).is_ok())
+            {
                 if gone {
                     ended.push(id);
                 } else {
@@ -805,43 +1194,60 @@ pub(super) async fn options(
     if !actor.is_dm {
         return Err(Problem::missing());
     }
-    let s = load(&mut tx, campaign, None, false)
-        .await?
-        .ok_or_else(Problem::missing)?;
+    let active = load(&mut tx, campaign, None, false).await?;
     let scope = Scope {
         campaign,
         actor: &actor,
         cmd: None,
     };
     let mut items = Vec::new();
-    for viewer in projection::viewers(&mut tx, campaign)
-        .await?
-        .into_iter()
-        .filter(|v| projection::enrolled(&s, v))
-    {
-        for item in inventory::items(&mut tx, campaign, viewer.character).await? {
-            let Some(profile) = item_profile(&item)? else {
-                continue;
-            };
-            let Some(activation) = &profile.item_activation else {
-                continue;
-            };
-            let view = inventory::view_item(&mut tx, campaign, &actor, &item).await?;
-            items.push(json!({"characterId":viewer.character,"itemId":item.id,"itemRevision":item.revision,
+    if let Some(s) = &active {
+        for viewer in projection::viewers(&mut tx, campaign)
+            .await?
+            .into_iter()
+            .filter(|v| projection::enrolled(s, v))
+        {
+            for item in inventory::items(&mut tx, campaign, viewer.character).await? {
+                let Some(profile) = item_profile(&item)? else {
+                    continue;
+                };
+                let Some(activation) = &profile.item_activation else {
+                    continue;
+                };
+                let view = inventory::view_item(&mut tx, campaign, &actor, &item).await?;
+                items.push(json!({"characterId":viewer.character,"itemId":item.id,"itemRevision":item.revision,
                 "name":view["name"],"ready":item_ready(&item,&profile),"rangeFeet":profile.range_feet,
                 "initiative":profile.initiative,"dawnPending":item.runtime["summonDawnPending"] == true,
                 "dawnOccurrence":item.runtime["summonDawnOccurrence"],"requiresProperty":activation.instance_property.is_some(),
                 "propertyPresent":activation.instance_property.as_ref().is_some_and(|key| item.runtime["summonProperty"] == *key)}));
+            }
         }
     }
-    let casts: Vec<_> = casts(&mut tx, &scope, &s, None)
-        .await?
+    let active_casts = if let Some(s) = &active {
+        casts(&mut tx, &scope, s, None).await?
+    } else {
+        vec![]
+    };
+    let casts: Vec<_> = active_casts
         .into_iter()
         .map(|cast| {
             json!({"castId":cast.id,"castRevision":cast.revision,"characterId":cast.character_id,
             "name":cast.name,"rangeFeet":cast.profile.range_feet,"initiative":cast.profile.initiative})
         })
         .collect();
+    let parked: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('summonId',s.id,'characterId',s.creator_id,
+                'name',member->'name','initiative',s.profile->'initiative',
+                'remainingRounds',s.remaining_rounds,
+                'canDismiss',NOT s.control_lost AND member->>'controller'=s.creator_id::text
+                  AND s.profile->>'dismissAction' IS NOT NULL,
+                'endsAtZero',COALESCE((s.profile->>'endsAtZero')::boolean,false),
+                'endsOnDeath',COALESCE((s.profile->>'endsOnDeath')::boolean,false))
+         FROM grimoria.combat_summons s JOIN grimoria.combat_encounters c ON c.id=s.encounter_id
+         CROSS JOIN LATERAL jsonb_array_elements(c.state->'participants') AS member
+         WHERE s.campaign_id=$1 AND s.ended_at IS NULL AND s.parked_at IS NOT NULL AND member->>'id'=s.id::text
+         ORDER BY s.parked_at,s.id",
+    ).bind(campaign).fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(json!({"items":items,"casts":casts})))
+    Ok(Json(json!({"items":items,"casts":casts,"parked":parked})))
 }

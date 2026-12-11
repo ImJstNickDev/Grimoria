@@ -70,7 +70,11 @@ Ogni evento di danno effettivo può aprire una richiesta fisica separata, anche 
 
 In **Evocazioni**, Il Dungeon Master sceglie un lancio confermato o una proprietà dell’oggetto disponibile. Registra la posizione e attesta la distanza e lo spazio libero. Per l’iniziativa indipendente può inserire il totale fisico. Se la fonte assegna lo stesso turno o il turno successivo a quello del controllore, Combat compone l’ordine dall’iniziativa del personaggio.
 
-Il giocatore ritrova la creatura tra i partecipanti controllati. Il comando **Congeda** usa l’azione prevista dalla fonte durante i turni. La creatura può sparire a 0 PF, alla morte, per scadenza, a fine concentrazione o con la conclusione dell’incontro. Alcune fonti prevedono che l’interruzione della concentrazione lasci la creatura in combattimento e faccia cessare il controllo del giocatore.
+Il giocatore ritrova la creatura tra i partecipanti controllati. Il comando **Congeda** usa l’azione prevista dalla fonte durante i turni. La fonte determina la cessazione a 0 PF, alla morte, per scadenza o a fine concentrazione. Alcune fonti lasciano la creatura in combattimento dopo l’interruzione della concentrazione e fanno cessare il controllo del giocatore.
+
+Le evocazioni che continuano fuori incontro conservano identità, PF, durata residua e disponibilità. Il Dungeon Master può riprenderle in un incontro successivo da **Evocazioni**. Attesta una nuova posizione libera e il tempo trascorso fra gli incontri quando la fonte ha una durata. Può registrare la cessazione prevista dalla fonte anche fuori incontro. La ripresa mantiene il limite di creature attive e il controllo del personaggio autorizzato.
+
+Una fase di creatura può richiedere più evocazioni. Dopo la transizione, Il Dungeon Master attesta gli spazi liberi e la distanza. Combat colloca tutte le creature della fase in una sola operazione, subito dopo l’evocatore. Ogni creatura conserva il proprio blocco di statistiche e le azioni della propria variante.
 
 Il Dungeon Master può registrare il tempo di gioco trascorso o l’avvenuta alba quando la fonte lo richiede. Le proprietà variabili si attestano sull’esemplare che le possiede. [Definizione per i Content Pack](../contracts/compendium/README.md#creature-evocate)
 

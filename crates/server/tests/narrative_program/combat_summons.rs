@@ -31,6 +31,14 @@ async fn setup_with_concentration_end(
     db: &PgPool,
     concentration_end: &str,
 ) -> (Fixture, Uuid, Value, Value) {
+    setup_with_pack(db, concentration_end, |_| {}).await
+}
+
+async fn setup_with_pack(
+    db: &PgPool,
+    concentration_end: &str,
+    patch: impl FnOnce(&mut Value),
+) -> (Fixture, Uuid, Value, Value) {
     let f = Fixture::new(db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
         .bind(f.dm.id)
@@ -41,6 +49,7 @@ async fn setup_with_concentration_end(
         "../../../../contracts/compendium/domains/summon.fixture.json"
     ))
     .unwrap();
+    patch(&mut pack);
     let spell = pack["entries"]
         .as_array_mut()
         .unwrap()
@@ -105,6 +114,239 @@ async fn setup_with_concentration_end(
         "mechanics":{"kind":"magic-item","releaseId":release,"data":data}});
     let view = snapshot(&f, &f.dm).await;
     (f, release, definition, view)
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn persistent_summon_preserves_identity_and_ends_on_its_own_rule_across_sessions(db: PgPool) {
+    let (f, _, definition, _) = setup_with_pack(&db, "loseControl", |pack| {
+        let item = pack["entries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == ITEM)
+            .unwrap();
+        item["data"]["summon"]["persistsBetweenEncounters"] = json!(true);
+    })
+    .await;
+    let creator = f.players[0].character;
+    let first = item(&db, &f, 0, &definition).await;
+    let other_copy = item(&db, &f, 0, &definition).await;
+    for item in [first, other_copy] {
+        apply(
+            &f,
+            &f.dm,
+            "attestSummonProperty",
+            json!({"characterId":creator,"itemId":item,"itemRevision":1,"propertyPresent":true}),
+        )
+        .await;
+    }
+    apply(&f, &f.dm, "summon", summon_item(creator, first, 2)).await;
+    let prior = snapshot(&f, &f.dm).await;
+    let creature = summons(&prior)[0];
+    let id = creature["id"].clone();
+    apply(
+        &f,
+        &f.dm,
+        "creatureHp",
+        json!({"participantId":id,"operation":{"kind":"setCurrent","current":4}}),
+    )
+    .await;
+    let session = prior["sessionId"].as_str().unwrap();
+    let closed = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions/{session}/end", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert!(closed.status().is_success(), "{}", closed.status());
+    let route = format!("{}/combat/summons", f.base);
+    let parked = body(call(&f.app, &f.dm, Method::GET, &route, None).await).await;
+    assert_eq!(parked["parked"][0]["summonId"], id);
+    assert_eq!(parked["parked"][0]["remainingRounds"], 10);
+    assert_eq!(
+        call(&f.app, &f.players[1], Method::GET, &route, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let opened = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({"title":"Nuovo incontro","characters":[creator,f.players[1].character]}),
+    )
+    .await;
+    let next = snapshot(&f, &f.dm).await;
+    assert_ne!(next["sessionId"], prior["sessionId"]);
+    assert_eq!(
+        send(
+            &f,
+            &f.dm,
+            &command(&next, "summon", summon_item(creator, other_copy, 2))
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let restore = command(
+        &next,
+        "restoreSummon",
+        json!({"summonId":id,"elapsedMinutes":0,"position":"Sulla soglia","unoccupied":true}),
+    );
+    let receipt = body(send(&f, &f.dm, &restore).await).await;
+    assert_eq!(receipt["id"], next["active"]["id"], "{receipt}");
+    assert_eq!(body(send(&f, &f.dm, &restore).await).await, receipt);
+    let restored = snapshot(&f, &f.dm).await;
+    assert_eq!(summons(&restored)[0]["id"], id);
+    assert_eq!(summons(&restored)[0]["hp"], 4);
+    assert_eq!(summons(&restored)[0]["controller"], json!(creator));
+    assert!(summons(&snapshot(&f, &f.players[1]).await).is_empty());
+    apply(
+        &f,
+        &f.dm,
+        "creatureHp",
+        json!({"participantId":id,"operation":{"kind":"setCurrent","current":0}}),
+    )
+    .await;
+    assert!(summons(&snapshot(&f, &f.dm).await).is_empty());
+    apply(&f, &f.dm, "summon", summon_item(creator, other_copy, 2)).await;
+    let later = snapshot(&f, &f.dm).await;
+    let second = summons(&later)[0]["id"].clone();
+    apply(&f, &f.dm, "conclude", json!({})).await;
+    let inactive = snapshot(&f, &f.dm).await;
+    let request = command(
+        &inactive,
+        "endParkedSummon",
+        json!({"summonId":second,"outcome":"expired","elapsedMinutes":1}),
+    );
+    let finished = body(send(&f, &f.dm, &request).await).await;
+    assert_eq!(finished["reason"], "expired", "{finished}");
+    assert_eq!(body(send(&f, &f.dm, &request).await).await, finished);
+    let parked = body(call(&f.app, &f.dm, Method::GET, &route, None).await).await;
+    assert_eq!(parked["parked"], json!([]));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_creature_phase_creates_its_three_distinct_servitors_once(db: PgPool) {
+    let parent_entry = "creature.brasswork.captain";
+    let target_entry = "creature.brasswork.messenger";
+    let names = ["Rame", "Ottone", "Bronzo"];
+    let (f, release, _, _) = setup_with_pack(&db, "loseControl", |pack| {
+        let entries = pack["entries"].as_array_mut().unwrap();
+        let target = entries.iter_mut().find(|row| row["id"] == target_entry).unwrap();
+        target["data"]["statBlock"]["actions"] = json!(names.map(|name| json!({"name":name,"description":"Azione sintetica."})));
+        let mut parent = target.clone();
+        parent["id"] = json!(parent_entry);
+        parent["data"]["statBlock"]["traits"] = json!([{"name":"Cambio fase","description":"Transizione sintetica."}]);
+        parent["data"]["statBlock"]["actionEconomy"] = json!({"version":1,"phase":{
+            "traitIndex":0,"restoredHp":7,"recovery":"shortOrLongRest",
+            "summon":{"statBlock":reference(target_entry),"rangeFeet":5,
+                "variants":names.iter().enumerate().map(|(index,name)|json!({"name":name,"actionIndex":index})).collect::<Vec<_>>()}
+        }});
+        entries.push(parent);
+    }).await;
+    apply(&f,&f.dm,"reinforce",json!({"creatures":[{
+        "name":"Comandante","kind":"enemy","quantity":1,"reference":{"releaseId":release,"entryId":parent_entry,"revision":1}
+    }]})).await;
+    let start = snapshot(&f, &f.dm).await;
+    let parent = &participants(&start)
+        .iter()
+        .find(|member| member["name"] == "Comandante")
+        .unwrap();
+    let id = parent["id"].clone();
+    let row_id = parent["rowId"].clone();
+    let placements = names.map(|name| json!({"position":name,"distanceFeet":5,"unoccupied":true}));
+    let requested = json!({"participantId":id,"placements":placements});
+    assert_eq!(
+        send(
+            &f,
+            &f.dm,
+            &command(&start, "summonPhase", requested.clone())
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    apply(&f,&f.dm,"creatureHp",json!({"participantId":id,"operation":{"kind":"damage","basis":"final","parts":[{"type":"generic","amount":20}]}})).await;
+    let activated = snapshot(&f, &f.dm).await;
+    let actor = &participants(&activated)
+        .iter()
+        .find(|member| member["id"] == id)
+        .unwrap();
+    assert_eq!(actor["hp"], 7);
+    assert_eq!(
+        actor["creatureActions"]["phase"]["summon"]["names"],
+        json!(names)
+    );
+    let mut invalid = requested.clone();
+    invalid["placements"][1]["position"] = invalid["placements"][0]["position"].clone();
+    assert_eq!(
+        send(&f, &f.dm, &command(&activated, "summonPhase", invalid))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let spawn = command(&activated, "summonPhase", requested.clone());
+    let player = snapshot(&f, &f.players[0]).await;
+    let mut unauthorized = spawn.clone();
+    unauthorized["expectedMembershipEpoch"] = player["membershipEpoch"].clone();
+    assert_eq!(
+        send(&f, &f.players[0], &unauthorized).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let result = body(send(&f, &f.dm, &spawn).await).await;
+    assert_eq!(result["id"], activated["active"]["id"], "{result}");
+    assert_eq!(body(send(&f, &f.dm, &spawn).await).await, result);
+    let after = snapshot(&f, &f.dm).await;
+    let members = summons(&after);
+    assert_eq!(members.len(), 3);
+    for (row, name) in members.iter().zip(names) {
+        assert_eq!(row["name"], name);
+        assert_eq!(row["statBlock"]["actions"].as_array().unwrap().len(), 1);
+        assert_eq!(row["statBlock"]["actions"][0]["name"], name);
+        assert_eq!(row["hp"], 9);
+    }
+    let rows = after["active"]["rows"].as_array().unwrap();
+    let parent_row = rows.iter().position(|row| row["id"] == row_id).unwrap();
+    let heads = rows[parent_row + 1..][..3]
+        .iter()
+        .map(|row| row["members"][0].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        heads,
+        members
+            .iter()
+            .map(|member| member["id"].clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        send(&f, &f.dm, &command(&after, "summonPhase", requested))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert!(summons(&snapshot(&f, &f.players[0]).await).is_empty());
+    apply(
+        &f,
+        &f.dm,
+        "creatureLife",
+        json!({"participantId":id,"dead":true,"reason":"Cessazione sintetica"}),
+    )
+    .await;
+    assert_eq!(summons(&snapshot(&f, &f.dm).await).len(), 3);
 }
 
 async fn item(db: &PgPool, f: &Fixture, owner: usize, definition: &Value) -> Uuid {

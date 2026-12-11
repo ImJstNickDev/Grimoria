@@ -95,8 +95,8 @@ export function createCombatSession(campaign: () => string) {
       commandId: newCommandId(),
       expectedMembershipEpoch: view.membershipEpoch,
       expectedSessionId: view.sessionId,
-      expectedRevision: revision ?? view.active?.revision ?? 0,
-      encounterId: encounterId ?? view.active?.id,
+      expectedRevision: kind === 'endParkedSummon' ? 0 : revision ?? view.active?.revision ?? 0,
+      encounterId: kind === 'endParkedSummon' ? undefined : encounterId ?? view.active?.id,
       kind, payload,
     });
   };
