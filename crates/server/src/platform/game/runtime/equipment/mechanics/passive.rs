@@ -8,8 +8,9 @@ use grimoria_compendium::{
 };
 use uuid::Uuid;
 
-use super::{CombatItem, attunement_required};
+use super::{CombatItem, armor_training, attunement_required};
 use crate::platform::equipment_errata::BOW_TAG;
+use serde_json::Value;
 
 #[derive(Clone, Copy)]
 enum Window<'a> {
@@ -152,6 +153,8 @@ pub(super) fn defense_bonuses<'a>(
     items: &'a [CombatItem],
     mode: AttackMode,
     shield_held: Option<bool>,
+    report: &Value,
+    build: &Value,
     hit_points: Option<HitPoints>,
     stats: &RuntimeStatistics,
 ) -> Vec<(&'a CombatItem, i32)> {
@@ -161,7 +164,11 @@ pub(super) fn defense_bonuses<'a>(
         });
         let first = shields.next();
         first
-            .filter(|item| item.canonical && shields.next().is_none())
+            .filter(|item| {
+                item.canonical
+                    && shields.next().is_none()
+                    && armor_training(&item.definition, report, build) != Some(false)
+            })
             .map(|item| (item.id, held.into()))
     });
     armor_contributions(

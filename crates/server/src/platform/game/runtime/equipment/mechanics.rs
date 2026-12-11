@@ -315,6 +315,8 @@ pub(in crate::platform) fn apply_attack_defense(
     items: &[CombatItem],
     mode: AttackMode,
     shield_held: Option<bool>,
+    report: Option<&Value>,
+    build: &Value,
     state: &Value,
 ) -> Option<i32> {
     let ac = stats.values.get("armor.class")?;
@@ -322,7 +324,15 @@ pub(in crate::platform) fn apply_attack_defense(
         return None;
     }
     let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
-    let bonuses = passive::defense_bonuses(items, mode, shield_held, hit_points, stats);
+    let bonuses = passive::defense_bonuses(
+        items,
+        mode,
+        shield_held,
+        report.unwrap_or(&Value::Null),
+        build,
+        hit_points,
+        stats,
+    );
     if bonuses.is_empty() {
         return None;
     }

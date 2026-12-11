@@ -507,7 +507,15 @@ async fn load_combat_runtime(
         &gear,
     )?;
     let contextual_armor_bonus = attack.and_then(|(mode, shield_held)| {
-        equipment::apply_attack_defense(&mut statistics, &gear, mode, shield_held, &state)
+        equipment::apply_attack_defense(
+            &mut statistics,
+            &gear,
+            mode,
+            shield_held,
+            report.as_ref(),
+            &build,
+            &state,
+        )
     });
     let movement_without_effects = statistics
         .values

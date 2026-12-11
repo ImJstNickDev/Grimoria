@@ -222,6 +222,59 @@ fn conditional_ac_preserves_the_shield_and_requires_bracers_worn_and_attuned() {
 }
 
 #[test]
+fn ranged_shield_armor_class_respects_qualified_training() {
+    use grimoria_compendium::{
+        builder::{DerivedValue, RuntimeStatistics},
+        rules::AttackMode,
+    };
+
+    let shield = worn(
+        json!({
+            "reference":{"packId":"official.dmg","packVersion":"1.5.0","entryId":"magic-item.dmg.arrow-catching-shield","revision":5},
+            "mechanics":{"kind":"magic-item","baseKind":"shield","baseData":{"armorBonus":2},
+                "data":{"attunement":true,"modifiers":[{"stat":"armorClass","operation":"add","value":2}]}}
+        }),
+        true,
+    );
+    let build = json!({"classes":[{"packId":"official.phb-2024","packVersion":"1.3.0","revision":3,"entryId":"class.phb-2024.fighter"}]});
+    let trained = json!({"stats":{"proficiencies":[{"entry":{"entryId":"shield.phb-2024.shield","packId":"official.phb-2024","packVersion":"1.3.0","revision":1}}]}});
+    let untrained = json!({"stats":{"proficiencies":[]}});
+    for (report, bonus) in [
+        (Some(&trained), Some(2)),
+        (Some(&untrained), None),
+        (None, Some(2)),
+    ] {
+        let mut stats = RuntimeStatistics::default();
+        stats.values.insert(
+            "armor.class".into(),
+            DerivedValue {
+                base: 12.0,
+                value: 12.0,
+                unit: None,
+                contributions: Vec::new(),
+                override_value: None,
+            },
+        );
+        assert_eq!(
+            mechanics::apply_attack_defense(
+                &mut stats,
+                std::slice::from_ref(&shield),
+                AttackMode::Ranged,
+                Some(true),
+                report,
+                &build,
+                &json!({}),
+            ),
+            bonus
+        );
+        assert_eq!(
+            stats.values["armor.class"].value,
+            12.0 + f64::from(bonus.unwrap_or(0))
+        );
+    }
+}
+
+#[test]
 fn bloodrage_replaces_legacy_addends_only_below_the_qualified_threshold() {
     use grimoria_compendium::{builder::RuntimeStatistics, hit_points::HitPoints};
 
