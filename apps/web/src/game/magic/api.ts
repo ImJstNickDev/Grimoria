@@ -36,12 +36,13 @@ type Component = {
 
 export type SpellComponents = {verbal?: boolean; somatic?: boolean; material?: Component | null};
 export type MagicRoll = {kind: 'damage' | 'healing'; count: number; sides: number; bonus: number};
-export type MagicTime = {amount?: number; unit?: string; kind?: string};
+export type MagicTime = {amount?: number; unit?: string; kind?: string; trigger?: string};
 
 export type CastOption = {
   spell: EntryRef; spellName: string; source: EntryRef; sourceName: string; mode: CastMode; level: number;
   edition: '2014' | '2024'; resourceId: string | null; itemId: string | null;
   grantChoiceId?: string;
+  castingTimeVariant?: number;
   requiresNoCastingAbilityAttestation?: boolean;
   cost: number; consumeItem: boolean; remaining: number | null; available: boolean;
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
@@ -79,6 +80,7 @@ export type CastSelection = {
   spell: EntryRef; source: EntryRef; mode: CastMode; level: number;
   resourceId: string | null; itemId: string | null;
   grantChoiceId?: string;
+  castingTimeVariant?: number;
   metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
   materialParts?: MaterialPartSelection[];

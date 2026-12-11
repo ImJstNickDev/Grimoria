@@ -603,7 +603,7 @@ impl Alternative {
         Ok(self
             .modes(base, pools)
             .into_iter()
-            .map(|(mode, level, pool, cost)| {
+            .flat_map(|(mode, level, pool, cost)| {
                 let (duration, concentration) =
                     grimoria_compendium::magic::duration_at(data, level);
                 let granted_benefits = !matches!(mode, Mode::Slot | Mode::Pact)
@@ -623,7 +623,8 @@ impl Alternative {
                 {
                     fields.remove("material");
                 }
-                OptionView {
+                let fixed_time = self.detail.get("castingTime");
+                let option = OptionView {
                     spell: self.spell.clone(),
                     spell_name: self.spell_name.clone(),
                     source: self.source.clone(),
@@ -634,6 +635,7 @@ impl Alternative {
                     resource_id: pool.map(|p| p.0),
                     item_id: self.item,
                     grant_choice_id: self.grant_choice,
+                    casting_time_variant: None,
                     cost,
                     remaining: pool.map(|p| p.1),
                     available: pool.is_none_or(|p| p.1 >= u64::from(cost)),
@@ -656,11 +658,7 @@ impl Alternative {
                         .map(|n| n as i32)
                         .or(bonus),
                     formula: formula.and_then(|f| f.resolve(level, char_level, modifier)),
-                    casting_time: self
-                        .detail
-                        .get("castingTime")
-                        .unwrap_or(&data["castingTime"])
-                        .clone(),
+                    casting_time: fixed_time.unwrap_or(&data["castingTime"]).clone(),
                     range: data["range"].clone(),
                     duration: duration.clone(),
                     components,
@@ -674,6 +672,12 @@ impl Alternative {
                     target_scope: (granted_benefits && self.detail["targetScope"] == "self")
                         .then_some("self"),
                     compatible_metamagic: Vec::new(),
+                };
+                if fixed_time.is_some() {
+                    // This origin supplies its own timing for the cast.
+                    vec![option]
+                } else {
+                    option.with_casting_times(&data["castingAlternatives"])
                 }
             })
             .collect())

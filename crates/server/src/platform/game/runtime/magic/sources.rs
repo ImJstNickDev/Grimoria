@@ -419,7 +419,7 @@ pub(super) async fn options(
             components::focuses(&gear, &policy.focus_tags, required_focus.as_ref(), &trained);
         let mut add = |mode: Mode, rank: u8, pool: Option<&Pool>| {
             let (duration, concentration) = grimoria_compendium::magic::duration_at(&data, rank);
-            rows.push(OptionView {
+            let option = OptionView {
                 spell: spell.clone(),
                 spell_name: name.clone(),
                 source: source.clone(),
@@ -430,6 +430,7 @@ pub(super) async fn options(
                 resource_id: pool.map(|p| p.id),
                 item_id: None,
                 grant_choice_id: None,
+                casting_time_variant: None,
                 consume_item: false,
                 cost: u32::from(pool.is_some()),
                 remaining: pool.map(|p| p.current),
@@ -460,7 +461,8 @@ pub(super) async fn options(
                 requires_no_casting_ability_attestation: false,
                 target_scope: None,
                 compatible_metamagic: Vec::new(),
-            });
+            };
+            rows.extend(option.with_casting_times(&data["castingAlternatives"]));
         };
         if access.known || access.prepared {
             if level == 0 {

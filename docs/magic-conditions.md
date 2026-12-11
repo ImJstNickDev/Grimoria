@@ -24,6 +24,8 @@ Un limite di destinatari fissato dalla fonte vale per la risoluzione dell’inte
 
 Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel libro anche quando la preparazione ordinaria non lo comprende. Il giocatore attesta il tempo aggiuntivo trascorso al tavolo. Una bacchetta con cariche proprie indica i livelli autorizzati e i rispettivi costi. I materiali con valore minimo si verificano sul bene, senza addebitare quel valore al portamonete.
 
+Se l’incantesimo ha più tempi di lancio, il dialogo propone quelli consentiti dalla fonte. Per *Crescita Vegetale* puoi scegliere un’azione per la crescita immediata o otto ore per arricchire il terreno. La bozza conserva il tempo scelto. Se la fonte impone un tempo proprio, il dialogo usa quello.
+
 Anche un privilegio acquisito può concedere un rituale specifico. In quel caso il dialogo propone soltanto il rituale al livello base. Aggiungi i dieci minuti al tempo ordinario e usa le componenti richieste dalla fonte. Puoi registrare l’inizio per mantenere la concentrazione durante il lancio oppure attestare il tempo già trascorso al tavolo. Una fonte che omette la caratteristica di lancio lascia vuoti il modificatore e la CD.
 
 Con le regole 2024, un incantesimo che un tratto ti fa avere sempre preparato compare anche nella modalità rituale se porta quel contrassegno. Puoi così conservare l’uso gratuito. Per il rituale valgono le componenti, i bersagli e la concentrazione ordinari dell’incantesimo.
@@ -54,7 +56,7 @@ Per una magia con più destinatari indica chi la riceve. Per più proiettili puo
 
 Una scheda con metamagia acquisita vede le opzioni compatibili nella preparazione. Una trasmutazione richiede il tipo originale e il tipo sostitutivo. Per influire sui tiri salvezza scegli i destinatari pertinenti. La fonte determina durata, portata, componenti, punti e fase di utilizzo. Per ritirare dadi di danno o un attacco mancato comunica prima i dadi fisici originali, poi quelli sostitutivi. Entrambi i risultati restano associati allo stesso lancio. La conferma usa le riserve autorizzate per la metamagia.
 
-Quando è in corso il combattimento puoi associare un’azione già registrata al cast. Per il regolamento 2014 i vincoli del lancio con azione bonus considerano anche gli altri lanci del turno. Nel 2024 il controllo sullo slot riguarda gli slot effettivamente consumati durante quel turno. Il Dungeon Master e il giocatore possono continuare a risolvere al tavolo gli attacchi, le distanze e le circostanze non rappresentate digitalmente.
+Quando è in corso il combattimento puoi associare un’azione già registrata al cast. Per il regolamento 2014 i vincoli del lancio con azione bonus considerano anche gli altri lanci del turno. Nel 2024 il controllo sullo slot riguarda gli slot effettivamente consumati durante quel turno. Per una reazione giocata al tavolo, attesta l’evento e la disponibilità della reazione anche quando il combattimento è registrato. Grimoria verifica la riserva della reazione prima di confermare. Il Dungeon Master e il giocatore possono continuare a risolvere al tavolo gli attacchi, le distanze e le circostanze non rappresentate digitalmente.
 
 ## Lanci decisi dagli oggetti
 

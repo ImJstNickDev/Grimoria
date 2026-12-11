@@ -22,9 +22,6 @@ pub(super) async fn evaluate(
     mut combat: Option<&mut AbilityCombat>,
     selection: &Selection,
 ) -> Result<Preview> {
-    if let Some(id) = selection.reaction_id {
-        reactions::check(tx, campaign, sheet, id, &selection.spell, combat.as_deref()).await?;
-    }
     let opts = sources::options(
         tx,
         campaign,
@@ -40,6 +37,14 @@ pub(super) async fn evaluate(
         .find(|r| r.matches(selection))
         .ok_or_else(|| Problem::conflict("La fonte non concede questa modalità di lancio."))?;
     let mut missing = Vec::new();
+    if let Some(id) = selection.reaction_id {
+        if option.turn_pool() != Some("reaction") {
+            return Err(Problem::conflict(
+                "L’opportunità richiede una modalità di lancio di reazione.",
+            ));
+        }
+        reactions::check(tx, campaign, sheet, id, &selection.spell, combat.as_deref()).await?;
+    }
     if opts.data.get("magicSuppression").is_some()
         && (!option.concentration || option.duration["kind"] != "timed")
     {
@@ -362,7 +367,8 @@ pub(super) async fn evaluate(
         }
     } else if selection.recorded_action.is_some() || selection.turn_pool.is_some() {
         return Err(Problem::bad("Il turno associato non è disponibile."));
-    } else if option.turn_pool() == Some("reaction")
+    }
+    if option.turn_pool() == Some("reaction")
         && selection.reaction_id.is_none()
         && !attest.table_turn
     {

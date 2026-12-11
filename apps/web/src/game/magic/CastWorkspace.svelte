@@ -77,6 +77,7 @@
 
   const sourceRows = $derived([...new Map((options?.options ?? []).map(row => [castSourceKey(row), row])).values()]);
   const rows = $derived((options?.options ?? []).filter(row => castSourceKey(row) === source));
+  const hasAlternativeTimes = $derived(rows.some(row => row.castingTimeVariant != null));
   const chosen = $derived(rows.find(row => castOptionKey(row) === option));
   const fixedSelfTarget = $derived(chosen?.targetScope === 'self');
   const metamagicOptions = $derived(options?.metamagic.filter(row =>
@@ -100,7 +101,7 @@
     ? chosen?.focuses ?? [] : []);
   const materials = $derived(requiresMaterial ? options?.materials ?? [] : []);
   const selectedMaterial = $derived(materials.find(row => component === 'material/' + row.id));
-  const movement = $derived(preview?.option.castingTime.unit ?? chosen?.castingTime.unit);
+  const movement = $derived(activeOption?.castingTime.unit);
   const castingTimeLabel = $derived([castTime(activeOption?.castingTime), activeOption?.additionalCastingMinutes
     ? `${activeOption.additionalCastingMinutes} min` : ''].filter(Boolean).join(' + '));
   const attestCastingTime = $derived(activeOption?.requiresCastingTimeAttestation);
@@ -147,6 +148,7 @@
     return {
       spell: spellReference(spell), source: chosen.source, mode: chosen.mode, level: chosen.level,
       resourceId: chosen.resourceId, itemId: chosen.itemId, grantChoiceId: chosen.grantChoiceId ?? undefined, targets: selectedTargets,
+      castingTimeVariant: chosen.castingTimeVariant,
       allocations: distribute && targets?.kind === 'projectiles' && !missingAllocation
         ? selectedTargets.map(target => allocations[targetIdentity(target)]!) : undefined,
       attestations: {
@@ -727,7 +729,7 @@
           <label>Modalità e livello
             <select aria-label="Modalità e livello" value={option} onchange={event => selectMode(event.currentTarget.value)}>
               {#each rows as row (castOptionKey(row))}
-                <option value={castOptionKey(row)}>{castOptionLabel(row)}{currentlyEnough(row)}</option>
+                <option value={castOptionKey(row)}>{castOptionLabel(row)}{hasAlternativeTimes ? ` · ${castTime(row.castingTime)}` : ''}{currentlyEnough(row)}</option>
               {/each}
             </select>
           </label>
@@ -923,7 +925,7 @@
               <p class="support">Tempo di lancio · {castingTimeLabel}</p>
               <label class="check"><input type="checkbox" bind:checked={attestations.castingTime} /> Confermo che è trascorso il tempo di lancio richiesto.</label>
             {/if}
-            {#if movement === 'reaction' && !options.expectedTurn && !reactionId}
+            {#if movement === 'reaction' && !reactionId}
               <label class="check"><input type="checkbox" bind:checked={attestations.tableTurn} /> Il tavolo conferma l’evento e la disponibilità della reazione.</label>
             {/if}
           </section>

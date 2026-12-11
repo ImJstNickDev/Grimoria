@@ -83,6 +83,8 @@ pub(super) struct Selection {
     pub resource_id: Option<Uuid>,
     pub item_id: Option<Uuid>,
     pub grant_choice_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub casting_time_variant: Option<usize>,
     #[serde(default)]
     pub targets: Vec<Target>,
     #[serde(default)]
@@ -118,6 +120,8 @@ pub(super) struct OptionView {
     pub resource_id: Option<Uuid>,
     pub item_id: Option<Uuid>,
     pub grant_choice_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub casting_time_variant: Option<usize>,
     pub cost: u32,
     pub consume_item: bool,
     pub remaining: Option<u64>,
@@ -157,6 +161,22 @@ impl OptionView {
             && self.resource_id == chosen.resource_id
             && self.item_id == chosen.item_id
             && self.grant_choice_id == chosen.grant_choice_id
+            && self.casting_time_variant == chosen.casting_time_variant
+    }
+
+    pub(super) fn with_casting_times(self, alternatives: &Value) -> Vec<Self> {
+        let mut rows = vec![self];
+        for (index, time) in super::resources::rows(alternatives).enumerate() {
+            if time == &rows[0].casting_time {
+                continue;
+            }
+            rows.push(Self {
+                casting_time: time.clone(),
+                casting_time_variant: Some(index),
+                ..rows[0].clone()
+            });
+        }
+        rows
     }
 
     pub fn turn_pool(&self) -> Option<&'static str> {
