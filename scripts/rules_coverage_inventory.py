@@ -74,6 +74,7 @@ def classify(entry):
 def reconcile_representations(packs, candidates, entities, linked, obligations, artifact_root):
     by_reference = {ref_key(row): row for row in entities}
     canonical = {key for key, row in by_reference.items() if row["status"] == "reviewed" and linked[key]}
+    rejected = set()
     for key, review in candidates.items():
         entity = by_reference[key]
         representations = review["representedBy"]
@@ -96,7 +97,17 @@ def reconcile_representations(packs, candidates, entities, linked, obligations, 
         if sound:
             entity["representedBy"] = [by_obligation[oid] for oid in sorted(by_obligation)]
         else:
-            entity["status"] = "stale"
+            rejected.add(key)
+    # A canonical owner may itself have a separate representation in its review.
+    # An invalid review cannot serve as a canonical owner for any other review.
+    remaining = set(candidates) - rejected
+    while rejected:
+        for key in rejected:
+            by_reference[key]["status"] = "stale"
+            by_reference[key].pop("representedBy", None)
+        rejected = {key for key in remaining if any(ref_key(row["reference"]) in rejected
+                                                   for row in by_reference[key]["representedBy"])}
+        remaining -= rejected
 
 
 def reconcile(packs, configuration, obligations, artifact_root):
