@@ -85,10 +85,17 @@
       "owner": "Combat, RTDungeon and Hit Points",
       "documentation": "../../docs/combat-encounters.md"
     },
+    "creatureHitReaction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/hitReactions",
+      "trigger": ["attackHit", "meleeHit"],
+      "owner": "Combat, RTDungeon and Hit Points",
+      "documentation": "../../docs/combat-encounters.md"
+    },
     "formReselection": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/transformation/properties/reselection",
-      "owner": "Magic, Combat and Effects",
+      "owner": "Magic, Combat, Inventory and Effects",
       "documentation": "../../docs/magic-conditions.md"
     },
     "antimagicAreaImmune": {
