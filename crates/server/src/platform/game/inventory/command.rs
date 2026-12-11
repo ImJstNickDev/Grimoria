@@ -514,17 +514,30 @@ async fn apply(
         let offer = deps.offer.as_ref().ok_or_else(Problem::missing)?;
         return offer::respond(tx, mutation, sheets, offer, response, revision).await;
     }
+    let subject = &target(sheets, anchor)?.state;
+    let physical = match operation {
+        Operation::SplitStack { item_id, .. }
+        | Operation::OfferItem { item_id, .. }
+        | Operation::DropItem { item_id, .. } => [Some(*item_id), None],
+        Operation::MergeStacks {
+            item_id,
+            source_item_id,
+            ..
+        } => [Some(*item_id), Some(*source_item_id)],
+        _ => [None, None],
+    };
+    for id in physical.into_iter().flatten() {
+        if !super::super::transformation::equipment_available(subject, Some(id))? {
+            return Err(Problem::conflict("L’oggetto è fuso con la forma corrente."));
+        }
+    }
     if matches!(
         operation,
-        Operation::SplitStack { .. }
-            | Operation::MergeStacks { .. }
-            | Operation::OfferItem { .. }
-            | Operation::DropItem { .. }
-            | Operation::TransferCoins { .. }
+        Operation::TransferCoins { .. }
             | Operation::ConvertCoins { .. }
             | Operation::DropCoins { .. }
     ) {
-        super::super::transformation::require_equipment_available(&target(sheets, anchor)?.state)?;
+        super::super::transformation::require_equipment_available(subject)?;
     }
     match operation {
         Operation::WalletEntry {

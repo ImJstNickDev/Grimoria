@@ -20,6 +20,7 @@
   import ChoiceForm from './rest/ChoiceForm.svelte';
   import type { CharacterRests } from './rest/model';
   import type { RuntimeActivation, RuntimeBonusRecovery, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
+  import TransformationAbility from './runtime/TransformationAbility.svelte';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
   import CastLedger from './magic/CastLedger.svelte';
   import OpenSpellReaction from './magic/OpenSpellReaction.svelte';
@@ -452,6 +453,11 @@
 {#if page === 'resources'}
   <Resources tracked={resourceView.tracked} groups={resourceView.groups} {activations} {favoriteIds} {canFavorite}
     oninspect={openDetail} onrest={onRest} ontogglefavorite={favoriteClick} />
+  {#each runtime?.transformations ?? [] as ability (referenceKey(ability.reference))}
+    <TransformationAbility {ability} {campaignId} {characterId} {isDm} {writing}
+      canActivate={runtime?.capabilities.activateAbility ?? false}
+      canEnd={runtime?.capabilities.endAbility ?? false} oncommand={command} />
+  {/each}
   {#if runtime?.portent?.length}
     <section class="rest-options"><h3>Portento</h3><p>Risultati registrati · {runtime.portent.join(' · ')}</p></section>
   {/if}

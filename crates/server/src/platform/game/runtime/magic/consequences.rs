@@ -184,7 +184,7 @@ async fn view(
     } else {
         Vec::new()
     };
-    let creatures = if available && cast.transformation.is_none() {
+    let creatures = if available {
         cast.creatures(&mut tx, &actor, campaign, id).await?
     } else {
         Vec::new()
@@ -206,7 +206,9 @@ async fn view(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FormQuery {
-    character_id: Uuid,
+    character_id: Option<Uuid>,
+    encounter_id: Option<Uuid>,
+    participant_id: Option<Uuid>,
     #[serde(default)]
     q: String,
 }
@@ -226,15 +228,46 @@ async fn forms(
         .ok_or_else(Problem::missing)?;
     let cast = read(&mut tx, campaign, id, session).await?;
     let definition = cast.transformation.as_ref().ok_or_else(Problem::missing)?;
-    if !cast.available(&mut tx, campaign).await?
-        || !cast
-            .recipients(&mut tx, campaign, id)
-            .await?
-            .iter()
-            .any(|recipient| recipient.character_id == input.character_id && !recipient.applied)
-    {
+    if !cast.available(&mut tx, campaign).await? {
         return Err(Problem::missing());
     }
+    let limit = match (input.character_id, input.encounter_id, input.participant_id) {
+        (Some(character), None, None) => {
+            if !cast
+                .recipients(&mut tx, campaign, id)
+                .await?
+                .iter()
+                .any(|recipient| recipient.character_id == character && !recipient.applied)
+            {
+                return Err(Problem::missing());
+            }
+            sqlx::query_scalar(
+                "SELECT (state->>'level')::double precision FROM grimoria.character_sheets
+                 WHERE campaign_id=$1 AND character_id=$2",
+            )
+            .bind(campaign)
+            .bind(character)
+            .fetch_one(&mut *tx)
+            .await?
+        }
+        (None, Some(encounter), Some(participant)) => {
+            if !cast
+                .creatures(&mut tx, &actor, campaign, id)
+                .await?
+                .iter()
+                .any(|row| {
+                    row["encounterId"] == encounter.to_string()
+                        && row["participantId"] == participant.to_string()
+                        && row["applied"] == false
+                })
+            {
+                return Err(Problem::missing());
+            }
+            combat::transformation_challenge(&mut tx, campaign, session, encounter, participant)
+                .await?
+        }
+        _ => return Err(Problem::bad("Seleziona un destinatario.")),
+    };
     if input.q.chars().count() > 80 {
         return Err(Problem::bad(
             "La ricerca può contenere al massimo 80 caratteri.",
@@ -242,7 +275,7 @@ async fn forms(
     }
     let forms = definition
         .0
-        .forms(&mut tx, campaign, input.character_id, input.q.trim())
+        .forms(&mut tx, campaign, limit, input.q.trim(), &[])
         .await?;
     tx.commit().await?;
     Ok(Json(json!({"forms":forms})))
@@ -437,11 +470,6 @@ async fn apply(
             json!({"effectId":meta.command_id,"revision":revision})
         }
         (None, Some(encounter), Some(participant)) => {
-            if cast.transformation.is_some() {
-                return Err(Problem::conflict(
-                    "Questa trasformazione richiede la scheda del destinatario.",
-                ));
-            }
             let recipients = cast.creatures(&mut tx, &actor, campaign, id).await?;
             if !recipients.iter().any(|r| {
                 r["encounterId"] == encounter.to_string()
@@ -467,6 +495,9 @@ async fn apply(
                     concentration,
                     whole_target_inside: input.whole_target_inside,
                 },
+                cast.transformation
+                    .map(|rule| rule.0)
+                    .zip(input.transformation.as_ref()),
             )
             .await?
         }

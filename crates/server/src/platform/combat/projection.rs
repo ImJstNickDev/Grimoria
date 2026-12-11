@@ -254,6 +254,7 @@ pub(super) async fn read(
             ] {
                 p.as_object_mut().unwrap().remove(key);
             }
+            game::transformation::creature::project(p)?;
             if let Some(fields) = fields.as_object() {
                 p.as_object_mut().unwrap().extend(fields.clone());
             }

@@ -248,8 +248,13 @@ export function readCastEffectOptions(campaign: string, cast: string, signal?: A
   return api<CastEffectOptions>(castEffectsPath(campaign, cast), {signal});
 }
 
-export function readCastForms(campaign: string, cast: string, character: string, q: string, signal: AbortSignal) {
-  const query = new URLSearchParams({characterId: character, q});
+export function readCastForms(campaign: string, cast: string, target: CastEffectRecipient, q: string, signal: AbortSignal) {
+  const query = new URLSearchParams({q});
+  if ('characterId' in target) query.set('characterId', target.characterId);
+  else {
+    query.set('encounterId', target.encounterId);
+    query.set('participantId', target.participantId);
+  }
   return api<{forms: CastForm[]}>(`${castEffectsPath(campaign, cast)}/forms?${query}`, {signal});
 }
 

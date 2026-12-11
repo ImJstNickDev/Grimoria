@@ -698,6 +698,14 @@ pub(super) fn concentration_incapacitated(state: &Value) -> Result<bool> {
         .any(Condition::prevents_actions))
 }
 
+pub(super) fn is_unconscious(state: &Value) -> Result<bool> {
+    Ok(decode_effects(state.get("effects"))?
+        .iter()
+        .filter_map(Effect::rule)
+        .filter_map(QualifiedRule::condition)
+        .any(|condition| condition == Condition::Unconscious))
+}
+
 /// Ability modifiers feed other calculations. Use a separate check key
 /// when applying penalties that modify the roll and leave the ability intact.
 pub(in crate::platform) fn ability_check_effects(state: &Value, key: &str) -> Result<(f64, bool)> {
@@ -2075,6 +2083,18 @@ pub(in crate::platform) async fn apply_cast_effect_instance(
     instance: Uuid,
 ) -> Result<()> {
     apply_cast_effect_to_instance(tx, actor, cast, instance, None).await
+}
+
+pub(in crate::platform::game) async fn attach_feature_transformation(
+    tx: &mut Tx<'_>,
+    state: &mut Value,
+    catalog: CatalogEffect<'_>,
+) -> Result<()> {
+    let effect = exact_effect(tx, catalog, true).await?;
+    let mut effects = decode_effects(state.get("effects"))?;
+    effects.push(effect);
+    state["effects"] = json!(effects);
+    Ok(())
 }
 
 pub(in crate::platform) async fn apply_cast_effect_with_form(

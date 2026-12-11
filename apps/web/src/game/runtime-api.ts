@@ -43,6 +43,12 @@ export type RuntimeCapabilities = {
   endAbility: boolean;
 };
 type AbilityTurn = {encounterId: string; participantId: string; actionRevision: number};
+export type RuntimeForm = {form: EntryRef; name: string; challenge?: number};
+export type RuntimeTransformation = {
+  reference: EntryRef; name: string; classLevel: number; learning: 'known' | 'seen';
+  knownForms?: number | null; forms: RuntimeForm[]; maximumChallenge: number;
+  offersTemporaryChoice: boolean; expectedTurn: AbilityTurn | null; activeEffectId?: string | null;
+};
 type AbilityTableEvent = 'twoHandedWeaponAttack';
 export type RuntimeActivation = {
   reference: EntryRef;
@@ -97,6 +103,7 @@ export type RuntimeView = HitPointContext & {
   favorites: RuntimeFavorite[];
   eligibleFavorites: RuntimeFavorite[];
   activations: RuntimeActivation[];
+  transformations?: RuntimeTransformation[];
   capabilities: RuntimeCapabilities;
 };
 export type RuntimeOperation =
@@ -108,6 +115,10 @@ export type RuntimeOperation =
   | {kind: 'rearmRecovery'; source: EntryRef}
   | {kind: 'endAbility'; reference: EntryRef; event?: AbilityTableEvent}
   | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true; source?: EntryRef}
+  | {kind: 'learnForms'; reference: EntryRef; forms: EntryRef[]}
+  | {kind: 'activateForm'; input: {reference: EntryRef; selection: {form: EntryRef; temporaryChoice?: 'keep' | 'replace'};
+      expectedTurn: AbilityTurn | null; confirmedAtTable: boolean; seen: boolean}}
+  | {kind: 'leaveForm'; reference: EntryRef; expectedTurn: AbilityTurn | null; confirmedAtTable: boolean}
   | {kind: 'grantInspiration'; fromResourceful?: true}
   | {kind: 'spendInspiration' | 'discardInspirationExcess' | 'resetConversion'}
   | {kind: 'assignInspiration'; recipientId: string};
@@ -118,6 +129,12 @@ const runtimePath = (campaignId: string, characterId: string) =>
 
 export function readRuntime(campaignId: string, characterId: string, signal: AbortSignal) {
   return api<RuntimeView>(runtimePath(campaignId, characterId), {signal});
+}
+
+export function searchRuntimeForms(campaign: string, character: string, reference: EntryRef, q: string, signal: AbortSignal) {
+  return api<{forms: RuntimeForm[]}>(runtimePath(campaign, character) + '/forms', {
+    method:'POST', body:{reference, q}, signal,
+  });
 }
 
 export function applyRuntime(

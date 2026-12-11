@@ -274,7 +274,7 @@ pub(super) async fn sheet(
             &references,
             inventory_active,
             &gear,
-        );
+        )?;
         crate::platform::game::effects::apply_statistics(
             &mut runtime_statistics,
             &state,
@@ -372,7 +372,7 @@ pub(in crate::platform) fn statistics_with_gear(
     references: &[SheetReference],
     inventory_active: bool,
     gear: &[crate::platform::game::equipment::CombatItem],
-) -> RuntimeStatistics {
+) -> Result<RuntimeStatistics> {
     use crate::platform::game::equipment;
     let operational_build = inventory_active.then(|| equipment::effective_build(build, gear));
     let mut statistics = super::runtime_statistics::project(
@@ -382,13 +382,14 @@ pub(in crate::platform) fn statistics_with_gear(
         evaluation,
         references,
     );
+    crate::platform::game::transformation::apply_statistics(&mut statistics, state)?;
     if inventory_active
         || (build["equipped"].as_array().is_none_or(Vec::is_empty)
             && !crate::platform::game::effects::armor_formulas(state).is_empty())
     {
         equipment::apply_statistics(&mut statistics, gear, evaluation, build, state, references);
     }
-    statistics
+    Ok(statistics)
 }
 
 pub(in crate::platform) struct CombatRuntime {
@@ -504,7 +505,7 @@ async fn load_combat_runtime(
         &references,
         active,
         &gear,
-    );
+    )?;
     let contextual_armor_bonus = attack.and_then(|(mode, shield_held)| {
         equipment::apply_attack_defense(&mut statistics, &gear, mode, shield_held, &state)
     });

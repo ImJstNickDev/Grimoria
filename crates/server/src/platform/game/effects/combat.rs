@@ -114,8 +114,9 @@ impl Effects {
         &mut self,
         tx: &mut Tx<'_>,
         request: CatalogEffect<'_>,
+        has_form: bool,
     ) -> Result<()> {
-        let effect = exact_effect(tx, request, false).await?;
+        let effect = exact_effect(tx, request, has_form).await?;
         if effect
             .lifecycle
             .as_ref()

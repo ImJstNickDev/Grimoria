@@ -400,6 +400,7 @@ pub(super) async fn candidates(
         Some(report),
         references,
     );
+    crate::platform::game::transformation::apply_statistics(&mut stats, state)?;
     if active_inventory {
         equipment::apply_statistics(
             &mut stats,
@@ -795,6 +796,7 @@ pub(super) async fn inventory_weapon_context(
         Some(&sheet.report),
         &pins,
     );
+    crate::platform::game::transformation::apply_statistics(&mut stats, &sheet.state)?;
     if active {
         equipment::apply_statistics(
             &mut stats,

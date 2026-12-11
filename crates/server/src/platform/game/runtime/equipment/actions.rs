@@ -308,7 +308,8 @@ async fn item_view(
         && requirement.is_some()
         && !attunement::ignores_requirement(&item.definition, &attunement::capacity(&sheet.report));
     let reconciliation = charges && item.runtime["chargeReconciliationRequired"] == true;
-    let melded = crate::platform::game::transformation::melds_equipment(&sheet.state)?;
+    let melded =
+        !crate::platform::game::transformation::equipment_available(&sheet.state, Some(item.id))?;
     let rule = charge_rule(&item.definition);
     let blocked = charges::blocked(item);
     let study = if !melded && charges && eligible {
@@ -377,7 +378,10 @@ pub(in crate::platform::game) async fn apply(
         return Err(Problem::missing());
     }
     if !matches!(operation, Operation::CorrectCharges { .. }) {
-        crate::platform::game::transformation::require_equipment_available(&sheet.state)?;
+        if !crate::platform::game::transformation::equipment_available(&sheet.state, Some(item.id))?
+        {
+            return Err(Problem::conflict("L’oggetto è fuso con la forma corrente."));
+        }
     }
     let change = match *operation {
         Operation::Equip {

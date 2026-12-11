@@ -4,6 +4,7 @@ use crate::platform::game::effects::{
     combat::Effects,
     timing::{Anchor, Duration},
 };
+use crate::platform::game::transformation;
 use grimoria_compendium::builder::EntryRef;
 
 pub(in crate::platform) struct CastCreatureEffect<'a> {
@@ -62,10 +63,25 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
     }).collect())
 }
 
+pub(in crate::platform) async fn transformation_challenge(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    encounter: Uuid,
+    participant: Uuid,
+) -> Result<f64> {
+    let active = load(tx, campaign, Some(encounter), false)
+        .await?
+        .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
+        .ok_or_else(Problem::missing)?;
+    transformation::creature::challenge(active.enc.participant(participant)?)
+}
+
 pub(in crate::platform) async fn apply_cast_creature_effect(
     tx: &mut Tx<'_>,
     actor: &game::GameActor,
     effect: CastCreatureEffect<'_>,
+    form: Option<(transformation::Definition, &transformation::Selection)>,
 ) -> Result<Value> {
     if !actor.is_dm {
         return Err(Problem::forbidden());
@@ -121,6 +137,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
                 duration,
                 whole_target_inside: effect.whole_target_inside,
             },
+            form.is_some(),
         )
         .await?;
     if effects
@@ -156,6 +173,17 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
         ));
     }
     target["ruleEffects"] = effects.value();
+    if let Some((definition, selected)) = form {
+        transformation::creature::start(
+            tx,
+            effect.campaign,
+            target,
+            effect.command,
+            definition,
+            selected,
+        )
+        .await?;
+    }
     rules::advance_action_revision(target)?;
     let scope = Scope {
         campaign: effect.campaign,
@@ -281,6 +309,7 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stor
         let mut effects = Effects::read(target.get("ruleEffects"))?;
         if effects.settle_cast(instance, consequence, stored.enc.id, participant)? {
             target["ruleEffects"] = effects.value();
+            transformation::creature::reconcile(target, false)?;
             rules::advance_action_revision(target)?;
             stored.revision = stored
                 .revision

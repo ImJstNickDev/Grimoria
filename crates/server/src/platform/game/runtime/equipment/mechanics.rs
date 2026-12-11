@@ -115,6 +115,9 @@ pub(in crate::platform) async fn combat_items(
             || item.definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive")
             && !EquipmentRule::for_item(&item.definition).is_some_and(EquipmentRule::catalog_only)
     }) {
+        if !crate::platform::game::transformation::equipment_available(state, Some(item.id))? {
+            continue;
+        }
         let public = inventory::definition_visible(tx, campaign, actor, item).await?;
         let visible = public
             && inventory::has_property_access(tx, campaign, actor, item, Field::Mechanics).await?;
@@ -161,7 +164,10 @@ pub(in crate::platform) async fn combat_items(
     {
         let legacy = seed::legacy_definitions(tx, campaign, character, state).await?;
         for (index, item) in rows(&state["items"]).enumerate() {
-            if seeded.contains(&seed::legacy_id(character, index, item)) {
+            let id = seed::legacy_id(character, index, item);
+            if seeded.contains(&id)
+                || !crate::platform::game::transformation::equipment_available(state, Some(id))?
+            {
                 continue;
             }
             let Some(reference) =
@@ -180,10 +186,10 @@ pub(in crate::platform) async fn combat_items(
                 .iter()
                 .any(|pin| super::super::resources::same_reference(pin, &reference));
             owned.push(CombatItem {
-                id: seed::legacy_id(character, index, item),
+                id,
                 magically_suppressed: crate::platform::game::effects::suppression::item_suppressed(
                     state,
-                    seed::legacy_id(character, index, item),
+                    id,
                     &definition,
                 )?,
                 canonical: false,
@@ -536,9 +542,26 @@ pub(in crate::platform) fn apply_statistics(
                 },
             );
         }
-        let alternative = unarmored
+        let mut alternative = unarmored
             .then(|| alternative_armor(stats, state, pins, dexterity))
             .flatten();
+        if unarmored
+            && state.get("transformation").is_some()
+            && let Some(natural) = stats.values.get("armor.class")
+            && alternative
+                .as_ref()
+                .is_none_or(|formula| natural.base >= formula.base + formula.modifier)
+        {
+            alternative = Some(AlternativeArmor {
+                base: natural.base,
+                modifier: 0.0,
+                name: "Profilo della forma".into(),
+                source: natural
+                    .contributions
+                    .first()
+                    .and_then(|row| row.source.clone()),
+            });
+        }
         if let Some(stat) = stats.values.get_mut("armor.class") {
             armor_stat(stat, dexterity, armor, shield, alternative.as_ref());
             if armor.is_some()

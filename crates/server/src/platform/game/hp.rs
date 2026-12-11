@@ -498,11 +498,7 @@ impl<'a> HpContext<'a> {
                 self.transformation.as_ref(),
                 self.effect_rows.as_ref(),
                 result,
-                matches!(
-                    operation,
-                    Operation::GrantTemporary { replace: true, .. }
-                        | Operation::SetTemporary { .. }
-                ),
+                operation.replaces_temporary(),
                 self.life,
                 operation.critical(),
             )?
@@ -880,6 +876,13 @@ async fn apply(
 }
 
 impl Operation {
+    pub(in crate::platform) fn replaces_temporary(&self) -> bool {
+        matches!(
+            self,
+            Self::GrantTemporary { replace: true, .. } | Self::SetTemporary { .. }
+        )
+    }
+
     pub(in crate::platform) fn cast_decision(
         &self,
         before: &Value,

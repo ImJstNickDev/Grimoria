@@ -51,6 +51,7 @@ use crate::platform::{
     game::{
         effects,
         hp::{DefenseInput, Operation, Rules},
+        transformation::creature,
     },
 };
 
@@ -164,7 +165,10 @@ pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32)
     let qualified = effects::damage_defenses(participant.get("ruleEffects"))?;
     let blocked = matches!(operation, Operation::Heal { .. })
         && effects::prevents_healing(participant.get("ruleEffects"))?;
-    let resolution = operation.resolve(before, &rules, &qualified, blocked)?;
+    let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
+    if let Some(resolution) = &mut resolution {
+        creature::after_health_change(participant, resolution, operation.replaces_temporary())?;
+    }
     Ok(json!({"revision":revision,"resolution":resolution,
         "requiresConfirmation":operation.needs_confirmation(rules.mode)}))
 }
@@ -180,11 +184,13 @@ pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Va
     }
     let blocked = matches!(operation, Operation::Heal { .. })
         && effects::prevents_healing(participant.get("ruleEffects"))?;
-    let resolution = operation.resolve(before, &rules, &qualified, blocked)?;
-    if let Some(resolution) = &resolution {
-        participant["hp"] = json!(resolution.after.current);
-        participant["maxHp"] = json!(resolution.after.maximum);
-        participant["temporaryHp"] = json!(resolution.after.temporary);
+    let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
+    let mut ended = false;
+    if let Some(resolution) = &mut resolution {
+        let change =
+            creature::after_health_change(participant, resolution, operation.replaces_temporary())?;
+        ended = change.ended;
+        creature::persist_health_change(participant, resolution, change)?;
     }
     if let Operation::ConfigureRules { mode, defenses } = operation {
         participant["hpRules"] = json!(Rules {
@@ -192,6 +198,9 @@ pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Va
             defenses: defenses.clone()
         });
     }
-    let (before, after) = operation.history(rules.mode, resolution.as_ref());
+    let (before, mut after) = operation.history(rules.mode, resolution.as_ref());
+    if ended {
+        after["transformationEnded"] = json!(true);
+    }
     Ok(json!({"operation":operation.kind(), "before":before, "after":after}))
 }

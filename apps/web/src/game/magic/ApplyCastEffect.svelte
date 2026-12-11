@@ -51,14 +51,14 @@
   });
 
   $effect(() => {
-    if (!view?.requiresForm || !target || !('characterId' in target)) return;
+    if (!view?.requiresForm || !target) return;
     const campaign = campaignId;
     const cast = castId;
-    const character = target.characterId;
+    const recipient = target;
     const search = query.trim();
     const ctl = new AbortController();
     const timer = setTimeout(() => {
-      void readCastForms(campaign, cast, character, search, ctl.signal).then(result => {
+      void readCastForms(campaign, cast, recipient, search, ctl.signal).then(result => {
         if (!ctl.signal.aborted) forms = result.forms;
       }).catch(cause => {
         if (!ctl.signal.aborted) error = errorMessage(cause, 'Impossibile leggere le forme disponibili.');

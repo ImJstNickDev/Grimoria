@@ -27,6 +27,7 @@ use crate::platform::{
 
 pub(in crate::platform::game) mod activation;
 mod combat;
+mod form_ability;
 mod magic;
 pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
 pub(in crate::platform::game) use magic::interrupt_casting_for_focus;
@@ -48,6 +49,7 @@ pub(super) fn routes() -> Router<PgPool> {
         )
         .merge(rest::routes())
         .merge(magic::routes())
+        .merge(form_ability::routes())
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -285,6 +287,7 @@ struct View {
     can_reset_conversion: bool,
     can_grant_resourceful: bool,
     activations: Vec<activation::View>,
+    transformations: Vec<Value>,
     capabilities: BTreeMap<RuntimeAction, bool>,
 }
 
@@ -433,6 +436,7 @@ async fn view(
             && has_resourceful
             && !rest::has_recorded_long_rest(&mut tx, campaign, sheet.character_id).await?,
         activations,
+        transformations: form_ability::view(&mut tx, campaign, &actor, &sheet, &references).await?,
         capabilities: permissions.runtime,
     };
     tx.commit().await?;
@@ -515,6 +519,19 @@ enum Operation {
         reference: EntryRef,
         event: Option<grimoria_compendium::rules::TableEvent>,
     },
+    ActivateForm {
+        input: form_ability::Activate,
+    },
+    LeaveForm {
+        reference: EntryRef,
+        expected_turn: Option<crate::platform::combat::AbilityTurn>,
+        #[serde(default)]
+        confirmed_at_table: bool,
+    },
+    LearnForms {
+        reference: EntryRef,
+        forms: BTreeSet<EntryRef>,
+    },
 }
 
 impl Operation {
@@ -536,6 +553,8 @@ impl Operation {
                 RuntimeAction::ActivateAbility
             }
             Self::EndAbility { .. } => RuntimeAction::EndAbility,
+            Self::ActivateForm { .. } | Self::LearnForms { .. } => RuntimeAction::ActivateAbility,
+            Self::LeaveForm { .. } => RuntimeAction::EndAbility,
         }
     }
 
@@ -555,6 +574,9 @@ impl Operation {
             Self::SetFavorite { .. } => "character.favorite_changed",
             Self::ActivateAbility { .. } => "character.ability_activated",
             Self::EndAbility { .. } => "character.ability_ended",
+            Self::ActivateForm { .. } => "character.form_activated",
+            Self::LeaveForm { .. } => "character.form_ended",
+            Self::LearnForms { .. } => "character.forms_learned",
         }
     }
 }
@@ -624,7 +646,10 @@ async fn command_tx(
     require_module_tx(tx, campaign, "character-builder").await?;
     let combat = if matches!(
         input.operation,
-        Operation::ActivateAbility { .. } | Operation::RecoverWithAbility { .. }
+        Operation::ActivateAbility { .. }
+            | Operation::ActivateForm { .. }
+            | Operation::LeaveForm { .. }
+            | Operation::RecoverWithAbility { .. }
     ) {
         crate::platform::combat::AbilityCombat::read(tx, campaign, character, actor, true).await?
     } else {
@@ -802,6 +827,49 @@ async fn command_tx(
         }
         Operation::RearmRecovery { source } => {
             resource_recovery::rearm(tx, &sheet, &mut private, &references, source).await?
+        }
+        Operation::ActivateForm { input } => {
+            form_ability::activate(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                &access,
+                &references,
+                meta.command_id,
+                input,
+                combat,
+            )
+            .await?
+        }
+        Operation::LeaveForm {
+            reference,
+            expected_turn,
+            confirmed_at_table,
+        } => {
+            form_ability::leave(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                reference,
+                *expected_turn,
+                *confirmed_at_table,
+                combat,
+            )
+            .await?
+        }
+        Operation::LearnForms { reference, forms } => {
+            form_ability::learn(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                &references,
+                reference,
+                forms,
+            )
+            .await?
         }
         _ => {
             apply(
@@ -1074,6 +1142,9 @@ async fn apply(
         | Operation::EndAbility { .. }
         | Operation::RecoverWithAbility { .. }
         | Operation::RearmRecovery { .. }
+        | Operation::ActivateForm { .. }
+        | Operation::LeaveForm { .. }
+        | Operation::LearnForms { .. }
         | Operation::SpendResource { .. }
         | Operation::RecoverResource { .. }
         | Operation::CorrectResource { .. } => Err(Problem::internal()),

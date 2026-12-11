@@ -254,6 +254,7 @@ pub(super) async fn command(
             let before = health::points(participant)?;
             let was_dead = is_dead(participant);
             if input.dead {
+                game::transformation::creature::reconcile(participant, true)?;
                 participant["hp"] = json!(0);
                 participant["temporaryHp"] = json!(0);
             }
@@ -549,6 +550,7 @@ async fn edit_effect(
         let id = uid(participant, "id").ok_or_else(Problem::missing)?;
         effects.on_ended_creature(&changes, &creature_consequence_duration(context, id, false));
         participant["ruleEffects"] = effects.value();
+        game::transformation::creature::reconcile(participant, false)?;
         changes
     };
     advance_action_revision(participant)?;
@@ -820,6 +822,7 @@ async fn update_durations(
                 &creature_consequence_duration(context, id, at_boundary),
             );
             participant["ruleEffects"] = effects.value();
+            game::transformation::creature::reconcile(participant, false)?;
             advance_action_revision(participant)?;
             for change in changes {
                 let mut detail = change.detail();

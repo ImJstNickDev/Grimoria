@@ -241,7 +241,7 @@ pub(super) async fn view(
         references,
         inventory_active,
         &gear,
-    );
+    )?;
     let facts = Facts {
         gear: Some(&gear),
         equipment_complete: sheet.mode != "transcription",
@@ -389,7 +389,7 @@ pub(super) async fn activate(
         references,
         inventory_active,
         &gear,
-    );
+    )?;
     let facts = Facts {
         gear: Some(&gear),
         equipment_complete: sheet.mode != "transcription",
