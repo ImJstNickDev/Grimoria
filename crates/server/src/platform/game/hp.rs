@@ -170,7 +170,7 @@ pub(in crate::platform) enum Operation {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::platform) struct DamageProvenance {
     #[serde(skip_serializing_if = "Option::is_none")]
