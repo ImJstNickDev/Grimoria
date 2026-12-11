@@ -2,9 +2,10 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { latestRequest } from '../../campaigns/view';
   import { hitPointError } from '../hp-api';
-  import { attackSourceKeys, attackSources, damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches, targetLightKeys, targetLightLabels } from '../hp-model';
-  import type { AttackSource, DamageContextFields, DamageDraftPart, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation, TargetLight } from '../hp-model';
+  import { damageDraft, damageProvenance, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches } from '../hp-model';
+  import type { DamageContextFields, DamageDraftPart, DamageProvenance, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from '../hp-model';
   import NumberKeypad from './NumberKeypad.svelte';
+  import DamageAttestations from './DamageAttestations.svelte';
   import Icon, { type IconName } from '../../ui/Icon.svelte';
   import { errorMessage } from '../../ui/api';
   import { newCommandId } from '../command';
@@ -61,17 +62,8 @@
   let attackHit = $state(false);
   let attackerVisible = $state(false);
   let rangedWeapon = $state(false);
-  let attackSource = $state<AttackSource>();
-  let magical = $state<boolean>();
-  let silvered = $state<boolean>();
-  let adamantine = $state<boolean>();
-  let targetLight = $state<TargetLight>();
-  const showMagical = $derived(attackSource !== 'spellAttack'
-    && (damageContext?.sourceMagic || !!attackSource && attackSource !== 'notAttack'));
-  const materialApplies = $derived(attackSource !== 'notAttack' && attackSource !== 'spellAttack');
-  const showSilvered = $derived(materialApplies && damageContext?.silvered);
-  const showAdamantine = $derived(materialApplies && damageContext?.adamantine);
-  let heldShield = $state<boolean>();
+  let attestations = $state<DamageProvenance>({});
+  const attackSource = $derived(attestations.attackSource);
   const rangedWeaponShield = $derived(snapshot.rangedWeaponShields?.[0]);
   let reactionBusy = $state(false);
   let reactionProblem = $state('');
@@ -103,16 +95,7 @@
       const draft = damageDraft(basis, groups, basis === 'original' && override && snapshot.capabilities.overrideDamage);
       if (!draft) return null;
       if (draft.basis === 'original' && !draft.overrideFinal && snapshot.capabilities.overrideDamage) {
-        const provenance = {
-          attackSource,
-          magical: showMagical ? magical : undefined,
-          silvered: showSilvered ? silvered : undefined,
-          adamantine: showAdamantine ? adamantine : undefined,
-          targetLight: damageContext?.targetLight ? targetLight : undefined,
-          heldShield: attackSource === 'rangedWeapon' && rangedWeaponShield && heldShield !== undefined
-            ? {itemId: rangedWeaponShield.itemId, itemRevision: rangedWeaponShield.itemRevision, held: heldShield}
-            : undefined,
-        };
+        const provenance = damageProvenance(attestations, damageContext, undefined, rangedWeaponShield);
         if (Object.values(provenance).some(value => value !== undefined)) draft.provenance = provenance;
       }
       return {...draft, ...(canRecordCritical && critical ? { critical } : {})};
@@ -260,12 +243,6 @@
   }
 </script>
 
-{#snippet attestationOptions()}
-  <option value="">Non verificato al tavolo</option>
-  <option value="true">Sì</option>
-  <option value="false">No</option>
-{/snippet}
-
 <dialog class="health-dialog" bind:this={dialog} aria-label={subject ? "Punti ferita · " + subject : "Punti ferita"} aria-busy={checking || busy} onclose={onclose} data-pwa-update-blocked
   oncancel={(event) => { if (busy || reactionBusy) event.preventDefault(); }}>
   <form onsubmit={apply}>
@@ -333,73 +310,8 @@
             {#if tab.value === 'damage'}
               <div class="damage-options">
                 {#if basis === 'original' && !override && snapshot.capabilities.overrideDamage}
-                  <label class="choice">Fonte del danno
-                    <select value={attackSource ?? ''} onchange={event => {
-                      attackSource = (event.currentTarget.value || undefined) as AttackSource | undefined;
-                      heldShield = undefined;
-                      magical = undefined;
-                      silvered = undefined;
-                      adamantine = undefined;
-                      rangedWeapon = attackSource === 'rangedWeapon';
-                    }}>
-                      <option value="">Non verificata al tavolo</option>
-                      {#each attackSourceKeys as source (source)}<option value={source}>{attackSources[source]}</option>{/each}
-                    </select>
-                  </label>
-                  {#if showMagical}
-                    <label class="choice">Danno magico
-                      <select value={magical === undefined ? '' : String(magical)} onchange={event => {
-                        const value = event.currentTarget.value;
-                        magical = value ? value === 'true' : undefined;
-                      }}>
-                        {@render attestationOptions()}
-                      </select>
-                    </label>
-                  {/if}
-                  {#if showSilvered}
-                    <label class="choice">Fonte argentata
-                      <select value={silvered === undefined ? '' : String(silvered)} onchange={event => {
-                        const value = event.currentTarget.value;
-                        silvered = value ? value === 'true' : undefined;
-                      }}>
-                        {@render attestationOptions()}
-                      </select>
-                    </label>
-                  {/if}
-                  {#if showAdamantine}
-                    <label class="choice">Fonte di adamantio
-                      <select value={adamantine === undefined ? '' : String(adamantine)} onchange={event => {
-                        const value = event.currentTarget.value;
-                        adamantine = value ? value === 'true' : undefined;
-                      }}>
-                        {@render attestationOptions()}
-                      </select>
-                    </label>
-                  {/if}
-                  {#if damageContext?.targetLight}
-                    <label class="choice">Luce sul bersaglio
-                      <select value={targetLight ?? ''} onchange={event => {
-                        targetLight = (event.currentTarget.value || undefined) as TargetLight | undefined;
-                      }}>
-                        <option value="">Non verificata al tavolo</option>
-                        {#each targetLightKeys as light (light)}
-                          <option value={light}>{targetLightLabels[light]}</option>
-                        {/each}
-                      </select>
-                    </label>
-                  {/if}
-                  {#if attackSource === 'rangedWeapon' && rangedWeaponShield}
-                    <label class="choice">{rangedWeaponShield.name} impugnato
-                      <select value={heldShield === undefined ? '' : String(heldShield)} onchange={event => {
-                        const value = event.currentTarget.value;
-                        heldShield = value ? value === 'true' : undefined;
-                      }}>
-                        <option value="">Non verificato al tavolo</option>
-                        <option value="true">Sì</option>
-                        <option value="false">No</option>
-                      </select>
-                    </label>
-                  {/if}
+                  <DamageAttestations bind:value={attestations} {damageContext} shield={rangedWeaponShield}
+                    onSourceChanged={source => rangedWeapon = source === 'rangedWeapon'} />
                 {/if}
                 {#if canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
                 {#if reactionOptions.length && basis === 'original' && !override}

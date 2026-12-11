@@ -30,7 +30,7 @@ export type DamageContextFields = {
   targetLight: boolean;
 };
 type ShieldRevision = {itemId: string; itemRevision: number};
-type DamageProvenance = {
+export type DamageProvenance = {
   attackSource?: AttackSource;
   magical?: boolean;
   silvered?: boolean;
@@ -38,6 +38,31 @@ type DamageProvenance = {
   targetLight?: TargetLight;
   heldShield?: ShieldRevision & {held: boolean};
 };
+
+export function visibleDamageAttestations(source: AttackSource | undefined, context?: DamageContextFields) {
+  const material = source !== 'notAttack' && source !== 'spellAttack';
+  return {
+    magical: source !== 'spellAttack' && (!!context?.sourceMagic || !!source && source !== 'notAttack'),
+    silvered: material && !!context?.silvered,
+    adamantine: material && !!context?.adamantine,
+    targetLight: !!context?.targetLight,
+  };
+}
+
+export function damageProvenance(value: DamageProvenance, context?: DamageContextFields,
+    fixedSource?: AttackSource, shield?: ShieldRevision): DamageProvenance {
+  const attackSource = fixedSource ?? value.attackSource;
+  const visible = visibleDamageAttestations(attackSource, context);
+  const held = value.heldShield;
+  return {
+    attackSource, magical: visible.magical ? value.magical : undefined,
+    silvered: visible.silvered ? value.silvered : undefined,
+    adamantine: visible.adamantine ? value.adamantine : undefined,
+    targetLight: visible.targetLight ? value.targetLight : undefined,
+    heldShield: attackSource === 'rangedWeapon' && held && shield?.itemId === held.itemId
+      && shield.itemRevision === held.itemRevision ? held : undefined,
+  };
+}
 
 export const maxHitPoints = 4_294_967_295;
 export type HitPointValues = {current: number; maximum: number; temporary: number};

@@ -171,7 +171,7 @@
 
 {#if snapshot && linked}
   <CreatureDamageResult entry={linked} name={damageName(linked)} {snapshot} busy={busy || session.busy || !!pending}
-    {problem} {recovery} onclose={close} {preview} {submit} />
+    {damageContext} {problem} {recovery} onclose={close} {preview} {submit} />
 {:else if snapshot && (dialog === 'damage' || dialog === 'heal')}
   <CompanionHealthDialog {snapshot} {damageContext} initial={dialog} subject={participant.name} busy={busy || session.busy}
     reactionTarget={characterId ? {campaignId, characterId} : undefined} onReactionChanged={() => attempt++}
