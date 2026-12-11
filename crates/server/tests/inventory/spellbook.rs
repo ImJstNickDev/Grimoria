@@ -22,7 +22,7 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
     let reference =
         |entry| json!({"entryId":entry,"packId":pack_id,"packVersion":"1.0.0","revision":1});
     let caster = json!({"spellcasting":{"ability":"int","slots":[{"level":1,"progression":{"target":slots}}],
-        "castPolicy":{"version":1,"edition":"2024","ritual":"none"}}});
+        "castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}});
     let book = |school: Option<&str>, spells: &[&str]| {
         let mut rule = json!({"version":1,"classes":[{"target":class}],"spells":spells.iter().map(|id| json!({"target":id})).collect::<Vec<_>>(),
             "extendsClassList":true,"minutes":1,"charges":1});
