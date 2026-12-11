@@ -350,7 +350,9 @@ pub(super) async fn available(
                     .iter()
                     .find(|p| p.charge_item == Some(item.id))
                     .map(|p| (p.id, p.current));
-                if edge.definition["baseCharges"].as_u64().unwrap_or(1) > 0 && pool.is_none() {
+                if edge.definition["baseCharges"].as_u64().unwrap_or(1) > 0
+                    && (pool.is_none() || !equipment::spend_presence_met(item))
+                {
                     continue;
                 }
                 out.push(Alternative {

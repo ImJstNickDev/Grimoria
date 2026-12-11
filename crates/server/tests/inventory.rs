@@ -1128,3 +1128,6 @@ mod depletion;
 mod timed_items;
 #[path = "inventory/weapon_profiles.rs"]
 mod weapon_profiles;
+
+#[path = "inventory/charge_presence.rs"]
+mod charge_presence;

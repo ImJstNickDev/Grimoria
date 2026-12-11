@@ -301,6 +301,17 @@ pub(super) fn without_seeded_items(
     projected
 }
 
+pub(super) fn spend_requires_wearing(definition: &Value) -> bool {
+    definition
+        .pointer("/mechanics/data/charges/spendPresence")
+        .and_then(Value::as_str)
+        == Some("worn")
+}
+
+pub(in crate::platform::game::runtime) fn spend_presence_met(item: &Item) -> bool {
+    !spend_requires_wearing(&item.definition) || item.runtime["equipped"] == true
+}
+
 pub(super) async fn change_balance(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -311,6 +322,11 @@ pub(super) async fn change_balance(
     if blocked(item) {
         return Err(Problem::conflict(
             "Risolvi prima la conseguenza dell’ultima carica.",
+        ));
+    }
+    if matches!(change, BalanceChange::Spend(_)) && !spend_presence_met(item) {
+        return Err(Problem::conflict(
+            "Indossa l’oggetto prima di spendere le sue cariche.",
         ));
     }
     let rule = charge_rule(&item.definition);
@@ -522,11 +538,30 @@ pub(in crate::platform::game::runtime) async fn apply_balance(
                 ));
             }
         } else if let Some(pool) = visible_pool(tx, campaign, actor, &item).await? {
-            if controls_charges(&charge_rule(&item.definition)) {
+            let wearing_required = matches!(change, BalanceChange::Spend(_))
+                && spend_requires_wearing(&item.definition);
+            if wearing_required || controls_charges(&charge_rule(&item.definition)) {
                 let access = sheet.playable(tx).await?;
                 let permissions = policy::effective(tx, campaign, actor, &access).await?;
                 if !permissions.inventory[&policy::InventoryAction::Use] {
                     return Err(Problem::forbidden());
+                }
+            }
+            if wearing_required {
+                if !crate::platform::game::transformation::equipment_available(
+                    &sheet.state,
+                    Some(item.id),
+                )? {
+                    return Err(Problem::conflict("L’oggetto è fuso con la forma corrente."));
+                }
+                if crate::platform::game::effects::suppression::item_suppressed(
+                    &sheet.state,
+                    item.id,
+                    &item.definition,
+                )? {
+                    return Err(Problem::conflict(
+                        "Le proprietà magiche dell’oggetto sono soppresse.",
+                    ));
                 }
             }
             let (before, mut after) = change_balance(tx, campaign, &item, pool, change).await?;

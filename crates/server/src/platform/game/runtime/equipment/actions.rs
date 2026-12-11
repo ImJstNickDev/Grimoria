@@ -421,6 +421,7 @@ async fn item_view(
         "chargeReconciliationRequired":reconciliation,
         "magicallySuppressed":magically_suppressed,
         "canUse":!melded && !magically_suppressed && eligible && !blocked && !reconciliation && (!attunes || item.runtime["attuned"] == true)
+            && charges::spend_presence_met(item)
             && (charges && item.runtime["charges"]["current"].as_u64().unwrap_or_default()>0
                 || item.runtime["charges"].is_null() && is_consumable(&item.definition)),
         "healingRoll":healing_formula(&item.definition),

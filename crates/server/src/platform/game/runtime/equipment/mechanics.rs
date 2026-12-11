@@ -7,7 +7,7 @@ use grimoria_compendium::rules::AttackMode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{SheetItems, attunement_required, seed, weapon_allocation};
+use super::{SheetItems, attunement_required, charges, seed, weapon_allocation};
 use crate::platform::game::runtime::resources::{read_reference, rows};
 use crate::platform::{
     Result,
@@ -43,6 +43,7 @@ pub(super) fn can_equip(definition: &Value) -> bool {
         }
     }
     matches!(kind(definition), Some("weapon" | "armor" | "shield"))
+        || charges::spend_requires_wearing(definition)
         || grimoria_compendium::semantic::casting_implement(&definition["mechanics"])
         || definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive"
         || rows(&definition["mechanics"]["data"]["itemCasting"])

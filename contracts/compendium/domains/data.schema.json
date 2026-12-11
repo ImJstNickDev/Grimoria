@@ -4788,6 +4788,10 @@
     "charges": {
       "type": "object",
       "properties": {
+        "spendPresence": {
+          "description": "Physical presence required for every expenditure from this charge reserve.",
+          "enum": ["worn"]
+        },
         "lastUse": {
           "$ref": "#/$defs/chargeLastUse"
         },
