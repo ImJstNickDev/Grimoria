@@ -142,6 +142,8 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 | `restReduction` | Effects conserva la riduzione per istanza. Rest verifica la condizione della fonte e termina le istanze ammesse. |
 | `resourceRecovery` | Resources risolve il riferimento alla riserva acquisita. La conversione confermata di uno slot aggiorna i due saldi nella stessa transazione. |
 | `knownRepertoire`, `spellbookStudy` | Builder verifica le scelte per livello di classe. Inventory e Rest registrano lo studio e la sostituzione a carico del grimorio effettivamente utilizzato. |
+| `d20Substitution` | Rest registra i risultati fisici per fonte. Il Dungeon Master può usare un risultato prima di un tiro normale pendente durante un turno osservabile. RTDungeon registra il naturale scelto, il modificatore e l’esito. I tiri con altri dadi, vantaggio o svantaggio e le richieste di concentrazione rimangono da qualificare. |
+| `prerequisite.kind = castingFeature` | Builder verifica il privilegio di Incantesimi o Magia del Patto effettivamente acquisito al livello della classe. |
 | `actionEconomy`, `help` | Combat conserva la disponibilità per partecipante. RTDungeon usa il primo tiro fisico compatibile con l’aiuto dichiarato. |
 | `charges.recoveryRoll`, `charges.lastUse` | Inventory convalida il tiro fisico e tiene traccia dell’evento sul singolo esemplare. |
 | `magicSuppression`, `transformation` | Effects risolve la fonte e la durata. Il servizio PF applica il profilo dei punti ferita della forma. |

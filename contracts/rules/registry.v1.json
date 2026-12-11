@@ -236,6 +236,22 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting/properties/knownRepertoire",
       "owner": "Character Builder and Magic"
     },
+    "recordedD20": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/d20Substitution",
+      "owner": "Rest, Character Runtime and RTDungeon",
+      "recovery": "longRest",
+      "trigger": "beforePhysicalRoll",
+      "limit": "oncePerTurn",
+      "documentation": "../../docs/rtdungeon.md"
+    },
+    "castingFeaturePrerequisite": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/prerequisite",
+      "kind": "castingFeature",
+      "features": ["spellcasting", "pactMagic"],
+      "owner": "Character Builder"
+    },
     "slotRecovery": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/slotRecovery",
