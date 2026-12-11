@@ -106,8 +106,8 @@
       <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />
         {choice.plan.attestation === 'studiedSpellbook' ? 'Ho studiato il libro degli incantesimi' : 'Ho meditato durante il riposo'}</label>
     {/if}
-  {:else if choice.kind === 'recordPortent'}
-    <p>{sourceLabel(choice.source)} · Tira {choice.count}d20 al tavolo e registra le facce.</p>
+  {:else if choice.kind === 'recordPortent' || choice.kind === 'recordD20Substitution'}
+    <p>{choice.kind === 'recordD20Substitution' ? choice.name : sourceLabel(choice.source)} · Tira {choice.count}d20 al tavolo e registra le facce.</p>
     {#if canResolve}<label>Risultati dei d20<input type="text" placeholder="Risultati separati da spazi" bind:value={fields.portent} disabled={busy} /></label>{/if}
   {:else if choice.kind === 'restChoice'}
     {@const active = choice.plan.options.find(option => option.key === choice.plan.current)}

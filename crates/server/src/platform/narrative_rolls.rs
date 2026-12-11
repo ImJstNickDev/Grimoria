@@ -22,7 +22,10 @@ use sqlx::{PgPool, types::Json as DbJson};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod d20;
 mod physical_attack;
+
+use game::d20_substitution;
 
 use super::combat::help::{self, CheckRoll, HelpEncounter, HelpRoll};
 
@@ -47,6 +50,10 @@ pub(super) fn routes() -> Router<PgPool> {
         .route(
             "/api/v1/campaigns/{campaign}/narrative/rolls/{id}/{character}",
             put(change),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/{id}/{character}/d20-substitutions",
+            get(d20::options),
         )
 }
 
@@ -747,6 +754,7 @@ async fn projected(
             || CASE WHEN t.help_used IS NOT NULL THEN jsonb_build_object('helpApplied',true) ELSE '{}'::jsonb END
             || CASE WHEN t.effective_mode IS NOT NULL AND ($3 OR r.attack_context IS NULL) THEN jsonb_build_object('mode',t.effective_mode) ELSE '{}'::jsonb END
             || CASE WHEN t.bonus_dice <> '[]'::jsonb THEN jsonb_build_object('bonusDice',t.bonus_dice) ELSE '{}'::jsonb END
+            || CASE WHEN t.d20_substitution IS NOT NULL THEN jsonb_build_object('substitutedD20',t.d20_substitution) ELSE '{}'::jsonb END
             || CASE WHEN t.automatic_failure THEN jsonb_build_object('automaticFailure',true,
               'canConfirmAutomaticFailure',t.can_confirm_automatic_failure AND t.effective_status='pending') ELSE '{}'::jsonb END
             || CASE WHEN t.effect_save IS NOT NULL THEN jsonb_build_object('effectSave',true,
@@ -925,6 +933,8 @@ pub(super) struct Change {
     pub(super) attack_critical: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expected_help_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    substitution: Option<d20_substitution::Selection>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -951,6 +961,11 @@ struct LockedTarget {
     help_context: Option<Value>,
     help_attack: Option<Value>,
     base_roll_modes: Option<Value>,
+    modifier: Option<f64>,
+    effective_mode: Option<String>,
+    has_bonus_dice: bool,
+    substituted_d20: Option<i16>,
+    roller_active: bool,
 }
 
 async fn change(
@@ -961,6 +976,15 @@ async fn change(
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = begin(&db, &headers, campaign).await?;
     game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    let substitute = input.action == "substituteD20";
+    if substitute && !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    if substitute != input.substitution.is_some() || substitute && input.total.is_some() {
+        return Err(Problem::bad(
+            "Per sostituire il d20 scegli un risultato già registrato.",
+        ));
+    }
     if let Some(done) =
         super::combat::creature_focus::change_roll(&mut tx, campaign, id, character, &actor, &input)
             .await?
@@ -973,7 +997,29 @@ async fn change(
     }
     let concentration = game::concentration::lock_roll(&mut tx, campaign, id, character).await?;
     let encounter = super::combat::lock_roll(&mut tx, campaign, id).await?;
-    let can_consume_help = if matches!(input.action.as_str(), "answer" | "correct") {
+    let turn = if let Some(selected) = input.substitution.as_ref() {
+        options::require_module_tx(&mut tx, campaign, "character-builder").await?;
+        crate::platform::catalog::provenance::ensure_safe(&mut tx, campaign).await?;
+        if concentration || encounter.is_some() {
+            return Err(Problem::conflict(
+                "Questa richiesta usa un registro di tiro separato.",
+            ));
+        }
+        d20_substitution::lock_turn(
+            &mut tx,
+            &actor,
+            campaign,
+            selected.expected_session_id,
+            selected.character_id,
+        )
+        .await?
+    } else {
+        None
+    };
+    let can_consume_help = if matches!(
+        input.action.as_str(),
+        "answer" | "correct" | "substituteD20"
+    ) {
         sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM grimoria.narrative_roll_targets t
             WHERE (t.campaign_id,t.roll_id,t.character_id)=($1,$2,$3) AND t.base_roll_modes IS NOT NULL AND t.status='pending')")
             .bind(campaign).bind(id).bind(character).fetch_one(&mut *tx).await?
@@ -988,13 +1034,18 @@ async fn change(
     let source = super::narrative::lock_roll_run(&mut tx, campaign, id, character).await?;
     let LockedTarget { owner, status, total, revision, expired, observed_ms, automatic_failure,
         effect_save, effect_save_success, session_id, dc, attack, attack_critical_on_hit,
-        attack_outcome, attack_critical_cause, joined_at, roll_kind, roll_stat, request_mode, help_context, help_attack, base_roll_modes }: LockedTarget=sqlx::query_as(
+        attack_outcome, attack_critical_cause, joined_at, roll_kind, roll_stat, request_mode, help_context, help_attack, base_roll_modes,
+        modifier, effective_mode: frozen_mode, has_bonus_dice, substituted_d20, roller_active }: LockedTarget=sqlx::query_as(
         "SELECT t.account_id AS owner,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false) AS expired,
         floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS observed_ms,
         t.automatic_failure,t.effect_save,t.effect_save_success,r.session_id,r.dc,
         r.attack_context IS NOT NULL AS attack,r.attack_critical_on_hit,t.attack_outcome,t.attack_critical_cause,
         t.joined_at,r.kind AS roll_kind,r.stat AS roll_stat,r.mode AS request_mode,r.help_context,
-        r.attack_context AS help_attack,t.base_roll_modes
+        r.attack_context AS help_attack,t.base_roll_modes,t.modifier,t.effective_mode,
+        t.bonus_dice <> '[]'::jsonb AS has_bonus_dice,t.d20_substitution AS substituted_d20,
+        c.status='active' AND EXISTS(SELECT FROM grimoria.memberships m JOIN grimoria.accounts a ON a.id=m.account_id
+          WHERE (m.campaign_id,m.account_id,m.joined_at)=(t.campaign_id,t.account_id,t.joined_at)
+          AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended) AS roller_active
         FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id JOIN grimoria.characters c ON c.id=t.character_id
         WHERE t.campaign_id=$1 AND t.roll_id=$2 AND t.character_id=$3 AND ($4 OR (t.account_id=$5 AND t.joined_at=$6 AND c.status='active' AND c.account_id=$5))
         FOR UPDATE OF t FOR SHARE OF c")
@@ -1013,6 +1064,7 @@ async fn change(
         "confirmFailure" if actor.is_dm && input.total.is_none() => (),
         "resolveEffectSave" if actor.is_dm && input.total.is_none() => (),
         "resolveAttack" if actor.is_dm && input.total.is_none() && input.attack_hit.is_some() => (),
+        "substituteD20" if actor.is_dm => (),
         _ => return Err(Problem::forbidden()),
     }
     if input.expected_help_id.is_some() && !matches!(input.action.as_str(), "answer" | "correct") {
@@ -1058,7 +1110,12 @@ async fn change(
             return Err(physical_attack::stale());
         }
         let hit = input.attack_hit == Some(true);
-        let declared_critical = input.attack_critical == Some(true);
+        if substituted_d20 == Some(1) && hit || substituted_d20 == Some(20) && !hit {
+            return Err(Problem::bad(
+                "L’esito dell’attacco deve rispettare il d20 naturale sostituito.",
+            ));
+        }
+        let declared_critical = input.attack_critical == Some(true) || substituted_d20 == Some(20);
         if !hit && declared_critical {
             return Err(Problem::bad(
                 "Un colpo critico richiede un attacco riuscito.",
@@ -1188,8 +1245,10 @@ async fn change(
         notices::allow_communication(&mut tx, campaign).await?;
     }
     if input.expected_revision != revision
-        || ((input.action == "answer" || confirm_failure) && (status != "pending" || expired))
+        || ((input.action == "answer" || confirm_failure || substitute)
+            && (status != "pending" || expired))
         || status == "cancelled"
+        || input.action == "correct" && substituted_d20.is_some()
     {
         return Err(Problem::conflict(
             "La richiesta è cambiata o è scaduta. Aggiorna la vista.",
@@ -1199,6 +1258,64 @@ async fn change(
         "cancelled"
     } else {
         "answered"
+    };
+    let (result_total, natural) = if let Some(selected) = input.substitution.as_ref() {
+        let context = HelpRoll {
+            session: session_id,
+            character,
+            epoch: game::membership_epoch(campaign, owner, joined_at),
+            kind: &roll_kind,
+            stat: roll_stat.as_deref(),
+            check: help_context.as_ref(),
+            attack: help_attack.as_ref(),
+        };
+        let modifier = d20::modifier(modifier);
+        let kind = d20::kind(&roll_kind);
+        if !roller_active
+            || automatic_failure
+            || source.is_some()
+            || effect_save.is_some()
+            || has_bonus_dice
+            || frozen_mode.as_deref().unwrap_or(&request_mode) != "normal"
+            || help
+                .as_ref()
+                .and_then(|help| help.current(context))
+                .is_some()
+        {
+            return Err(Problem::conflict(
+                "Questo tiro va risolto al tavolo con i suoi dadi e modificatori.",
+            ));
+        }
+        let (Some(kind), Some(modifier), Some(session), Some(turn)) =
+            (kind, modifier, session, turn)
+        else {
+            return Err(Problem::conflict(
+                "Non è disponibile un d20 con modificatore noto e turno effettivo.",
+            ));
+        };
+        if Some(session) != session_id {
+            return Err(Problem::conflict(
+                "La richiesta appartiene a un’altra sessione.",
+            ));
+        }
+        let natural = d20_substitution::consume(
+            &mut tx,
+            &actor,
+            &d20_substitution::Opportunity {
+                campaign,
+                session,
+                roller: character,
+                roll: id,
+                kind,
+            },
+            selected,
+            turn,
+            meta.command_id,
+        )
+        .await?;
+        (Some(modifier + i32::from(natural)), Some(natural))
+    } else {
+        (input.total, None)
     };
     let applied_help =
         if status == "pending" && matches!(input.action.as_str(), "answer" | "correct") {
@@ -1231,7 +1348,11 @@ async fn change(
         } else {
             None
         };
-    store_result(&mut tx, campaign, id, character, owner, input.total, next).await?;
+    store_result(&mut tx, campaign, id, character, owner, result_total, next).await?;
+    if let Some(natural) = natural {
+        sqlx::query("UPDATE grimoria.narrative_roll_targets SET d20_substitution=$3 WHERE (roll_id,character_id)=($1,$2)")
+            .bind(id).bind(character).bind(i16::from(natural)).execute(&mut *tx).await?;
+    }
     if let Some(help) = applied_help {
         let effective = effective_mode(
             &request_mode,
@@ -1275,6 +1396,7 @@ async fn change(
         "answer" => "narrative.roll.answered",
         "correct" => "narrative.roll.corrected",
         "confirmFailure" => "narrative.roll.automatic_failure",
+        "substituteD20" => "narrative.roll.d20_substituted",
         _ => "narrative.roll.cancelled",
     };
     game::record_event(
@@ -1289,8 +1411,10 @@ async fn change(
             before: json!({"status":status,"total":total}),
             after: if confirm_failure {
                 json!({"rollId":id,"status":next,"automaticFailure":true})
+            } else if let Some(natural) = natural {
+                json!({"rollId":id,"status":next,"total":result_total,"substitutedD20":natural})
             } else {
-                json!({"rollId":id,"status":next,"total":input.total})
+                json!({"rollId":id,"status":next,"total":result_total})
             },
             disclosure: None,
         },

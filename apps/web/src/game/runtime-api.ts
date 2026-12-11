@@ -90,6 +90,7 @@ export type RuntimeBonusRecovery = {
 export type RuntimeView = HitPointContext & {
   resources: RuntimeResource[];
   portent: number[];
+  d20Substitutions?: {source: EntryRef; name: string; results: number[]}[];
   preparedSpells: {class:EntryRef; prepared:EntryRef[]}[];
   temporaryProficiencies?: {reference: EntryRef; name: string}[];
   inspiration: {

@@ -462,6 +462,11 @@
   {#if runtime?.portent?.length}
     <section class="rest-options"><h3>Portento</h3><p>Risultati registrati · {runtime.portent.join(' · ')}</p></section>
   {/if}
+  {#each runtime?.d20Substitutions ?? [] as pool (referenceKey(pool.source))}
+    <section class="rest-options"><h3>{pool.name}</h3>
+      <p>{pool.results.length ? 'Risultati registrati · ' + pool.results.join(' · ') : 'Tutti i risultati sono stati usati.'}</p>
+    </section>
+  {/each}
   {#if conversions.length || runtime?.canResetConversion}
     <section class="rest-options"><h3>Conversioni</h3>
       {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId + referenceKey(operation.source))}

@@ -315,6 +315,42 @@
         "expires"
       ]
     },
+    "d20Substitution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["version", "kind", "count", "rollKinds", "targets", "limit", "recovery"],
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "pool"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 3},
+            "rollKinds": {
+              "type": "array", "minItems": 1, "uniqueItems": true,
+              "items": {"enum": ["abilityCheck", "savingThrow", "attackRoll"]}
+            },
+            "targets": {"enum": ["self", "selfOrVisibleCreature"]},
+            "limit": {"const": "oncePerTurn"},
+            "recovery": {"const": "longRest"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["version", "kind", "source", "count"],
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "increasePool"},
+            "source": {
+              "type": "object", "required": ["target"],
+              "properties": {"target": {"type": "string", "pattern": "^feature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["feature"]}},
+              "additionalProperties": false
+            },
+            "count": {"type": "integer", "minimum": 2, "maximum": 3}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "restSong": {
       "type": "object",
       "additionalProperties": false,
@@ -2712,6 +2748,7 @@
         "transformation": {"$ref": "#/$defs/transformation"},
         "resourceRecovery": {"$ref": "#/$defs/resourceRecovery"},
         "restSong": {"$ref":"#/$defs/restSong"},
+        "d20Substitution": {"$ref":"#/$defs/d20Substitution"},
         "slotRecovery": {
           "$ref": "#/$defs/slotRecovery"
         },

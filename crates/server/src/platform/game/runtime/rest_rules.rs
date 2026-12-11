@@ -32,7 +32,7 @@ pub(in crate::platform::game) mod rest_choice;
 pub(super) mod rest_song;
 pub(super) mod slot_recovery;
 mod sorcery;
-mod traits;
+pub(super) mod traits;
 pub(super) use preparation::{
     PreparedSpells, Spell as StudySpell, prepared_spells, refresh_preparation_choice,
     replace_from_spellbook, study_preparation, study_sources, tracked_spells, validate_preparation,
@@ -48,7 +48,8 @@ pub(super) async fn prepare_choices(
     outcome: &mut Outcome,
 ) -> Result<()> {
     preparation::prepare_choices(tx, campaign, kind, sheet, references, outcome).await?;
-    rest_choice::prepare(tx, campaign, kind, sheet, references, outcome).await
+    rest_choice::prepare(tx, campaign, kind, sheet, references, outcome).await?;
+    super::d20_substitution::rest_choices(tx, kind, sheet, references, &mut outcome.pending).await
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -91,6 +92,11 @@ pub(super) enum Choice {
     RecordPortent {
         count: usize,
         source: EntryRef,
+    },
+    RecordD20Substitution {
+        count: usize,
+        source: EntryRef,
+        name: String,
     },
     GrantResourceful {
         source: EntryRef,
@@ -151,6 +157,7 @@ impl Choice {
                 !conversions.is_empty()
             }
             Self::RecordPortent { source, .. }
+            | Self::RecordD20Substitution { source, .. }
             | Self::GrantResourceful { source }
             | Self::RecoverSorceryPoints { source, .. }
             | Self::MeditateForKi { source, .. } => visible(source),
@@ -220,6 +227,9 @@ pub(super) enum Resolution {
         confirmed: bool,
     },
     RecordPortent {
+        results: Vec<u8>,
+    },
+    RecordD20Substitution {
         results: Vec<u8>,
     },
     GrantResourceful,
@@ -576,6 +586,7 @@ pub(super) fn begin_attested(
                 });
             }
             private.portent.clear();
+            private.d20_substitution.clear();
             if let Some(source) = active_capability(&sheet.report, references, RESOURCEFUL) {
                 let source = entry_reference(source);
                 if private.inspiration.is_some() && private.excess_inspiration.is_some() {
@@ -632,6 +643,8 @@ pub(super) fn preview(
         slot_recovery_uses: private.slot_recovery_uses.clone(),
         resource_recovery_used: private.resource_recovery_used.clone(),
         portent: private.portent.clone(),
+        d20_substitution: private.d20_substitution.clone(),
+        d20_substitution_turns: private.d20_substitution_turns.clone(),
         favorites: Default::default(),
         action_surge_used: private.action_surge_used,
         target_cast_uses: Default::default(),
@@ -798,6 +811,12 @@ pub(super) fn resolve(
                 ));
             }
             private.portent = results;
+        }
+        (
+            Choice::RecordD20Substitution { count, source, .. },
+            Resolution::RecordD20Substitution { results },
+        ) if kind == RestKind::Long => {
+            super::d20_substitution::record(private, source.clone(), *count, results)?;
         }
         (Choice::GrantResourceful { source }, Resolution::GrantResourceful)
             if kind == RestKind::Long =>

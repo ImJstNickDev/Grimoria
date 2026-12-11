@@ -58,6 +58,7 @@ export type Choice =
   | {kind: 'recoverSorceryPoints'; source:EntryRef; resourceId:string; limit:number}
   | {kind: 'recoverSpellSlots'; plan: SlotRecoveryPlan}
   | {kind: 'recordPortent'; count: number; source: EntryRef}
+  | {kind: 'recordD20Substitution'; count: number; source: EntryRef; name: string}
   | {kind: 'restChoice'; plan: RestChoicePlan}
   | {kind: 'prepareSpells'; classes:PreparationClass[]}
   | {kind: 'acknowledgePreparation'; sources: {reference: EntryRef; limit?: number}[]};
@@ -71,7 +72,7 @@ export type Resolution =
   | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean}
   | {kind: 'recoverSorceryPoints'; amount:number}
   | {kind: 'recoverSpellSlots'; allocations: {resourceId: string; amount: number}[]; confirmed: boolean}
-  | {kind: 'recordPortent'; results: number[]};
+  | {kind: 'recordPortent' | 'recordD20Substitution'; results: number[]};
 export const choiceName: Record<Choice['kind'], string> = {
   spendHitDice: 'Tirare i Dadi Vita',
   restSong: 'Canto del Riposo',
@@ -82,6 +83,7 @@ export const choiceName: Record<Choice['kind'], string> = {
   recoverSorceryPoints: 'Recuperare Punti Stregoneria',
   recoverSpellSlots: 'Recuperare slot incantesimo',
   recordPortent: 'Portento',
+  recordD20Substitution: 'Registrare i d20',
   restChoice: 'Scelta di riposo',
   prepareSpells: 'Preparare gli incantesimi',
   acknowledgePreparation: 'Preparazione degli incantesimi',
@@ -172,7 +174,8 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
       }
       return total && total <= choice.plan.budget ? {kind: choice.kind, allocations, confirmed} : null;
     }
-    case 'recordPortent': {
+    case 'recordPortent':
+    case 'recordD20Substitution': {
       const results = physicalRolls(fields.portent ?? '', 20, choice.count);
       return results?.length === choice.count ? {kind:choice.kind, results} : null;
     }

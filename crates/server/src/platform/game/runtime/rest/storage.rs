@@ -175,6 +175,7 @@ impl Progress {
         self.pending_choices.retain(|entry| {
             let superseded = match entry.choice {
                 Choice::RecordPortent { .. }
+                | Choice::RecordD20Substitution { .. }
                 | Choice::GrantResourceful { .. }
                 | Choice::RestChoice { .. } => next == RestKind::Long,
                 Choice::AcknowledgePreparation { .. } | Choice::PrepareSpells { .. } => {

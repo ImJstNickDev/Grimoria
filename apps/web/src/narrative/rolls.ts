@@ -51,6 +51,7 @@ export type RollPerson = ({ characterId: string; participantId?: never }
   sheetRevision: number | null;
   status: 'pending' | 'answered' | 'cancelled' | 'expired';
   total: number | null;
+  substitutedD20?: number;
   deliveredAt?: string | null;
   readAt?: string | null;
   suggestedSuccess?: boolean | null;

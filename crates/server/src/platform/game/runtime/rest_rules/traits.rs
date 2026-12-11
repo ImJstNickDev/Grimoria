@@ -15,7 +15,7 @@ const PORTENT: [(&str, &str, &str); 2] = [
     ),
 ];
 
-pub(super) fn portent<'a>(
+pub(in super::super) fn portent<'a>(
     sheet: &LockedSheet,
     references: &'a [SheetReference],
 ) -> Option<(usize, &'a SheetReference)> {

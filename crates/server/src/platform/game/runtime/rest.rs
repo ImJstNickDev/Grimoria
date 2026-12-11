@@ -937,6 +937,12 @@ async fn character_view(
         for PendingChoice { id, mut choice } in row.pending_choices.0 {
             let acquired = match choice {
                 Choice::RecordPortent { .. } => visibility.portent,
+                Choice::RecordD20Substitution {
+                    ref source, count, ..
+                } => {
+                    super::d20_substitution::can_record(&mut tx, &sheet, &references, source, count)
+                        .await?
+                }
                 Choice::ConvertWildShape { .. } => visibility.conversion,
                 Choice::GrantResourceful { .. } => {
                     active_capability(&sheet.report, &references, resources::RESOURCEFUL).is_some()
@@ -1067,7 +1073,10 @@ fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
         | Choice::MeditateForKi { .. }
         | Choice::RecoverSorceryPoints { .. }
         | Choice::RecoverSpellSlots { .. }
-        | Choice::RecordPortent { .. } => effective.runtime[&RuntimeAction::RecoverResource],
+        | Choice::RecordPortent { .. }
+        | Choice::RecordD20Substitution { .. } => {
+            effective.runtime[&RuntimeAction::RecoverResource]
+        }
         Choice::ConvertWildShape { .. } => effective.runtime[&RuntimeAction::Convert],
         // The Dungeon Master already declared the rest that granted this opportunity.
         Choice::AcknowledgePreparation { .. }
@@ -1163,6 +1172,13 @@ async fn resolve(
 
     let kind = read_kind(&row.kind)?;
     let mut private = read_private(&mut tx, character).await?;
+    if !skipped
+        && let Choice::RecordD20Substitution { count, source, .. } = &choice
+        && !super::d20_substitution::can_record(&mut tx, &sheet, &references, source, *count)
+            .await?
+    {
+        return Err(Problem::conflict("La fonte dei d20 registrati è cambiata."));
+    }
     if !skipped && matches!(choice, Choice::RecoverSpellSlots { .. }) {
         let plans = slot_recovery::plans(&mut tx, kind, &sheet, &references, &private).await?;
         if !slot_recovery::refresh(&mut choice, &plans) {
@@ -1188,6 +1204,12 @@ async fn resolve(
         (_, Resolution::RestChoice { proficiencies, .. }) => json!({
             "kind": "restChoice", "proficiencyCount": proficiencies.len(),
         }),
+        (
+            Choice::RecordD20Substitution { source, .. },
+            Resolution::RecordD20Substitution { results },
+        ) => {
+            json!({"kind":"recordD20Substitution","source":source,"count":results.len()})
+        }
         (
             Choice::RecoverSpellSlots { plan },
             Resolution::RecoverSpellSlots {

@@ -27,6 +27,7 @@ use crate::platform::{
 
 pub(in crate::platform::game) mod activation;
 mod combat;
+pub(in crate::platform) mod d20_substitution;
 mod form_ability;
 mod magic;
 pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
@@ -80,6 +81,10 @@ struct PrivateState {
     slot_recovery_uses: rest_rules::slot_recovery::Uses,
     resource_recovery_used: BTreeSet<EntryRef>,
     portent: Vec<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    d20_substitution: Vec<d20_substitution::Pool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    d20_substitution_turns: BTreeMap<String, d20_substitution::Turn>,
     favorites: BTreeSet<String>,
     action_surge_used: u32,
     target_cast_uses: BTreeMap<String, BTreeSet<Uuid>>,
@@ -280,6 +285,8 @@ struct View {
     resources: Vec<Pool>,
     inspiration: InspirationView,
     portent: Vec<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    d20_substitutions: Vec<d20_substitution::PoolView>,
     prepared_spells: Vec<rest_rules::PreparedSpells>,
     temporary_proficiencies: Vec<rest_rules::rest_choice::ProficiencyView>,
     favorites: Vec<Favorite>,
@@ -402,14 +409,16 @@ async fn view(
                         .iter()
                         .any(|reference| same_reference(reference, source))
                 }),
-            origin: private.inspiration.map(|grant| grant.origin),
+            origin: private.inspiration.as_ref().map(|grant| grant.origin),
             recipients,
         },
         portent: if rest_rules::portent_count(&sheet, &references).is_some() {
-            private.portent
+            private.portent.clone()
         } else {
             Vec::new()
         },
+        d20_substitutions: d20_substitution::owner_view(&mut tx, &sheet, &references, &private)
+            .await?,
         prepared_spells: rest_rules::prepared_spells(&sheet, &references, &attuned_books),
         temporary_proficiencies: rest_rules::rest_choice::temporary_training(
             &sheet.state,

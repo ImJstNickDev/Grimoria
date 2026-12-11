@@ -5,6 +5,7 @@
   import { campaignDate } from '../campaigns/api';
   import { signed } from '../game/runtime/model';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
+  import D20Substitution from './D20Substitution.svelte';
   import { api } from '../ui/api';
   import { observeReading } from './reading';
   import { commandWriter, message, narrativePath } from './api';
@@ -168,6 +169,7 @@
     <div class="n-roll-recipient">
       {#if isDm}<strong>{r.name}</strong>{/if}
       <p>{states[r.status]}{r.total != null ? ' · Totale ' + r.total : ''}</p>
+      {#if r.substitutedD20 != null}<small>d20 sostituito · {r.substitutedD20}</small>{/if}
       {#if roll.recipients.some(person => person.mode)}<small>{advantages[r.mode ?? roll.mode]}</small>{/if}
       {#if r.helpId || r.helpApplied}<small>{r.helpApplied ? 'Aiuto utilizzato' : 'Aiuto applicabile a questo tiro'}</small>{/if}
       {#if r.concentrationOutcome}<small>{r.concentrationOutcome === 'retained'
@@ -185,9 +187,9 @@
             Esito al tavolo
             <select bind:value={attackDecision} required>
               <option value="">Scegli l’esito</option>
-              <option value="miss">Mancato</option>
-              <option value="hit">Colpito</option>
-              <option value="critical">Colpo critico attestato</option>
+              {#if r.substitutedD20 !== 20}<option value="miss">Mancato</option>{/if}
+              {#if r.substitutedD20 !== 1 && r.substitutedD20 !== 20}<option value="hit">Colpito</option>{/if}
+              {#if r.substitutedD20 !== 1}<option value="critical">Colpo critico attestato</option>{/if}
             </select>
           </label>
           <div class="n-actions">
@@ -236,7 +238,12 @@
       {#if isDm && typeof r.suggestedSuccess === 'boolean'}<small>
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
         </small>{/if}
-      {#if active === targetId(r) && ((r.status === 'pending' && (isDm || !r.canConfirmAutomaticFailure)) || (isDm && r.status === 'answered'))}
+      {#if isDm && r.characterId && r.status === 'pending' && roll.sessionId
+          && ['ability', 'skill', 'save', 'attack'].includes(roll.kind) && !roll.reason && !r.effectSave}
+        <D20Substitution {campaignId} {epoch} rollId={roll.id} targetId={r.characterId}
+          targetRevision={r.revision} {onUpdate} />
+      {/if}
+      {#if r.substitutedD20 == null && active === targetId(r) && ((r.status === 'pending' && (isDm || !r.canConfirmAutomaticFailure)) || (isDm && r.status === 'answered'))}
         <div class="n-answer" data-pwa-update-blocked>
           {#if isDm && r.attackOutcome}<small>Correggendo il totale, l’esito va confermato di nuovo.</small>{/if}
           <NumberKeypad
@@ -260,7 +267,7 @@
         </div>
       {:else}
         <div class="n-actions">
-          {#if (!isDm && r.status === 'pending' && !r.canConfirmAutomaticFailure) || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.canConfirmAutomaticFailure || r.effectSave))))}<button
+          {#if r.substitutedD20 == null && ((!isDm && r.status === 'pending' && !r.canConfirmAutomaticFailure) || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.canConfirmAutomaticFailure || r.effectSave)))))}<button
               type="button"
               onclick={() => edit(r)}
             >
