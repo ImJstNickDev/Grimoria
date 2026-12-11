@@ -539,6 +539,7 @@ pub(in crate::platform) async fn request_item_save(
             instructions: String::new(),
             mode: "normal".to_owned(),
             dc: Some(dc),
+            help_context: None,
             attack_context: None,
             end_effect_id: None,
             effect_save_window_id: None,

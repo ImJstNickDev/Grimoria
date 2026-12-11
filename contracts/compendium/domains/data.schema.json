@@ -4344,22 +4344,6 @@
           "maxItems": 32,
           "uniqueItems": true
         },
-        "sentientCasting": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 8,
-          "uniqueItems": true,
-          "items": {"$ref": "#/$defs/sentientSpellCast"}
-        },
-        "sentientControl": {
-          "type": "object",
-          "properties": {
-            "saveDc": {"type": "integer", "minimum": 1, "maximum": 99},
-            "condition": {"$ref": "#/$defs/sentientConditionReference"}
-          },
-          "required": ["saveDc", "condition"],
-          "additionalProperties": false
-        },
         "itemCasting": {
           "type": "array",
           "minItems": 1,
@@ -4854,6 +4838,22 @@
           "minItems": 0,
           "maxItems": 32,
           "uniqueItems": true
+        },
+        "sentientCasting": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/sentientSpellCast"}
+        },
+        "sentientControl": {
+          "type": "object",
+          "properties": {
+            "saveDc": {"type": "integer", "minimum": 1, "maximum": 99},
+            "condition": {"$ref": "#/$defs/sentientConditionReference"}
+          },
+          "required": ["saveDc", "condition"],
+          "additionalProperties": false
         },
         "itemCasting": {
           "type": "array",
