@@ -39,11 +39,66 @@ mod tests {
         apply(&mut creature, &operation).unwrap();
         assert_eq!(creature["hp"], 13);
     }
+
+    #[test]
+    fn creature_qualified_damage_depends_on_attested_attack() {
+        let creature = json!({"hp":20,"maxHp":20,"temporaryHp":2,"statBlock":{"defenses":{
+            "resistances":[{"target":"damage-type.phb-2014.damagetype-slashing","qualifier":"nonmagicalAttack"}],
+            "immunities":[{"target":"damage-type.phb-2014.damagetype-poison"}]
+        }}});
+        let parts = json!([
+            {"type":"slashing","amount":3},
+            {"type":"slashing","amount":4},
+            {"type":"poison","amount":10},
+        ]);
+        let original = json!({"kind":"damage","basis":"original","parts":parts});
+        let unresolved = decode(original.clone()).unwrap();
+        assert!(preview(&creature, &unresolved, 5).is_err());
+        for (provenance, final_amount, hit_points) in [
+            (json!({"attackSource":"meleeWeapon","magical":false}), 3, 19),
+            (json!({"attackSource":"meleeWeapon","magical":true}), 7, 15),
+            (json!({"attackSource":"notAttack","magical":false}), 7, 15),
+        ] {
+            let mut input = original.clone();
+            input["provenance"] = provenance;
+            let operation = decode(input).unwrap();
+            let shown = preview(&creature, &operation, 5).unwrap();
+            assert_eq!(shown["resolution"]["parts"][0]["finalAmount"], final_amount);
+            assert_eq!(shown["resolution"]["parts"][1]["finalAmount"], 0);
+            assert_eq!(shown["resolution"]["absorbedTemporary"], 2);
+            let mut changed = creature.clone();
+            apply(&mut changed, &operation).unwrap();
+            assert_eq!(changed["hp"], hit_points);
+            assert_eq!(changed["temporaryHp"], 0);
+        }
+        let final_damage = decode(json!({"kind":"damage","basis":"final","parts":parts})).unwrap();
+        let shown = preview(&creature, &final_damage, 5).unwrap();
+        assert_eq!(shown["resolution"]["totalDamage"], 17);
+        assert_eq!(shown["resolution"]["after"]["current"], 5);
+
+        let mut assisted = creature.clone();
+        let configure = decode(json!({"kind":"configureRules","mode":"assisted",
+            "defenses":[{"type":"slashing","kind":"resistance","applicability":"table"},
+               {"type":"poison","kind":"immunity","applicability":"always"}]}))
+        .unwrap();
+        apply(&mut assisted, &configure).unwrap();
+        let mut input = original;
+        input["provenance"] = json!({"attackSource":"meleeWeapon","magical":false});
+        let operation = decode(input.clone()).unwrap();
+        assert_eq!(
+            preview(&assisted, &operation, 5).unwrap()["requiresConfirmation"],
+            true
+        );
+        assert!(apply(&mut assisted, &operation).is_err());
+        input["confirmAssisted"] = json!(true);
+        apply(&mut assisted, &decode(input).unwrap()).unwrap();
+        assert_eq!(assisted["hp"], 19);
+    }
 }
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use grimoria_compendium::hit_points::{DamageType, DefenseKind, HitPoints};
+use grimoria_compendium::hit_points::{Applicability, DamageType, Defense, DefenseKind, HitPoints};
 use serde_json::{Value, json};
 
 use crate::platform::{
@@ -95,13 +150,20 @@ pub(super) fn points(participant: &Value) -> Result<HitPoints> {
 }
 
 pub(super) fn rules(participant: &Value) -> Result<Rules> {
-    if let Some(rules) = participant.get("hpRules") {
-        return serde_json::from_value(rules.clone()).map_err(|_| Problem::internal());
-    }
+    damage_rules(participant, None)
+}
+
+fn damage_rules(participant: &Value, nonmagical_attack: Option<bool>) -> Result<Rules> {
+    let configured = participant
+        .get("hpRules")
+        .map(|value| serde_json::from_value::<Rules>(value.clone()))
+        .transpose()
+        .map_err(|_| Problem::internal())?;
     let block = participant["statBlock"]
         .get("statBlock")
         .unwrap_or(&participant["statBlock"]);
     let mut qualifications = BTreeMap::new();
+    let mut nonmagical_defenses = BTreeSet::new();
     for (field, kind) in [
         ("resistances", DefenseKind::Resistance),
         ("immunities", DefenseKind::Immunity),
@@ -111,12 +173,41 @@ pub(super) fn rules(participant: &Value) -> Result<Rules> {
             let Some(damage_type) = entry["target"].as_str().and_then(damage_type) else {
                 continue;
             };
-            let conditional = entry.as_object().is_some_and(|fields| fields.len() > 1);
+            let conditional = if entry["qualifier"] == "nonmagicalAttack" {
+                nonmagical_defenses.insert((kind, damage_type));
+                match nonmagical_attack {
+                    Some(false) => continue,
+                    Some(true) => false,
+                    None => true,
+                }
+            } else {
+                entry.as_object().is_some_and(|fields| fields.len() > 1)
+            };
             let previously_conditional = qualifications
                 .entry((kind, damage_type))
                 .or_insert(conditional);
             *previously_conditional &= conditional;
         }
+    }
+    if let Some(mut rules) = configured {
+        if let Some(applies) = nonmagical_attack {
+            rules.defenses.retain_mut(|input| {
+                let defense = Defense::from(*input);
+                let Some(damage_type) = defense.damage_type else {
+                    return true;
+                };
+                if defense.applicability != Applicability::Unknown
+                    || !nonmagical_defenses.contains(&(defense.kind, damage_type))
+                {
+                    return true;
+                }
+                if applies {
+                    *input = DefenseInput::typed(defense.kind, damage_type, false);
+                }
+                applies
+            });
+        }
+        return Ok(rules);
     }
     let defenses = qualifications
         .into_iter()
@@ -219,7 +310,7 @@ fn apply_resolution(
 
 pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32) -> Result<Value> {
     let before = points(participant)?;
-    let rules = rules(participant)?;
+    let rules = damage_rules(participant, operation.nonmagical_attack())?;
     let qualified = effects::damage_defenses(participant.get("ruleEffects"))?;
     let blocked = matches!(operation, Operation::Heal { .. })
         && effects::prevents_healing(participant.get("ruleEffects"))?;
@@ -234,7 +325,7 @@ pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32)
 
 pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Value> {
     let before = points(participant)?;
-    let rules = rules(participant)?;
+    let rules = damage_rules(participant, operation.nonmagical_attack())?;
     let qualified = effects::damage_defenses(participant.get("ruleEffects"))?;
     if operation.needs_confirmation(rules.mode) && !operation.confirmed() {
         return Err(Problem::conflict(

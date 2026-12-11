@@ -5260,6 +5260,9 @@
                 "x-target-kinds": [
                   "damage-type"
                 ]
+              },
+              "qualifier": {
+                "const": "nonmagicalAttack"
               }
             },
             "additionalProperties": false,
@@ -5281,12 +5284,27 @@
                   "damage-type",
                   "condition"
                 ]
+              },
+              "qualifier": {
+                "const": "nonmagicalAttack"
               }
             },
             "additionalProperties": false,
             "required": [
               "target"
-            ]
+            ],
+            "if": {
+              "required": [
+                "qualifier"
+              ]
+            },
+            "then": {
+              "properties": {
+                "target": {
+                  "pattern": "^damage-type\\."
+                }
+              }
+            }
           },
           "uniqueItems": true
         },
@@ -5301,6 +5319,9 @@
                 "x-target-kinds": [
                   "damage-type"
                 ]
+              },
+              "qualifier": {
+                "const": "nonmagicalAttack"
               }
             },
             "additionalProperties": false,
