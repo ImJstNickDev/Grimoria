@@ -48,9 +48,7 @@ async fn setup_with_concentration_end(
         .find(|entry| entry["id"] == SPELL)
         .unwrap();
     spell["data"]["summon"]["concentrationEnd"] = json!(concentration_end);
-    if concentration_end == "dismiss" {
-        pack["manifest"]["sources"][0]["edition"] = json!("2024");
-    }
+    pack["manifest"]["sources"][0]["edition"] = json!("2024");
     let installed = call(
         &f.app,
         &f.dm,
@@ -360,6 +358,30 @@ async fn ended_concentration_revokes_control_without_deleting_the_creature(db: P
     );
     let before = snapshot(&f, owner).await;
     assert_eq!(summons(&before)[0]["id"], pid);
+    apply(&f,&f.dm,"startCreatureConcentration",json!({"participantId":pid,"spell":reference(SPELL),"castLevel":1,"expectedConcentrationId":null})).await;
+    let focus_id: Uuid = serde_json::from_value(
+        summons(&snapshot(&f, &f.dm).await)[0]["concentration"]["id"].clone(),
+    )
+    .unwrap();
+    apply(
+        &f,
+        &f.dm,
+        "requestCreatureConcentrationCheck",
+        json!({"participantId":pid,"concentrationId":focus_id,"dc":12}),
+    )
+    .await;
+    let roll: Uuid = sqlx::query_scalar(
+        "SELECT roll_id FROM grimoria.creature_concentration_checks WHERE concentration_id=$1",
+    )
+    .bind(focus_id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let roll_path = format!("/rolls/{roll}");
+    assert_eq!(
+        f.api(owner, Method::GET, &roll_path, None).await.status(),
+        StatusCode::OK
+    );
     let result = call(&f.app,owner,Method::POST,&format!("{}/characters/{character}/effects",f.base),Some(json!({
         "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,"expectedSessionId":session,
         "expectedMembershipEpoch":epoch,"operation":{"kind":"endConcentration","concentrationId":focus},
@@ -370,6 +392,11 @@ async fn ended_concentration_revokes_control_without_deleting_the_creature(db: P
     let unconscious = summons(&now);
     assert_eq!(unconscious[0]["id"], pid);
     assert_eq!(unconscious[0]["controller"], Value::Null);
+    assert_eq!(unconscious[0]["concentration"]["id"], json!(focus_id));
+    assert_eq!(
+        f.api(owner, Method::GET, &roll_path, None).await.status(),
+        StatusCode::NOT_FOUND
+    );
     let reassignment = command(
         &now,
         "control",

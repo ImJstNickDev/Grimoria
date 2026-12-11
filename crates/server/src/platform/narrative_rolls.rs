@@ -655,6 +655,9 @@ async fn projected(
                 AND NOT EXISTS (SELECT FROM jsonb_array_elements_text(p->'magicSuppressedSummon') suppressor(id)
                   JOIN grimoria.character_concentrations f ON f.campaign_id=q.campaign_id
                     AND f.id::text=suppressor.id AND f.ended_at IS NULL))
+          AND NOT EXISTS (SELECT FROM grimoria.combat_summons summon
+              WHERE (summon.encounter_id,summon.id)=(q.encounter_id,q.participant_id)
+                AND (summon.ended_at IS NOT NULL OR summon.control_lost))
           AND e.state->'participants' @> jsonb_build_array(jsonb_build_object('characterId',q.controller_id,'account',$2::uuid,'epoch',$10::uuid))))
     ) SELECT jsonb_build_object('id',r.id,'kind',r.kind,'stat',r.stat,'label',r.label,'instructions',r.instructions,'mode',
         CASE WHEN r.attack_context IS NOT NULL AND NOT $3 THEN COALESCE(targets.attack_mode,r.mode) ELSE r.mode END,
