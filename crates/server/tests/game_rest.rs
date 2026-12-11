@@ -835,3 +835,5 @@ mod spell_grants;
 
 #[path = "game_rest/magic_suppression.rs"]
 mod magic_suppression;
+#[path = "game_rest/transformations.rs"]
+mod transformations;

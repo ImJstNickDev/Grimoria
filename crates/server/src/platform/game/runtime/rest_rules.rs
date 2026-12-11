@@ -558,6 +558,7 @@ pub(super) fn begin_attested(
                 sheet.state["hitPoints"]["current"] = json!(recovered.current);
             }
             sheet.state["hitPoints"]["temporary"] = json!(recovered.temporary);
+            crate::platform::game::transformation::reconcile_recovery(&mut sheet.state)?;
             if let Some(choice) = long_rest_dice(edition, sheet, &pools)? {
                 pending.push(choice);
             }
