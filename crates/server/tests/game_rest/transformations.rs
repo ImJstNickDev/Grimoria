@@ -677,6 +677,41 @@ async fn acquired_shape(db: PgPool, revised: bool) {
         assert_eq!(preview(ordinary, json!({})).await["ready"], true);
         assert_eq!(preview(priced, physical.clone()).await["ready"], false);
     }
+    let magic = format!("/characters/{character}/magic");
+    let spell = reference(voice_hands, 1);
+    let (status, options) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &format!("{magic}/options"),
+            Some(&json!({"spell":spell})),
+        )
+        .await;
+    assert_eq!(status, 200, "{options}");
+    let send = async |input: &Value| {
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("{magic}/commands"),
+                Some(input),
+            )
+            .await
+    };
+    let (status, intent) = send(&command(&options,json!({"kind":"prepare",
+        "expectedTurn":options["expectedTurn"],"expectedConcentrationId":options["concentrationId"],
+        "selection":{"spell":spell,"source":class_ref,"mode":"cantrip","level":0,"attestations":physical}
+    }))).await;
+    assert_eq!(status, 200, "{intent}");
+    let request = command(
+        &options,
+        json!({"kind":"confirm","intentId":intent["intentId"],"intentRevision":intent["intentRevision"]}),
+    );
+    let (status, cast) = send(&request).await;
+    assert_eq!(status, 200, "{cast}");
+    assert_eq!(cast["status"], "confirmed");
+    assert_eq!(send(&request).await.1, cast);
+    let (_, current) = table.request(actor, Method::GET, &runtime, None).await;
     let hp = format!("/characters/{character}/hp");
     let (_, health) = table.request(actor, Method::GET, &hp, None).await;
     assert_eq!(health["hitPoints"]["current"], if revised { 12 } else { 9 });
