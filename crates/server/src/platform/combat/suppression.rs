@@ -111,6 +111,15 @@ fn store_summon_links(participant: &mut Value, links: BTreeSet<Uuid>) {
 }
 
 pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stored) -> Result<()> {
+    reconcile_sources(tx, campaign, stored, None).await
+}
+
+async fn reconcile_sources(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    stored: &mut Stored,
+    retiring: Option<Uuid>,
+) -> Result<()> {
     let mut ids = BTreeSet::new();
     for participant in &stored.enc.participants {
         ids.extend(summon_links(participant)?);
@@ -121,7 +130,7 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stor
     if ids.is_empty() {
         return Ok(());
     }
-    let active: BTreeSet<Uuid> = sqlx::query_scalar(
+    let mut active: BTreeSet<Uuid> = sqlx::query_scalar(
         "SELECT id FROM grimoria.character_concentrations
          WHERE campaign_id=$1 AND id=ANY($2) AND ended_at IS NULL",
     )
@@ -131,6 +140,7 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stor
     .await?
     .into_iter()
     .collect();
+    active.extend(retiring);
     for id in ids.difference(&active) {
         release(stored, *id)?;
     }
@@ -166,12 +176,30 @@ fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
     Ok(any)
 }
 
-pub(in crate::platform) async fn retire(tx: &mut Tx<'_>, campaign: Uuid, id: Uuid) -> Result<()> {
-    // Do not write to the encounter from a sheet transaction. The usual
-    // encounter read and its next write reconcile against concentration.
-    if let Some(before) = super::load_inner(tx, campaign, None, false, false).await? {
+pub(in crate::platform) async fn retire(
+    tx: &mut Tx<'_>,
+    actor: &game::GameActor,
+    end: &game::concentration::End,
+) -> Result<()> {
+    let campaign = end.campaign;
+    // Apply causal terminations without writing the encounter. The PG markers
+    // are authoritative until Combat next reconciles the encounter JSON.
+    if let Some(mut before) = super::load_inner(tx, campaign, None, false, false).await? {
+        reconcile_sources(tx, campaign, &mut before, Some(end.id)).await?;
         let mut after = before.clone();
-        if release(&mut after, id)? {
+        if release(&mut after, end.id)? {
+            let scope = Scope {
+                campaign,
+                actor,
+                cmd: Some(end.command),
+            };
+            let context = after.context(&scope);
+            Box::pin(creature_focus::end_incapacitated(
+                tx,
+                &context,
+                &mut after.enc.participants,
+            ))
+            .await?;
             return projection::notify(tx, campaign, Some(&before), Some(&after)).await;
         }
         return events::changed_for_dms(tx, campaign, "combat.changed").await;

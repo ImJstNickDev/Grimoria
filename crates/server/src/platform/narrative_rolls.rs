@@ -636,6 +636,26 @@ async fn projected(
           SELECT 1 FROM grimoria.characters c WHERE c.id=t.character_id AND c.account_id=$2 AND c.status='active')
             AND NOT EXISTS (SELECT FROM grimoria.narrative_run_effects e WHERE e.kind='roll' AND e.output_id=t.roll_id AND e.character_id=t.character_id
                 AND NOT EXISTS (SELECT FROM grimoria.narrative_run_audience p WHERE (p.run_id,p.character_id)=(e.run_id,e.character_id)))))
+    ), creature_visible AS NOT MATERIALIZED (
+        SELECT q.*,n.delivered_at,n.opened_at,
+          q.retired_at IS NULL AND e.ended_at IS NULL AND r.session_id = (
+            SELECT id FROM grimoria.game_sessions WHERE campaign_id=$1 AND ended_at IS NULL) concentration_active
+        FROM grimoria.creature_concentration_checks q
+        JOIN grimoria.narrative_rolls r ON (r.campaign_id,r.id)=(q.campaign_id,q.roll_id)
+        JOIN grimoria.combat_encounters e ON (e.campaign_id,e.id)=(q.campaign_id,q.encounter_id)
+        LEFT JOIN grimoria.notifications n ON n.campaign_id=q.campaign_id AND n.recipient_id=q.account_id
+          AND n.recipient_joined_at=q.joined_at AND n.target_kind='roll' AND n.target_id=q.roll_id
+          AND n.character_id=q.controller_id
+        WHERE q.campaign_id=$1 AND ($3 OR (q.account_id=$2 AND q.joined_at=$4
+          AND EXISTS(SELECT FROM grimoria.characters c
+            WHERE (c.campaign_id,c.id,c.account_id)=(q.campaign_id,q.controller_id,$2) AND c.status='active')
+          AND EXISTS (
+              SELECT FROM jsonb_array_elements(e.state->'participants') p
+              WHERE p->>'id'=q.participant_id::text AND p->>'controller'=q.controller_id::text
+                AND NOT EXISTS (SELECT FROM jsonb_array_elements_text(p->'magicSuppressedSummon') suppressor(id)
+                  JOIN grimoria.character_concentrations f ON f.campaign_id=q.campaign_id
+                    AND f.id::text=suppressor.id AND f.ended_at IS NULL))
+          AND e.state->'participants' @> jsonb_build_array(jsonb_build_object('characterId',q.controller_id,'account',$2::uuid,'epoch',$10::uuid))))
     ) SELECT jsonb_build_object('id',r.id,'kind',r.kind,'stat',r.stat,'label',r.label,'instructions',r.instructions,'mode',
         CASE WHEN r.attack_context IS NOT NULL AND NOT $3 THEN COALESCE(targets.attack_mode,r.mode) ELSE r.mode END,
         'publicDc',r.public_dc,'deadline',r.deadline,'createdAt',r.created_at,'sessionId',r.session_id,'adjustment',r.adjustment,'recipients',targets.rows,
@@ -672,13 +692,21 @@ async fn projected(
             bool_or(t.concentration) concentration, max(t.effective_mode) attack_mode
             FROM visible t
             WHERE t.roll_id=r.id
+            UNION ALL
+            SELECT jsonb_build_array(jsonb_build_object('participantId',q.participant_id,'name',q.target_name,
+                'revision',q.revision,'modifier',q.modifier,'sheetRevision',null,
+                'deliveredAt',q.delivered_at,'readAt',q.opened_at,'status',q.status,'total',q.total,
+                'concentrationOutcome',q.outcome,'concentrationActive',q.concentration_active)
+                || CASE WHEN $3 AND q.trigger='environment' THEN jsonb_build_object('concentrationTrigger','environment') ELSE '{}'::jsonb END
+                || CASE WHEN $3 AND q.status='answered' AND q.total IS NOT NULL THEN jsonb_build_object('suggestedSuccess',q.total>=r.dc) ELSE '{}'::jsonb END),
+              q.status='pending',q.status='answered',true,NULL::text
+            FROM creature_visible q WHERE q.roll_id=r.id
       ) targets
         WHERE r.campaign_id=$1 AND targets.rows IS NOT NULL AND ($5::uuid IS NULL OR r.id=$5) AND (NOT $7 OR targets.pending) AND (NOT $9 OR targets.answered)
         AND ($6::uuid IS NULL OR (r.created_at,r.id)<(SELECT b.created_at,b.id
         FROM grimoria.narrative_rolls b
-        WHERE b.id=$6 AND EXISTS(SELECT 1
-        FROM visible t
-        WHERE t.roll_id=b.id)))
+        WHERE b.id=$6 AND (EXISTS(SELECT FROM visible t WHERE t.roll_id=b.id)
+          OR EXISTS(SELECT FROM creature_visible q WHERE q.roll_id=b.id))))
       ORDER BY r.created_at DESC,r.id DESC LIMIT $8"#,
     )
         .bind(campaign)
@@ -690,6 +718,7 @@ async fn projected(
         .bind(query.pending.unwrap_or(false))
         .bind(limit+1)
         .bind(query.answered.unwrap_or(false))
+        .bind(actor.membership_epoch)
         .fetch_all(&mut **tx)
         .await?;
     let relevant = items.iter().any(|roll| {
@@ -805,21 +834,21 @@ async fn detail(
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Change {
-    protocol_version: u32,
-    command_id: Uuid,
+pub(super) struct Change {
+    pub(super) protocol_version: u32,
+    pub(super) command_id: Uuid,
     expected_membership_epoch: Uuid,
-    expected_revision: i32,
-    action: String,
-    total: Option<i32>,
+    pub(super) expected_revision: i32,
+    pub(super) action: String,
+    pub(super) total: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    concentration_outcome: Option<game::concentration::Decision>,
+    pub(super) concentration_outcome: Option<game::concentration::Decision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    attack_hit: Option<bool>,
+    pub(super) attack_hit: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    attack_critical: Option<bool>,
+    pub(super) attack_critical: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_help_id: Option<Uuid>,
+    pub(super) expected_help_id: Option<Uuid>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -856,6 +885,13 @@ async fn change(
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = begin(&db, &headers, campaign).await?;
     game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    if let Some(done) =
+        super::combat::creature_focus::change_roll(&mut tx, campaign, id, character, &actor, &input)
+            .await?
+    {
+        tx.commit().await?;
+        return Ok(Json(done));
+    }
     if input.action == "resolveEffectSave" && actor.is_dm {
         game::concentration::lock(&mut tx, campaign).await?;
     }

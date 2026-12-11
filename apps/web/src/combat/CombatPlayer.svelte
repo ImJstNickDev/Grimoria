@@ -7,7 +7,9 @@
   import type { Roll } from '../narrative/rolls';
   import Icon from '../ui/Icon.svelte';
   import CombatPools from './CombatPools.svelte';
+  import CreatureConcentration from './CreatureConcentration.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import SummonLifecycle from './SummonLifecycle.svelte';
   import { currentTurnNotice } from './presentation';
   import type { CombatSession } from './session.svelte';
   import './combat.css';
@@ -138,7 +140,11 @@
           </div>
         {/if}
         {#key participant.id}
-          {#if !suppressed}<CombatPools {participant} {session} onDialog={open => dialogActor = open ? participant?.id : undefined} />{/if}
+          {#if !suppressed}
+            <CombatPools {participant} {session} onDialog={open => dialogActor = open ? participant?.id : undefined} />
+            {#if participant.kind !== 'character'}<CreatureConcentration {campaignId} {participant} {session} />{/if}
+            {#if participant.summonCanDismiss}<SummonLifecycle {participant} participants={own} {session} isDm={false} />{/if}
+          {/if}
         {/key}
         {#each participant.help ?? [] as help (help.id)}
           <div class="cb-actions">

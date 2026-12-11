@@ -1901,6 +1901,40 @@ pub(super) async fn remove_concentration_dependents(
     Ok(modified)
 }
 
+pub(in crate::platform) async fn retire_creature_concentration_dependents(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    actor: &GameActor,
+    command: Uuid,
+    id: Uuid,
+    at_start: bool,
+) -> Result<()> {
+    let affected =
+        remove_concentration_dependents(tx, campaign, Uuid::nil(), id, true, at_start, false)
+            .await?;
+    for (character, owner, incapacitated) in affected {
+        if incapacitated && let Some(id) = concentration::current(tx, campaign, character).await? {
+            concentration::finish(
+                tx,
+                actor,
+                concentration::End {
+                    campaign,
+                    character,
+                    id,
+                    session: Some(session),
+                    command,
+                    reason: "incapacitated",
+                    bump_caster: false,
+                },
+            )
+            .await?;
+        }
+        changed_for_character(tx, campaign, owner, "character.sheet_changed").await?;
+    }
+    Ok(())
+}
+
 async fn require_unarmored(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -2030,13 +2064,37 @@ pub(in crate::platform) async fn apply_cast_effect(
     actor: &GameActor,
     cast: CastEffect<'_>,
 ) -> Result<()> {
-    apply_cast_effect_with_form(tx, actor, cast, None).await
+    let instance = cast.command;
+    apply_cast_effect_instance(tx, actor, cast, instance).await
+}
+
+pub(in crate::platform) async fn apply_cast_effect_instance(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    cast: CastEffect<'_>,
+    instance: Uuid,
+) -> Result<()> {
+    apply_cast_effect_to_instance(tx, actor, cast, instance, None).await
 }
 
 pub(in crate::platform) async fn apply_cast_effect_with_form(
     tx: &mut Tx<'_>,
     actor: &GameActor,
     cast: CastEffect<'_>,
+    transformation: Option<(
+        super::transformation::Definition,
+        &super::transformation::Selection,
+    )>,
+) -> Result<()> {
+    let instance = cast.command;
+    apply_cast_effect_to_instance(tx, actor, cast, instance, transformation).await
+}
+
+async fn apply_cast_effect_to_instance(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    cast: CastEffect<'_>,
+    instance: Uuid,
     transformation: Option<(
         super::transformation::Definition,
         &super::transformation::Selection,
@@ -2055,7 +2113,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
         CatalogEffect {
             source: cast.source,
             release: cast.release,
-            instance: cast.command,
+            instance,
             concentration: cast.concentration,
             duration: cast.duration,
             whole_target_inside: cast.whole_target_inside,

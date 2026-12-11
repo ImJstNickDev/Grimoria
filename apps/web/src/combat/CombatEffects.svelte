@@ -50,7 +50,8 @@
       : editing === 'resumeEffect' ? 'Riprendi conteggio'
       : editing === 'resolveCreatureEffectSave' ? 'Tiro salvezza di fine turno'
       : editing === 'magicSuppression' ? 'Soppressione magica' : 'Termina effetto');
-  const suppressors = $derived((session.view?.active?.suppressionSources ?? []).filter(source => effect || source.suppressesSummons));
+  const suppressors = $derived(session.view?.active?.suppressionSources ?? []);
+  const summonSuppressors = $derived(suppressors.filter(source => source.suppressesSummons));
 
   async function openSave(entry: CombatEffect, next: CreatureEffectSave) {
     opportunity = next;
@@ -116,7 +117,7 @@
       <Icon name="plus" size={16} /> Applica
     </button>
   </div>
-  {#if participant.summonId && suppressors.length}
+  {#if participant.summonId && summonSuppressors.length}
     <button class="shell-button" type="button" disabled={session.busy || session.uncertain} onclick={() => open('magicSuppression')}>
       {participant.magicSuppressedSummon?.length ? 'Evocazione temporaneamente assente' : 'Attesta posizione dell’evocazione'}
     </button>
@@ -183,7 +184,7 @@
       <button type="button" class="shell-button" onclick={captureRevision}>Usa lo stato aggiornato</button>
     {/if}
     {#if editing === 'magicSuppression'}
-      <SuppressionEditor characterId={participant.id} effect={initial} sources={suppressors} summon={!effect}
+      <SuppressionEditor characterId={participant.id} effect={initial} sources={effect ? suppressors : summonSuppressors} summon={!effect}
         zones={participant.magicSuppressedSummon} busy={session.busy || session.uncertain || stale}
         onapply={setSuppression} oncancel={close} />
     {:else if editing === 'apply' || editing === 'correct'}

@@ -98,6 +98,16 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if let Some(summon) = data.get("summon")
+        && !serde_json::from_value::<crate::summons::Definition>(summon.clone())
+            .is_ok_and(|definition| definition.valid_source(kind, data))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/summon"),
+            "invalid_summon",
+            "L’evocazione richiede la proprietà dell’oggetto o il lifecycle dell’incantesimo e modifiche univoche al blocco.",
+        )];
+    }
     if let Some(window) = data.get("castEffectWindow") {
         let applied = data
             .pointer("/rules/trigger")

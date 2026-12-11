@@ -56,6 +56,9 @@ pub(super) async fn save(
         if let Some(r) = &seed.reference {
             stat_block(tx, campaign, actor, r).await?;
         }
+        if let Some(progression) = &seed.creature_progression {
+            super::creature_focus::validate_progression(tx, campaign, progression).await?;
+        }
     }
     if rev == 1 {
         sqlx::query(
@@ -191,6 +194,9 @@ pub(super) async fn add_creatures(
     }
     for seed in seeds {
         seed.validate()?;
+        if let Some(progression) = &seed.creature_progression {
+            super::creature_focus::validate_progression(tx, campaign, progression).await?;
+        }
         if seed.quantity + enc.participants.len() > 150 {
             return Err(Problem::bad("Limite di 150 partecipanti raggiunto."));
         }
@@ -246,7 +252,7 @@ pub(super) async fn add_creatures(
                     members: vec![pid],
                 });
             }
-            let member = json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes});
+            let member = json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes,"creatureProgression":seed.creature_progression});
             creature_actions::validate(&member)?;
             enc.participants.push(member);
         }
@@ -268,9 +274,19 @@ pub(super) async fn return_creature(
         .await?
         .filter(|s| s.enc.phase == Phase::Concluded)
         .ok_or_else(Problem::missing)?;
-    let mut creature = previous.enc.participant(participant)?.clone();
+    let mut creature = if let Ok(row) = previous.enc.participant(participant) {
+        row.clone()
+    } else {
+        sqlx::query_scalar("SELECT state FROM grimoria.combat_creature_suspensions WHERE encounter_id=$1 AND participant_id=$2")
+            .bind(source).bind(participant).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?
+    };
     if creature["kind"] == "character" {
         return Err(Problem::bad("Aggiungi il personaggio dalla campagna."));
+    }
+    if uid(&creature, "summonId").is_some() {
+        return Err(Problem::conflict(
+            "Questa evocazione è terminata con l’incontro.",
+        ));
     }
     crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &creature).await?;
     let claimed = sqlx::query("INSERT INTO grimoria.combat_creature_returns(source_encounter_id,participant_id,encounter_id)
@@ -301,6 +317,8 @@ pub(super) async fn return_creature(
         total: None,
         members: vec![participant],
     });
+    super::creature_focus::reconcile_return(tx, &mut creature, scope.campaign, current.enc.id)
+        .await?;
     current.enc.participants.push(creature);
     super::spell_effects::reconcile(tx, scope.campaign, current).await?;
     Ok(())

@@ -102,6 +102,11 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/castPolicy",
       "owner": "Magic"
     },
+    "creatureSummon": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/summon",
+      "owner": "Combat"
+    },
     "physicalFormula": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castFormula",

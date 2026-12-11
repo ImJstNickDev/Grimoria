@@ -605,6 +605,33 @@ async fn creature_action_economy_resolves_physical_recharge_and_individual_legen
         corrected["active"]["log"][0]["detail"]["reason"],
         "La scena si è spostata nella tana."
     );
+    apply(&f, &f.dm, "openLegendaryWindow", json!({"participantId":a})).await;
+    let window = snapshot(&f, &f.dm).await["active"]["legendaryWindow"]["id"].clone();
+    apply(
+        &f,
+        &f.dm,
+        "creatureAction",
+        use_legendary(b, "slide", &window),
+    )
+    .await;
+    apply(&f,&f.dm,"creatureAction",json!({"operation":"correctLegendary","participantId":b,
+        "remaining":3,"unlockActionId":"slide","reopenWindowId":window,"reason":"Uso registrato per errore."})).await;
+    let repaired = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        creature_action_view(&repaired, b)["legendary"]["actions"][0]["canUse"],
+        true
+    );
+    assert_eq!(
+        repaired["active"]["log"][0]["detail"]["reopenWindowId"],
+        window
+    );
+    apply(
+        &f,
+        &f.dm,
+        "creatureAction",
+        use_legendary(b, "slide", &window),
+    )
+    .await;
 }
 
 fn creature_action_view<'a>(view: &'a Value, participant: &Value) -> &'a Value {

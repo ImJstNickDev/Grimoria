@@ -20,6 +20,10 @@
   let ready = $state(false);
   let inLair = $state(false);
   let reason = $state('');
+  let unlockAction = $state('');
+  let reopenWindow = $state(false);
+  const spentWindow = $derived(actions.legendary?.spentWindowId);
+  const usedOptions = $derived(actions.legendary?.actions.filter(row => row.usedThisCycle) ?? []);
   const writing = $derived(session.busy || session.uncertain);
 
   function open(next: Dialog) {
@@ -28,6 +32,8 @@
     face = undefined;
     remaining = actions.legendary?.remaining;
     reason = '';
+    unlockAction = '';
+    reopenWindow = false;
   }
   function close() { dialog = undefined; }
   function apply(operation: string, detail: object, expectedRevision?: number) {
@@ -39,7 +45,8 @@
     if (!current) return;
     const payload = current.kind === 'rollRecharge' ? { actionId: current.id, visit: current.visit, face }
       : current.kind === 'correctRecharge' ? { actionId: current.id, ready, reason: reason.trim() }
-      : current.kind === 'correctLegendary' ? { remaining, reason: reason.trim() }
+      : current.kind === 'correctLegendary' ? { remaining, reason: reason.trim(), unlockActionId: unlockAction || undefined,
+        reopenWindowId: reopenWindow ? spentWindow : undefined }
       : { inLair, reason: reason.trim() };
     if (await apply(current.kind, payload, revision)) close();
   }
@@ -114,6 +121,13 @@
         {:else if dialog.kind === 'correctLegendary'}
           <NumberKeypad label="Usi rimanenti" min={0} max={actions.legendary?.maximum ?? 0}
             value={remaining} onchange={value => remaining = value} />
+          {#if usedOptions.length}
+            <label class="shell-field">Sblocca una scelta per questo giro<select bind:value={unlockAction}>
+              <option value="">Mantieni i limiti individuali</option>
+              {#each usedOptions as action (action.id)}<option value={action.id}>{action.name}</option>{/each}
+            </select></label>
+          {/if}
+          {#if spentWindow}<label><input type="checkbox" bind:checked={reopenWindow} /> Ripristina l’uso in questa finestra</label>{/if}
         {:else}
           <label><input type="checkbox" bind:checked={inLair} /> La creatura è nella sua tana</label>
         {/if}

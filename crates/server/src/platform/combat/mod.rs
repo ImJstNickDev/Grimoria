@@ -2,6 +2,7 @@
 mod activation;
 mod commands;
 mod creature_actions;
+pub(super) mod creature_focus;
 pub(in crate::platform) mod effect_saves;
 pub(in crate::platform) mod help;
 mod initiative;
@@ -10,6 +11,7 @@ mod model;
 mod projection;
 mod rules;
 mod spell_effects;
+mod summons;
 pub(in crate::platform) mod suppression;
 mod turns;
 
@@ -36,6 +38,10 @@ pub(in crate::platform) use spell_effects::{
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/api/v1/campaigns/{campaign}/combat", get(snapshot))
+        .route(
+            "/api/v1/campaigns/{campaign}/combat/summons",
+            get(summons::options),
+        )
         .route(
             "/api/v1/campaigns/{campaign}/combat/commands",
             post(command),
@@ -195,6 +201,8 @@ async fn load_inner(
         && stored.enc.phase != Phase::Concluded
     {
         spell_effects::reconcile(tx, campaign, stored).await?;
+        creature_focus::reconcile(tx, campaign, stored).await?;
+        summons::reconcile(tx, campaign, stored).await?;
         if reconcile_suppression {
             suppression::reconcile(tx, campaign, stored).await?;
         }
@@ -314,7 +322,13 @@ async fn command(
     runtime_timing::command("received", c.command_id, None);
     let (mut tx, actor) = game::begin_mechanics(&db, &h, campaign).await?;
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
-    if !actor.is_dm && !matches!(c.kind.as_str(), "economy" | "withdrawHelp") {
+    if !actor.is_dm
+        && !matches!(
+            c.kind.as_str(),
+            "economy" | "withdrawHelp" | "dismissSummon"
+        )
+        && !creature_focus::accepts_player(&c.kind)
+    {
         return Err(Problem::forbidden());
     }
     let session = game::require_session(&mut tx, campaign, c.expected_session_id).await?;
@@ -337,8 +351,24 @@ async fn command(
             | "remove"
             | "conclude"
             | "magicSuppression"
-    ) {
+            | "summon"
+            | "dismissSummon"
+            | "expireSummon"
+            | "creatureHp"
+            | "creatureLife"
+            | "control"
+            | "returnCreature"
+            | "endEffect"
+            | "resolveCreatureEffectSave"
+    ) || creature_focus::is_command(&c.kind)
+    {
         game::concentration::lock(&mut tx, campaign).await?;
+    }
+    if matches!(
+        c.kind.as_str(),
+        "summon" | "attestSummonProperty" | "recoverSummon"
+    ) {
+        game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     }
     let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
     let new = c.kind == "startEncounter";
@@ -539,20 +569,42 @@ pub(super) async fn close_session(
     session: Uuid,
     account: Uuid,
 ) -> Result<()> {
+    game::concentration::lock(tx, campaign).await?;
     if let Some(mut s) = load(tx, campaign, None, true).await?
         && s.session == session
     {
         let actor = game::enroll(tx, campaign, account, true).await?;
+        let meta = game::CommandMeta {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+        };
+        game::reserve(
+            tx,
+            campaign,
+            &actor,
+            &meta,
+            "combat.session.ended",
+            &(session, s.enc.id),
+        )
+        .await?;
         let scope = Scope {
             campaign,
             actor: &actor,
-            cmd: None,
+            cmd: Some(meta.command_id),
         };
         let before = s.clone();
         commands::finish(tx, &scope, &mut s).await?;
         s.persist(tx).await?;
         scope.log(tx, &s, "combat.session.ended", json!({})).await?;
         projection::notify(tx, campaign, Some(&before), None).await?;
+        game::complete(
+            tx,
+            campaign,
+            &actor,
+            &meta,
+            &json!({"id":s.enc.id,"revision":s.revision}),
+        )
+        .await?;
     }
     Ok(())
 }

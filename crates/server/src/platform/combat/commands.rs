@@ -1,4 +1,4 @@
-use super::{model::*, *};
+use super::{creature_focus, model::*, *};
 use std::collections::BTreeSet;
 
 pub(super) async fn apply(
@@ -50,6 +50,7 @@ pub(super) async fn apply(
             }
             s.enc.row_mut(id)?.total = Some(total);
             s.enc.sort();
+            summons::order_followers(&mut s.enc);
             detail = json!({"rowId":id,"total":total});
         }
         "startTurns" => {
@@ -92,6 +93,7 @@ pub(super) async fn apply(
             s.enc
                 .rows
                 .sort_by_key(|r| ids.iter().position(|v| *v == r.id));
+            summons::order_followers(&mut s.enc);
             detail = json!({"rows":ids});
         }
         "returnCreature" => {
@@ -99,10 +101,17 @@ pub(super) async fn apply(
             let source = required(p, "sourceEncounterId")?;
             library::return_creature(tx, scope, s, source, participant).await?;
             assign_controller(tx, scope, s, p).await?;
+            let context = s.context(scope);
+            creature_focus::end_incapacitated(tx, &context, &mut s.enc.participants).await?;
             detail = json!({"sourceEncounterId":source});
         }
         "control" => {
+            let id = required(p, "participantId")?;
+            let previous = uid(s.enc.participant(id)?, "controller");
             assign_controller(tx, scope, s, p).await?;
+            if previous != uid(s.enc.participant(id)?, "controller") {
+                creature_focus::retire_checks(tx, scope.campaign, s.enc.id, id, None).await?;
+            }
             detail = json!({"controller":p["controller"]});
         }
         "reinforce" => {
@@ -117,9 +126,19 @@ pub(super) async fn apply(
             let seeds = decode(p.get("creatures").cloned().unwrap_or(json!([])))?;
             library::add_creatures(tx, scope.campaign, scope.actor, &mut s.enc, seeds).await?;
         }
+        "summon" => detail = summons::create(tx, scope, s, p).await?,
+        "attestSummonProperty" | "recoverSummon" => {
+            detail = summons::item_change(tx, scope, s, kind, p).await?;
+        }
+        "dismissSummon" | "expireSummon" => detail = summons::end(tx, scope, s, kind, p).await?,
         "remove" | "regroup" => {
             let pid = required(p, "participantId")?;
             let member = s.enc.participant(pid)?.clone();
+            if uid(&member, "summonId").is_some() {
+                return Err(Problem::conflict(
+                    "Usa la cessazione prevista dalla fonte dell’evocazione.",
+                ));
+            }
             let old = required(&member, "rowId")?;
             if uid(p, "rowId") == Some(old) && kind == "regroup" {
                 return Err(Problem::bad("La creatura è già nel gruppo."));
@@ -140,6 +159,16 @@ pub(super) async fn apply(
                 }
                 let context = s.context(scope);
                 rules::suspend(tx, &context, &mut s.enc.participants, Some(pid)).await?;
+                if p.get("despawn")
+                    .map(|value| decode(value.clone()))
+                    .transpose()?
+                    .unwrap_or(false)
+                {
+                    creature_focus::despawn(tx, &context, &mut s.enc.participants, pid).await?;
+                } else {
+                    creature_focus::suspend(tx, &context, &mut s.enc.participants, Some(pid))
+                        .await?;
+                }
                 if let Some(cid) = uid(&member, "characterId") {
                     if let (Some(roll), Some(owner)) = (s.roll, uid(&member, "account")) {
                         narrative_rolls::retire_run_rolls(tx, scope.campaign, owner, cid, &[roll])
@@ -147,7 +176,15 @@ pub(super) async fn apply(
                     }
                     for v in &mut s.enc.participants {
                         if uid(v, "controller") == Some(cid) {
+                            let id = required(v, "id")?;
+                            creature_focus::retire_checks(tx, scope.campaign, s.enc.id, id, None)
+                                .await?;
                             v["controller"] = Value::Null;
+                        }
+                        if uid(v, "initiativeFollows") == Some(old) {
+                            v.as_object_mut()
+                                .ok_or_else(Problem::internal)?
+                                .remove("initiativeFollows");
                         }
                     }
                 }
@@ -215,6 +252,9 @@ pub(super) async fn apply(
         "conclude" => {
             finish(tx, scope, s).await?;
         }
+        kind if creature_focus::is_command(kind) => {
+            detail = creature_focus::command(tx, scope, s, kind, p).await?;
+        }
         "creatureHp"
         | "creatureLife"
         | "condition"
@@ -247,6 +287,37 @@ pub(super) async fn apply(
                     creature_actions::close_recharge(member, s.enc.frontier)?;
                 }
             }
+            if matches!(
+                kind,
+                "creatureHp"
+                    | "creatureLife"
+                    | "condition"
+                    | "magicSuppression"
+                    | "endEffect"
+                    | "resolveCreatureEffectSave"
+            ) {
+                creature_focus::end_incapacitated(tx, &context, &mut s.enc.participants).await?;
+            }
+            if kind == "creatureHp" {
+                let participant = required(p, "participantId")?;
+                if let Some(damage) = detail["after"]["totalDamage"].as_u64() {
+                    if let Some(roll) = creature_focus::after_damage(
+                        tx,
+                        &context,
+                        &s.enc.participants,
+                        participant,
+                        damage,
+                    )
+                    .await?
+                    {
+                        detail["after"]["concentrationRollId"] = json!(roll);
+                    }
+                }
+                if detail["operation"] == "hp.rules_configured" {
+                    let mode = rules::creature_health_mode(s.enc.participant(participant)?)?;
+                    creature_focus::restrict_checks(tx, &context, participant, mode).await?;
+                }
+            }
             if let Some((pid, hp, max)) = observed {
                 let subject = s
                     .enc
@@ -257,6 +328,9 @@ pub(super) async fn apply(
                 if subject["hp"] == 0 {
                     subject["lastObservedHealth"] = json!({"hp":hp,"maxHp":max});
                 }
+            }
+            if matches!(kind, "creatureHp" | "creatureLife") {
+                summons::update_health(tx, scope, s, required(p, "participantId")?).await?;
             }
         }
         _ => return Err(Problem::bad("Comando dell’incontro sconosciuto.")),
@@ -277,6 +351,8 @@ pub(super) async fn apply(
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
     close_character_entries(tx, s.enc.id, None).await?;
     let context = s.context(scope);
+    summons::conclude(tx, scope, s).await?;
+    creature_focus::suspend(tx, &context, &mut s.enc.participants, None).await?;
     rules::suspend(tx, &context, &mut s.enc.participants, None).await?;
     initiative::retire(tx, scope.campaign, s).await?;
     s.enc.help.clear();
@@ -330,6 +406,14 @@ async fn assign_controller(
     if creature["kind"] == "character" {
         return Err(Problem::bad(
             "Il controllo del personaggio proviene dalla campagna.",
+        ));
+    }
+    if uid(creature, "summonId").is_some()
+        && controller.is_some()
+        && (controller != uid(creature, "summoner") || creature["summonControlLost"] == true)
+    {
+        return Err(Problem::conflict(
+            "Il controllo dipende dalla fonte dell’evocazione.",
         ));
     }
     creature["controller"] = json!(controller);

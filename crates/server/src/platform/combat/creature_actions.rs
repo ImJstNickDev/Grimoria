@@ -222,7 +222,10 @@ fn dead(member: &Value) -> bool {
 
 fn can_act(member: &Value) -> Result<bool> {
     let tags = Effects::read(member.get("ruleEffects"))?.tags();
-    Ok(!dead(member) && member["hp"].as_i64().is_some_and(|hp| hp > 0) && !tags.no_actions)
+    Ok(!dead(member)
+        && suppression::present(member)
+        && member["hp"].as_i64().is_some_and(|hp| hp > 0)
+        && !tags.no_actions)
 }
 
 pub(super) fn eligible_ends(enc: &Encounter) -> Result<Vec<Uuid>> {
@@ -275,6 +278,7 @@ fn can_roll(enc: &Encounter, member: &Value, state: &State, action: &RechargeSta
         && enc.legendary_window.is_none()
         && uid(member, "id").is_some_and(|id| enc.is_acting(id))
         && !dead(member)
+        && suppression::present(member)
         && action.used
         && action.used_visit != Some(enc.frontier)
         && action.rolled_visit != Some(enc.frontier)
@@ -313,11 +317,13 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         let window = legendary_window(enc, participant);
         let actions: Vec<_> = legendary.actions.iter().map(|action| {
             json!({"id":action.id,"name":label(block,"legendaryActions",action.index),"cost":action.cost,
+                "usedThisCycle":state.legendary_repeated.contains(&action.id),
                 "canUse":window.is_some() && ready && legendary_allowed(&legendary,action,&state)})
         }).collect();
+        let spent_window = enc.legendary_window.as_ref().filter(|w| active && w.spent.contains(&participant));
         json!({"maximum":maximum,"remaining":maximum.saturating_sub(state.legendary_spent),
             "hasLair":legendary.lair_maximum.is_some(),"inLair":state.in_lair,
-            "windowId":window.map(|w| w.id),"actions":actions})
+            "windowId":window.map(|w| w.id),"spentWindowId":spent_window.map(|w|w.id),"actions":actions})
     });
     Ok(Some(
         json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary}),
@@ -353,6 +359,8 @@ enum Input {
     CorrectLegendary {
         remaining: u8,
         reason: String,
+        unlock_action_id: Option<String>,
+        reopen_window_id: Option<Uuid>,
     },
     SetLair {
         in_lair: bool,
@@ -513,16 +521,41 @@ pub(super) async fn apply(
             json!({"operation":"correctRecharge","actionId":action_id,
                 "actionName":label(&member["statBlock"],action.section.key(),action.index),"reason":reason,"before":before,"after":ready})
         }
-        Input::CorrectLegendary { remaining, reason } => {
+        Input::CorrectLegendary {
+            remaining,
+            reason,
+            unlock_action_id,
+            reopen_window_id,
+        } => {
             let legendary = profile.legendary.as_ref().ok_or_else(Problem::missing)?;
             let reason = correction_reason(&reason)?;
             let maximum = legendary.maximum(state.in_lair);
             if remaining > maximum {
                 return Err(Problem::bad("Il saldo supera il massimo della creatura."));
             }
+            if let Some(action) = &unlock_action_id
+                && !state.legendary_repeated.remove(action)
+            {
+                return Err(unavailable());
+            }
+            if let Some(id) = reopen_window_id {
+                if !stored.enc.active_visit() {
+                    return Err(unavailable());
+                }
+                let window = stored
+                    .enc
+                    .legendary_window
+                    .as_mut()
+                    .filter(|w| w.id == id)
+                    .ok_or_else(unavailable)?;
+                if !window.spent.remove(&participant_id) {
+                    return Err(unavailable());
+                }
+            }
             let before = maximum.saturating_sub(state.legendary_spent);
             state.legendary_spent = maximum - remaining;
-            json!({"operation":"correctLegendary","reason":reason,"before":before,"after":remaining})
+            json!({"operation":"correctLegendary","reason":reason,"before":before,"after":remaining,
+                "unlockActionId":unlock_action_id,"reopenWindowId":reopen_window_id})
         }
         Input::SetLair { in_lair, reason } => {
             profile

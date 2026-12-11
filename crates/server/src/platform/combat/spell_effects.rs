@@ -157,12 +157,19 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
     }
     target["ruleEffects"] = effects.value();
     rules::advance_action_revision(target)?;
+    let scope = Scope {
+        campaign: effect.campaign,
+        actor,
+        cmd: Some(effect.command),
+    };
+    let context = stored.context(&scope);
+    creature_focus::end_incapacitated(tx, &context, &mut stored.enc.participants).await?;
     stored.revision = stored
         .revision
         .checked_add(1)
         .ok_or_else(Problem::internal)?;
     stored.persist(tx).await?;
-    Scope {campaign:effect.campaign,actor,cmd:Some(effect.command)}.log(
+    scope.log(
         tx,&stored,"combat.effect.transition",
         json!({"effectId":effect.command,"participantId":effect.participant,"intentId":effect.cast_id,"_dmDetails":true}),
     ).await?;
@@ -178,10 +185,13 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
 /// acquire an encounter write lock after that sheet lock.
 pub(in crate::platform) async fn retire_concentration(
     tx: &mut Tx<'_>,
-    campaign: Uuid,
-    concentration: Uuid,
-    at_start: bool,
+    actor: &game::GameActor,
+    end: &game::concentration::End,
 ) -> Result<()> {
+    let campaign = end.campaign;
+    let concentration = end.id;
+    let at_start = end.reason == "expired";
+    summons::concentration_ended(tx, actor, end).await?;
     let links: Vec<(Uuid, Uuid, Option<Value>)> = sqlx::query_as(
         "SELECT effect_id,participant_id,potential_consequence FROM grimoria.magic_cast_creature_effects
          WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL",

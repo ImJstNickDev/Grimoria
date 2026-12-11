@@ -88,8 +88,8 @@ export type CreatureActionView = {
   visit: number | null;
   recharge: { id: string; name: string; minimum: number; ready: boolean; lastRoll: number | null; canRoll: boolean; canUse: boolean }[];
   legendary: {
-    maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null;
-    actions: { id: string; name: string; cost: number; canUse: boolean }[];
+    maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
+    actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean }[];
   } | null;
 };
 export type HelpScope = { kind: 'task'; task: string } | { kind: 'skill'; stat: string }
@@ -104,6 +104,14 @@ export type CombatParticipant = {
   sheetRevision?: number;
   controller?: string;
   own?: boolean;
+  actionRevision?: number;
+  summonId?: string;
+  summoner?: string;
+  summonCanDismiss?: boolean;
+  summonControlLost?: boolean;
+  summonPlacement?: string;
+  sharesControllerLanguages?: boolean;
+  summonDurationMinutes?: number;
   turnActive?: boolean;
   rowId: string | null;
   visibility?: Visibility;
@@ -121,11 +129,12 @@ export type CombatParticipant = {
   effects?: CombatEffect[];
   effectSaves?: CreatureEffectSave[];
   creatureActions?: CreatureActionView;
-  summonId?: string;
   magicSuppressedSummon?: string[];
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
+  concentration?: { id: string; name: string; roundsRemaining: number | null; durationStatus: 'suspended' | 'counting' | null };
+  creatureProgression?: { source: NonNullable<CreatureSeed['reference']>; level: number } | null;
 };
 export type CreatureEffectSave = {
   id: string;
@@ -146,6 +155,7 @@ export type Encounter = {
   currentRow: string | null;
   rows: InitiativeRow[];
   participants: CombatParticipant[];
+  suspendedCreatures?: CombatParticipant[];
   log?: LogEvent[];
   rollId?: string | null;
   legendaryEnds?: { id: string; name: string }[];

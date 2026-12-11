@@ -47,6 +47,8 @@ pub(super) struct Seed {
     pub visibility: Visibility,
     #[serde(default)]
     pub notes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creature_progression: Option<super::creature_focus::Progression>,
 }
 impl Seed {
     pub fn validate(&self) -> Result<()> {

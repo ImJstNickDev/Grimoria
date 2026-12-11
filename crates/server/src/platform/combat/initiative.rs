@@ -91,6 +91,7 @@ pub(in crate::platform) async fn answered(
         .ok_or_else(Problem::missing)?;
     s.enc.row_mut(row)?.total = total;
     s.enc.sort();
+    summons::order_followers(&mut s.enc);
     s.persist(tx).await?;
     scope
         .log(

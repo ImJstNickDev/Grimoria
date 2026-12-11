@@ -298,28 +298,37 @@ pub(in crate::platform) async fn activate_center(
     cast: Uuid,
     spell: &EntryRef,
     focus: Uuid,
-) -> Result<()> {
+) -> Result<Option<i32>> {
     let profile: Option<DbJson<Profile>> = sqlx::query_scalar(
         "SELECT e.entry#>'{data,magicSuppression}'
          FROM grimoria.magic_casts v JOIN grimoria.catalog_entry_details e ON v.spell_release_id=e.release_id
-         WHERE v.id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)",
+         JOIN grimoria.character_concentrations f ON (f.campaign_id,f.character_id,f.release_id,f.entry_id,f.source_revision)=
+             (v.campaign_id,v.character_id,e.release_id,e.entry_id,e.revision)
+         WHERE v.id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
+         AND f.id=$6 AND f.ended_at IS NULL",
     )
     .bind(cast)
     .bind(&spell.pack_id)
     .bind(&spell.pack_version)
     .bind(&spell.entry_id)
     .bind(spell.revision)
-    .fetch_one(&mut **tx)
-    .await?;
+    .bind(focus)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten();
     let Some(DbJson(profile)) = profile else {
-        return Ok(());
+        return Ok(None);
     };
-    sqlx::query(
+    let (revision, owner): (i32, Uuid) = sqlx::query_as(
         "UPDATE grimoria.character_sheets SET state=jsonb_set(state,'{magicSuppression}',
             jsonb_set(COALESCE(state->'magicSuppression','{}'),'{character}',
-                COALESCE(state#>'{magicSuppression,character}','{}') || jsonb_build_object($3::text,$4::jsonb)))
-         WHERE campaign_id=$1 AND character_id=$2",
+                COALESCE(state#>'{magicSuppression,character}','{}') || jsonb_build_object($3::text,$4::jsonb))),
+            revision=revision+1,updated_at=clock_timestamp()
+         WHERE campaign_id=$1 AND character_id=$2 RETURNING revision,account_id",
     )
-    .bind(campaign).bind(character).bind(focus).bind(DbJson(profile)).execute(&mut **tx).await?;
-    crate::platform::events::changed_for_dms(tx, campaign, "combat.changed").await
+    .bind(campaign).bind(character).bind(focus).bind(DbJson(profile)).fetch_one(&mut **tx).await?;
+    changed_for_character(tx, campaign, owner, "character.sheet_changed").await?;
+    changed_for_character(tx, campaign, owner, "inventory.changed").await?;
+    crate::platform::events::changed_for_dms(tx, campaign, "combat.changed").await?;
+    Ok(Some(revision))
 }

@@ -4,8 +4,12 @@ mod ability_activation;
 mod combat;
 #[path = "narrative_program/combat_journeys.rs"]
 mod combat_journeys;
+#[path = "narrative_program/combat_summons.rs"]
+mod combat_summons;
 #[path = "narrative_program/combat_visibility.rs"]
 mod combat_visibility;
+#[path = "narrative_program/creature_focus.rs"]
+mod creature_focus;
 #[path = "narrative_program/engine.rs"]
 mod engine;
 #[path = "narrative_program/interactions.rs"]

@@ -53,6 +53,7 @@ async fn boundary_members(
     if !members.is_empty() {
         let context = s.context(scope);
         rules::boundaries(tx, &context, &mut s.enc.participants, &members, edge).await?;
+        summons::reconcile(tx, scope.campaign, s).await?;
         if label == "start" {
             help::expire(tx, scope, s, &members).await?;
             s.enc.discovered.extend(members);
@@ -104,6 +105,7 @@ async fn activate(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored, row: Uuid)
         ));
     }
     s.enc.current_row = Some(row);
+    summons::retain_live_rows(&mut s.enc);
     s.enc.acted.insert(row);
     s.enc.frontier += 1;
     s.enc.cursor = s.enc.frontier;
@@ -133,6 +135,7 @@ pub(super) async fn start(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) ->
     if !matches!(s.enc.phase, Phase::Preparation | Phase::Initiative) {
         return Err(Problem::conflict("L’incontro è già avviato."));
     }
+    summons::order_followers(&mut s.enc);
     if s.enc.rows.is_empty() || s.enc.rows.iter().any(|r| r.total.is_none()) {
         return Err(Problem::bad(
             "Assegna un totale a ogni riga prima di iniziare.",
@@ -146,7 +149,13 @@ pub(super) async fn start(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) ->
     activate(tx, scope, s, row).await
 }
 pub(super) async fn move_cursor(tx: &mut Tx<'_>, s: &mut Stored, previous: bool) -> Result<bool> {
-    let ids: Vec<Uuid> = s.enc.rows.iter().map(|r| r.id).collect();
+    let ids: Vec<Uuid> = s
+        .enc
+        .rows
+        .iter()
+        .filter(|r| !r.members.is_empty())
+        .map(|r| r.id)
+        .collect();
     let past = "SELECT visit,row_id,round,members FROM grimoria.combat_visits WHERE encounter_id=$1 AND visit<$2 AND row_id=ANY($3) ORDER BY visit DESC LIMIT 1";
     let future = "SELECT visit,row_id,round,members FROM grimoria.combat_visits WHERE encounter_id=$1 AND visit>$2 AND row_id=ANY($3) ORDER BY visit LIMIT 1";
     let found: Option<(i32, Uuid, i32, Vec<Uuid>)> =
@@ -184,7 +193,7 @@ async fn next(
         .ok_or_else(Problem::missing)?;
     if let Some(r) = s.rows[index + 1..]
         .iter()
-        .find(|r| !s.acted.contains(&r.id))
+        .find(|r| !r.members.is_empty() && !s.acted.contains(&r.id))
     {
         return Ok(r.id);
     }
@@ -195,7 +204,14 @@ async fn next(
         .ok_or_else(|| Problem::bad("Limite dei round raggiunto."))?;
     s.cycle += 1;
     s.acted.clear();
-    let first = s.rows[0].id;
+    summons::expire_cycle(tx, scope, stored).await?;
+    let first = stored
+        .enc
+        .rows
+        .iter()
+        .find(|r| !r.members.is_empty())
+        .map(|r| r.id)
+        .ok_or_else(Problem::missing)?;
     log_round(tx, scope, stored).await?;
     Ok(first)
 }
