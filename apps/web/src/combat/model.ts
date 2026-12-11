@@ -158,7 +158,7 @@ export type CombatParticipant = {
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
-  concentration?: { id: string; name: string; roundsRemaining: number | null; durationStatus: 'suspended' | 'counting' | null };
+  concentration?: { id: string; name: string; roundsRemaining: number | null; durationStatus: 'suspended' | 'counting' | null; canApplyEffects?: boolean };
   creatureProgression?: { source: NonNullable<CreatureSeed['reference']>; level: number } | null;
 };
 export type CreatureEffectSave = {

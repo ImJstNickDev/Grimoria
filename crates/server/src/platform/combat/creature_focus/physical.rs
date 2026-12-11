@@ -32,6 +32,14 @@ async fn progression_benefit(
     state: &Focus,
     trigger: &str,
 ) -> Result<(bool, bool)> {
+    let Source::Spell {
+        spell,
+        release,
+        school,
+    } = &state.source
+    else {
+        return Ok((false, false));
+    };
     let Some(value) = row
         .get("creatureProgression")
         .filter(|value| !value.is_null())
@@ -47,9 +55,9 @@ async fn progression_benefit(
         .bind(source.revision)
         .bind(i32::from(progression.level))
         .bind(trigger)
-        .bind(&state.school)
-        .bind(state.release)
-        .bind(&state.spell.entry_id)
+        .bind(school)
+        .bind(release)
+        .bind(&spell.entry_id)
         .bind(grimoria_compendium::legacy::focused_casting_pins())
         .fetch_one(&mut **tx)
         .await?)

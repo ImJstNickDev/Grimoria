@@ -47,12 +47,32 @@ pub(super) async fn validate_progression(
 #[serde(rename_all = "camelCase")]
 struct Focus {
     id: Uuid,
-    spell: EntryRef,
-    release: Uuid,
+    #[serde(flatten)]
+    source: Source,
     name: String,
     edition: String,
-    school: Option<String>,
     duration: Option<Duration>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum Source {
+    Spell {
+        spell: EntryRef,
+        release: Uuid,
+        school: Option<String>,
+    },
+    Action {
+        action: RecordedAction,
+    },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RecordedAction {
+    id: String,
+    command_id: Uuid,
+    profile: Option<Reference>,
 }
 
 fn focus(participant: &Value) -> Result<Option<Focus>> {
@@ -64,8 +84,12 @@ fn focus(participant: &Value) -> Result<Option<Focus>> {
 
 pub(super) fn view(participant: &Value) -> Option<Value> {
     let state = participant.get("creatureConcentration")?;
-    Some(json!({"id":state["id"],"name":state["name"],
-        "roundsRemaining":state["duration"]["roundsRemaining"],"durationStatus":state["duration"]["status"]}))
+    let mut view = json!({"id":state["id"],"name":state["name"],
+        "roundsRemaining":state["duration"]["roundsRemaining"],"durationStatus":state["duration"]["status"]});
+    if state.get("action").is_some() {
+        view["canApplyEffects"] = json!(false);
+    }
+    Some(view)
 }
 
 pub(super) fn accepts_player(kind: &str) -> bool {
@@ -96,6 +120,108 @@ struct Start {
     cast_level: u8,
     #[serde(default)]
     confirm_replacement: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ActionFocus {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_concentration_id: Option<Uuid>,
+    #[serde(default)]
+    confirm_replacement: bool,
+    rounds: u32,
+}
+
+impl ActionFocus {
+    pub(super) async fn begin(
+        self,
+        tx: &mut Tx<'_>,
+        context: &Context<'_>,
+        participants: &mut [Value],
+        participant: Uuid,
+        action: RecordedAction,
+        name: &str,
+    ) -> Result<Uuid> {
+        if !context.actor.is_dm {
+            return Err(Problem::forbidden());
+        }
+        if self.rounds == 0 {
+            return Err(Problem::bad(
+                "Indica la durata positiva in round della capacità.",
+            ));
+        }
+        let index = creature_index(participants, participant)?;
+        let member = &participants[index];
+        let previous = replacement(
+            member,
+            self.expected_concentration_id,
+            self.confirm_replacement,
+        )?;
+        if incapacitated(member)? || !suppression::present(member) {
+            return Err(Problem::conflict(
+                "La creatura non può iniziare a concentrarsi.",
+            ));
+        }
+        let edition = if let Some(profile) = &action.profile {
+            sqlx::query_scalar(
+                "SELECT edition FROM grimoria.catalog_entry_details
+                 WHERE (release_id,entry_id,revision)=($1,$2,$3)",
+            )
+            .bind(profile.release_id)
+            .bind(&profile.entry_id)
+            .bind(profile.revision)
+            .fetch_optional(&mut **tx)
+            .await?
+        } else {
+            None
+        }
+        .filter(|edition: &String| matches!(edition.as_str(), "2014" | "2024"))
+        .unwrap_or_else(|| String::from("2024"));
+        let state = Focus {
+            id: Uuid::new_v4(),
+            source: Source::Action { action },
+            name: name.to_owned(),
+            edition,
+            duration: Some(Duration::new(
+                context.encounter,
+                participant,
+                None,
+                Anchor::ActivatorReturn,
+                self.rounds,
+            )),
+        };
+        begin(tx, context, participants, participant, previous, state)
+            .await?
+            .ok_or_else(|| Problem::conflict("La creatura non può iniziare a concentrarsi."))
+    }
+}
+
+impl RecordedAction {
+    pub(super) fn new(member: &Value, id: &str, context: &Context<'_>) -> Result<Self> {
+        Ok(Self {
+            id: id.to_owned(),
+            command_id: context.command_id.ok_or_else(Problem::internal)?,
+            profile: action_profile(member)?,
+        })
+    }
+}
+
+fn action_profile(member: &Value) -> Result<Option<Reference>> {
+    let active_form = &member["transformation"];
+    if !active_form.is_null() && active_form["suspended"].is_null() {
+        let form: EntryRef = model::decode(active_form["form"].clone())?;
+        let release_id = uid(active_form, "release").ok_or_else(Problem::internal)?;
+        return Ok(Some(Reference {
+            entry_id: form.entry_id,
+            revision: form.revision,
+            release_id,
+        }));
+    }
+    member
+        .get("reference")
+        .filter(|reference| !reference.is_null())
+        .map(|reference| model::decode(reference.clone()))
+        .transpose()
 }
 
 #[derive(Deserialize)]
@@ -153,15 +279,11 @@ pub(super) async fn command(
         "startCreatureConcentration" => {
             let input: Start = model::decode(payload.clone())?;
             check_id(input.participant_id, participant)?;
-            let previous = focus(&stored.enc.participants[index])?;
-            if previous.as_ref().map(|state| state.id) != input.expected_concentration_id {
-                return Err(stale());
-            }
-            if previous.is_some() && !input.confirm_replacement {
-                return Err(Problem::conflict(
-                    "Conferma la sostituzione della concentrazione.",
-                ));
-            }
+            let previous = replacement(
+                &stored.enc.participants[index],
+                input.expected_concentration_id,
+                input.confirm_replacement,
+            )?;
             if incapacitated(&stored.enc.participants[index])?
                 || game::transformation::blocks_casting(&stored.enc.participants[index])?
                 || !suppression::present(&stored.enc.participants[index])
@@ -198,20 +320,6 @@ pub(super) async fn command(
                     "Seleziona un lancio confermato che richiede concentrazione.",
                 ));
             }
-            if let Some(previous) = previous {
-                finish(
-                    tx,
-                    &context,
-                    &mut stored.enc.participants,
-                    participant,
-                    previous.id,
-                    "replaced",
-                )
-                .await?;
-                if incapacitated(&stored.enc.participants[index])? {
-                    return Ok(json!({"concentrationId":null}));
-                }
-            }
             let duration = game::concentration::rounds(duration).map(|rounds| {
                 Duration::new(
                     stored.enc.id,
@@ -221,19 +329,26 @@ pub(super) async fn command(
                     rounds,
                 )
             });
-            let concentration = Uuid::new_v4();
             let state = Focus {
-                id: concentration,
-                spell: input.spell,
-                release,
+                id: Uuid::new_v4(),
+                source: Source::Spell {
+                    spell: input.spell,
+                    release,
+                    school: data["school"].as_str().map(str::to_owned),
+                },
                 name,
                 edition,
-                school: data["school"].as_str().map(str::to_owned),
                 duration,
             };
-            let row = &mut stored.enc.participants[index];
-            row["creatureConcentration"] = json!(state);
-            rules::advance_action_revision(row)?;
+            let concentration = begin(
+                tx,
+                &context,
+                &mut stored.enc.participants,
+                participant,
+                previous,
+                state,
+            )
+            .await?;
             Ok(json!({"concentrationId":concentration}))
         }
         "resumeCreatureConcentration" => {
@@ -309,6 +424,40 @@ fn check_id(input: Uuid, participant: Uuid) -> Result<()> {
     Ok(())
 }
 
+fn replacement(member: &Value, expected: Option<Uuid>, confirmed: bool) -> Result<Option<Uuid>> {
+    let previous = focus(member)?.map(|state| state.id);
+    if previous != expected {
+        return Err(stale());
+    }
+    if previous.is_some() && !confirmed {
+        return Err(Problem::conflict(
+            "Conferma la sostituzione della concentrazione.",
+        ));
+    }
+    Ok(previous)
+}
+
+async fn begin(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &mut [Value],
+    participant: Uuid,
+    previous: Option<Uuid>,
+    state: Focus,
+) -> Result<Option<Uuid>> {
+    let index = creature_index(participants, participant)?;
+    if let Some(previous) = previous {
+        finish(tx, context, participants, participant, previous, "replaced").await?;
+        if incapacitated(&participants[index])? {
+            return Ok(None);
+        }
+    }
+    let row = &mut participants[index];
+    row["creatureConcentration"] = json!(state);
+    rules::advance_action_revision(row)?;
+    Ok(Some(state.id))
+}
+
 fn stale() -> Problem {
     Problem::conflict("La concentrazione o la richiesta è cambiata. Aggiorna la vista.")
 }
@@ -339,6 +488,11 @@ async fn attach(
     state: &Focus,
     targets: Vec<Uuid>,
 ) -> Result<Value> {
+    let Source::Spell { spell, release, .. } = &state.source else {
+        return Err(Problem::conflict(
+            "La capacità richiede la risoluzione dei suoi effetti al tavolo.",
+        ));
+    };
     let unique: std::collections::BTreeSet<_> = targets.iter().copied().collect();
     if targets.is_empty() || targets.len() > 150 || unique.len() != targets.len() {
         return Err(Problem::bad(
@@ -383,8 +537,8 @@ async fn attach(
                 CastEffect {
                     campaign: context.campaign,
                     character,
-                    source: &state.spell,
-                    release: state.release,
+                    source: spell,
+                    release: *release,
                     session: context.session,
                     command: context.command_id.ok_or_else(Problem::internal)?,
                     duration: None,
@@ -406,8 +560,8 @@ async fn attach(
                 .attach_cast(
                     tx,
                     CatalogEffect {
-                        source: &state.spell,
-                        release: state.release,
+                        source: spell,
+                        release: *release,
                         instance: effect,
                         concentration: Some(state.id),
                         duration: None,

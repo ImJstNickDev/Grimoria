@@ -595,6 +595,7 @@ enum Input {
         confirmed: bool,
         physical_save: Option<physical::PhysicalSave>,
         physical_web: Option<webs::WebAttack>,
+        concentration: Option<creature_focus::ActionFocus>,
     },
     RollRecharge {
         action_id: String,
@@ -608,6 +609,7 @@ enum Input {
         #[serde(default)]
         replace_temporary: bool,
         physical_attack: Option<physical::PhysicalAttack>,
+        concentration: Option<creature_focus::ActionFocus>,
     },
     CorrectRecharge {
         action_id: String,
@@ -677,6 +679,7 @@ pub(super) async fn apply(
             confirmed,
             physical_save,
             physical_web,
+            concentration,
         } => {
             let action = profile
                 .recharge
@@ -697,6 +700,19 @@ pub(super) async fn apply(
             }
             let name =
                 label(&member["statBlock"], action.section.key(), action.index).map(str::to_owned);
+            if concentration.is_some() && matches!(action.attestation, Some(Attestation::Cast)) {
+                return Err(Problem::bad(
+                    "Dichiara la concentrazione dalla fonte dell’incantesimo.",
+                ));
+            }
+            let concentration = concentration
+                .map(|focus| {
+                    Ok::<_, Problem>((
+                        focus,
+                        creature_focus::RecordedAction::new(member, &action_id, &context)?,
+                    ))
+                })
+                .transpose()?;
             let saves = match (action.physical_save, physical_save) {
                 (Some(definition), Some(roll)) => Some(
                     physical::saving_throws(
@@ -751,7 +767,22 @@ pub(super) async fn apply(
             if own_turn {
                 state.recharge_closed_visit = Some(visit);
             }
-            json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1,"physicalSave":saves,"physicalWeb":web})
+            let mut detail = json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1,"physicalSave":saves,"physicalWeb":web});
+            if let Some((concentration, recorded_action)) = concentration {
+                detail["concentrationId"] = json!(
+                    concentration
+                        .begin(
+                            tx,
+                            &context,
+                            &mut stored.enc.participants,
+                            participant_id,
+                            recorded_action,
+                            name.as_deref().ok_or_else(Problem::internal)?
+                        )
+                        .await?
+                );
+            }
+            detail
         }
         Input::RollRecharge {
             action_id,
@@ -793,6 +824,7 @@ pub(super) async fn apply(
             healing_total,
             replace_temporary,
             physical_attack,
+            concentration,
         } => {
             let legendary = profile.legendary.as_ref().ok_or_else(Problem::missing)?;
             let action = legendary
@@ -815,6 +847,14 @@ pub(super) async fn apply(
             let after_participant = window.participant;
             let action_name =
                 label(&member["statBlock"], action.section.key(), action.index).map(str::to_owned);
+            let concentration = concentration
+                .map(|focus| {
+                    Ok::<_, Problem>((
+                        focus,
+                        creature_focus::RecordedAction::new(member, &action_id, &context)?,
+                    ))
+                })
+                .transpose()?;
             let member = &mut stored.enc.participants[index];
             let healing = match (&action.healing_roll, healing_total) {
                 (Some(roll), Some(total)) if roll.contains(total) => {
@@ -876,11 +916,25 @@ pub(super) async fn apply(
                 (None, None) => None,
                 _ => return Err(Problem::bad("Controlla l’attacco fisico della scelta.")),
             };
-            let detail = json!({"operation":"useLegendary","actionId":action_id,
+            let mut detail = json!({"operation":"useLegendary","actionId":action_id,
                 "actionName":action_name,
                 "windowId":window_id,"afterParticipantId":after_participant,"visit":stored.enc.frontier,
                 "amount":action.cost,"before":before,"after":maximum-state.legendary_spent,
                 "healing":healing,"temporaryHitPoints":temporary_hit_points,"physicalAttack":attack});
+            if let Some((concentration, recorded_action)) = concentration {
+                detail["concentrationId"] = json!(
+                    concentration
+                        .begin(
+                            tx,
+                            &context,
+                            &mut stored.enc.participants,
+                            participant_id,
+                            recorded_action,
+                            action_name.as_deref().ok_or_else(Problem::internal)?
+                        )
+                        .await?
+                );
+            }
             stored
                 .enc
                 .legendary_window

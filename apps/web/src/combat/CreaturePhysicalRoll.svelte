@@ -3,17 +3,19 @@
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import CreatureActionConcentration, { type ActionConcentration } from './CreatureActionConcentration.svelte';
   import type { CreaturePhysicalAttack, CreaturePhysicalSave, CreaturePhysicalWeb } from './model';
   import type { CombatSession } from './session.svelte';
 
   type PhysicalChoice =
     | { kind: 'attack'; id: string; name: string; windowId: string; rule: CreaturePhysicalAttack;
         temporaryHitPoints?: number; healingRoll?: {count: number; sides: number} }
-    | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave }
-    | { kind: 'web'; id: string; name: string; visit: number; rule: CreaturePhysicalWeb };
+    | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave; spell: boolean }
+    | { kind: 'web'; id: string; name: string; visit: number; rule: CreaturePhysicalWeb; spell: boolean };
 
-  let { choice, participantId, revision, temporaryHp, session, onclose }: {
+  let { choice, participantId, revision, temporaryHp, previousFocus, session, onclose }: {
     choice: PhysicalChoice; participantId: string; revision?: number; temporaryHp: number;
+    previousFocus?: { id: string; name: string };
     session: CombatSession; onclose: () => void;
   } = $props();
 
@@ -25,6 +27,7 @@
   let saves = $state<Record<string, number | undefined>>({});
   let replaceTemporary = $state(false);
   let healingTotal = $state<number>();
+  let concentration = $state<ActionConcentration | null>();
   const abilities = {str: 'Forza', dex: 'Destrezza', con: 'Costituzione', int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma'};
   const participants = $derived((session.view?.active?.participants ?? []).filter(p => !p.dead
     && (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))));
@@ -51,7 +54,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!ready || stale) return;
+    if (!ready || stale || concentration === null) return;
     const payload = choice.kind === 'attack' ? {
       operation: 'useLegendary', actionId: choice.id, windowId: choice.windowId, replaceTemporary, healingTotal,
       physicalAttack: { targetParticipantId: targetId, natural, hit, critical,
@@ -64,7 +67,7 @@
       physicalSave: { targets: targets.map(id => ({ targetParticipantId: id, total: saves[id] })),
         damage: limits.map((_, index) => damage[index]) },
     };
-    if (await session.command('creatureAction', {participantId, ...payload}, revision)) onclose();
+    if (await session.command('creatureAction', {participantId, ...payload, concentration}, revision)) onclose();
   }
 </script>
 
@@ -111,6 +114,9 @@
           min={part.minimum} max={part.maximum} value={damage[index]} onchange={value => damage[index] = value} />
       {/each}
     {/if}
-    <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || !ready}>Registra esito</button>
+    {#if choice.kind === 'attack' || !choice.spell}
+      <CreatureActionConcentration previous={previousFocus} onvalue={value => concentration = value} />
+    {/if}
+    <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || !ready || concentration === null}>Registra esito</button>
   </form>
 </CompanionDialog>

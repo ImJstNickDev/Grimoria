@@ -152,7 +152,9 @@
           <button type="button" class="shell-button" disabled={busy}
             onclick={() => session.command('resumeCreatureConcentration', { participantId:participant.id, concentrationId:focus?.id }, revision)}>Riprendi conteggio</button>
         {/if}
-        <button type="button" class="shell-button" disabled={busy} onclick={() => open('targets')}>{titles.targets}</button>
+        {#if focus.canApplyEffects !== false}
+          <button type="button" class="shell-button" disabled={busy} onclick={() => open('targets')}>{titles.targets}</button>
+        {/if}
         <button type="button" class="shell-button" disabled={busy} onclick={() => open('environment')}>Tiro ambientale</button>
       {/if}
     {/if}

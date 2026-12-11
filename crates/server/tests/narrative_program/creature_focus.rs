@@ -7,6 +7,7 @@ const CLASS: &str = "class.fixture.keeper";
 const FEATURE: &str = "feature.fixture.steady";
 const SPELL_A: &str = "spell.fixture.copper-thread";
 const SPELL_B: &str = "spell.fixture.silver-thread";
+const CREATURE: &str = "creature.fixture.murmur";
 
 async fn installed(db: &PgPool, campaign: Uuid) -> Uuid {
     let release = catalog_fixture(db, campaign).await;
@@ -23,6 +24,18 @@ async fn installed(db: &PgPool, campaign: Uuid) -> Uuid {
         ),
         (SPELL_A, "spell", spell("abjuration")),
         (SPELL_B, "spell", spell("illusion")),
+        (
+            CREATURE,
+            "creature",
+            json!({"statBlock":{
+                "hitPoints":36,"armorClass":10,"abilities":{"con":14},
+                "bonusActions":[{"name":"Onda di vetro","description":"Capacità della creatura."}],
+                "legendaryActions":[{"name":"Eco di vetro","description":"Capacità della creatura."}],
+                "actionEconomy":{"version":1,
+                    "recharge":[{"id":"glass-wave","section":"bonusActions","index":0,"minimum":6}],
+                    "legendary":{"maximum":3,"actions":[{"id":"glass-echo","index":0,"cost":2}]}}
+            }}),
+        ),
     ];
     for (id, kind, data) in entries {
         sqlx::query(
@@ -92,6 +105,233 @@ async fn rolls(f: &Fixture, actor: &Member) -> Vec<Value> {
     let view = body(response).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     view["items"].as_array().unwrap().clone()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_action_concentration_uses_independent_instances_and_physical_checks(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let release = installed(&db, f.campaign).await;
+    assert_eq!(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{}/sessions", f.base),
+            Some(json!({}))
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let seed = |name| {
+        json!({"name":name,"kind":"ally","group":"Echi","quantity":1,
+        "reference":{"releaseId":release,"entryId":CREATURE,"revision":1},"controller":f.players[0].character,
+        "creatureProgression":{"source":{"releaseId":release,"entryId":CLASS,"revision":1},"level":20}})
+    };
+    apply(&f, &f.dm, "startEncounter", json!({"title":"Incontro sintetico", "mode":"hidden",
+        "characters":[f.players[0].character,f.players[1].character],"creatures":[seed("Prima"),seed("Seconda")]})).await;
+    let initial = snapshot(&f, &f.dm).await;
+    let creature_row = &participant(&initial, "Prima")["rowId"];
+    assert_eq!(&participant(&initial, "Seconda")["rowId"], creature_row);
+    let first = &participant(&initial, "Prima")["id"];
+    let second = &participant(&initial, "Seconda")["id"];
+    for (name, total) in [("Prima", 20), ("Viandante 0", 15), ("Viandante 1", 10)] {
+        let row = &participant(&initial, name)["rowId"];
+        apply(&f, &f.dm, "initiative", json!({"rowId":row,"total":total})).await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    for (name, caster, target) in [("Prima", first, second), ("Seconda", second, first)] {
+        apply(
+            &f,
+            &f.dm,
+            "startCreatureConcentration",
+            declaration(caster, Value::Null, SPELL_A),
+        )
+        .await;
+        let current = snapshot(&f, &f.dm).await;
+        apply(&f, &f.dm, "applyCreatureConcentration", json!({"participantId":caster,
+            "concentrationId":participant(&current, name)["concentration"]["id"],"targetParticipantIds":[target]})).await;
+    }
+    let ready = snapshot(&f, &f.dm).await;
+    let row = participant(&ready, "Prima");
+    let previous = &row["concentration"]["id"];
+    let use_recharge = |expected: &Value, confirm: bool, rounds: u8| {
+        json!({"operation":"useRecharge","participantId":first,"actionId":"glass-wave",
+            "visit":row["creatureActions"]["visit"],"concentration":{"expectedConcentrationId":expected,
+                "confirmReplacement":confirm,"rounds":rounds}})
+    };
+    for (expected, confirm, rounds, status) in [
+        (&Value::Null, true, 3, StatusCode::CONFLICT),
+        (previous, false, 3, StatusCode::CONFLICT),
+        (previous, true, 0, StatusCode::BAD_REQUEST),
+    ] {
+        let attempt = command(
+            &ready,
+            "creatureAction",
+            use_recharge(expected, confirm, rounds),
+        );
+        assert_eq!(send(&f, &f.dm, &attempt).await.status(), status);
+        assert_eq!(snapshot(&f, &f.dm).await, ready);
+    }
+    let player = snapshot(&f, &f.players[0]).await;
+    let not_dm = player_command(
+        &player,
+        "Prima",
+        "creatureAction",
+        use_recharge(previous, true, 3),
+    );
+    assert_eq!(
+        send(&f, &f.players[0], &not_dm).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let action = command(&ready, "creatureAction", use_recharge(previous, true, 3));
+    let response = send(&f, &f.dm, &action).await;
+    let status = response.status();
+    let result = body(response).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let replay = send(&f, &f.dm, &action).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(body(replay).await, result);
+    let view = snapshot(&f, &f.dm).await;
+    let a = participant(&view, "Prima");
+    let b = participant(&view, "Seconda");
+    let action_id = &a["concentration"]["id"];
+    assert_ne!(action_id, previous);
+    assert!(action_id.as_str().is_some());
+    assert_eq!(
+        a["concentration"],
+        json!({"id":action_id,"name":"Onda di vetro",
+        "roundsRemaining":3,"durationStatus":"counting","canApplyEffects":false})
+    );
+    assert_eq!(a["armorClass"], 12);
+    assert_eq!(b["armorClass"], 10);
+    assert_eq!(a["creatureActions"]["recharge"][0]["remaining"], 0);
+    assert_eq!(b["creatureActions"]["recharge"][0]["remaining"], 1);
+    let recorded: Value = sqlx::query_scalar(
+        "SELECT member->'creatureConcentration'->'action' FROM grimoria.combat_encounters
+         CROSS JOIN LATERAL jsonb_array_elements(state->'participants') AS member
+         WHERE campaign_id=$1 AND member->>'id'=$2",
+    )
+    .bind(f.campaign)
+    .bind(first.as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        recorded,
+        json!({"id":"glass-wave","commandId":action["commandId"],
+        "profile":{"entryId":CREATURE,"revision":1,"releaseId":release}})
+    );
+    assert_eq!(
+        participant(&snapshot(&f, &f.players[0]).await, "Prima")["concentration"],
+        a["concentration"]
+    );
+    assert!(
+        !snapshot(&f, &f.players[1])
+            .await
+            .to_string()
+            .contains(action_id.as_str().unwrap())
+    );
+    let arbitrary_effect = command(
+        &view,
+        "applyCreatureConcentration",
+        json!({"participantId":first,
+        "concentrationId":action_id,"targetParticipantIds":[second]}),
+    );
+    assert_eq!(
+        send(&f, &f.dm, &arbitrary_effect).await.status(),
+        StatusCode::CONFLICT
+    );
+
+    for id in [first, second] {
+        let hit = damage(&f, id, 1).await;
+        assert_eq!(send(&f, &f.dm, &hit).await.status(), StatusCode::OK);
+    }
+    let requests = rolls(&f, &f.dm).await;
+    assert_eq!(
+        requests.len(),
+        1,
+        "the spell benefit applies to the twin's spell only"
+    );
+    let check = &requests[0];
+    assert_eq!(check["dc"], 10);
+    assert_eq!(check["mode"], "normal");
+    assert_eq!(check["recipients"][0]["participantId"], *first);
+    let personal = rolls(&f, &f.players[0]).await;
+    assert_eq!(personal.len(), 1);
+    assert!(personal[0].get("dc").is_none());
+    assert!(rolls(&f, &f.players[1]).await.is_empty());
+    let path = format!(
+        "/rolls/{}/{}",
+        check["id"].as_str().unwrap(),
+        first.as_str().unwrap()
+    );
+    let response = f
+        .api(
+            &f.players[0],
+            Method::PUT,
+            &path,
+            Some(json!({"protocolVersion":1,
+        "commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+        "expectedRevision":1,"action":"answer","total":3})),
+        )
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        body(response).await
+    );
+    let view = snapshot(&f, &f.dm).await;
+    assert!(participant(&view, "Prima")["concentration"].is_null());
+    assert_eq!(participant(&view, "Prima")["armorClass"], 12);
+    let other = participant(&view, "Seconda")["concentration"]["id"].clone();
+    assert!(!other.is_null());
+
+    apply(
+        &f,
+        &f.dm,
+        "openLegendaryWindow",
+        json!({"participantId":first}),
+    )
+    .await;
+    let view = snapshot(&f, &f.dm).await;
+    apply(
+        &f,
+        &f.dm,
+        "creatureAction",
+        json!({"operation":"useLegendary","participantId":second,
+        "actionId":"glass-echo","windowId":view["active"]["legendaryWindow"]["id"],
+        "concentration":{"expectedConcentrationId":other,"confirmReplacement":true,"rounds":2}}),
+    )
+    .await;
+    let view = snapshot(&f, &f.dm).await;
+    let b = participant(&view, "Seconda");
+    assert_ne!(b["concentration"]["id"], other);
+    assert_eq!(b["concentration"]["name"], "Eco di vetro");
+    assert_eq!(b["concentration"]["roundsRemaining"], 2);
+    assert_eq!(b["creatureActions"]["legendary"]["remaining"], 1);
+    assert_eq!(participant(&view, "Prima")["armorClass"], 10);
+    apply(
+        &f,
+        &f.dm,
+        "closeLegendaryWindow",
+        json!({"windowId":view["active"]["legendaryWindow"]["id"]}),
+    )
+    .await;
+    for remaining in [1, 0] {
+        for _ in 0..3 {
+            apply(&f, &f.dm, "nextTurn", json!({})).await;
+        }
+        let view = snapshot(&f, &f.dm).await;
+        let focus = &participant(&view, "Seconda")["concentration"];
+        if remaining == 0 {
+            assert!(focus.is_null());
+        } else {
+            assert_eq!(focus["roundsRemaining"], remaining);
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]

@@ -3,8 +3,9 @@
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import CreatureActionConcentration, { type ActionConcentration } from './CreatureActionConcentration.svelte';
   import CreaturePhysicalRoll from './CreaturePhysicalRoll.svelte';
-  import type { CreatureActionView } from './model';
+  import type { CombatParticipant, CreatureActionView } from './model';
   import type { CombatSession } from './session.svelte';
 
   let { participantId, actions, session, temporaryHp = 0 }: {
@@ -15,8 +16,9 @@
     | { kind: 'correctRecharge'; id: string; name: string; maximum: number }
     | { kind: 'attestState'; id: string; name: string }
     | { kind: 'recover'; name: string }
+    | { kind: 'useRecharge'; id: string; name: string; visit: number; confirmed: boolean }
     | { kind: 'useLegendary'; id: string; name: string; windowId: string;
-        healingRoll?: { count: number; sides: number }; temporaryHitPoints?: number }
+        healingRoll?: { count: number; sides: number }; temporaryHitPoints?: number; requireConcentration?: boolean }
     | { kind: 'recordPhaseTime'; name: string }
     | { kind: 'correctLegendary'; name: string }
     | { kind: 'setLair'; name: string };
@@ -36,6 +38,8 @@
   let unlockAction = $state('');
   let reopenWindow = $state(false);
   let replaceTemporary = $state(false);
+  let previousFocus = $state<CombatParticipant['concentration']>();
+  let concentration = $state<ActionConcentration | null>();
   const spentWindow = $derived(actions.legendary?.spentWindowId);
   const usedOptions = $derived(actions.legendary?.actions.filter(row => row.usedThisCycle) ?? []);
   const writing = $derived(session.busy || session.uncertain);
@@ -57,10 +61,13 @@
     unlockAction = '';
     reopenWindow = false;
     replaceTemporary = false;
+    previousFocus = session.view?.active?.participants.find(row => row.id === participantId)?.concentration;
+    concentration = next.kind === 'useRecharge' || (next.kind === 'useLegendary' && next.requireConcentration) ? null : undefined;
   }
   function close() { dialog = undefined; }
   function openPhysical(choice: ComponentProps<typeof CreaturePhysicalRoll>['choice']) {
     revision = session.view?.active?.revision;
+    previousFocus = session.view?.active?.participants.find(row => row.id === participantId)?.concentration;
     physical = choice;
   }
   function apply(operation: string, detail: object, expectedRevision?: number) {
@@ -69,12 +76,13 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     const current = dialog;
-    if (!current) return;
+    if (!current || concentration === null) return;
     const payload = current.kind === 'rollRecharge' ? { actionId: current.id, visit: current.visit, face }
       : current.kind === 'correctRecharge' ? { actionId: current.id, remaining, reason: reason.trim() }
       : current.kind === 'attestState' ? { stateId: current.id, active: enabled, reason: reason.trim() }
       : current.kind === 'recover' ? { rest }
-      : current.kind === 'useLegendary' ? { actionId: current.id, windowId: current.windowId, healingTotal: face, replaceTemporary }
+      : current.kind === 'useRecharge' ? { actionId: current.id, visit: current.visit, confirmed: current.confirmed, concentration }
+      : current.kind === 'useLegendary' ? { actionId: current.id, windowId: current.windowId, healingTotal: face, replaceTemporary, concentration }
       : current.kind === 'recordPhaseTime' ? { elapsedMinutes: minutes }
       : current.kind === 'correctLegendary' ? { remaining, reason: reason.trim(), unlockActionId: unlockAction || undefined,
         reopenWindowId: reopenWindow ? spentWindow : undefined }
@@ -100,11 +108,17 @@
               <button type="button" class="shell-button" disabled={writing}
                 onclick={() => {
                   if (action.physicalSave && actions.visit !== null) {
-                    openPhysical({ kind: 'save', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalSave });
+                    openPhysical({ kind: 'save', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalSave, spell: action.attestation === 'cast' });
                   } else if (action.physicalWeb && actions.visit !== null) {
-                    openPhysical({ kind: 'web', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalWeb });
+                    openPhysical({ kind: 'web', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalWeb, spell: action.attestation === 'cast' });
                   } else void apply('useRecharge', { actionId: action.id, visit: actions.visit, confirmed: action.attestation !== null });
                 }}>{action.physicalSave ? 'Registra tiri salvezza' : action.physicalWeb ? 'Registra attacco' : action.attestation === 'cast' ? 'Registra lancio' : action.attestation === 'failedSave' ? 'Usa dopo il tiro fallito' : 'Registra uso'}</button>
+              {#if actions.visit !== null && !action.physicalSave && !action.physicalWeb && action.attestation !== 'cast'}
+                <button type="button" class="shell-button shell-plain" disabled={writing}
+                  onclick={() => open({ kind: 'useRecharge', id: action.id, name: action.name, visit: actions.visit!, confirmed: action.attestation !== null })}>
+                  Registra uso e concentrazione
+                </button>
+              {/if}
             {/if}
             {#if action.canRoll && actions.visit !== null && action.minimum !== null}
               <button type="button" class="shell-button" disabled={writing}
@@ -141,6 +155,11 @@
                     healingRoll: action.healingRoll ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined });
                 } else void apply('useLegendary', { actionId: action.id, windowId: legendary.windowId });
               }}>Registra</button>
+            {#if legendary.windowId && !action.physicalAttack && !action.healingRoll && !action.temporaryHitPoints}
+              <button type="button" class="shell-button shell-plain" disabled={writing}
+                onclick={() => open({ kind: 'useLegendary', id: action.id, name: action.name,
+                  windowId: legendary.windowId!, requireConcentration: true })}>Registra uso e concentrazione</button>
+            {/if}
           {/if}
         </li>
       {/each}
@@ -157,7 +176,7 @@
 {/if}
 
 {#if physical}
-  <CreaturePhysicalRoll choice={physical} {participantId} {revision} {temporaryHp} {session} onclose={() => physical = undefined} />
+  <CreaturePhysicalRoll choice={physical} {participantId} {revision} {temporaryHp} {session} {previousFocus} onclose={() => physical = undefined} />
 {/if}
 
 {#if actions.phase}
@@ -213,18 +232,20 @@
     <form class="cb-form" onsubmit={submit}>
       {#if dialog.kind === 'rollRecharge'}
         <NumberKeypad label="Risultato fisico del d6" min={1} max={6} value={face} onchange={value => face = value} />
-      {:else if dialog.kind === 'useLegendary'}
-        {#if dialog.healingRoll}
+      {:else if dialog.kind === 'useRecharge' || dialog.kind === 'useLegendary'}
+        {#if dialog.kind === 'useLegendary' && dialog.healingRoll}
           <NumberKeypad label={`Totale fisico di ${dialog.healingRoll.count}d${dialog.healingRoll.sides}`}
             min={dialog.healingRoll.count} max={dialog.healingRoll.count * dialog.healingRoll.sides}
             value={face} onchange={value => face = value} />
         {/if}
-        {#if dialog.temporaryHitPoints}
+        {#if dialog.kind === 'useLegendary' && dialog.temporaryHitPoints}
           <p>Assegna {dialog.temporaryHitPoints} PF temporanei fino all’inizio del prossimo turno.</p>
           {#if temporaryHp > 0}
             <label><input type="checkbox" bind:checked={replaceTemporary} /> Sostituisci i {temporaryHp} PF temporanei attuali</label>
           {/if}
         {/if}
+        <CreatureActionConcentration previous={previousFocus} required={dialog.kind === 'useRecharge' || dialog.requireConcentration}
+          onvalue={value => concentration = value} />
       {:else}
         {#if dialog.kind === 'correctRecharge'}
           <NumberKeypad label="Usi rimanenti" min={0} max={dialog.maximum} value={remaining} onchange={value => remaining = value} />
@@ -254,9 +275,9 @@
           <label class="shell-field">Motivo<input maxlength="500" required bind:value={reason} /></label>
         {/if}
       {/if}
-      <button type="submit" class="shell-button shell-primary" disabled={writing || revision !== session.view?.active?.revision
+      <button type="submit" class="shell-button shell-primary" disabled={writing || concentration === null || revision !== session.view?.active?.revision
         || (dialog.kind === 'useLegendary' ? Boolean(dialog.healingRoll && face === undefined)
-          : dialog.kind === 'rollRecharge' ? face === undefined : (dialog.kind !== 'recover' && dialog.kind !== 'recordPhaseTime' && !reason.trim())
+          : dialog.kind === 'useRecharge' ? false : dialog.kind === 'rollRecharge' ? face === undefined : (dialog.kind !== 'recover' && dialog.kind !== 'recordPhaseTime' && !reason.trim())
           || ((dialog.kind === 'correctLegendary' || dialog.kind === 'correctRecharge') && remaining === undefined)
           || (dialog.kind === 'recordPhaseTime' && minutes === undefined))}>Conferma</button>
     </form>
