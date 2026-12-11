@@ -308,7 +308,7 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
         .bind(table.first.character)
         .bind(
             json!({"level":9,"abilityScores":{"strength":18,"dexterity":14,"constitution":10,
-            "intelligence":10,"wisdom":10,"charisma":10}}),
+            "intelligence":10,"wisdom":16,"charisma":10}}),
         )
         .execute(&table.db)
         .await
