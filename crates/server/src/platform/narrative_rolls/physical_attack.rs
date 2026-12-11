@@ -5,6 +5,7 @@ use crate::platform::{
     game::{
         self,
         effects::attacks::{Circumstances, Conditions, GrappleSource},
+        equipment::weapon_allocation::{self, AttackBonus, AttackUse},
     },
 };
 use grimoria_compendium::rules::AttackMode;
@@ -34,6 +35,8 @@ enum Target {
 pub(super) struct Context {
     target: Target,
     #[serde(skip_serializing_if = "Option::is_none")]
+    weapon_use: Option<AttackUse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     attack_mode: Option<AttackMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target_shield_held: Option<bool>,
@@ -52,9 +55,16 @@ pub(super) struct Prepared {
     target: Conditions,
     circumstances: Circumstances,
     armor: Option<ContextualArmorClass>,
+    weapon_bonus: Option<AttackBonus>,
 }
 
 impl Prepared {
+    pub(super) fn weapon_attack_bonus(&self) -> u8 {
+        self.weapon_bonus
+            .as_ref()
+            .map_or(0, |bonus| bonus.remaining)
+    }
+
     pub(super) fn critical_on_hit(&self) -> bool {
         self.target
             .critical_on_hit(self.circumstances.within_five_feet)
@@ -78,6 +88,9 @@ impl Context {
         if let Some(armor) = &attack.armor {
             context["contextualArmorClass"] = json!(armor);
         }
+        if let Some(bonus) = &attack.weapon_bonus {
+            context["weaponBonus"] = json!(bonus);
+        }
         context
     }
 
@@ -88,9 +101,18 @@ impl Context {
         session: Uuid,
         attacker: Uuid,
         actor: &game::GameActor,
+        command: Uuid,
     ) -> Result<Prepared> {
         crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
         game::concentration::lock(tx, campaign).await?;
+        let weapon_bonus = if let Some(usage) = &self.weapon_use {
+            Some(
+                weapon_allocation::attack(tx, campaign, session, attacker, actor, usage, command)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let (target_name, target, armor) = match self.target {
             Target::Character { character_id } if character_id != attacker => {
                 let (name, effects): (String, Option<Value>) = sqlx::query_as(
@@ -136,6 +158,7 @@ impl Context {
             target_name,
             target,
             armor,
+            weapon_bonus,
             circumstances: Circumstances {
                 within_five_feet: self.within_five_feet,
                 attacker_sees_target: self.attacker_sees_target,

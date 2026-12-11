@@ -145,6 +145,14 @@ impl AbilityCombat {
             .then_some((encounter, self.encounter.enc.round))
     }
 
+    pub(in crate::platform) fn own_attack_visit(&self, session: Uuid) -> Option<(Uuid, i32, Uuid)> {
+        let (encounter, visit) = self.casting_boundary()?;
+        let participant = self.turn().participant_id;
+        (self.encounter.session == session
+            && self.encounter.enc.turn_members.contains(&participant))
+        .then_some((encounter, visit, participant))
+    }
+
     pub(in crate::platform) fn until_next_start(&self, character: Uuid) -> Duration {
         self.until_next_boundary(character, Anchor::TurnStart)
     }

@@ -33,6 +33,10 @@ pub(in crate::platform::game) enum Operation {
         equipped: bool,
         override_reason: Option<String>,
     },
+    HoldAllocatedWeapon {
+        item_id: Uuid,
+        held: bool,
+    },
     Attune {
         item_id: Uuid,
         attuned: bool,
@@ -77,6 +81,7 @@ impl Operation {
     pub(in crate::platform::game) fn event_kind(&self) -> &'static str {
         match self {
             Self::Equip { .. } => "inventory.equipment_changed",
+            Self::HoldAllocatedWeapon { .. } => "inventory.weapon_holding_changed",
             Self::Attune { .. } => "inventory.attunement_changed",
             Self::UseItem { .. } => "inventory.item_used",
             Self::CorrectCharges { .. } => "inventory.item_charges_corrected",
@@ -88,7 +93,7 @@ impl Operation {
 
     pub(in crate::platform::game) fn action(&self) -> InventoryAction {
         match self {
-            Self::Equip { .. } => InventoryAction::Equip,
+            Self::Equip { .. } | Self::HoldAllocatedWeapon { .. } => InventoryAction::Equip,
             Self::Attune { .. } => InventoryAction::Attune,
             Self::UseItem { .. }
             | Self::CorrectCharges { .. }
@@ -101,6 +106,7 @@ impl Operation {
     fn item_id(&self) -> Uuid {
         match self {
             Self::Equip { item_id, .. }
+            | Self::HoldAllocatedWeapon { item_id, .. }
             | Self::Attune { item_id, .. }
             | Self::UseItem { item_id, .. }
             | Self::CorrectCharges { item_id, .. }
@@ -384,6 +390,14 @@ pub(in crate::platform::game) async fn apply(
         }
     }
     let change = match *operation {
+        Operation::HoldAllocatedWeapon { held, .. } => {
+            let before =
+                super::weapon_allocation::change_holding(tx, campaign, actor, item, held).await?;
+            Ok((
+                json!({"itemId":item.id,"held":before}),
+                json!({"itemId":item.id,"held":held}),
+            ))
+        }
         Operation::Equip {
             equipped,
             ref override_reason,

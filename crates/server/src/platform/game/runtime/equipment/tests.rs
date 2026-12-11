@@ -136,6 +136,7 @@ fn alternate_armor_chooses_one_formula_and_preserves_a_shield_and_override() {
         attuned: false,
         visible: true,
         visible_reference: false,
+        allocation: None,
         name: "Scudo sintetico".into(),
     };
     let mut stats = RuntimeStatistics::default();
@@ -168,6 +169,7 @@ fn worn(definition: serde_json::Value, attuned: bool) -> CombatItem {
         attuned,
         visible: true,
         visible_reference: false,
+        allocation: None,
         name: "Oggetto di prova".into(),
     }
 }

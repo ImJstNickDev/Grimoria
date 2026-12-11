@@ -1,6 +1,7 @@
 <script lang="ts">
   import { readCombat } from '../combat/api';
   import type { Encounter } from '../combat/model';
+  import { readInventory, type Item } from '../game/inventory/api';
   import type { Person } from './model';
   import type { AttackCircumstances, AttackTarget } from './rolls';
 
@@ -13,10 +14,15 @@
   } = $props();
   const helpId = $props.id();
   let encounter = $state<Encounter | null>(null);
+  let weapons = $state<Item[]>([]);
   let loadError = $state(false);
   let attempt = $state(0);
   const characters = $derived(people.filter(person => person.characterId && person.characterId !== attackerId));
   const creatures = $derived(encounter?.participants.filter(participant => participant.kind !== 'character') ?? []);
+  const attackWeapon = $derived(weapons.find(item => item.id === circumstances.weaponUse?.itemId));
+  const weaponAllocation = $derived(attackWeapon?.gear?.weapon?.allocation);
+  const attackTurn = $derived(encounter?.phase === 'running'
+    && encounter.participants.some(person => person.characterId === attackerId && person.turnActive));
   const fields: { key: 'withinFiveFeet' | 'attackerSeesTarget' | 'targetSeesAttacker'; title: string }[] = [
     { key: 'withinFiveFeet', title: 'Il bersaglio è entro 5 piedi' },
     { key: 'attackerSeesTarget', title: 'L’attaccante vede il bersaglio' },
@@ -27,6 +33,23 @@
   const selectedReserved = $derived.by(() => {
     const current = target;
     return current?.kind === 'creature' && creatures.some(creature => creature.id === current.participantId && creature.visibility?.identity === false);
+  });
+  $effect(() => {
+    void attempt;
+    const controller = new AbortController();
+    weapons = [];
+    if (!attackerId) return;
+    readInventory(campaignId, attackerId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      weapons = result.items.filter(item => item.gear?.weapon?.allocation && item.gear.equipped && item.gear.attuned);
+      const choice = circumstances.weaponUse;
+      if (choice && !weapons.some(item => item.id === choice.itemId && item.revision === choice.itemRevision)) {
+        circumstances.weaponUse = undefined;
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) circumstances.weaponUse = undefined;
+    });
+    return () => controller.abort();
   });
   $effect(() => {
     void attempt;
@@ -91,6 +114,36 @@
 {#if target}<details>
   <summary>Circostanze del tiro <small>(facoltative)</small></summary>
   <div class="n-stack attack-facts">
+    {#if weapons.length}
+      <label>
+        Arma con ripartizione
+        <select value={circumstances.weaponUse?.itemId ?? ''} onchange={event => {
+          const item = weapons.find(candidate => candidate.id === event.currentTarget.value);
+          circumstances.weaponUse = item ? { itemId: item.id, itemRevision: item.revision, held: false } : undefined;
+        }}>
+          <option value="">Nessuna arma selezionata</option>
+          {#each weapons as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+        </select>
+      </label>
+      {#if circumstances.weaponUse && weaponAllocation}
+        <label><input type="checkbox" bind:checked={circumstances.weaponUse.held} />
+          L’attaccante impugna e usa quest’arma per il tiro
+        </label>
+        {#if attackTurn && weaponAllocation.armor == null}
+          <label>
+            Bonus trasferito alla CA
+            <select bind:value={circumstances.weaponUse.armor}>
+              <option value={undefined}>Indica la scelta del giocatore</option>
+              {#each Array.from({ length: weaponAllocation.total + 1 }, (_, amount) => amount) as amount}
+                <option value={amount}>{amount}</option>
+              {/each}
+            </select>
+          </label>
+        {:else if weaponAllocation.armor != null}
+          <small>{weaponAllocation.armor} alla CA · {weaponAllocation.total - weaponAllocation.armor} a tiro e danni</small>
+        {/if}
+      {/if}
+    {/if}
     <label>
       Tipo di attacco
       <select value={circumstances.attackMode ?? ''} onchange={event => {

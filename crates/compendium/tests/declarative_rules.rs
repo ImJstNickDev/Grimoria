@@ -16,6 +16,34 @@ fn imports_a_pack_defined_ability_and_shield() {
 }
 
 #[test]
+fn weapon_allocation_import_requires_a_concrete_attuned_weapon_without_exported_addends() {
+    let input: Value = serde_json::from_str(include_str!(
+        "../../../contracts/rules/fixtures/balanced-weapon.json"
+    ))
+    .unwrap();
+    let pack = parse_pack(&input).unwrap();
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+    for (field, value) in [
+        ("base", Value::Null),
+        ("attunement", json!(false)),
+        ("weaponBonusAllocation", json!({"version":1,"total":4})),
+        (
+            "modifiers",
+            json!([{"stat":"armorClass","operation":"add","value":1}]),
+        ),
+    ] {
+        let mut candidate = input.clone();
+        candidate["entries"][2]["data"][field] = value;
+        assert!(
+            parse_pack(&candidate)
+                .unwrap_err()
+                .iter()
+                .any(|error| { error.code == "invalid_weapon_bonus_allocation" })
+        );
+    }
+}
+
+#[test]
 fn rejects_unknown_operations_versions_and_categories() {
     for (pointer, value) in [
         ("/entries/0/data/rules/version", json!(2)),

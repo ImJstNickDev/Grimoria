@@ -895,6 +895,10 @@ pub(super) fn inventory_weapon_details(
     let base = weapon_base(&item.definition);
     let reference = reference(&item.definition["reference"]);
     let loadout = weapon_loadout(items, item.id, *hit_points, stats);
+    let allocation = items
+        .iter()
+        .find(|row| row.id == item.id)
+        .and_then(mechanics::CombatItem::allocation_view);
     let proficiency = if loadout.item_proficiency {
         Some(true)
     } else {
@@ -956,5 +960,6 @@ pub(super) fn inventory_weapon_details(
         "attackBonus":attack_bonus,"damage":damage,"properties":properties,
         "mastery":mastery,"reachFeet":reach_feet,"options":options,
         "rangeFeet":data["rangeFeet"],"longRangeFeet":data["longRangeFeet"],
+        "allocation":allocation,
     })
 }

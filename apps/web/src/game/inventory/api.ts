@@ -79,6 +79,7 @@ export type Weapon = {
   mastery: { name: string; reference: EntryRef; description?: string } | null;
   rangeFeet: number | null;
   longRangeFeet: number | null;
+  allocation?: { total: number; armor: number | null; held: boolean } | null;
 };
 export type Gear = {
   weapon?: Weapon;

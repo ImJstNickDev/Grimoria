@@ -45,6 +45,26 @@ pub enum AttackMode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WeaponBonusAllocation {
+    pub version: u8,
+    pub total: u8,
+}
+
+impl WeaponBonusAllocation {
+    pub fn validate(self) -> Result<(), &'static str> {
+        if self.version != 1 || !(1..=3).contains(&self.total) {
+            return Err("La ripartizione richiede la versione 1 e un totale da 1 a 3.");
+        }
+        Ok(())
+    }
+
+    pub fn remaining(self, armor: u8) -> Option<u8> {
+        self.total.checked_sub(armor)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ItemState {
     Possessed,

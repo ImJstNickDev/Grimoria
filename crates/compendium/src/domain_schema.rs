@@ -294,6 +294,32 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             "I modificatori statici dell’equipaggiamento richiedono un valore incondizionato. Usare un predicato in rules per i contributi supportati degli oggetti magici.",
         )];
     }
+    if let Some(allocation) = data.get("weaponBonusAllocation") {
+        let valid = kind == "magic-item"
+            && data["attunement"] == true
+            && data["base"]["target"]
+                .as_str()
+                .is_some_and(|target| target.starts_with("weapon."))
+            && serde_json::from_value::<crate::rules::WeaponBonusAllocation>(allocation.clone())
+                .is_ok_and(|definition| definition.validate().is_ok())
+            && !data["modifiers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|modifier| {
+                    matches!(
+                        modifier["stat"].as_str(),
+                        Some("attack" | "damage" | "armorClass")
+                    )
+                });
+        if !valid {
+            return vec![ValidationError::new(
+                format!("{path}/weaponBonusAllocation"),
+                "invalid_weapon_bonus_allocation",
+                "La ripartizione richiede un’arma magica con base e sintonia. Il bonus a tiro, danno e CA è definito dalla ripartizione.",
+            )];
+        }
+    }
     if let Some(rule) = data.get("rules") {
         if !crate::rules::within_limits(rule) {
             return vec![ValidationError::new(

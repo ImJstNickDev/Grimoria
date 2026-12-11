@@ -126,6 +126,7 @@
     <h3>{roll.label}</h3>
   </header>
   {#if roll.instructions}<p class="n-prose n-plain">{roll.instructions}</p>{/if}
+  {#if roll.weaponDamageBonus != null}<p>Bonus dell’arma al danno del colpo · <strong>+{roll.weaponDamageBonus}</strong></p>{/if}
   {#if isDm && roll.attackTargetName}<p>Bersaglio · <strong>{roll.attackTargetName}</strong></p>{/if}
   {#if isDm && roll.attackContext?.contextualArmorClass}
     <p>CA per questo attacco · <strong>{roll.attackContext.contextualArmorClass.value}</strong>

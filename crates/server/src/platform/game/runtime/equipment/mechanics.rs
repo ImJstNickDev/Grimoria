@@ -7,7 +7,7 @@ use grimoria_compendium::rules::AttackMode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{SheetItems, attunement_required, seed};
+use super::{SheetItems, attunement_required, seed, weapon_allocation};
 use crate::platform::game::runtime::resources::{read_reference, rows};
 use crate::platform::{
     Result,
@@ -61,6 +61,7 @@ pub(in crate::platform) struct CombatItem {
     pub(in crate::platform::game::runtime) visible: bool,
     pub(in crate::platform::game::runtime) visible_reference: bool,
     pub(in crate::platform::game::runtime) name: String,
+    pub(super) allocation: Option<(u8, bool)>,
 }
 
 impl CombatItem {
@@ -84,7 +85,11 @@ impl CombatItem {
 
     pub(in crate::platform::game::runtime) fn weapon_adjustment(&self, statistic: &str) -> i32 {
         if self.active() {
-            modifiers(&self.definition, statistic).fold(0, i32::saturating_add)
+            let bonus = weapon_allocation::definition(&self.definition)
+                .filter(|_| matches!(statistic, "attack" | "damage"))
+                .and_then(|rule| rule.remaining(self.allocation.map_or(0, |(armor, _)| armor)))
+                .unwrap_or_default();
+            modifiers(&self.definition, statistic).fold(i32::from(bonus), i32::saturating_add)
         } else {
             0
         }
@@ -92,6 +97,18 @@ impl CombatItem {
 
     pub(in crate::platform::game::runtime) fn rule(&self) -> Option<EquipmentRule> {
         EquipmentRule::for_item(&self.definition)
+    }
+
+    pub(in crate::platform::game::runtime) fn allocation_view(&self) -> Option<Value> {
+        let total = weapon_allocation::definition(&self.definition)?.total;
+        if !self.active() {
+            return None;
+        }
+        Some(json!({
+            "total": total,
+            "armor": self.allocation.map(|(armor, _)| armor),
+            "held": self.allocation.is_some_and(|(_, held)| held),
+        }))
     }
 }
 
@@ -109,6 +126,15 @@ pub(in crate::platform) async fn combat_items(
         return Ok((true, Vec::new()));
     }
     let seeded = &inventory.seeded;
+    let allocations = if inventory
+        .owned
+        .iter()
+        .any(|item| weapon_allocation::definition(&item.definition).is_some())
+    {
+        weapon_allocation::active(tx, campaign, character).await?
+    } else {
+        Vec::new()
+    };
     let mut owned = Vec::new();
     for item in inventory.owned.iter().filter(|item| {
         (item.runtime["equipped"] == true
@@ -141,6 +167,10 @@ pub(in crate::platform) async fn combat_items(
             id: item.id,
             canonical: true,
             name,
+            allocation: allocations
+                .iter()
+                .find(|allocation| allocation.item_id == item.id && allocation.matches(&definition))
+                .map(|allocation| (allocation.armor(), allocation.held(item.revision))),
             definition,
             equipped: item.runtime["equipped"] == true,
             magically_suppressed: crate::platform::game::effects::suppression::item_suppressed(
@@ -199,6 +229,7 @@ pub(in crate::platform) async fn combat_items(
                 attuned: false,
                 visible,
                 visible_reference: visible,
+                allocation: None,
             });
         }
     }
@@ -681,6 +712,19 @@ pub(in crate::platform) fn apply_statistics(
                         "Bonus dell’equipaggiamento",
                         ModifierOperation::Add,
                     );
+                }
+                for item in items.iter().filter(|item| item.active()) {
+                    if let Some((armor, true)) = item.allocation
+                        && armor > 0
+                    {
+                        add(
+                            stat,
+                            Some(item),
+                            f64::from(armor),
+                            "Ripartizione dell’arma",
+                            ModifierOperation::Add,
+                        );
+                    }
                 }
             }
             for item in items.iter().filter(|item| item.active()) {

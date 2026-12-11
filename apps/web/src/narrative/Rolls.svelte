@@ -123,10 +123,12 @@
   });
   const ready = $derived(Boolean(label.trim() && (kind === 'attack'
     ? targets.length === 1 && targets[0].characterId && attackTarget
+      && (!attackCircumstances.weaponUse || attackCircumstances.weaponUse.held)
     : targets.length)));
   function selectAttacker(characterId: string) {
     const person = people.find(candidate => candidate.characterId === characterId);
     targets = person ? [{ characterId: person.characterId, accountId: person.accountId }] : [];
+    attackCircumstances.weaponUse = undefined;
   }
   async function create() {
     if (!ready || busy) return;

@@ -80,6 +80,8 @@
   const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge']);
   const choices = $derived([
     ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
+    ...(caps.equip && weapon?.allocation?.armor != null
+      ? [['holdAllocation', weapon.allocation.held ? 'Lascia l’impugnatura' : 'Attesta l’impugnatura']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
     ...(caps.use && study ? [['study', 'Studia il grimorio']] : []),
     ...(caps.use && lastCharge && (!lastCharge.table || view.isDm) ? [['lastCharge', 'Risolvi l’ultima carica']] : []),
@@ -125,6 +127,8 @@
     const override = exception && view.isDm && reason.trim() ? { overrideReason: reason.trim() } : {};
     if (action === 'equip' && (!exception || override.overrideReason))
       op = { kind: 'equip', itemId: item.id, equipped: !gear?.equipped, ...override };
+    if (action === 'holdAllocation' && weapon?.allocation?.armor != null)
+      op = { kind: 'holdAllocatedWeapon', itemId: item.id, held: !weapon.allocation.held };
     if (
       action === 'attune' &&
       (gear?.attuned || override.overrideReason || (gear?.attunementEligible !== false && (!gear?.requiresConfirmation || attest))) &&

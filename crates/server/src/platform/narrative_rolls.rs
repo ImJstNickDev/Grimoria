@@ -247,8 +247,12 @@ async fn modifier(
     } else {
         0.0
     };
-    let value = if attack.is_some() {
-        Some(stat.map_or(0.0, |v| v.value) + f64::from(adjustment))
+    let value = if let Some(attack) = attack {
+        Some(
+            stat.map_or(0.0, |v| v.value)
+                + f64::from(adjustment)
+                + f64::from(attack.weapon_attack_bonus()),
+        )
     } else {
         stat.filter(|_| !stats.unverified_checks.contains(key))
             .map(|v| v.value + f64::from(adjustment) + check_bonus)
@@ -364,7 +368,11 @@ pub(super) async fn create_tx(
         {
             return Err(physical_attack::stale());
         }
-        Some(context.prepare(tx, campaign, active, ids[0], actor).await?)
+        Some(
+            context
+                .prepare(tx, campaign, active, ids[0], actor, meta.command_id)
+                .await?,
+        )
     } else {
         None
     };
@@ -702,6 +710,7 @@ async fn projected(
         '_requestMode',r.mode,'_helpContext',r.help_context,'_helpAttack',r.attack_context)
         || CASE WHEN $3 OR r.public_dc THEN jsonb_build_object('dc',r.dc) ELSE '{}'::jsonb END
         || CASE WHEN targets.concentration THEN jsonb_build_object('reason','concentration') ELSE '{}'::jsonb END
+        || CASE WHEN r.attack_context ? 'weaponBonus' THEN jsonb_build_object('weaponDamageBonus',r.attack_context #> '{weaponBonus,remaining}') ELSE '{}'::jsonb END
         || CASE WHEN $3 AND r.attack_context IS NOT NULL THEN jsonb_build_object('attackContext',r.attack_context-'targetName',
             'attackTargetName',r.attack_context->>'targetName') ELSE '{}'::jsonb END
       FROM grimoria.narrative_rolls r CROSS JOIN LATERAL (

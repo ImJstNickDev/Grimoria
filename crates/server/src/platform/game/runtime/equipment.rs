@@ -16,6 +16,7 @@ pub(super) mod spellbooks;
 pub(super) mod styles;
 #[cfg(test)]
 mod tests;
+pub(in crate::platform) mod weapon_allocation;
 
 pub(in crate::platform::game) use actions::{Operation, apply, item_views};
 pub(in crate::platform::game) use attunement::attunement_view;

@@ -659,6 +659,15 @@ pub(super) async fn boundaries(
     if members.is_empty() {
         return Ok(());
     }
+    if boundary == Boundary::Start {
+        game::equipment::weapon_allocation::expire(
+            tx,
+            context.campaign,
+            context.encounter,
+            Some(members),
+        )
+        .await?;
+    }
     let members: BTreeSet<_> = members.iter().copied().collect();
     if boundary == Boundary::Start {
         for owner in participants
@@ -704,6 +713,14 @@ pub(super) async fn suspend(
     participants: &mut [Value],
     removed: Option<Uuid>,
 ) -> Result<()> {
+    let removed_participants = removed.map(|participant| [participant]);
+    game::equipment::weapon_allocation::expire(
+        tx,
+        context.campaign,
+        context.encounter,
+        removed_participants.as_ref().map(|ids| ids.as_slice()),
+    )
+    .await?;
     update_durations(tx, context, participants, false, |effects, id| {
         effects.suspend(context.encounter, removed == Some(id), removed)
     })
