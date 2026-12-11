@@ -226,6 +226,7 @@ pub(in crate::platform) fn attach_activation(
         condition: None,
         duration,
         item_control: None,
+        timed_item: None,
         definition: Some(definition.clone()),
         exhaustion: None,
         lifecycle: None,
@@ -289,17 +290,18 @@ fn incapacitated(effects: &[Effect]) -> bool {
 }
 
 pub(super) fn end_incompatible(effects: &mut Vec<Effect>) -> Vec<Effect> {
+    let cannot_act = incapacitated(effects);
     let facts = Facts {
         modifiers: [None; 6],
-        incapacitated: incapacitated(effects).into(),
+        incapacitated: cannot_act.into(),
     };
     let mut ended = Vec::new();
     effects.retain(|e| {
-        let invalid = e
-            .definition
-            .as_ref()
-            .and_then(|d| d.requires.as_ref())
-            .is_some_and(|p| p.evaluate(&facts) == Truth::False);
+        let invalid = (cannot_act && super::timed_items::ends_on_incapacitated(e))
+            || e.definition
+                .as_ref()
+                .and_then(|d| d.requires.as_ref())
+                .is_some_and(|p| p.evaluate(&facts) == Truth::False);
         if invalid {
             ended.push(e.clone());
         }

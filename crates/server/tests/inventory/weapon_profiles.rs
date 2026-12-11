@@ -34,7 +34,7 @@ struct FocusCast {
     spell: Value,
 }
 
-async fn install(table: &Table, pack: Value) -> (StatusCode, Value) {
+pub(super) async fn install(table: &Table, pack: Value) -> (StatusCode, Value) {
     let response = table
         .router
         .clone()
@@ -71,7 +71,7 @@ async fn authorize(table: &Table) {
         .unwrap();
 }
 
-async fn adopt(table: &Table, releases: Vec<Value>) {
+pub(super) async fn adopt(table: &Table, releases: Vec<Value>) {
     let (status, result) = table
         .request(
             &table.dm,
@@ -83,7 +83,7 @@ async fn adopt(table: &Table, releases: Vec<Value>) {
     assert_eq!(status, StatusCode::OK, "{result}");
 }
 
-async fn grant(table: &Table, reference: &Value) -> Value {
+pub(super) async fn grant(table: &Table, reference: &Value) -> Value {
     table
         .ok(
             &table.dm,
@@ -95,7 +95,7 @@ async fn grant(table: &Table, reference: &Value) -> Value {
         .clone()
 }
 
-fn row<'a>(view: &'a Value, item: &Value) -> &'a Value {
+pub(super) fn row<'a>(view: &'a Value, item: &Value) -> &'a Value {
     view["items"]
         .as_array()
         .unwrap()

@@ -49,6 +49,9 @@
     caps = $derived(view.capabilities);
   const recharge = $derived(gear?.rechargeEvent);
   const lastCharge = $derived(gear?.lastChargeResolution);
+  const timedEffect = $derived(gear?.timedItemEffect);
+  const timedAction = $derived(timedEffect?.timing === 'bonusAction' ? 'azione bonus' : 'azione');
+  const timedPresence = { touch: 'toccare', held: 'impugnare', worn: 'indossare' };
   const lastRecovery = $derived(lastCharge?.recovery?.trigger === result ? lastCharge?.recovery : undefined);
   let studyClass = $state(''), studyRemoved = $state(''), studyPrepared = $state('');
   const study = $derived(gear?.spellbookStudy?.find((plan) => referenceKey(plan.class) === studyClass) ?? gear?.spellbookStudy?.[0]);
@@ -79,12 +82,15 @@
     manual: 'Al tavolo',
     none: 'Nessun recupero',
   };
-  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge', 'attestItemCurse']);
+  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge', 'attestItemCurse', 'timedDawn']);
   const choices = $derived([
     ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
     ...(caps.equip && weapon?.allocation?.armor != null && weapon.allocation.trigger === 'firstAttackOnOwnTurn'
       ? [['holdAllocation', weapon.allocation.held ? 'Lascia l’impugnatura' : 'Attesta l’impugnatura']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
+    ...(caps.use && timedEffect?.available ? [['invokeTimed', 'Attiva l’effetto']] : []),
+    ...(caps.use && timedEffect?.canDismiss ? [['dismissTimed', 'Dissolvi l’effetto']] : []),
+    ...(view.isDm && caps.use && timedEffect?.pendingDawn ? [['timedDawn', 'Attesta l’alba']] : []),
     ...(caps.use && study ? [['study', 'Studia il grimorio']] : []),
     ...(caps.use && lastCharge && (!lastCharge.table || view.isDm) ? [['lastCharge', 'Risolvi l’ultima carica']] : []),
     ...(caps.attune && (gear?.attuned || (gear?.requiresAttunement && (gear?.attunementEligible !== false || view.isDm)))
@@ -153,6 +159,14 @@
       && Number.isInteger(result) && result >= recharge.minimum && result <= recharge.maximum) {
       op = { kind: 'rechargeItem', itemId: item.id, event: recharge.event, occurrence, physicalTotal: result };
     }
+    if (action === 'invokeTimed' && timedEffect?.available && attest)
+      op = { kind: 'invokeItemEffect', itemId: item.id,
+        selection: { presence: timedEffect.presence, expectedTurn: timedEffect.expectedTurn, confirmAction: true } };
+    if (action === 'dismissTimed' && timedEffect?.canDismiss)
+      op = { kind: 'dismissItemEffect', itemId: item.id };
+    if (action === 'timedDawn' && timedEffect?.pendingDawn && view.isDm && occurrence != null
+      && Number.isInteger(occurrence) && occurrence > timedEffect.dawnOccurrence && occurrence <= 0xffffffff)
+      op = { kind: 'attestItemEffectDawn', itemId: item.id, occurrence };
     if (action === 'lastCharge' && lastCharge && (!lastCharge.table || view.isDm)
       && (!lastCharge.sides || (result != null && Number.isInteger(result) && result >= 1 && result <= lastCharge.sides))
       && (!lastRecovery || (recovered != null && Number.isInteger(recovered) && recovered >= lastRecovery.minimum && recovered <= lastRecovery.maximum))
@@ -352,6 +366,7 @@
   {#if lastCharge}<p class="inv-notice">L’ultima carica richiede una risoluzione.</p>{/if}
   {#if gear?.chargesDisabled}<p class="inv-notice">La proprietà a cariche dell’esemplare è esaurita.</p>{/if}
   {#if gear?.magicallySuppressed}<p class="inv-notice">Proprietà magiche sospese.</p>{/if}
+  {#if timedEffect?.pendingDawn}<p class="inv-notice">L’effetto torna disponibile all’alba.</p>{/if}
   {#each gear?.warnings ?? [] as warning}<p class="inv-notice">{warning}</p>{/each}
   {#snippet actionButton(key: string, title: string)}
     <button
@@ -365,7 +380,8 @@
         reason = '';
         result = undefined;
         recovered = undefined;
-        occurrence = recharge ? recharge.lastOccurrence + 1 : undefined;
+        occurrence = key === 'timedDawn' && timedEffect ? timedEffect.dawnOccurrence + 1
+          : recharge ? recharge.lastOccurrence + 1 : undefined;
         attest = false;
         studyRemoved = '';
         studyPrepared = '';
@@ -436,6 +452,14 @@
   {#if action === 'charges'}<label
       >Massimo di cariche<input type="number" min="1" step="1" bind:value={maximum} /></label
     >{/if}
+  {#if action === 'invokeTimed' && timedEffect}
+    <label class="inv-check"><input type="checkbox" bind:checked={attest} />
+      Confermo di {timedPresence[timedEffect.presence]} l’oggetto e di usare l’{timedAction}.</label>
+  {/if}
+  {#if action === 'timedDawn' && timedEffect}
+    <label>Progressivo dell’alba<input type="number" min={timedEffect.dawnOccurrence + 1}
+      max="4294967295" step="1" bind:value={occurrence} /></label>
+  {/if}
   {#if action === 'recharge' && recharge}
     {@const formula = recharge.roll}
     {@const bonus = formula.bonus === 0 ? '' : formula.bonus > 0 ? ` + ${formula.bonus}` : ` − ${-formula.bonus}`}

@@ -338,6 +338,17 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
     let attuned_base = (kind == "magic-item" && data["attunement"] == true)
         .then(|| data["base"]["target"].as_str())
         .flatten();
+    if let Some(raw) = data.get("timedItemEffect")
+        && (data.get("charges").is_some()
+            || !serde_json::from_value::<crate::rules::timed_items::Definition>(raw.clone())
+                .is_ok_and(|rule| rule.valid()))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/timedItemEffect"),
+            "invalid_timed_item_effect",
+            "L’effetto a tempo richiede un uso autonomo, una durata supportata e benefici distinti.",
+        )];
+    }
     for (field, valid) in [
         (
             "itemCurse",

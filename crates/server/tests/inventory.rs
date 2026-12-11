@@ -1124,5 +1124,7 @@ mod spellbook;
 #[path = "inventory/depletion.rs"]
 mod depletion;
 
+#[path = "inventory/timed_items.rs"]
+mod timed_items;
 #[path = "inventory/weapon_profiles.rs"]
 mod weapon_profiles;

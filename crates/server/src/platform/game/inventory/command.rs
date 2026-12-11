@@ -337,6 +337,15 @@ async fn execute(
         super::super::concentration::lock(&mut tx, campaign).await?;
     }
     lock_campaign(&mut tx, campaign, true).await?;
+    let mut combat = if matches!(
+        input.operation,
+        Body::Gear(equipment::Operation::InvokeItemEffect { .. })
+    ) {
+        crate::platform::combat::AbilityCombat::read(&mut tx, campaign, character, &actor, true)
+            .await?
+    } else {
+        None
+    };
     let meta = CommandMeta {
         protocol_version: input.protocol_version,
         command_id: input.command_id,
@@ -402,7 +411,7 @@ async fn execute(
                 sheet,
                 op,
                 permissions.session_id,
-                meta.command_id,
+                combat.as_mut(),
             )
             .await?;
             mutation

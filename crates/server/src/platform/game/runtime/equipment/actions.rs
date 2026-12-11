@@ -7,12 +7,13 @@ use uuid::Uuid;
 
 use super::{
     attunement, attunement_required, charge_rule, charges, healing_formula, is_pearl, mechanics,
-    save_runtime, spellbooks,
+    save_runtime, spellbooks, timed_items,
 };
 use crate::platform::game::runtime::resources::{self, BalanceChange};
 use crate::platform::{
     Problem, Result,
     builder::storage::sheet_references,
+    combat::{AbilityCombat, AbilityTurn},
     game::{
         GameActor, Tx,
         effects::item_curse,
@@ -58,6 +59,17 @@ pub(in crate::platform::game) enum Operation {
         healing_roll: Option<u32>,
         resource_id: Option<Uuid>,
     },
+    InvokeItemEffect {
+        item_id: Uuid,
+        selection: timed_items::Selection,
+    },
+    DismissItemEffect {
+        item_id: Uuid,
+    },
+    AttestItemEffectDawn {
+        item_id: Uuid,
+        occurrence: u32,
+    },
     CorrectCharges {
         item_id: Uuid,
         current: u32,
@@ -93,6 +105,9 @@ impl Operation {
             Self::Attune { .. } => "inventory.attunement_changed",
             Self::AttestItemCurse { .. } => "inventory.item_curse_attested",
             Self::UseItem { .. } => "inventory.item_used",
+            Self::InvokeItemEffect { .. } => "inventory.item_effect_invoked",
+            Self::DismissItemEffect { .. } => "inventory.item_effect_dismissed",
+            Self::AttestItemEffectDawn { .. } => "inventory.item_effect_dawn_attested",
             Self::CorrectCharges { .. } => "inventory.item_charges_corrected",
             Self::RechargeItem { .. } => "inventory.item_recharged",
             Self::ResolveLastCharge { .. } => "inventory.item_last_charge_resolved",
@@ -105,6 +120,9 @@ impl Operation {
             Self::Equip { .. } | Self::HoldAllocatedWeapon { .. } => InventoryAction::Equip,
             Self::Attune { .. } | Self::AttestItemCurse { .. } => InventoryAction::Attune,
             Self::UseItem { .. }
+            | Self::InvokeItemEffect { .. }
+            | Self::DismissItemEffect { .. }
+            | Self::AttestItemEffectDawn { .. }
             | Self::CorrectCharges { .. }
             | Self::RechargeItem { .. }
             | Self::ResolveLastCharge { .. }
@@ -119,6 +137,9 @@ impl Operation {
             | Self::Attune { item_id, .. }
             | Self::AttestItemCurse { item_id, .. }
             | Self::UseItem { item_id, .. }
+            | Self::InvokeItemEffect { item_id, .. }
+            | Self::DismissItemEffect { item_id, .. }
+            | Self::AttestItemEffectDawn { item_id, .. }
             | Self::CorrectCharges { item_id, .. }
             | Self::RechargeItem { item_id, .. }
             | Self::ResolveLastCharge { item_id, .. }
@@ -190,10 +211,30 @@ pub(in crate::platform::game) async fn item_views(
     } else {
         None
     };
+    let active_turn = if items
+        .iter()
+        .any(|item| timed_items::definition(item).is_some())
+    {
+        AbilityCombat::read(tx, campaign, sheet.id, actor, false)
+            .await?
+            .as_ref()
+            .map(AbilityCombat::turn)
+    } else {
+        None
+    };
     let mut projected = Vec::with_capacity(items.len());
     for item in &items {
         let mut view = inventory::view_item(tx, campaign, actor, item).await?;
-        let gear = item_view(tx, campaign, actor, sheet, item, context.as_ref()).await?;
+        let gear = item_view(
+            tx,
+            campaign,
+            actor,
+            sheet,
+            item,
+            context.as_ref(),
+            active_turn,
+        )
+        .await?;
         if !gear.is_null() {
             view["gear"] = gear;
         }
@@ -297,6 +338,7 @@ async fn item_view(
     sheet: &Sheet,
     item: &Item,
     context: Option<&super::super::offense::WeaponContext>,
+    active_turn: Option<AbilityTurn>,
 ) -> Result<Value> {
     if !visible(tx, campaign, actor, item, Field::Mechanics).await? {
         return Ok(Value::Null);
@@ -347,8 +389,18 @@ async fn item_view(
     let weapon = context
         .filter(|_| mechanics::kind(&item.definition) == Some("weapon"))
         .map(|context| super::super::offense::inventory_weapon_details(sheet, item, context));
+    let timed_effect = timed_items::view(
+        sheet,
+        item,
+        active_turn,
+        !melded
+            && !magically_suppressed
+            && eligible
+            && (!attunes || item.runtime["attuned"] == true),
+    )?;
     Ok(json!({
         "weapon":weapon,"armor":armor,
+        "timedItemEffect":timed_effect,
         "attackRedirection":super::attack_redirection::definition(&item.definition).is_some(),
         "heldRangedWeaponResistance":matches!(super::damage_defense::definition(&item.definition),
             Some(grimoria_compendium::rules::ItemDamageDefense::HeldRangedWeaponResistance { .. })),
@@ -377,7 +429,11 @@ async fn item_view(
 }
 
 fn can_equip(item: &Item) -> bool {
-    mechanics::can_equip(&item.definition) || spellbooks::declared(&item.definition)
+    mechanics::can_equip(&item.definition)
+        || spellbooks::declared(&item.definition)
+        || timed_items::definition(item).is_some_and(|definition| {
+            definition.presence != grimoria_compendium::rules::timed_items::Presence::Touch
+        })
 }
 
 pub(in crate::platform::game) async fn apply(
@@ -387,7 +443,7 @@ pub(in crate::platform::game) async fn apply(
     sheet: &mut Sheet,
     operation: &Operation,
     session_id: Option<Uuid>,
-    _command_id: Uuid,
+    combat: Option<&mut AbilityCombat>,
 ) -> Result<(Value, Value)> {
     let items = inventory::items(tx, campaign, sheet.id).await?;
     let item = items
@@ -397,7 +453,12 @@ pub(in crate::platform::game) async fn apply(
     if !visible(tx, campaign, actor, item, Field::Mechanics).await? {
         return Err(Problem::missing());
     }
-    if !matches!(operation, Operation::CorrectCharges { .. }) {
+    if !matches!(
+        operation,
+        Operation::CorrectCharges { .. }
+            | Operation::DismissItemEffect { .. }
+            | Operation::AttestItemEffectDawn { .. }
+    ) {
         if !crate::platform::game::transformation::equipment_available(&sheet.state, Some(item.id))?
         {
             return Err(Problem::conflict("L’oggetto è fuso con la forma corrente."));
@@ -708,6 +769,20 @@ pub(in crate::platform::game) async fn apply(
                 resource_id,
             )
             .await
+        }
+        Operation::InvokeItemEffect { selection, .. } => {
+            timed_items::invoke(tx, campaign, actor, sheet, item, selection, combat).await
+        }
+        Operation::DismissItemEffect { .. } => {
+            let effect =
+                crate::platform::game::effects::timed_items::dismiss(&mut sheet.state, item.id)?;
+            Ok((
+                json!({"itemId":item.id,"effectId":effect}),
+                json!({"itemId":item.id,"effectEnded":true}),
+            ))
+        }
+        Operation::AttestItemEffectDawn { occurrence, .. } => {
+            timed_items::recover(tx, campaign, actor, item, occurrence).await
         }
     }?;
     if actor.is_dm {

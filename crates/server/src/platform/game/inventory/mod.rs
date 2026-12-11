@@ -492,6 +492,13 @@ impl<'a> Mutation<'a> {
         .await?;
         super::effects::prune_item_control_effects(tx, self.campaign, sheet.id, &mut sheet.state)
             .await?;
+        let item_effects_ended = super::effects::timed_items::prune_equipment(
+            tx,
+            self.campaign,
+            sheet.id,
+            &mut sheet.state,
+        )
+        .await?;
         let abilities_ended = super::runtime::activation::end_on_equipment_change(
             tx,
             self.campaign,
@@ -501,6 +508,9 @@ impl<'a> Mutation<'a> {
         .await?;
         if abilities_ended > 0 && after.is_object() {
             after["abilitiesEnded"] = json!(abilities_ended);
+        }
+        if item_effects_ended > 0 && after.is_object() {
+            after["itemEffectsEnded"] = json!(item_effects_ended);
         }
         sheet.revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets SET revision=revision+1,state=$3,updated_at=clock_timestamp()

@@ -387,6 +387,14 @@
       "integrationTests": ["inventory_seed_keeps_existing_charges_and_does_not_restore_spent_items", "migration_updates_only_the_selected_sheet_and_preserves_retired_details", "advancement_unlock_preserves_spent_slots_and_cannot_be_applied_twice"]
     },
     {
+      "id": "inventory.timed-item-effects",
+      "state": "interactive",
+      "sources": ["inventory-table-packs", "operational-effects-table-packs"],
+      "behavior": "L’esemplare può produrre immunità, resistenze o velocità di volo per la durata dichiarata, spendendo l’azione prevista nell’incontro. L’uso si ripristina all’alba attestata dal Dungeon Master e il relativo saldo segue l’esemplare anche dopo un trasferimento. La soppressione sospende i contributi durante il conteggio.",
+      "integrationTests": ["timed_items_use_exact_turn_and_retain_dawn_through_transfer", "timed_items_worn_profile_stops_on_suppression_or_dismissal"],
+      "limit": "Fuori dall’incontro il Dungeon Master attesta il tempo di gioco trascorso. Geometria, bersagli e capacità aggiuntive si risolvono secondo le dichiarazioni operative disponibili per quella revisione."
+    },
+    {
       "id": "combat.creature-hit-points",
       "state": "automatic",
       "sources": ["combat-table-packs", "core-2024"],

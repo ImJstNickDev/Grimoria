@@ -101,6 +101,17 @@ export type Gear = {
   attunementEligible?: boolean;
   requiresConfirmation?: boolean;
   recharge?: string;
+  timedItemEffect?: {
+    timing: 'action' | 'bonusAction';
+    presence: 'touch' | 'held' | 'worn';
+    durationRounds: 1 | 10;
+    available: boolean;
+    canDismiss: boolean;
+    activeEffectId: string | null;
+    pendingDawn: boolean;
+    dawnOccurrence: number;
+    expectedTurn: { encounterId: string; participantId: string; actionRevision: number } | null;
+  };
   rechargeEvent?: {
     event: 'dawn' | 'daily';
     roll: { count: number; sides: number; bonus: number };

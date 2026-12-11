@@ -5275,6 +5275,7 @@
         },
         "itemCurse": {"$ref": "#/$defs/itemCurse"},
         "itemDamageDefense": {"$ref": "#/$defs/itemDamageDefense"},
+        "timedItemEffect": {"$ref": "#/$defs/timedItemEffect"},
         "attunement": {
           "type": "boolean"
         },
@@ -6663,6 +6664,37 @@
     },
     "itemDamageType": {
       "enum": ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"]
+    },
+    "timedItemEffect": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "timing": {"enum": ["action", "bonusAction"]},
+        "presence": {"enum": ["touch", "held", "worn"]},
+        "durationRounds": {"enum": [1, 10]},
+        "whileEquipped": {"type": "boolean"},
+        "endsOnIncapacitated": {"type": "boolean"},
+        "dismissible": {"type": "boolean"},
+        "defenses": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 13,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {"enum": ["resistance", "immunity"]},
+              "damageType": {"$ref": "#/$defs/itemDamageType"}
+            },
+            "required": ["kind", "damageType"],
+            "additionalProperties": false
+          }
+        },
+        "flySpeed": {"type": "integer", "minimum": 5, "maximum": 120, "multipleOf": 5}
+      },
+      "required": ["version", "timing", "presence", "durationRounds"],
+      "anyOf": [{"required": ["defenses"]}, {"required": ["flySpeed"]}],
+      "additionalProperties": false
     },
     "removesItemCurses": {
       "type": "object",

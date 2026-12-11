@@ -576,7 +576,7 @@ impl<'a> HpContext<'a> {
                             },
                             Active::defenses,
                         );
-                    qualified.extend(super::effects::damage_defenses(self.state.get("effects"))?);
+                    qualified.extend(super::effects::damage_defenses_for_sheet(&self.state)?);
                     let Operation::Damage { provenance, .. } = operation else {
                         unreachable!()
                     };

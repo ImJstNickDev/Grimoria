@@ -158,6 +158,13 @@
       "trigger": "originalDamage",
       "owner": "Inventory and Hit Points"
     },
+    "timedItemEffect": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/timedItemEffect",
+      "costs": ["action", "bonusAction"],
+      "recovery": "attestedDawn",
+      "owner": "Inventory, Effects and Combat"
+    },
     "removesItemCurses": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/removesItemCurses",

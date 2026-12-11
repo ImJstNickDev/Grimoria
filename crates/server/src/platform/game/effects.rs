@@ -36,6 +36,7 @@ pub(in crate::platform) mod item_curse;
 mod lifecycle;
 pub(in crate::platform) mod rest_reduction;
 pub(in crate::platform) mod suppression;
+pub(in crate::platform::game) mod timed_items;
 use declarative::StackKey;
 pub(in crate::platform) use declarative::{
     activation_incapacitated, active_activations, attach_activation, end_activation,
@@ -74,6 +75,9 @@ enum Modifier {
         amount: i32,
     },
     Walk {
+        amount: i32,
+    },
+    Fly {
         amount: i32,
     },
     Speed {
@@ -143,6 +147,7 @@ impl Modifier {
             }
             Self::Walk { amount } => (-300..=300).contains(&amount) && amount != 0,
             Self::ArmorFloor { .. }
+            | Self::Fly { .. }
             | Self::Speed { .. }
             | Self::SpeedCap { .. }
             | Self::SpeedFactor { .. }
@@ -178,6 +183,9 @@ impl Modifier {
             Self::ArmorClass { amount } if key == "armor.class" => Some((Add, f64::from(amount))),
             Self::Initiative { amount } if key == "initiative" => Some((Add, f64::from(amount))),
             Self::Walk { amount } if key == "movement.walk" => Some((Add, f64::from(amount))),
+            Self::Fly { amount } if key == "movement.fly" => {
+                Some((ModifierOperation::Minimum, f64::from(amount)))
+            }
             Self::Speed { amount } if key.starts_with("movement.") => {
                 Some((Add, f64::from(amount)))
             }
@@ -379,6 +387,8 @@ struct Effect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     item_control: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    timed_item: Option<timed_items::Origin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     definition: Option<Definition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exhaustion: Option<exhaustion::Exhaustion>,
@@ -469,6 +479,10 @@ impl Effect {
     }
 
     fn visible_reference<'a>(&self, pins: &'a [SheetReference]) -> Option<&'a SheetReference> {
+        // A catalog pin is independent of permission to read an inventory instance.
+        if self.timed_item.is_some() {
+            return None;
+        }
         let r = self.reference.as_ref()?;
         pins.iter().find(|pin| {
             self.source_release_id
@@ -513,7 +527,8 @@ impl Effect {
         let qualified = stackable
             || self.lifecycle.is_some()
             || self.restrict_movement_and_actions
-            || self.item_curse.is_some();
+            || self.item_curse.is_some()
+            || self.timed_item.is_some();
         let counted = key.is_some_and(|key| active_rules.insert(key));
         let modifiers = self
             .modifiers()
@@ -604,6 +619,11 @@ fn decode_effects(effects: Option<&Value>) -> Result<Vec<Effect>> {
 pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
     if let Some(obj) = effect.as_object_mut() {
         obj.remove("itemControl");
+        if obj.remove("timedItem").is_some() {
+            obj.remove("reference");
+            obj.remove("declaredModifiers");
+            obj.insert("name".into(), json!("Effetto riservato"));
+        }
         obj.remove("definition");
         obj.remove("lifecycle");
         obj.remove("itemCurse");
@@ -637,7 +657,15 @@ pub(in crate::platform) fn redact_turn_anchors(state: &mut Value) {
 }
 
 pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Vec<Defense>> {
-    Ok(decode_effects(effects)?
+    Ok(defenses_from_effects(&decode_effects(effects)?))
+}
+
+pub(super) fn damage_defenses_for_sheet(state: &Value) -> Result<Vec<Defense>> {
+    Ok(defenses_from_effects(&timed_items::for_projection(state)?))
+}
+
+fn defenses_from_effects(effects: &[Effect]) -> Vec<Defense> {
+    effects
         .iter()
         .flat_map(|effect| {
             effect
@@ -653,7 +681,7 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
                 )
         })
         .filter_map(Modifier::damage_defense)
-        .collect())
+        .collect()
 }
 
 pub(in crate::platform) fn prevents_healing(effects: Option<&Value>) -> Result<bool> {
@@ -826,9 +854,25 @@ pub(in crate::platform) fn apply_statistics(
     pins: &[SheetReference],
 ) -> Result<()> {
     super::transformation::apply_statistics(statistics, state)?;
-    let effects = decode_effects(state.get("effects"))?;
+    let effects = timed_items::for_projection(state)?;
     if effects.is_empty() {
         return Ok(());
+    }
+    if effects.iter().any(|effect| {
+        effect
+            .modifiers()
+            .any(|modifier| matches!(modifier, Modifier::Fly { .. }))
+    }) {
+        statistics
+            .values
+            .entry("movement.fly".into())
+            .or_insert_with(|| grimoria_compendium::builder::DerivedValue {
+                base: 0.0,
+                value: 0.0,
+                unit: Some("feet".to_owned()),
+                contributions: Vec::new(),
+                override_value: None,
+            });
     }
 
     let evaluated = declarative::evaluate(&effects, statistics)?;
@@ -980,7 +1024,7 @@ async fn view(
 ) -> Result<Json<Value>> {
     let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     let sheet = load(&mut tx, &actor, campaign, character, false).await?;
-    let effects = decode_effects(sheet.state.get("effects"))?;
+    let effects = timed_items::for_projection(&sheet.state)?;
     let concentration_id = concentration::current(&mut tx, campaign, character).await?;
     let references =
         if concentration_id.is_some() || effects.iter().any(|effect| effect.reference.is_some()) {
@@ -1216,6 +1260,7 @@ impl EffectInput {
             condition: self.condition,
             duration: None,
             item_control: None,
+            timed_item: None,
             definition: None,
             exhaustion,
             lifecycle: None,
@@ -1623,6 +1668,11 @@ async fn command(
                 .find(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
             item_curse::protect(current)?;
+            if current.timed_item.is_some() {
+                return Err(Problem::conflict(
+                    "Il profilo di questo effetto appartiene all’esemplare che lo ha attivato.",
+                ));
+            }
             let area_attestation = effect.whole_target_inside;
             let mut effect = effect.effect(effect_id)?;
             if area_attestation.is_none() && effect.reference == current.reference {
@@ -2269,6 +2319,7 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool)
         condition: None,
         duration: entry.duration,
         item_control: None,
+        timed_item: None,
         definition,
         exhaustion: None,
         lifecycle,

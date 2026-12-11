@@ -10,6 +10,8 @@ Apri **Scheda → Inventario**. La Borsa mostra le monete fisiche. Le liste Armi
 
 Ogni bacchetta conserva il proprio saldo di cariche. Inventario e Risorse leggono lo stesso contatore. La regola della fonte determina il recupero. Il Dungeon Master può correggere un saldo motivando l’intervento. Per acquisire una sintonia il server verifica il riposo breve attestato e le condizioni applicabili. La sezione Sintonia mostra capacità e occupazione. Il Dungeon Master può motivare un’eccezione nel dettaglio.
 
+**Attiva l’effetto** richiede la presenza dell’oggetto prevista dal profilo e la conferma dell’azione. Nell’incontro usa la disponibilità e il turno registrati. Fuori dall’incontro il Dungeon Master gestisce il tempo trascorso nella scheda Effetti. **Dissolvi l’effetto** compare quando la fonte permette di chiuderlo volontariamente. La soppressione sospende i benefici senza fermare il conteggio. Dopo l’uso Il Dungeon Master sceglie **Attesta l’alba** per ripristinarlo. Lo stato dell’uso e il progressivo dell’alba seguono l’esemplare dopo un trasferimento.
+
 ## Assegnare o identificare
 
 Il Dungeon Master sceglie **Assegna**, seleziona un bene del Compendium oppure prepara un oggetto personalizzato. Può impostare l’aspetto visibile, i dati meccanici supportati e le proprietà riservate. Le istanze con cariche o sintonia hanno identità indipendenti. Le quantità impilabili si possono separare. L’unione verifica definizione, stato, provenienza e conoscenze applicabili.

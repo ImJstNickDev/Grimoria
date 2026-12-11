@@ -377,6 +377,7 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         condition: None,
         duration: Some(duration),
         item_control: None,
+        timed_item: None,
         definition: None,
         exhaustion: None,
         lifecycle: None,

@@ -517,7 +517,7 @@ fn end_invalid(state: &mut Value, facts: &Facts<'_>) -> Result<usize> {
 }
 
 pub(in crate::platform::game) fn end_on_incapacitation(state: &mut Value) -> Result<usize> {
-    end_invalid(
+    let ended = end_invalid(
         state,
         &Facts {
             gear: None,
@@ -525,7 +525,8 @@ pub(in crate::platform::game) fn end_on_incapacitation(state: &mut Value) -> Res
             incapacitated: Truth::True,
             statistics: None,
         },
-    )
+    )?;
+    Ok(ended + effects::timed_items::end_incapacitated(state)?)
 }
 
 pub(in crate::platform::game) async fn end_on_equipment_change(

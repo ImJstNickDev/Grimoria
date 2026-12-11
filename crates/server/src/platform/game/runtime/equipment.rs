@@ -19,6 +19,7 @@ pub(super) mod spellbooks;
 pub(super) mod styles;
 #[cfg(test)]
 mod tests;
+mod timed_items;
 pub(in crate::platform) mod weapon_allocation;
 
 pub(in crate::platform::game) use actions::{Operation, apply, item_views};
@@ -119,6 +120,9 @@ pub(in crate::platform::game) fn requires_instance(definition: &Value, runtime: 
     attunement_required(definition)
         || !runtime["charges"].is_null()
         || definition.pointer("/mechanics/data/summon").is_some()
+        || definition
+            .pointer("/mechanics/data/timedItemEffect")
+            .is_some()
         || definition.get("depletionOrigin").is_some()
 }
 
@@ -161,6 +165,7 @@ pub(in crate::platform::game) fn validate_custom_mechanics(mechanics: &Value) ->
             .is_empty()
         || data.pointer("/charges/lastUse/replacement").is_some()
         || data.get("weaponProfile").is_some()
+        || data.get("timedItemEffect").is_some()
         || data["charges"]["maximum"]
             .as_u64()
             .is_some_and(|value| value > u64::from(u32::MAX))
