@@ -86,8 +86,14 @@ impl CombatItem {
     pub(in crate::platform::game::runtime) fn weapon_adjustment(&self, statistic: &str) -> i32 {
         if self.active() {
             let bonus = weapon_allocation::definition(&self.definition)
-                .filter(|_| matches!(statistic, "attack" | "damage"))
-                .and_then(|rule| rule.remaining(self.allocation.map_or(0, |(armor, _)| armor)))
+                .and_then(|rule| {
+                    let armor = self.allocation.map_or(0, |(armor, _)| armor);
+                    match statistic {
+                        "attack" => rule.remaining(armor),
+                        "damage" => rule.damage(armor),
+                        _ => None,
+                    }
+                })
                 .unwrap_or_default();
             modifiers(&self.definition, statistic).fold(i32::from(bonus), i32::saturating_add)
         } else {
@@ -100,15 +106,23 @@ impl CombatItem {
     }
 
     pub(in crate::platform::game::runtime) fn allocation_view(&self) -> Option<Value> {
-        let total = weapon_allocation::definition(&self.definition)?.total;
+        let rule = weapon_allocation::definition(&self.definition)?;
         if !self.active() {
             return None;
         }
         Some(json!({
-            "total": total,
+            "total": rule.total,
+            "trigger": rule.trigger,
             "armor": self.allocation.map(|(armor, _)| armor),
             "held": self.allocation.is_some_and(|(_, held)| held),
         }))
+    }
+
+    fn allocated_armor(&self) -> Option<u8> {
+        let (armor, held) = self.allocation?;
+        let rule = weapon_allocation::definition(&self.definition)?;
+        (armor > 0 && self.attuned && (!rule.requires_held() || (self.equipped && held)))
+            .then_some(armor)
     }
 }
 
@@ -138,7 +152,9 @@ pub(in crate::platform) async fn combat_items(
     let mut owned = Vec::new();
     for item in inventory.owned.iter().filter(|item| {
         (item.runtime["equipped"] == true
-            || item.definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive")
+            || item.definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive"
+            || weapon_allocation::definition(&item.definition)
+                .is_some_and(|rule| !rule.requires_held()))
             && !EquipmentRule::for_item(&item.definition).is_some_and(EquipmentRule::catalog_only)
     }) {
         if !crate::platform::game::transformation::equipment_available(state, Some(item.id))? {
@@ -713,10 +729,8 @@ pub(in crate::platform) fn apply_statistics(
                         ModifierOperation::Add,
                     );
                 }
-                for item in items.iter().filter(|item| item.active()) {
-                    if let Some((armor, true)) = item.allocation
-                        && armor > 0
-                    {
+                for item in items {
+                    if let Some(armor) = item.allocated_armor() {
                         add(
                             stat,
                             Some(item),

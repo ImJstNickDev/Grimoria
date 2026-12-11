@@ -1,4 +1,7 @@
-use grimoria_compendium::{builder::EntryRef, rules::WeaponBonusAllocation};
+use grimoria_compendium::{
+    builder::EntryRef,
+    rules::{WeaponAllocationTrigger, WeaponBonusAllocation},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::types::Json as DbJson;
@@ -8,6 +11,7 @@ use super::{attunement, mechanics};
 use crate::platform::{
     Problem, Result,
     combat::AbilityCombat,
+    equipment_errata::EquipmentRule,
     game::{self, GameActor, GameEvent, Tx, inventory},
 };
 
@@ -22,8 +26,17 @@ pub(super) fn definition(item: &Value) -> Option<WeaponBonusAllocation> {
     {
         return None;
     }
-    let rule: WeaponBonusAllocation =
-        serde_json::from_value(data.get("weaponBonusAllocation")?.clone()).ok()?;
+    let rule: WeaponBonusAllocation = if let Some(raw) = data.get("weaponBonusAllocation") {
+        serde_json::from_value(raw.clone()).ok()?
+    } else if EquipmentRule::for_item(item) == Some(EquipmentRule::SwordOfKas) {
+        WeaponBonusAllocation {
+            version: 1,
+            total: 3,
+            trigger: WeaponAllocationTrigger::AttackAction,
+        }
+    } else {
+        return None;
+    };
     rule.validate().ok()?;
     Some(rule)
 }
@@ -90,12 +103,29 @@ pub(in crate::platform) struct AttackUse {
     held: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     armor: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attack_action: Option<AttackAction>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AttackAction {
+    pool: ActionPool,
+    recorded_action: Option<Uuid>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ActionPool {
+    Action,
+    ActionSurge,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::platform) struct AttackBonus {
     pub remaining: u8,
+    pub damage: u8,
     armor: u8,
 }
 
@@ -113,8 +143,10 @@ pub(in crate::platform) async fn attack(
             "Attesta l’uso e l’impugnatura dell’arma del tiro.",
         ));
     }
-    let combat = AbilityCombat::read(tx, campaign, character, actor, true).await?;
-    let own_visit = combat.and_then(|combat| combat.own_attack_visit(session));
+    let mut combat = AbilityCombat::read(tx, campaign, character, actor, true).await?;
+    let own_visit = combat
+        .as_ref()
+        .and_then(|combat| combat.own_attack_visit(session));
     let owner: Uuid = sqlx::query_scalar(
         "SELECT account_id FROM grimoria.character_sheets WHERE (campaign_id,character_id)=($1,$2) FOR UPDATE",
     )
@@ -143,62 +175,114 @@ pub(in crate::platform) async fn attack(
         .await?
         .into_iter()
         .find(|allocation| allocation.item_id == item.id);
-    let (armor, changed) = if let Some(allocation) = existing {
+    if existing
+        .as_ref()
+        .is_some_and(|allocation| !allocation.matches(&item.definition))
+    {
+        return Err(Problem::conflict(
+            "La fonte dell’arma è cambiata durante il turno.",
+        ));
+    }
+
+    let mut record = None;
+    if let Some(action) = &usage.attack_action {
+        if rule.trigger != WeaponAllocationTrigger::AttackAction {
+            return Err(Problem::bad(
+                "Questa ripartizione non è legata all’azione di Attacco.",
+            ));
+        }
+        let visit = own_visit
+            .ok_or_else(|| Problem::conflict("L’azione di Attacco richiede il turno attivo."))?;
+        let armor = choice(rule, usage.armor)?;
+        let pool = match action.pool {
+            ActionPool::Action => "action",
+            ActionPool::ActionSurge => "actionSurge",
+        };
+        combat
+            .as_mut()
+            .ok_or_else(Problem::internal)?
+            .attack_action_payment(tx, campaign, actor, pool, action.recorded_action)
+            .await?;
+        record = Some((visit, armor));
+    } else if rule.trigger == WeaponAllocationTrigger::FirstAttackOnOwnTurn
+        && existing.is_none()
+        && let Some(visit) = own_visit
+    {
+        record = Some((visit, choice(rule, usage.armor)?));
+    }
+
+    let (armor, changed) = if let Some(((encounter, visit, participant), armor)) = record {
+        let saved = sqlx::query(
+            "INSERT INTO grimoria.weapon_bonus_allocations AS a
+             (campaign_id,encounter_id,visit,participant_id,character_id,item_id,source_release_id,source,total,armor,held_revision)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             ON CONFLICT (encounter_id,visit,character_id,item_id) DO UPDATE SET armor=EXCLUDED.armor
+             WHERE $12 AND a.ended_at IS NULL AND (a.source_release_id,a.source,a.total)=
+                 (EXCLUDED.source_release_id,EXCLUDED.source,EXCLUDED.total)",
+        )
+        .bind(campaign).bind(encounter).bind(visit).bind(participant)
+        .bind(character).bind(item.id).bind(release).bind(DbJson(&reference))
+        .bind(i16::from(rule.total)).bind(i16::from(armor))
+        .bind(rule.requires_held().then_some(item.revision))
+        .bind(rule.trigger == WeaponAllocationTrigger::AttackAction)
+        .execute(&mut **tx).await?;
+        if saved.rows_affected() != 1 {
+            return Err(Problem::conflict("La ripartizione è cambiata."));
+        }
+        (armor, true)
+    } else if let Some(allocation) = existing {
         if usage.armor.is_some() {
             return Err(Problem::conflict(
-                "La scelta dell’arma è già stata registrata per il turno.",
+                "Scegli la ripartizione solo quando si apre la finestra dell’arma.",
             ));
         }
-        if !allocation.matches(&item.definition) {
-            return Err(Problem::conflict(
-                "La fonte dell’arma è cambiata durante il turno.",
-            ));
-        }
-        let changed = !allocation.held(item.revision);
+        let changed = rule.requires_held() && !allocation.held(item.revision);
         if changed {
             set_held(tx, campaign, character, &allocation, Some(item.revision)).await?;
         }
         (allocation.armor(), changed)
-    } else if let Some((encounter, visit, participant)) = own_visit {
-        let armor = usage
-            .armor
-            .filter(|amount| rule.remaining(*amount).is_some())
-            .ok_or_else(|| {
-                Problem::bad("Scegli una ripartizione valida, anche di zero, per il primo attacco.")
-            })?;
-        sqlx::query(
-            "INSERT INTO grimoria.weapon_bonus_allocations
-             (campaign_id,encounter_id,visit,participant_id,character_id,item_id,source_release_id,source,total,armor,held_revision)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-        )
-        .bind(campaign).bind(encounter).bind(visit).bind(participant)
-        .bind(character).bind(item.id).bind(release).bind(DbJson(&reference))
-        .bind(i16::from(rule.total)).bind(i16::from(armor)).bind(item.revision)
-        .execute(&mut **tx)
-        .await?;
-        (armor, true)
     } else {
         if usage.armor.is_some() {
             return Err(Problem::conflict(
-                "La ripartizione richiede il primo attacco del proprio turno attivo.",
+                "L’attacco non apre la finestra di ripartizione di quest’arma.",
             ));
         }
         (0, false)
     };
     let remaining = rule.remaining(armor).ok_or_else(Problem::internal)?;
+    let damage = rule.damage(armor).ok_or_else(Problem::internal)?;
     if changed {
-        game::record_event(tx, campaign, actor, GameEvent {
-            kind: "inventory.weapon_bonus_allocated",
-            session_id: Some(session),
-            character_id: Some(character),
-            command_id: Some(command),
-            before: Value::Null,
-            after: json!({"itemId":item.id,"source":reference,"armor":armor,"weapon":remaining,"held":true,"_dmDetails":true}),
-            disclosure: None,
-        }).await?;
+        game::record_event(
+            tx,
+            campaign,
+            actor,
+            GameEvent {
+                kind: "inventory.weapon_bonus_allocated",
+                session_id: Some(session),
+                character_id: Some(character),
+                command_id: Some(command),
+                before: Value::Null,
+                after: json!({"itemId":item.id,"source":reference,"armor":armor,"weapon":remaining,
+                "damage":damage,"held":true,"attackAction":usage.attack_action,"_dmDetails":true}),
+                disclosure: None,
+            },
+        )
+        .await?;
         notify(tx, campaign, owner).await?;
     }
-    Ok(AttackBonus { remaining, armor })
+    Ok(AttackBonus {
+        remaining,
+        damage,
+        armor,
+    })
+}
+
+fn choice(rule: WeaponBonusAllocation, armor: Option<u8>) -> Result<u8> {
+    armor
+        .filter(|amount| rule.remaining(*amount).is_some())
+        .ok_or_else(|| {
+            Problem::bad("Scegli una ripartizione valida, anche di zero, per questo attacco.")
+        })
 }
 
 async fn set_held(
@@ -235,6 +319,11 @@ pub(super) async fn change_holding(
     held: bool,
 ) -> Result<bool> {
     let character = item.character_id.ok_or_else(Problem::missing)?;
+    if !definition(&item.definition).is_some_and(WeaponBonusAllocation::requires_held) {
+        return Err(Problem::bad(
+            "Lo stato di impugnatura non modifica questa ripartizione.",
+        ));
+    }
     let allocation = active(tx, campaign, character)
         .await?
         .into_iter()

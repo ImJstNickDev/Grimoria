@@ -130,7 +130,24 @@
         <label><input type="checkbox" bind:checked={circumstances.weaponUse.held} />
           L’attaccante impugna e usa quest’arma per il tiro
         </label>
-        {#if attackTurn && weaponAllocation.armor == null}
+        {#if attackTurn && weaponAllocation.trigger === 'attackAction'}
+          <label>
+            Azione spesa con quest’arma
+            <select value={circumstances.weaponUse.attackAction?.pool ?? ''} onchange={event => {
+              const weapon = circumstances.weaponUse;
+              if (!weapon) return;
+              const pool = event.currentTarget.value;
+              weapon.attackAction = pool === 'action' || pool === 'actionSurge' ? {pool} : undefined;
+              weapon.armor = undefined;
+            }}>
+              <option value="">Nessuna nuova azione</option>
+              <option value="action">Azione di Attacco</option>
+              <option value="actionSurge">Azione di Attacco con Azione Impetuosa</option>
+            </select>
+          </label>
+        {/if}
+        {#if attackTurn && ((weaponAllocation.trigger === 'firstAttackOnOwnTurn' && weaponAllocation.armor == null)
+          || circumstances.weaponUse.attackAction)}
           <label>
             Bonus trasferito alla CA
             <select bind:value={circumstances.weaponUse.armor}>
@@ -141,7 +158,8 @@
             </select>
           </label>
         {:else if weaponAllocation.armor != null}
-          <small>{weaponAllocation.armor} alla CA · {weaponAllocation.total - weaponAllocation.armor} a tiro e danni</small>
+          <small>{weaponAllocation.armor} alla CA · {weaponAllocation.total - weaponAllocation.armor} al tiro per colpire
+            · {weaponAllocation.trigger === 'attackAction' ? weaponAllocation.total : weaponAllocation.total - weaponAllocation.armor} ai danni</small>
         {/if}
       {/if}
     {/if}

@@ -23,6 +23,7 @@ use crate::platform::{
 mod economy;
 mod health;
 pub(super) use crate::platform::game::effects::timing::Boundary;
+pub(super) use economy::PaymentPurpose;
 use economy::{Configuration, Economy, Movement, Surge, Window, checked_reason};
 
 pub(super) struct Context<'a> {
@@ -417,20 +418,28 @@ async fn apply_economy(
     Ok(detail)
 }
 
-pub(super) async fn spell_payment(
+pub(super) async fn payment(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participant: &mut Value,
     pool: &str,
     recorded: Option<Uuid>,
     spend: bool,
+    purpose: PaymentPurpose,
 ) -> Result<Value> {
     let mechanics = Mechanics::load(tx, context, participant, spend).await?;
     let window = mechanics.window(context, participant);
     let mut economy = Economy::read(participant)?;
     let id = uid(participant, "id").ok_or_else(Problem::internal)?;
-    let (details, surge) =
-        economy.spell_payment(id, pool, recorded, context.frontier, &window, spend)?;
+    let (details, surge) = economy.payment(
+        id,
+        pool,
+        recorded,
+        context.frontier,
+        &window,
+        spend,
+        purpose,
+    )?;
     if spend {
         if let Some(used) = surge {
             let character = uid(participant, "characterId").ok_or_else(Problem::internal)?;

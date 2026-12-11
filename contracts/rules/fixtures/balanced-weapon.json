@@ -42,6 +42,20 @@
         "weaponBonusAllocation":{"version":1,"total":3}
       },
       "relations": []
+    },
+    {
+      "id": "magic-item.balance.action-blade",
+      "kind": "magic-item",
+      "source": "balance",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Action Blade","description":"Synthetic example."}},
+      "data": {
+        "base":{"target":"weapon.balance.practice-blade"},
+        "attunement":true,
+        "weaponBonusAllocation":{"version":1,"total":3,"trigger":"attackAction"}
+      },
+      "relations": []
     }
   ]
 }

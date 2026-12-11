@@ -711,7 +711,8 @@ async fn projected(
         '_requestMode',r.mode,'_helpContext',r.help_context,'_helpAttack',r.attack_context)
         || CASE WHEN $3 OR r.public_dc THEN jsonb_build_object('dc',r.dc) ELSE '{}'::jsonb END
         || CASE WHEN targets.concentration THEN jsonb_build_object('reason','concentration') ELSE '{}'::jsonb END
-        || CASE WHEN r.attack_context ? 'weaponBonus' THEN jsonb_build_object('weaponDamageBonus',r.attack_context #> '{weaponBonus,remaining}') ELSE '{}'::jsonb END
+        || CASE WHEN r.attack_context ? 'weaponBonus' THEN jsonb_build_object('weaponDamageBonus',
+            COALESCE(r.attack_context #> '{weaponBonus,damage}',r.attack_context #> '{weaponBonus,remaining}')) ELSE '{}'::jsonb END
         || CASE WHEN $3 AND r.attack_context IS NOT NULL THEN jsonb_build_object('attackContext',r.attack_context-'targetName',
             'attackTargetName',r.attack_context->>'targetName') ELSE '{}'::jsonb END
       FROM grimoria.narrative_rolls r CROSS JOIN LATERAL (

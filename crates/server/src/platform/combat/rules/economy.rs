@@ -333,6 +333,12 @@ pub(super) struct Window<'a> {
     pub bonus_options: &'a [String],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum PaymentPurpose {
+    Cast,
+    Attack,
+}
+
 impl Economy {
     pub fn read(participant: &Value) -> Result<Self> {
         participant.get("ruleEconomy").map_or_else(
@@ -476,7 +482,7 @@ impl Economy {
         }
     }
 
-    pub(super) fn spell_payment(
+    pub(super) fn payment(
         &mut self,
         participant_id: Uuid,
         pool: &str,
@@ -484,13 +490,21 @@ impl Economy {
         frontier: i32,
         window: &Window<'_>,
         spend: bool,
+        purpose: PaymentPurpose,
     ) -> Result<(Value, Option<u32>)> {
-        if !matches!(pool, "action" | "actionSurge" | "bonusAction" | "reaction")
-            || (pool == "actionSurge" && window.surge.is_none_or(|surge| surge.restrict_magic))
-        {
-            return Err(Problem::conflict(
-                "Questa disponibilità non consente il lancio.",
-            ));
+        let valid = match purpose {
+            PaymentPurpose::Cast => {
+                matches!(pool, "action" | "actionSurge" | "bonusAction" | "reaction")
+                    && (pool != "actionSurge"
+                        || window.surge.is_some_and(|surge| !surge.restrict_magic))
+            }
+            PaymentPurpose::Attack => matches!(pool, "action" | "actionSurge"),
+        };
+        if !valid {
+            return Err(Problem::conflict(match purpose {
+                PaymentPurpose::Cast => "Questa disponibilità non consente il lancio.",
+                PaymentPurpose::Attack => "Questa disponibilità non consente l’azione di Attacco.",
+            }));
         }
         let existing = self
             .recorded_payments
@@ -521,9 +535,14 @@ impl Economy {
         }
         if let Some(id) = recorded {
             if existing != Some(id) || !current {
-                return Err(Problem::conflict(
-                    "L’azione registrata non può più essere associata al lancio.",
-                ));
+                return Err(Problem::conflict(match purpose {
+                    PaymentPurpose::Cast => {
+                        "L’azione registrata non può più essere associata al lancio."
+                    }
+                    PaymentPurpose::Attack => {
+                        "L’azione registrata non può più essere associata all’attacco."
+                    }
+                }));
             }
             self.recorded_payments.remove(pool);
             self.changed();

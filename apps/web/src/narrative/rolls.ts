@@ -18,7 +18,8 @@ export const redirectReady = (value: AttackRedirect | undefined) =>
 export type AttackContext = {
   target: AttackTarget;
   redirect?: AttackRedirect;
-  weaponUse?: { itemId: string; itemRevision: number; held: boolean; armor?: number };
+  weaponUse?: { itemId: string; itemRevision: number; held: boolean; armor?: number;
+    attackAction?: {pool: 'action' | 'actionSurge'; recordedAction?: string}};
   attackMode?: 'melee' | 'ranged';
   targetShieldHeld?: boolean;
   withinFiveFeet?: boolean;
@@ -30,7 +31,7 @@ export type AttackCircumstances = Omit<AttackContext, 'target'>;
 type ProjectedAttackContext = AttackContext & {
   contextualArmorClass?: { value: number; bonus: number };
   redirectedFrom?: AttackTarget;
-  weaponBonus?: { remaining: number; armor: number };
+  weaponBonus?: { remaining: number; damage?: number; armor: number };
 };
 export type PhysicalDie = {count: number; sides: number; sign: 'add' | 'subtract'};
 export type RollPerson = ({ characterId: string; participantId?: never }

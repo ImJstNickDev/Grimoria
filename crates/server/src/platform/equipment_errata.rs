@@ -21,6 +21,7 @@ pub(super) enum EquipmentRule {
     DeferredArmorBonus(i64),
     PlantedAura,
     StaffOfPower,
+    SwordOfKas,
 }
 
 impl EquipmentRule {
@@ -57,6 +58,7 @@ impl EquipmentRule {
                 "magic-item.dmg.ioun-stone-protection" => Some(Self::DeferredArmorBonus(1)),
                 "magic-item.dmg.rod-of-alertness" => Some(Self::PlantedAura),
                 "magic-item.dmg.staff-of-power" => Some(Self::StaffOfPower),
+                "magic-item.dmg.sword-of-kas" => Some(Self::SwordOfKas),
                 _ => None,
             },
             ("official.fizban", "magic-item.fizban.scaled-ornament") if revision == 1 => {
@@ -186,6 +188,9 @@ impl EquipmentRule {
                         statistic,
                         Some("armorClass" | "savingThrow" | "spellAttack")
                     ) && value == Some(2)
+                }
+                Self::SwordOfKas => {
+                    matches!(statistic, Some("attack" | "damage")) && value == Some(3)
                 }
                 Self::UnboundTemplate => false,
             }

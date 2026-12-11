@@ -238,19 +238,62 @@ impl AbilityCombat {
         recorded: Option<Uuid>,
         spend: bool,
     ) -> Result<Value> {
+        self.pay(
+            tx,
+            campaign,
+            actor,
+            pool,
+            recorded,
+            spend,
+            rules::PaymentPurpose::Cast,
+        )
+        .await
+    }
+
+    pub(in crate::platform) async fn attack_action_payment(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        actor: &game::GameActor,
+        pool: &str,
+        recorded: Option<Uuid>,
+    ) -> Result<Value> {
+        self.pay(
+            tx,
+            campaign,
+            actor,
+            pool,
+            recorded,
+            true,
+            rules::PaymentPurpose::Attack,
+        )
+        .await
+    }
+
+    async fn pay(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        actor: &game::GameActor,
+        pool: &str,
+        recorded: Option<Uuid>,
+        spend: bool,
+        purpose: rules::PaymentPurpose,
+    ) -> Result<Value> {
         let before = self.encounter.clone();
         let ctx = self.encounter.context(&Scope {
             campaign,
             actor,
             cmd: None,
         });
-        let result = rules::spell_payment(
+        let result = rules::payment(
             tx,
             &ctx,
             &mut self.encounter.enc.participants[self.index],
             pool,
             recorded,
             spend,
+            purpose,
         )
         .await?;
         if spend {

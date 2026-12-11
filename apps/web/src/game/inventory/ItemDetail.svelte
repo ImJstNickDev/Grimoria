@@ -80,7 +80,7 @@
   const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge']);
   const choices = $derived([
     ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
-    ...(caps.equip && weapon?.allocation?.armor != null
+    ...(caps.equip && weapon?.allocation?.armor != null && weapon.allocation.trigger === 'firstAttackOnOwnTurn'
       ? [['holdAllocation', weapon.allocation.held ? 'Lascia l’impugnatura' : 'Attesta l’impugnatura']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
     ...(caps.use && study ? [['study', 'Studia il grimorio']] : []),

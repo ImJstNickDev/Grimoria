@@ -493,6 +493,140 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn sword_of_kas_allocation_requires_attack_action_and_preserves_damage(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let [attacker, defender, _] = &f.players;
+    success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{}/sessions", f.base),
+            Some(json!({})),
+        )
+        .await,
+    )
+    .await;
+    effects(&db, &f, attacker, vec![]).await;
+    effects(&db, &f, defender, vec![]).await;
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(attacker.character).bind(json!({"level":1,"hitPoints":{"current":10,"maximum":10},
+            "abilityScores":{"strength":14,"dexterity":14,"constitution":10,"intelligence":10,"wisdom":10,"charisma":10}}))
+        .execute(&db).await.unwrap();
+    let item = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.inventory_items (id,campaign_id,character_id,quantity,definition,runtime)
+        VALUES ($1,$2,$3,1,$4,$5)")
+        .bind(item).bind(f.campaign).bind(attacker.character)
+        .bind(json!({"reference":{"packId":"official.dmg","packVersion":"1.5.0","entryId":"magic-item.dmg.sword-of-kas","revision":5},
+            "mechanics":{"kind":"magic-item","releaseId":Uuid::new_v4(),"baseKind":"weapon",
+                "baseData":{"tags":["m"]},"data":{"attunement":true,"modifiers":[
+                    {"stat":"attack","operation":"add","value":3},{"stat":"damage","operation":"add","value":3}
+                ]}}})).bind(json!({"equipped":true,"attuned":true}))
+        .execute(&db).await.unwrap();
+    combat::apply(&f,&f.dm,"startEncounter",json!({
+        "title":"Prova","mode":"public","characters":[attacker.character,defender.character],"creatures":[]
+    })).await;
+    let view = combat::snapshot(&f, &f.dm).await;
+    let owner = view["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["characterId"] == json!(attacker.character))
+        .unwrap();
+    for row in view["active"]["rows"].as_array().unwrap() {
+        let total = if row["members"].as_array().unwrap().contains(&owner["id"]) {
+            20
+        } else {
+            1
+        };
+        combat::apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":row["id"],"total":total}),
+        )
+        .await;
+    }
+    combat::apply(&f, &f.dm, "startTurns", json!({})).await;
+
+    let attack_request = async |armor: Option<u8>, action: bool| {
+        let mut usage = json!({"itemId":item,"itemRevision":1,"held":true});
+        if let Some(armor) = armor {
+            usage["armor"] = json!(armor);
+        }
+        if action {
+            usage["attackAction"] = json!({"pool":"action"});
+        }
+        request(
+            &f,
+            &f.dm,
+            json!({"kind":"attack","label":"Tiro fisico","mode":"normal","adjustment":4,
+                "recipients":[attacker.character],"attackContext":{
+                    "target":{"kind":"character","characterId":defender.character},"weaponUse":usage
+                }
+            }),
+        )
+        .await
+    };
+    let denied = attack_request(Some(2), false).await;
+    assert_eq!(
+        f.api(&f.dm, Method::POST, "/rolls", Some(denied))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let declaration = attack_request(Some(2), true).await;
+    let saved = success(
+        f.api(&f.dm, Method::POST, "/rolls", Some(declaration.clone()))
+            .await,
+    )
+    .await;
+    assert_eq!(
+        saved,
+        success(
+            f.api(&f.dm, Method::POST, "/rolls", Some(declaration))
+                .await
+        )
+        .await
+    );
+    let detail = format!("/rolls/{}", saved["id"].as_str().unwrap());
+    let result = success(f.api(attacker, Method::GET, &detail, None).await).await;
+    assert_eq!(result["recipients"][0]["modifier"], 5.0);
+    assert_eq!(result["weaponDamageBonus"], 3);
+    let duplicate = attack_request(Some(1), true).await;
+    assert_eq!(
+        f.api(&f.dm, Method::POST, "/rolls", Some(duplicate))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let sheet = format!(
+        "{}/characters/{}/sheet",
+        f.base,
+        attacker.character.unwrap()
+    );
+    let armor_class = async || {
+        success(call(&f.app,&f.dm,Method::GET,&sheet,None).await).await
+        ["runtimeStatistics"]["values"]["armor.class"]["value"].clone()
+    };
+    assert_eq!(armor_class().await, 14.0);
+    sqlx::query(
+        "UPDATE grimoria.inventory_items SET runtime=runtime || $2,revision=revision+1 WHERE id=$1",
+    )
+    .bind(item)
+    .bind(json!({"equipped":false}))
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(armor_class().await, 14.0);
+    combat::apply(&f, &f.dm, "nextTurn", json!({})).await;
+    assert_eq!(armor_class().await, 14.0);
+    combat::apply(&f, &f.dm, "nextTurn", json!({})).await;
+    assert_eq!(armor_class().await, 12.0);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn shield_redirection_shares_reaction_authority_across_physical_and_magic_attacks(
     db: PgPool,
 ) {

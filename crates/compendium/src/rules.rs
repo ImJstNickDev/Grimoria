@@ -49,6 +49,16 @@ pub enum AttackMode {
 pub struct WeaponBonusAllocation {
     pub version: u8,
     pub total: u8,
+    #[serde(default)]
+    pub trigger: WeaponAllocationTrigger,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WeaponAllocationTrigger {
+    #[default]
+    FirstAttackOnOwnTurn,
+    AttackAction,
 }
 
 impl WeaponBonusAllocation {
@@ -61,6 +71,17 @@ impl WeaponBonusAllocation {
 
     pub fn remaining(self, armor: u8) -> Option<u8> {
         self.total.checked_sub(armor)
+    }
+
+    pub fn damage(self, armor: u8) -> Option<u8> {
+        match self.trigger {
+            WeaponAllocationTrigger::FirstAttackOnOwnTurn => self.remaining(armor),
+            WeaponAllocationTrigger::AttackAction => Some(self.total),
+        }
+    }
+
+    pub fn requires_held(self) -> bool {
+        self.trigger == WeaponAllocationTrigger::FirstAttackOnOwnTurn
     }
 }
 
