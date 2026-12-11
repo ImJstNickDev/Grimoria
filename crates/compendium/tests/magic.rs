@@ -360,6 +360,7 @@ fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
         assert_eq!(references(&data).len(), 1);
     }
     for rule in [
+        json!({"version":1,"on":"damage","benefit":"maintain","allSpells":true}),
         json!({"version":1,"on":"damage","benefit":"advantage"}),
         json!({"version":1,"on":"anySave","benefit":"advantage"}),
         json!({"version":1,"on":"damage","benefit":"maintain","school":"conjuration"}),
@@ -367,6 +368,8 @@ fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
         assert!(validate_data("feat", &definition(rule), "/data").is_empty());
     }
     for rule in [
+        json!({"version":1,"on":"damage","benefit":"maintain","allSpells":true,"school":"conjuration"}),
+        json!({"version":1,"on":"damage","benefit":"advantage","allSpells":true}),
         json!({"version":1,"on":"anySave","benefit":"maintain","school":"conjuration"}),
         json!({"version":1,"on":"damage","benefit":"maintain"}),
         json!({"version":2,"on":"damage","benefit":"advantage"}),

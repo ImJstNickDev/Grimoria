@@ -7255,6 +7255,7 @@
         "version": {"const": 1},
         "on": {"enum": ["damage", "anySave"]},
         "benefit": {"enum": ["advantage", "maintain"]},
+        "allSpells": {"const": true},
         "school": {"enum": ["abjuration", "conjuration", "divination", "enchantment", "evocation", "illusion", "necromancy", "transmutation"]},
         "spell": {
           "type": "object",
@@ -7268,8 +7269,10 @@
       "not": {"required": ["school", "spell"]},
       "if": {"properties": {"benefit": {"const": "maintain"}}},
       "then": {
-        "properties": {"on": {"const": "damage"}}
-      }
+        "properties": {"on": {"const": "damage"}},
+        "oneOf": [{"required": ["school"]}, {"required": ["spell"]}, {"required": ["allSpells"]}]
+      },
+      "else": {"not": {"required": ["allSpells"]}}
     },
     "castingException": {
       "type": "object",

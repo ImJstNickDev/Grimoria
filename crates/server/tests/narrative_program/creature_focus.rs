@@ -19,7 +19,7 @@ async fn installed(db: &PgPool, campaign: Uuid) -> Uuid {
         (
             FEATURE,
             "feature",
-            json!({"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain"}}),
+            json!({"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain","allSpells":true}}),
         ),
         (SPELL_A, "spell", spell("abjuration")),
         (SPELL_B, "spell", spell("illusion")),

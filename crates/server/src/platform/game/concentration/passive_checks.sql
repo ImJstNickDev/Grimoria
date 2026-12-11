@@ -12,6 +12,7 @@ WITH acquired AS (
     SELECT a.policy->>'benefit' AS benefit
     FROM acquired a CROSS JOIN source s
     WHERE a.policy->>'on' IN ('anySave', CASE WHEN $6 THEN 'damage' END)
+      AND (a.policy->>'benefit' <> 'maintain' OR a.policy ?| ARRAY['school','spell'] OR a.policy @> '{"allSpells":true}'::jsonb)
       AND (NOT a.policy ? 'school' OR a.policy->>'school' = s.school)
       AND (NOT a.policy ? 'spell' OR EXISTS (
           SELECT FROM grimoria.catalog_relations r

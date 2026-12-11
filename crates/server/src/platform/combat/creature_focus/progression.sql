@@ -12,6 +12,7 @@ WITH acquired AS (
     SELECT policy->>'benefit' AS benefit FROM acquired
     WHERE policy->>'version'='1'
       AND (policy->>'on'='anySave' AND policy->>'benefit'='advantage' OR policy->>'on'=$5)
+      AND (policy->>'benefit' <> 'maintain' OR policy ?| ARRAY['school','spell'] OR policy @> '{"allSpells":true}'::jsonb)
       AND (NOT policy ? 'school' OR policy->>'school'=$6)
       AND (NOT policy ? 'spell' OR EXISTS (
           SELECT FROM grimoria.catalog_relations edge
