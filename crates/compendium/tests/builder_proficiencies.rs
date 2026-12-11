@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use grimoria_compendium::{
     Relation,
     builder::{
-        AbilityAssignment, AbilityMethod, BuilderInput, BuilderResult, CatalogEntry, ChoiceView,
-        EntryRef, OriginRules, evaluate, evaluate_advancement,
+        AbilityAssignment, AbilityMethod, Benefit, BuilderInput, BuilderResult, CatalogEntry,
+        ChoiceOptionView, ChoiceView, EntryRef, OriginRules, ProficiencyRank,
+        TranscribedProficiencies, evaluate, evaluate_advancement,
     },
     domain_schema::validate_data,
 };
@@ -588,4 +589,236 @@ fn unselected_proficiency_benefits_project_the_same_category_as_selected_ones() 
     assert_eq!(category(&preview), "artisan-tool");
     select(&mut input, &preview, "training", &["first"]);
     assert_eq!(category(&evaluate(&catalog, &input)), "artisan-tool");
+}
+
+fn skill_training_fixture() -> (Vec<CatalogEntry>, BuilderInput) {
+    let class = row(
+        "class.demo.scholar",
+        json!({
+            "hitDie":"d8",
+            "grants":[proficiency("skill.demo.history")],
+            "levels":[
+                {"level":2,"choices":[
+                    {"id":"conditional","min":1,"max":1,"options":[
+                        {"id":"arcana","grants":[{"kind":"proficiencyOrExpertise","entry":{"target":"skill.demo.arcana"}}]},
+                        {"id":"history","grants":[{"kind":"proficiencyOrExpertise","entry":{"target":"skill.demo.history"}}]},
+                        {"id":"nature","grants":[{"kind":"proficiencyOrExpertise","entry":{"target":"skill.demo.nature"}}]},
+                        {"id":"religion","grants":[{"kind":"proficiencyOrExpertise","entry":{"target":"skill.demo.religion"}}]}
+                    ]},
+                    {"id":"ordinary","min":0,"max":1,"options":[
+                        {"id":"arcana","entry":{"target":"skill.demo.arcana"}}
+                    ]}
+                ]},
+                {"level":3,"choices":[
+                    {"id":"expertise","min":1,"max":1,"selection":{"kind":"skillExpertise"}}
+                ]}
+            ]
+        }),
+    );
+    assert!(validate_data("class", &class.data, "").is_empty());
+    let mut invalid = class.data.clone();
+    invalid["levels"][0]["choices"][0]["options"][0]["grants"][0]["entry"]["target"] =
+        json!("proficiency.demo.arcana");
+    assert!(!validate_data("class", &invalid, "").is_empty());
+    let input = BuilderInput {
+        classes: vec![class.reference.clone(); 2],
+        ..Default::default()
+    };
+    let mut catalog = vec![class];
+    for skill in ["arcana", "history", "nature", "religion"] {
+        catalog.push(row(
+            &format!("skill.demo.{skill}"),
+            json!({"ability":"int"}),
+        ));
+    }
+    (catalog, input)
+}
+
+fn option<'a>(result: &'a BuilderResult, group: &str, id: &str) -> &'a ChoiceOptionView {
+    choice(result, group)
+        .options
+        .iter()
+        .find(|row| row.id == id)
+        .unwrap()
+}
+
+fn projected(result: &BuilderResult, group: &str, id: &str) -> Benefit {
+    option(result, group, id).benefits[0].benefit.clone()
+}
+
+#[test]
+fn conditional_training_reacts_to_ordinary_choices_and_projects_the_retained_benefit() {
+    let (catalog, mut input) = skill_training_fixture();
+    let initial = evaluate(&catalog, &input);
+    let arcana = catalog[1].reference.clone();
+    assert_eq!(
+        projected(&initial, "conditional", "arcana"),
+        Benefit::Proficiency {
+            entry: arcana.clone()
+        }
+    );
+    assert_eq!(
+        projected(&initial, "conditional", "history"),
+        Benefit::Expertise {
+            entry: catalog[2].reference.clone()
+        }
+    );
+    select(&mut input, &initial, "conditional", &["arcana"]);
+    let learned = evaluate(&catalog, &input);
+    assert_eq!(
+        projected(&learned, "conditional", "arcana"),
+        Benefit::Proficiency {
+            entry: arcana.clone()
+        }
+    );
+    assert!(option(&learned, "ordinary", "arcana").available);
+    select(&mut input, &initial, "ordinary", &["arcana"]);
+    let specialized = evaluate(&catalog, &input);
+    assert_eq!(
+        projected(&specialized, "conditional", "arcana"),
+        Benefit::Expertise {
+            entry: arcana.clone()
+        }
+    );
+    assert!(specialized.grants.iter().any(|grant| {
+        grant.source == catalog[0].reference
+            && grant.level == 2
+            && grant.benefit
+                == (Benefit::Expertise {
+                    entry: arcana.clone(),
+                })
+    }));
+    assert_eq!(
+        specialized
+            .grants
+            .iter()
+            .filter(|grant| {
+                grant.benefit
+                    == (Benefit::Proficiency {
+                        entry: arcana.clone(),
+                    })
+            })
+            .count(),
+        1
+    );
+    input.choices.remove(&choice(&initial, "ordinary").id);
+    assert_eq!(
+        evaluate(&catalog, &input).retained_choices,
+        learned.retained_choices
+    );
+}
+
+#[test]
+fn advancement_uses_only_recorded_ranks_and_their_original_level() {
+    let (catalog, mut input) = skill_training_fixture();
+    let arcana = catalog[1].reference.clone();
+    let history = catalog[2].reference.clone();
+    input.transcribed_proficiencies = Some(TranscribedProficiencies {
+        level: 1,
+        ranks: [
+            ("skill.arcana".into(), ProficiencyRank::Proficient),
+            ("skill.history".into(), ProficiencyRank::None),
+            ("skill.nature".into(), ProficiencyRank::Expertise),
+        ]
+        .into(),
+    });
+    let initial = evaluate_advancement(&catalog, &input, 1);
+    assert_eq!(
+        projected(&initial, "conditional", "arcana"),
+        Benefit::Expertise {
+            entry: arcana.clone()
+        }
+    );
+    assert_eq!(
+        projected(&initial, "conditional", "history"),
+        Benefit::Proficiency {
+            entry: history.clone()
+        }
+    );
+    assert!(
+        option(&initial, "conditional", "nature")
+            .issues
+            .iter()
+            .any(|issue| issue.code == "duplicate_expertise")
+    );
+    assert!(
+        option(&initial, "conditional", "religion")
+            .issues
+            .iter()
+            .any(|issue| issue.code == "skill_rank_unverified")
+    );
+    assert!(!option(&initial, "ordinary", "arcana").available);
+    select(&mut input, &initial, "conditional", &["history"]);
+    let confirmed = evaluate_advancement(&catalog, &input, 1);
+    assert!(confirmed.grants.iter().any(|grant| {
+        grant.level == 2
+            && grant.benefit
+                == (Benefit::Proficiency {
+                    entry: history.clone(),
+                })
+    }));
+    assert!(
+        confirmed
+            .retained_choices
+            .contains_key(&choice(&initial, "conditional").id)
+    );
+
+    // Replaying the confirmation at a higher level still uses the original snapshot.
+    input.classes.push(catalog[0].reference.clone());
+    let next = evaluate_advancement(&catalog, &input, 2);
+    assert_eq!(
+        projected(&next, "conditional", "history"),
+        Benefit::Proficiency {
+            entry: history.clone()
+        }
+    );
+    assert!(option(&next, "expertise", &arcana.key()).available);
+    assert!(option(&next, "expertise", &history.key()).available);
+    assert!(!option(&next, "expertise", &catalog[3].reference.key()).available);
+
+    // A snapshot taken after an already acquired option cannot change its historical benefit.
+    let mut before_snapshot = input.clone();
+    before_snapshot.transcribed_proficiencies = None;
+    let historical = evaluate_advancement(&catalog, &before_snapshot, 2);
+    input.transcribed_proficiencies.as_mut().unwrap().level = 2;
+    let later_snapshot = evaluate_advancement(&catalog, &input, 2);
+    assert_eq!(
+        projected(&later_snapshot, "conditional", "history"),
+        projected(&historical, "conditional", "history")
+    );
+    assert!(!option(&later_snapshot, "expertise", &history.key()).available);
+}
+
+#[test]
+fn old_transcripts_keep_qualified_choices_and_cannot_accept_unverified_skill_ranks() {
+    let (catalog, mut input) = skill_training_fixture();
+    input.transcribed_proficiencies = Some(TranscribedProficiencies::default());
+    let initial = evaluate_advancement(&catalog, &input, 1);
+    assert!(option(&initial, "conditional", "history").available);
+    assert!(!option(&initial, "conditional", "arcana").available);
+    select(&mut input, &initial, "conditional", &["arcana"]);
+    let blocked = evaluate_advancement(&catalog, &input, 1);
+    assert!(
+        !blocked
+            .retained_choices
+            .contains_key(&choice(&initial, "conditional").id)
+    );
+    assert!(
+        blocked
+            .issues
+            .iter()
+            .any(|issue| issue.code == "skill_rank_unverified")
+    );
+    assert!(
+        serde_json::to_value(&input)
+            .unwrap()
+            .get("transcribedProficiencies")
+            .is_none()
+    );
+    assert!(
+        serde_json::from_value::<BuilderInput>(json!({
+            "transcribedProficiencies":{"level":1,"ranks":{"skill.arcana":"proficient"}}
+        }))
+        .is_err()
+    );
 }

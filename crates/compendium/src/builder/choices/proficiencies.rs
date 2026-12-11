@@ -7,6 +7,7 @@ use super::{
     Benefit, BuilderResult, Catalog, CatalogEntry, ChoiceStep, EntryRef, Grant, Target, issue,
     values,
 };
+use crate::builder::{ProficiencyRank, TranscribedProficiencies};
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -86,6 +87,14 @@ pub(super) enum Kind {
 }
 
 impl Kind {
+    fn skill_rank(self) -> Option<ProficiencyRank> {
+        match self {
+            Self::Proficiency => Some(ProficiencyRank::Proficient),
+            Self::Expertise => Some(ProficiencyRank::Expertise),
+            Self::WeaponMastery => None,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Proficiency => "duplicate_proficiency",
@@ -113,6 +122,7 @@ struct Claim {
     level: u8,
     owners: Vec<Key>,
     identity: Identity,
+    conditional: bool,
 }
 
 /// Equivalence is scoped to the authorized catalog and always preserves the original references
@@ -160,15 +170,33 @@ fn equivalents(catalog: &Catalog<'_>) -> BTreeMap<EntryRef, EntryRef> {
 pub(super) struct Rules {
     equivalents: BTreeMap<EntryRef, EntryRef>,
     claims: Vec<Claim>,
+    recorded: Option<(u8, BTreeMap<EntryRef, ProficiencyRank>)>,
     trained_weapons: BTreeSet<String>,
     offered: BTreeMap<Key, BTreeSet<Identity>>,
     groups: BTreeSet<String>,
 }
 
 impl Rules {
-    pub(super) fn new(catalog: &Catalog<'_>) -> Self {
+    pub(super) fn new(
+        catalog: &Catalog<'_>,
+        transcription: Option<&TranscribedProficiencies>,
+    ) -> Self {
+        let equivalents = equivalents(catalog);
+        let recorded = transcription.map(|transcription| {
+            let ranks = catalog
+                .entries()
+                .filter(|entry| entry.kind == "skill")
+                .filter_map(|entry| {
+                    let reference = &entry.reference;
+                    let canonical = equivalents.get(reference).unwrap_or(reference);
+                    Some((canonical.clone(), transcription.skill_rank(reference)?))
+                })
+                .collect();
+            (transcription.level, ranks)
+        });
         Self {
-            equivalents: equivalents(catalog),
+            equivalents,
+            recorded,
             claims: Vec::new(),
             trained_weapons: BTreeSet::new(),
             offered: BTreeMap::new(),
@@ -215,7 +243,15 @@ impl Rules {
             identity: self.identity(kind, entry),
             level,
             owners,
+            conditional: false,
         });
+    }
+
+    pub(super) fn mark_conditional(&mut self) {
+        self.claims
+            .last_mut()
+            .expect("conditional skill grant")
+            .conditional = true;
     }
 
     pub(super) fn record_shared_source(
@@ -241,18 +277,123 @@ impl Rules {
                     identity,
                     level,
                     owners: owners.clone(),
+                    conditional: false,
                 });
             }
         }
     }
 
-    pub(super) fn eligible(&self, selection: Selection, entry: &CatalogEntry) -> bool {
-        let trained = self.identity(Kind::Proficiency, &entry.reference);
-        self.claims.iter().any(|claim| claim.identity == trained)
-            || matches!(selection, Selection::WeaponMastery)
-                && entry.data["category"]
-                    .as_str()
-                    .is_some_and(|category| self.trained_weapons.contains(category))
+    pub(super) fn skill_rank(&self, entry: &CatalogEntry, level: u8) -> Option<ProficiencyRank> {
+        let reference = self.canonical(&entry.reference);
+        let snapshot = self.recorded.as_ref().filter(|(at, _)| *at < level);
+        let recorded = snapshot.and_then(|(at, ranks)| Some((*at, *ranks.get(reference)?)));
+        self.claims
+            .iter()
+            .filter(|claim| {
+                &claim.identity.1 == reference
+                    && claim.level <= level
+                    && recorded.is_none_or(|(at, _)| claim.level > at)
+            })
+            .filter_map(|claim| claim.identity.0.skill_rank())
+            .chain(recorded.map(|(_, rank)| rank))
+            .max()
+            .or_else(|| snapshot.is_none().then_some(ProficiencyRank::None))
+    }
+
+    pub(super) fn conditional_kind(
+        &self,
+        entry: &CatalogEntry,
+        level: u8,
+        path: &str,
+    ) -> Result<Kind, super::Diagnostic> {
+        match self.skill_rank(entry, level) {
+            Some(ProficiencyRank::None | ProficiencyRank::Half) => Ok(Kind::Proficiency),
+            Some(ProficiencyRank::Proficient) => Ok(Kind::Expertise),
+            Some(ProficiencyRank::Expertise) => Err(conflict_issue(path, Kind::Expertise)),
+            None => Err(issue(
+                path,
+                "skill_rank_unverified",
+                "La trascrizione non indica il grado di competenza per questa abilità.",
+            )),
+        }
+    }
+
+    pub(super) fn claimed_kind(
+        &self,
+        entry: &CatalogEntry,
+        choice: &str,
+        option: &str,
+    ) -> Option<Kind> {
+        let reference = self.canonical(&entry.reference);
+        self.claims
+            .iter()
+            .rev()
+            .find(|claim| {
+                &claim.identity.1 == reference
+                    && claim
+                        .owners
+                        .last()
+                        .is_some_and(|(group, item)| group == choice && item == option)
+            })
+            .map(|claim| claim.identity.0)
+    }
+
+    pub(super) fn eligible(&self, selection: Selection, entry: &CatalogEntry, level: u8) -> bool {
+        match selection {
+            Selection::SkillExpertise => self
+                .skill_rank(entry, level)
+                .is_some_and(|rank| rank >= ProficiencyRank::Proficient),
+            Selection::WeaponMastery => {
+                let trained = self.identity(Kind::Proficiency, &entry.reference);
+                self.claims.iter().any(|claim| claim.identity == trained)
+                    || entry.data["category"]
+                        .as_str()
+                        .is_some_and(|category| self.trained_weapons.contains(category))
+            }
+        }
+    }
+
+    fn recorded_identities(&self, baseline: u8) -> impl Iterator<Item = Identity> + '_ {
+        self.recorded
+            .iter()
+            .filter(move |(level, _)| *level <= baseline)
+            .flat_map(|(_, ranks)| ranks)
+            .flat_map(|(reference, rank)| {
+                [Kind::Proficiency, Kind::Expertise]
+                    .into_iter()
+                    .filter(|kind| kind.skill_rank().is_some_and(|value| value <= *rank))
+                    .map(|kind| Identity(kind, reference.clone()))
+            })
+    }
+
+    pub(super) fn overrides_earlier_rank(
+        &self,
+        entry: &EntryRef,
+        rank: ProficiencyRank,
+        earlier: u8,
+        later: u8,
+    ) -> bool {
+        self.recorded.as_ref().is_some_and(|(level, ranks)| {
+            earlier <= *level
+                && *level < later
+                && ranks
+                    .get(self.canonical(entry))
+                    .is_some_and(|recorded| *recorded < rank)
+        })
+    }
+
+    fn effective_claim(&self, claim: &Claim, baseline: u8) -> bool {
+        let Some((at, ranks)) = &self.recorded else {
+            return true;
+        };
+        *at > baseline
+            || claim.level > *at
+            || claim
+                .identity
+                .0
+                .skill_rank()
+                .zip(ranks.get(&claim.identity.1))
+                .is_none_or(|(rank, recorded)| rank <= *recorded)
     }
 
     pub(super) fn offer(&mut self, key: Key, claims: BTreeSet<Identity>) {
@@ -270,16 +411,20 @@ impl Rules {
     /// draft selection. An option's descendants follow their parent, then compete by level
     /// and stable IDs. A conflicting option cannot reserve its other benefits.
     pub(super) fn conflicts(&self, baseline: u8) -> Blocked {
-        let mut owned = BTreeSet::new();
+        let mut owned: BTreeSet<_> = self.recorded_identities(baseline).collect();
         let mut choices = BTreeMap::<_, BTreeSet<_>>::new();
-        for claim in &self.claims {
+        for claim in self
+            .claims
+            .iter()
+            .filter(|claim| self.effective_claim(claim, baseline))
+        {
             if claim.level <= baseline || claim.owners.is_empty() {
-                owned.insert(&claim.identity);
+                owned.insert(claim.identity.clone());
             } else {
                 choices
                     .entry((claim.level, claim.owners.len(), &claim.owners))
                     .or_default()
-                    .insert(&claim.identity);
+                    .insert(claim.identity.clone());
             }
         }
         let mut rejected = Blocked::new();
@@ -311,7 +456,22 @@ impl Rules {
     }
 
     pub(super) fn annotate(&self, result: &mut BuilderResult, baseline: u8) {
-        let owned: BTreeSet<_> = self.claims.iter().map(|claim| &claim.identity).collect();
+        let mut owned: BTreeSet<_> = self.recorded_identities(baseline).collect();
+        let mut conditional = BTreeMap::<_, u8>::new();
+        for claim in self
+            .claims
+            .iter()
+            .filter(|claim| self.effective_claim(claim, baseline))
+        {
+            if claim.conditional {
+                conditional
+                    .entry(&claim.identity)
+                    .and_modify(|level| *level = (*level).min(claim.level))
+                    .or_insert(claim.level);
+            } else {
+                owned.insert(claim.identity.clone());
+            }
+        }
         for choice in &mut result.choices {
             if !self.groups.contains(&choice.id) || choice.level <= baseline {
                 continue;
@@ -324,7 +484,12 @@ impl Rules {
                 let offered = self.offered.get(&key);
                 if !accepted.is_some_and(|accepted| accepted.contains(&option.id))
                     && let Some(conflict) = offered.and_then(|offered| {
-                        offered.iter().find(|identity| owned.contains(*identity))
+                        offered.iter().find(|identity| {
+                            owned.contains(*identity)
+                                || conditional
+                                    .get(*identity)
+                                    .is_some_and(|level| *level < choice.level)
+                        })
                     })
                 {
                     option.available = false;

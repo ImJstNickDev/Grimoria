@@ -100,6 +100,8 @@ Se un oggetto già posseduto manca nel Compendium, il giocatore ne registra nome
 
 **Passaggio di livello.** Il Dungeon Master decide quando un personaggio sale di livello. Da quel momento il giocatore può completare nel builder le scelte previste dalla sua progressione. Il tavolo non usa punti esperienza: la scheda e il flusso di avanzamento non richiedono un saldo XP o una soglia da raggiungere.
 
+**Competenze e Maestria.** Una scelta di abilità può concedere la competenza o la Maestria secondo il grado già posseduto. L’anteprima valuta prima le competenze ordinarie del livello e mostra il beneficio effettivo. Nell’avanzamento di una scheda trascritta, il server usa il grado registrato e le acquisizioni successive. Il livello di registrazione delimita la riproduzione delle scelte precedenti. Se per una nuova scelta condizionale il grado non è documentato e il Builder non può ricavarlo dalle acquisizioni, l’opzione riporta la verifica mancante.
+
 **Punteggi di caratteristica.** Nella creazione guidata ogni giocatore sceglie il metodo per il proprio personaggio. Giocatori della stessa campagna possono scegliere metodi diversi.
 
 | Metodo | Come si ottengono i sei punteggi base |

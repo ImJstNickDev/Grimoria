@@ -52,7 +52,7 @@ fn is_lineage_option(option: &OptionRule) -> bool {
 
 fn grant_step(source: &CatalogEntry, grant: &Value) -> Option<ChoiceStep> {
     match grant["kind"].as_str()? {
-        "proficiency" | "expertise" => Some(ChoiceStep::Proficiencies),
+        "proficiency" | "expertise" | "proficiencyOrExpertise" => Some(ChoiceStep::Proficiencies),
         "weaponMastery" => Some(ChoiceStep::Options),
         "gamingSet" | "equipmentFromProficiency" => Some(ChoiceStep::Equipment),
         "entry" => target_step(grant["entry"]["target"].as_str()?),
@@ -187,19 +187,18 @@ impl<'a> Evaluation<'a> {
             .map(|row| self.entry_benefit(row, 1))
             .into_iter()
             .chain(
-                option
-                    .grants
-                    .iter()
-                    .filter_map(|grant| self.declared_benefit(source, grant, entry, scope)),
+                option.grants.iter().filter_map(|grant| {
+                    self.declared_benefit(source, grant, entry, scope, &option.id)
+                }),
             )
             .chain(
                 entry
                     .filter(|row| row.kind == "option")
                     .into_iter()
                     .flat_map(|row| {
-                        values(&row.data, "grants")
-                            .iter()
-                            .filter_map(|grant| self.declared_benefit(row, grant, None, scope))
+                        values(&row.data, "grants").iter().filter_map(|grant| {
+                            self.declared_benefit(row, grant, None, scope, &option.id)
+                        })
                     }),
             )
             .collect()
@@ -260,6 +259,7 @@ impl<'a> Evaluation<'a> {
         definition: &Value,
         entry: Option<&CatalogEntry>,
         scope: &str,
+        option: &str,
     ) -> Option<ChoiceBenefit> {
         let target = |id: &str| self.catalog.target(&source.reference, id);
         let grant = serde_json::from_value::<Grant>(definition.clone()).ok()?;
@@ -296,6 +296,25 @@ impl<'a> Evaluation<'a> {
             }
             Grant::Proficiency { entry } => {
                 return Some(Self::proficiency_benefit(target(&entry.target)?));
+            }
+            Grant::ProficiencyOrExpertise { entry } => {
+                let row = self.conditional_skill(source, &entry)?;
+                let kind = self
+                    .proficiency_rules
+                    .claimed_kind(row, scope, option)
+                    .or_else(|| {
+                        self.proficiency_rules
+                            .conditional_kind(row, self.level, scope)
+                            .ok()
+                    })?;
+                return match kind {
+                    super::proficiencies::Kind::Proficiency => Some(Self::proficiency_benefit(row)),
+                    super::proficiencies::Kind::Expertise => self.specialization_benefit(
+                        super::proficiencies::Selection::SkillExpertise,
+                        row,
+                    ),
+                    super::proficiencies::Kind::WeaponMastery => None,
+                };
             }
             grant @ (Grant::Expertise { .. } | Grant::WeaponMastery { .. }) => {
                 let selection = if matches!(grant, Grant::Expertise { .. }) {

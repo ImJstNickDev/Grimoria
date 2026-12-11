@@ -9,7 +9,7 @@ use super::stats::{self, ClassStatsInput, ProgressionStatsInput};
 use super::{
     AlwaysPreparedSpell, AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult,
     Catalog, CatalogEntry, ChoiceOptionView, ChoiceStep, ChoiceView, ClassLevel, Diagnostic,
-    EntryRef, GrantOrigin, GrantedSpell, Modifier, OriginRules, ReplacementInput,
+    EntryRef, GrantOrigin, GrantedSpell, Modifier, OriginRules, ProficiencyRank, ReplacementInput,
     ReplacementSchoolRestriction, ReplacementView, SpellPurpose, SpellSchoolChoice,
 };
 use super::{dynamic_choices, origin, progression};
@@ -123,6 +123,12 @@ struct PendingSpecialization<'a> {
     scope: String,
 }
 
+struct PendingSkillTraining<'a> {
+    source: &'a CatalogEntry,
+    entry: Target,
+    scope: String,
+}
+
 struct Evaluation<'a> {
     catalog: &'a Catalog<'a>,
     input: &'a BuilderInput,
@@ -154,6 +160,7 @@ struct Evaluation<'a> {
     blocked_proficiencies: &'a proficiencies::Blocked,
     proficiency_owners: BTreeMap<String, Vec<proficiencies::Key>>,
     pending_specializations: Vec<PendingSpecialization<'a>>,
+    pending_skill_training: Vec<PendingSkillTraining<'a>>,
     base_languages: Option<&'a CatalogEntry>,
     references: BTreeSet<EntryRef>,
     grants: Vec<AppliedGrant>,
@@ -293,10 +300,14 @@ impl<'a> Evaluation<'a> {
             granted_spells: BTreeMap::new(),
             acquired: BTreeSet::new(),
             unique_grants: BTreeMap::new(),
-            proficiency_rules: proficiencies::Rules::new(catalog),
+            proficiency_rules: proficiencies::Rules::new(
+                catalog,
+                input.transcribed_proficiencies.as_ref(),
+            ),
             blocked_proficiencies,
             proficiency_owners: BTreeMap::new(),
             pending_specializations: Vec::new(),
+            pending_skill_training: Vec::new(),
             base_languages: if input.origin_rules == OriginRules::Compatibility2024 {
                 proficiencies::base_languages(catalog, replay, input)
             } else {
@@ -530,7 +541,9 @@ impl<'a> Evaluation<'a> {
             _ => None,
         };
         if let Some(identity) = identity {
-            if let Some(index) = self.unique_grants.get(&identity) {
+            if let Some(index) = self.unique_grants.get(&identity)
+                && !self.transcription_overrides_grant(&benefit, self.grants[*index].level)
+            {
                 let acquired = &mut self.grants[*index];
                 let origin = GrantOrigin {
                     source: source.reference.clone(),
@@ -551,6 +564,18 @@ impl<'a> Evaluation<'a> {
             benefit,
             also_granted_by: Vec::new(),
         });
+    }
+
+    fn transcription_overrides_grant(&self, benefit: &Benefit, earlier: u8) -> bool {
+        let (entry, rank) = match benefit {
+            Benefit::Proficiency { entry } => (entry, ProficiencyRank::Proficient),
+            Benefit::Expertise { entry } => (entry, ProficiencyRank::Expertise),
+            _ => return false,
+        };
+        // Keep the new acquisition at its level when a newer transcription superseded
+        // an earlier derived grant. The older acquisition still carries its provenance.
+        self.proficiency_rules
+            .overrides_earlier_rank(entry, rank, earlier, self.level)
     }
 
     fn add_proficiency_grant(&mut self, source: &CatalogEntry, benefit: Benefit, scope: &str) {
@@ -590,6 +615,45 @@ impl<'a> Evaluation<'a> {
             _ => unreachable!("specialization grant"),
         }
         self.add_proficiency_grant(source, benefit, scope);
+    }
+
+    fn conditional_skill(&self, source: &CatalogEntry, entry: &Target) -> Option<&'a CatalogEntry> {
+        self.catalog
+            .target(&source.reference, &entry.target)
+            .filter(|row| row.kind == "skill")
+    }
+
+    fn apply_skill_training(&mut self, source: &'a CatalogEntry, entry: &Target, scope: &str) {
+        let Some(row) = self.conditional_skill(source, entry) else {
+            self.unavailable_grant(
+                source,
+                scope,
+                "proficiencyOrExpertise",
+                &entry.target,
+                None,
+                1,
+            );
+            return;
+        };
+        match self
+            .proficiency_rules
+            .conditional_kind(row, self.level, scope)
+        {
+            Ok(proficiencies::Kind::Proficiency) => self.train(source, row, scope),
+            Ok(proficiencies::Kind::Expertise) => self.apply_specialization(
+                source,
+                Benefit::Expertise {
+                    entry: row.reference.clone(),
+                },
+                scope,
+            ),
+            Ok(proficiencies::Kind::WeaponMastery) => unreachable!("skill training"),
+            Err(problem) => {
+                self.issues.push(problem);
+                return;
+            }
+        }
+        self.proficiency_rules.mark_conditional();
     }
 
     fn add_target(
@@ -840,6 +904,13 @@ impl<'a> Evaluation<'a> {
                     }
                 }
             }
+            Grant::ProficiencyOrExpertise { entry } => {
+                self.pending_skill_training.push(PendingSkillTraining {
+                    source,
+                    entry,
+                    scope: scope.to_owned(),
+                });
+            }
             Grant::Expertise { entry } | Grant::WeaponMastery { entry } => {
                 let selection = if grant_kind_expertise {
                     proficiencies::Selection::SkillExpertise
@@ -849,7 +920,7 @@ impl<'a> Evaluation<'a> {
                 if let Some(row) = self.catalog.target(&source.reference, &entry.target)
                     && let Some(benefit) = selection.benefit(self.catalog, row)
                 {
-                    if self.proficiency_rules.eligible(selection, row) {
+                    if self.proficiency_rules.eligible(selection, row, self.level) {
                         self.apply_specialization(source, benefit, scope);
                     } else {
                         self.pending_specializations.push(PendingSpecialization {
@@ -1175,7 +1246,7 @@ impl<'a> Evaluation<'a> {
                 problems.push(unavailable(path));
             }
             if let Some(selection) = option.specialization
-                && !self.proficiency_rules.eligible(selection, row)
+                && !self.proficiency_rules.eligible(selection, row, self.level)
             {
                 problems.push(issue(
                     path,
@@ -1247,6 +1318,16 @@ impl<'a> Evaluation<'a> {
         for grant in &option.grants {
             match serde_json::from_value::<Grant>(grant.clone()) {
                 Err(_) => problems.push(invalid_rule(path)),
+                Ok(Grant::ProficiencyOrExpertise { entry }) => {
+                    let result = self
+                        .conditional_skill(source, &entry)
+                        .ok_or_else(|| unavailable(path))
+                        .and_then(|row| {
+                            self.proficiency_rules
+                                .conditional_kind(row, self.level, path)
+                        });
+                    problems.extend(result.err());
+                }
                 Ok(grant @ (Grant::Expertise { .. } | Grant::WeaponMastery { .. })) => {
                     let selection = if matches!(grant, Grant::Expertise { .. }) {
                         proficiencies::Selection::SkillExpertise
@@ -1258,7 +1339,7 @@ impl<'a> Evaluation<'a> {
                         .and_then(|id| self.catalog.target(&source.reference, id))
                         && selection.benefit(self.catalog, row).is_some()
                     {
-                        if !self.proficiency_rules.eligible(selection, row) {
+                        if !self.proficiency_rules.eligible(selection, row, self.level) {
                             problems.push(issue(
                                 path,
                                 "prerequisite",
@@ -1338,7 +1419,11 @@ impl<'a> Evaluation<'a> {
             );
         }
         for grant in ordinary {
-            self.apply_grant(source, grant, scope);
+            if let Grant::ProficiencyOrExpertise { entry } = &grant {
+                self.apply_skill_training(source, entry, scope);
+            } else {
+                self.apply_grant(source, grant, scope);
+            }
         }
         for nested in &option.choices {
             self.add_choice(source, scope, nested);
@@ -1347,7 +1432,14 @@ impl<'a> Evaluation<'a> {
     }
 
     fn round(&mut self, first_choice: usize) {
+        let mut resolve_conditional = false;
         loop {
+            if resolve_conditional && !self.pending_skill_training.is_empty() {
+                for pending in std::mem::take(&mut self.pending_skill_training) {
+                    self.apply_skill_training(pending.source, &pending.entry, &pending.scope);
+                }
+                resolve_conditional = false;
+            }
             let mut changed = false;
             for pending in std::mem::take(&mut self.pending) {
                 if (self.acquired.contains(&pending.entry.reference) && !pending.repeatable)
@@ -1362,7 +1454,7 @@ impl<'a> Evaluation<'a> {
             for pending in std::mem::take(&mut self.pending_specializations) {
                 if self
                     .proficiency_rules
-                    .eligible(pending.selection, pending.entry)
+                    .eligible(pending.selection, pending.entry, self.level)
                 {
                     if let Some(benefit) = pending.selection.benefit(self.catalog, pending.entry) {
                         self.apply_specialization(pending.source, benefit, &pending.scope);
@@ -1404,6 +1496,14 @@ impl<'a> Evaluation<'a> {
                         .retained
                         .get(&id)
                         .is_some_and(|current| current.contains(&option.id))
+                    {
+                        continue;
+                    }
+                    if !resolve_conditional
+                        && option
+                            .grants
+                            .iter()
+                            .any(|grant| grant["kind"] == "proficiencyOrExpertise")
                     {
                         continue;
                     }
@@ -1474,8 +1574,13 @@ impl<'a> Evaluation<'a> {
                     }
                 }
             }
-            if !changed && !self.resolve_linked_equipment() {
+            if changed || self.resolve_linked_equipment() {
+                resolve_conditional = false;
+            } else if resolve_conditional {
                 break;
+            } else {
+                // A conditional training choice sees ordinary proficiency picks at this level.
+                resolve_conditional = true;
             }
         }
     }

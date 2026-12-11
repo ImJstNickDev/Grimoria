@@ -337,7 +337,7 @@ fn additional_save<'a>(
     })
 }
 
-fn skill_key(reference: &str) -> Option<&str> {
+pub(in crate::builder) fn skill_key(reference: &str) -> Option<&str> {
     let identity = reference.strip_prefix("skill.")?;
     let slug = identity.rsplit('.').next()?;
     Some(slug.strip_prefix("skill-").unwrap_or(slug))

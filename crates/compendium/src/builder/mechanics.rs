@@ -121,6 +121,9 @@ pub(super) enum Grant {
     Expertise {
         entry: Target,
     },
+    ProficiencyOrExpertise {
+        entry: Target,
+    },
     WeaponMastery {
         entry: Target,
     },
@@ -142,6 +145,7 @@ impl Grant {
             Self::Entry { entry, .. }
             | Self::Proficiency { entry }
             | Self::Expertise { entry }
+            | Self::ProficiencyOrExpertise { entry }
             | Self::WeaponMastery { entry }
             | Self::Resource { entry, .. } => Some(&entry.target),
             _ => None,

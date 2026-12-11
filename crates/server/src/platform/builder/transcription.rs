@@ -6,7 +6,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
-use grimoria_compendium::builder::{BuilderInput, EntryRef, ProficiencyRank};
+use grimoria_compendium::builder::{
+    BuilderInput, EntryRef, ProficiencyRank, TranscribedProficiencies,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json as DbJson};
@@ -82,6 +84,17 @@ pub(super) fn transcribed_scores(state: &Value) -> BTreeMap<String, i32> {
         .flat_map(|scores| scores.engine_values())
         .map(|(key, score)| (key.to_owned(), score))
         .collect()
+}
+
+pub(super) fn transcribed_proficiencies(state: &Value) -> Option<TranscribedProficiencies> {
+    let level = u8::try_from(state["proficiencyRanksLevel"].as_u64()?).ok()?;
+    if !(1..=20).contains(&level) {
+        return None;
+    }
+    let mut ranks: BTreeMap<String, ProficiencyRank> =
+        serde_json::from_value(state.get("proficiencyRanks")?.clone()).ok()?;
+    ranks.retain(|key, rank| rank.valid_for(key));
+    Some(TranscribedProficiencies { ranks, level })
 }
 
 impl Transcription {

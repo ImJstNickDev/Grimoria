@@ -6,7 +6,8 @@ use axum::{
     http::HeaderMap,
 };
 use grimoria_compendium::builder::{
-    AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult, evaluate_advancement,
+    AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult, ProficiencyRank,
+    TranscribedProficiencies, evaluate_advancement,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -110,6 +111,9 @@ impl Command<'_> {
             }
         }
         let scores = transcription::transcribed_scores(&self.sheet.state);
+        let transcribed_proficiencies = (self.sheet.mode == "transcription").then(|| {
+            transcription::transcribed_proficiencies(&self.sheet.state).unwrap_or_default()
+        });
         let mut basis = policy.prepare(previous, &catalog);
         basis.classes = build.classes[..past_class_count].to_vec();
         let mut candidate = policy.prepare(&build, &catalog);
@@ -118,8 +122,12 @@ impl Command<'_> {
             candidate.abilities = None;
         }
         basis.transcribed_scores.clone_from(&scores);
+        basis
+            .transcribed_proficiencies
+            .clone_from(&transcribed_proficiencies);
         let before = evaluate_advancement(&entries, &basis, advancement.from_level);
         candidate.transcribed_scores = scores;
+        candidate.transcribed_proficiencies = transcribed_proficiencies;
         let mut evaluation = evaluate_advancement(&entries, &candidate, advancement.from_level);
         validate_choice_changes(
             previous,
@@ -147,7 +155,13 @@ impl Command<'_> {
             .cloned()
             .collect();
         let operational_additions = evaluation.grants.iter().filter(|grant| {
-            grant.level == advancement.to_level && newly_acquired(grant, &before, &catalog)
+            grant.level == advancement.to_level
+                && newly_acquired(
+                    grant,
+                    &before,
+                    &catalog,
+                    candidate.transcribed_proficiencies.as_ref(),
+                )
         });
         let additions = operational_additions
             .clone()
@@ -485,6 +499,7 @@ fn newly_acquired(
     grant: &AppliedGrant,
     previous: &BuilderResult,
     catalog: &ResolvedCatalog,
+    transcription: Option<&TranscribedProficiencies>,
 ) -> bool {
     match &grant.benefit {
         Benefit::Entry { entry, .. } => {
@@ -494,8 +509,14 @@ fn newly_acquired(
             stackable || !previous.grants.iter().any(|earlier|
                 matches!(&earlier.benefit, Benefit::Entry { entry: prior, .. } if prior == entry))
         }
-        Benefit::Proficiency { entry } => !previous.grants.iter().any(|earlier|
-            matches!(&earlier.benefit, Benefit::Proficiency { entry: prior } if prior == entry)),
+        Benefit::Proficiency { entry } => !previous.grants.iter().any(|earlier| {
+            let replaced_by_transcription = transcription.is_some_and(|snapshot| {
+                earlier.level <= snapshot.level
+                    && snapshot.skill_rank(entry).is_some_and(|rank| rank < ProficiencyRank::Proficient)
+            });
+            !replaced_by_transcription
+                && matches!(&earlier.benefit, Benefit::Proficiency { entry: prior } if prior == entry)
+        }),
         _ => true,
     }
 }

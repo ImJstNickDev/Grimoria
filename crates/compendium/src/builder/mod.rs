@@ -146,6 +146,24 @@ pub enum OriginAbilityToken {
     C,
 }
 
+/// Ranks recorded on a transcribed sheet at its original level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TranscribedProficiencies {
+    pub ranks: BTreeMap<String, ProficiencyRank>,
+    pub level: u8,
+}
+
+impl TranscribedProficiencies {
+    pub fn skill_rank(&self, entry: &EntryRef) -> Option<ProficiencyRank> {
+        let slug = stats::runtime::skill_key(&entry.entry_id)?;
+        let key = format!("skill.{slug}");
+        self.ranks
+            .get(&key)
+            .copied()
+            .filter(|rank| rank.valid_for(&key))
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuilderInput {
@@ -172,6 +190,8 @@ pub struct BuilderInput {
     pub historical_references: BTreeSet<EntryRef>,
     #[serde(skip)]
     pub transcribed_scores: BTreeMap<String, i32>,
+    #[serde(skip)]
+    pub transcribed_proficiencies: Option<TranscribedProficiencies>,
     #[serde(skip)]
     pub overrides: BTreeMap<String, f64>,
     #[serde(skip)]

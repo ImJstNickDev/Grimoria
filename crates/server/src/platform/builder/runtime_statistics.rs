@@ -10,7 +10,10 @@ use grimoria_compendium::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{storage::SheetReference, transcription::transcribed_scores};
+use super::{
+    storage::SheetReference,
+    transcription::{transcribed_proficiencies, transcribed_scores},
+};
 
 fn decode<T: DeserializeOwned>(value: Option<&Value>) -> Option<T> {
     serde_json::from_value(value?.clone()).ok()
@@ -134,11 +137,8 @@ pub(in crate::platform) fn project(
     let equipped: Vec<EntryRef> = decode(build.get("equipped")).unwrap_or_default();
     let selected_options = decode(report.get("retainedChoices"));
     let transcribed_ranks = (mode == "transcription")
-        .then(|| decode(state.get("proficiencyRanks")))
+        .then(|| transcribed_proficiencies(state))
         .flatten();
-    let ranks_level = state["proficiencyRanksLevel"]
-        .as_u64()
-        .and_then(|value| u8::try_from(value).ok());
     let sources = RuntimeSources {
         species: species.as_ref(),
         lineage,
@@ -149,7 +149,9 @@ pub(in crate::platform) fn project(
         equipped: &equipped,
         selected_options: selected_options.as_ref(),
         proficiency_records_incomplete: mode == "transcription" || evaluation.is_none(),
-        transcribed_proficiencies: transcribed_ranks.as_ref().zip(ranks_level),
+        transcribed_proficiencies: transcribed_ranks
+            .as_ref()
+            .map(|rank| (&rank.ranks, rank.level)),
     };
     let scores = transcribed_scores(state);
     crate::platform::game::effects::rest_reduction::adjust_abilities(
