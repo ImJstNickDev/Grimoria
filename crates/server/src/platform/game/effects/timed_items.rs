@@ -59,6 +59,7 @@ pub(in crate::platform::game) fn attach(
         concentration: false,
         concentration_id: None,
         declared_modifiers,
+        summon_resistance: None,
         condition: None,
         duration: Some(duration),
         item_control: None,

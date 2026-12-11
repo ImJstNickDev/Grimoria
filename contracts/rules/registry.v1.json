@@ -220,7 +220,8 @@
     "creatureSummon": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/summon",
-      "owner": "Combat"
+      "owner": "Combat, Magic and Effects",
+      "documentation": "../../docs/combat-encounters.md"
     },
     "castCreatureHitPoints": {
       "version": 1,
