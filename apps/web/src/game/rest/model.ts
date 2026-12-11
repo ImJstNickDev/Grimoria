@@ -1,6 +1,7 @@
 import type { EntryRef } from '../../builder/api';
 import { referenceKey } from '../../builder/references.ts';
 import type { RuntimeConversion, RuntimeRest } from '../runtime-api';
+import type { ReductionTarget } from '../effects-api';
 import type { HitPointContext, HitPointValues } from '../hp-model';
 
 export type RestKind = RuntimeRest;
@@ -10,11 +11,13 @@ export type Participant = {
   needsExhaustionRecoveryConfirmation?: boolean; exhaustionRecoveryBlocked?: boolean;
   dailySlotRecoveryUsed?: boolean;
   restSongDie?: number; restSongBeneficiary?: boolean;
+  reductionConfirmations?: {effectId:string; name:string}[];
 } & Record<RestKind, Requirement[]>;
 export type Selection = {
   characterId: string; expectedRevision: number; overrideReason?: string;
   exhaustionRecoveryConfirmed?: boolean; newGameDay?: boolean;
   restSongPerformerId?: string;
+  confirmedReductions?: string[];
 };
 export type Roster = Omit<HitPointContext, 'revision'> & {
   participants: Participant[]; attestations: Record<RestKind, string[]>;
@@ -87,6 +90,7 @@ export type Delta = {
   resources?: Balance[]; hitPoints?: HitPointValues; wildShapeToSlotUsed?: boolean;
   inspiration?: {available: boolean; excess: boolean}; portent?: number[]; exhaustionLevel?: number;
   restChoices?: {source: EntryRef; option: EntryRef | null; proficiencyCount: number}[];
+  restReductions?: {effectId:string; source:EntryRef; target:ReductionTarget; amount:number}[];
 };
 export type Changes = {before: Delta; after: Delta};
 export type Preview = {changes: Changes; choices: Choice[]};

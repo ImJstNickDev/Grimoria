@@ -3,8 +3,20 @@ import type { EntryRef } from '../builder/api';
 import { api } from '../ui/api';
 import type { DamageType, DefenseKind, HitPointContext } from './hp-model';
 
+export type ReductionTarget = 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+export type ReductionProfile = {
+  version: 1;
+  target: ReductionTarget;
+  restoration: 'shortOrLong' | 'long' | 'longOutsideSource' | 'longAfterSourceCondition' | 'manual';
+  minimum?: number;
+  maximumAmount?: number;
+  blockingCondition?: string;
+  blockingEffect?: {target: string};
+};
+
 export type DeclaredEffectModifier =
   | {kind: 'armorClass' | 'initiative' | 'walk'; amount: number}
+  | {kind: 'restReduction'; amount: number; causeEffectId?: string; profile?: ReductionProfile}
   | {kind: DefenseKind; damageType: Exclude<DamageType, 'generic'> | null};
 export type EffectModifier = DeclaredEffectModifier
   | {kind: 'armorFloor' | 'speedCap' | 'speed' | 'speedFactor'; amount: number}

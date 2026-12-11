@@ -3,14 +3,15 @@
   import { builderError, readBuilderCatalog, referenceKey, type CatalogOption, type EntryRef } from '../../builder/api';
   import { latestRequest } from '../../campaigns/view';
   import { readEntry } from '../../catalog/api';
-  import type { ConcentrationTarget, DeclaredEffectModifier, EffectInput, ExhaustionSource, RuntimeEffect } from '../effects-api';
+  import type { ConcentrationTarget, DeclaredEffectModifier, EffectInput, ExhaustionSource, ReductionProfile, RuntimeEffect } from '../effects-api';
   import { damageTypeKeys, damageTypes, type DamageType } from '../hp-model';
-  import { describeEffectModifier, effectModifierLabels } from './effect-model';
+  import { describeEffectModifier, effectModifierLabels, reductionRestoration, reductionTargets } from './effect-model';
 
-  let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true, concentrationTargets = [], exhaustionSources = []}: {
+  let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true, concentrationTargets = [], exhaustionSources = [], activeEffects = []}: {
     campaignId: string; initial?: RuntimeEffect; busy: boolean;
     nameSuggestion?: string; showHeading?: boolean;
     concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
+    activeEffects?: RuntimeEffect[];
     onapply: (input: EffectInput) => void; oncancel: () => void;
   } = $props();
   const original = untrack(() => initial);
@@ -23,6 +24,11 @@
   let sourceMode = $state<'custom' | 'catalog'>(original?.reference ? 'catalog' : 'custom');
   let reference = $state<EntryRef | undefined>(original?.reference ?? undefined);
   let areaSourceKey = $state('');
+  let reduction = $state<{source: string; profile: ReductionProfile}>();
+  const reductionProfile = $derived(sourceMode === 'catalog' && reference && reduction?.source === referenceKey(reference) ? reduction?.profile : undefined);
+  const causeCandidates = $derived(activeEffects.filter(effect => effect.reference?.entryId === reductionProfile?.blockingEffect?.target
+    && effect.reference != null && effect.condition === reductionProfile?.blockingCondition));
+  let causeEffectId = $state(original?.declaredModifiers.find(modifier => modifier.kind === 'restReduction')?.causeEffectId ?? '');
   let wholeTargetInside = $state(original?.wholeTargetInside ?? false);
   const supportsAreaAttestation = $derived(sourceMode === 'catalog' && reference != null
     && (areaSourceKey === referenceKey(reference) || (original?.wholeTargetInside !== undefined && original.reference
@@ -56,7 +62,13 @@
   const bound = $derived(modifierKind === 'walk' ? 300 : 20);
   const duplicate = $derived(modifiers.some(mod => mod.kind === modifierKind &&
     (!('damageType' in mod) || mod.damageType === (damageType || null))));
-  const canInsert = $derived(!duplicate && (!numeric || (Number.isSafeInteger(amount) && !!amount && Math.abs(amount) <= bound)));
+  const canInsert = $derived(!duplicate && (modifierKind === 'restReduction'
+    ? !!reductionProfile && !modifiers.length && Number.isSafeInteger(amount) && amount! > 0
+      && amount! <= (reductionProfile.maximumAmount ?? 4294967295)
+      && (!reductionProfile.blockingEffect || causeCandidates.some(effect => effect.id === causeEffectId))
+    : !numeric || (Number.isSafeInteger(amount) && !!amount && Math.abs(amount) <= bound)));
+  const validReductions = $derived(modifiers.every(mod => mod.kind !== 'restReduction'
+    || (Number.isSafeInteger(mod.amount) && mod.amount > 0 && mod.amount <= (mod.profile?.maximumAmount ?? 4294967295))));
 
   onMount(() => heading?.focus({preventScroll: true}));
 
@@ -91,13 +103,14 @@
 
   $effect(() => {
     const ref = reference;
-    if (sourceMode !== 'catalog' || !ref || (original?.wholeTargetInside !== undefined
-      && original.reference && referenceKey(original.reference) === referenceKey(ref))) return;
+    if (sourceMode !== 'catalog' || !ref) return;
     const ctl = new AbortController();
     void readEntry(campaignId, ref, undefined, ctl.signal).then(result => {
       if (ctl.signal.aborted) return;
       const lifecycle = result.data.effectLifecycle;
       areaSourceKey = lifecycle && typeof lifecycle === 'object' && Object.hasOwn(lifecycle, 'wholeTargetInside') ? referenceKey(ref) : '';
+      const profile = result.data.restReduction as ReductionProfile | undefined;
+      reduction = profile?.version === 1 ? {source: referenceKey(ref), profile} : undefined;
     }).catch(() => { /* Keep optional source-specific controls hidden if the source cannot be read. */ });
     return () => ctl.abort();
   });
@@ -115,12 +128,15 @@
     if (modifierKind === 'armorClass' || modifierKind === 'initiative' || modifierKind === 'walk') {
       if (!Number.isSafeInteger(amount) || !amount) return;
       modifiers.push({kind: modifierKind, amount});
+    } else if (modifierKind === 'restReduction') {
+      if (!reductionProfile || amount === undefined) return;
+      modifiers.push({kind: modifierKind, amount, causeEffectId: reductionProfile.blockingEffect ? causeEffectId : undefined});
     } else modifiers.push({kind: modifierKind, damageType: damageType || null});
     adding = false;
   }
 
   function submit() {
-    if (busy || adding || !validExhaustion || (sourceMode === 'catalog' && !reference) || !name.trim()) return;
+    if (busy || adding || !validExhaustion || !validReductions || (sourceMode === 'catalog' && !reference) || !name.trim()) return;
     onapply({name: name.trim(), description: description.trim(), concentration: !exhaustionEdition && (concentration || Boolean(link)),
       modifiers: exhaustionEdition ? [] : [...modifiers], ...(sourceMode === 'catalog' ? {reference} : {}),
       ...(!exhaustionEdition && link ? {concentrationId: link} : {}),
@@ -181,10 +197,31 @@
     <h4>Modificatori dichiarati</h4>
     {#each modifiers as mod, index}
       <div class="modifier"><span>{describeEffectModifier(mod)}</span><button type="button" aria-label={'Rimuovi ' + describeEffectModifier(mod)} onclick={() => modifiers.splice(index, 1)}>Rimuovi</button></div>
+      {#if mod.kind === 'restReduction' && original}
+        <label>Correggi l’entità osservata
+          <input type="number" step="1" min="1" max={mod.profile?.maximumAmount ?? 4294967295}
+            value={mod.amount} oninput={event => mod.amount = event.currentTarget.valueAsNumber} />
+        </label>
+      {/if}
     {/each}
     {#if adding}
-      <label>Tipo di modificatore <select bind:value={modifierKind}>{#each Object.entries(effectModifierLabels) as [key, title]}<option value={key}>{title}</option>{/each}</select></label>
-      {#if numeric}
+      <label>Tipo di modificatore <select bind:value={modifierKind}>{#each Object.entries(effectModifierLabels) as [key, title]}
+        {#if key !== 'restReduction' || reductionProfile}<option value={key}>{title}</option>{/if}
+      {/each}</select></label>
+      {#if modifierKind === 'restReduction' && reductionProfile}
+        <p>{reductionTargets[reductionProfile.target]} · {reductionRestoration[reductionProfile.restoration]}</p>
+        <label>Entità della riduzione osservata
+          <input type="number" step="1" min="1" max={reductionProfile.maximumAmount ?? 4294967295} bind:value={amount} />
+        </label>
+        {#if reductionProfile.blockingEffect}
+          <label>Condizione che ha causato la riduzione
+            <select bind:value={causeEffectId}>
+              <option value="">Seleziona un effetto attivo</option>
+              {#each causeCandidates as effect (effect.id)}<option value={effect.id}>{effect.name}</option>{/each}
+            </select>
+          </label>
+        {/if}
+      {:else if numeric}
         <label>{modifierKind === 'walk' ? 'Variazione in piedi' : 'Variazione'} <input type="number" step="1" min={-bound} max={bound} bind:value={amount} /></label>
       {:else}
         <label>Tipo di danno <select bind:value={damageType}><option value="">Tutti i tipi di danno</option>{#each damageTypeKeys.filter(type => type !== 'generic') as type}<option value={type}>{damageTypes[type]}</option>{/each}</select></label>
@@ -195,7 +232,7 @@
       <button type="button" disabled={modifiers.length >= 12} onclick={() => adding = true}>Aggiungi modificatore</button>
     {/if}
     {/if}
-    <div class="buttons"><button class="shell-button shell-primary" type="submit" disabled={!validExhaustion || adding || !name.trim() || (sourceMode === 'catalog' && !reference)}>{initial ? 'Salva correzione' : 'Conferma applicazione'}</button>
+    <div class="buttons"><button class="shell-button shell-primary" type="submit" disabled={!validExhaustion || !validReductions || adding || !name.trim() || (sourceMode === 'catalog' && !reference)}>{initial ? 'Salva correzione' : 'Conferma applicazione'}</button>
       <button type="button" class="shell-button" onclick={oncancel}>Annulla</button></div>
   </fieldset>
 </form>

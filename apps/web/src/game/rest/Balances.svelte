@@ -2,6 +2,7 @@
   import { referenceKey } from '../../builder/api';
   import type { Changes } from './model';
   import { resourceName } from '../runtime/pages-model';
+  import { reductionTargets } from '../runtime/effect-model';
   import type { RuntimeResource } from '../runtime-api';
   let {changes, resources}: {changes: Changes; resources:RuntimeResource[]} = $props();
   const rows = $derived.by(() => {
@@ -32,6 +33,11 @@
       const was = before.restChoices?.find(row => referenceKey(row.source) === referenceKey(choice.source));
       if ((was?.proficiencyCount ?? 0) !== choice.proficiencyCount) {
         values.push({name:'Competenze temporanee', from:String(was?.proficiencyCount ?? 0), to:String(choice.proficiencyCount)});
+      }
+    }
+    for (const reduction of before.restReductions ?? []) {
+      if (after.restReductions && !after.restReductions.some(row => row.effectId === reduction.effectId)) {
+        values.push({name:reductionTargets[reduction.target], from:`Riduzione di ${reduction.amount}`, to:'Riduzione terminata'});
       }
     }
     return values;

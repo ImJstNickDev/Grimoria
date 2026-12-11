@@ -32,6 +32,7 @@ mod conditions;
 mod declarative;
 pub(in crate::platform) mod exhaustion;
 mod lifecycle;
+pub(in crate::platform) mod rest_reduction;
 pub(in crate::platform) mod suppression;
 use declarative::StackKey;
 pub(in crate::platform) use declarative::{
@@ -61,18 +62,51 @@ pub(super) fn routes() -> Router<PgPool> {
     deny_unknown_fields
 )]
 enum Modifier {
-    ArmorClass { amount: i32 },
-    ArmorFloor { amount: i32 },
-    Initiative { amount: i32 },
-    Walk { amount: i32 },
-    Speed { amount: i32 },
-    SpeedCap { amount: i32 },
-    SpeedFactor { amount: i32 },
-    Resistance { damage_type: Option<DamageType> },
-    Immunity { damage_type: Option<DamageType> },
-    Vulnerability { damage_type: Option<DamageType> },
-    Disadvantage { scope: RollScope },
-    Advantage { scope: RollScope },
+    ArmorClass {
+        amount: i32,
+    },
+    ArmorFloor {
+        amount: i32,
+    },
+    Initiative {
+        amount: i32,
+    },
+    Walk {
+        amount: i32,
+    },
+    Speed {
+        amount: i32,
+    },
+    SpeedCap {
+        amount: i32,
+    },
+    SpeedFactor {
+        amount: i32,
+    },
+    Resistance {
+        damage_type: Option<DamageType>,
+    },
+    Immunity {
+        damage_type: Option<DamageType>,
+    },
+    Vulnerability {
+        damage_type: Option<DamageType>,
+    },
+    Disadvantage {
+        scope: RollScope,
+    },
+    Advantage {
+        scope: RollScope,
+    },
+    RestReduction {
+        amount: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<rest_reduction::Profile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause_effect_id: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause_source: Option<Uuid>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -113,6 +147,7 @@ impl Modifier {
             | Self::Disadvantage { .. }
             | Self::Advantage { .. } => false,
             Self::Resistance { .. } | Self::Immunity { .. } | Self::Vulnerability { .. } => true,
+            Self::RestReduction { amount, .. } => amount > 0,
         }
     }
 
@@ -727,6 +762,9 @@ pub(in crate::platform) fn apply_statistics(
             });
     }
     for (key, value) in &mut statistics.values {
+        if key == "hp.maximum" {
+            rest_reduction::adjust_maximum(value, &effects, pins);
+        }
         let mut caps = Vec::new();
         let mut floors = Vec::new();
         let mut factors = Vec::new();
@@ -1010,6 +1048,21 @@ impl EffectInput {
             .exhaustion_level
             .map(|level| exhaustion::Exhaustion::declared(self.reference.as_ref(), level))
             .transpose()?;
+        if self
+            .modifiers
+            .iter()
+            .any(|modifier| matches!(modifier, Modifier::RestReduction { .. }))
+            && (self.reference.is_none()
+                || self.modifiers.len() != 1
+                || self.concentration
+                || self.concentration_id.is_some()
+                || self.condition.is_some()
+                || exhaustion.is_some())
+        {
+            return Err(Problem::bad(
+                "Registra la riduzione con la sua fonte in un effetto autonomo.",
+            ));
+        }
         if exhaustion.is_some()
             && (self.concentration_id.is_some()
                 || self.condition.is_some()
@@ -1355,7 +1408,7 @@ async fn command(
         Operation::ResolveExhaustionCause { cause, .. } => Some(json!({"resolvedCause":cause})),
         _ => None,
     };
-    let (kind, previous, next) = match input.operation {
+    let (kind, previous, mut next) = match input.operation {
         Operation::Apply { effect } => {
             let mut effect = effect.effect(Uuid::new_v4())?;
             declarative::hydrate(&mut tx, campaign, Some(character), None, &mut effect).await?;
@@ -1544,8 +1597,35 @@ async fn command(
         ));
     }
     if suppression_presence.is_none()
-        && let Some(next) = &next
+        && let Some(next) = &mut next
     {
+        if rest_reduction::hydrate(
+            &mut tx,
+            campaign,
+            character,
+            &effects,
+            previous.as_ref(),
+            next,
+        )
+        .await?
+        {
+            if next.condition.is_some()
+                || next.concentration
+                || next.lifecycle.is_some()
+                || next.definition.is_some()
+            {
+                return Err(Problem::bad(
+                    "Usa una fonte dedicata alla riduzione come effetto autonomo.",
+                ));
+            }
+            let record = effects
+                .iter_mut()
+                .find(|row| row.id == next.id)
+                .ok_or_else(Problem::internal)?;
+            *record = next.clone();
+            rest_reduction::validate_ability(&mut tx, character, &sheet.state, &effects, next)
+                .await?;
+        }
         if next.whole_target_inside && next.area_consequences().is_none() {
             return Err(Problem::bad(
                 "La fonte non definisce conseguenze per un bersaglio interamente nell’area.",
@@ -1601,8 +1681,21 @@ async fn command(
         .as_ref()
         .is_some_and(|effect| effect.exhaustion.is_some());
     let level = exhaustion::active(&effects).map(|value| value.level);
-    if (had_exhaustion || has_exhaustion) && state.get("hitPoints").is_some() {
-        state["hitPoints"]["current"] = json!(exhaustion::hit_points(&state)?.current);
+    if (had_exhaustion
+        || has_exhaustion
+        || previous
+            .as_ref()
+            .is_some_and(rest_reduction::affects_maximum)
+        || next.as_ref().is_some_and(rest_reduction::affects_maximum))
+        && state.get("hitPoints").is_some()
+    {
+        let points = exhaustion::hit_points(&state)?;
+        if points.maximum == 0 && next.as_ref().is_some_and(rest_reduction::affects_maximum) {
+            return Err(Problem::conflict(
+                "Risolvi al tavolo l’esito di un massimo dei punti ferita pari a zero.",
+            ));
+        }
+        state["hitPoints"]["current"] = json!(points.current);
     }
     if level == Some(6) && !fatal_exhaustion {
         sqlx::query(

@@ -26,7 +26,10 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::storage::{SheetReference, sheet_references},
-    game::{effects::exhaustion, live_session, require_session},
+    game::{
+        effects::{exhaustion, rest_reduction},
+        live_session, require_session,
+    },
     options::require_module_tx,
 };
 
@@ -175,6 +178,8 @@ struct Participant {
     rest_song_die: Option<u8>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     rest_song_beneficiary: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reduction_confirmations: Vec<rest_reduction::OutsideConfirmation>,
     short: Vec<Requirement>,
     long: Vec<Requirement>,
 }
@@ -250,6 +255,7 @@ async fn roster(
             daily_slot_recovery_used,
             rest_song_die,
             rest_song_beneficiary,
+            reduction_confirmations: rest_reduction::outside_confirmations(&sheet.state)?,
             short: checks.short,
             long: checks.long,
         });
@@ -305,6 +311,8 @@ struct ParticipantInput {
     new_game_day: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rest_song_performer_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    confirmed_reductions: BTreeSet<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -465,6 +473,7 @@ async fn declare(
             &mut private,
             &references,
             selection.exhaustion_recovery_confirmed,
+            &selection.confirmed_reductions,
         )?;
         let song_faces = selection
             .rest_song_performer_id
@@ -736,6 +745,15 @@ impl RestHistoryVisibility {
                     && (row["option"].is_null()
                         || resources::read_reference(&row["option"])
                             .is_some_and(|reference| self.visible_references.contains(&reference)))
+            });
+        }
+        if let Some(reductions) = delta
+            .get_mut("restReductions")
+            .and_then(Value::as_array_mut)
+        {
+            reductions.retain(|row| {
+                resources::read_reference(&row["source"])
+                    .is_some_and(|reference| self.visible_references.contains(&reference))
             });
         }
         if !self.portent {

@@ -21,7 +21,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::{runtime_statistics, storage::SheetReference},
-    game::effects::exhaustion,
+    game::effects::{exhaustion, rest_reduction},
 };
 
 pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
@@ -417,6 +417,7 @@ struct Snapshot {
     inspiration: Value,
     portent: Vec<u8>,
     rest_choices: Vec<rest_choice::Summary>,
+    rest_reductions: Vec<rest_reduction::Summary>,
 }
 
 impl Snapshot {
@@ -432,6 +433,7 @@ impl Snapshot {
             inspiration: private.inspiration_history(),
             portent: private.portent.clone(),
             rest_choices: rest_choice::summarize(&sheet.state),
+            rest_reductions: rest_reduction::summaries(&sheet.state)?,
         })
     }
 
@@ -465,6 +467,9 @@ impl Snapshot {
         if self.rest_choices != other.rest_choices {
             summary["restChoices"] = json!(self.rest_choices);
         }
+        if self.rest_reductions != other.rest_reductions {
+            summary["restReductions"] = json!(self.rest_reductions);
+        }
         summary
     }
 
@@ -484,7 +489,15 @@ pub(super) fn begin(
     private: &mut PrivateState,
     references: &[SheetReference],
 ) -> Result<Outcome> {
-    begin_attested(kind, edition, sheet, private, references, false)
+    begin_attested(
+        kind,
+        edition,
+        sheet,
+        private,
+        references,
+        false,
+        &BTreeSet::new(),
+    )
 }
 
 pub(super) fn begin_attested(
@@ -494,6 +507,7 @@ pub(super) fn begin_attested(
     private: &mut PrivateState,
     references: &[SheetReference],
     sustenance_confirmed: bool,
+    confirmed_reductions: &BTreeSet<Uuid>,
 ) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
@@ -526,6 +540,7 @@ pub(super) fn begin_attested(
     {
         pending.push(choice);
     }
+    rest_reduction::recover(kind, &mut sheet.state, confirmed_reductions)?;
     let prevents_healing =
         crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))?;
     match kind {

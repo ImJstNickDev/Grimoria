@@ -262,7 +262,7 @@
                   {#if after.resolution.kind === 'restSong' && after.resolution.result != null} · Risultato {after.resolution.result}{/if}
                 </p>
               {/if}
-              {#if entry.before && (after.hitPoints || after.resources?.length || after.portent || after.inspiration || after.wildShapeToSlotUsed != null)}
+              {#if entry.before && (after.hitPoints || after.resources?.length || after.portent || after.inspiration || after.wildShapeToSlotUsed != null || after.restReductions)}
                 <Balances changes={{before:entry.before, after}} {resources} />
               {/if}
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.disclosure.') && entry.after?.field && Object.hasOwn(disclosureLabels, entry.after.field)}

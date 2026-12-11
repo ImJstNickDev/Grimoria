@@ -56,7 +56,7 @@ pub(in crate::platform) fn project(
         .flatten()
         .filter_map(|value| decode(Some(value)))
         .collect();
-    let snapshot: BTreeMap<String, DerivedValue> = report
+    let mut snapshot: BTreeMap<String, DerivedValue> = report
         .pointer("/stats/values")
         .and_then(Value::as_object)
         .into_iter()
@@ -151,12 +151,12 @@ pub(in crate::platform) fn project(
         proficiency_records_incomplete: mode == "transcription" || evaluation.is_none(),
         transcribed_proficiencies: transcribed_ranks.as_ref().zip(ranks_level),
     };
-    derive_runtime_statistics(
-        &snapshot,
-        &proficiencies,
-        &grants,
-        &transcribed_scores(state),
-        level,
-        &sources,
-    )
+    let scores = transcribed_scores(state);
+    crate::platform::game::effects::rest_reduction::adjust_abilities(
+        state,
+        &mut snapshot,
+        &scores,
+        references,
+    );
+    derive_runtime_statistics(&snapshot, &proficiencies, &grants, &scores, level, &sources)
 }

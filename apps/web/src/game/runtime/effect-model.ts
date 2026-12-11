@@ -1,10 +1,22 @@
-import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, RuntimeEffect } from '../effects-api';
+import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, ReductionProfile, ReductionTarget, RuntimeEffect } from '../effects-api';
 import { damageTypes, defenseKinds } from '../hp-model.ts';
 import type { CompanionEffect } from './model';
 
 export const effectModifierLabels = {
-  armorClass: 'Classe Armatura', initiative: 'Iniziativa', walk: 'Velocità a piedi', ...defenseKinds,
+  armorClass: 'Classe Armatura', initiative: 'Iniziativa', walk: 'Velocità a piedi',
+  restReduction: 'Riduzione temporanea', ...defenseKinds,
 };
+export const reductionTargets = {
+  hpMaximum: 'PF massimi', str: 'Forza', dex: 'Destrezza', con: 'Costituzione',
+  int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma',
+} satisfies Record<ReductionTarget, string>;
+export const reductionRestoration = {
+  shortOrLong: 'Termina al riposo breve o lungo',
+  long: 'Termina al riposo lungo',
+  longOutsideSource: 'Termina al riposo lungo fuori dall’area della fonte',
+  longAfterSourceCondition: 'Termina al riposo lungo dopo la fine della condizione associata',
+  manual: 'Termina secondo i requisiti della fonte',
+} satisfies Record<ReductionProfile['restoration'], string>;
 export const exhaustionCauseLabels = {
   dehydration: 'Disidratazione', malnutrition: 'Denutrizione', suffocation: 'Soffocamento',
 } satisfies Record<ExhaustionCause, string>;
@@ -15,6 +27,12 @@ export const exhaustionExposureLabels = {
 } satisfies Record<ExhaustionExposure, string>;
 
 export function describeEffectModifier(mod: EffectModifier) {
+  if (mod.kind === 'restReduction') {
+    const profile = mod.profile;
+    return profile
+      ? `${reductionTargets[profile.target]} −${mod.amount} · ${reductionRestoration[profile.restoration]}`
+      : `Riduzione temporanea −${mod.amount}`;
+  }
   if (mod.kind === 'advantage') return 'Vantaggio all’iniziativa';
   if (mod.kind === 'disadvantage') return ({
     abilityCheck: 'Svantaggio alle prove di caratteristica',

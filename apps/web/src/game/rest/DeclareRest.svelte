@@ -14,6 +14,7 @@
   let sustained = $state<Record<string, boolean>>({});
   let newGameDay = $state<Record<string, boolean>>({});
   let restSongs = $state<Record<string, string>>({});
+  let outsideReductions = $state<Record<string, boolean>>({});
   let tableReason = $state('');
   let busy = $state(false);
   let loading = $state(false);
@@ -49,17 +50,20 @@
       const beneficiaries = new Set(roster.participants.filter(p => p.restSongBeneficiary).map(p => p.characterId));
       const members = participants.map(selection => {
         const id = selection.characterId;
+        const reductions = kind === 'long' ? roster?.participants.find(row => row.characterId === id)
+          ?.reductionConfirmations?.filter(row => outsideReductions[row.effectId]).map(row => row.effectId) : undefined;
         return {
           ...selection,
           exhaustionRecoveryConfirmed: kind === 'long' && sustained[id] && needsRecoveryCheck.has(id) || undefined,
           newGameDay: newGameDay[id] && dailyRecovery.has(id) || undefined,
           restSongPerformerId: performers.has(restSongs[id]) && beneficiaries.has(id) ? restSongs[id] : undefined,
+          confirmedReductions: reductions?.length ? reductions : undefined,
         };
       });
       const result = await writer.declare(campaignId, roster, kind, members, confirmed);
       const n = result.participants.length;
       receipt = restName[kind] + ' dichiarato per ' + n + (n === 1 ? ' personaggio.' : ' personaggi.');
-      selected = []; reasons = {}; confirmed = false; sustained = {}; newGameDay = {}; restSongs = {}; tableReason = '';
+      selected = []; reasons = {}; confirmed = false; sustained = {}; newGameDay = {}; restSongs = {}; outsideReductions = {}; tableReason = '';
       onUpdate();
     } catch (error) { problem = restError(error); await load(); }
     finally { busy = false; }
@@ -98,6 +102,10 @@
                   <label><input type="checkbox" bind:checked={sustained[p.characterId]} />
                     Ha mangiato e bevuto · riduci l’Esaurimento 2014</label>
                 {/if}
+                {#each p.reductionConfirmations ?? [] as reduction (reduction.effectId)}
+                  <label><input type="checkbox" bind:checked={outsideReductions[reduction.effectId]} />
+                    Ha riposato fuori dall’area di {reduction.name}</label>
+                {/each}
               {/if}
               {#if selected.includes(p.characterId) && p.dailySlotRecoveryUsed}
                 <label><input type="checkbox" bind:checked={newGameDay[p.characterId]} />

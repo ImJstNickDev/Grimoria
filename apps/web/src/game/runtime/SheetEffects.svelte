@@ -301,6 +301,7 @@
       {:else if action && action.kind !== 'resumeConcentration'}
         <EffectEditor {campaignId} initial={action.effect} busy={busy || loading} oncancel={finish}
           concentrationTargets={view.concentrationTargets} exhaustionSources={view.exhaustionSources}
+          activeEffects={view.effects}
           onapply={(effect) => commit(action?.effect ? {kind: 'correct', effectId: action.effect.id, effect} : {kind: 'apply', effect})} />
       {:else}
         <div class="effect-actions">
