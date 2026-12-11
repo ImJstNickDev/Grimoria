@@ -117,6 +117,14 @@ impl Command<'_> {
         let mut basis = policy.prepare(previous, &catalog);
         basis.classes = build.classes[..past_class_count].to_vec();
         let mut candidate = policy.prepare(&build, &catalog);
+        // A live subclass can depend on a class already pinned by this sheet,
+        // even when the active catalog prefers a different edition of that class.
+        basis
+            .historical_references
+            .extend(previous.classes.iter().cloned());
+        candidate
+            .historical_references
+            .extend(previous.classes.iter().cloned());
         if !scores.is_empty() {
             basis.abilities = None;
             candidate.abilities = None;
