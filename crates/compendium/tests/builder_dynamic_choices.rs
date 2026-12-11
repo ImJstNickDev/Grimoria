@@ -1609,6 +1609,12 @@ fn unavailable_feat_grants_are_diagnosed_before_taking_the_feat() {
              "ability":"wis","castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"}
         ]}),
     );
+    let mut optional_choice = entry(
+        "feat.demo.optional-spell-choice",
+        "demo.core",
+        blocked_choice.data.clone(),
+    );
+    optional_choice.data["choices"][0]["min"] = json!(0);
     let usable = entry(
         "feat.demo.current-gift",
         "demo.core",
@@ -1630,6 +1636,7 @@ fn unavailable_feat_grants_are_diagnosed_before_taking_the_feat() {
         current_spell.clone(),
         legacy_feat.clone(),
         blocked_choice.clone(),
+        optional_choice.clone(),
         usable.clone(),
     ];
     let initial = evaluate(&catalog, &build);
@@ -1642,6 +1649,9 @@ fn unavailable_feat_grants_are_diagnosed_before_taking_the_feat() {
             .clone()
     };
     let available = picker(&initial);
+    assert!(available.options.iter().any(|option| {
+        option.entry.as_ref() == Some(&optional_choice.reference) && option.available
+    }));
     for unavailable in [&legacy_feat, &blocked_choice] {
         assert!(available.options.iter().any(|option| {
             option.entry.as_ref() == Some(&unavailable.reference)

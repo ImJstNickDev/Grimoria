@@ -546,25 +546,30 @@ impl<'a> Evaluation<'a> {
                         .is_some_and(|level| level <= u64::from(self.level))
                 })
                 .all(|grant| {
+                    let Some(id) = grant["targetChoice"].as_str() else {
+                        return self.rule_targets_visible(source, grant);
+                    };
+                    let Some(group) = values(&source.data, "choices")
+                        .iter()
+                        .find(|group| group["id"] == id)
+                    else {
+                        return false;
+                    };
+                    let needed = group["min"].as_u64().unwrap_or(1);
+                    if needed == 0 {
+                        return true;
+                    }
                     self.rule_targets_visible(source, grant)
-                        && grant["targetChoice"].as_str().is_none_or(|id| {
-                            values(&source.data, "choices")
-                                .iter()
-                                .find(|group| group["id"] == id)
-                                .is_some_and(|group| {
-                                    let needed = group["min"].as_u64().unwrap_or(1).max(1);
-                                    let available = values(group, "options")
-                                        .iter()
-                                        .filter_map(|option| {
-                                            serde_json::from_value::<OptionRule>(option.clone())
-                                                .ok()
-                                        })
-                                        .filter(|option| self.option_is_visible(source, option))
-                                        .filter_map(|option| option.entry.map(|entry| entry.target))
-                                        .collect::<BTreeSet<_>>();
-                                    available.len() as u64 >= needed
-                                })
-                        })
+                        && values(group, "options")
+                            .iter()
+                            .filter_map(|option| {
+                                serde_json::from_value::<OptionRule>(option.clone()).ok()
+                            })
+                            .filter(|option| self.option_is_visible(source, option))
+                            .filter_map(|option| option.entry.map(|entry| entry.target))
+                            .collect::<BTreeSet<_>>()
+                            .len() as u64
+                            >= needed
                 })
     }
 
