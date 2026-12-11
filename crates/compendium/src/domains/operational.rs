@@ -47,6 +47,15 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
         return;
     };
     let base = format!("{root}/statBlock/actionEconomy");
+    if let Some(grapple) = economy.get("grapple") {
+        let source = grapple["actionIndex"].as_u64().unwrap_or_default() as usize;
+        if !physical_damage(&block["actions"][source]) {
+            report(
+                format!("{base}/grapple/actionIndex"),
+                "La presa deve indicare un attacco con dadi di danno tipizzati.",
+            );
+        }
+    }
     let mut states = HashSet::new();
     for (index, state) in economy["states"]
         .as_array()
@@ -145,6 +154,16 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
                 report(
                     format!("{path}/index"),
                     "Il riferimento deve identificare una sola capacità nella sezione indicata.",
+                );
+            }
+            if action["disruptGrappledConcentration"] == true
+                && (economy.get("grapple").is_none()
+                    || action.get("physicalAttack").is_some()
+                    || !physical_damage(&block[section][index]))
+            {
+                report(
+                    format!("{path}/disruptGrappledConcentration"),
+                    "La capacità richiede la presa e dadi di danno tipizzati propri.",
                 );
             }
             if let Some(attack) = action.get("physicalAttack") {

@@ -20,6 +20,7 @@
   import CreatureWebs from './CreatureWebs.svelte';
   import CreatureRetaliations from './CreatureRetaliations.svelte';
   import CreatureHitReactions from './CreatureHitReactions.svelte';
+  import CreatureGrapples from './CreatureGrapples.svelte';
   import CombatHelp from './CombatHelp.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
   import CreatureConcentration from './CreatureConcentration.svelte';
@@ -125,6 +126,7 @@
   {/key}
 {/if}
 {#if participant.webs?.length}<CreatureWebs {participant} {session} isDm />{/if}
+{#if participant.grapples?.length}{#key participant.id}<CreatureGrapples {participant} {session} />{/key}{/if}
 {#if participant.characterId && session.view?.active}
   {#key participant.id}<CombatHelp encounter={session.view.active} {participant} {session} />{/key}
 {/if}

@@ -6,6 +6,7 @@ mod creature_actions;
 pub(super) mod creature_focus;
 mod creature_stats;
 pub(in crate::platform) mod effect_saves;
+mod grapples;
 pub(in crate::platform) mod help;
 pub(in crate::platform) mod hit_reactions;
 mod initiative;
@@ -383,6 +384,7 @@ async fn command(
             | "creatureHp"
             | "creatureAction"
             | "escapeCreatureWeb"
+            | "escapeCreatureGrapple"
             | "damageCreatureWeb"
             | "creatureLife"
             | "control"
@@ -519,6 +521,7 @@ async fn command(
             .checked_add(1)
             .ok_or_else(|| Problem::conflict("Limite delle revisioni raggiunto."))?;
         commands::apply(&mut tx, &scope, s, &c).await?;
+        grapples::reconcile(&mut tx, &scope, s).await?;
         s.persist(&mut tx).await?;
         projection::notify(&mut tx, campaign, Some(&before), Some(s)).await?;
         let revision = if actor.is_dm {
@@ -651,6 +654,7 @@ pub(super) async fn close_session(
         };
         let before = s.clone();
         commands::finish(tx, &scope, &mut s).await?;
+        grapples::reconcile(tx, &scope, &mut s).await?;
         s.persist(tx).await?;
         scope.log(tx, &s, "combat.session.ended", json!({})).await?;
         projection::notify(tx, campaign, Some(&before), None).await?;

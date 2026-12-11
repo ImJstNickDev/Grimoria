@@ -147,6 +147,8 @@ struct LegendaryAction {
     healing_roll: Option<HealingRoll>,
     temporary_hit_points: Option<u32>,
     physical_attack: Option<physical::Attack>,
+    #[serde(default)]
+    disrupt_grappled_concentration: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -194,6 +196,7 @@ struct Profile {
     retaliations: Vec<retaliations::Recipe>,
     #[serde(default)]
     hit_reactions: Vec<hit_reactions::Recipe>,
+    grapple: Option<grapples::Rule>,
 }
 
 fn label<'a>(block: &'a Value, section: &str, index: usize) -> Option<&'a str> {
@@ -228,7 +231,9 @@ impl Profile {
                 || data.legendary.is_some()
                 || data.phase.is_some()
                 || !data.retaliations.is_empty()
-                || !data.hit_reactions.is_empty())
+                || !data.hit_reactions.is_empty()
+                || data.grapple.is_some())
+            && data.grapple.is_none_or(|rule| rule.valid(block))
             && data.states.len() == states.len()
             && data.states.iter().all(|state| {
                 valid_id(&state.id)
@@ -291,6 +296,13 @@ impl Profile {
                             && action
                                 .physical_attack
                                 .is_none_or(|attack| attack.valid(block))
+                            && (!action.disrupt_grappled_concentration
+                                || (data.grapple.is_some()
+                                    && action.physical_attack.is_none()
+                                    && physical::fixed_damage_view(
+                                        &block[action.section.key()][action.index],
+                                    )
+                                    .is_some()))
                             && action.next_choices.iter().all(|choice| {
                                 choice != &action.id
                                     && legendary.actions.iter().any(|other| other.id == *choice)
@@ -633,6 +645,8 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
                 "mythic":action.section==LegendarySection::MythicActions,"healingRoll":action.healing_roll,
                 "temporaryHitPoints":action.temporary_hit_points,
                 "physicalAttack":action.physical_attack.map(|attack| attack.view(block)),
+                "grapple":profile.grapple.filter(|rule| action.physical_attack.is_some_and(|attack| attack.action_index == rule.attack().action_index)).map(|rule| rule.view(block)),
+                "disruptGrappledConcentration":action.disrupt_grappled_concentration.then(|| physical::fixed_damage_view(&block[action.section.key()][action.index])).flatten(),
                 "usedThisCycle":state.legendary_repeated.contains(&action.id),
                 "canUse":window.is_some() && ready && legendary_allowed(&legendary,action,&state)})
         }).collect();
@@ -662,7 +676,15 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         "states":states,"phase":phase,"canAttestContact":active && retaliation.iter().any(|rule|rule.recipe.takes_contact()),
         "contactNeedsDistance":retaliation.iter().any(|rule|rule.recipe.takes_contact() && rule.recipe.needs_distance()),
         "retaliationNeedsDistance":retaliation_needs_distance,
-        "retaliationCanUseMeleeHit":has_retaliation}),
+        "retaliationCanUseMeleeHit":has_retaliation,
+        "grapple":profile.grapple.map(|rule| {
+            let mut view = rule.view(block);
+            let available = economy["pools"].as_array().is_some_and(|pools| pools.iter().any(|pool| {
+                pool["id"] == "action" && pool["available"] == true
+            }));
+            view["canUse"] = json!(active && enc.is_acting(participant) && enc.legendary_window.is_none() && ready && available);
+            view
+        })}),
     ))
 }
 
@@ -688,6 +710,11 @@ enum Input {
         visit: i32,
         face: u8,
     },
+    UseGrappleAttack {
+        visit: i32,
+        physical_attack: physical::PhysicalAttack,
+        grapple_placement: grapples::Placement,
+    },
     UseLegendary {
         action_id: String,
         window_id: Uuid,
@@ -696,6 +723,8 @@ enum Input {
         replace_temporary: bool,
         physical_attack: Option<physical::PhysicalAttack>,
         concentration: Option<creature_focus::ActionFocus>,
+        concentration_disruption: Option<physical::PhysicalDamage>,
+        grapple_placement: Option<grapples::Placement>,
     },
     CorrectRecharge {
         action_id: String,
@@ -759,6 +788,45 @@ pub(super) async fn apply(
     let mut state = State::read(member)?;
     let context = stored.context(scope);
     let detail = match input {
+        Input::UseGrappleAttack {
+            visit,
+            physical_attack,
+            grapple_placement,
+        } => {
+            let rule = profile.grapple.ok_or_else(Problem::missing)?;
+            if !scope.actor.is_dm
+                || !stored.enc.active_visit()
+                || !stored.enc.is_acting(participant_id)
+                || stored.enc.legendary_window.is_some()
+                || stored.enc.frontier != visit
+                || !can_act(member)?
+            {
+                return Err(unavailable());
+            }
+            rules::payment(
+                tx,
+                &context,
+                &mut stored.enc.participants[index],
+                "action",
+                None,
+                true,
+                rules::PaymentPurpose::Attack,
+            )
+            .await?;
+            let result = grapples::attack(
+                tx,
+                &context,
+                stored,
+                participant_id,
+                "grapple-attack",
+                rule,
+                physical_attack,
+                grapple_placement,
+            )
+            .await?;
+            state.recharge_closed_visit = Some(visit);
+            json!({"operation":"useGrappleAttack","visit":visit,"physicalAttack":result,"_dmDetails":true})
+        }
         Input::UseRecharge {
             action_id,
             visit,
@@ -911,6 +979,8 @@ pub(super) async fn apply(
             replace_temporary,
             physical_attack,
             concentration,
+            concentration_disruption,
+            grapple_placement,
         } => {
             let legendary = profile.legendary.as_ref().ok_or_else(Problem::missing)?;
             let action = legendary
@@ -987,8 +1057,31 @@ pub(super) async fn apply(
                 }
             }
             state.next_legendary_choices = action.next_choices.iter().cloned().collect();
-            let attack = match (action.physical_attack, physical_attack) {
-                (Some(definition), Some(roll)) => Some(
+            let grapple = profile.grapple.filter(|rule| {
+                action
+                    .physical_attack
+                    .is_some_and(|attack| attack.action_index == rule.attack().action_index)
+            });
+            let attack = match (
+                action.physical_attack,
+                physical_attack,
+                grapple,
+                grapple_placement,
+            ) {
+                (Some(_), Some(roll), Some(rule), Some(placement)) => Some(
+                    grapples::attack(
+                        tx,
+                        &context,
+                        stored,
+                        participant_id,
+                        &action_id,
+                        rule,
+                        roll,
+                        placement,
+                    )
+                    .await?,
+                ),
+                (Some(definition), Some(roll), None, None) => Some(
                     physical::attack(
                         tx,
                         &context,
@@ -1000,14 +1093,60 @@ pub(super) async fn apply(
                     )
                     .await?,
                 ),
-                (None, None) => None,
+                (None, None, None, None) => None,
                 _ => return Err(Problem::bad("Controlla l’attacco fisico della scelta.")),
+            };
+            let disruption = match (
+                action.disrupt_grappled_concentration,
+                concentration_disruption,
+            ) {
+                (true, Some(roll)) if concentration.is_none() => {
+                    let target_id = roll.target_participant_id;
+                    let target = stored.enc.participant(target_id)?;
+                    let source = &stored.enc.participants[index];
+                    if !grapples::held_by(tx, &context, target, source).await? {
+                        return Err(Problem::conflict(
+                            "Seleziona un bersaglio afferrato da questa creatura.",
+                        ));
+                    }
+                    let mut result = physical::fixed_damage(
+                        tx,
+                        &context,
+                        participant_id,
+                        target,
+                        &action_id,
+                        &source["statBlock"][action.section.key()][action.index],
+                        roll,
+                    )
+                    .await?;
+                    result["endedConcentrationId"] = json!(
+                        creature_focus::disrupt(
+                            tx,
+                            &context,
+                            &mut stored.enc.participants,
+                            target_id
+                        )
+                        .await?
+                    );
+                    stored.reconcile(tx, scope.campaign, true).await?;
+                    Some(result)
+                }
+                (false, None) => None,
+                _ => {
+                    return Err(Problem::bad(
+                        "Registra il bersaglio e il danno fisico della capacità.",
+                    ));
+                }
             };
             let mut detail = json!({"operation":"useLegendary","actionId":action_id,
                 "actionName":action_name,
                 "windowId":window_id,"afterParticipantId":after_participant,"visit":stored.enc.frontier,
                 "amount":action.cost,"before":before,"after":maximum-state.legendary_spent,
                 "healing":healing,"temporaryHitPoints":temporary_hit_points,"physicalAttack":attack});
+            if let Some(disruption) = disruption {
+                detail["concentrationDisruption"] = disruption;
+                detail["_dmDetails"] = json!(true);
+            }
             if let Some((concentration, recorded_action)) = concentration {
                 detail["concentrationId"] = json!(
                     concentration

@@ -489,6 +489,41 @@ fn stale() -> Problem {
     Problem::conflict("La concentrazione o la richiesta è cambiata. Aggiorna la vista.")
 }
 
+pub(super) async fn disrupt(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &mut [Value],
+    target: Uuid,
+) -> Result<Option<Uuid>> {
+    let member = participants
+        .iter()
+        .find(|row| uid(row, "id") == Some(target))
+        .ok_or_else(Problem::missing)?;
+    if let Some(character) = uid(member, "characterId") {
+        if let Some(id) = game::concentration::current(tx, context.campaign, character).await? {
+            game::concentration::finish(
+                tx,
+                context.actor,
+                game::concentration::End {
+                    campaign: context.campaign,
+                    character,
+                    id,
+                    session: Some(context.session),
+                    command: context.command_id.ok_or_else(Problem::internal)?,
+                    reason: "disrupted",
+                    bump_caster: true,
+                },
+            )
+            .await?;
+            return Ok(Some(id));
+        }
+    } else if let Some(state) = focus(member)? {
+        finish(tx, context, participants, target, state.id, "disrupted").await?;
+        return Ok(Some(state.id));
+    }
+    Ok(None)
+}
+
 fn active(participant: &Value, id: Uuid) -> Result<Focus> {
     focus(participant)?
         .filter(|state| state.id == id)

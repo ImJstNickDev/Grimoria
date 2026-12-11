@@ -253,6 +253,12 @@ pub(super) async fn read(
             if include_mechanics && let Some(focus) = super::creature_focus::view(p) {
                 p["concentration"] = focus;
             }
+            if include_mechanics {
+                let grips = super::grapples::view(tx, &ctx, &s.enc, p).await?;
+                if !grips.is_empty() {
+                    p["grapples"] = json!(grips);
+                }
+            }
             let webs = super::webs::view(p, true, fields.get("effects"));
             if !webs.is_empty() {
                 p["webs"] = json!(webs);
@@ -267,6 +273,7 @@ pub(super) async fn read(
                 creature_actions::TEMPORARY_DURATION,
                 creature_actions::TEMPORARY_ORIGIN,
                 super::webs::WEBS,
+                super::grapples::LINKS,
             ] {
                 p.as_object_mut().unwrap().remove(key);
             }

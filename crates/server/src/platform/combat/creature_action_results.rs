@@ -159,7 +159,53 @@ struct Damage {
     amount: u32,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PhysicalDamage {
+    pub target_participant_id: Uuid,
+    damage: Vec<u32>,
+}
+
+pub(super) fn fixed_damage_view(action: &Value) -> Option<Value> {
+    Formula::parse(action).map(|damage| json!(damage))
+}
+
+pub(super) async fn fixed_damage(
+    tx: &mut Tx<'_>,
+    context: &rules::Context<'_>,
+    source: Uuid,
+    target: &Value,
+    action_id: &str,
+    action: &Value,
+    roll: PhysicalDamage,
+) -> Result<Value> {
+    let formula = Formula::parse(action).ok_or_else(Problem::internal)?;
+    let damage = original_amounts(formula, &roll.damage, false)?;
+    let id = insert(
+        tx,
+        context.encounter,
+        source,
+        target,
+        action_id,
+        false,
+        None,
+        AttackSource::NotAttack,
+        &damage,
+    )
+    .await?;
+    Ok(json!({"targetId":roll.target_participant_id,"damage":damage,"resultId":id}))
+}
+
 impl Attack {
+    pub(super) fn melee_weapon(action_index: usize, modifier: i16) -> Self {
+        Self {
+            action_index,
+            modifier,
+            mode: AttackMode::Melee,
+            source: AttackSource::MeleeWeapon,
+        }
+    }
+
     fn action(self, block: &Value) -> &Value {
         &block["actions"][self.action_index]
     }

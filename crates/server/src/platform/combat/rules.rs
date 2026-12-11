@@ -644,6 +644,16 @@ pub(super) async fn end_web_restraint(
     member: &mut Value,
     effect_id: Uuid,
 ) -> Result<()> {
+    end_linked_condition(tx, context, member, effect_id, "restrained").await
+}
+
+pub(super) async fn end_linked_condition(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    member: &mut Value,
+    effect_id: Uuid,
+    condition: &str,
+) -> Result<()> {
     let (effects, revision) = if let Some(character) = uid(member, "characterId") {
         let sheet = sheets(tx, context.campaign, &[character], true, None)
             .await?
@@ -653,13 +663,13 @@ pub(super) async fn end_web_restraint(
     } else {
         (Effects::read(member.get("ruleEffects"))?, None)
     };
-    if effects.condition_code(effect_id).as_deref() == Some("restrained") {
+    if effects.condition_code(effect_id).as_deref() == Some(condition) {
         edit_effect(tx, context, member, Edit::End(effect_id), revision).await?;
     }
     Ok(())
 }
 
-async fn edit_effect(
+pub(super) async fn edit_effect(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participant: &mut Value,

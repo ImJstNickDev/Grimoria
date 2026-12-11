@@ -91,6 +91,13 @@
   }
 </script>
 
+{#if actions.grapple?.canUse && actions.visit !== null}
+  {@const grapple = actions.grapple}
+  <button type="button" class="shell-button" disabled={writing}
+    onclick={() => openPhysical({ kind: 'attack', id: 'grapple-attack', name: grapple.rule.name,
+      visit: actions.visit!, rule: grapple.rule, grapple })}>Registra {grapple.rule.name}</button>
+{/if}
+
 {#if actions.recharge.length}
   <section class="cb-stat-section" aria-label="Ricariche della creatura">
     <h4>Ricariche della creatura</h4>
@@ -146,16 +153,19 @@
           {#if action.canUse}
             <button type="button" class="shell-button" disabled={writing} aria-label={'Registra ' + action.name}
               onclick={() => {
-                if (action.physicalAttack && legendary.windowId) {
+                if (action.disruptGrappledConcentration && legendary.windowId) {
+                  openPhysical({kind: 'disruption', id: action.id, name: action.name, windowId: legendary.windowId,
+                    damage: action.disruptGrappledConcentration});
+                } else if (action.physicalAttack && legendary.windowId) {
                   openPhysical({kind: 'attack', id: action.id, name: action.name, windowId: legendary.windowId,
-                    rule: action.physicalAttack, temporaryHitPoints: action.temporaryHitPoints ?? undefined,
+                    rule: action.physicalAttack, grapple: action.grapple ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined,
                     healingRoll: action.healingRoll ?? undefined});
                 } else if ((action.healingRoll || action.temporaryHitPoints) && legendary.windowId) {
                   open({ kind: 'useLegendary', id: action.id, name: action.name, windowId: legendary.windowId,
                     healingRoll: action.healingRoll ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined });
                 } else void apply('useLegendary', { actionId: action.id, windowId: legendary.windowId });
               }}>Registra</button>
-            {#if legendary.windowId && !action.physicalAttack && !action.healingRoll && !action.temporaryHitPoints}
+            {#if legendary.windowId && !action.physicalAttack && !action.healingRoll && !action.temporaryHitPoints && !action.disruptGrappledConcentration}
               <button type="button" class="shell-button shell-plain" disabled={writing}
                 onclick={() => open({ kind: 'useLegendary', id: action.id, name: action.name,
                   windowId: legendary.windowId!, requireConcentration: true })}>Registra uso e concentrazione</button>

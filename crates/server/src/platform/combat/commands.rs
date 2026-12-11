@@ -91,6 +91,9 @@ pub(super) async fn apply(
                 retaliations::resolve(tx, &context, s, p.clone()).await?
             };
         }
+        "escapeCreatureGrapple" => {
+            detail = grapples::escape(tx, scope, s, p.clone()).await?;
+        }
         "escapeCreatureWeb" | "damageCreatureWeb" => {
             detail = webs::command(tx, scope, s, kind, p.clone()).await?;
         }
@@ -208,6 +211,14 @@ pub(super) async fn apply(
                     }
                 }
                 summons::phase_control(tx, scope, s, pid, None).await?;
+                if let Some(target) = s
+                    .enc
+                    .participants
+                    .iter_mut()
+                    .find(|row| uid(row, "id") == Some(pid))
+                {
+                    grapples::remove_target(tx, &context, target).await?;
+                }
                 s.enc.participants.retain(|v| uid(v, "id") != Some(pid));
                 help::remove(&mut s.enc, pid);
             }

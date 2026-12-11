@@ -4,12 +4,14 @@
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CreatureActionConcentration, { type ActionConcentration } from './CreatureActionConcentration.svelte';
-  import type { CreaturePhysicalAttack, CreaturePhysicalSave, CreaturePhysicalWeb } from './model';
+  import type { CreatureDamageDice, CreatureGrappleAttack, CreaturePhysicalAttack,
+    CreaturePhysicalSave, CreaturePhysicalWeb, CreatureSize } from './model';
   import type { CombatSession } from './session.svelte';
 
   type PhysicalChoice =
-    | { kind: 'attack'; id: string; name: string; windowId: string; rule: CreaturePhysicalAttack;
-        temporaryHitPoints?: number; healingRoll?: {count: number; sides: number} }
+    | { kind: 'attack'; id: string; name: string; windowId?: string; visit?: number; rule: CreaturePhysicalAttack;
+        grapple?: CreatureGrappleAttack; temporaryHitPoints?: number; healingRoll?: {count: number; sides: number} }
+    | { kind: 'disruption'; id: string; name: string; windowId: string; damage: CreatureDamageDice[] }
     | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave; spell: boolean }
     | { kind: 'web'; id: string; name: string; visit: number; rule: CreaturePhysicalWeb; spell: boolean };
 
@@ -21,6 +23,11 @@
 
   let targetId = $state('');
   let natural = $state<number>();
+  let distanceFeet = $state<number>();
+  let targetSize = $state<CreatureSize | ''>('');
+  const sizes: Record<CreatureSize, string> = {
+    tiny: 'Minuscola', small: 'Piccola', medium: 'Media', large: 'Grande', huge: 'Enorme', gargantuan: 'Mastodontica',
+  };
   let outcome = $state('');
   let damage = $state<(number | undefined)[]>([]);
   let targets = $state<string[]>([]);
@@ -30,12 +37,17 @@
   let concentration = $state<ActionConcentration | null>();
   const abilities = {str: 'Forza', dex: 'Destrezza', con: 'Costituzione', int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma'};
   const participants = $derived((session.view?.active?.participants ?? []).filter(p => !p.dead
-    && (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))));
+    && (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))
+    && (choice.kind !== 'disruption' || p.grapples?.some(grapple => grapple.holderId === participantId))));
+  const selectedSize = $derived.by(() => {
+    const size = participants.find(row => row.id === targetId)?.statBlock?.size;
+    return typeof size === 'string' && Object.hasOwn(sizes, size) ? size : undefined;
+  });
   const hit = $derived(natural !== 1 && (natural === 20 || outcome === 'hit' || outcome === 'critical'));
   const critical = $derived(hit && (natural === 20 || outcome === 'critical'));
-  const needsDamage = $derived(choice.kind === 'save' || (choice.kind === 'attack' && hit));
+  const needsDamage = $derived(choice.kind === 'save' || choice.kind === 'disruption' || (choice.kind === 'attack' && hit));
   const stale = $derived(revision !== session.view?.active?.revision);
-  const limits = $derived((choice.kind === 'web' ? [] : choice.rule.damage).map(({type, dice}) => {
+  const limits = $derived((choice.kind === 'web' ? [] : choice.kind === 'disruption' ? choice.damage : choice.rule.damage).map(({type, dice}) => {
     const count = dice.count * (choice.kind === 'attack' && critical ? 2 : 1);
     return { type, count, sides: dice.sides, bonus: dice.bonus,
       minimum: Math.max(0, count + dice.bonus), maximum: Math.max(0, count * dice.sides + dice.bonus) };
@@ -45,20 +57,30 @@
   }
   const ready = $derived(
     (!needsDamage || limits.every((part, index) => within(damage[index], part.minimum, part.maximum))) &&
-    (choice.kind !== 'save'
+    (choice.kind === 'disruption' ? !!targetId : choice.kind !== 'save'
       ? !!targetId && within(natural, 1, 20) && (natural === 1 || natural === 20 || !!outcome)
         && (choice.kind !== 'attack' || !choice.healingRoll
           || within(healingTotal, choice.healingRoll.count, choice.healingRoll.count * choice.healingRoll.sides))
+        && (choice.kind !== 'attack' || !choice.grapple
+          || (within(distanceFeet, 0, choice.grapple.rangeFeet) && (!hit || !!selectedSize || !!targetSize)))
       : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id])))
   );
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (!ready || stale || concentration === null) return;
-    const payload = choice.kind === 'attack' ? {
+    const attack = {targetParticipantId: targetId, natural, hit, critical,
+      damage: hit ? limits.map((_, index) => damage[index]) : []};
+    const grapplePlacement = choice.kind === 'attack' && choice.grapple
+      ? {distanceFeet, targetSize: targetSize || undefined} : undefined;
+    const payload = choice.kind === 'attack' ? choice.windowId ? {
       operation: 'useLegendary', actionId: choice.id, windowId: choice.windowId, replaceTemporary, healingTotal,
-      physicalAttack: { targetParticipantId: targetId, natural, hit, critical,
-        damage: hit ? limits.map((_, index) => damage[index]) : [] },
+      physicalAttack: attack, grapplePlacement,
+    } : {
+      operation: 'useGrappleAttack', visit: choice.visit, physicalAttack: attack, grapplePlacement,
+    } : choice.kind === 'disruption' ? {
+      operation: 'useLegendary', actionId: choice.id, windowId: choice.windowId,
+      concentrationDisruption: {targetParticipantId: targetId, damage: limits.map((_, index) => damage[index])},
     } : choice.kind === 'web' ? {
       operation: 'useRecharge', actionId: choice.id, visit: choice.visit,
       physicalWeb: {targetParticipantId: targetId, natural, hit},
@@ -76,26 +98,44 @@
   {#if stale && !session.busy}<p class="shell-hint">L’incontro è cambiato. Riapri la capacità per usare lo stato aggiornato.</p>{/if}
   <form class="cb-form" onsubmit={submit}>
     {#if choice.kind !== 'save'}
-      <p>{choice.kind === 'attack' ? choice.rule.name : 'Attacco della ragnatela'} · Bonus della fonte {choice.rule.modifier >= 0 ? '+' : ''}{choice.rule.modifier}</p>
-      <label class="shell-field">Bersaglio<select bind:value={targetId} required>
+      {#if choice.kind !== 'disruption'}
+        <p>{choice.kind === 'attack' ? choice.rule.name : 'Attacco della ragnatela'} · Bonus della fonte {choice.rule.modifier >= 0 ? '+' : ''}{choice.rule.modifier}</p>
+      {/if}
+      <label class="shell-field">{choice.kind === 'disruption' ? 'Bersaglio afferrato' : 'Bersaglio'}<select bind:value={targetId} required
+        onchange={() => { targetSize = ''; }}>
         <option value="">Seleziona un partecipante</option>
         {#each participants as target (target.id)}<option value={target.id}>{target.name}</option>{/each}
       </select></label>
-      <NumberKeypad label="Faccia del d20 fisico usata" min={1} max={20} value={natural} onchange={value => natural = value} />
-      {#if natural === 1 || natural === 20}
-        <p>{natural === 1 ? 'Mancato' : 'Colpo critico'}</p>
-      {:else}
-        <label class="shell-field">Esito al tavolo<select bind:value={outcome}>
-          <option value="">Seleziona l’esito</option><option value="miss">Mancato</option>
-          <option value="hit">Colpito</option>{#if choice.kind === 'attack'}<option value="critical">Colpo critico</option>{/if}
-        </select></label>
+      {#if choice.kind === 'attack' && choice.grapple}
+        <label class="shell-field">Distanza al tavolo, in piedi
+          <input type="number" min="0" max={choice.grapple.rangeFeet} step="1" bind:value={distanceFeet} required />
+        </label>
+        {#if targetId && !selectedSize}
+          <label class="shell-field">Taglia attestata
+            <select bind:value={targetSize} required={hit}>
+              <option value="">Seleziona la taglia</option>
+              {#each Object.entries(sizes) as [size, label]}<option value={size}>{label}</option>{/each}
+            </select>
+          </label>
+        {/if}
       {/if}
-      {#if choice.kind === 'attack' && choice.healingRoll}
-        <NumberKeypad label="Totale fisico di guarigione" min={choice.healingRoll.count}
-          max={choice.healingRoll.count * choice.healingRoll.sides} value={healingTotal} onchange={value => healingTotal = value} />
-      {/if}
-      {#if choice.kind === 'attack' && choice.temporaryHitPoints && temporaryHp > 0}
-        <label><input type="checkbox" bind:checked={replaceTemporary} /> Sostituisci i {temporaryHp} PF temporanei con {choice.temporaryHitPoints}</label>
+      {#if choice.kind !== 'disruption'}
+        <NumberKeypad label="Faccia del d20 fisico usata" min={1} max={20} value={natural} onchange={value => natural = value} />
+        {#if natural === 1 || natural === 20}
+          <p>{natural === 1 ? 'Mancato' : 'Colpo critico'}</p>
+        {:else}
+          <label class="shell-field">Esito al tavolo<select bind:value={outcome}>
+            <option value="">Seleziona l’esito</option><option value="miss">Mancato</option>
+            <option value="hit">Colpito</option>{#if choice.kind === 'attack'}<option value="critical">Colpo critico</option>{/if}
+          </select></label>
+        {/if}
+        {#if choice.kind === 'attack' && choice.healingRoll}
+          <NumberKeypad label="Totale fisico di guarigione" min={choice.healingRoll.count}
+            max={choice.healingRoll.count * choice.healingRoll.sides} value={healingTotal} onchange={value => healingTotal = value} />
+        {/if}
+        {#if choice.kind === 'attack' && choice.temporaryHitPoints && temporaryHp > 0}
+          <label><input type="checkbox" bind:checked={replaceTemporary} /> Sostituisci i {temporaryHp} PF temporanei con {choice.temporaryHitPoints}</label>
+        {/if}
       {/if}
     {:else}
       <fieldset>
@@ -114,7 +154,7 @@
           min={part.minimum} max={part.maximum} value={damage[index]} onchange={value => damage[index] = value} />
       {/each}
     {/if}
-    {#if choice.kind === 'attack' || !choice.spell}
+    {#if (choice.kind === 'attack' && !choice.grapple) || ((choice.kind === 'web' || choice.kind === 'save') && !choice.spell)}
       <CreatureActionConcentration previous={previousFocus} onvalue={value => concentration = value} />
     {/if}
     <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || !ready || concentration === null}>Registra esito</button>

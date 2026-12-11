@@ -92,6 +92,9 @@ export type CreatureDamageDice = {type: CreatureDamageType; dice: {count: number
 export type CreatureAttackSource = 'rangedWeapon' | 'meleeWeapon' | 'spellAttack' | 'otherAttack';
 export type CreaturePhysicalAttack = {name: string; modifier: number; mode: 'melee' | 'ranged'; source: CreatureAttackSource;
   damage: CreatureDamageDice[]};
+export type CreatureSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
+export type CreatureGrappleAttack = {rule: CreaturePhysicalAttack; rangeFeet: number; maximumSize: CreatureSize};
+export type CreatureGrapple = {id: string; holderId: string; holderName: string; escapeDc: number; canEscape: boolean};
 export type CreaturePhysicalSave = {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; dc: number;
   success: 'half' | 'none'; canTargetSource: boolean; damage: CreatureDamageDice[]};
 export type CreaturePhysicalWeb = {modifier: number; armorClass: number; hitPoints: number; escapeDc: number;
@@ -136,8 +139,10 @@ export type CreatureActionView = {
     maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
     actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean;
       healingRoll: {count: number; sides: number} | null; temporaryHitPoints?: number | null;
-      physicalAttack?: CreaturePhysicalAttack | null }[];
+      physicalAttack?: CreaturePhysicalAttack | null; grapple?: CreatureGrappleAttack | null;
+      disruptGrappledConcentration?: CreatureDamageDice[] | null }[];
   } | null;
+  grapple?: (CreatureGrappleAttack & {canUse: boolean}) | null;
   states: { id: string; label: string; active: boolean }[];
   phase: { name: string; active: boolean; used: boolean; elapsedMinutes: number; maximumMinutes: number | null;
     recovery: CreatureRecovery; summon?: { rangeFeet: number; names: string[] } | null } | null;
@@ -175,6 +180,7 @@ export type CombatParticipant = {
   dead?: boolean;
   conditions?: string[];
   webs?: CreatureWeb[];
+  grapples?: CreatureGrapple[];
   statBlock?: Record<string, unknown>;
   reference?: CreatureSeed['reference'];
   notes?: string;

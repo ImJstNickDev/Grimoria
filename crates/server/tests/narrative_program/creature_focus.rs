@@ -865,3 +865,321 @@ async fn creature_focus_keeps_instance_rules_dependencies_and_physical_responses
     assert!(participant(&ended, "Guida")["concentration"].is_null());
     assert_eq!(participant(&ended, "Allievo")["armorClass"], 10);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_grapple_results_require_the_same_holder_and_end_only_the_held_focus(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let release = installed(&db, f.campaign).await;
+    let dice = |count, sides, bonus| {
+        json!({"dice":{"count":count,"sides":sides,"bonus":bonus},
+        "type":{"target":"damage-type.phb-2014.damagetype-psychic"}})
+    };
+    let block = json!({"hitPoints":120,"armorClass":10,"abilities":{"con":14},"size":"huge",
+        "actions":[{"name":"Tentacolo","damage":[dice(1,8,8)]}],
+        "legendaryActions":[{"name":"Tentacolo"},{"name":"Spezzare concentrazione","damage":[dice(3,12,0)]}],
+        "actionEconomy":{"version":1,"grapple":{"actionIndex":0,"modifier":15,"escapeDc":18,
+            "rangeFeet":15,"maximumTargets":4,"maximumSize":"huge"},
+            "legendary":{"maximum":3,"actions":[
+                {"id":"tentacle","index":0,"cost":1,"physicalAttack":{"actionIndex":0,"modifier":15,"mode":"melee","source":"meleeWeapon"}},
+                {"id":"shatter","index":1,"cost":2,"disruptGrappledConcentration":true}]}}});
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,statBlock}',$3)
+        WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(release)
+    .bind(CREATURE)
+    .bind(block)
+    .execute(&db)
+    .await
+    .unwrap();
+    let open = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(open.status(), StatusCode::OK);
+    for player in &f.players[..2] {
+        sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,revision,build,state,evaluation)
+            VALUES($1,$2,$3,'transcription',1,'{}',$4,'{}')")
+            .bind(player.character).bind(f.campaign).bind(player.id)
+            .bind(json!({"effects":[],"hitPoints":{"current":80,"maximum":80,"temporary":0}}))
+            .execute(&db).await.unwrap();
+    }
+    let pinned = |name| {
+        json!({"name":name,"kind":"ally","group":"Draghi","quantity":1,
+        "reference":{"releaseId":release,"entryId":CREATURE,"revision":1}})
+    };
+    let ad_hoc = |name| json!({"name":name,"kind":"ally","group":"Creature","quantity":1,"maxHp":60,"armorClass":12});
+    apply(&f,&f.dm,"startEncounter", json!({"title":"Incontro sintetico", "mode":"hidden",
+        "characters":[f.players[0].character,f.players[1].character],
+        "creatures":[pinned("Drago A"),pinned("Drago B"),pinned("Drago C"),ad_hoc("Bersaglio 1"),ad_hoc("Bersaglio 2"),ad_hoc("Bersaglio 3"),ad_hoc("Bersaglio 4")]})).await;
+    let initial = snapshot(&f, &f.dm).await;
+    for (name, total) in [
+        ("Drago A", 20),
+        ("Viandante 0", 15),
+        ("Viandante 1", 12),
+        ("Bersaglio 1", 10),
+    ] {
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":participant(&initial,name)["rowId"],"total":total}),
+        )
+        .await;
+    }
+    for name in ["Viandante 0", "Viandante 1"] {
+        let owner = usize::from(name == "Viandante 1");
+        sqlx::query(
+            "INSERT INTO grimoria.character_concentrations
+            (campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+            VALUES($1,$2,$3,$4,$5,1,'2014')",
+        )
+        .bind(f.campaign)
+        .bind(f.players[owner].character)
+        .bind(Uuid::new_v4())
+        .bind(release)
+        .bind(SPELL_A)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let ready = snapshot(&f, &f.dm).await;
+    let dragon = participant(&ready, "Drago A")["id"].clone();
+    let other = participant(&ready, "Drago B")["id"].clone();
+    let victim = participant(&ready, "Viandante 0")["id"].clone();
+    let strike = |state: &Value, target: &Value, distance: u32| {
+        json!({"operation":"useGrappleAttack",
+        "participantId":dragon,"visit":participant(state,"Drago A")["creatureActions"]["visit"],
+        "physicalAttack":{"targetParticipantId":target,"natural":12,"hit":true,"damage":[12]},
+        "grapplePlacement":{"distanceFeet":distance,"targetSize":"medium"}})
+    };
+    let out_of_reach = command(&ready, "creatureAction", strike(&ready, &victim, 16));
+    assert_eq!(
+        send(&f, &f.dm, &out_of_reach).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(snapshot(&f, &f.dm).await, ready);
+    let attack = command(&ready, "creatureAction", strike(&ready, &victim, 15));
+    let response = send(&f, &f.dm, &attack).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        body(response).await
+    );
+    let after_attack = snapshot(&f, &f.dm).await;
+    let grapple = &participant(&after_attack, "Viandante 0")["grapples"][0];
+    assert_eq!(grapple["holderId"], dragon);
+    assert_eq!(grapple["escapeDc"], 18);
+    assert!(
+        !snapshot(&f, &f.players[1])
+            .await
+            .to_string()
+            .contains(grapple["id"].as_str().unwrap())
+    );
+    let player = snapshot(&f, &f.players[0]).await;
+    let illicit = player_command(
+        &player,
+        "Viandante 0",
+        "escapeCreatureGrapple",
+        json!({"participantId":victim,
+        "effectId":grapple["id"],"check":"athletics","total":18}),
+    );
+    assert_eq!(
+        send(&f, &f.players[0], &illicit).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    apply(
+        &f,
+        &f.dm,
+        "openLegendaryWindow",
+        json!({"participantId":participant(&ready,"Drago C")["id"]}),
+    )
+    .await;
+    let window = snapshot(&f, &f.dm).await;
+    let shatter = |holder: &Value, damage| {
+        command(
+            &window,
+            "creatureAction",
+            json!({"operation":"useLegendary",
+        "participantId":holder,"actionId":"shatter","windowId":window["active"]["legendaryWindow"]["id"],
+        "concentrationDisruption":{"targetParticipantId":victim,"damage":[damage]}}),
+        )
+    };
+    for (holder, amount, code) in [
+        (&other, 19, StatusCode::CONFLICT),
+        (&dragon, 37, StatusCode::BAD_REQUEST),
+    ] {
+        let rejected = send(&f, &f.dm, &shatter(holder, amount)).await;
+        assert_eq!(rejected.status(), code, "{}", body(rejected).await);
+        assert_eq!(snapshot(&f, &f.dm).await, window);
+    }
+    let exact = shatter(&dragon, 19);
+    let result = send(&f, &f.dm, &exact).await;
+    assert_eq!(result.status(), StatusCode::OK, "{}", body(result).await);
+    let receipt = body(result).await;
+    let retry = send(&f, &f.dm, &exact).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body(retry).await, receipt);
+    let current = snapshot(&f, &f.dm).await;
+    let damage = current["active"]["creatureActionDamage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["actionId"] == "shatter")
+        .unwrap();
+    assert_eq!(damage["attackSource"], "notAttack");
+    assert_eq!(damage["damage"], json!([{"type":"psychic","amount":19}]));
+    assert_eq!(damage["targetId"], victim);
+    async fn successful(response: Response) -> Value {
+        let status = response.status();
+        let result = body(response).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        result
+    }
+    let hp = format!(
+        "{}/characters/{}/hp",
+        f.base,
+        f.players[0].character.unwrap()
+    );
+    let before_damage = successful(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+    let apply_damage = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedRevision":before_damage["revision"],"expectedSessionId":before_damage["sessionId"],
+        "expectedMembershipEpoch":before_damage["membershipEpoch"],"creatureActionResultId":damage["id"],
+        "operation":{"kind":"damage","basis":"original","parts":[{"type":"psychic","amount":19}]}});
+    let applied =
+        successful(call(&f.app, &f.dm, Method::POST, &hp, Some(apply_damage.clone())).await).await;
+    assert_eq!(applied["resolution"]["after"]["current"], 61);
+    let repeated =
+        successful(call(&f.app, &f.dm, Method::POST, &hp, Some(apply_damage)).await).await;
+    assert_eq!(repeated, applied);
+    let active: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT character_id FROM grimoria.character_concentrations
+        WHERE campaign_id=$1 AND ended_at IS NULL",
+    )
+    .bind(f.campaign)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(active, vec![f.players[1].character.unwrap()]);
+    assert_eq!(
+        participant(&current, "Viandante 0")["grapples"][0]["id"],
+        grapple["id"]
+    );
+
+    apply(
+        &f,
+        &f.dm,
+        "closeLegendaryWindow",
+        json!({"windowId":window["active"]["legendaryWindow"]["id"]}),
+    )
+    .await;
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let before_escape = snapshot(&f, &f.dm).await;
+    let escape = command(
+        &before_escape,
+        "escapeCreatureGrapple",
+        json!({"participantId":victim,"effectId":grapple["id"],
+        "check":"acrobatics","total":17}),
+    );
+    let attempts = send(&f, &f.dm, &escape).await;
+    assert_eq!(
+        attempts.status(),
+        StatusCode::OK,
+        "{}",
+        body(attempts).await
+    );
+    let missed = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&missed, "Viandante 0")["grapples"][0]["id"],
+        grapple["id"]
+    );
+    assert!(
+        !participant(&missed, "Viandante 0")["economy"]["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["id"] == "action")
+            .unwrap()["available"]
+            .as_bool()
+            .unwrap()
+    );
+
+    for _ in 0..4 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let before_escape = snapshot(&f, &f.dm).await;
+    let escape = command(
+        &before_escape,
+        "escapeCreatureGrapple",
+        json!({"participantId":victim,"effectId":grapple["id"],
+        "check":"athletics","total":18}),
+    );
+    let response = send(&f, &f.dm, &escape).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        body(response).await
+    );
+    assert!(
+        participant(&snapshot(&f, &f.dm).await, "Viandante 0")
+            .get("grapples")
+            .is_none()
+    );
+
+    let dragon_row = participant(&ready, "Drago A")["rowId"].clone();
+    for (name, remains_held) in [
+        ("Bersaglio 1", true),
+        ("Bersaglio 2", true),
+        ("Bersaglio 3", true),
+        ("Bersaglio 4", true),
+        ("Viandante 0", false),
+    ] {
+        let mut now = snapshot(&f, &f.dm).await;
+        for _ in 0..4 {
+            if now["active"]["currentRow"] == dragon_row {
+                break;
+            }
+            apply(&f, &f.dm, "nextTurn", json!({})).await;
+            now = snapshot(&f, &f.dm).await;
+        }
+        assert_eq!(now["active"]["currentRow"], dragon_row);
+        let target = &participant(&now, name)["id"];
+        let hit = strike(&now, target, 12);
+        apply(&f, &f.dm, "creatureAction", hit).await;
+        let after = snapshot(&f, &f.dm).await;
+        assert_eq!(
+            participant(&after, name)["grapples"][0]["holderId"] == dragon,
+            remains_held
+        );
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let current = snapshot(&f, &f.dm).await;
+    apply(
+        &f,
+        &f.dm,
+        "creatureHp",
+        json!({"participantId":dragon,
+        "operation":{"kind":"damage","basis":"final","parts":[{"type":"force","amount":120}]}}),
+    )
+    .await;
+    let after_loss = snapshot(&f, &f.dm).await;
+    assert!(
+        participant(&current, "Bersaglio 1")
+            .get("grapples")
+            .is_some()
+    );
+    assert!(
+        ["Bersaglio 1", "Bersaglio 2", "Bersaglio 3", "Bersaglio 4"]
+            .into_iter()
+            .all(|name| participant(&after_loss, name).get("grapples").is_none())
+    );
+}
