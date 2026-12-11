@@ -27,14 +27,12 @@ pub(super) fn compatible(meta: &Meta, option: &OptionView) -> bool {
 
 /// Keep combined costs in their authoritative pools. A cost may use more than
 /// one balance, including the dedicated uses granted by a feat.
-pub(super) fn allocate(meta: &Meta, primary: Option<(Uuid, u32)>) -> Result<Vec<(Uuid, u32)>> {
+pub(super) fn allocate(meta: &Meta, reserved: &BTreeMap<Uuid, u32>) -> Result<Vec<(Uuid, u32)>> {
     let mut remaining = meta.points;
     let mut payments = Vec::new();
     for &(id, balance) in &meta.balances {
-        let reserved = primary
-            .filter(|(pool, _)| *pool == id)
-            .map_or(0, |(_, n)| u64::from(n));
-        let part = balance.saturating_sub(reserved).min(u64::from(remaining)) as u32;
+        let committed = u64::from(reserved.get(&id).copied().unwrap_or_default());
+        let part = balance.saturating_sub(committed).min(u64::from(remaining)) as u32;
         if part > 0 {
             payments.push((id, part));
             remaining -= part;

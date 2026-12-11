@@ -132,7 +132,8 @@ pub(super) async fn finish(
         return Err(stale());
     }
     let final_boundary = combat.as_ref().and_then(|w| w.casting_boundary());
-    let mut ledger = payment::apply(tx, campaign, actor, sheet, None, &choice, &plan).await?;
+    let (mut ledger, private) =
+        payment::apply(tx, campaign, actor, sheet, None, &choice, &plan).await?;
     if let Some(window) = combat.as_deref_mut() {
         let turn = window.own_cast_round().ok_or_else(stale)?;
         if snapshot["longCastStartTurn"] == json!(turn) {
@@ -150,7 +151,14 @@ pub(super) async fn finish(
     } else if recorded.is_some() {
         return Err(stale());
     }
-    sheet.revision = save(tx, campaign, character, Some(&sheet.state), None).await?;
+    sheet.revision = save(
+        tx,
+        campaign,
+        character,
+        Some(&sheet.state),
+        private.as_ref(),
+    )
+    .await?;
     if plan.option.concentration {
         let duration = concentration::rounds(&plan.option.duration).map(|rounds| {
             combat.as_ref().map_or_else(

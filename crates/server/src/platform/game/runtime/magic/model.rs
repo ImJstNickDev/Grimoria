@@ -1,3 +1,4 @@
+use super::target_usage;
 use grimoria_compendium::{
     builder::EntryRef,
     magic::{Edition, Roll},
@@ -53,6 +54,7 @@ pub(super) struct Attestations {
     pub armor_training: bool,
     pub sequence_complete: bool,
     pub no_casting_ability: bool,
+    pub tracked_creature_present: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -111,6 +113,15 @@ pub(super) struct Selection {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) struct ResourceCost {
+    pub resource_id: Uuid,
+    pub name: String,
+    pub cost: u32,
+    pub remaining: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct OptionView {
     pub spell: EntryRef,
     pub spell_name: String,
@@ -128,6 +139,8 @@ pub(super) struct OptionView {
     pub consume_item: bool,
     pub remaining: Option<u64>,
     pub available: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_costs: Vec<ResourceCost>,
     pub armor_training: Option<bool>,
     pub ability: Option<String>,
     pub save_dc: Option<i32>,
@@ -154,11 +167,25 @@ pub(super) struct OptionView {
     pub component_exceptions: Vec<String>,
     pub target_limit: Option<Value>,
     pub target_scope: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_usage: Option<target_usage::Rule>,
     pub requires_no_casting_ability_attestation: bool,
     pub compatible_metamagic: Vec<EntryRef>,
 }
 
 impl OptionView {
+    pub(super) fn costs(&self) -> impl Iterator<Item = (Uuid, u32)> + '_ {
+        self.resource_id
+            .map(|id| (id, self.cost))
+            .into_iter()
+            .chain(
+                self.additional_costs
+                    .iter()
+                    .map(|row| (row.resource_id, row.cost)),
+            )
+            .filter(|(_, cost)| *cost > 0)
+    }
+
     pub fn matches(&self, chosen: &Selection) -> bool {
         self.source == chosen.source
             && self.spell == chosen.spell

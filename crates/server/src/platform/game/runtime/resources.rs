@@ -76,6 +76,14 @@ impl Pool {
         self
     }
 
+    pub(super) fn has_source(&self, source: &EntryRef) -> bool {
+        self.sources.contains(source)
+    }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub(super) fn derives_from(&self, source: &SheetReference) -> bool {
         self.key.as_deref() == Some(source.entry_id.as_str())
             && self

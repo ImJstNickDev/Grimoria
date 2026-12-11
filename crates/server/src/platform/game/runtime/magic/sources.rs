@@ -254,6 +254,7 @@ pub(super) struct Options {
     pub form: CastingForm,
     pub rows: Vec<OptionView>,
     pub targets: Vec<Value>,
+    pub tracked_targets: Vec<crate::platform::combat::TrackedCastingTarget>,
     pub metamagic: Vec<alternatives::Meta>,
     pub materials: Vec<Value>,
     pub materials_required: bool,
@@ -444,6 +445,7 @@ pub(super) async fn options(
                 cost: u32::from(pool.is_some()),
                 remaining: pool.map(|p| p.current),
                 available: pool.is_none_or(|p| p.current > 0),
+                additional_costs: Vec::new(),
                 meta_profile: Default::default(),
                 effective_level: rank,
                 applies_effect: false,
@@ -471,6 +473,7 @@ pub(super) async fn options(
                 target_limit: None,
                 requires_no_casting_ability_attestation: false,
                 target_scope: None,
+                target_usage: None,
                 compatible_metamagic: Vec::new(),
             };
             rows.extend(option.with_casting_times(&data["castingAlternatives"]));
@@ -636,6 +639,13 @@ pub(super) async fn options(
     if let Some(window) = combat {
         targets.extend(window.casting_targets(actor, sheet.character_id));
     }
+    let tracked_targets =
+        if combat.is_none() && actor.is_dm && rows.iter().any(|row| row.target_usage.is_some()) {
+            crate::platform::combat::tracked_casting_targets(tx, campaign).await?
+        } else {
+            Vec::new()
+        };
+    targets.extend(tracked_targets.iter().map(|row| row.projection()));
     let material = &data["components"]["material"];
     let materials_required = material.get("item").is_some();
     let mut parts = materials::InventoryMaterials {
@@ -661,6 +671,7 @@ pub(super) async fn options(
         form,
         rows,
         targets,
+        tracked_targets,
         materials,
         metamagic,
         materials_required,

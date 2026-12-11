@@ -11,7 +11,7 @@ export type CastTarget =
   | {kind: 'person' | 'creature'; id: string}
   | {kind: 'description' | 'area'; text: string};
 
-export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: string};
+export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: string; tracked?: boolean; encounterName?: string};
 type ResultTarget = {kind: CastTarget['kind']; id?: string; name: string};
 type Turn = {encounterId: string; participantId: string; actionRevision: number};
 export type MaterialTiming = 'effectEnd' | 'laterUse' | 'sequenceCompletion';
@@ -47,6 +47,8 @@ export type CastOption = {
   castingTimeVariant?: number;
   requiresNoCastingAbilityAttestation?: boolean;
   cost: number; consumeItem: boolean; remaining: number | null; available: boolean;
+  additionalCosts?: {resourceId: string; name: string; cost: number; remaining: number}[];
+  targetUsage?: {creatureTypes: string[]};
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
   damageProfile?: DamageRoll[];
   damageUpcast?: {components: number[]; additionalDice: number};
@@ -77,7 +79,7 @@ export type Attestations = {
   voice: boolean; hands: boolean; material: boolean; ritualTime: boolean; tableTurn: boolean;
   wildShape?: boolean; occupiedByWeaponOrShield?: boolean; toolProficiency?: boolean; ownFocusWork?: boolean;
   castingTime?: boolean; armorTraining?: boolean; sequenceComplete?: boolean;
-  noCastingAbility?: boolean;
+  noCastingAbility?: boolean; trackedCreaturePresent?: boolean;
 };
 
 export type CastSelection = {

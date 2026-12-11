@@ -332,3 +332,59 @@ pub(super) fn reset_returning_creature(
         .remove("lastObservedHealth");
     Ok(())
 }
+
+#[derive(sqlx::FromRow)]
+pub(in crate::platform) struct TrackedCastingTarget {
+    pub id: Uuid,
+    pub presentation_id: Uuid,
+    pub creature_type: String,
+    name: String,
+    encounter_name: String,
+}
+
+impl TrackedCastingTarget {
+    pub(in crate::platform) fn projection(&self) -> Value {
+        json!({"kind":"creature","id":self.presentation_id,"name":self.name,
+            "tracked":true,"encounterName":self.encounter_name})
+    }
+}
+
+/// The Dungeon Master may identify a previously recorded creature outside initiative.
+/// Prefer the last recorded state for individuals returned to successive encounters.
+pub(in crate::platform) async fn tracked_casting_targets(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+) -> Result<Vec<TrackedCastingTarget>> {
+    Ok(sqlx::query_as(
+        "WITH individuals AS (
+           SELECT e.ended_at, e.state->>'title' AS encounter_name, p.value AS individual
+           FROM grimoria.combat_encounters e
+           CROSS JOIN LATERAL jsonb_array_elements(e.state->'participants') p
+           WHERE e.campaign_id=$1 AND e.ended_at IS NOT NULL
+           UNION ALL
+           SELECT e.ended_at, e.state->>'title', s.state
+           FROM grimoria.combat_encounters e
+           JOIN grimoria.combat_creature_suspensions s ON s.encounter_id=e.id
+           WHERE e.campaign_id=$1 AND e.ended_at IS NOT NULL
+         ), last_seen AS (
+           SELECT DISTINCT ON (individual->>'id') individual, encounter_name
+           FROM individuals WHERE individual->>'kind' <> 'character'
+           ORDER BY individual->>'id', ended_at DESC
+         )
+         SELECT (individual->>'id')::uuid AS id,
+           (individual->>'presentationId')::uuid AS presentation_id,
+           individual #>> '{statBlock,type}' AS creature_type,
+           individual->>'name' AS name, encounter_name
+         FROM last_seen WHERE individual ? 'presentationId'
+           AND individual #>> '{statBlock,type}' IS NOT NULL
+           AND individual->'dead' IS DISTINCT FROM 'true'::jsonb
+           AND (individual->>'summonId' IS NULL OR EXISTS (
+               SELECT 1 FROM grimoria.combat_summons s
+               WHERE s.id=(individual->>'summonId')::uuid AND s.campaign_id=$1 AND s.ended_at IS NULL
+           ))
+         ORDER BY lower(individual->>'name'), encounter_name, id",
+    )
+    .bind(campaign)
+    .fetch_all(&mut **tx)
+    .await?)
+}

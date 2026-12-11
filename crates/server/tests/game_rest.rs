@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 #[path = "game_rest/class_recovery.rs"]
 mod class_recovery;
+#[path = "game_rest/invocation_casting.rs"]
+mod invocation_casting;
 #[path = "game_rest/qualified.rs"]
 mod qualified;
 #[path = "game_rest/resource_recovery.rs"]

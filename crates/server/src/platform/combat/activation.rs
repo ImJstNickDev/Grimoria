@@ -229,6 +229,22 @@ impl AbilityCombat {
             .collect()
     }
 
+    pub(in crate::platform) fn casting_creature_identity(
+        &self,
+        alias: Uuid,
+    ) -> Option<(Uuid, &str)> {
+        let original = self.encounter.enc.participants.iter().find(|p| {
+            p["kind"] != "character"
+                && p["dead"] != true
+                && suppression::present(p)
+                && (uid(p, "id") == Some(alias) || uid(p, "presentationId") == Some(alias))
+        })?;
+        Some((
+            uid(original, "id")?,
+            original.pointer("/statBlock/type")?.as_str()?,
+        ))
+    }
+
     pub(in crate::platform) async fn spell_payment(
         &mut self,
         tx: &mut Tx<'_>,

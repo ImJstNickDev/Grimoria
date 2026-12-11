@@ -33,6 +33,8 @@
   }
   const costs = $derived([
     spell.cost ? `${spell.cost} ${resourceName(spell.cost)}` : '',
+    ...(spell.additionalCosts ?? []).map(row => `${row.cost} · ${row.name}`),
+    spell.targetUsage ? '1 uso per creatura' : '',
     preview.metamagic ? `${magicPoints(preview.metamagic.points)} di metamagia` : '',
     spell.consumeItem ? 'Consuma l’oggetto' : '',
     preview.materialCost ? `Consuma ${preview.materialCost.quantity} ${preview.materialCost.quantity === 1 ? 'componente' : 'componenti'}` : '',
@@ -158,6 +160,9 @@
           <span>Costo{balance != null ? ' e saldo' : ''}</span>
           <strong>{costs || (preview.payment ? 'Disponibilità del turno da verificare' : preview.deferredMaterial ? 'Nessun consumo immediato' : 'Nessuna risorsa consumata')}</strong>
           {#if balance != null}<small>{balance} {resourceName(balance)} dopo il lancio</small>{/if}
+          {#each spell.additionalCosts ?? [] as row (row.resourceId)}
+            <small>{row.name} · {Math.max(0, row.remaining - row.cost)} dopo il lancio</small>
+          {/each}
           {#if preview.deferredMaterial}
             {@const deferred = preview.deferredMaterial}
             <small>{deferred.quantity} {deferred.quantity === 1 ? 'componente' : 'componenti'} {materialTiming[deferred.timing]}</small>

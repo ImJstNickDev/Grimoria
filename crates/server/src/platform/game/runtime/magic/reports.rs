@@ -238,7 +238,9 @@ pub(super) async fn reroll(
         total += i64::from(change.value) - i64::from(die.value);
         die.value = change.value;
     }
-    let costs = metamagic::allocate(&meta, None)?.into_iter().collect();
+    let costs = metamagic::allocate(&meta, &BTreeMap::new())?
+        .into_iter()
+        .collect();
     let access = sheet.playable(tx).await?;
     let rights = policy::effective(tx, campaign, actor, &access).await?;
     payment::spend(tx, campaign, actor, sheet, &rights, &costs).await?;

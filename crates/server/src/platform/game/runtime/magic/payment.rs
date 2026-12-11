@@ -8,24 +8,24 @@ pub(super) async fn apply(
     combat: Option<&mut AbilityCombat>,
     choice: &Selection,
     plan: &preview::Preview,
-) -> Result<Value> {
+) -> Result<(Value, Option<PrivateState>)> {
     let character = sheet.character_id;
     let access = sheet.playable(tx).await?;
     let permissions = policy::effective(tx, campaign, actor, &access).await?;
-    let mut costs = BTreeMap::<Uuid, u32>::new();
-    if plan.option.cost > 0 {
-        costs.insert(
-            plan.option.resource_id.ok_or_else(Problem::internal)?,
-            plan.option.cost,
-        );
+    if plan.option.resource_id.is_none() && plan.option.cost > 0 {
+        return Err(Problem::internal());
     }
-    for &(id, amount) in &plan.extra_cost {
-        let cost = costs.entry(id).or_default();
-        *cost = cost.checked_add(amount).ok_or_else(|| {
-            Problem::conflict("Il costo complessivo supera il limite della riserva.")
-        })?;
-    }
+    let costs = totals(plan.option.costs().chain(plan.extra_cost.iter().copied()))?;
     let mut ledger = spend(tx, campaign, actor, sheet, &permissions, &costs).await?;
+    let private = if let Some(debit) = &plan.target_debit {
+        if !permissions.runtime[&RuntimeAction::SpendResource] {
+            return Err(Problem::forbidden());
+        }
+        ledger.push(json!({"kind":"targetUse","remaining":0}));
+        Some(target_usage::spend(tx, character, debit).await?)
+    } else {
+        None
+    };
     let mut quantities = BTreeMap::new();
     if plan.option.consume_item {
         quantities.insert(plan.option.item_id.ok_or_else(Problem::internal)?, 1);
@@ -52,7 +52,20 @@ pub(super) async fn apply(
             .await?;
         ledger.push(json!({"kind":"turn","payment":payment}));
     }
-    Ok(json!(ledger))
+    Ok((json!(ledger), private))
+}
+
+pub(super) fn totals(
+    payments: impl IntoIterator<Item = (Uuid, u32)>,
+) -> Result<BTreeMap<Uuid, u32>> {
+    let mut costs = BTreeMap::<Uuid, u32>::new();
+    for (id, amount) in payments {
+        let cost = costs.entry(id).or_default();
+        *cost = cost.checked_add(amount).ok_or_else(|| {
+            Problem::conflict("Il costo complessivo supera il limite della riserva.")
+        })?;
+    }
+    Ok(costs)
 }
 
 pub(super) async fn spend(

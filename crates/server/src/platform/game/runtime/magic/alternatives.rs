@@ -130,6 +130,8 @@ pub(super) struct Alternative {
     uses_item: bool,
     point_cost: u32,
     rank_cost_limit: Option<(u32, u32)>,
+    pact_class: Option<EntryRef>,
+    target_usage: Option<target_usage::Rule>,
 }
 
 fn grant_choice_id(character: Uuid, group: &str) -> Uuid {
@@ -366,13 +368,15 @@ pub(super) async fn available(
                     uses_item: edge.definition["consumeItem"] == true,
                     point_cost: 0,
                     rank_cost_limit: None,
+                    pact_class: None,
+                    target_usage: None,
                 });
             }
         } else if let Some(src) = acquired
             .iter()
             .find(|p| p.release_id == edge.release_id && p.entry_id == edge.entry_id)
         {
-            let class_level = if edge.definition.get("class").is_some() {
+            let class = if edge.definition.get("class").is_some() {
                 let expected_entry = edge
                     .definition
                     .pointer("/class/target")
@@ -385,16 +389,14 @@ pub(super) async fn available(
                 }) else {
                     continue;
                 };
-                let Some(&level) = class_levels
-                    .get(&resources::entry_reference(class))
-                    .filter(|n| **n <= 20)
-                else {
-                    continue;
-                };
-                Some(level)
+                Some(resources::entry_reference(class))
             } else {
                 None
             };
+            let class_level = class.as_ref().and_then(|r| class_levels.get(r)).copied();
+            if class.is_some() && class_level.is_none_or(|n| n > 20) {
+                continue;
+            }
             let required_level = edge.definition["minLevel"].as_u64().unwrap_or(u64::MAX);
             if class_level.map_or(character_level, u64::from) < required_level {
                 continue;
@@ -411,6 +413,22 @@ pub(super) async fn available(
                     _ => continue,
                 },
             };
+            let pact_class = if edge.definition["slotPayment"] == "pact" {
+                let (Some(class), Some((_, _))) = (class, pool) else {
+                    continue;
+                };
+                Some(class)
+            } else {
+                None
+            };
+            let target_usage = edge
+                .definition
+                .get("targetUsage")
+                .map(|rule| {
+                    serde_json::from_value::<target_usage::Rule>(rule.clone())
+                        .map_err(|_| Problem::internal())
+                })
+                .transpose()?;
             let rank_cost_limit = if let Some(declared) = edge.definition.get("scaling") {
                 let (Some(level), Ok(scaling)) = (
                     class_level,
@@ -470,6 +488,8 @@ pub(super) async fn available(
                     uses_item: false,
                     point_cost,
                     rank_cost_limit,
+                    pact_class: pact_class.clone(),
+                    target_usage: target_usage.clone(),
                 });
             }
         }
@@ -525,6 +545,17 @@ impl Alternative {
                         + (level - lo) as u64
                             * self.detail["chargesPerLevel"].as_u64().unwrap_or(0);
                     (Mode::Item, level, self.pool, charge as u32)
+                })
+                .collect();
+        }
+        if let Some(class) = &self.pact_class {
+            return pools
+                .iter()
+                .filter(|p| p.kind == "pactSlot" && p.has_source(class))
+                .filter_map(|p| {
+                    p.slot_level
+                        .filter(|&level| level >= base && base > 0)
+                        .map(|level| (Mode::Pact, level, Some((p.id, p.current)), 1))
                 })
                 .collect();
         }
@@ -600,6 +631,21 @@ impl Alternative {
         let bonus = modifier.zip(value("proficiency.bonus")).map(|(a, b)| a + b);
         let edition = serde_json::from_value(self.detail["edition"].clone())
             .map_err(|_| Problem::internal())?;
+        let additional_costs = self
+            .pact_class
+            .as_ref()
+            .and(self.pool)
+            .and_then(|(id, remaining)| {
+                let pool = pools.iter().find(|p| p.id == id)?;
+                Some(ResourceCost {
+                    resource_id: id,
+                    remaining,
+                    name: pool.name().to_owned(),
+                    cost: self.point_cost,
+                })
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
         Ok(self
             .modes(base, pools)
             .into_iter()
@@ -638,7 +684,11 @@ impl Alternative {
                     casting_time_variant: None,
                     cost,
                     remaining: pool.map(|p| p.1),
-                    available: pool.is_none_or(|p| p.1 >= u64::from(cost)),
+                    available: pool.is_none_or(|p| p.1 >= u64::from(cost))
+                        && additional_costs
+                            .iter()
+                            .all(|row| row.remaining >= u64::from(row.cost)),
+                    additional_costs: additional_costs.clone(),
                     consume_item: self.uses_item,
                     meta_profile: Default::default(),
                     effective_level: level,
@@ -673,6 +723,7 @@ impl Alternative {
                     requires_no_casting_ability_attestation: false,
                     target_scope: (granted_benefits && self.detail["targetScope"] == "self")
                         .then_some("self"),
+                    target_usage: self.target_usage.clone(),
                     compatible_metamagic: Vec::new(),
                 };
                 if fixed_time.is_some() {

@@ -555,6 +555,7 @@ pub(super) fn begin_attested(
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
             private.slot_recovery_uses.long_rest();
+            private.target_cast_uses.clear();
             let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
             let healing_blocked = prevents_healing
                 || (recovery.no_long_rest_healing_or_exhaustion && before.exhaustion.is_some());
@@ -633,6 +634,7 @@ pub(super) fn preview(
         portent: private.portent.clone(),
         favorites: Default::default(),
         action_surge_used: private.action_surge_used,
+        target_cast_uses: Default::default(),
     };
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;

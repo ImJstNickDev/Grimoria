@@ -112,7 +112,15 @@
   const attestCastingTime = $derived(activeOption?.requiresCastingTimeAttestation);
   const attestArmorTraining = $derived(activeOption?.armorTraining === null);
   const attestNoCastingAbility = $derived(chosen?.requiresNoCastingAbilityAttestation === true);
-  const targetRows = $derived(options?.targets ?? []);
+  const limitedTarget = $derived(Boolean(chosen?.targetUsage));
+  const targetRows = $derived((options?.targets ?? []).filter(row => limitedTarget ? row.kind === 'creature' : !row.tracked));
+  const trackedTarget = $derived(limitedTarget && markedTargets.some(target => target.kind === 'creature'
+    && targetRows.some(row => row.tracked && row.id === target.id)));
+  function targetLabel(row: (typeof targetRows)[number]) {
+    const sameName = targetRows.filter(target => target.name === row.name && target.encounterName === row.encounterName);
+    const disambiguator = sameName.length > 1 ? ` · ${sameName.indexOf(row) + 1}` : '';
+    return `${row.name}${row.encounterName ? ` · ${row.encounterName}` : ''}${disambiguator}`;
+  }
   const castingCheck = $derived(preview?.castingCheck);
   const castingCheckReady = $derived(!castingCheck || (Number.isInteger(castingDie) && castingDie! >= 1 && castingDie! <= castingCheck.sides));
   const mightReplaceConcentration = $derived(Boolean(preview?.replacesConcentration
@@ -120,6 +128,7 @@
   const longReplacementConfirmed = $derived(mightReplaceConcentration ? replaceConcentration : replaceForLongCast);
   const selectedTargets = $derived.by<CastTarget[]>(() => {
     if (fixedSelfTarget) return [{kind: 'self'}];
+    if (limitedTarget) return markedTargets.filter(target => target.kind === 'creature').slice(-1);
     const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
     const value = described.trim();
     return kind && value ? [...markedTargets, {kind, text: value}] : [...markedTargets];
@@ -173,6 +182,7 @@
         armorTraining: attestations.armorTraining || undefined,
         sequenceComplete: attestations.sequenceComplete || undefined,
         noCastingAbility: attestNoCastingAbility ? attestations.noCastingAbility || undefined : undefined,
+        trackedCreaturePresent: trackedTarget ? attestations.trackedCreaturePresent || undefined : undefined,
       },
       focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
       materialId: !usesMaterialParts && component.startsWith('material/') ? component.slice(9) : undefined,
@@ -197,7 +207,7 @@
     materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
-      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false};
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false, trackedCreaturePresent: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -218,7 +228,7 @@
     materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
-      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false};
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false, trackedCreaturePresent: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -348,7 +358,8 @@
     } else {
       const row = targetRows.find(target => `${target.kind}/${target.id}` === value);
       if (row && !markedTargets.some(target => 'id' in target && target.id === row.id)) {
-        markedTargets = [...markedTargets, {kind: row.kind, id: row.id}];
+        markedTargets = [...(limitedTarget ? [] : markedTargets), {kind: row.kind, id: row.id}];
+        attestations.trackedCreaturePresent = false;
       }
     }
     targetSelector = '';
@@ -356,7 +367,9 @@
 
   function targetCaption(target: CastTarget) {
     if ('text' in target) return target.text;
-    return 'id' in target ? targetRows.find(row => row.id === target.id)?.name ?? 'Bersaglio selezionato' : 'Sé stesso';
+    if (!('id' in target)) return 'Sé stesso';
+    const row = targetRows.find(row => row.id === target.id);
+    return row ? targetLabel(row) : 'Bersaglio selezionato';
   }
 
   function sameSelection(stored: CastSelection, chosen: CastSelection) {
@@ -364,7 +377,7 @@
       JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
         Boolean(value.consumeOptionalMaterial), (value.materialParts ?? []).map(part => [part.index, part.itemId ?? null, Boolean(part.attested)]),
         (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork',
-          'castingTime', 'armorTraining', 'sequenceComplete', 'noCastingAbility'] as const)
+          'castingTime', 'armorTraining', 'sequenceComplete', 'noCastingAbility', 'trackedCreaturePresent'] as const)
           .map(key => Boolean(value.attestations[key])),
         value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
         value.metaChoices?.fromDamage ?? null, value.metaChoices?.toDamage ?? null,
@@ -774,24 +787,28 @@
         {#if fixedSelfTarget}
           <p class="support">Bersaglio · <strong>Te stesso</strong></p>
         {:else}
-          <label><span>{perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'} <span class="optional">(facoltativi)</span></span>
+          <label><span>{limitedTarget ? 'Creatura bersaglio' : perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'}
+            {#if !limitedTarget}<span class="optional">(facoltativi)</span>{/if}</span>
             <select aria-label="Bersagli" bind:this={targetControl} value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
-              <option value="">Seleziona o descrivi</option>
-              {#if !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
+              <option value="">{limitedTarget ? 'Scegli una creatura' : 'Seleziona o descrivi'}</option>
+              {#if !limitedTarget && !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
               {#each targetRows as target (target.kind + target.id)}
-                <option value={target.kind + '/' + target.id}>{target.name}</option>
+                <option value={target.kind + '/' + target.id}>{targetLabel(target)}</option>
               {/each}
-              <option value="description">Descrivi un bersaglio</option>
-              {#if !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
+              {#if !limitedTarget}<option value="description">Descrivi un bersaglio</option>{/if}
+              {#if !limitedTarget && !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
             </select>
           </label>
           {#if perRecipientMaterial}<p class="support">Il lanciatore è già incluso fra i destinatari.</p>{/if}
-          {#if targetSelector === 'description' || targetSelector === 'area'}
+          {#if trackedTarget}
+            <label class="check"><input type="checkbox" bind:checked={attestations.trackedCreaturePresent} /> Confermo che questa creatura è presente nella scena.</label>
+          {/if}
+          {#if !limitedTarget && (targetSelector === 'description' || targetSelector === 'area')}
             <label>{targetSelector === 'area' ? 'Punto o area' : 'Bersaglio descritto'}
               <input type="text" maxlength="500" bind:value={described} placeholder={targetSelector === 'area' ? 'Per esempio, davanti al portone' : 'Per esempio, l’alleata sulla soglia'} />
             </label>
           {/if}
-          {#if (targetSelector === 'description' || targetSelector === 'area') && described.trim()}
+          {#if !limitedTarget && (targetSelector === 'description' || targetSelector === 'area') && described.trim()}
             {@const candidate = {kind:targetSelector, text:described.trim()} as CastTarget}
             <button type="button" class="shell-button shell-plain target-add"
               onclick={() => {

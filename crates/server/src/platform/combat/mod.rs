@@ -8,6 +8,7 @@ pub(in crate::platform) mod effect_saves;
 pub(in crate::platform) mod help;
 mod initiative;
 mod library;
+pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
 mod projection;
 mod rules;

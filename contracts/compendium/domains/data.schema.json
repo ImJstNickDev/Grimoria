@@ -7296,6 +7296,20 @@
         "castWithSlots": {
           "type": "boolean"
         },
+        "slotPayment": {"const": "pact"},
+        "targetUsage": {
+          "type": "object",
+          "properties": {
+            "creatureTypes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"enum": ["aberration", "beast", "celestial", "construct", "dragon", "elemental", "fey", "fiend", "giant", "humanoid", "monstrosity", "ooze", "plant", "undead"]}
+            }
+          },
+          "required": ["creatureTypes"],
+          "additionalProperties": false
+        },
         "freeComponents": {
           "enum": [
             "normal",
@@ -7335,6 +7349,23 @@
       ],
       "allOf": [
         {"oneOf":[{"required":["target"]},{"required":["targetChoice"]}]},
+        {
+          "if": {"required": ["slotPayment"]},
+          "then": {
+            "required": ["class", "resource"],
+            "properties": {
+              "castWithSlots": {"const": false},
+              "freeComponents": {"const": "normal"},
+              "freeConcentration": {"const": "normal"}
+            },
+            "not": {"anyOf": [{"required": ["freeLevel"]}, {"required": ["ritualOnly"]},
+              {"required": ["alwaysPrepared"]}, {"required": ["scaling"]}, {"required": ["targetScope"]}]}
+          }
+        },
+        {
+          "if": {"required": ["targetUsage"]},
+          "then": {"not": {"required": ["targetScope"]}}
+        },
         {
           "if": {"required": ["alwaysPrepared"]},
           "then": {"properties": {"edition": {"const": "2024"}}, "not": {"required": ["ritualOnly"]}}

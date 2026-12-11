@@ -19,6 +19,7 @@ mod recipients;
 mod reports;
 pub(super) mod sentient;
 mod sources;
+mod target_usage;
 pub(super) use sources::has_nonitem_spell;
 
 use super::*;
@@ -531,7 +532,7 @@ async fn command(
                             r["id"] == id.to_string() && r["extraUnspent"].as_u64().unwrap_or(0) > 0
                         })
                     });
-                    let paid = payment::apply(
+                    let (paid, private) = payment::apply(
                         &mut tx,
                         campaign,
                         &actor,
@@ -541,8 +542,14 @@ async fn command(
                         &plan,
                     )
                     .await?;
-                    sheet.revision =
-                        save(&mut tx, campaign, character, Some(&sheet.state), None).await?;
+                    sheet.revision = save(
+                        &mut tx,
+                        campaign,
+                        character,
+                        Some(&sheet.state),
+                        private.as_ref(),
+                    )
+                    .await?;
                     let focus_started = if starts_concentration {
                         concentration::replace(
                             &mut tx,

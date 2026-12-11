@@ -82,6 +82,7 @@ struct PrivateState {
     portent: Vec<u8>,
     favorites: BTreeSet<String>,
     action_surge_used: u32,
+    target_cast_uses: BTreeMap<String, BTreeSet<Uuid>>,
 }
 
 impl PrivateState {

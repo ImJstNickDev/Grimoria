@@ -7,6 +7,7 @@ pub(super) struct Preview {
     pub core_edition: Edition,
     pub release: Uuid,
     pub extra_cost: Vec<(Uuid, u32)>,
+    pub target_debit: Option<target_usage::Debit>,
     pub save_advantage: bool,
     pub material_costs: BTreeMap<Uuid, i64>,
     pub turn: Option<(Uuid, i32, TurnCast)>,
@@ -127,7 +128,7 @@ pub(super) async fn evaluate(
             opts.character_level,
             &mut missing,
         )?;
-        match metamagic::allocate(meta, option.resource_id.map(|id| (id, option.cost))) {
+        match metamagic::allocate(meta, &payment::totals(option.costs())?) {
             Ok(payments) => extra_cost = payments,
             Err(_) => missing.push("Punti insufficienti per la metamagia."),
         }
@@ -172,7 +173,7 @@ pub(super) async fn evaluate(
     }
     if option.target_scope == Some("self") && selection.targets.as_slice() != [Target::Caster] {
         return Err(Problem::bad(
-            "Questa fonte consente il lancio solo su chi porta l’oggetto.",
+            "Questa fonte consente il lancio solo su sé stessi.",
         ));
     }
     let limit = option.target_limit.as_ref();
@@ -213,7 +214,11 @@ pub(super) async fn evaluate(
                 };
                 opts.targets
                     .iter()
-                    .find(|r| r["kind"] == kind && r["id"] == id.to_string())
+                    .find(|r| {
+                        r["kind"] == kind
+                            && r["id"] == id.to_string()
+                            && (option.target_usage.is_some() || r["tracked"] != true)
+                    })
                     .cloned()
                     .ok_or_else(Problem::missing)?
             }
@@ -231,6 +236,16 @@ pub(super) async fn evaluate(
         };
         targets.push(row);
     }
+    let target_debit = target_usage::preview(
+        tx,
+        sheet,
+        combat.as_deref(),
+        &option,
+        selection,
+        &opts.tracked_targets,
+        &mut missing,
+    )
+    .await?;
     let beast = match opts.form {
         CastingForm::AcquiredBeast(_) => true,
         CastingForm::Ordinary => selection.attestations.wild_shape,
@@ -476,6 +491,7 @@ pub(super) async fn evaluate(
         core_edition,
         option,
         extra_cost,
+        target_debit,
         save_advantage,
         release: opts.spell_release,
         material_costs,
