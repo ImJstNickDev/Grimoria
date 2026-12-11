@@ -81,9 +81,11 @@
 
   $effect(() => {
     void rollsRevision;
-    if (untrack(() => encounter.participants.some(row => row.creatureActions?.retaliationCanUseMeleeHit))) {
-      void session.refresh(true);
-    }
+    untrack(() => {
+      if (encounter.participants.some(row => row.creatureActions?.retaliationCanUseMeleeHit)) {
+        void session.refresh(true);
+      }
+    });
   });
 
   $effect(() => {
