@@ -97,6 +97,12 @@
       "registry": "semantic-tags.v1.json",
       "owner": "Inventory"
     },
+    "weaponProfile": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/weaponProfile",
+      "owner": "Inventory",
+      "documentation": "../compendium/README.md"
+    },
     "weaponBonusAllocation": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/weaponBonusAllocation",
