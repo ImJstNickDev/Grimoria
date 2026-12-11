@@ -297,6 +297,29 @@ mod tests {
     }
 
     #[test]
+    fn alpha_four_groups_use_their_cleaned_catalog_definitions() {
+        let version = "1.6.0-alpha.4";
+        let dmg = "official.dmg";
+        assert!(
+            EquipmentRule::for_entry(dmg, version, "magic-item.dmg.dragon-scale-mail", 9).is_none()
+        );
+        assert!(
+            EquipmentRule::for_entry(
+                "official.fizban",
+                version,
+                "magic-item.fizban.scaled-ornament",
+                2
+            )
+            .is_none()
+        );
+        assert!(
+            EquipmentRule::for_entry(dmg, version, "magic-item.dmg.defender", 9)
+                .unwrap()
+                .catalog_only()
+        );
+    }
+
+    #[test]
     fn deferred_contributions_leave_other_item_data_intact() {
         let cases = [
             (

@@ -39,6 +39,13 @@ static PARITY_ALPHA_3_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::ne
     .expect("validated Rules Parity alpha.3 adapter bindings")
 });
 
+static PARITY_ALPHA_4_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.4.json"
+    ))
+    .expect("validated Rules Parity alpha.4 adapter bindings")
+});
+
 static EQUIPMENT_ALPHA_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.1.json"
@@ -60,6 +67,13 @@ static EQUIPMENT_ALPHA_3_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock:
     .expect("validated alpha.3 equipment errata bindings")
 });
 
+static EQUIPMENT_ALPHA_4_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.4.json"
+    ))
+    .expect("validated alpha.4 equipment errata bindings")
+});
+
 pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option<i32> {
     let bindings = match version {
         "1.3.0" => return Some(revision),
@@ -68,6 +82,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.1" => &PARITY_ALPHA_1_BINDINGS,
         "1.6.0-alpha.2" => &PARITY_ALPHA_2_BINDINGS,
         "1.6.0-alpha.3" => &PARITY_ALPHA_3_BINDINGS,
+        "1.6.0-alpha.4" => &PARITY_ALPHA_4_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -79,6 +94,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         "1.6.0-alpha.1" => &EQUIPMENT_ALPHA_1_BINDINGS,
         "1.6.0-alpha.2" => &EQUIPMENT_ALPHA_2_BINDINGS,
         "1.6.0-alpha.3" => &EQUIPMENT_ALPHA_3_BINDINGS,
+        "1.6.0-alpha.4" => &EQUIPMENT_ALPHA_4_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -145,6 +161,8 @@ mod tests {
         assert_eq!(revision(edition, "1.6.0-alpha.1", haste, 6), Some(3));
         assert_eq!(revision(edition, "1.6.0-alpha.1", haste, 5), None);
         assert_eq!(revision(edition, "1.6.0-alpha.4", haste, 6), None);
+        assert_eq!(revision(edition, "1.6.0-alpha.4", haste, 9), Some(3));
+        assert_eq!(revision(edition, "1.6.0-alpha.5", haste, 9), None);
         assert_eq!(revision(edition, "1.6.0", haste, 6), None);
         assert_eq!(revision("unverified.phb", "1.6.0-alpha.1", haste, 6), None);
         let classic = "official.phb-2014";
