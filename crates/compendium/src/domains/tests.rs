@@ -208,3 +208,53 @@ fn creature_token_assets_must_be_safe_paths_declared_in_this_release() {
             .any(|e| e.code == "domain_value" && e.path == field)
     );
 }
+
+#[test]
+fn charge_recovery_and_last_use_are_bounded_by_the_physical_die() {
+    let charges = json!({"maximum":9,"recharge":"dawn","recoveryRoll":{"count":1,"sides":4,"bonus":-1},
+                          "lastUse":{"effect":"disableCharges","roll":{"sides":20,"equals":1}}});
+    assert!(validate_data("magic-item", &json!({"charges":charges}), "/data").is_empty());
+    for (field, value) in [
+        ("/recoveryRoll/bonus", json!(-2)),
+        ("/lastUse/roll/equals", json!(21)),
+        ("/recharge", json!("short-rest")),
+    ] {
+        let mut bad = charges.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        invalid("magic-item", &json!({"charges":bad}));
+    }
+    let mut conflicting = charges;
+    conflicting["amount"] = json!(1);
+    invalid("magic-item", &json!({"charges":conflicting}));
+}
+
+#[test]
+fn creature_action_profiles_resolve_indices_and_identities_within_the_pinned_block() {
+    let pack = atlas();
+    let mut data = pack
+        .entries
+        .iter()
+        .find(|e| e.kind == "creature")
+        .unwrap()
+        .data
+        .clone();
+    let block = &mut data["statBlock"];
+    let catalog_action = block["actions"][0].clone();
+    block["legendaryActions"] = json!([catalog_action]);
+    block["actionEconomy"] = json!({"version":1,"recharge":[{"id":"echo","section":"actions","index":0,"minimum":5}],
+                                    "legendary":{"maximum":3,"lairMaximum":4,"actions":[{"id":"step","index":0,"cost":2}]}});
+    let errors = validate_data("creature", &data, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (field, value) in [
+        ("/legendary/lairMaximum", json!(1)),
+        ("/legendary/actions/0/cost", json!(4)),
+        ("/recharge/0/index", json!(255)),
+        ("/legendary/actions/0/id", json!("echo")),
+    ] {
+        let mut bad = data.clone();
+        *bad["statBlock"]["actionEconomy"]
+            .pointer_mut(field)
+            .unwrap() = value;
+        invalid("creature", &bad);
+    }
+}

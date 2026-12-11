@@ -1,0 +1,73 @@
+//! Cross-field invariants for the typed inventory and creature profiles.
+use serde_json::Value;
+use std::collections::HashSet;
+
+pub(super) fn charges(charges: &Value, root: &str, report: &mut impl FnMut(String, &str)) {
+    if let Some(roll) = charges.get("recoveryRoll")
+        && roll["count"]
+            .as_i64()
+            .zip(roll["bonus"].as_i64())
+            .is_some_and(|(count, bonus)| count + bonus < 0)
+    {
+        report(
+            format!("{root}/charges/recoveryRoll/bonus"),
+            "Il risultato minimo del recupero deve essere almeno zero.",
+        );
+    }
+    if let Some(roll) = charges.pointer("/lastUse/roll")
+        && roll["equals"].as_u64() > roll["sides"].as_u64()
+    {
+        report(
+            format!("{root}/charges/lastUse/roll/equals"),
+            "La faccia richiesta deve esistere sul dado.",
+        );
+    }
+}
+
+pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(String, &str)) {
+    let Some(economy) = block.get("actionEconomy") else {
+        return;
+    };
+    let mut ids = HashSet::new();
+    let mut positions = HashSet::new();
+    let base = format!("{root}/statBlock/actionEconomy");
+    for (group, actions) in [
+        ("recharge", &economy["recharge"]),
+        ("legendary/actions", &economy["legendary"]["actions"]),
+    ] {
+        for (i, action) in actions.as_array().into_iter().flatten().enumerate() {
+            let path = format!("{base}/{group}/{i}");
+            if !ids.insert(action["id"].as_str()) {
+                report(
+                    format!("{path}/id"),
+                    "Identificatore di capacità duplicato nel profilo.",
+                );
+            }
+            let section = action["section"].as_str().unwrap_or("legendaryActions");
+            let index = action["index"].as_u64().unwrap_or_default() as usize;
+            if block[section].get(index).is_none() || !positions.insert((section, index)) {
+                report(
+                    format!("{path}/index"),
+                    "Il riferimento deve identificare una sola capacità nella sezione indicata.",
+                );
+            }
+            if group == "legendary/actions"
+                && action["cost"].as_u64() > economy["legendary"]["maximum"].as_u64()
+            {
+                report(
+                    format!("{path}/cost"),
+                    "Il costo supera la capienza del partecipante.",
+                );
+            }
+        }
+    }
+    let legendary = &economy["legendary"];
+    if let Some(lair) = legendary.get("lairMaximum")
+        && lair.as_u64() < legendary["maximum"].as_u64()
+    {
+        report(
+            format!("{base}/legendary/lairMaximum"),
+            "Il massimo nella tana deve essere almeno pari a quello ordinario.",
+        );
+    }
+}

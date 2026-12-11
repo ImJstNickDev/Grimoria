@@ -4,6 +4,265 @@
   "title": "Compendium v1 category data",
   "$comment": "Select the definition named by the entry kind. Content IDs used in mechanics always occupy a target property. Distances are in feet. The VTT projection is an explicit allowlist.",
   "$defs": {
+    "slotRecovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "class": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "class"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ]
+        },
+        "maxSlotLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "cadence": {
+          "enum": [
+            "gameDay",
+            "longRest"
+          ]
+        },
+        "attestation": {
+          "enum": [
+            "studiedSpellbook",
+            "meditated"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "class",
+        "maxSlotLevel",
+        "cadence"
+      ]
+    },
+    "magicSuppression": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ongoingEffects": {"enum": ["spell", "spellAndOtherMagic"]},
+        "blocksMagicAction": {
+          "type": "boolean"
+        },
+        "suppressesSummons": {
+          "type": "boolean"
+        },
+        "artifactOrDeityExemption": {
+          "enum": [
+            "spell",
+            "spellAndOtherMagic"
+          ]
+        }
+      },
+      "required": [
+        "ongoingEffects",
+        "blocksMagicAction",
+        "suppressesSummons",
+        "artifactOrDeityExemption"
+      ]
+    },
+    "chargeDie": {
+      "enum": [
+        3,
+        4,
+        6,
+        8,
+        10,
+        12,
+        20,
+        100
+      ]
+    },
+    "chargeRecoveryRoll": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "sides": {
+          "$ref": "#/$defs/chargeDie"
+        },
+        "bonus": {
+          "type": "integer",
+          "minimum": -99,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "count",
+        "sides",
+        "bonus"
+      ]
+    },
+    "chargeLastUse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "effect": {
+          "enum": [
+            "destroy",
+            "disableCharges",
+            "table"
+          ]
+        },
+        "roll": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sides": {
+              "$ref": "#/$defs/chargeDie"
+            },
+            "equals": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "sides",
+            "equals"
+          ]
+        }
+      },
+      "required": [
+        "effect"
+      ]
+    },
+    "creatureActionEconomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "recharge": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              },
+              "section": {
+                "enum": [
+                  "actions",
+                  "bonusActions",
+                  "reactions",
+                  "traits"
+                ]
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minimum": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6
+              }
+            },
+            "required": [
+              "id",
+              "section",
+              "index",
+              "minimum"
+            ]
+          }
+        },
+        "legendary": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maximum": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "lairMaximum": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "actions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "cost": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "oncePerTurnCycle": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "index",
+                  "cost"
+                ]
+              }
+            }
+          },
+          "required": [
+            "maximum",
+            "actions"
+          ]
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "recharge"
+          ]
+        },
+        {
+          "required": [
+            "legendary"
+          ]
+        }
+      ]
+    },
     "ability": {
       "type": "string",
       "enum": [
@@ -912,6 +1171,9 @@
         "cantrips": {
           "$ref": "#/$defs/spellcastingProgression"
         },
+        "fixedCantrips": {
+          "$ref": "#/$defs/spellcasting/properties/list/properties/entries"
+        },
         "prepared": {
           "$ref": "#/$defs/spellcastingProgression"
         },
@@ -1034,6 +1296,34 @@
         "knownReplacement": {
           "const": true
         },
+        "knownRepertoire": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schools"],
+          "properties": {
+            "schools": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["abjuration", "conjuration", "divination", "enchantment", "evocation", "illusion", "necromancy", "transmutation"]
+              }
+            },
+            "unrestricted": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["level", "count"],
+                "properties": {
+                  "level": {"type": "integer", "minimum": 1, "maximum": 20},
+                  "count": {"type": "integer", "minimum": 1, "maximum": 20}
+                }
+              }
+            }
+          }
+        },
         "preparedFormula": {
           "type": "object",
           "additionalProperties": false,
@@ -1067,6 +1357,8 @@
         "knownReplacement": [
           "known"
         ],
+        "knownRepertoire": ["known", "slots", "list"],
+        "fixedCantrips": ["cantrips"],
         "preparedFormula": [
           "ability",
           "slots",
@@ -1625,6 +1917,9 @@
     "feature": {
       "type": "object",
       "properties": {
+        "slotRecovery": {
+          "$ref": "#/$defs/slotRecovery"
+        },
         "prerequisites": {
           "type": "array",
           "items": {
@@ -3203,6 +3498,9 @@
     "spell": {
       "type": "object",
       "properties": {
+        "magicSuppression": {
+          "$ref": "#/$defs/magicSuppression"
+        },
         "level": {
           "type": "integer",
           "minimum": 0,
@@ -3445,6 +3743,12 @@
     "charges": {
       "type": "object",
       "properties": {
+        "lastUse": {
+          "$ref": "#/$defs/chargeLastUse"
+        },
+        "recoveryRoll": {
+          "$ref": "#/$defs/chargeRecoveryRoll"
+        },
         "maximum": {
           "type": "integer",
           "minimum": 1
@@ -3463,6 +3767,12 @@
         "amount": {
           "type": "integer",
           "minimum": 1
+        }
+      },
+      "dependentSchemas": {
+        "recoveryRoll": {
+          "properties": {"recharge": {"enum": ["dawn", "daily"]}},
+          "not": {"required": ["amount"]}
         }
       },
       "additionalProperties": false,
@@ -4151,6 +4461,9 @@
     "statBlock": {
       "type": "object",
       "properties": {
+        "actionEconomy": {
+          "$ref": "#/$defs/creatureActionEconomy"
+        },
         "type": {
           "type": "string",
           "minLength": 1

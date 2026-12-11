@@ -10,6 +10,9 @@ use serde_json::Value;
 
 use crate::{Entry, ValidationError};
 
+#[path = "domains/operational.rs"]
+mod operational;
+
 pub const KINDS: &[&str] = &[
     "class",
     "subclass",
@@ -328,6 +331,8 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
     let mut report = |path: String, message: &str| {
         errors.push(ValidationError::new(path, "domain_value", message));
     };
+    operational::charges(&data["charges"], root, &mut report);
+    operational::action_economy(&data["statBlock"], root, &mut report);
     if let Some(asset) = data.pointer("/vtt/tokenAsset").and_then(Value::as_str)
         && !crate::archive::is_asset_path(asset)
     {
