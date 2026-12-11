@@ -148,6 +148,9 @@ class ParameterizedQualificationTests(unittest.TestCase):
         self.assertEqual(self.result()["level"], "L4")
         self.trace["frames"][1]["request"]["query"]["physicalTotal"] = "4"
         self.assertEqual(self.result()["level"], "L3")
+        self.trace["frames"][1]["request"]["query"] = actual.copy()
+        self.case["captures"][1]["query"] = None
+        self.assertEqual(self.result()["level"], "L3")
 
     def test_interaction_requires_an_actual_check_and_an_exact_reference(self):
         self.obligation["interactions"] = ["foundry.interaction"]

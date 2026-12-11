@@ -183,7 +183,7 @@ def path_matches(path, template):
 
 
 def query_matches(query, expected):
-    return (query.keys() == expected.keys()
+    return (isinstance(expected, dict) and query.keys() == expected.keys()
             and all(isinstance(value, str) and (re.fullmatch(r"[a-zA-Z0-9._-]+", value)
                                                  if expected[key] == "{id}" else value == expected[key])
                     for key, value in query.items()))
