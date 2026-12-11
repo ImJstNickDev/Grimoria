@@ -27,7 +27,8 @@ async fn setup(db: PgPool) -> Table {
             "translations":{"en":{"name":"Air Crown","description":"Synthetic example."}},"relations":[],
             "data":{"attunement":true,"timedItemEffect":{"version":1,"timing":"action","presence":"worn",
                 "durationRounds":10,"whileEquipped":true,"dismissible":true,"endsOnIncapacitated":true,"flySpeed":60,
-                "defenses":[{"kind":"resistance","damageType":"slashing"}]}}},
+                "defenses":[{"kind":"resistance","damageType":"slashing"}],
+                "conditionCleansing":{"timing":"bonusAction","rangeFeet":10,"allowSelf":false,"conditions":["poisoned"]}}}},
             {"id":MANTLE,"kind":"magic-item","source":"timed-gear","revision":1,"visibility":"public",
             "translations":{"en":{"name":"Frost Mantle","description":"Synthetic example."}},"relations":[],
             "data":{"attunement":true,"timedItemEffect":{"version":1,"timing":"bonusAction","presence":"worn",
@@ -542,5 +543,189 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
             .into_iter()
             .flatten()
             .any(|condition| condition == "poisoned")
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn item_cleansing_removes_only_the_selected_standalone_condition(db: PgPool) {
+    let table = setup(db).await;
+    let item = grant(&table, &reference(CROWN)).await;
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"equip","itemId":item,"equipped":true}),
+        )
+        .await;
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"attune","itemId":item,"attuned":true,
+        "overrideReason":"Sintonia in prova isolata"}),
+        )
+        .await;
+    combat(&table,"startEncounter",json!({"title":"Purificazione sintetica","characters":[table.first.character,table.second.character],
+        "creatures":[{"name":"Creatura sintetica","kind":"enemy","maxHp":24,"quantity":1}]})).await;
+    let view = combat_view(&table).await;
+    let participants = view["active"]["participants"].as_array().unwrap();
+    let pc = |member: &Member| {
+        participants
+            .iter()
+            .find(|row| row["characterId"] == json!(member.character))
+            .unwrap()["id"]
+            .clone()
+    };
+    let source = pc(&table.first);
+    let target = pc(&table.second);
+    let creature = participants
+        .iter()
+        .find(|row| row["kind"] == "enemy")
+        .unwrap()["id"]
+        .clone();
+    let add = async |participant: &Value, name: &str, condition: Option<&str>, modifiers: Value| {
+        combat(&table,"condition",json!({"participantId":participant,"operation":"apply",
+            "effect":{"name":name,"description":"","concentration":false,"condition":condition,"modifiers":modifiers}})).await;
+    };
+    add(&target, "Veleno A", Some("poisoned"), json!([])).await;
+    add(&target, "Veleno B", Some("poisoned"), json!([])).await;
+    add(
+        &target,
+        "Veleno e velocità",
+        Some("poisoned"),
+        json!([{"kind":"walk","amount":5}]),
+    )
+    .await;
+    add(&target, "Fascino", Some("charmed"), json!([])).await;
+    add(&target, "Malattia narrata", None, json!([])).await;
+    add(
+        &creature,
+        "Veleno della creatura",
+        Some("poisoned"),
+        json!([]),
+    )
+    .await;
+    for row in view["active"]["rows"].as_array().unwrap() {
+        let total = if row["members"].as_array().unwrap().contains(&source) {
+            20
+        } else {
+            10
+        };
+        combat(
+            &table,
+            "initiative",
+            json!({"rowId":row["id"],"total":total}),
+        )
+        .await;
+    }
+    combat(&table, "startTurns", json!({})).await;
+    let view = combat_view(&table).await;
+    assert_eq!(view["active"]["itemConditionCleansing"], json!([]));
+    let turn = gear(&table, &table.first, &item).await["expectedTurn"].clone();
+    table
+        .ok(&table.dm, &table.first, use_effect(&item, "worn", &turn))
+        .await;
+    let view = combat_view(&table).await;
+    let profile = &view["active"]["itemConditionCleansing"][0];
+    assert_eq!(
+        profile["profile"],
+        json!({"timing":"bonusAction","rangeFeet":10,"allowSelf":false,"conditions":["poisoned"],"diseaseAtTable":false})
+    );
+    let member = |view: &Value, id: &Value| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .unwrap()
+            .clone()
+    };
+    let target_view = member(&view, &target);
+    let effect = |name| {
+        target_view["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(effect("Veleno A")["cleansableCondition"], "poisoned");
+    assert!(effect("Veleno e velocità")["cleansableCondition"].is_null());
+    let input = |name, distance| {
+        json!({"participantId":source,"itemId":item,"itemRevision":profile["itemRevision"],
+        "targetId":target,"effectId":effect(name)["id"],"expectedSheetRevision":target_view["sheetRevision"],
+        "presence":"worn","distanceFeet":distance,"visibleTarget":true})
+    };
+    for (payload, status) in [
+        (input("Veleno A", 11), StatusCode::BAD_REQUEST),
+        (input("Veleno e velocità", 10), StatusCode::CONFLICT),
+        (input("Fascino", 10), StatusCode::CONFLICT),
+        (input("Malattia narrata", 10), StatusCode::CONFLICT),
+    ] {
+        assert_eq!(
+            combat_command(&table, "cleanseItemCondition", payload)
+                .await
+                .0,
+            status
+        );
+    }
+    let mut stale = input("Veleno A", 10);
+    stale["expectedSheetRevision"] = json!(1);
+    assert_eq!(
+        combat_command(&table, "cleanseItemCondition", stale)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let mut disease = input("Veleno A", 10);
+    disease["disease"] = json!("Malattia narrata");
+    assert_eq!(
+        combat_command(&table, "cleanseItemCondition", disease)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let before = combat_view(&table).await;
+    assert_eq!(
+        before["active"]["itemConditionCleansing"][0]["itemId"],
+        item
+    );
+    combat(&table, "cleanseItemCondition", input("Veleno A", 10)).await;
+    let cleared = combat_view(&table).await;
+    let target_now = member(&cleared, &target);
+    let labels: Vec<_> = target_now["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["name"].as_str())
+        .collect();
+    assert!(!labels.contains(&"Veleno A"));
+    assert!(
+        labels.contains(&"Veleno B")
+            && labels.contains(&"Veleno e velocità")
+            && labels.contains(&"Malattia narrata")
+    );
+    assert_eq!(cleared["active"]["itemConditionCleansing"], json!([]));
+    assert_eq!(
+        combat_command(&table, "cleanseItemCondition", input("Veleno B", 10))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (status, public) = table
+        .request(&table.second, Method::GET, "combat", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert!(public["active"].get("itemConditionCleansing").is_none());
+    for _ in 0..3 {
+        combat(&table, "nextTurn", json!({})).await;
+    }
+    let member_now = member(&combat_view(&table).await, &creature);
+    combat(&table,"cleanseItemCondition",json!({"participantId":source,"itemId":item,"itemRevision":profile["itemRevision"],
+        "targetId":creature,"effectId":member_now["effects"][0]["id"],"presence":"worn","distanceFeet":10,"visibleTarget":true})).await;
+    assert_eq!(
+        member(&combat_view(&table).await, &creature)["effects"],
+        json!([])
     );
 }

@@ -68,6 +68,10 @@ Se il profilo attivo dell’esemplare abilita un **Attacco sostitutivo**, Il Dun
 
 Un personaggio riceve il tiro salvezza fisico in RTDungeon. Per una creatura Il Dungeon Master registra il totale nel dettaglio dell’attacco. Inserisce i danni fisici secondo i dadi indicati dalla fonte. La CD e il profilo registrati all’apertura governano il risultato anche se cambiano le statistiche del portatore. Il risultato compare nel dettaglio del bersaglio per l’applicazione autorizzata dei danni ai PF. Se il fallimento applica una condizione, Combat verifica l’immunità del bersaglio. La rimozione di un partecipante o la conclusione dell’incontro ritira le richieste in attesa.
 
+## Rimozione di condizioni da oggetto
+
+Con la proprietà attiva, Il Dungeon Master apre **Scegli una condizione** dal dettaglio del portatore. Seleziona un bersaglio a portata e l’istanza rimovibile, quindi attesta la distanza e la visibilità al tavolo. Grimoria spende l’azione prevista e termina quella sola istanza. Gli effetti che combinano la condizione con altre conseguenze richiedono una decisione al tavolo. Quando la fonte consente di curare una malattia, Il Dungeon Master ne risolve la cura al tavolo e registra l’azione in Combattimento.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.

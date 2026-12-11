@@ -35,6 +35,19 @@ pub(super) struct GrantedCondition {
     pub(super) edition: Edition,
 }
 
+impl Lifecycle {
+    pub(super) fn condition_only(&self) -> bool {
+        self.condition.is_some()
+            && self.armor_class.is_none()
+            && self.on_end.is_none()
+            && self.physical_roll_bonus.is_none()
+            && self.casting_restriction.is_none()
+            && self.recovery_restriction.is_none()
+            && self.whole_target_inside.is_none()
+            && !self.prevent_healing
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SaveEnd {

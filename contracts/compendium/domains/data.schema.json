@@ -6838,15 +6838,31 @@
           }
         },
         "flySpeed": {"type": "integer", "minimum": 5, "maximum": 120, "multipleOf": 5},
-        "attackReplacement": {"$ref": "#/$defs/timedItemAttackReplacement"}
+        "attackReplacement": {"$ref": "#/$defs/timedItemAttackReplacement"},
+        "conditionCleansing": {"$ref": "#/$defs/timedItemConditionCleansing"}
       },
       "required": ["version", "timing", "presence", "durationRounds"],
-      "anyOf": [{"required": ["defenses"]}, {"required": ["flySpeed"]}, {"required": ["attackReplacement"]}],
+      "anyOf": [{"required": ["defenses"]}, {"required": ["flySpeed"]}, {"required": ["attackReplacement"]}, {"required": ["conditionCleansing"]}],
       "dependentSchemas": {"attackReplacement": {
+        "properties": {"presence": {"enum": ["held", "worn"]}, "whileEquipped": {"const": true}},
+        "required": ["whileEquipped"]
+      }, "conditionCleansing": {
         "properties": {"presence": {"enum": ["held", "worn"]}, "whileEquipped": {"const": true}},
         "required": ["whileEquipped"]
       }},
       "additionalProperties": false
+    },
+    "timedItemConditionCleansing": {
+      "type": "object",
+      "properties": {
+        "timing": {"enum": ["action", "bonusAction"]},
+        "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "allowSelf": {"type": "boolean"},
+        "conditions": {"type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"enum": ["blinded", "charmed", "deafened", "poisoned"]}},
+        "diseaseAtTable": {"type": "boolean"}
+      },
+      "required": ["timing", "rangeFeet", "allowSelf", "conditions"], "additionalProperties": false
     },
     "timedItemAttackReplacement": {
       "type": "object",

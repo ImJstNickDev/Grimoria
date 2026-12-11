@@ -104,6 +104,9 @@ pub(super) async fn apply(
         "resolveItemAttackReplacement" => {
             detail = item_attack_replacement::resolve(tx, scope, s, p.clone()).await?;
         }
+        "cleanseItemCondition" => {
+            detail = item_cleansing::apply(tx, scope, s, p.clone()).await?;
+        }
         "escapeCreatureWeb" | "damageCreatureWeb" => {
             detail = webs::command(tx, scope, s, kind, p.clone()).await?;
         }

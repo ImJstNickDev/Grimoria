@@ -1,6 +1,6 @@
 use grimoria_compendium::rules::{
     Truth,
-    timed_items::{AttackReplacement, Definition, Presence, Timing},
+    timed_items::{AttackReplacement, ConditionCleansing, Definition, Presence, Timing},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -49,16 +49,28 @@ pub(in crate::platform) fn attack_replacement(
     item: &Item,
     state: &Value,
 ) -> Result<Option<(Uuid, Presence, AttackReplacement)>> {
-    let rule = definition(item)
-        .and_then(|profile| Some((profile.presence, profile.attack_replacement?)))
-        .filter(|_| {
-            item.quantity == 1
-                && item.runtime["equipped"] == true
-                && (!attunement_required(&item.definition) || item.runtime["attuned"] == true)
-        });
+    Ok(active_profile(item, state)?
+        .and_then(|(id, profile)| Some((id, profile.presence, profile.attack_replacement?))))
+}
+
+pub(in crate::platform) fn condition_cleansing(
+    item: &Item,
+    state: &Value,
+) -> Result<Option<(Uuid, Presence, ConditionCleansing)>> {
+    Ok(active_profile(item, state)?
+        .and_then(|(id, profile)| Some((id, profile.presence, profile.condition_cleansing?))))
+}
+
+fn active_profile(item: &Item, state: &Value) -> Result<Option<(Uuid, Definition)>> {
+    let rule = definition(item).filter(|profile| {
+        (profile.attack_replacement.is_some() || profile.condition_cleansing.is_some())
+            && item.quantity == 1
+            && item.runtime["equipped"] == true
+            && (!attunement_required(&item.definition) || item.runtime["attuned"] == true)
+    });
     Ok(match rule {
-        Some((presence, rule)) => {
-            effects::timed_items::usable(state, item.id)?.map(|effect| (effect, presence, rule))
+        Some(profile) => {
+            effects::timed_items::usable(state, item.id)?.map(|effect| (effect, profile))
         }
         None => None,
     })

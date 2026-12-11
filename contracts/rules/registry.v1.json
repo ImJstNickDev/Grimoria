@@ -206,6 +206,14 @@
       "integrationTests": ["item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequences"],
       "owner": "Inventory, Combat and RTDungeon"
     },
+    "timedItemConditionCleansing": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/timedItemConditionCleansing",
+      "actor": "dungeonMaster",
+      "requires": ["activeItemEffect", "availableDeclaredAction", "attestedVisibleTarget", "independentlyRemovableCondition"],
+      "disease": "table",
+      "owner": "Inventory, Combat and Effects"
+    },
     "removesItemCurses": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/removesItemCurses",

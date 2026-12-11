@@ -107,6 +107,26 @@ impl FailedCondition {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConditionCleansing {
+    pub timing: Timing,
+    pub range_feet: u16,
+    pub allow_self: bool,
+    pub conditions: BTreeSet<CleansableCondition>,
+    #[serde(default)]
+    pub disease_at_table: bool,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CleansableCondition {
+    Blinded,
+    Charmed,
+    Deafened,
+    Poisoned,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Definition {
     pub version: u8,
     pub timing: Timing,
@@ -122,6 +142,7 @@ pub struct Definition {
     pub defenses: Vec<Defense>,
     pub fly_speed: Option<u16>,
     pub attack_replacement: Option<AttackReplacement>,
+    pub condition_cleansing: Option<ConditionCleansing>,
 }
 
 impl Definition {
@@ -131,11 +152,15 @@ impl Definition {
             && (!self.while_equipped || self.presence != Presence::Touch)
             && (self.fly_speed.is_some()
                 || !self.defenses.is_empty()
-                || self.attack_replacement.is_some())
+                || self.attack_replacement.is_some()
+                || self.condition_cleansing.is_some())
             && self
                 .attack_replacement
                 .as_ref()
                 .is_none_or(|attack| attack.valid() && self.while_equipped)
+            && self.condition_cleansing.as_ref().is_none_or(|cleansing| {
+                self.while_equipped && cleansing.range_feet > 0 && !cleansing.conditions.is_empty()
+            })
             && self
                 .fly_speed
                 .is_none_or(|feet| (5..=120).contains(&feet) && feet % 5 == 0)

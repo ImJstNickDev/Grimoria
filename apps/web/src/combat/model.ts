@@ -51,7 +51,9 @@ export type EffectDuration = {
   roundsRemaining: number;
   anchorParticipantId?: string;
 };
+export type CleansableCondition = 'blinded' | 'charmed' | 'deafened' | 'poisoned';
 export type CombatEffect = {
+  cleansableCondition?: CleansableCondition | null;
   id: string;
   name: string;
   description: string;
@@ -220,6 +222,10 @@ export type ItemReplacementPending = {
   saveAbility: ReplacementSaveAbility; successDamage: 'half' | 'none'; damage: CreaturePhysicalSave['damage'];
   rollId: string | null; recordPhysicalSave: boolean; recordedSaveSucceeded: boolean | null;
 };
+export type ItemConditionCleansing = {
+  participantId: string; itemId: string; itemRevision: number; name: string; presence: 'held' | 'worn';
+  profile: { timing: 'action' | 'bonusAction'; rangeFeet: number; allowSelf: boolean; conditions: CleansableCondition[]; diseaseAtTable: boolean };
+};
 export type Encounter = {
   id: string;
   title: string;
@@ -245,6 +251,7 @@ export type Encounter = {
   hitReactions?: CreatureHitReaction[];
   retaliationAttackRolls?: RetaliationAttackRoll[];
   itemAttackReplacements?: { available: ItemReplacementSource[]; pending: ItemReplacementPending[] } | null;
+  itemConditionCleansing?: ItemConditionCleansing[];
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

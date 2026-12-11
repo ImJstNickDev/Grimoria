@@ -16,6 +16,8 @@ pub(crate) struct Tags {
 
 pub(crate) struct Effects(Vec<Effect>);
 
+use grimoria_compendium::rules::timed_items::CleansableCondition;
+
 pub(crate) enum Edit {
     Apply(Value),
     ApplyTimed(Value, Duration),
@@ -23,6 +25,31 @@ pub(crate) enum Edit {
     Anchor(Uuid, Duration),
     Resume(Uuid, Uuid, Uuid, Option<Uuid>),
     End(Uuid),
+    Cleanse(Uuid, BTreeSet<CleansableCondition>),
+}
+
+fn cleansable_condition(effect: &Effect) -> Option<CleansableCondition> {
+    if effect.item_curse.is_some()
+        || effect.item_control.is_some()
+        || effect.exhaustion.is_some()
+        || effect.timed_item.is_some()
+        || effect.definition.is_some()
+        || !effect.declared_modifiers.is_empty()
+        || effect.suppression_source
+        || effect
+            .lifecycle
+            .as_ref()
+            .is_some_and(|rule| !rule.condition_only())
+    {
+        return None;
+    }
+    match effect.rule()?.condition()? {
+        Condition::Blinded => Some(CleansableCondition::Blinded),
+        Condition::Charmed => Some(CleansableCondition::Charmed),
+        Condition::Deafened => Some(CleansableCondition::Deafened),
+        Condition::Poisoned => Some(CleansableCondition::Poisoned),
+        _ => None,
+    }
 }
 
 impl Edit {
@@ -397,6 +424,9 @@ impl Effects {
                     if row.antimagic_area_immune {
                         view["antimagicAreaImmune"] = json!(true);
                     }
+                    if !view["condition"].is_null() {
+                        view["cleansableCondition"] = json!(cleansable_condition(row));
+                    }
                 }
                 view
             })
@@ -426,7 +456,11 @@ impl Effects {
         let affected = match edit {
             Edit::Apply(input) => return self.apply_declared(input, None),
             Edit::ApplyTimed(input, duration) => return self.apply_declared(input, Some(duration)),
-            Edit::Correct(id, _) | Edit::Anchor(id, _) | Edit::Resume(id, ..) | Edit::End(id) => id,
+            Edit::Correct(id, _)
+            | Edit::Anchor(id, _)
+            | Edit::Resume(id, ..)
+            | Edit::End(id)
+            | Edit::Cleanse(id, _) => id,
         };
         let index = self
             .0
@@ -436,6 +470,14 @@ impl Effects {
         let current = &mut self.0[index];
         item_curse::protect(current)?;
         current.protect_summon_resistance()?;
+        if let Edit::Cleanse(_, conditions) = &edit
+            && !cleansable_condition(current)
+                .is_some_and(|condition| conditions.contains(&condition))
+        {
+            return Err(Problem::conflict(
+                "Questa condizione non può essere rimossa dalla proprietà selezionata.",
+            ));
+        }
         let previous = Some(current.clone());
         let kind = match edit {
             Edit::Correct(_, input) => {
@@ -478,7 +520,7 @@ impl Effects {
                     .resume(encounter, anchor, character)?;
                 "character.effect_resumed"
             }
-            Edit::End(_) => {
+            Edit::End(_) | Edit::Cleanse(..) => {
                 if current.exhaustion.is_some() {
                     return Err(Problem::bad(
                         "Termina l’Esaurimento dalla scheda del personaggio.",

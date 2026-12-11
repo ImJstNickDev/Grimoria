@@ -78,7 +78,11 @@ fn save_dc(runtime: &CombatRuntime, ability: Ability) -> Option<i32> {
     (1..=40).contains(&dc).then_some(dc)
 }
 
-async fn item_available(tx: &mut Tx<'_>, scope: &Scope<'_>, item: &Item) -> Result<bool> {
+pub(super) async fn item_available(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    item: &Item,
+) -> Result<bool> {
     Ok(
         inventory::definition_visible(tx, scope.campaign, scope.actor, item).await?
             && inventory::has_property_access(
@@ -93,7 +97,7 @@ async fn item_available(tx: &mut Tx<'_>, scope: &Scope<'_>, item: &Item) -> Resu
     )
 }
 
-fn target_present(stored: &Stored, id: Uuid) -> Result<&Value> {
+pub(super) fn target_present(stored: &Stored, id: Uuid) -> Result<&Value> {
     let target = stored.enc.participant(id)?;
     if !suppression::present(target) || target["dead"] == true {
         return Err(Problem::conflict(

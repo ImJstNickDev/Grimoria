@@ -12,6 +12,7 @@ pub(in crate::platform) mod help;
 pub(in crate::platform) mod hit_reactions;
 mod initiative;
 mod item_attack_replacement;
+mod item_cleansing;
 mod library;
 pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
@@ -401,6 +402,7 @@ async fn command(
             | "resolveDamageReaction"
             | "prepareItemAttackReplacement"
             | "resolveItemAttackReplacement"
+            | "cleanseItemCondition"
     ) || creature_focus::is_command(&c.kind)
     {
         game::concentration::lock(&mut tx, campaign).await?;
@@ -412,7 +414,11 @@ async fn command(
         game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     } else if matches!(
         c.kind.as_str(),
-        "startTurns" | "nextTurn" | "skipTurn" | "prepareItemAttackReplacement"
+        "startTurns"
+            | "nextTurn"
+            | "skipTurn"
+            | "prepareItemAttackReplacement"
+            | "cleanseItemCondition"
     ) {
         game::inventory::lock_campaign(&mut tx, campaign, false).await?;
     }

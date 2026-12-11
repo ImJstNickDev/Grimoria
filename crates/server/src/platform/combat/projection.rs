@@ -344,8 +344,13 @@ pub(super) async fn read(
         } else {
             Value::Null
         };
+        let item_cleansing = if include_mechanics && ctx.running {
+            super::item_cleansing::projection(tx, scope, &ctx, &ps).await?
+        } else {
+            Vec::new()
+        };
         return Ok(
-            json!({"itemAttackReplacements":item_attack_replacements,"hitReactions":hit_reactions,"retaliations":retaliations,"retaliationAttackRolls":unapplied_hits,"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources,"creatureActionDamage":creature_action_damage}),
+            json!({"itemAttackReplacements":item_attack_replacements,"itemConditionCleansing":item_cleansing,"hitReactions":hit_reactions,"retaliations":retaliations,"retaliationAttackRolls":unapplied_hits,"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources,"creatureActionDamage":creature_action_damage}),
         );
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;
