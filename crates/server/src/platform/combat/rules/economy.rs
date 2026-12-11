@@ -91,6 +91,88 @@ mod tests {
     }
 
     #[test]
+    fn an_ability_uses_its_own_pool_and_can_claim_a_recorded_payment_once() {
+        let tags = Tags::default();
+        let window = Window {
+            running: true,
+            own_turn: true,
+            playable: true,
+            speed: 30,
+            speed_without_effects: 30,
+            tags: &tags,
+            surge: None,
+            bonus_options: &[],
+        };
+        let actor = Uuid::new_v4();
+        let mut economy = Economy::default();
+        for pool in ["action", "bonusAction", "reaction"] {
+            let (preview, _) = economy
+                .payment(
+                    actor,
+                    pool,
+                    None,
+                    2,
+                    &window,
+                    false,
+                    PaymentPurpose::Ability,
+                )
+                .unwrap();
+            assert_eq!(preview["available"], true);
+        }
+        for pool in ["actionSurge", "movement", "haste"] {
+            assert!(
+                economy
+                    .payment(actor, pool, None, 2, &window, true, PaymentPurpose::Ability)
+                    .is_err()
+            );
+        }
+        let receipt = Uuid::new_v4();
+        economy.used.insert("action".into(), 1);
+        economy.record_payment("action", Some(receipt), 2);
+        for (pool, frontier) in [("reaction", 2), ("action", 3)] {
+            assert!(
+                economy
+                    .payment(
+                        actor,
+                        pool,
+                        Some(receipt),
+                        frontier,
+                        &window,
+                        true,
+                        PaymentPurpose::Ability
+                    )
+                    .is_err()
+            );
+        }
+        let (payment, _) = economy
+            .payment(
+                actor,
+                "action",
+                Some(receipt),
+                2,
+                &window,
+                true,
+                PaymentPurpose::Ability,
+            )
+            .unwrap();
+        assert_eq!(payment["associatedCommandId"], json!(receipt));
+        assert_eq!(economy.used.get("action"), Some(&1));
+        assert!(
+            economy
+                .payment(
+                    actor,
+                    "action",
+                    Some(receipt),
+                    2,
+                    &window,
+                    true,
+                    PaymentPurpose::Ability
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
     fn an_out_of_turn_reaction_stays_spent_until_its_own_start() {
         let mut economy = Economy::default();
         let tags = Tags::default();
