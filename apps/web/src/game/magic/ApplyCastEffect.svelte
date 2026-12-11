@@ -4,6 +4,7 @@
   import { uncertainHitPointResult } from '../hp-api';
   import { referenceKey } from '../../builder/api';
   import { reductionTargets } from '../runtime/effect-model';
+  import ChangeCastForms from './ChangeCastForms.svelte';
   import { applyCastEffect, readCastEffectOptions, readCastForms, type CastEffectOptions, type CastEffectRecipient, type CastForm } from './api';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
@@ -13,6 +14,7 @@
   let wholeTargetInside = $state(false);
   let willing = $state(false);
   let eligible = $state(false);
+  let seen = $state(false);
   let temporaryChoice = $state<'keep' | 'replace' | ''>('');
   let query = $state('');
   let forms = $state<CastForm[]>([]);
@@ -37,8 +39,9 @@
     && (!chooseRemedy || !!remedyKind)
     && (!(removesCurse || restoresReduction) || targetTouched)
     && (!restoresReduction || (!!reduction && (!reduction.attestEquivalent || !!equivalenceNote.trim())))
-    && (!view?.requiredOutcome || outcomeFor === recipientId(target) || (view.permitsWilling && willing))
+    && (view?.requiredOutcome === 'willing' ? willing : !view?.requiredOutcome || outcomeFor === recipientId(target) || (view.permitsWilling && willing))
     && (!view?.requiresForm || (!!form && (!view.requiresShapechangerAttestation || eligible)
+      && (!view.requiresSeenForm || seen)
       && (!view.offersTemporaryChoice || !!temporaryChoice))));
 
   function recipientId(target: CastEffectRecipient) {
@@ -89,6 +92,7 @@
     outcomeFor = '';
     willing = false;
     eligible = false;
+    seen = false;
     temporaryChoice = '';
     query = '';
     formKey = '';
@@ -109,6 +113,7 @@
       form: form.form,
       temporaryChoice: temporaryChoice || undefined,
       targetIsShapechanger: context.requiresShapechangerAttestation ? false as const : undefined,
+      seen: context.requiresSeenForm ? seen : undefined,
     } : undefined;
     const touched = removesCurse ? targetTouched : undefined;
     const restoration = restoresReduction && reduction ? {effectId: reduction.effectId, targetTouched,
@@ -150,7 +155,7 @@
           </select>
         </label>
       {:else if target}<p>Destinatario · {target.name}</p>{/if}
-      {#if view.requiredOutcome && target}
+      {#if view.requiredOutcome && view.requiredOutcome !== 'willing' && target}
         <label class="attest"><input type="checkbox" checked={outcomeFor === recipientId(target)} disabled={busy || willing}
           onchange={event => outcomeFor = event.currentTarget.checked && target ? recipientId(target) : ''} />
           {view.requiredOutcome === 'attackHit' ? 'Il bersaglio è stato colpito.' : 'Il bersaglio ha fallito il tiro salvezza.'}
@@ -177,6 +182,9 @@
         </label>
         {#if view.requiresShapechangerAttestation}
           <label class="attest"><input type="checkbox" bind:checked={eligible} disabled={busy} /> Il bersaglio è idoneo rispetto al requisito del mutaforma.</label>
+        {/if}
+        {#if view.requiresSeenForm}
+          <label class="attest"><input type="checkbox" bind:checked={seen} disabled={busy} /> Il lanciatore ha osservato la forma.</label>
         {/if}
         {#if view.offersTemporaryChoice}
           <label>Punti ferita temporanei
@@ -218,6 +226,9 @@
       <button type="button" class="shell-button shell-primary" disabled={!ready} onclick={apply}>{restoresReduction ? 'Ripristina la riduzione' : removesCurse ? 'Rimuovi maledizioni' : 'Applica effetto'}</button>
     </div>
   </section>
+{/if}
+{#if view?.available && view.formReselection}
+  <ChangeCastForms {campaignId} {castId} options={view} refresh={() => reload += 1} />
 {/if}
 {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
 {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}

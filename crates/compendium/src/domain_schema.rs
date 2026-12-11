@@ -98,6 +98,18 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if let Some(reselection) = data.pointer("/transformation/reselection")
+        && (kind != "spell"
+            || data.pointer("/transformation/activation").is_some()
+            || reselection["targets"] == "caster"
+                && data.pointer("/range/kind").and_then(Value::as_str) != Some("self"))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/transformation/reselection"),
+            "invalid_form_reselection",
+            "Il cambio di forma richiede un effetto di incantesimo. Una scelta riservata al lanciatore richiede gittata personale.",
+        )];
+    }
     if let Some(summon) = data.get("summon")
         && !serde_json::from_value::<crate::summons::Definition>(summon.clone())
             .is_ok_and(|definition| definition.valid_source(kind, data))

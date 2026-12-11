@@ -35,27 +35,22 @@ fn original_block(participant: &Value) -> &Value {
 pub(in crate::platform) fn challenge(participant: &Value) -> Result<f64> {
     original_block(participant)["challenge"]
         .as_f64()
-        .or_else(|| participant["castingProfile"]["classLevels"]["level"].as_f64())
+        .or_else(|| participant["creatureProgression"]["level"].as_f64())
         .ok_or_else(|| Problem::conflict("Manca il grado di sfida o il livello del bersaglio."))
 }
 
-pub(in crate::platform) async fn start(
-    tx: &mut Tx<'_>,
-    campaign: Uuid,
-    participant: &mut Value,
-    effect_id: Uuid,
-    definition: Definition,
-    selected: &Selection,
-) -> Result<()> {
-    let (release, profile, mut form) =
-        load_form(tx, campaign, &selected.form, &definition.creature_type).await?;
-    let temporary_grant = profile.hit_points;
-    let limit = challenge(participant)?;
-    let original = original_block(participant);
+fn challenge_limit(participant: &Value, definition: &Definition) -> Result<f64> {
+    definition
+        .fixed_challenge_limit()
+        .map_or_else(|| challenge(participant), Ok)
+}
+
+fn retain_profile(original: &Value, form: &mut Value, definition: &Definition) -> Result<()> {
     for (field, retained) in [
         ("alignment", Retained::Alignment),
         ("type", Retained::CreatureType),
         ("hitDice", Retained::HitDice),
+        ("languages", Retained::Speech),
     ] {
         if definition.retain.contains(&retained) {
             if let Some(value) = original.get(field) {
@@ -67,6 +62,47 @@ pub(in crate::platform) async fn start(
             }
         }
     }
+    if definition.retain.contains(&Retained::MentalAbilities) {
+        for ability in ["int", "wis", "cha"] {
+            if let Some(value) = original["abilities"].get(ability) {
+                form["abilities"][ability] = value.clone();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn project_body(participant: &mut Value, form: Value) -> Result<()> {
+    participant
+        .as_object_mut()
+        .ok_or_else(Problem::internal)?
+        .remove(ACTION_STATE);
+    participant["armorClass"] = form["armorClass"].clone();
+    participant["speedFeet"] = json!(
+        form["movement"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|rate| rate["mode"] == "walk")
+            .and_then(|rate| rate["feet"].as_f64())
+            .unwrap_or_default()
+    );
+    participant["statBlock"] = form;
+    Ok(())
+}
+
+pub(in crate::platform) async fn start(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    participant: &mut Value,
+    effect_id: Uuid,
+    definition: Definition,
+    selected: &Selection,
+) -> Result<()> {
+    let (release, profile, mut form) = load_form(tx, campaign, &selected.form, &definition).await?;
+    let temporary_grant = profile.hit_points;
+    let limit = challenge_limit(participant, &definition)?;
+    retain_profile(original_block(participant), &mut form, &definition)?;
     let mut state = form_state(participant);
     begin_form(
         &mut state,
@@ -90,21 +126,25 @@ pub(in crate::platform) async fn start(
     }
     write_points(participant, &state["hitPoints"]);
     participant[ORIGINAL_BLOCK] = body_snapshot(participant);
-    participant
-        .as_object_mut()
-        .ok_or_else(Problem::internal)?
-        .remove(ACTION_STATE);
-    participant["armorClass"] = form["armorClass"].clone();
-    participant["speedFeet"] = json!(
-        form["movement"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|rate| rate["mode"] == "walk")
-            .and_then(|rate| rate["feet"].as_f64())
-            .unwrap_or_default()
-    );
-    participant["statBlock"] = form;
+    project_body(participant, form)?;
+    participant["transformation"] = state["transformation"].clone();
+    Ok(())
+}
+
+pub(in crate::platform) async fn replace(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    participant: &mut Value,
+    choice: &reselection::Choice<'_>,
+) -> Result<()> {
+    let active =
+        Active::effective(participant.get("transformation"))?.ok_or_else(Problem::missing)?;
+    let mut state = form_state(participant);
+    let limit = challenge_limit(participant, &active.definition)?;
+    let (_, mut form) = reselection::replace(tx, campaign, &mut state, limit, choice).await?;
+    retain_profile(original_block(participant), &mut form, &active.definition)?;
+    project_body(participant, form)?;
+    write_points(participant, &state["hitPoints"]);
     participant["transformation"] = state["transformation"].clone();
     Ok(())
 }

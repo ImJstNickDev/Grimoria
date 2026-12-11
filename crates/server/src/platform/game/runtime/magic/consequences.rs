@@ -5,6 +5,7 @@ use crate::platform::combat;
 use crate::platform::game::{effects, membership_epoch, require_session, transformation};
 use axum::extract::Query;
 
+mod reselection;
 mod restoration;
 
 pub(super) fn restores_reduction(data: &Value) -> bool {
@@ -16,7 +17,7 @@ const PATH: &str = "/api/v1/campaigns/{campaign}/magic/{cast}/effects";
 pub(super) fn routes() -> Router<PgPool> {
     Router::new().route(PATH, get(view).post(apply)).route(
         "/api/v1/campaigns/{campaign}/magic/{cast}/effects/forms",
-        get(forms),
+        get(forms).post(reselection::apply),
     )
 }
 
@@ -101,11 +102,38 @@ pub(super) struct RecipientRow {
     pub(super) name: String,
     pub(super) revision: i32,
     applied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_form: Option<DbJson<Value>>,
     #[serde(skip)]
     pub(super) token: Uuid,
 }
 
 impl Cast {
+    fn completion_boundary(&self) -> Option<(Uuid, i32)> {
+        match self.preview.get("completionBoundary") {
+            Some(value) => value["encounterId"]
+                .as_str()
+                .and_then(|id| id.parse().ok())
+                .zip(
+                    value["turnNumber"]
+                        .as_i64()
+                        .and_then(|number| i32::try_from(number).ok()),
+                ),
+            None => self.encounter_id.zip(self.turn_number),
+        }
+    }
+
+    fn expected_outcome(&self) -> Option<Outcome> {
+        self.outcome.as_ref().map(|value| value.0).or_else(|| {
+            let rule = &self.transformation.as_ref()?.0;
+            if rule.requires_willing() {
+                Some(Outcome::Willing)
+            } else {
+                rule.requires_save().then_some(Outcome::FailedSave)
+            }
+        })
+    }
+
     pub(super) fn recipient_cap(&self) -> Option<usize> {
         let limit = self.preview.pointer("/option/targetLimit")?;
         if limit["kind"] != "recipients" {
@@ -189,10 +217,14 @@ impl Cast {
     ) -> Result<Vec<RecipientRow>> {
         let rows: Vec<RecipientRow> = sqlx::query_as("SELECT c.id AS character_id,c.name,s.revision,
             grimoria.character_reveal_target(c.reveal_target_id,m.joined_at) AS token,
-            EXISTS(SELECT FROM grimoria.magic_cast_effects f WHERE f.cast_id=$2 AND f.character_id=c.id) AS applied
+            f.effect_id IS NOT NULL AS applied,
+            CASE WHEN s.state#>>'{transformation,effectId}'=f.effect_id::text
+              AND s.state#>'{transformation,suspended}' IS NULL
+              THEN jsonb_build_object('effectId',f.effect_id,'form',s.state#>'{transformation,form}') END AS active_form
             FROM grimoria.characters c JOIN grimoria.character_sheets s ON s.character_id=c.id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
             JOIN grimoria.accounts a ON a.id=c.account_id
+            LEFT JOIN grimoria.magic_cast_effects f ON f.cast_id=$2 AND f.character_id=c.id
             WHERE c.campaign_id=$1 AND c.status='active' AND m.revoked_at IS NULL AND NOT a.suspended
             ORDER BY c.name,c.id").bind(campaign).bind(cast).fetch_all(&mut **tx).await?;
         Ok(rows
@@ -250,15 +282,30 @@ async fn view(
     } else {
         Vec::new()
     };
+    let reselection = if let Some(rule) = cast
+        .transformation
+        .as_ref()
+        .and_then(|rule| rule.0.reselection())
+    {
+        let expected_turn =
+            AbilityCombat::read(&mut tx, campaign, cast.character_id, &actor, false)
+                .await?
+                .as_ref()
+                .map(AbilityCombat::turn);
+        Some(json!({"rule":rule,"expectedTurn":expected_turn,"casterId":cast.character_id}))
+    } else {
+        None
+    };
     tx.commit().await?;
     let mut view = json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
         "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,
         "requiresForm":cast.transformation.is_some(),
+        "formReselection":reselection,
+        "requiresSeenForm":cast.transformation.as_ref().is_some_and(|rule|rule.0.requires_seen()),
         "offersTemporaryChoice":cast.transformation.as_ref().is_some_and(|rule| rule.0.offers_temporary_choice()),
         "permitsWilling":cast.transformation.as_ref().is_some_and(|rule| rule.0.permits_willing()),
         "requiresShapechangerAttestation":cast.transformation.as_ref().is_some_and(|rule| rule.0.requires_shapechanger_attestation()),
-        "requiredOutcome":cast.outcome.as_ref().map(|value|value.0).or_else(||
-            cast.transformation.as_ref().filter(|rule|rule.0.requires_save()).map(|_|Outcome::FailedSave)),
+        "requiredOutcome":cast.expected_outcome(),
         "requiresCurseTargetTouched":removes_item_curses,"available":available});
     if restores_reduction {
         view["restoresReduction"] = json!(true);
@@ -301,7 +348,12 @@ async fn forms(
                 .recipients(&mut tx, campaign, id)
                 .await?
                 .iter()
-                .any(|recipient| recipient.character_id == character && !recipient.applied)
+                .any(|recipient| {
+                    recipient.character_id == character
+                        && (!recipient.applied
+                            || definition.0.reselection().is_some()
+                                && recipient.active_form.is_some())
+                })
             {
                 return Err(Problem::missing());
             }
@@ -322,13 +374,19 @@ async fn forms(
                 .any(|row| {
                     row["encounterId"] == encounter.to_string()
                         && row["participantId"] == participant.to_string()
-                        && row["applied"] == false
+                        && (row["applied"] == false
+                            || definition.0.reselection().is_some()
+                                && row["activeForm"].is_object())
                 })
             {
                 return Err(Problem::missing());
             }
-            combat::transformation_challenge(&mut tx, campaign, session, encounter, participant)
-                .await?
+            if let Some(maximum) = definition.0.fixed_challenge_limit() {
+                maximum
+            } else {
+                combat::transformation_challenge(&mut tx, campaign, session, encounter, participant)
+                    .await?
+            }
         }
         _ => return Err(Problem::bad("Seleziona un destinatario.")),
     };
@@ -412,12 +470,7 @@ async fn apply(
     {
         return Err(stale());
     }
-    let expected_outcome = cast.outcome.as_ref().map(|value| value.0).or_else(|| {
-        cast.transformation
-            .as_ref()
-            .filter(|rule| rule.0.requires_save())
-            .map(|_| Outcome::FailedSave)
-    });
+    let expected_outcome = cast.expected_outcome();
     let attended_willing = input.attested_outcome == Some(Outcome::Willing)
         && cast
             .transformation
@@ -476,10 +529,16 @@ async fn apply(
         .pointer("/option/targetLimit/maximum")
         .and_then(Value::as_u64);
     let declarations = &cast.selection.targets;
+    let attests_group = cast.transformation.as_ref().is_some_and(|rule| {
+        rule.0.reselection().is_some_and(|rule| {
+            matches!(rule.targets, transformation::reselection::Targets::Affected)
+        })
+    });
     let bounded_list = !declarations.is_empty()
-        && !declarations
-            .iter()
-            .any(|t| matches!(t, Target::Area { .. }));
+        && !declarations.iter().any(|t| {
+            matches!(t, Target::Area { .. })
+                || attests_group && matches!(t, Target::Description { .. })
+        });
     if (removes_item_curses || restores_reduction) && applied >= 1
         || max.is_some_and(|n| applied as u64 >= n)
         || bounded_list && applied as usize >= declarations.len()
@@ -501,17 +560,7 @@ async fn apply(
     let duration = if concentration.is_some() {
         None
     } else if let Some(rounds) = rounds {
-        let boundary = match cast.preview.get("completionBoundary") {
-            Some(value) => value["encounterId"]
-                .as_str()
-                .and_then(|s| Uuid::parse_str(s).ok())
-                .zip(
-                    value["turnNumber"]
-                        .as_i64()
-                        .and_then(|n| i32::try_from(n).ok()),
-                ),
-            None => cast.encounter_id.zip(cast.turn_number),
-        };
+        let boundary = cast.completion_boundary();
         if boundary != combat.as_ref().and_then(AbilityCombat::casting_boundary) {
             return Err(Problem::conflict(
                 "Il turno del lancio è terminato. Verifica la durata residua nel pannello Effetti.",

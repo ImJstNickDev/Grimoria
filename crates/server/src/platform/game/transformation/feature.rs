@@ -96,7 +96,7 @@ impl Definition {
         reference: &EntryRef,
         level: &Level,
     ) -> Result<()> {
-        let (_, profile, _) = load_form(tx, campaign, reference, &self.creature_type).await?;
+        let (_, profile, _) = load_form(tx, campaign, reference, self).await?;
         validate(&profile, level)
     }
 }
@@ -122,13 +122,8 @@ pub(in crate::platform::game) async fn start(
     class_level: u8,
     limit: &Level,
 ) -> Result<()> {
-    let (release, profile, _) = load_form(
-        tx,
-        start.campaign,
-        &start.selected.form,
-        &start.definition.creature_type,
-    )
-    .await?;
+    let (release, profile, _) =
+        load_form(tx, start.campaign, &start.selected.form, &start.definition).await?;
     validate(&profile, limit)?;
     let effect = Active {
         effect_id: start.effect,

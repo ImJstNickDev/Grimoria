@@ -239,18 +239,21 @@ export function spellReactionCommand(campaign: string, character: string, contex
   }});
 }
 
-export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean};
-export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean};
+type ActiveCastForm = {effectId: string; form: EntryRef};
+export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean; activeForm?: ActiveCastForm};
+export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean; activeForm?: ActiveCastForm | null};
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
 export type CastForm = {name: string; challenge: number; form: EntryRef};
-export type CastFormSelection = {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false};
+export type CastFormSelection = {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false; seen?: boolean; worn?: string[]};
 export type CastReduction = {effectId: string; name: string; stat: 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; amount: number; attestEquivalent: boolean};
 export type CastRestoration = {effectId: string; targetTouched: boolean; equivalenceNote?: string};
 export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   castRevision: number; available: boolean; targets: CastEffectTarget[]; creatures?: CastEffectCreature[];
-  requiresWholeTargetInside?: boolean; requiredOutcome?: 'attackHit' | 'failedSave' | null;
+  requiresWholeTargetInside?: boolean; requiredOutcome?: 'attackHit' | 'failedSave' | 'willing' | null;
   requiresForm?: boolean; permitsWilling?: boolean;
   requiresShapechangerAttestation?: boolean; offersTemporaryChoice?: boolean;
+  requiresSeenForm?: boolean;
+  formReselection?: {casterId: string; expectedTurn: Turn | null; rule: {targets: 'caster' | 'affected'}} | null;
   requiresCurseTargetTouched?: boolean;
   restoresReduction?: boolean;
   restorableReductions?: Record<string, CastReduction[]>;
@@ -272,6 +275,23 @@ export function readCastForms(campaign: string, cast: string, target: CastEffect
     query.set('participantId', target.participantId);
   }
   return api<{forms: CastForm[]}>(`${castEffectsPath(campaign, cast)}/forms?${query}`, {signal});
+}
+
+export function reselectCastForms(campaign: string, cast: string, options: CastEffectOptions,
+    commandId: string, confirmedAtTable: boolean, choices: {target: CastEffectRecipient; transformation: CastFormSelection}[]) {
+  const forms = choices.map(({target, transformation}) => ({
+    recipient: 'characterId' in target
+      ? {kind: 'character', characterId: target.characterId, expectedRevision: target.revision}
+      : {kind: 'creature', encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision},
+    effectId: target.activeForm?.effectId,
+    expectedForm: target.activeForm?.form,
+    transformation,
+  }));
+  return api<{castRevision: number}>(`${castEffectsPath(campaign, cast)}/forms`, {method: 'POST', body: {
+    protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
+    expectedSessionId: options.sessionId, castRevision: options.castRevision,
+    expectedTurn: options.formReselection?.expectedTurn ?? null, confirmedAtTable, forms,
+  }});
 }
 
 export type CastAttackDefenseOptions = {

@@ -16,6 +16,7 @@ use crate::platform::{
 
 pub(in crate::platform) mod creature;
 pub(in crate::platform::game) mod feature;
+pub(in crate::platform) mod reselection;
 mod statistics;
 mod suppression;
 pub(in crate::platform) use statistics::apply_statistics;
@@ -25,6 +26,7 @@ pub(in crate::platform) use statistics::apply_statistics;
 enum Health {
     FormWithOverflow,
     FormTemporary,
+    RetainedTemporary,
     LevelTemporary,
     Retain,
 }
@@ -58,6 +60,7 @@ enum Gear {
 enum TargetSave {
     FailedSave,
     WillingOrFailedSave,
+    Willing,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -66,7 +69,7 @@ pub(in crate::platform) struct Definition {
     version: u8,
     hit_points: Health,
     retain: BTreeSet<Retained>,
-    creature_type: String,
+    creature_type: Option<String>,
     equipment: Gear,
     #[serde(default)]
     blocks_casting: bool,
@@ -84,15 +87,37 @@ pub(in crate::platform) struct Definition {
     target_save: Option<TargetSave>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activation: Option<feature::Activation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    criteria: Option<reselection::Criteria>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reselection: Option<reselection::Rules>,
 }
 
 impl Definition {
     pub(in crate::platform) fn requires_save(&self) -> bool {
-        self.target_save.is_some()
+        matches!(
+            self.target_save,
+            Some(TargetSave::FailedSave | TargetSave::WillingOrFailedSave)
+        )
     }
 
     pub(in crate::platform) fn permits_willing(&self) -> bool {
-        self.target_save == Some(TargetSave::WillingOrFailedSave)
+        matches!(
+            self.target_save,
+            Some(TargetSave::Willing | TargetSave::WillingOrFailedSave)
+        )
+    }
+
+    pub(in crate::platform) fn requires_willing(&self) -> bool {
+        self.target_save == Some(TargetSave::Willing)
+    }
+
+    pub(in crate::platform) fn requires_seen(&self) -> bool {
+        self.criteria.as_ref().is_some_and(|criteria| criteria.seen)
+    }
+
+    pub(in crate::platform) fn reselection(&self) -> Option<reselection::Rules> {
+        self.reselection
     }
 
     pub(in crate::platform) fn requires_shapechanger_attestation(&self) -> bool {
@@ -102,8 +127,17 @@ impl Definition {
     pub(in crate::platform) fn offers_temporary_choice(&self) -> bool {
         matches!(
             self.hit_points,
-            Health::FormTemporary | Health::LevelTemporary
+            Health::FormTemporary | Health::RetainedTemporary | Health::LevelTemporary
         )
+    }
+
+    fn validate_worn(&self, worn: &BTreeSet<Uuid>) -> Result<()> {
+        if self.equipment != Gear::Chosen && !worn.is_empty() {
+            return Err(Problem::bad(
+                "La fonte non consente di indossare equipaggiamento nella forma.",
+            ));
+        }
+        Ok(())
     }
 
     pub(in crate::platform) async fn forms(
@@ -114,30 +148,19 @@ impl Definition {
         search: &str,
         prohibited: &[String],
     ) -> Result<Value> {
-        let rows: Vec<Value> = sqlx::query_scalar(
-            "SELECT jsonb_build_object('name', label.summary->>'name',
-                 'challenge', form.entry#>'{data,statBlock,challenge}',
-                 'form', jsonb_build_object('entryId',form.entry_id,'packId',form.pack_id,
-                      'packVersion',form.version,'revision',form.revision))
-             FROM grimoria.campaign_catalog_entries form
-             CROSS JOIN LATERAL grimoria.catalog_localized_entry(form.release_id,form.entry_id,'it') label
-             WHERE form.campaign_id=$1 AND form.kind='creature'
-               AND form.entry#>>'{data,statBlock,type}'=$3
-               AND (form.entry#>>'{data,statBlock,challenge}')::double precision <= $2
-               AND ($4='' OR position(lower($4) IN lower(label.summary->>'name'))>0)
-               AND NOT EXISTS (
-                   SELECT FROM jsonb_array_elements(form.entry#>'{data,statBlock,movement}') AS rate
-                   WHERE rate->>'mode'=ANY($5)
-               )
-             ORDER BY label.summary->>'name',form.pack_id,form.entry_id LIMIT 80",
+        let rows = reselection::eligible(
+            tx,
+            campaign,
+            self,
+            Some(challenge_limit),
+            search,
+            prohibited,
+            None,
         )
-        .bind(campaign)
-        .bind(challenge_limit)
-        .bind(&self.creature_type)
-        .bind(search)
-        .bind(prohibited)
-        .fetch_all(&mut **tx)
-        .await?;
+        .await?
+        .into_iter()
+        .map(|row| row.view())
+        .collect::<Vec<_>>();
         Ok(json!(rows))
     }
 }
@@ -155,6 +178,8 @@ pub(in crate::platform) struct Selection {
     form: EntryRef,
     temporary_choice: Option<TempChoice>,
     target_is_shapechanger: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    seen: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     worn: BTreeSet<Uuid>,
 }
@@ -351,7 +376,9 @@ pub(in crate::platform) fn casting_form(state: &Value) -> Result<CastingForm> {
     if !active.definition.blocks_casting {
         return Ok(CastingForm::Ordinary);
     }
-    if active.definition.activation.is_none() || active.definition.creature_type != "beast" {
+    if active.definition.activation.is_none()
+        || active.definition.creature_type.as_deref() != Some("beast")
+    {
         return Ok(CastingForm::Prohibited);
     }
     let effect = state["effects"]
@@ -390,27 +417,18 @@ async fn load_form(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     reference: &EntryRef,
-    creature_type: &str,
+    definition: &Definition,
 ) -> Result<(Uuid, Profile, Value)> {
-    let (release, data): (Uuid, Value) = sqlx::query_as(
-        "SELECT release_id, entry#>'{data,statBlock}'
-         FROM grimoria.campaign_catalog_entries
-         WHERE campaign_id=$1 AND pack_id=$2 AND version=$3 AND entry_id=$4 AND revision=$5
-               AND kind='creature' AND entry#>>'{data,statBlock,type}'=$6",
-    )
-    .bind(campaign)
-    .bind(&reference.pack_id)
-    .bind(&reference.pack_version)
-    .bind(&reference.entry_id)
-    .bind(reference.revision)
-    .bind(creature_type)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(Problem::missing)?;
+    let row = reselection::eligible(tx, campaign, definition, None, "", &[], Some(reference))
+        .await?
+        .pop()
+        .ok_or_else(Problem::missing)?;
+    let mut data = row.block.0;
+    definition.project_ordinary_form(&mut data)?;
     let profile = serde_json::from_value(data.clone()).map_err(|_| {
         Problem::conflict("Il blocco della forma non contiene le statistiche richieste.")
     })?;
-    Ok((release, profile, data))
+    Ok((row.release_id, profile, data))
 }
 
 fn begin_form(
@@ -421,14 +439,11 @@ fn begin_form(
     temporary_grant: u32,
 ) -> Result<()> {
     let source = &active.definition;
+    source.validate_seen(selected.seen)?;
     if source.version != 1 {
         return Err(Problem::internal());
     }
-    if source.equipment != Gear::Chosen && !selected.worn.is_empty() {
-        return Err(Problem::bad(
-            "La fonte non consente di indossare equipaggiamento nella forma.",
-        ));
-    }
+    source.validate_worn(&selected.worn)?;
     if source.excludes_shapechangers && selected.target_is_shapechanger != Some(false) {
         return Err(Problem::conflict(
             "Conferma che il bersaglio è idoneo alla trasformazione.",
@@ -444,7 +459,7 @@ fn begin_form(
             "Termina la trasformazione attiva prima di applicare un altro profilo.",
         ));
     }
-    if active.profile.challenge > challenge_limit {
+    if active.profile.challenge > source.challenge_limit(challenge_limit) {
         return Err(Problem::conflict(
             "Il grado di sfida della forma supera il limite.",
         ));
@@ -476,7 +491,11 @@ fn begin_form(
         if replace {
             state["hitPoints"]["temporary"] = json!(temporary_grant);
         }
-        active.owns_temporary = replace && source.hit_points == Health::FormTemporary;
+        active.owns_temporary = replace
+            && matches!(
+                source.hit_points,
+                Health::FormTemporary | Health::RetainedTemporary
+            );
     }
     active.worn.clone_from(&selected.worn);
     state["transformation"] = json!(active);
@@ -486,13 +505,8 @@ fn begin_form(
 }
 
 pub(super) async fn start(tx: &mut Tx<'_>, state: &mut Value, start: Start<'_>) -> Result<()> {
-    let (release, profile, _) = load_form(
-        tx,
-        start.campaign,
-        &start.selected.form,
-        &start.definition.creature_type,
-    )
-    .await?;
+    let (release, profile, _) =
+        load_form(tx, start.campaign, &start.selected.form, &start.definition).await?;
     let level = state["level"]
         .as_u64()
         .filter(|level| *level > 0)

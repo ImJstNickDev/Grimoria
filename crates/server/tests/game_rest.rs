@@ -843,6 +843,8 @@ mod spell_grants;
 
 #[path = "game_rest/magic_suppression.rs"]
 mod magic_suppression;
+#[path = "game_rest/reselections.rs"]
+mod reselections;
 #[path = "game_rest/sentient_casting.rs"]
 mod sentient_casting;
 #[path = "game_rest/transformations.rs"]

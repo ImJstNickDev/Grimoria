@@ -382,6 +382,7 @@
           "enum": [
             "formWithOverflow",
             "formTemporary",
+            "retainedTemporary",
             "retain",
             "levelTemporary"
           ]
@@ -435,8 +436,37 @@
         "targetSave": {
           "enum": [
             "failedSave",
-            "willingOrFailedSave"
+            "willingOrFailedSave",
+            "willing"
           ]
+        },
+        "criteria": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maximumChallenge": {"type": "number", "minimum": 0},
+            "maximumSize": {"enum": ["tiny", "small", "medium", "large", "huge", "gargantuan"]},
+            "forbiddenTypes": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1, "maxLength": 40}
+            },
+            "seen": {"type": "boolean"},
+            "omitSpellcastingTrait": {"type": "boolean"},
+            "omitLegendaryAndLairActions": {"type": "boolean"}
+          },
+          "minProperties": 1
+        },
+        "reselection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {"enum": ["action", "magicAction"]},
+            "targets": {"enum": ["caster", "affected"]},
+            "hitPoints": {"enum": ["capCurrent", "newForm", "unchanged"]},
+            "subsequentTurn": {"type": "boolean"}
+          },
+          "required": ["action", "targets", "hitPoints"]
         },
         "endsOnUnconscious": {
           "type": "boolean"
@@ -552,8 +582,25 @@
         "version",
         "hitPoints",
         "retain",
-        "creatureType",
         "equipment"
+      ],
+      "anyOf": [
+        {"required": ["creatureType"]},
+        {
+          "required": ["criteria", "reselection"],
+          "properties": {"criteria": {"required": ["forbiddenTypes"],
+            "properties": {"forbiddenTypes": {"minItems": 1}}}}
+        }
+      ],
+      "allOf": [
+        {
+          "if": {"required": ["reselection"], "properties": {"reselection": {"properties": {"hitPoints": {"enum": ["capCurrent", "newForm"]}}}}},
+          "then": {"properties": {"hitPoints": {"const": "formWithOverflow"}}}
+        },
+        {
+          "if": {"required": ["reselection"], "properties": {"reselection": {"properties": {"hitPoints": {"const": "unchanged"}}}}},
+          "then": {"properties": {"hitPoints": {"enum": ["retain", "retainedTemporary", "formTemporary", "levelTemporary"]}}}
+        }
       ],
       "additionalProperties": false
     },

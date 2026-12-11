@@ -21,6 +21,10 @@ impl AbilityCombat {
         self.encounter.enc.id
     }
 
+    pub(in crate::platform) fn encounter_version(&self) -> (Uuid, i32) {
+        (self.encounter_id(), self.encounter.revision)
+    }
+
     pub(in crate::platform) async fn read(
         tx: &mut Tx<'_>,
         campaign: Uuid,
@@ -264,6 +268,25 @@ impl AbilityCombat {
             rules::PaymentPurpose::Cast,
         )
         .await
+    }
+
+    pub(in crate::platform) async fn spend_form_action(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        actor: &game::GameActor,
+    ) -> Result<()> {
+        self.pay(
+            tx,
+            campaign,
+            actor,
+            "action",
+            None,
+            true,
+            rules::PaymentPurpose::Ability,
+        )
+        .await?;
+        Ok(())
     }
 
     pub(in crate::platform) async fn attack_action_payment(

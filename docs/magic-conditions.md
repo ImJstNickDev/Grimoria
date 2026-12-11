@@ -172,3 +172,11 @@ La soppressione dell’effetto che mantiene una trasformazione rende operativo i
 In Combattimento Il Dungeon Master può sospendere un effetto sulla singola creatura. Una fonte che sopprime le evocazioni può registrare anche l’assenza temporanea di una creatura evocata. L’evocazione conserva la propria istanza, le risorse e i legami di controllo mentre è assente. I giocatori ricevono lo stato dei propri effetti e ciò che possono vedere dell’incontro. L’identità della fonte e le attestazioni sulle zone sono visibili al Dungeon Master.
 
 I confini geometrici, l’interferenza con portali e viaggi planari e i danni in arrivo che Il Dungeon Master risolve al tavolo restano decisioni del tavolo. [Soppressione temporanea #463](https://github.com/ImJstNickDev/Grimoria/issues/463)
+
+## Cambio di forma durante un effetto attivo
+
+Per le fonti che dichiarano cambi successivi, Il Dungeon Master può scegliere nuove forme dalla scheda Effetti del lancio. La selezione riguarda il lanciatore o i destinatari già trasformati secondo la fonte. La ricerca usa il bestiario selezionato per la campagna. La conferma richiede la stessa revisione della forma mostrata e le attestazioni previste dalla fonte.
+
+Una conferma valida spende un’unica azione del lanciatore per tutte le forme proposte. I limiti dei destinatari sono verificati insieme. Una scelta divenuta indisponibile lascia intatti i destinatari e l’azione. Gli effetti, le loro scadenze e l’eventuale concentrazione continuano sulla stessa istanza.
+
+Il profilo stabilisce se la nuova forma assume i propri PF, conserva i PF del corpo o limita il saldo rimasto al nuovo massimo. Le forme che assegnano PF temporanei alla prima scelta conservano il saldo rimasto nei cambi successivi. La cessazione continua a ripristinare separatamente il corpo di ciascun destinatario. [Trasformazioni #464](https://github.com/ImJstNickDev/Grimoria/issues/464)

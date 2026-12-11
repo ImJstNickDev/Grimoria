@@ -38,9 +38,9 @@ pub(in crate::platform) use creature_action_results::{
 };
 pub(in crate::platform) use creature_actions::clear_temporary_duration;
 pub(in crate::platform) use spell_effects::{
-    CastAttackCreature, CastCreatureEffect, apply_cast_creature_effect,
-    cast_creature_effect_targets, retire_concentration, transformation_challenge,
-    visible_cast_attack_creatures,
+    CastAttackCreature, CastCreatureEffect, CreatureFormChoice, apply_cast_creature_effect,
+    cast_creature_effect_targets, reselect_creature_forms, retire_concentration,
+    transformation_challenge, visible_cast_attack_creatures,
 };
 
 pub(super) fn routes() -> Router<PgPool> {

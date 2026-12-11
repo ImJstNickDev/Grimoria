@@ -6,6 +6,7 @@ use crate::platform::game::effects::{
 };
 use crate::platform::game::transformation;
 use grimoria_compendium::builder::EntryRef;
+use std::collections::BTreeMap;
 
 pub(in crate::platform) struct CastCreatureEffect<'a> {
     pub campaign: Uuid,
@@ -106,9 +107,9 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
                 .unwrap_or_default(),
         )
     };
-    let used: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT participant_id FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1 AND encounter_id=$2",
-    ).bind(cast_id).bind(stored.enc.id).fetch_all(&mut **tx).await?;
+    let used: BTreeMap<Uuid, Uuid> = sqlx::query_as(
+        "SELECT participant_id,effect_id FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1 AND encounter_id=$2",
+    ).bind(cast_id).bind(stored.enc.id).fetch_all(&mut **tx).await?.into_iter().collect();
     Ok(stored.enc.participants.iter().filter_map(|row| {
         if row["kind"] == "character" || !super::suppression::present(row) { return None; }
         let id = uid(row,"id")?;
@@ -117,8 +118,11 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
             let item = allowed.iter().find(|row| uid(row,"id").is_some_and(|alias| alias == id || alias == presentation))?;
             return Some(json!({"encounterId":stored.enc.id,"participantId":item["id"],"name":item["name"]}));
         }
+        let active = used.get(&id).filter(|effect| uid(&row["transformation"],"effectId")==Some(**effect)
+            && row["transformation"].get("suspended").is_none());
         Some(json!({"encounterId":stored.enc.id,"participantId":id,"presentationId":presentation,
-            "name":row["name"],"expectedRevision":stored.revision,"applied":used.contains(&id)}))
+            "name":row["name"],"expectedRevision":stored.revision,"applied":used.contains_key(&id),
+            "activeForm":active.map(|effect|json!({"effectId":effect,"form":row["transformation"]["form"]}))}))
     }).collect())
 }
 
@@ -134,6 +138,94 @@ pub(in crate::platform) async fn transformation_challenge(
         .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
         .ok_or_else(Problem::missing)?;
     transformation::creature::challenge(active.enc.participant(participant)?)
+}
+
+pub(in crate::platform) struct CreatureFormChoice<'a> {
+    pub encounter: Uuid,
+    pub participant: Uuid,
+    pub expected_revision: i32,
+    pub choice: transformation::reselection::Choice<'a>,
+}
+
+pub(in crate::platform) async fn reselect_creature_forms(
+    tx: &mut Tx<'_>,
+    actor: &game::GameActor,
+    campaign: Uuid,
+    session: Uuid,
+    cast: Uuid,
+    command: Uuid,
+    before_payment: Option<(Uuid, i32)>,
+    choices: &[CreatureFormChoice<'_>],
+) -> Result<Vec<Value>> {
+    let Some(initial) = choices.first() else {
+        return Ok(Vec::new());
+    };
+    let mut stored = load(tx, campaign, Some(initial.encounter), true)
+        .await?
+        .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
+        .ok_or_else(Problem::missing)?;
+    let before = stored.clone();
+    let required_revision = before_payment
+        .filter(|(encounter, _)| *encounter == stored.enc.id)
+        .map_or(stored.revision, |(_, revision)| revision);
+    for selected in choices {
+        if selected.encounter != stored.enc.id {
+            return Err(Problem::conflict(
+                "Le creature devono appartenere allo stesso incontro.",
+            ));
+        }
+        check_revision(required_revision, selected.expected_revision)?;
+        let linked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM grimoria.magic_cast_creature_effects
+             WHERE cast_id=$1 AND encounter_id=$2 AND participant_id=$3 AND effect_id=$4 AND ended_at IS NULL)",
+        ).bind(cast).bind(selected.encounter).bind(selected.participant).bind(selected.choice.effect)
+            .fetch_one(&mut **tx).await?;
+        if !linked {
+            return Err(Problem::missing());
+        }
+        let target = stored
+            .enc
+            .participants
+            .iter_mut()
+            .find(|row| {
+                uid(row, "id") == Some(selected.participant)
+                    && row["kind"] != "character"
+                    && row["dead"] != true
+                    && super::suppression::present(row)
+            })
+            .ok_or_else(Problem::missing)?;
+        transformation::creature::replace(tx, campaign, target, &selected.choice).await?;
+        rules::advance_action_revision(target)?;
+    }
+    let scope = Scope {
+        campaign,
+        actor,
+        cmd: Some(command),
+    };
+    let context = stored.context(&scope);
+    creature_focus::end_incapacitated(tx, &context, &mut stored.enc.participants).await?;
+    stored.revision = stored
+        .revision
+        .checked_add(1)
+        .ok_or_else(Problem::internal)?;
+    stored.persist(tx).await?;
+    let changed = choices
+        .iter()
+        .map(|selected| {
+            json!({"participantId":selected.participant,
+        "effectId":selected.choice.effect,"encounterId":stored.enc.id,"revision":stored.revision})
+        })
+        .collect::<Vec<_>>();
+    scope
+        .log(
+            tx,
+            &stored,
+            "combat.effect.transition",
+            json!({"intentId":cast,"forms":changed,"_dmDetails":true}),
+        )
+        .await?;
+    projection::notify(tx, campaign, Some(&before), Some(&stored)).await?;
+    Ok(changed)
 }
 
 pub(in crate::platform) async fn apply_cast_creature_effect(
