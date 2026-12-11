@@ -190,6 +190,8 @@ pub(super) async fn fixed_damage(
         false,
         None,
         AttackSource::NotAttack,
+        None,
+        None,
         &damage,
     )
     .await?;
