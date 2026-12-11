@@ -132,7 +132,8 @@
         "duration": {
           "kind": "timed",
           "amount": 2,
-          "unit": "minute"
+          "unit": "minute",
+          "endsOn": ["elapsed", "concentration-lost"]
         },
         "visual": "persistent",
         "summon": {

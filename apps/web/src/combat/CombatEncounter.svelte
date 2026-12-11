@@ -226,7 +226,7 @@
         <button class="shell-button shell-plain" type="button" disabled={writing || encounter.rows.length < 2}
           onclick={() => open('reorder')}>Ordina</button>
       </div>
-      {#if activeRow && selected && !activeRow.members.includes(selected.id)}
+      {#if activeRow?.members.length && selected && !activeRow.members.includes(selected.id)}
         <button type="button" class="shell-button cb-to-current" onclick={() => selectParticipant(activeRow!.members[0])}>Vai al turno corrente</button>
       {/if}
       <ol class="cb-list cb-order-list">
@@ -433,8 +433,8 @@
         </label>
       {:else if dialog === 'control'}
         <p class="cb-dialog-context">{target?.name}</p>
-        {@render chooseController()}
-        <p class="shell-hint">Per condividere il turno con il controllore, usa Modifica gruppo.</p>
+        {@render chooseController(target?.summoner)}
+        {#if !target?.summonId}<p class="shell-hint">Per condividere il turno con il controllore, usa Modifica gruppo.</p>{/if}
       {:else if dialog === 'rename'}
         <label class="shell-field">Nome <input required maxlength="140" bind:value={name} /></label>
       {:else if dialog === 'remove'}
@@ -458,11 +458,13 @@
 {/if}
 
 
-{#snippet chooseController()}
+{#snippet chooseController(summoner?: string)}
   <label class="shell-field">Controllore
     <select bind:value={controllerId}>
       <option value="">Il Dungeon Master</option>
-      {#each controllers as actor (actor.id)}<option value={actor.characterId}>{actor.name}</option>{/each}
+      {#each controllers.filter(actor => !summoner || actor.characterId === summoner) as actor (actor.id)}
+        <option value={actor.characterId}>{actor.name}</option>
+      {/each}
     </select>
   </label>
 {/snippet}

@@ -62,7 +62,7 @@
 
 <button class="shell-button" type="button" disabled={busy} onclick={launch}>Evocazioni</button>
 {#if open}
-  <CompanionDialog title="Evocazioni" onclose={() => open = false}>
+  <CompanionDialog title="Evocazioni" busy={session.busy} onclose={() => open = false}>
     <form class="cb-form" onsubmit={submit}>
       {#if error}<p role="alert">{error}</p>
       {:else if !sources}<p role="status">Caricamento delle fonti…</p>
@@ -78,8 +78,10 @@
             {/each}
           </select>
         </label>
-        {#if item?.requiresProperty && !item.propertyPresent}
-          <button type="button" class="shell-button" disabled={busy} onclick={() => updateItem('attestSummonProperty', { propertyPresent: true })}>Attesta la proprietà su questo esemplare</button>
+        {#if item?.requiresProperty}
+          <button type="button" class="shell-button" disabled={busy} onclick={() => updateItem('attestSummonProperty', { propertyPresent: !item?.propertyPresent })}>
+            {item.propertyPresent ? 'Revoca l’attestazione della proprietà' : 'Attesta la proprietà su questo esemplare'}
+          </button>
         {/if}
         {#if item?.dawnPending}
           <button type="button" class="shell-button" disabled={busy} onclick={() => updateItem('recoverSummon', { occurrence: (item?.dawnOccurrence ?? 0) + 1 })}>Registra l’alba successiva</button>

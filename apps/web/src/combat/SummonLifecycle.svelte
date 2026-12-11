@@ -29,7 +29,7 @@
   {/if}
 </div>
 {#if operation}
-  <CompanionDialog title={operation === 'dismissSummon' ? 'Congeda evocazione' : 'Attesta scadenza'} onclose={() => operation = undefined}>
+  <CompanionDialog title={operation === 'dismissSummon' ? 'Congeda evocazione' : 'Attesta scadenza'} busy={session.busy} onclose={() => operation = undefined}>
     <div class="cb-form">
       {#if operation === 'dismissSummon'}<p>Congedare {participant.name}?</p>
       {:else}<p>Confermi che dall’evocazione di {participant.name} sono trascorsi almeno {participant.summonDurationMinutes} minuti nel mondo di gioco?</p>{/if}
