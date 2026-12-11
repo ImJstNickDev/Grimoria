@@ -146,6 +146,34 @@ impl Effects {
         Ok(())
     }
 
+    pub(in crate::platform) fn suppress_recorded_spells(
+        &mut self,
+        source: Uuid,
+        profile: suppression::Profile,
+    ) {
+        for effect in &mut self.0 {
+            suppression::link_recorded_spell(effect, source, profile);
+        }
+    }
+
+    pub(in crate::platform) fn record_spell_origin(
+        &mut self,
+        instance: Uuid,
+        origin: Option<suppression::Origin>,
+        presence: std::collections::BTreeMap<Uuid, suppression::Profile>,
+    ) -> Result<()> {
+        let effect = self
+            .0
+            .iter_mut()
+            .find(|effect| effect.id == instance)
+            .ok_or_else(Problem::missing)?;
+        effect.cast_origin = origin;
+        for (source, profile) in presence {
+            suppression::link_recorded_spell(effect, source, profile);
+        }
+        Ok(())
+    }
+
     pub(in crate::platform) fn cast_consequence(
         &self,
         id: Uuid,
@@ -355,6 +383,9 @@ impl Effects {
                         row.operational && row.exhaustion.is_none() && !row.suppression_source
                     );
                     view["suppressingSources"] = json!(row.suppressed_by);
+                    if row.antimagic_area_immune {
+                        view["antimagicAreaImmune"] = json!(true);
+                    }
                 }
                 view
             })
@@ -482,6 +513,8 @@ impl Effects {
             applied.source_release_id = next.source_release_id;
             applied.lifecycle = next.lifecycle.clone();
             applied.suppression_source = next.suppression_source;
+            applied.antimagic_area_immune = next.antimagic_area_immune;
+            applied.cast_origin = next.cast_origin;
             applied.restrict_movement_and_actions = next.restrict_movement_and_actions;
             applied.forced_incapacitation = next.forced_incapacitation;
         }

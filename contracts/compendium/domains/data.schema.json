@@ -4420,6 +4420,7 @@
         "magicSuppression": {
           "$ref": "#/$defs/magicSuppression"
         },
+        "antimagicAreaImmune": {"const": true},
         "summon": {
           "$ref": "#/$defs/summon"
         },

@@ -106,6 +106,8 @@ pub(in crate::platform) async fn attach_on_attunement(
         item_control: None,
         suppressed_by: Default::default(),
         suppression_source: false,
+        antimagic_area_immune: false,
+        cast_origin: None,
         item_curse: Some(Source {
             item_id: item.id,
             definition,

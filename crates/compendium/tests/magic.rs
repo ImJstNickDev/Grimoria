@@ -2,6 +2,28 @@ use grimoria_compendium::domain_schema::validate_data;
 use serde_json::json;
 
 #[test]
+fn antimagic_exemption_is_a_spell_area_declaration() {
+    let spell = |exemption| {
+        json!({"level":9,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":60},"components":{"verbal":true},
+        "duration":{"kind":"timed","amount":10,"unit":"minute"},"concentration":false,
+        "antimagicAreaImmune":exemption})
+    };
+    assert!(validate_data("spell", &spell(json!(true)), "/data").is_empty());
+    for exemption in [
+        json!(false),
+        json!("ordinarySpell"),
+        json!({"ongoing":true}),
+    ] {
+        assert!(
+            validate_data("spell", &spell(exemption), "/data")
+                .iter()
+                .any(|issue| issue.path == "/data/antimagicAreaImmune")
+        );
+    }
+}
+
+#[test]
 fn simultaneous_damage_profiles_fix_components_and_upcast_choices_at_import() {
     let spell = json!({"level":5,"castingTime":{"amount":1,"unit":"action"},
         "range":{"kind":"distance","feet":60},"components":{"verbal":true},

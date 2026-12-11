@@ -58,6 +58,117 @@ impl Profile {
                 || matches!(self.ongoing_effects, Scope::SpellAndOtherMagic)
                 || matches!(intersection, Intersection::Area))
     }
+
+    fn blocks_new_spell(self, origin: Origin) -> bool {
+        !matches!(origin, Origin::ArtifactOrDeitySpell)
+            || matches!(self.artifact_or_deity_exemption, Scope::Spell)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform) struct CastContacts {
+    pub(in crate::platform) origin: Origin,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    characters: BTreeMap<Uuid, BTreeSet<Uuid>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    creatures: BTreeMap<Uuid, BTreeSet<Uuid>>,
+}
+
+impl CastContacts {
+    pub(in crate::platform) fn blocks_character(&self, character: Uuid) -> bool {
+        self.characters.contains_key(&character)
+    }
+
+    pub(in crate::platform) fn blocks_creature(&self, creature: Uuid) -> bool {
+        self.creatures.contains_key(&creature)
+    }
+}
+
+pub(in crate::platform) async fn capture_cast(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    caster: Uuid,
+    cast: Uuid,
+    item: Option<Uuid>,
+) -> Result<()> {
+    let captured: bool = sqlx::query_scalar(
+        "SELECT suppression_contacts IS NOT NULL FROM grimoria.magic_casts WHERE id=$1",
+    )
+    .bind(cast)
+    .fetch_one(&mut **tx)
+    .await?;
+    if captured {
+        return Ok(());
+    }
+    let artifact = if let Some(item) = item {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM grimoria.inventory_items WHERE campaign_id=$1
+             AND character_id=$2 AND id=$3 AND definition#>>'{mechanics,data,rarity}'='artifact')",
+        )
+        .bind(campaign)
+        .bind(caster)
+        .bind(item)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        false
+    };
+    let origin = if artifact {
+        Origin::ArtifactOrDeitySpell
+    } else {
+        Origin::OrdinarySpell
+    };
+    let presences: Vec<(bool, Uuid, DbJson<BTreeMap<Uuid, Profile>>)> = sqlx::query_as(
+        "WITH recipients(creature,id,profiles) AS (
+             SELECT false,s.character_id,s.state#>'{magicSuppression,character}'
+             FROM grimoria.character_sheets s JOIN grimoria.characters c
+                 ON (c.campaign_id,c.id)=(s.campaign_id,s.character_id)
+             WHERE s.campaign_id=$1 AND c.status='active'
+                 AND s.state#>'{magicSuppression,character}' IS NOT NULL
+             UNION ALL
+             SELECT true,(p->>'id')::uuid,p->'magicSuppressionPresence'
+             FROM grimoria.combat_encounters e CROSS JOIN LATERAL jsonb_array_elements(e.state->'participants') p
+             WHERE e.campaign_id=$1 AND e.ended_at IS NULL
+                 AND e.session_id=(SELECT session_id FROM grimoria.magic_casts WHERE id=$2)
+                 AND p ? 'magicSuppressionPresence'
+         )
+         SELECT r.creature,r.id,jsonb_object_agg(f.id::text,p.value)
+         FROM recipients r CROSS JOIN LATERAL jsonb_each(r.profiles) p
+         JOIN grimoria.character_concentrations f ON f.id=p.key::uuid
+         WHERE f.campaign_id=$1 AND f.ended_at IS NULL
+         GROUP BY r.creature,r.id",
+    )
+    .bind(campaign)
+    .bind(cast)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut characters = BTreeMap::new();
+    let mut creatures = BTreeMap::new();
+    for (creature, participant, DbJson(profiles)) in presences {
+        let sources: BTreeSet<_> = profiles
+            .into_iter()
+            .filter_map(|(id, profile)| profile.blocks_new_spell(origin).then_some(id))
+            .collect();
+        if !sources.is_empty() {
+            let contacts = if creature {
+                &mut creatures
+            } else {
+                &mut characters
+            };
+            contacts.insert(participant, sources);
+        }
+    }
+    sqlx::query("UPDATE grimoria.magic_casts SET suppression_contacts=$2 WHERE id=$1")
+        .bind(cast)
+        .bind(DbJson(CastContacts {
+            origin,
+            characters,
+            creatures,
+        }))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 #[derive(sqlx::FromRow)]
@@ -193,12 +304,25 @@ pub(super) fn set_effect(
             "L’origine dichiarata non corrisponde all’effetto operativo.",
         ));
     }
-    if effect.suppression_source || !source.profile.applies(origin, intersection) {
+    if effect.suppression_source
+        || effect.antimagic_area_immune && matches!(intersection, Intersection::Area)
+        || !source.profile.applies(origin, intersection)
+    {
         return Err(Problem::conflict(
             "La fonte di soppressione lascia operativo questo effetto.",
         ));
     }
     Ok(update_links(&mut effect.suppressed_by, source.id, true))
+}
+
+pub(super) fn link_recorded_spell(effect: &mut Effect, id: Uuid, profile: Profile) -> bool {
+    effect.operational
+        && !effect.suppression_source
+        && !effect.antimagic_area_immune
+        && effect
+            .cast_origin
+            .is_some_and(|origin| profile.applies(origin, Intersection::Ongoing))
+        && effect.suppressed_by.insert(id)
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -234,6 +358,12 @@ impl Presence {
             links.remove(&source);
             !links.is_empty()
         });
+    }
+
+    pub(super) fn suppress_recorded_spell(&self, effect: &mut Effect) {
+        for (&id, &profile) in &self.character {
+            link_recorded_spell(effect, id, profile);
+        }
     }
 }
 
@@ -319,14 +449,24 @@ pub(in crate::platform) async fn activate_center(
     let Some(DbJson(profile)) = profile else {
         return Ok(None);
     };
-    let (revision, owner): (i32, Uuid) = sqlx::query_as(
-        "UPDATE grimoria.character_sheets SET state=jsonb_set(state,'{magicSuppression}',
-            jsonb_set(COALESCE(state->'magicSuppression','{}'),'{character}',
-                COALESCE(state#>'{magicSuppression,character}','{}') || jsonb_build_object($3::text,$4::jsonb))),
-            revision=revision+1,updated_at=clock_timestamp()
-         WHERE campaign_id=$1 AND character_id=$2 RETURNING revision,account_id",
-    )
-    .bind(campaign).bind(character).bind(focus).bind(DbJson(profile)).fetch_one(&mut **tx).await?;
+    let (mut state, owner): (Value, Uuid) = sqlx::query_as(
+        "SELECT state,account_id FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2 FOR UPDATE",
+    ).bind(campaign).bind(character).fetch_one(&mut **tx).await?;
+    let mut presence = Presence::read(&state)?;
+    presence.character.insert(focus, profile);
+    presence.store(&mut state);
+    let mut effects = decode_effects(state.get("effects"))?;
+    let changed = effects.iter_mut().fold(false, |prior, effect| {
+        link_recorded_spell(effect, focus, profile) || prior
+    });
+    if changed {
+        state["effects"] = json!(effects);
+        super::super::transformation::reconcile_effects(&mut state, false)?;
+    }
+    let revision: i32 = sqlx::query_scalar(
+        "UPDATE grimoria.character_sheets SET state=$3,revision=revision+1,updated_at=clock_timestamp()
+         WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",
+    ).bind(campaign).bind(character).bind(DbJson(state)).fetch_one(&mut **tx).await?;
     changed_for_character(tx, campaign, owner, "character.sheet_changed").await?;
     changed_for_character(tx, campaign, owner, "inventory.changed").await?;
     crate::platform::events::changed_for_dms(tx, campaign, "combat.changed").await?;

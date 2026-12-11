@@ -29,9 +29,11 @@
 
   const openResults = $derived((view?.results ?? []).filter(row => row.targets.some(recipient => !recipient.settled)));
   const result = $derived(openResults.find(row => row.resultIndex === pickedResult) ?? openResults[0]);
-  const recipients = $derived(result?.targets.filter(recipient => !recipient.settled && !recipient.damageProtection) ?? []);
-  const protectedRecipients = $derived(result?.targets.filter(recipient => !recipient.settled && recipient.damageProtection) ?? []);
-  const hasApplicableResult = $derived(openResults.some(row => row.targets.some(recipient => !recipient.settled && !recipient.damageProtection)));
+  const canApply = (recipient: CastHealthTarget) => !recipient.settled && !recipient.damageProtection && !recipient.antimagicProtected;
+  const recipients = $derived(result?.targets.filter(canApply) ?? []);
+  const protectedRecipients = $derived(result?.targets.filter(recipient => !recipient.settled
+    && (recipient.damageProtection || recipient.antimagicProtected)) ?? []);
+  const hasApplicableResult = $derived(openResults.some(row => row.targets.some(canApply)));
   const target = $derived(recipients.length === 1 ? recipients[0] : recipients.find(row => targetKey(row) === pickedTarget));
   const editKey = $derived(result && target ? `${view?.castRevision}/${result.resultIndex}/${result.reportedTotal}/${targetKey(target)}` : '');
   const amount = $derived(edit?.key === editKey ? edit.amount : result?.reportedTotal);
@@ -130,7 +132,7 @@
 {#if result || completed.length || pending}
   <details class="cast-health">
     <summary>
-      <span>{hasApplicableResult || pending ? 'Applica danni e cure' : result ? 'Protezione dai danni' : 'Danni e cure registrati'}</span>
+      <span>{hasApplicableResult || pending ? 'Applica danni e cure' : result ? 'Protezione dei destinatari' : 'Danni e cure registrati'}</span>
       {#if completed.length}<small>{completed.length} {completed.length === 1 ? 'decisione' : 'decisioni'}</small>{/if}
     </summary>
     {#if result && !pending}
@@ -146,10 +148,10 @@
           </label>
         {/if}
         {#if protectedRecipients.length}
-          <ul class="protected" aria-label="Protezione dai danni" aria-live="polite">
+          <ul class="protected" aria-label="Protezione dei destinatari" aria-live="polite">
             {#each protectedRecipients as recipient (targetKey(recipient))}
               <li><strong>{recipient.name}</strong>
-                <small>{recipient.damageProtection === 'pending'
+                <small>{recipient.antimagicProtected ? 'Protetto dall’antimagia al rilascio del lancio' : recipient.damageProtection === 'pending'
                   ? 'Danni sospesi in attesa della reazione'
                   : 'Danni impediti dalla reazione'}</small>
               </li>

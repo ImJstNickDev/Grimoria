@@ -392,6 +392,10 @@ struct Effect {
     suppressed_by: BTreeSet<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     suppression_source: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    antimagic_area_immune: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cast_origin: Option<suppression::Origin>,
 }
 
 impl Effect {
@@ -601,6 +605,8 @@ pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
         obj.remove("itemCurse");
         obj.remove("sourceReleaseId");
         obj.remove("suppressionSource");
+        obj.remove("antimagicAreaImmune");
+        obj.remove("castOrigin");
         if obj.remove("suppressedBy").is_some() {
             obj.insert("magicallySuppressed".into(), json!(true));
         }
@@ -1006,6 +1012,9 @@ async fn view(
             }
             if actor.is_dm {
                 view["suppressible"] = json!(effect.operational && effect.exhaustion.is_none() && !effect.suppression_source);
+                if effect.antimagic_area_immune {
+                    view["antimagicAreaImmune"] = json!(true);
+                }
                 view["suppressingSources"] = json!(effect.suppressed_by);
             }
             if actor.is_dm && !effect.suppressed() && let Some(save) = effect.lifecycle.as_ref().and_then(|rule| rule.end_on_save) {
@@ -1141,6 +1150,8 @@ impl EffectInput {
             whole_target_inside: self.whole_target_inside.unwrap_or_default(),
             suppressed_by: BTreeSet::new(),
             suppression_source: false,
+            antimagic_area_immune: false,
+            cast_origin: None,
         })
     }
 }
@@ -1555,21 +1566,16 @@ async fn command(
                     };
                     // Exiting the zone also lifts any particular intersections on this recipient.
                     let released = if enabled {
+                        for effect in &mut effects {
+                            suppression::link_recorded_spell(effect, source.id, source.profile.0);
+                        }
                         false
                     } else {
                         effects.iter_mut().fold(false, |released, effect| {
                             effect.suppressed_by.remove(&source.id) || released
                         })
                     };
-                    let item_released = !enabled
-                        && presence
-                            .items
-                            .values()
-                            .any(|links| links.contains(&source.id));
-                    if !enabled {
-                        presence.remove(source.id);
-                    }
-                    (changed || released || item_released, None, None)
+                    (changed || released, None, None)
                 }
                 suppression::Target::Item { item_id } => {
                     if enabled
@@ -2096,19 +2102,26 @@ pub(in crate::platform) struct CatalogEffect<'a> {
 }
 
 async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool) -> Result<Effect> {
-    let (data, lifecycle_data, suppression_source, transformation): (Option<Value>, Option<Value>, bool, bool) =
-        sqlx::query_as(
-            "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}',
-                e.entry#>'{data,magicSuppression}' IS NOT NULL, e.entry#>'{data,transformation}' IS NOT NULL FROM grimoria.catalog_entry_details e
+    let (data, lifecycle_data, suppression_source, antimagic_area_immune, transformation): (
+        Option<Value>,
+        Option<Value>,
+        bool,
+        bool,
+        bool,
+    ) = sqlx::query_as(
+        "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}',
+                e.entry#>'{data,magicSuppression}' IS NOT NULL,
+                COALESCE(e.entry#>'{data,antimagicAreaImmune}' = 'true'::jsonb,false),
+                e.entry#>'{data,transformation}' IS NOT NULL FROM grimoria.catalog_entry_details e
          WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
-        )
-        .bind(entry.release)
-        .bind(&entry.source.pack_id)
-        .bind(&entry.source.pack_version)
-        .bind(&entry.source.entry_id)
-        .bind(entry.source.revision)
-        .fetch_one(&mut **tx)
-        .await?;
+    )
+    .bind(entry.release)
+    .bind(&entry.source.pack_id)
+    .bind(&entry.source.pack_version)
+    .bind(&entry.source.entry_id)
+    .bind(entry.source.revision)
+    .fetch_one(&mut **tx)
+    .await?;
     if transformation != has_form {
         return Err(Problem::conflict(
             "L’effetto richiede il profilo della sua trasformazione.",
@@ -2138,6 +2151,8 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool)
         whole_target_inside: entry.whole_target_inside,
         suppressed_by: BTreeSet::new(),
         suppression_source,
+        antimagic_area_immune,
+        cast_origin: None,
     };
     if effect.whole_target_inside && effect.area_consequences().is_none() {
         return Err(Problem::bad(
@@ -2171,7 +2186,7 @@ pub(in crate::platform) async fn apply_cast_effect_instance(
     cast: CastEffect<'_>,
     instance: Uuid,
 ) -> Result<()> {
-    apply_cast_effect_to_instance(tx, actor, cast, instance, None, None).await
+    apply_cast_effect_to_instance(tx, actor, cast, instance, None, None, None).await
 }
 
 pub(in crate::platform::game) async fn attach_feature_transformation(
@@ -2194,9 +2209,10 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
         super::transformation::Definition,
         &super::transformation::Selection,
     )>,
+    origin: Option<suppression::Origin>,
 ) -> Result<()> {
     let instance = cast.command;
-    apply_cast_effect_to_instance(tx, actor, cast, instance, transformation, None).await
+    apply_cast_effect_to_instance(tx, actor, cast, instance, transformation, None, origin).await
 }
 
 pub(in crate::platform::game) async fn apply_item_cast_effect(
@@ -2206,7 +2222,7 @@ pub(in crate::platform::game) async fn apply_item_cast_effect(
     instance: Uuid,
     item_control: Option<Uuid>,
 ) -> Result<()> {
-    apply_cast_effect_to_instance(tx, actor, cast, instance, None, item_control).await
+    apply_cast_effect_to_instance(tx, actor, cast, instance, None, item_control, None).await
 }
 
 async fn apply_cast_effect_to_instance(
@@ -2219,6 +2235,7 @@ async fn apply_cast_effect_to_instance(
         &super::transformation::Selection,
     )>,
     item_control: Option<Uuid>,
+    origin: Option<suppression::Origin>,
 ) -> Result<()> {
     let (owner, mut state, revision): (Uuid, Value, i32) = sqlx::query_as(
         "SELECT account_id,state,revision FROM grimoria.character_sheets
@@ -2245,6 +2262,8 @@ async fn apply_cast_effect_to_instance(
     )
     .await?;
     effect.item_control = item_control;
+    effect.cast_origin = origin;
+    suppression::Presence::read(&state)?.suppress_recorded_spell(&mut effect);
     pin_reference(
         tx,
         cast.campaign,
@@ -2272,6 +2291,7 @@ async fn apply_cast_effect_to_instance(
             },
         )
         .await?;
+        super::transformation::reconcile_effects(&mut state, false)?;
     }
     sqlx::query(
         "UPDATE grimoria.character_sheets SET state=$3,updated_at=clock_timestamp()

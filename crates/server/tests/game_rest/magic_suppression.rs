@@ -122,6 +122,332 @@ pub(super) async fn fight_command(table: &Table, kind: &str, payload: Value) -> 
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn antimagic_recipient_contact_is_pinned_at_release_and_ongoing_spells_follow_entry(
+    db: PgPool,
+) {
+    let table = Table::new(&db).await;
+    let field_caster = table.character(&db, &table.player, 16).await;
+    let caster = table.character(&db, &table.dm, 18).await;
+    let target = table.character(&db, &table.other, 20).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let class = "class.phb-2024.fixture-caster";
+    let field = "spell.phb-2024.fixture-field";
+    let influence = "spell.phb-2024.fixture-influence";
+    let immune = "spell.phb-2024.fixture-protected-area";
+    catalog
+        .entry(
+            &db,
+            class,
+            "class",
+            1,
+            json!({"spellcasting":{"ability":"wis",
+        "castPolicy":{"version":1,"edition":"2024","ritual":"prepared","focusTags":[]}}}),
+            true,
+        )
+        .await;
+    catalog.entry(&db,field,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"self"},"components":{"verbal":true},"duration":{"kind":"timed","amount":1,"unit":"hour"},"concentration":true,
+        "magicSuppression":{"ongoingEffects":"spell","artifactOrDeityExemption":"spell","blocksMagicAction":true,"suppressesSummons":false}}),true).await;
+    catalog.entry(&db,influence,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
+        "components":{"verbal":true},"duration":{"kind":"timed","amount":1,"unit":"minute"},"concentration":false,
+        "rules":{"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}]}}),true).await;
+    catalog.entry(&db,immune,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
+        "components":{"verbal":true},"duration":{"kind":"timed","amount":1,"unit":"minute"},"concentration":false,"antimagicAreaImmune":true}),true).await;
+    let mut slots = Vec::new();
+    for (character, spell, count) in [(field_caster, field, 1), (caster, influence, 3)] {
+        let slot = Uuid::new_v4();
+        slots.push(slot);
+        for id in [class, spell] {
+            catalog.pin(&db, &table, character, id, 1).await;
+        }
+        sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+            .bind(character).bind(json!({"classes":[reference(class,1)]}))
+            .bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[reference(spell,1)]}}))
+            .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":count,"maximum":count}]}))
+            .execute(&db).await.unwrap();
+    }
+    let zone = cast_field(
+        &table,
+        &table.player,
+        field_caster,
+        &reference(field, 1),
+        &reference(class, 1),
+        slots[0],
+        false,
+    )
+    .await;
+    let magic = format!("/characters/{caster}/magic");
+    let commands = format!("{magic}/commands");
+    let effects = format!("/characters/{target}/effects");
+    let hp = format!("/characters/{target}/hp");
+    let release = async || {
+        let (status, context) = table
+            .request(
+                &table.dm,
+                Method::POST,
+                &format!("{magic}/options"),
+                Some(&json!({"spell":reference(influence,1)})),
+            )
+            .await;
+        assert_eq!(status, 200, "{context}");
+        let prepare = command(
+            &table,
+            &context,
+            json!({"kind":"prepare","expectedTurn":null,"expectedConcentrationId":null,
+            "selection":{"spell":reference(influence,1),"source":reference(class,1),"mode":"slot","level":1,"resourceId":slots[1],
+            "targets":[{"kind":"area","text":"Zona del tavolo"}],"attestations":{"voice":true}}}),
+        );
+        let (status, draft) = table
+            .request(&table.dm, Method::POST, &commands, Some(&prepare))
+            .await;
+        assert_eq!(status, 200, "{draft}");
+        let confirm = command(
+            &table,
+            &context,
+            json!({"kind":"confirm","intentId":draft["intentId"],"intentRevision":draft["intentRevision"]}),
+        );
+        let (status, outcome) = table
+            .request(&table.dm, Method::POST, &commands, Some(&confirm))
+            .await;
+        assert_eq!(status, 200, "{outcome}");
+        (context, outcome)
+    };
+    let report = async |context: &Value, confirmed: &Value| {
+        let mut input = command(
+            &table,
+            context,
+            json!({"kind":"report","intentId":confirmed["intentId"],
+            "intentRevision":confirmed["intentRevision"],"total":4,"resultKind":"damage"}),
+        );
+        input["expectedRevision"] = confirmed["revision"].clone();
+        let (status, receipt) = table
+            .request(&table.dm, Method::POST, &commands, Some(&input))
+            .await;
+        assert_eq!(status, 200, "{receipt}");
+        assert_eq!(receipt["status"], "resolved");
+        assert!(receipt.get("suppressionContacts").is_none());
+    };
+    let move_into = async |inside| {
+        effect_command(&table,&effects,json!({"kind":"setSuppression","sourceId":zone,"target":{"kind":"character"},"enabled":inside})).await;
+    };
+    let apply_hp = async |cast: &Value, protected: bool| {
+        let path = format!("/magic/{}/health", cast.as_str().unwrap());
+        let view = get(&table, &table.dm, &path).await;
+        let target_view = view["results"][0]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(target))
+            .unwrap();
+        assert_eq!(target_view["antimagicProtected"], protected);
+        assert_eq!(
+            table
+                .request(&table.other, Method::GET, &path, None)
+                .await
+                .0,
+            403
+        );
+        let mut input = command(
+            &table,
+            &view,
+            json!({"kind":"damage","basis":"final","parts":[{"type":"force","amount":4}]}),
+        );
+        input["expectedRevision"] = target_view["revision"].clone();
+        input["castResult"] = json!({"castId":cast,"resultIndex":0,"reportedTotal":4});
+        let (status, response) = table
+            .request(&table.dm, Method::POST, &hp, Some(&input))
+            .await;
+        assert_eq!(status, if protected { 409 } else { 200 }, "{response}");
+        if protected {
+            assert!(
+                response.to_string().contains("protetto dall’antimagia"),
+                "{response}"
+            );
+        }
+    };
+    let apply_effect = async |cast: &Value, protected: bool| {
+        let path = format!("/magic/{}/effects", cast.as_str().unwrap());
+        let view = get(&table, &table.dm, &path).await;
+        let target_view = view["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["characterId"] == json!(target))
+            .unwrap();
+        assert_eq!(
+            target_view["antimagicProtected"]
+                .as_bool()
+                .unwrap_or_default(),
+            protected
+        );
+        let input = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":view["membershipEpoch"],
+            "expectedSessionId":table.session,"expectedRevision":target_view["revision"],"castRevision":view["castRevision"],"characterId":target});
+        let (status, response) = table
+            .request(&table.dm, Method::POST, &path, Some(&input))
+            .await;
+        assert_eq!(status, if protected { 409 } else { 200 }, "{response}");
+        if protected {
+            assert!(
+                response.to_string().contains("protetto dall’antimagia"),
+                "{response}"
+            );
+        }
+    };
+
+    let template = fight_command(&table, "saveDefinition", json!({
+        "title":"Contatto alla risoluzione","mode":"public",
+        "creatures":[{"name":"Eco","kind":"enemy","quantity":1,"maxHp":24,"visibility":{"identity":true,"initiative":true}}]
+    })).await;
+    fight_command(&table, "startEncounter", json!({
+        "definitionId":template["id"],"definitionRevision":template["revision"],"characters":[field_caster]
+    })).await;
+    let enemy_in = |fight: &Value| {
+        fight["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Eco")
+            .unwrap()
+            .clone()
+    };
+    let fight = get(&table, &table.dm, "/combat").await;
+    let enemy = enemy_in(&fight);
+    let move_creature = async |inside| {
+        fight_command(&table, "magicSuppression", json!({
+            "participantId":enemy["id"],"sourceId":zone,"target":{"kind":"creature"},"enabled":inside
+        })).await;
+    };
+    let check_creature = async |cast: &Value, protected: bool| {
+        let id = cast.as_str().unwrap();
+        let view = get(&table, &table.dm, &format!("/magic/{id}/health")).await;
+        let hp_target = view["results"][0]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "creature" && row["id"] == enemy["id"])
+            .unwrap();
+        assert_eq!(hp_target["antimagicProtected"], protected);
+        let view = get(&table, &table.dm, &format!("/magic/{id}/effects")).await;
+        let effect_target = view["creatures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["participantId"] == enemy["id"])
+            .unwrap();
+        assert_eq!(
+            effect_target["antimagicProtected"]
+                .as_bool()
+                .unwrap_or_default(),
+            protected
+        );
+    };
+    let (context, outside) = release().await;
+    move_into(true).await;
+    move_creature(true).await;
+    assert_eq!(
+        enemy_in(&get(&table, &table.dm, "/combat").await)["antimagicZones"],
+        json!([zone])
+    );
+    assert!(
+        enemy_in(&get(&table, &table.player, "/combat").await)
+            .get("antimagicZones")
+            .is_none()
+    );
+    report(&context, &outside).await;
+    check_creature(&outside["intentId"], false).await;
+    apply_hp(&outside["intentId"], false).await;
+    apply_effect(&outside["intentId"], false).await;
+    let suspended = get(&table, &table.other, &effects).await;
+    assert_eq!(suspended["effects"][0]["magicallySuppressed"], true);
+    assert!(suspended["effects"][0].get("suppressingSources").is_none());
+    let (context, inside) = release().await;
+    move_into(false).await;
+    move_creature(false).await;
+    assert_eq!(
+        get(&table, &table.other, &effects).await["effects"][0]["magicallySuppressed"],
+        false
+    );
+    report(&context, &inside).await;
+    check_creature(&inside["intentId"], true).await;
+    let fight = get(&table, &table.dm, "/combat").await;
+    let (status, response) = table.request(&table.dm, Method::POST, "/combat/commands", Some(&json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":fight["membershipEpoch"],
+        "expectedSessionId":table.session,"expectedRevision":fight["active"]["revision"],"encounterId":fight["active"]["id"],
+        "kind":"creatureHp","payload":{"participantId":enemy["id"],
+            "operation":{"kind":"damage","basis":"final","parts":[{"type":"force","amount":4}]},
+            "castResult":{"castId":inside["intentId"],"resultIndex":0,"reportedTotal":4}}
+    }))).await;
+    assert_eq!(status, 409, "{response}");
+    assert!(
+        response.to_string().contains("protetto dall’antimagia"),
+        "{response}"
+    );
+    apply_effect(&inside["intentId"], true).await;
+    apply_hp(&inside["intentId"], true).await;
+    let remaining = get(&table, &table.other, &hp).await;
+    assert_eq!(remaining["hitPoints"]["current"], 18);
+    assert_eq!(remaining["hitPoints"]["temporary"], 0);
+
+    move_into(true).await;
+    assert_eq!(
+        get(&table, &table.other, &effects).await["effects"][0]["magicallySuppressed"],
+        true
+    );
+    effect_command(&table,&effects,json!({"kind":"apply","effect":{"name":"Area protetta","description":"",
+        "reference":reference(immune,1),"concentration":false,"modifiers":[{"kind":"armorClass","amount":1}]}})).await;
+    let view = get(&table, &table.dm, &effects).await;
+    let wall = view["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "Area protetta")
+        .unwrap();
+    let wall_id = &wall["id"];
+    assert_eq!(wall["antimagicAreaImmune"], true);
+    let attempt = |intersection| {
+        json!({"kind":"setSuppression","sourceId":zone,"enabled":true,
+        "target":{"kind":"effect","effectId":wall_id,"origin":"ordinarySpell","intersection":intersection}})
+    };
+    assert_eq!(
+        table
+            .request(
+                &table.dm,
+                Method::POST,
+                &effects,
+                Some(&command(&table, &view, attempt("area")))
+            )
+            .await
+            .0,
+        409
+    );
+    effect_command(&table, &effects, attempt("ongoing")).await;
+    let own = get(&table, &table.other, &effects).await;
+    assert!(
+        own["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|effect| effect.get("antimagicAreaImmune").is_none())
+    );
+    move_creature(true).await;
+    effect_command(
+        &table,
+        &format!("/characters/{field_caster}/effects"),
+        json!({"kind":"endConcentration","concentrationId":zone}),
+    )
+    .await;
+    assert!(
+        enemy_in(&get(&table, &table.dm, "/combat").await)
+            .get("antimagicZones")
+            .is_none()
+    );
+    let (context, ended) = release().await;
+    report(&context, &ended).await;
+    check_creature(&ended["intentId"], false).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn magic_suppression_keeps_independent_sources_private_and_recovers_through_real_commands(
     db: PgPool,
 ) {
@@ -228,6 +554,17 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
     )
     .await;
     let inventory = format!("/characters/{target}/inventory");
+    let inv = get(&table, &table.dm, &inventory).await;
+    assert_eq!(inv["items"][0]["gear"]["magicallySuppressed"], true);
+    assert_eq!(inv["items"][0]["gear"]["charges"]["current"], 2);
+    effect_command(
+        &table,
+        &path,
+        json!({"kind":"setSuppression","sourceId":&b,
+        "target":{"kind":"character"},"enabled":false}),
+    )
+    .await;
+    assert_eq!(get(&table, &table.dm, &path).await["magicBlocked"], false);
     let inv = get(&table, &table.dm, &inventory).await;
     assert_eq!(inv["items"][0]["gear"]["magicallySuppressed"], true);
     assert_eq!(inv["items"][0]["gear"]["charges"]["current"], 2);

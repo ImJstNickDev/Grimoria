@@ -386,6 +386,8 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         whole_target_inside: false,
         suppressed_by: Default::default(),
         suppression_source: false,
+        antimagic_area_immune: false,
+        cast_origin: None,
     })
 }
 

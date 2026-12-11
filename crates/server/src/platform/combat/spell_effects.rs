@@ -2,6 +2,7 @@ use super::{model::uid, *};
 use crate::platform::game::effects::{
     CatalogEffect,
     combat::Effects,
+    suppression::Origin,
     timing::{Anchor, Duration},
 };
 use crate::platform::game::transformation;
@@ -21,6 +22,7 @@ pub(in crate::platform) struct CastCreatureEffect<'a> {
     pub concentration: Option<Uuid>,
     pub duration: Option<Duration>,
     pub whole_target_inside: bool,
+    pub origin: Option<Origin>,
 }
 
 pub(in crate::platform) struct CastAttackCreature {
@@ -300,6 +302,11 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
             "La creatura è immune a questa condizione.",
         ));
     }
+    effects.record_spell_origin(
+        effect.command,
+        effect.origin,
+        super::suppression::positions(target)?,
+    )?;
     let potential = effects.cast_consequence(
         effect.command,
         Duration::unanchored_participant(effect.participant, Anchor::TurnEnd, 1),
@@ -334,6 +341,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
             selected,
         )
         .await?;
+        transformation::creature::reconcile(target, false)?;
     }
     rules::advance_action_revision(target)?;
     let scope = Scope {

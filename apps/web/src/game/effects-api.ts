@@ -53,6 +53,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   qualifiedContributionSuppressed: boolean;
   magicallySuppressed?: boolean;
   suppressible?: boolean;
+  antimagicAreaImmune?: boolean;
   suppressingSources?: string[];
   duration?: EffectDuration;
   endOnRest?: 'shortOrLong' | 'long';
@@ -70,7 +71,7 @@ export type SuppressionOrigin = 'ordinarySpell' | 'artifactOrDeitySpell' | 'ordi
 export type SuppressionIntersection = 'ongoing' | 'area';
 export type SuppressionSource = {id: string; casterId: string; casterName: string; title: string; suppressesSummons: boolean};
 export type SuppressionItem = {id: string; name: string | null; sources: string[] | null};
-export type SuppressionTarget = {kind: 'character' | 'summon'} | {kind: 'item'; itemId: string}
+export type SuppressionTarget = {kind: 'character' | 'creature' | 'summon'} | {kind: 'item'; itemId: string}
   | {kind: 'effect'; effectId: string; origin?: SuppressionOrigin; intersection?: SuppressionIntersection};
 export type SetSuppression = {kind: 'setSuppression'; sourceId: string; target: SuppressionTarget; enabled: boolean};
 export type EffectView = HitPointContext & {

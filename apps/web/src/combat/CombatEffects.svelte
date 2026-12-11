@@ -25,7 +25,7 @@
     turnStart: 'Inizio del turno indicato',
     turnEnd: 'Fine del turno indicato',
   };
-  let editing = $state<'apply' | 'correct' | 'anchorEffect' | 'resumeEffect' | 'endEffect' | 'resolveCreatureEffectSave' | 'magicSuppression'>();
+  let editing = $state<'apply' | 'correct' | 'anchorEffect' | 'resumeEffect' | 'endEffect' | 'resolveCreatureEffectSave' | 'magicSuppression' | 'magicPresence'>();
   let opportunity = $state<CreatureEffectSave>();
   let saveDc = $state<number | undefined>();
   let saveTotal = $state<number | undefined>();
@@ -49,7 +49,7 @@
     : editing === 'correct' ? 'Correggi effetto' : editing === 'anchorEffect' ? 'Durata nei turni'
       : editing === 'resumeEffect' ? 'Riprendi conteggio'
       : editing === 'resolveCreatureEffectSave' ? 'Tiro salvezza di fine turno'
-      : editing === 'magicSuppression' ? 'Soppressione magica' : 'Termina effetto');
+      : editing === 'magicSuppression' || editing === 'magicPresence' ? 'Soppressione magica' : 'Termina effetto');
   const suppressors = $derived(session.view?.active?.suppressionSources ?? []);
   const summonSuppressors = $derived(suppressors.filter(source => source.suppressesSummons));
 
@@ -122,6 +122,11 @@
       {participant.magicSuppressedSummon?.length ? 'Evocazione temporaneamente assente' : 'Attesta posizione dell’evocazione'}
     </button>
   {/if}
+  {#if !participant.characterId && suppressors.length}
+    <button class="shell-button" type="button" disabled={session.busy || session.uncertain} onclick={() => open('magicPresence')}>
+      {participant.antimagicZones?.length ? 'Posizione in antimagia attestata' : 'Attesta posizione in antimagia'}
+    </button>
+  {/if}
   {#if participant.effects?.length}
     <ul class="cb-list">
       {#each participant.effects as entry (entry.id)}
@@ -183,7 +188,11 @@
       <p class="shell-hint">Lo stato del partecipante è cambiato mentre il comando era aperto.</p>
       <button type="button" class="shell-button" onclick={captureRevision}>Usa lo stato aggiornato</button>
     {/if}
-    {#if editing === 'magicSuppression'}
+    {#if editing === 'magicPresence'}
+      <SuppressionEditor characterId={participant.id} sources={suppressors} creature={true}
+        zones={participant.antimagicZones} busy={session.busy || session.uncertain || stale}
+        onapply={setSuppression} oncancel={close} />
+    {:else if editing === 'magicSuppression'}
       <SuppressionEditor characterId={participant.id} effect={initial} sources={effect ? suppressors : summonSuppressors} summon={!effect}
         zones={participant.magicSuppressedSummon} busy={session.busy || session.uncertain || stale}
         onapply={setSuppression} oncancel={close} />

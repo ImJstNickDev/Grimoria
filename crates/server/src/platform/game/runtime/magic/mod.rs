@@ -829,11 +829,25 @@ async fn command(
                 }
                 _ => return Err(stale()),
             };
-            if status == "confirmed"
+            let newly_confirmed = status == "confirmed"
                 && matches!(
                     row.status.as_str(),
                     "prepared" | "announced" | "delayed" | "casting"
+                );
+            let releasing_projectiles = matches!(status, "announced" | "confirmed")
+                && matches!(row.status.as_str(), "prepared" | "delayed" | "casting")
+                && updated.pointer("/option/metaProfile/automaticProjectiles")
+                    == Some(&Value::Bool(true));
+            if newly_confirmed || releasing_projectiles {
+                let item = (row.selection.mode == Mode::Item)
+                    .then_some(row.selection.item_id)
+                    .flatten();
+                crate::platform::game::effects::suppression::capture_cast(
+                    &mut tx, campaign, character, *intent_id, item,
                 )
+                .await?;
+            }
+            if newly_confirmed
                 && updated["option"]["concentration"] == true
                 && let Some(focus) = updated["concentrationAfter"]
                     .as_str()
@@ -852,11 +866,7 @@ async fn command(
                 sheet.revision = revision;
             }
             // Capture existing wards once, when the projectiles are actually released.
-            if matches!(status, "announced" | "confirmed")
-                && matches!(row.status.as_str(), "prepared" | "delayed" | "casting")
-                && updated.pointer("/option/metaProfile/automaticProjectiles")
-                    == Some(&Value::Bool(true))
-            {
+            if releasing_projectiles {
                 sqlx::query("UPDATE grimoria.magic_casts SET projectiles_at=now() WHERE id=$1")
                     .bind(intent_id)
                     .execute(&mut *tx)
@@ -872,13 +882,7 @@ async fn command(
                 encounter_id=COALESCE($5,encounter_id),turn_number=COALESCE($6,turn_number),turn_cast=COALESCE($7,turn_cast) WHERE id=$1 RETURNING revision")
                 .bind(intent_id).bind(status).bind(updated).bind((!result.is_null()).then_some(result))
                 .bind(turn.map(|v|v.0)).bind(turn.map(|v|v.1)).bind(turn.map(|v|DbJson(v.2))).fetch_one(&mut *tx).await?;
-            if status == "confirmed"
-                && row.selection.mode == Mode::Item
-                && matches!(
-                    row.status.as_str(),
-                    "prepared" | "announced" | "delayed" | "casting"
-                )
-            {
+            if newly_confirmed && row.selection.mode == Mode::Item {
                 if sentient::after_wielder_cast(
                     &mut tx,
                     &actor,

@@ -63,6 +63,7 @@ export type CombatEffect = {
   duration?: EffectDuration;
   magicallySuppressed?: boolean;
   suppressible?: boolean;
+  antimagicAreaImmune?: boolean;
   suppressingSources?: string[];
 };
 export type EconomyPool = {
@@ -164,6 +165,7 @@ export type CombatParticipant = {
   effectSaves?: CreatureEffectSave[];
   creatureActions?: CreatureActionView;
   magicSuppressedSummon?: string[];
+  antimagicZones?: string[];
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };

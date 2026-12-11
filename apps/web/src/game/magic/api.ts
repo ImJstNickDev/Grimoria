@@ -240,8 +240,8 @@ export function spellReactionCommand(campaign: string, character: string, contex
 }
 
 type ActiveCastForm = {effectId: string; form: EntryRef};
-export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean; activeForm?: ActiveCastForm};
-export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean; activeForm?: ActiveCastForm | null};
+export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm};
+export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm | null};
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
 export type CastForm = {name: string; challenge: number; form: EntryRef};
 export type CastFormSelection = {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false; seen?: boolean; worn?: string[]};
@@ -343,6 +343,7 @@ export type CastHealthTarget = {
   id: string; name: string; revision: number;
   settled?: {amount: number; commandId: string; effectiveAmount?: number} | null;
   damageProtection?: 'pending' | 'prevented' | null;
+  antimagicProtected?: boolean;
 } & ({kind: 'character'} | {kind: 'creature'; encounterId: string});
 export type CastHealthResult = {
   resultIndex: number; kind: 'damage' | 'healing'; reportedTotal: number; targets: CastHealthTarget[];

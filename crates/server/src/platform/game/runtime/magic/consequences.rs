@@ -57,6 +57,7 @@ pub(super) struct Cast {
     pub(super) result: Option<Value>,
     pub(super) selection: DbJson<Selection>,
     pub(super) preview: Value,
+    suppression_contacts: Option<DbJson<effects::suppression::CastContacts>>,
     spell_data: Option<DbJson<Value>>,
     spell_release_id: Option<Uuid>,
     encounter_id: Option<Uuid>,
@@ -75,7 +76,7 @@ pub(super) async fn read(
     cast: Uuid,
     session: Uuid,
 ) -> Result<Cast> {
-    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.projectiles_at IS NOT NULL AS projectiles,v.result,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
+    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.projectiles_at IS NOT NULL AS projectiles,v.result,v.selection,v.preview,v.suppression_contacts,v.spell_release_id,v.encounter_id,v.turn_number,
             (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
             COALESCE(e.entry #> '{data,castTraits,attackRoll}' = 'true'::jsonb,false) AS qualified_attack,
             e.entry#>'{data,castEffectWindow,on}' AS outcome,
@@ -86,7 +87,9 @@ pub(super) async fn read(
             v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
             FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
-            LEFT JOIN grimoria.catalog_entry_details e ON e.release_id=v.spell_release_id AND e.entry_id=v.selection#>>'{spell,entryId}'
+            LEFT JOIN grimoria.catalog_entry_details e ON e.release_id=v.spell_release_id
+                AND (e.pack_id,e.version,e.entry_id,e.revision::text)=(v.selection#>>'{spell,packId}',
+                    v.selection#>>'{spell,packVersion}',v.selection#>>'{spell,entryId}',v.selection#>>'{spell,revision}')
             WHERE v.campaign_id=$1 AND v.id=$2 AND v.session_id=$3 AND c.status='active' AND m.revoked_at IS NULL")
         .bind(campaign).bind(cast).bind(session).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?;
     if membership_epoch(campaign, row.owner, row.joined) != row.epoch {
@@ -104,6 +107,9 @@ pub(super) struct RecipientRow {
     applied: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     active_form: Option<DbJson<Value>>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) antimagic_protected: bool,
     #[serde(skip)]
     pub(super) token: Uuid,
 }
@@ -132,6 +138,24 @@ impl Cast {
                 rule.requires_save().then_some(Outcome::FailedSave)
             }
         })
+    }
+
+    pub(super) fn blocks_character(&self, character: Uuid) -> bool {
+        self.suppression_contacts
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.blocks_character(character))
+    }
+
+    pub(super) fn blocks_creature(&self, creature: Uuid) -> bool {
+        self.suppression_contacts
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.blocks_creature(creature))
+    }
+
+    fn spell_origin(&self) -> Option<effects::suppression::Origin> {
+        self.suppression_contacts
+            .as_ref()
+            .map(|snapshot| snapshot.origin)
     }
 
     pub(super) fn recipient_cap(&self) -> Option<usize> {
@@ -207,7 +231,13 @@ impl Cast {
                 .await?;
         Ok(rows.into_iter().filter(|row| self.described() || self.selection.targets.iter().any(|t|
             matches!(t,Target::Creature { id } if row["presentationId"] == id.to_string() || row["participantId"] == id.to_string())
-        )).collect())
+        )).map(|mut row| {
+            if actor.is_dm && row["participantId"].as_str().and_then(|id| Uuid::parse_str(id).ok())
+                .is_some_and(|id| self.blocks_creature(id)) {
+                row["antimagicProtected"] = json!(true);
+            }
+            row
+        }).collect())
     }
     pub(super) async fn recipients(
         &self,
@@ -229,6 +259,10 @@ impl Cast {
             ORDER BY c.name,c.id").bind(campaign).bind(cast).fetch_all(&mut **tx).await?;
         Ok(rows
             .into_iter()
+            .map(|mut row| {
+                row.antimagic_protected = self.blocks_character(row.character_id);
+                row
+            })
             .filter(|row| {
                 self.described()
                     || self.selection.targets.iter().any(|t| match t {
@@ -353,6 +387,7 @@ async fn forms(
                         && (!recipient.applied
                             || definition.0.reselection().is_some()
                                 && recipient.active_form.is_some())
+                        && !recipient.antimagic_protected
                 })
             {
                 return Err(Problem::missing());
@@ -377,6 +412,7 @@ async fn forms(
                         && (row["applied"] == false
                             || definition.0.reselection().is_some()
                                 && row["activeForm"].is_object())
+                        && row["antimagicProtected"] != true
                 })
             {
                 return Err(Problem::missing());
@@ -585,6 +621,11 @@ async fn apply(
     let budget = recipients::Budget::read(&mut tx, id, &cast).await?;
     let mut receipt = match (input.character_id, input.encounter_id, input.participant_id) {
         (Some(character), None, None) => {
+            if cast.blocks_character(character) {
+                return Err(Problem::conflict(
+                    "Il destinatario era protetto dall’antimagia al rilascio del lancio.",
+                ));
+            }
             recipients::Budget::require(budget.as_ref(), "character", character)?;
             let (sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
             if sheet.revision != input.expected_revision
@@ -611,6 +652,7 @@ async fn apply(
                 restoration::apply(&mut tx, &actor, &consequence, &sheet, selected).await?
             } else {
                 let revision = save(&mut tx, campaign, character, None, None).await?;
+                let origin = cast.spell_origin();
                 effects::apply_cast_effect_with_form(
                     &mut tx,
                     &actor,
@@ -618,6 +660,7 @@ async fn apply(
                     cast.transformation
                         .map(|rule| rule.0)
                         .zip(input.transformation.as_ref()),
+                    origin,
                 )
                 .await?;
                 revision
@@ -627,6 +670,11 @@ async fn apply(
             json!({"effectId":meta.command_id,"revision":revision})
         }
         (None, Some(encounter), Some(participant)) => {
+            if cast.blocks_creature(participant) {
+                return Err(Problem::conflict(
+                    "Il destinatario era protetto dall’antimagia al rilascio del lancio.",
+                ));
+            }
             recipients::Budget::require(budget.as_ref(), "creature", participant)?;
             let recipients = cast.creatures(&mut tx, &actor, campaign, id).await?;
             if !recipients.iter().any(|r| {
@@ -636,6 +684,7 @@ async fn apply(
             }) {
                 return Err(stale());
             }
+            let origin = cast.spell_origin();
             combat::apply_cast_creature_effect(
                 &mut tx,
                 &actor,
@@ -652,6 +701,7 @@ async fn apply(
                     duration,
                     concentration,
                     whole_target_inside: input.whole_target_inside,
+                    origin,
                 },
                 cast.transformation
                     .map(|rule| rule.0)

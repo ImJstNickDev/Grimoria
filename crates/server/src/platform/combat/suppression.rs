@@ -1,6 +1,6 @@
 //! Suppressed creature records keep their identity, placement and turn clocks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{model::uid, *};
 use crate::platform::game::effects::{combat::Effects, suppression as magic};
@@ -22,6 +22,7 @@ struct Edit {
     deny_unknown_fields
 )]
 enum Target {
+    Creature,
     Effect {
         effect_id: Uuid,
         origin: Option<magic::Origin>,
@@ -51,6 +52,24 @@ pub(super) async fn apply(
         .find(|row| uid(row, "id") == Some(edit.participant_id) && row["kind"] != "character")
         .ok_or_else(Problem::missing)?;
     let target_id = match edit.target {
+        Target::Creature => {
+            let mut profiles = positions(participant)?;
+            let mut effects = Effects::read(participant.get("ruleEffects"))?;
+            let changed = if edit.enabled {
+                effects.suppress_recorded_spells(source.id, source.profile.0);
+                profiles.insert(source.id, source.profile.0).is_none()
+            } else {
+                let exited = profiles.remove(&source.id).is_some();
+                effects.release_suppression(source.id) || exited
+            };
+            if !changed {
+                return Err(already());
+            }
+            store_positions(participant, profiles);
+            participant["ruleEffects"] = effects.value();
+            game::transformation::creature::reconcile(participant, false)?;
+            None
+        }
         Target::Effect {
             effect_id,
             origin,
@@ -94,6 +113,36 @@ fn already() -> Problem {
     Problem::conflict("La posizione attestata coincide con quella già registrata.")
 }
 
+const POSITIONS: &str = "magicSuppressionPresence";
+
+pub(super) fn positions(participant: &Value) -> Result<BTreeMap<Uuid, magic::Profile>> {
+    participant.get(POSITIONS).map_or_else(
+        || Ok(BTreeMap::new()),
+        |raw| serde_json::from_value(raw.clone()).map_err(|_| Problem::internal()),
+    )
+}
+
+fn store_positions(participant: &mut Value, profiles: BTreeMap<Uuid, magic::Profile>) {
+    if profiles.is_empty() {
+        if let Some(fields) = participant.as_object_mut() {
+            fields.remove(POSITIONS);
+        }
+    } else {
+        participant[POSITIONS] = json!(profiles);
+    }
+}
+
+pub(super) fn hide_positions(participant: &mut Value) -> Result<()> {
+    let ids: Vec<_> = positions(participant)?.into_keys().collect();
+    if !ids.is_empty() {
+        participant["antimagicZones"] = json!(ids);
+    }
+    if let Some(fields) = participant.as_object_mut() {
+        fields.remove(POSITIONS);
+    }
+    Ok(())
+}
+
 fn summon_links(participant: &Value) -> Result<BTreeSet<Uuid>> {
     participant.get("magicSuppressedSummon").map_or_else(
         || Ok(BTreeSet::new()),
@@ -124,6 +173,7 @@ async fn reconcile_sources(
     let mut ids = BTreeSet::new();
     for participant in &stored.enc.participants {
         ids.extend(summon_links(participant)?);
+        ids.extend(positions(participant)?.into_keys());
         if let Some(raw) = participant.get("ruleEffects") {
             ids.extend(Effects::read(Some(raw))?.suppressors());
         }
@@ -151,11 +201,17 @@ async fn reconcile_sources(
 fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
     let mut any = false;
     for participant in &mut stored.enc.participants {
+        let mut profiles = positions(participant)?;
+        let exited = profiles.remove(&id).is_some();
+        if exited {
+            store_positions(participant, profiles);
+        }
         let mut summon = summon_links(participant)?;
         let mut changed = summon.remove(&id);
         if changed {
             store_summon_links(participant, summon);
         }
+        changed |= exited;
         if let Some(raw) = participant.get("ruleEffects") {
             let mut effects = Effects::read(Some(raw))?;
             if effects.release_suppression(id) {

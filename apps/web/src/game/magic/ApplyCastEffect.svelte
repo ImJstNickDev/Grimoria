@@ -27,7 +27,9 @@
   let error = $state('');
   let notice = $state('');
   let reload = $state(0);
-  const remaining = $derived([...(view?.targets ?? []), ...(view?.creatures ?? [])].filter(target => !target.applied));
+  const targets = $derived([...(view?.targets ?? []), ...(view?.creatures ?? [])]);
+  const remaining = $derived(targets.filter(target => !target.applied && !target.antimagicProtected));
+  const protectedTargets = $derived(targets.filter(target => !target.applied && target.antimagicProtected));
   const target = $derived(remaining.length === 1 ? remaining[0] : remaining.find(row => recipientId(row) === picked));
   const form = $derived(forms.find(row => referenceKey(row.form) === formKey));
   const chooseRemedy = $derived(view?.restoresReduction && view.requiresCurseTargetTouched);
@@ -142,10 +144,17 @@
   }
 </script>
 
-{#if view?.available && remaining.length}
+{#if view?.available && (remaining.length || protectedTargets.length)}
   <section class="effect-application" aria-label="Applica l’effetto dell’incantesimo">
     <h4>Effetto dell’incantesimo</h4>
-    <div class="apply-row">
+    {#if protectedTargets.length}
+      <ul class="protected-targets" aria-label="Destinatari protetti">
+        {#each protectedTargets as row (recipientId(row))}
+          <li>{row.name} · Protetto dall’antimagia al rilascio del lancio</li>
+        {/each}
+      </ul>
+    {/if}
+    {#if remaining.length}<div class="apply-row">
       {#if remaining.length > 1}
         <label>Destinatario
           <select aria-label="Destinatario dell’effetto" value={target ? recipientId(target) : ''} disabled={busy}
@@ -224,7 +233,7 @@
         <label class="attest"><input type="checkbox" bind:checked={targetTouched} disabled={busy} /> Il lanciatore ha toccato il personaggio.</label>
       {/if}
       <button type="button" class="shell-button shell-primary" disabled={!ready} onclick={apply}>{restoresReduction ? 'Ripristina la riduzione' : removesCurse ? 'Rimuovi maledizioni' : 'Applica effetto'}</button>
-    </div>
+    </div>{/if}
   </section>
 {/if}
 {#if view?.available && view.formReselection}
@@ -238,6 +247,7 @@
   h4{margin:0 0 .4rem;font:1.04rem/1.2 var(--heading)}
   p{margin:0;color:var(--muted)}
   .apply-row{display:flex;flex-wrap:wrap;gap:.45rem;align-items:end;justify-content:space-between}
+  .protected-targets{margin:.35rem 0;padding-inline-start:1.15rem;color:var(--muted);font-size:var(--label-size)}
   label{display:grid;min-width:0;gap:.2rem;font-size:var(--label-size);flex:1 1 11rem}
   .attest{display:flex;align-items:center;gap:.45rem;flex-basis:100%}
   select{width:100%;min-width:0}

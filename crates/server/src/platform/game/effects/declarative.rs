@@ -235,6 +235,8 @@ pub(in crate::platform) fn attach_activation(
         whole_target_inside: false,
         suppressed_by: Default::default(),
         suppression_source: false,
+        antimagic_area_immune: false,
+        cast_origin: None,
     });
     state["effects"] = json!(effects);
     Ok(id)
@@ -334,25 +336,31 @@ pub(super) async fn hydrate(
         next.source_release_id = old.source_release_id;
         next.lifecycle = old.lifecycle.clone();
         next.suppression_source = old.suppression_source;
+        next.antimagic_area_immune = old.antimagic_area_immune;
+        next.cast_origin = old.cast_origin;
         next.restrict_movement_and_actions = old.restrict_movement_and_actions;
         next.forced_incapacitation = old.forced_incapacitation;
     } else {
         // A transcribed effect becomes operational on confirmation, possibly after its pack
         // has left the campaign lock. In that case the existing sheet pin selects the release.
         let pinned_character = previous.and(character);
-        let data: Option<(Option<Value>,Option<Value>,bool)> = sqlx::query_as(
+        let data: Option<(Option<Value>,Option<Value>,bool,bool)> = sqlx::query_as(
             "WITH source AS (
                 SELECT e.release_id, 1 AS priority FROM grimoria.campaign_catalog_entries e
                 WHERE e.campaign_id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
                 UNION ALL
                 SELECT p.release_id, 0 FROM grimoria.catalog_references p JOIN grimoria.catalog_releases r ON r.id=p.release_id
                 WHERE p.campaign_id=$1 AND p.character_id=$6 AND (r.pack_id,r.version,p.entry_id,p.revision)=($2,$3,$4,$5)
-            ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}', (e.entry#>'{data,magicSuppression}' IS NOT NULL) FROM source s JOIN grimoria.catalog_entry_details e
+            ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}',
+                e.entry#>'{data,magicSuppression}' IS NOT NULL,
+                COALESCE(e.entry#>'{data,antimagicAreaImmune}' = 'true'::jsonb,false)
+              FROM source s JOIN grimoria.catalog_entry_details e
               ON e.release_id=s.release_id AND e.entry_id=$4 AND e.revision=$5 ORDER BY s.priority LIMIT 1")
             .bind(campaign).bind(&reference.pack_id).bind(&reference.pack_version).bind(&reference.entry_id)
             .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?;
-        if let Some((rules, effect, suppression_source)) = data {
+        if let Some((rules, effect, suppression_source, antimagic_area_immune)) = data {
             next.suppression_source = suppression_source;
+            next.antimagic_area_immune = antimagic_area_immune;
             next.definition = rules.map(applied_definition).transpose()?;
             next.lifecycle = effect.map(lifecycle::definition).transpose()?;
         }
