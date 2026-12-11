@@ -32,6 +32,13 @@ static PARITY_ALPHA_2_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::ne
     .expect("validated Rules Parity alpha.2 adapter bindings")
 });
 
+static PARITY_ALPHA_3_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.3.json"
+    ))
+    .expect("validated Rules Parity alpha.3 adapter bindings")
+});
+
 pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option<i32> {
     let bindings = match version {
         "1.3.0" => return Some(revision),
@@ -39,6 +46,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.5.0" => &MAGIC_BINDINGS,
         "1.6.0-alpha.1" => &PARITY_ALPHA_1_BINDINGS,
         "1.6.0-alpha.2" => &PARITY_ALPHA_2_BINDINGS,
+        "1.6.0-alpha.3" => &PARITY_ALPHA_3_BINDINGS,
         _ => return None,
     };
     let mut hash = Sha256::new();
@@ -95,7 +103,7 @@ mod tests {
         let haste = "spell.phb-2024.n-3-haste";
         assert_eq!(revision(edition, "1.6.0-alpha.1", haste, 6), Some(3));
         assert_eq!(revision(edition, "1.6.0-alpha.1", haste, 5), None);
-        assert_eq!(revision(edition, "1.6.0-alpha.3", haste, 6), None);
+        assert_eq!(revision(edition, "1.6.0-alpha.4", haste, 6), None);
         assert_eq!(revision(edition, "1.6.0", haste, 6), None);
         assert_eq!(revision("unverified.phb", "1.6.0-alpha.1", haste, 6), None);
         let classic = "official.phb-2014";
@@ -103,5 +111,7 @@ mod tests {
         assert_eq!(revision(classic, "1.6.0-alpha.2", ki, 7), Some(3));
         assert_eq!(revision(classic, "1.6.0-alpha.2", ki, 6), None);
         assert_eq!(revision(classic, "1.6.0-alpha.1", ki, 7), None);
+        assert_eq!(revision(classic, "1.6.0-alpha.3", ki, 8), Some(3));
+        assert_eq!(revision(classic, "1.6.0-alpha.3", ki, 7), None);
     }
 }
