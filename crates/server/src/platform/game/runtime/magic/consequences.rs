@@ -209,13 +209,20 @@ async fn view(
         .await?
         .ok_or_else(Problem::missing)?;
     let cast = read(&mut tx, campaign, id, session).await?;
-    let available = cast.available(&mut tx, campaign).await?;
+    let removes_item_curses = cast.removes_item_curses();
+    let curse_removal_used = removes_item_curses
+        && sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM grimoria.magic_cast_effects WHERE cast_id=$1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let available = !curse_removal_used && cast.available(&mut tx, campaign).await?;
     let targets = if available {
         cast.recipients(&mut tx, campaign, id).await?
     } else {
         Vec::new()
     };
-    let removes_item_curses = cast.removes_item_curses();
     let creatures = if available && !removes_item_curses {
         cast.creatures(&mut tx, &actor, campaign, id).await?
     } else {
