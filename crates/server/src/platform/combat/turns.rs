@@ -204,7 +204,7 @@ async fn next(
         .ok_or_else(|| Problem::bad("Limite dei round raggiunto."))?;
     s.cycle += 1;
     s.acted.clear();
-    summons::expire_cycle(tx, scope.campaign, stored).await?;
+    summons::expire_cycle(tx, scope, stored).await?;
     let first = stored
         .enc
         .rows

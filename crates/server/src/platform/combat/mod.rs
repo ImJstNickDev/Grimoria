@@ -201,6 +201,7 @@ async fn load_inner(
         && stored.enc.phase != Phase::Concluded
     {
         spell_effects::reconcile(tx, campaign, stored).await?;
+        creature_focus::reconcile(tx, campaign, stored).await?;
         summons::reconcile(tx, campaign, stored).await?;
         if reconcile_suppression {
             suppression::reconcile(tx, campaign, stored).await?;
@@ -573,16 +574,37 @@ pub(super) async fn close_session(
         && s.session == session
     {
         let actor = game::enroll(tx, campaign, account, true).await?;
+        let meta = game::CommandMeta {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+        };
+        game::reserve(
+            tx,
+            campaign,
+            &actor,
+            &meta,
+            "combat.session.ended",
+            &(session, s.enc.id),
+        )
+        .await?;
         let scope = Scope {
             campaign,
             actor: &actor,
-            cmd: None,
+            cmd: Some(meta.command_id),
         };
         let before = s.clone();
         commands::finish(tx, &scope, &mut s).await?;
         s.persist(tx).await?;
         scope.log(tx, &s, "combat.session.ended", json!({})).await?;
         projection::notify(tx, campaign, Some(&before), None).await?;
+        game::complete(
+            tx,
+            campaign,
+            &actor,
+            &meta,
+            &json!({"id":s.enc.id,"revision":s.revision}),
+        )
+        .await?;
     }
     Ok(())
 }

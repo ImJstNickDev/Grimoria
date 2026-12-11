@@ -162,7 +162,9 @@ pub(super) async fn command(
                     "Conferma la sostituzione della concentrazione.",
                 ));
             }
-            if incapacitated(&stored.enc.participants[index])? {
+            if incapacitated(&stored.enc.participants[index])?
+                || !suppression::present(&stored.enc.participants[index])
+            {
                 return Err(Problem::conflict(
                     "La creatura non può iniziare a concentrarsi.",
                 ));
@@ -393,7 +395,7 @@ async fn attach(
             .await?;
             effects.push(json!({"participantId":id,"effectId":effect,"sheetRevision":revision}));
         } else {
-            if participant["dead"] == true {
+            if participant["dead"] == true || !suppression::present(participant) {
                 return Err(Problem::conflict(
                     "La creatura non è un bersaglio disponibile.",
                 ));
@@ -442,11 +444,19 @@ async fn finish(
 ) -> Result<()> {
     let index = creature_index(participants, participant)?;
     active(&participants[index], id)?;
-    participants[index]
-        .as_object_mut()
-        .ok_or_else(Problem::internal)?
-        .remove("creatureConcentration");
-    rules::advance_action_revision(&mut participants[index])?;
+    let written = sqlx::query(
+        "INSERT INTO grimoria.creature_concentration_ends(campaign_id,concentration_id)
+        VALUES($1,$2) ON CONFLICT DO NOTHING",
+    )
+    .bind(context.campaign)
+    .bind(id)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    clear(&mut participants[index])?;
+    if written == 0 {
+        return Ok(());
+    }
     retire_checks(
         tx,
         context.campaign,
@@ -474,7 +484,9 @@ async fn finish(
         let mut effects = Effects::read(row.get("ruleEffects"))?;
         let duration = consequence_duration(context, target, reason == "expired");
         let consequence = effects.cast_consequence(effect, duration);
-        if effects.settle_cast(effect, consequence, context.encounter, target)? {
+        if effects.settle_cast(effect, consequence.clone(), context.encounter, target)? {
+            sqlx::query("UPDATE grimoria.creature_concentration_targets SET consequence=$2 WHERE effect_id=$1")
+                .bind(effect).bind(consequence).execute(&mut **tx).await?;
             row["ruleEffects"] = effects.value();
             rules::advance_action_revision(row)?;
         }
@@ -500,6 +512,114 @@ async fn finish(
     Ok(())
 }
 
+fn clear(row: &mut Value) -> Result<()> {
+    row.as_object_mut()
+        .ok_or_else(Problem::internal)?
+        .remove("creatureConcentration");
+    rules::advance_action_revision(row)
+}
+
+/// Reapply committed terminations without acquiring another participant's sheet
+/// or updating the encounter row during a read.
+pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stored) -> Result<()> {
+    let mut ids = Vec::new();
+    let mut effects = Vec::new();
+    for row in &stored.enc.participants {
+        if let Some(id) = uid(&row["creatureConcentration"], "id") {
+            ids.push(id);
+        }
+        effects.extend(
+            row["ruleEffects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|effect| uid(effect, "id")),
+        );
+    }
+    let changed = reconcile_rows(
+        tx,
+        campaign,
+        stored.enc.id,
+        &mut stored.enc.participants,
+        &ids,
+        &effects,
+    )
+    .await?;
+    if changed {
+        stored.revision = stored
+            .revision
+            .checked_add(1)
+            .ok_or_else(Problem::internal)?;
+    }
+    Ok(())
+}
+
+async fn reconcile_rows(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    encounter: Uuid,
+    rows: &mut [Value],
+    ids: &[Uuid],
+    effect_ids: &[Uuid],
+) -> Result<bool> {
+    let ended: Vec<Uuid> = if ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_scalar(
+            "SELECT concentration_id FROM grimoria.creature_concentration_ends
+            WHERE campaign_id=$1 AND concentration_id=ANY($2)",
+        )
+        .bind(campaign)
+        .bind(ids)
+        .fetch_all(&mut **tx)
+        .await?
+    };
+    let linked: Vec<(Uuid, Uuid, Option<Value>)> = if effect_ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as(
+            "SELECT target.participant_id,target.effect_id,target.consequence
+            FROM grimoria.creature_concentration_targets target
+            JOIN grimoria.combat_encounters e ON e.id=target.encounter_id
+            WHERE e.campaign_id=$1 AND target.effect_id=ANY($2) AND target.ended_at IS NOT NULL
+            ORDER BY target.ended_at,target.effect_id",
+        )
+        .bind(campaign)
+        .bind(effect_ids)
+        .fetch_all(&mut **tx)
+        .await?
+    };
+    if ended.is_empty() && linked.is_empty() {
+        return Ok(false);
+    }
+    let mut changed = false;
+    for row in rows {
+        if uid(&row["creatureConcentration"], "id").is_some_and(|id| ended.contains(&id)) {
+            clear(row)?;
+            changed = true;
+        }
+        let participant = required(row, "id")?;
+        let mut dependencies = linked
+            .iter()
+            .filter(|(target, _, _)| *target == participant)
+            .peekable();
+        if dependencies.peek().is_none() {
+            continue;
+        }
+        let mut effects = Effects::read(row.get("ruleEffects"))?;
+        let mut settled = false;
+        for (_, effect, consequence) in dependencies {
+            settled |= effects.settle_cast(*effect, consequence.clone(), encounter, participant)?;
+        }
+        if settled {
+            row["ruleEffects"] = effects.value();
+            rules::advance_action_revision(row)?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 fn consequence_duration(context: &Context<'_>, target: Uuid, at_start: bool) -> Duration {
     if !context.running {
         return Duration::unanchored_participant(target, Anchor::TurnEnd, 1);
@@ -515,9 +635,21 @@ fn consequence_duration(context: &Context<'_>, target: Uuid, at_start: bool) -> 
 pub(super) async fn reconcile_return(
     tx: &mut Tx<'_>,
     row: &mut Value,
+    campaign: Uuid,
     encounter: Uuid,
 ) -> Result<()> {
     let id = uid(row, "id").ok_or_else(Problem::internal)?;
+    if let Some(concentration) = uid(&row["creatureConcentration"], "id") {
+        reconcile_rows(
+            tx,
+            campaign,
+            encounter,
+            std::slice::from_mut(row),
+            &[concentration],
+            &[],
+        )
+        .await?;
+    }
     let ended: Vec<Uuid> = sqlx::query_scalar(
         "SELECT effect_id FROM grimoria.creature_concentration_targets
          WHERE participant_id=$1 AND ended_at IS NOT NULL ORDER BY ended_at,effect_id",

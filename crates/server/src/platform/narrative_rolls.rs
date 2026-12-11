@@ -649,7 +649,12 @@ async fn projected(
         WHERE q.campaign_id=$1 AND ($3 OR (q.account_id=$2 AND q.joined_at=$4
           AND EXISTS(SELECT FROM grimoria.characters c
             WHERE (c.campaign_id,c.id,c.account_id)=(q.campaign_id,q.controller_id,$2) AND c.status='active')
-          AND e.state->'participants' @> jsonb_build_array(jsonb_build_object('id',q.participant_id,'controller',q.controller_id))
+          AND EXISTS (
+              SELECT FROM jsonb_array_elements(e.state->'participants') p
+              WHERE p->>'id'=q.participant_id::text AND p->>'controller'=q.controller_id::text
+                AND NOT EXISTS (SELECT FROM jsonb_array_elements_text(p->'magicSuppressedSummon') suppressor(id)
+                  JOIN grimoria.character_concentrations f ON f.campaign_id=q.campaign_id
+                    AND f.id::text=suppressor.id AND f.ended_at IS NULL))
           AND e.state->'participants' @> jsonb_build_array(jsonb_build_object('characterId',q.controller_id,'account',$2::uuid,'epoch',$10::uuid))))
     ) SELECT jsonb_build_object('id',r.id,'kind',r.kind,'stat',r.stat,'label',r.label,'instructions',r.instructions,'mode',
         CASE WHEN r.attack_context IS NOT NULL AND NOT $3 THEN COALESCE(targets.attack_mode,r.mode) ELSE r.mode END,
@@ -843,7 +848,7 @@ pub(super) struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attack_critical: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_help_id: Option<Uuid>,
+    pub(super) expected_help_id: Option<Uuid>,
 }
 
 #[derive(sqlx::FromRow)]

@@ -317,7 +317,8 @@ pub(super) async fn return_creature(
         total: None,
         members: vec![participant],
     });
-    super::creature_focus::reconcile_return(tx, &mut creature, current.enc.id).await?;
+    super::creature_focus::reconcile_return(tx, &mut creature, scope.campaign, current.enc.id)
+        .await?;
     current.enc.participants.push(creature);
     super::spell_effects::reconcile(tx, scope.campaign, current).await?;
     Ok(())

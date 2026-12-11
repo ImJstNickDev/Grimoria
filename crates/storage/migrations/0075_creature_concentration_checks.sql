@@ -33,10 +33,20 @@ CREATE TABLE grimoria.creature_concentration_targets (
     participant_id uuid NOT NULL,
     effect_id uuid NOT NULL UNIQUE,
     ended_at timestamptz,
+    consequence jsonb,
     PRIMARY KEY (concentration_id,participant_id)
 );
 CREATE INDEX ended_creature_concentration_targets
     ON grimoria.creature_concentration_targets(participant_id) WHERE ended_at IS NOT NULL;
+
+-- Sheet-side commands can terminate a creature's focus after its summoner loses
+-- concentration or a suppression source ends. They never lock the encounter.
+CREATE TABLE grimoria.creature_concentration_ends (
+    campaign_id uuid NOT NULL REFERENCES grimoria.campaigns,
+    concentration_id uuid NOT NULL,
+    ended_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (campaign_id,concentration_id)
+);
 
 -- Concentration can outlast an encounter. Keep the same instance available
 -- when a creature leaves the initiative list before the encounter closes.

@@ -292,6 +292,7 @@ pub(super) async fn apply(
                 "creatureHp"
                     | "creatureLife"
                     | "condition"
+                    | "magicSuppression"
                     | "endEffect"
                     | "resolveCreatureEffectSave"
             ) {
@@ -350,10 +351,10 @@ pub(super) async fn apply(
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
     close_character_entries(tx, s.enc.id, None).await?;
     let context = s.context(scope);
+    summons::conclude(tx, scope, s).await?;
     creature_focus::suspend(tx, &context, &mut s.enc.participants, None).await?;
     rules::suspend(tx, &context, &mut s.enc.participants, None).await?;
     initiative::retire(tx, scope.campaign, s).await?;
-    summons::conclude(tx, s).await?;
     s.enc.help.clear();
     s.enc.legendary_window = None;
     s.enc.phase = Phase::Concluded;

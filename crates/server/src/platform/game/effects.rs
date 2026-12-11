@@ -1805,7 +1805,8 @@ pub(in crate::platform) async fn retire_creature_concentration_dependents(
     at_start: bool,
 ) -> Result<()> {
     let affected =
-        remove_concentration_dependents(tx, campaign, Uuid::nil(), id, true, at_start).await?;
+        remove_concentration_dependents(tx, campaign, Uuid::nil(), id, true, at_start, false)
+            .await?;
     for (character, owner, incapacitated) in affected {
         if incapacitated && let Some(id) = concentration::current(tx, campaign, character).await? {
             concentration::finish(

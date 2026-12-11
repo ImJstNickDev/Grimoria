@@ -185,11 +185,13 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
 /// acquire an encounter write lock after that sheet lock.
 pub(in crate::platform) async fn retire_concentration(
     tx: &mut Tx<'_>,
-    campaign: Uuid,
-    concentration: Uuid,
-    at_start: bool,
+    actor: &game::GameActor,
+    end: &game::concentration::End,
 ) -> Result<()> {
-    summons::concentration_ended(tx, campaign, concentration, at_start).await?;
+    let campaign = end.campaign;
+    let concentration = end.id;
+    let at_start = end.reason == "expired";
+    summons::concentration_ended(tx, actor, end).await?;
     let links: Vec<(Uuid, Uuid, Option<Value>)> = sqlx::query_as(
         "SELECT effect_id,participant_id,potential_consequence FROM grimoria.magic_cast_creature_effects
          WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL",

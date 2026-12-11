@@ -364,6 +364,7 @@ pub(super) async fn create(
             reference: Some(reference),
             visibility: Visibility::default(),
             notes: String::new(),
+            creature_progression: None,
         }],
     )
     .await?;
@@ -563,6 +564,9 @@ pub(super) async fn end(
         "SELECT creator_id,profile FROM grimoria.combat_summons WHERE encounter_id=$1 AND id=$2 AND ended_at IS NULL",
     ).bind(s.enc.id).bind(request.summon_id).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?;
     let reason = if kind == "dismissSummon" {
+        if !suppression::present(member) {
+            return Err(Problem::missing());
+        }
         let index = participant_index(tx, scope, s, creator).await?;
         if uid(&s.enc.participants[index], "id") != Some(request.participant_id)
             || owner != Some(creator)
@@ -585,7 +589,7 @@ pub(super) async fn end(
         }
         "expired"
     };
-    retire(tx, scope.campaign, s, request.summon_id, reason).await?;
+    retire(tx, scope, s, request.summon_id, reason).await?;
     Ok(json!({"summonId":request.summon_id,"reason":reason}))
 }
 
@@ -612,16 +616,17 @@ pub(super) async fn update_health(
     } else {
         return Ok(());
     };
-    retire(tx, scope.campaign, s, participant, reason).await
+    retire(tx, scope, s, participant, reason).await
 }
 
 async fn retire(
     tx: &mut Tx<'_>,
-    campaign: Uuid,
+    scope: &Scope<'_>,
     s: &mut Stored,
     participant: Uuid,
     reason: &str,
 ) -> Result<()> {
+    despawn_focus(tx, scope, s, participant).await?;
     sqlx::query(
         "UPDATE grimoria.combat_summons SET ended_at=clock_timestamp(),end_reason=$3
         WHERE encounter_id=$1 AND id=$2 AND ended_at IS NULL",
@@ -631,38 +636,68 @@ async fn retire(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
-    reconcile(tx, campaign, s).await
+    reconcile(tx, scope.campaign, s).await
 }
 
-pub(super) async fn conclude(tx: &mut Tx<'_>, s: &Stored) -> Result<()> {
-    sqlx::query(
+async fn despawn_focus(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    participant: Uuid,
+) -> Result<()> {
+    let context = s.context(scope);
+    Box::pin(creature_focus::despawn(
+        tx,
+        &context,
+        &mut s.enc.participants,
+        participant,
+    ))
+    .await
+}
+
+pub(super) async fn conclude(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    let ended: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE grimoria.combat_summons SET ended_at=clock_timestamp(),end_reason='encounterClosed'
-        WHERE encounter_id=$1 AND ended_at IS NULL",
+        WHERE encounter_id=$1 AND ended_at IS NULL RETURNING id",
     )
     .bind(s.enc.id)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(())
+    settle_ended(tx, scope, s, ended).await
 }
 
-pub(super) async fn expire_cycle(tx: &mut Tx<'_>, campaign: Uuid, s: &mut Stored) -> Result<()> {
-    sqlx::query(
+pub(super) async fn expire_cycle(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    let ended: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE grimoria.combat_summons SET ended_at=clock_timestamp(),end_reason='expired'
-        WHERE encounter_id=$1 AND expires_cycle<=$2 AND ended_at IS NULL",
+        WHERE encounter_id=$1 AND expires_cycle<=$2 AND ended_at IS NULL RETURNING id",
     )
     .bind(s.enc.id)
     .bind(s.enc.cycle)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    reconcile(tx, campaign, s).await
+    settle_ended(tx, scope, s, ended).await
+}
+
+async fn settle_ended(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    ended: Vec<Uuid>,
+) -> Result<()> {
+    for id in ended {
+        despawn_focus(tx, scope, s, id).await?;
+    }
+    reconcile(tx, scope.campaign, s).await
 }
 
 pub(super) async fn concentration_ended(
     tx: &mut Tx<'_>,
-    campaign: Uuid,
-    concentration: Uuid,
-    expired: bool,
+    actor: &game::GameActor,
+    end: &game::concentration::End,
 ) -> Result<()> {
+    let campaign = end.campaign;
+    let concentration = end.id;
+    let expired = end.reason == "expired";
     let linked: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM grimoria.combat_summons
          WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL AND NOT control_lost)",
@@ -676,23 +711,34 @@ pub(super) async fn concentration_ended(
     }
     let mut current = load(tx, campaign, None, false).await?;
     let before = current.clone();
-    let count = sqlx::query(
+    let changes: Vec<(Uuid,bool)> = sqlx::query_as(
         "UPDATE grimoria.combat_summons SET
          ended_at=CASE WHEN $3 OR profile->>'concentrationEnd'='dismiss' THEN clock_timestamp() END,
          end_reason=CASE WHEN $3 OR profile->>'concentrationEnd'='dismiss' THEN 'concentration' END,
          control_lost=NOT $3 AND profile->>'concentrationEnd'='loseControl'
          WHERE campaign_id=$1 AND concentration_id=$2 AND ended_at IS NULL AND NOT control_lost
-            AND ($3 OR profile->>'concentrationEnd'<>'keepControl')",
+            AND ($3 OR profile->>'concentrationEnd'<>'keepControl') RETURNING id,ended_at IS NOT NULL",
     )
     .bind(campaign)
     .bind(concentration)
     .bind(expired)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    if count > 0 {
+    .fetch_all(&mut **tx).await?;
+    if !changes.is_empty() {
         if let Some(stored) = current.as_mut() {
-            reconcile(tx, campaign, stored).await?;
+            let scope = Scope {
+                campaign,
+                actor,
+                cmd: Some(end.command),
+            };
+            let mut ended = Vec::new();
+            for (id, gone) in changes {
+                if gone {
+                    ended.push(id);
+                } else {
+                    creature_focus::retire_checks(tx, campaign, stored.enc.id, id, None).await?;
+                }
+            }
+            settle_ended(tx, &scope, stored, ended).await?;
         }
         projection::notify(tx, campaign, before.as_ref(), current.as_ref()).await?;
     }
@@ -713,10 +759,13 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, s: &mut Stored) -
         "SELECT id, ended_at IS NOT NULL, control_lost FROM grimoria.combat_summons
          WHERE campaign_id=$1 AND encounter_id=$2 AND id=ANY($3) AND (ended_at IS NOT NULL OR control_lost)",
     ).bind(campaign).bind(s.enc.id).bind(ids).fetch_all(&mut **tx).await?;
+    let mut changed = false;
     for (id, ended, lost) in updated {
         if ended {
+            changed = true;
             s.enc.participants.retain(|p| uid(p, "id") != Some(id));
             s.enc.turn_members.retain(|pid| *pid != id);
+            help::remove(&mut s.enc, id);
             for row in &mut s.enc.rows {
                 row.members.retain(|pid| *pid != id);
             }
@@ -726,12 +775,17 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, s: &mut Stored) -
                 .enc
                 .participants
                 .iter_mut()
-                .find(|p| uid(p, "id") == Some(id))
+                .find(|p| uid(p, "id") == Some(id) && p["summonControlLost"] != true)
         {
+            rules::advance_action_revision(p)?;
+            changed = true;
             p["controller"] = Value::Null;
             p["summonCanDismiss"] = json!(false);
             p["summonControlLost"] = json!(true);
         }
+    }
+    if changed {
+        s.revision = s.revision.checked_add(1).ok_or_else(Problem::internal)?;
     }
     Ok(())
 }

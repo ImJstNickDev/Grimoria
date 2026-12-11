@@ -222,7 +222,10 @@ fn dead(member: &Value) -> bool {
 
 fn can_act(member: &Value) -> Result<bool> {
     let tags = Effects::read(member.get("ruleEffects"))?.tags();
-    Ok(!dead(member) && member["hp"].as_i64().is_some_and(|hp| hp > 0) && !tags.no_actions)
+    Ok(!dead(member)
+        && suppression::present(member)
+        && member["hp"].as_i64().is_some_and(|hp| hp > 0)
+        && !tags.no_actions)
 }
 
 pub(super) fn eligible_ends(enc: &Encounter) -> Result<Vec<Uuid>> {
@@ -275,6 +278,7 @@ fn can_roll(enc: &Encounter, member: &Value, state: &State, action: &RechargeSta
         && enc.legendary_window.is_none()
         && uid(member, "id").is_some_and(|id| enc.is_acting(id))
         && !dead(member)
+        && suppression::present(member)
         && action.used
         && action.used_visit != Some(enc.frontier)
         && action.rolled_visit != Some(enc.frontier)

@@ -271,12 +271,16 @@ pub(in crate::platform) async fn change_roll(
         if !enrolled
             || row.account_id != Some(actor.account_id)
             || row.joined_at != Some(actor.joined_at)
+            || !subject.is_some_and(suppression::present)
             || subject.and_then(|subject| uid(subject, "controller")) != Some(controller)
         {
             return Err(Problem::missing());
         }
     }
-    if input.attack_hit.is_some() || input.attack_critical.is_some() {
+    if input.attack_hit.is_some()
+        || input.attack_critical.is_some()
+        || input.expected_help_id.is_some()
+    {
         return Err(Problem::bad("Questo tiro verifica la concentrazione."));
     }
     match input.action.as_str() {
@@ -312,6 +316,7 @@ pub(in crate::platform) async fn change_roll(
     let active = !row.retired
         && stored.enc.phase != Phase::Concluded
         && game::live_session(tx, campaign).await? == Some(stored.session)
+        && subject.is_some_and(suppression::present)
         && subject
             .map(focus)
             .transpose()?

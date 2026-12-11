@@ -129,7 +129,6 @@ export type CombatParticipant = {
   effects?: CombatEffect[];
   effectSaves?: CreatureEffectSave[];
   creatureActions?: CreatureActionView;
-  summonId?: string;
   magicSuppressedSummon?: string[];
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;

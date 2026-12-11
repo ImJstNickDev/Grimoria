@@ -287,15 +287,9 @@ pub(in crate::platform) async fn finish(
         was_suppression,
     )
     .await?;
-    crate::platform::combat::retire_concentration(
-        tx,
-        end.campaign,
-        end.id,
-        end.reason == "expired",
-    )
-    .await?;
+    crate::platform::combat::retire_concentration(tx, actor, &end).await?;
     if was_suppression {
-        crate::platform::combat::suppression::retire(tx, end.campaign, end.id).await?;
+        crate::platform::combat::suppression::retire(tx, actor, &end).await?;
     }
     let owner: Uuid = sqlx::query_scalar(
         "SELECT account_id FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
