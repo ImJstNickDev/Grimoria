@@ -322,7 +322,7 @@ pub(super) async fn options(
         &pins,
         active,
         &gear,
-    );
+    )?;
     use grimoria_compendium::builder::{DerivedValue, ModifierOperation};
     stats
         .values
