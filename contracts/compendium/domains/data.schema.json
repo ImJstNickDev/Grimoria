@@ -4791,6 +4791,9 @@
         "weaponBonusAllocation": {
           "$ref": "#/$defs/weaponBonusAllocation"
         },
+        "attackRedirection": {
+          "$ref": "#/$defs/attackRedirection"
+        },
         "attunement": {
           "type": "boolean"
         },
@@ -6000,6 +6003,15 @@
       "type": "string",
       "maxLength": 180,
       "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)+$"
+    },
+    "attackRedirection": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "distanceFeet": {"const": 5}
+      },
+      "required": ["version", "distanceFeet"],
+      "additionalProperties": false
     },
     "weaponBonusAllocation": {
       "type": "object",

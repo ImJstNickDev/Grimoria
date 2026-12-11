@@ -104,6 +104,13 @@
       "ends": "startOfNextOwnTurn",
       "owner": "Inventory and Combat"
     },
+    "attackRedirection": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/attackRedirection",
+      "trigger": "rangedAttackDeclared",
+      "cost": "reaction",
+      "owner": "Inventory and Combat"
+    },
     "castingSource": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castPolicy",
