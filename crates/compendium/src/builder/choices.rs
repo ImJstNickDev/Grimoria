@@ -1798,19 +1798,30 @@ impl<'a> Evaluation<'a> {
                 .cloned()
                 .collect::<Vec<_>>()
             {
-                let target = self
-                    .option_target(choice.source, &option)
-                    .filter(|row| !option.grants_target(&row.reference.entry_id));
+                let target = self.option_target(choice.source, &option);
                 let offered = self.proficiency_rules.preview(
                     self.catalog,
                     choice.source,
-                    target,
+                    target.filter(|row| !option.grants_target(&row.reference.entry_id)),
                     &option.grants,
                     option.specialization,
                     None,
                 );
-                self.proficiency_rules
-                    .offer((choice.id.clone(), option.id), offered);
+                let fixed_lineage_grants = if choice.presentation.lineage {
+                    self.proficiency_rules.lineage_grants(
+                        self.catalog,
+                        choice.source,
+                        target,
+                        &option.grants,
+                    )
+                } else {
+                    BTreeSet::new()
+                };
+                self.proficiency_rules.offer(
+                    (choice.id.clone(), option.id),
+                    offered,
+                    fixed_lineage_grants,
+                );
             }
             let accepted = self.retained.get(&choice.id).map_or(0, Vec::len);
             let ids = self

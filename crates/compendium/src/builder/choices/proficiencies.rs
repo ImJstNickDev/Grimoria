@@ -173,6 +173,7 @@ pub(super) struct Rules {
     recorded: Option<(u8, BTreeMap<EntryRef, ProficiencyRank>)>,
     trained_weapons: BTreeSet<String>,
     offered: BTreeMap<Key, BTreeSet<Identity>>,
+    fixed_lineage_grants: BTreeMap<Key, BTreeSet<Identity>>,
     groups: BTreeSet<String>,
 }
 
@@ -200,6 +201,7 @@ impl Rules {
             claims: Vec::new(),
             trained_weapons: BTreeSet::new(),
             offered: BTreeMap::new(),
+            fixed_lineage_grants: BTreeMap::new(),
             groups: BTreeSet::new(),
         }
     }
@@ -396,7 +398,17 @@ impl Rules {
                 .is_none_or(|(rank, recorded)| rank <= *recorded)
     }
 
-    pub(super) fn offer(&mut self, key: Key, claims: BTreeSet<Identity>) {
+    pub(super) fn offer(
+        &mut self,
+        key: Key,
+        mut claims: BTreeSet<Identity>,
+        fixed_lineage_grants: BTreeSet<Identity>,
+    ) {
+        if !fixed_lineage_grants.is_empty() {
+            claims.retain(|identity| !fixed_lineage_grants.contains(identity));
+            self.fixed_lineage_grants
+                .insert(key.clone(), fixed_lineage_grants);
+        }
         if !claims.is_empty() {
             self.groups.insert(key.0.clone());
             self.offered.insert(key, claims);
@@ -418,7 +430,12 @@ impl Rules {
             .iter()
             .filter(|claim| self.effective_claim(claim, baseline))
         {
-            if claim.level <= baseline || claim.owners.is_empty() {
+            let fixed_lineage = claim
+                .owners
+                .last()
+                .and_then(|owner| self.fixed_lineage_grants.get(owner))
+                .is_some_and(|fixed| fixed.contains(&claim.identity));
+            if claim.level <= baseline || claim.owners.is_empty() || fixed_lineage {
                 owned.insert(claim.identity.clone());
             } else {
                 choices
@@ -515,6 +532,54 @@ impl Rules {
                 result.complete = false;
             }
         }
+    }
+
+    pub(super) fn lineage_grants(
+        &self,
+        catalog: &Catalog<'_>,
+        source: &CatalogEntry,
+        target: Option<&CatalogEntry>,
+        grants: &[Value],
+    ) -> BTreeSet<Identity> {
+        let lineage_targets = grants.iter().filter_map(|grant| {
+            if grant["kind"] != "entry" {
+                return None;
+            }
+            catalog
+                .target(&source.reference, grant["entry"]["target"].as_str()?)
+                .filter(|entry| entry.kind == "lineage")
+        });
+        let mut lineage_targets = target.into_iter().chain(lineage_targets);
+        let Some(lineage) = lineage_targets.next() else {
+            return BTreeSet::new();
+        };
+        if source.kind != "species"
+            || lineage.kind != "lineage"
+            || lineage_targets.any(|entry| entry.reference != lineage.reference)
+            || lineage.data["parent"]["target"]
+                .as_str()
+                .and_then(|id| catalog.target(&lineage.reference, id))
+                .is_none_or(|parent| parent.reference != source.reference)
+        {
+            return BTreeSet::new();
+        }
+
+        // A lineage supplies its fixed proficiencies automatically. Grants added
+        // by the option itself still participate in the ordinary choice quotas.
+        let extra_grants: Vec<_> = grants
+            .iter()
+            .filter(|grant| {
+                grant["kind"] != "entry"
+                    || grant["entry"]["target"].as_str()
+                        != Some(lineage.reference.entry_id.as_str())
+            })
+            .cloned()
+            .collect();
+        let explicit = self.preview(catalog, source, None, &extra_grants, None, None);
+        self.preview(catalog, source, Some(lineage), &[], None, None)
+            .into_iter()
+            .filter(|identity| identity.0 == Kind::Proficiency && !explicit.contains(identity))
+            .collect()
     }
 
     pub(super) fn preview(

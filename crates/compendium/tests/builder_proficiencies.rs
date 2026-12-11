@@ -822,3 +822,97 @@ fn old_transcripts_keep_qualified_choices_and_cannot_accept_unverified_skill_ran
         .is_err()
     );
 }
+
+#[test]
+fn lineage_can_repeat_a_fixed_language_without_allowing_a_duplicate_language_choice() {
+    let common = "language.demo.common";
+    let dialect = "language.demo.dialect";
+    let clan = "lineage.demo.highland";
+    let traveller = "species.demo.traveller";
+    let species = row(
+        traveller,
+        json!({
+            "grants":[proficiency(common)],
+            "choices":[
+                {"id":"lineage","min":1,"max":1,"options":[
+                    {"id":"fixed","entry":{"target":clan},"grants":[{"kind":"entry","entry":{"target":clan}}]},
+                    {"id":"explicit","entry":{"target":clan},"grants":[proficiency(common)]}
+                ]},
+                {"id":"languages","min":1,"max":1,"options":[
+                    {"id":"common","entry":{"target":common}},
+                    {"id":"dialect","entry":{"target":dialect}}
+                ]}
+            ]
+        }),
+    );
+    let lineage = row(
+        clan,
+        json!({
+            "parent":{"target":traveller},
+            "grants":[proficiency(common),proficiency(dialect)],
+            "choices":[{"id":"local-language","min":1,"max":1,"options":[
+                {"id":"common","entry":{"target":common}},
+                {"id":"additional","entry":{"target":"language.demo.additional"}}
+            ]}]
+        }),
+    );
+    let mut input = BuilderInput {
+        species: Some(species.reference.clone()),
+        ..Default::default()
+    };
+    let catalog = [
+        species.clone(),
+        lineage.clone(),
+        row(common, json!({})),
+        row(dialect, json!({})),
+        row("language.demo.additional", json!({})),
+    ];
+    let initial = evaluate(&catalog, &input);
+    let lineage_group = choice(&initial, "lineage");
+    let option = |id| {
+        lineage_group
+            .options
+            .iter()
+            .find(|option| option.id == id)
+            .unwrap()
+    };
+    assert!(option("fixed").available);
+    assert!(!option("explicit").available);
+    select(&mut input, &initial, "lineage", &["explicit"]);
+    let rejected = evaluate(&catalog, &input);
+    assert!(!rejected.retained_choices.contains_key(&lineage_group.id));
+
+    select(&mut input, &initial, "lineage", &["fixed"]);
+    select(&mut input, &initial, "languages", &["dialect"]);
+    let selected = evaluate(&catalog, &input);
+    assert_eq!(
+        selected.retained_choices.get(&lineage_group.id),
+        Some(&vec!["fixed".into()])
+    );
+    assert!(
+        !selected
+            .retained_choices
+            .contains_key(&choice(&selected, "languages").id)
+    );
+    let granted_common = selected
+        .stats
+        .proficiencies
+        .iter()
+        .filter(|entry| entry.key == common)
+        .collect::<Vec<_>>();
+    assert_eq!(granted_common.len(), 1);
+    assert!(granted_common[0].sources.contains(&species.reference));
+    assert!(granted_common[0].sources.contains(&lineage.reference));
+
+    select(&mut input, &selected, "local-language", &["common"]);
+    let nested = evaluate(&catalog, &input);
+    assert_eq!(
+        nested.retained_choices.get(&lineage_group.id),
+        Some(&vec!["fixed".into()])
+    );
+    assert!(
+        !nested
+            .retained_choices
+            .contains_key(&choice(&nested, "local-language").id)
+    );
+}
