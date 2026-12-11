@@ -120,6 +120,7 @@ Quando una fonte dichiara proiettili intercettabili, Il Dungeon Master può coll
 | Marked Card del Deck of Dimensions, The Book of Many Things | Il teletrasporto può raggiungere il bersaglio finché porta il marchio, fino a otto ore. |
 | Inspiring Smite del Giuramento della Gloria di Tasha con Divine Smite del Paladino 2024 | Il Paladino può usare Inspiring Smite nella stessa azione bonus del lancio di Divine Smite. Spende Incanalare Divinità quando sceglie il beneficio. |
 | Unraveling Flesh del Boneless, Ravenloft: The Horrors Within | Il Dungeon Master stabilisce la durata di Spaventato per ciascun uso. |
+| Face of Death di Lord Soth, Ravenloft: The Horrors Within | La fonte omette la durata. Al tavolo Spaventato ha durata indefinita. Una capacità appropriata può rimuoverlo. Il Dungeon Master può terminarlo con una decisione esplicita. Il sistema non richiede altri tiri salvezza. Una durata diversa è una house rule. |
 | Negate Spell del Cloud Giant Destiny Gambler, Bigby Presents: Glory of the Giants | Trucchetti e incantesimi di 1°–3° lanciati senza spendere uno slot superano questa reazione. |
 
 A pagina 84 di *Eberron: Forge of the Artificer*, Word of Stasis dello Scriba Sivis compare tra le azioni bonus, con ricarica 5–6. La precedente classificazione della trascrizione locale come reazione richiedeva un innesco assente dalla stampa. [Scheda dello Scriba Sivis](https://www.dndbeyond.com/sources/dnd/efota/dragonmarked-intrigue#SivisScribeStats)

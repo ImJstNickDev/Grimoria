@@ -1,5 +1,38 @@
 # Qualifica Magic & Conditions
 
+## Verifica delle issue sul candidato
+
+Le prove sulle fonti e le ricevute HTTP dei pack rimangono nel workspace privato. La qualifica integrata usa quattordici archivi a digest fissato e un binario costruito dal candidato. Le issue di questa matrice rimangono aperte in attesa del gate di release.
+
+| Requisito | Implementazione | Prova | Esito e limite residuo |
+| --- | --- | --- | --- |
+| [#99](https://github.com/ImJstNickDev/Grimoria/issues/99) · Bersagli, risultati fisici e autorità sui PF | Il lancio associa bersagli autorizzati o descritti al riepilogo privato. Il comando PF conserva l’identità della conseguenza. | Due Dungeon Master e tre giocatori verificano visibilità, risultato dichiarato, applicazione autorizzata e storico. | Il candidato passa. Le circostanze spaziali sono attestate al tavolo. |
+| [#100](https://github.com/ImJstNickDev/Grimoria/issues/100) · Lancio, costi e upcast | Anteprima priva di mutazioni e conferma con costo della modalità e del livello selezionati. | Sessioni HTTP con annullamento, retry e saldo, slot ordinari, Patto, rituali, trucchetto, concessioni, cariche e scaling. | Il candidato passa per i percorsi verificati. Le singole eccezioni delle fonti sono nel tracker. |
+| [#103](https://github.com/ImJstNickDev/Grimoria/issues/103) · Effetti e condizioni operative | Effetti con dipendenze, termini e ricalcolo dei contributi, durate in Combat e residui sospesi. | Confronto delle due edizioni, applicazione e revoca selettive, persistenza, tiri di fine turno, concentrazione e privacy. | I casi verificati passano. Il tracker conserva gli effetti di fonte ancora senza adattatore o prova. |
+| [#384](https://github.com/ImJstNickDev/Grimoria/issues/384) · Componenti, focus, materiali e metamagia | Requisiti e costi derivano da fonti acquisite, riserve, turno e inventario. La metamagia modifica l’anteprima e il costo. | Suite PostgreSQL sintetica e casi HTTP con più fonti, focus Homebrew, componenti a prezzo e consumabili, slot di Patto ed eccezioni. | I casi verificati passano. La scelta del repertorio vincolata alle scuole di due sottoclassi 2014 resta censita in [#468](https://github.com/ImJstNickDev/Grimoria/issues/468). |
+| [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Concentrazione e tiri fisici | Sostituzione dopo la conferma, richieste correlate al danno e termine selettivo degli effetti dipendenti. | Casi di immunità, PF temporanei, eventi distinti, correzione, risposta tardiva, privacy e richiesta pendente al riavvio. | Il candidato passa per i percorsi qualificati. Le creature con progressione richiedono [#466](https://github.com/ImJstNickDev/Grimoria/issues/466). |
+| [#420](https://github.com/ImJstNickDev/Grimoria/issues/420) · Esaurimento 2014 e 2024 | Livello, causa, modificatori e recupero dipendono dalla revisione applicata. | Verifiche HTTP e PostgreSQL con più livelli, cibo e acqua, cause separate, riposo, ritorno in vita e retry. | Il candidato passa per le due fonti verificate. Le circostanze ambientali restano attestate al tavolo. |
+| [#454](https://github.com/ImJstNickDev/Grimoria/issues/454) · Reazione prima dei PF | Apertura di un’intenzione correlata. Dopo la risposta, Combat contabilizza una reazione e PF applica il danno residuo. | Monaco 2024 acquisito dal Builder, riduzione con tiro fisico, rinuncia, risposta concorrente, retry, riavvio e revoca. | Il candidato passa. Il Dungeon Master può continuare a registrare direttamente il danno finale già deciso. |
+| [#457](https://github.com/ImJstNickDev/Grimoria/issues/457) · Censimento sistematico | Censimento per obbligo e revisione, evidenza di fonte, screening integrativo e raccordo individuale del registro storico. | Riesame delle 487 sezioni residue di Van Richten e verifiche analoghe sugli altri pack. Due generazioni confrontano la stabilità del rapporto e la perdita di una prova. | Il censimento non ha un denominatore meccanico verificato per l’intero dominio. L’issue resta aperta. |
+| [#458](https://github.com/ImJstNickDev/Grimoria/issues/458) · Dashboard offline | Il rapporto verificato alimenta viste progressive, filtri, confronto e dettagli delle evidenze. | Fixture sintetiche, navigazione da fotografia privata, prove renderizzate e misure del file locale. | Le prove del candidato riguardano il documento HTML privato e le fixture pubblicabili. |
+| [#459](https://github.com/ImJstNickDev/Grimoria/issues/459) · Qualifica integrata | Qualifiche funzionali e prova di ripristino dalla v0.5.9 con PostgreSQL e media. | I digest dei pack collegano le prove ai dati installati. Il ripristino verifica le impronte delle 92 tabelle e le proiezioni di una campagna. | Gate aperto per censimento e qualifica degli artefatti ufficiali. |
+
+### Confronto delle fotografie
+
+| Metrica | v0.5.9 pubblicata | Candidato Z8 precedente | Candidato Z8 riesaminato |
+| --- | ---: | ---: | ---: |
+| Archivi | 14 | 14 | 14 |
+| Voci inventariate | 17.615 | 17.691 | 17.691 |
+| Voci strutturate | 8.707 | 8.849 | 8.849 |
+| Voci riesaminate, incluse le consultive | 6 | 6.750 | 8.303 |
+| Voci da riesaminare | 17.609 | 10.941 | 9.388 |
+| Obblighi censiti | 22 | 14.847 | 15.742 |
+| Obblighi applicabili censiti | 21 | 14.846 | 15.741 |
+| L0 / L1 / L2 / L3 / L4 | 10 / 5 / 0 / 5 / 2 | 11.086 / 3.700 / 0 / 55 / 6 | 11.981 / 3.696 / 0 / 59 / 6 |
+| Registro storico, raccordi parziali / fuori perimetro del raccordo / da raccordare | 6 / 0 / 45 | 41 / 10 / 0 | 41 / 10 / 0 |
+
+Gli 895 nuovi obblighi ampliano il censimento sullo stesso lock. Tutti gli obblighi già censiti conservano la propria identità e almeno il livello precedente. Quattro passano da L1 a L3 grazie alle prove rinnovate sui pack Z8 per ASI, Bladesong, Fey Step e Trance. Le due generazioni indipendenti restituiscono lo stesso rapporto, la stessa dashboard privata e lo stesso risultato dei controlli sulla perdita di una prova L4. I denominatori meccanici di Magia e Condizioni e del corpus complessivo restano indeterminati. [Aggregato del candidato riesaminato](../../../contracts/rules/coverage-v0510.aggregate.json)
+
 ## Aggiornamento dalla distribuzione ufficiale
 
 Il collaudo ha avviato la v0.5.9 ufficiale e salvato database PostgreSQL, volume media e risposte HTTP di una campagna popolata. L’immagine di partenza aveva digest `sha256:48ffbed1ceacfd4d703c56c8e7d07a847dc323238f878e0c6b89edf9c800bd5f`. L’ultimo ripristino indipendente ha raggiunto la migrazione 0070 con il candidato `05865cf`, compresi i risultati di lancio correlati ai PF, i tiri fisici e le protezioni dai proiettili. Il binario di prova ha digest `sha256:ceed03df93a9e251065228f20a8a75144bbf5b995a68e43744ad45829453a24d`.

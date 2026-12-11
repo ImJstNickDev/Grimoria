@@ -1,27 +1,27 @@
 {
   "backlog": {
     "content": {
-      "acquisition": 1498,
-      "activation": 445,
-      "conditions": 441,
-      "durations": 473,
-      "modifiers": 965,
-      "movement": 1047,
-      "resources": 756,
-      "rolls": 1358
+      "acquisition": 1258,
+      "activation": 301,
+      "conditions": 309,
+      "durations": 307,
+      "modifiers": 561,
+      "movement": 759,
+      "resources": 686,
+      "rolls": 1106
     },
     "dependency": 17,
-    "integration": 14786,
+    "integration": 15677,
     "legacyUnreconciled": 41,
-    "platform": 3557,
-    "qualification": 54,
-    "regression": 4
+    "platform": 3611,
+    "qualification": 58,
+    "regression": 0
   },
   "entityReviews": {
-    "consultative": 1742,
-    "reviewed": 5008,
+    "consultative": 2557,
+    "reviewed": 5746,
     "stale": 0,
-    "unreviewed": 10941
+    "unreviewed": 9388
   },
   "inventory": {
     "dependencies": 45,
@@ -39,24 +39,24 @@
     "unreconciled": 0
   },
   "levels": {
-    "L0": 11086,
-    "L1": 3700,
+    "L0": 11981,
+    "L1": 3696,
     "L2": 0,
-    "L3": 55,
+    "L3": 59,
     "L4": 6
   },
-  "missingProofObligations": 4,
+  "missingProofObligations": 0,
   "modes": {
     "assisted": 3,
     "automatic": 2,
     "interactive": 65,
-    "manual-uncovered": 14776,
+    "manual-uncovered": 15671,
     "not-applicable": 1
   },
   "schemaVersion": 1,
   "scope": {
-    "censusedObligations": 14847,
-    "eligibleCensusedObligations": 14846,
+    "censusedObligations": 15742,
+    "eligibleCensusedObligations": 15741,
     "mechanicalDenominator": null,
     "uncensused": 17,
     "unverified": 0
