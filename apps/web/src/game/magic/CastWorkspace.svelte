@@ -41,6 +41,8 @@
   let resultKind = $state<CastResultKind | ''>('');
   let damageComponents = $state<CastDamageComponent[] | undefined>();
   let damageScalingComponent = $state<number | undefined>();
+  let summonVariant = $state<string | undefined>();
+  let variantSpell = '';
   let resultTarget = $state('');
   let moreResults = $state(false);
   let metamagic = $state('');
@@ -168,7 +170,7 @@
       spell: spellReference(spell), source: chosen.source, mode: chosen.mode, level: chosen.level,
       resourceId: chosen.resourceId, itemId: chosen.itemId, grantChoiceId: chosen.grantChoiceId ?? undefined, targets: selectedTargets,
       castingTimeVariant: chosen.castingTimeVariant,
-      damageScalingComponent,
+      damageScalingComponent, summonVariant,
       allocations: distribute && targets?.kind === 'projectiles' && !missingAllocation
         ? selectedTargets.map(target => allocations[targetIdentity(target)]!) : undefined,
       attestations: {
@@ -241,6 +243,7 @@
     selectSource(castSourceKey(config));
     option = castOptionKey(config);
     damageScalingComponent = config.damageScalingComponent;
+    summonVariant = config.summonVariant;
     distribute = Boolean(config.allocations?.length);
     allocations = Object.fromEntries(config.targets.map((target, index) => [targetIdentity(target), config.allocations?.[index]]));
     const storedOption = options?.options.find(row => castOptionKey(row) === option);
@@ -286,6 +289,9 @@
     loading = true;
     void readCastOptions(campaign, character, reference, request.signal).then(projected => {
       if (request.signal.aborted) return;
+      const currentSpell = referenceKey(reference);
+      if (currentSpell !== variantSpell) summonVariant = undefined;
+      variantSpell = currentSpell;
       options = projected;
       if (loadNumber === 0 && existing?.status === 'prepared') restore(existing.selection);
       else if (!projected.options.some(row => castOptionKey(row) === option)) {
@@ -374,7 +380,7 @@
 
   function sameSelection(stored: CastSelection, chosen: CastSelection) {
     const normalize = (value: CastSelection) =>
-      JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
+      JSON.stringify([castOptionKey(value), value.summonVariant ?? null, value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
         Boolean(value.consumeOptionalMaterial), (value.materialParts ?? []).map(part => [part.index, part.itemId ?? null, Boolean(part.attested)]),
         (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork',
           'castingTime', 'armorTraining', 'sequenceComplete', 'noCastingAbility', 'trackedCreaturePresent'] as const)
@@ -778,6 +784,20 @@
               {/each}
             </select>
           </label>
+        {/if}
+        {#if options?.summonVariants}
+          {#if options.summonVariants.length}
+            <label>Variante evocata
+              <select bind:value={summonVariant}>
+                <option value={undefined}>Scegli una variante</option>
+                {#each options.summonVariants as variant (variant.id)}
+                  <option value={variant.id}>{variant.name}</option>
+                {/each}
+              </select>
+            </label>
+          {:else}
+            <p class="support">Nessuna variante disponibile per questa fonte.</p>
+          {/if}
         {/if}
         {#if chosen.mode === 'dmException'}
           <label>Motivazione dell’uso gratuito

@@ -77,6 +77,7 @@
       <div><dt>Stato</dt><dd>{castStatus(record.status)}</dd></div>
     {/if}
     <div><dt>Fonte</dt><dd>{spell.sourceName}</dd></div>
+    {#if preview.summonVariant}<div><dt>Variante evocata</dt><dd>{preview.summonVariant.name}</dd></div>{/if}
     <div><dt>Modalità</dt><dd>{castMode(spell.mode)}{spell.level > 0 ? ' · ' + castRank(spell.level) : ''}</dd></div>
     {#if spell.ability || spell.saveDc != null || spell.attackBonus != null}
       <div><dt>Statistiche</dt><dd>

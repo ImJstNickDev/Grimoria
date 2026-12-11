@@ -88,6 +88,7 @@ export type CastSelection = {
   grantChoiceId?: string;
   castingTimeVariant?: number;
   damageScalingComponent?: number;
+  summonVariant?: string;
   metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
   materialParts?: MaterialPartSelection[];
@@ -99,16 +100,20 @@ export type CastContext = HitPointContext & {
   concentrationId: string | null;
 };
 
+type SummonVariant = {id: string; name: string};
+
 export type CastOptions = CastContext & {
   canCast: boolean; options: CastOption[]; targets: VisibleTarget[];
   inBeastForm?: boolean;
   materials: CastMaterial[]; metamagic: Metamagic[];
   materialPartItems?: CastMaterial[][];
+  summonVariants?: SummonVariant[];
   requiresInventoryMaterial?: boolean;
 };
 
 export type CastPreview = {
   option: CastOption;
+  summonVariant?: SummonVariant;
   targets: ResultTarget[];
   allocations?: number[];
   metamagic: Metamagic | null;

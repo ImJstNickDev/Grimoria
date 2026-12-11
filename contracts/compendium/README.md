@@ -149,6 +149,8 @@ In `feature.data.d20Substitution`, il profilo `pool` versione 1 dichiara quanti 
 
 ### Creature evocate
 
+Un incantesimo che offre una scelta al lancio usa `summon.variants` con `id`, `name` e `statBlock` per ogni variante. `statBlock` fissa `packId`, `packVersion`, `entryId` e `revision`. Il blocco appartiene alla release dell’incantesimo o a una sua dipendenza esatta. La scheda comunica solo le opzioni autorizzate al lanciatore. La ricevuta confermata conserva la chiave e governa la successiva creazione. Un profilo a blocco unico continua a dichiarare `summon.statBlock`.
+
 `data.summon` versione 1 è disponibile per incantesimi e oggetti magici. `statBlock` identifica un blocco `creature` o `npc` tramite `packId`, `packVersion`, `entryId` e `revision`. Il blocco deve essere presente nel catalogo adottato dalla campagna. Questo riferimento operativo può essere opzionale per il catalogo e resta vincolato alla versione dichiarata. Combat conserva lo snapshot e il riferimento effettivo di ciascuna partecipazione.
 
 `rangeFeet` limita la distanza che Il Dungeon Master può attestare in uno spazio libero. `initiative` indica iniziativa indipendente, turno condiviso o turno distinto immediatamente dopo quello del controllore. `maxActive` limita le creature contemporanee quando la fonte lo dichiara. `variations` può cambiare tipo, allineamento e descrizioni di azioni per indice, preservando il resto del blocco. `sharesControllerLanguages` dichiara che la creatura comprende le lingue di chi l’ha evocata.

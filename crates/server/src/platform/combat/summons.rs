@@ -6,7 +6,7 @@ use game::{
 };
 use grimoria_compendium::{
     builder::EntryRef,
-    summons::{Action, Definition, Initiative},
+    summons::{Action, Definition, Initiative, SummonVariant},
 };
 
 #[derive(Deserialize)]
@@ -104,6 +104,8 @@ struct Cast {
     profile: DbJson<Definition>,
     concentration_id: Option<Uuid>,
     requires_focus: bool,
+    level: Option<i32>,
+    variant_id: Option<String>,
 }
 
 struct Authorized {
@@ -114,7 +116,16 @@ struct Authorized {
     concentration: Option<Uuid>,
     item: Option<Item>,
     cast: Option<Uuid>,
+    cast_level: Option<u8>,
+    variant_id: Option<String>,
     profile: Definition,
+}
+
+fn tracks_caster_duration(profile: &Definition) -> bool {
+    !profile.variants.is_empty()
+        && profile.duration_minutes.is_some()
+        && profile.concentration_end
+            == Some(grimoria_compendium::summons::ConcentrationEnd::Dismiss)
 }
 
 fn unavailable() -> Problem {
@@ -131,7 +142,8 @@ async fn casts(
         "SELECT v.id, v.character_id, c.account_id, v.membership_epoch, m.joined_at, v.revision,
                 e.release_id, e.entry_id, e.revision AS source_revision, tr.summary->>'name' AS name,
                 e.entry#>'{data,summon}' AS profile, (v.preview->>'concentrationAfter')::uuid AS concentration_id,
-                COALESCE(v.preview#>'{option,concentration}'='true'::jsonb,false) AS requires_focus
+                COALESCE(v.preview#>'{option,concentration}'='true'::jsonb,false) AS requires_focus,
+                (v.selection->>'level')::integer AS level, v.selection->>'summonVariant' AS variant_id
          FROM grimoria.magic_casts v
          JOIN grimoria.catalog_entries e ON e.release_id=v.spell_release_id AND e.entry_id=v.selection#>>'{spell,entryId}'
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
@@ -154,7 +166,8 @@ async fn casts(
            ))
          ORDER BY v.created_at DESC LIMIT 100",
     ).bind(scope.campaign).bind(s.session).bind(s.enc.id).bind(id).bind(scope.actor.account_id).fetch_all(&mut **tx).await?
-        .into_iter().filter(|v: &Cast| v.membership_epoch == game::membership_epoch(scope.campaign, v.account_id, v.joined_at)
+        .into_iter().filter(|v: &Cast| v.profile.0.provider(v.variant_id.as_deref()).is_some()
+            && v.membership_epoch == game::membership_epoch(scope.campaign, v.account_id, v.joined_at)
             && s.enc.participants.iter().any(|p| uid(p, "characterId") == Some(v.character_id)
                 && uid(p, "epoch") == Some(v.membership_epoch))).collect())
 }
@@ -206,6 +219,11 @@ async fn authorize(
                 concentration: cast.concentration_id,
                 item: None,
                 cast: Some(cast_id),
+                cast_level: cast
+                    .level
+                    .and_then(|value| u8::try_from(value).ok())
+                    .filter(|value| *value <= 9),
+                variant_id: cast.variant_id,
                 profile: cast.profile.0,
             })
         }
@@ -240,6 +258,8 @@ async fn authorize(
                 concentration: None,
                 item: Some(item),
                 cast: None,
+                cast_level: None,
+                variant_id: None,
                 profile,
             })
         }
@@ -326,6 +346,53 @@ async fn target(tx: &mut Tx<'_>, scope: &Scope<'_>, r: &EntryRef) -> Result<(Ref
     ))
 }
 
+#[derive(sqlx::FromRow)]
+struct VariantProvider {
+    variant_id: String,
+    release_id: Uuid,
+    entry_id: String,
+    revision: i32,
+    stat_block: Value,
+}
+
+async fn variant_providers(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    source_release: Uuid,
+    variants: &[SummonVariant],
+) -> Result<Vec<VariantProvider>> {
+    let choices = json!(variants);
+    crate::platform::catalog::provenance::ensure_snapshot(tx, campaign, &choices).await?;
+    Ok(sqlx::query_as(
+        r#"WITH RECURSIVE closure(id) AS (
+             SELECT $2::uuid UNION SELECT d.dependency_release_id FROM closure c
+             JOIN grimoria.catalog_dependencies d ON d.release_id=c.id
+         )
+         SELECT choice.id AS variant_id, e.release_id, e.entry_id, e.revision,
+                e.entry#>'{data,statBlock}' AS stat_block
+         FROM jsonb_to_recordset($3) AS choice(id text, "statBlock" jsonb)
+         JOIN grimoria.catalog_releases r ON r.pack_id=choice."statBlock"->>'packId'
+           AND r.version=choice."statBlock"->>'packVersion' AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+         JOIN closure c ON c.id=r.id
+         JOIN grimoria.catalog_entries e ON e.release_id=r.id AND e.entry_id=choice."statBlock"->>'entryId'
+           AND e.revision=(choice."statBlock"->>'revision')::int
+         WHERE e.kind IN ('creature','npc') AND e.entry#>'{data,statBlock}' IS NOT NULL"#,
+    ).bind(campaign).bind(source_release).bind(choices).fetch_all(&mut **tx).await?)
+}
+
+pub(in crate::platform) async fn available_variant_ids(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    source_release: Uuid,
+    variants: &[SummonVariant],
+) -> Result<std::collections::BTreeSet<String>> {
+    Ok(variant_providers(tx, campaign, source_release, variants)
+        .await?
+        .into_iter()
+        .map(|provider| provider.variant_id)
+        .collect())
+}
+
 pub(super) async fn create(
     tx: &mut Tx<'_>,
     scope: &Scope<'_>,
@@ -346,6 +413,20 @@ pub(super) async fn create(
         ));
     }
     let index = participant_index(tx, scope, s, source.caster).await?;
+    if tracks_caster_duration(profile) {
+        let caster = required(&s.enc.participants[index], "id")?;
+        game::concentration::bind_summon_duration(
+            tx,
+            scope.campaign,
+            source.caster,
+            source.concentration.ok_or_else(unavailable)?,
+            s.enc.id,
+            caster,
+            s.enc.phase == Phase::Running && s.enc.is_acting(caster),
+            0,
+        )
+        .await?;
+    }
     if let Some(maximum) = profile.max_active {
         let property = profile
             .item_activation
@@ -363,7 +444,37 @@ pub(super) async fn create(
             return Err(unavailable());
         }
     }
-    let (reference, name) = target(tx, scope, &profile.stat_block).await?;
+    let (reference, name, pinned_block) = if let Some(id) = &source.variant_id {
+        let variant = profile
+            .variants
+            .iter()
+            .find(|row| row.id == *id)
+            .ok_or_else(unavailable)?;
+        let provider = variant_providers(
+            tx,
+            scope.campaign,
+            source.release,
+            std::slice::from_ref(variant),
+        )
+        .await?
+        .pop()
+        .ok_or_else(unavailable)?;
+        let reference = Reference {
+            release_id: provider.release_id,
+            entry_id: provider.entry_id,
+            revision: provider.revision,
+        };
+        let name = sqlx::query_scalar(
+            "SELECT tr.summary->>'name' FROM grimoria.catalog_localized_entry($1,$2,
+                COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$3),'it')) tr",
+        ).bind(reference.release_id).bind(&reference.entry_id).bind(scope.actor.account_id)
+         .fetch_one(&mut **tx).await?;
+        (reference, name, Some(provider.stat_block))
+    } else {
+        let (reference, name) =
+            target(tx, scope, profile.provider(None).ok_or_else(unavailable)?).await?;
+        (reference, name, None)
+    };
     if let Some(item) = &profile.item_activation {
         consume_action(tx, scope, s, index, item.action, request.recorded_action).await?;
     } else if request.recorded_action.is_some() {
@@ -372,7 +483,7 @@ pub(super) async fn create(
     let shared_turn = profile.initiative == Initiative::WithController;
     validate_initiative(s.enc.phase, profile.initiative, request.initiative_total)?;
     let owner_row = required(&s.enc.participants[index], "rowId")?;
-    library::add_creatures(
+    library::add_creatures_with_provider(
         tx,
         scope.campaign,
         scope.actor,
@@ -393,6 +504,8 @@ pub(super) async fn create(
             notes: String::new(),
             creature_progression: None,
         }],
+        source.cast_level,
+        pinned_block,
     )
     .await?;
     let member = s
@@ -403,6 +516,9 @@ pub(super) async fn create(
     let participant = required(member, "id")?;
     let row = required(member, "rowId")?;
     member["summonId"] = json!(participant);
+    if let Some(variant) = &source.variant_id {
+        member["summonVariant"] = json!(variant);
+    }
     member["summonPlacement"] = json!(placement.position);
     member["summoner"] = json!(source.caster);
     member["summonCanDismiss"] = json!(profile.dismiss_action.is_some());
@@ -439,6 +555,7 @@ pub(super) async fn create(
     .bind(
         profile
             .duration_minutes
+            .filter(|_| !tracks_caster_duration(profile))
             .map(|minutes| s.enc.cycle.max(1).saturating_add(minutes as i32 * 10)),
     )
     .execute(&mut **tx)
@@ -536,7 +653,8 @@ pub(super) async fn create_phase(
     .await?;
     let profile = Definition {
         version: 1,
-        stat_block: declaration.stat_block,
+        stat_block: Some(declaration.stat_block),
+        variants: Vec::new(),
         initiative: Initiative::AfterController,
         max_active: None,
         range_feet: declaration.range_feet,
@@ -839,7 +957,13 @@ async fn despawn_focus(
 pub(super) async fn conclude(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
     sqlx::query(
         "UPDATE grimoria.combat_summons SET parked_at=clock_timestamp(),
-         remaining_rounds=CASE WHEN expires_cycle IS NOT NULL THEN GREATEST(expires_cycle-$2,0) END,
+         remaining_rounds=CASE
+           WHEN profile ? 'variants' AND profile->>'durationMinutes' IS NOT NULL AND profile->>'concentrationEnd'='dismiss' THEN
+             (SELECT (focus.duration->>'roundsRemaining')::integer
+              FROM grimoria.character_concentrations focus
+              WHERE focus.campaign_id=combat_summons.campaign_id AND focus.id=combat_summons.concentration_id
+                AND focus.character_id=combat_summons.creator_id AND focus.ended_at IS NULL)
+           WHEN expires_cycle IS NOT NULL THEN GREATEST(expires_cycle-$2,0) END,
          expires_cycle=NULL
          WHERE encounter_id=$1 AND ended_at IS NULL AND parked_at IS NULL
            AND profile->'persistsBetweenEncounters'='true'::jsonb",
@@ -862,6 +986,7 @@ pub(super) async fn conclude(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored)
 struct Parked {
     encounter_id: Uuid,
     creator_id: Uuid,
+    concentration_id: Option<Uuid>,
     profile: DbJson<Definition>,
     control_lost: bool,
     remaining_rounds: Option<i32>,
@@ -869,7 +994,7 @@ struct Parked {
 
 async fn parked(tx: &mut Tx<'_>, campaign: Uuid, summon: Uuid) -> Result<Parked> {
     sqlx::query_as(
-        "SELECT encounter_id,creator_id,profile,control_lost,remaining_rounds
+        "SELECT encounter_id,creator_id,concentration_id,profile,control_lost,remaining_rounds
          FROM grimoria.combat_summons
          WHERE id=$1 AND campaign_id=$2 AND parked_at IS NOT NULL AND ended_at IS NULL FOR UPDATE",
     )
@@ -929,7 +1054,28 @@ async fn retire_parked(
         return Err(unavailable());
     }
     despawn_focus(tx, scope, &mut previous, summon).await?;
-    end_parked_row(tx, summon, reason).await
+    end_parked_row(tx, summon, reason).await?;
+    if reason == "expired"
+        && tracks_caster_duration(&saved.profile.0)
+        && let Some(id) = saved.concentration_id
+    {
+        let session = game::live_session(tx, scope.campaign).await?;
+        game::concentration::finish(
+            tx,
+            scope.actor,
+            game::concentration::End {
+                campaign: scope.campaign,
+                character: saved.creator_id,
+                id,
+                session,
+                command: scope.cmd.ok_or_else(Problem::internal)?,
+                reason: "expired",
+                bump_caster: true,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn end_parked(tx: &mut Tx<'_>, scope: &Scope<'_>, body: &Value) -> Result<Value> {
@@ -980,10 +1126,27 @@ pub(super) async fn restore(
         return Err(unavailable());
     }
     crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &member).await?;
-    let owner_row = enrolled_participant_index(tx, scope, s, saved.creator_id)
-        .await?
+    let owner_index = enrolled_participant_index(tx, scope, s, saved.creator_id).await?;
+    let owner_row = owner_index
         .map(|index| required(&s.enc.participants[index], "rowId"))
         .transpose()?;
+    if tracks_caster_duration(profile) {
+        let caster = required(
+            &s.enc.participants[owner_index.ok_or_else(unavailable)?],
+            "id",
+        )?;
+        game::concentration::bind_summon_duration(
+            tx,
+            scope.campaign,
+            saved.creator_id,
+            saved.concentration_id.ok_or_else(unavailable)?,
+            s.enc.id,
+            caster,
+            s.enc.phase == Phase::Running && s.enc.is_acting(caster),
+            input.elapsed_minutes.ok_or_else(unavailable)?,
+        )
+        .await?;
+    }
     if owner_row.is_none() && profile.initiative != Initiative::Independent {
         return Err(unavailable());
     }
@@ -1025,7 +1188,11 @@ pub(super) async fn restore(
     )
     .bind(input.summon_id)
     .bind(s.enc.id)
-    .bind(remaining.map(|rounds| s.enc.cycle.max(1).saturating_add(rounds)))
+    .bind(
+        remaining
+            .filter(|_| !tracks_caster_duration(profile))
+            .map(|rounds| s.enc.cycle.max(1).saturating_add(rounds)),
+    )
     .execute(&mut **tx)
     .await?;
     creature_focus::reconcile_return(tx, &mut member, scope.campaign, s.enc.id).await?;
@@ -1235,7 +1402,8 @@ pub(super) async fn options(
         .into_iter()
         .map(|cast| {
             json!({"castId":cast.id,"castRevision":cast.revision,"characterId":cast.character_id,
-            "name":cast.name,"rangeFeet":cast.profile.range_feet,"initiative":cast.profile.initiative})
+            "name":cast.name,"rangeFeet":cast.profile.range_feet,"initiative":cast.profile.initiative,
+            "variantName":cast.profile.variants.iter().find(|variant| Some(variant.id.as_str())==cast.variant_id.as_deref()).map(|variant| &variant.name)})
         })
         .collect();
     let parked: Vec<Value> = sqlx::query_scalar(

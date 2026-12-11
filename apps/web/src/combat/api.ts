@@ -38,7 +38,7 @@ export type SummonItem = SummonSource & {
   requiresProperty: boolean;
   propertyPresent: boolean;
 };
-export type SummonCast = SummonSource & { castId: string; castRevision: number };
+export type SummonCast = SummonSource & { castId: string; castRevision: number; variantName?: string | null };
 export type ParkedSummon = Pick<SummonSource, 'characterId' | 'name' | 'initiative'> & {
   summonId: string; remainingRounds: number | null; canDismiss: boolean; endsAtZero: boolean; endsOnDeath: boolean;
 };

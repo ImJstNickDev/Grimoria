@@ -23,6 +23,9 @@ mod rest_song;
 #[path = "game_rest/slot_recovery.rs"]
 mod slot_recovery;
 
+#[path = "game_rest/summon_variants.rs"]
+mod summon_variants;
+
 struct Actor {
     id: Uuid,
     cookie: String,

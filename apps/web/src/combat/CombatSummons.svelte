@@ -95,7 +95,7 @@
               <option value={option.itemId}>{option.name} · {name(option.characterId)}</option>
             {/each}
             {#each sources.casts as option (option.castId)}
-              <option value={option.castId}>{option.name} · {name(option.characterId)}</option>
+              <option value={option.castId}>{option.name}{option.variantName ? ` · ${option.variantName}` : ''} · {name(option.characterId)}</option>
             {/each}
             {#each sources.parked ?? [] as option (option.summonId)}
               <option value={option.summonId}>{option.name} · Fuori incontro</option>

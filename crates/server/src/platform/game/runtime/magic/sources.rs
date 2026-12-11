@@ -255,6 +255,7 @@ pub(super) struct Options {
     pub rows: Vec<OptionView>,
     pub targets: Vec<Value>,
     pub tracked_targets: Vec<crate::platform::combat::TrackedCastingTarget>,
+    pub summon_variants: Option<Vec<Value>>,
     pub metamagic: Vec<alternatives::Meta>,
     pub materials: Vec<Value>,
     pub materials_required: bool,
@@ -300,6 +301,33 @@ pub(super) async fn options(
     };
     let data: Value = sqlx::query_scalar("SELECT entry->'data' FROM grimoria.catalog_entry_details WHERE release_id=$1 AND entry_id=$2 AND revision=$3")
         .bind(release).bind(&spell.entry_id).bind(spell.revision).fetch_one(&mut **tx).await?;
+    let summon = data
+        .get("summon")
+        .map(|value| {
+            serde_json::from_value::<grimoria_compendium::summons::Definition>(value.clone())
+                .map_err(|_| Problem::internal())
+        })
+        .transpose()?;
+    let summon_variants =
+        if let Some(profile) = summon.filter(|profile| !profile.variants.is_empty()) {
+            let authorized = crate::platform::combat::available_variant_ids(
+                tx,
+                campaign,
+                release,
+                &profile.variants,
+            )
+            .await?;
+            Some(
+                profile
+                    .variants
+                    .into_iter()
+                    .filter(|row| authorized.contains(&row.id))
+                    .map(|row| json!({"id":row.id,"name":row.name}))
+                    .collect(),
+            )
+        } else {
+            None
+        };
     let level = data["level"]
         .as_u64()
         .and_then(|n| u8::try_from(n).ok())
@@ -672,6 +700,7 @@ pub(super) async fn options(
         rows,
         targets,
         tracked_targets,
+        summon_variants,
         materials,
         metamagic,
         materials_required,

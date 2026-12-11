@@ -38,6 +38,29 @@ pub(super) async fn evaluate(
         .find(|r| r.matches(selection))
         .ok_or_else(|| Problem::conflict("La fonte non concede questa modalità di lancio."))?;
     let mut missing = Vec::new();
+    let summon_variant = match (&opts.summon_variants, selection.summon_variant.as_deref()) {
+        (Some(variants), Some(id)) => Some(
+            variants
+                .iter()
+                .find(|row| row["id"] == id)
+                .ok_or_else(|| Problem::bad("La variante dell’evocazione non è disponibile."))?,
+        ),
+        (Some(variants), None) => {
+            missing.push(if variants.is_empty() {
+                "Nessuna variante dell’evocazione è disponibile."
+            } else {
+                "Scegli la variante dell’evocazione."
+            });
+            None
+        }
+        (None, Some(_)) => {
+            return Err(Problem::bad(
+                "Questa fonte non prevede una variante dell’evocazione.",
+            ));
+        }
+        (None, None) => None,
+    };
+
     if let Some(id) = selection.reaction_id {
         if option.turn_pool() != Some("reaction") {
             return Err(Problem::conflict(
@@ -482,11 +505,14 @@ pub(super) async fn evaluate(
         material_costs.insert(id, quantity);
     }
     let ready = missing.is_empty();
-    let view = json!({"coreEdition":core_edition,"deferredMaterial":deferred_material,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
+    let mut view = json!({"coreEdition":core_edition,"deferredMaterial":deferred_material,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
         "materialBreakdown":material_breakdown,"materialCost":material_cost.map(|(id,quantity)|json!({"id":id,"quantity":quantity})),
         "expectedTurn":combat.as_deref().map(AbilityCombat::turn),"concentrationId":concentration,
         "replacesConcentration":(option.concentration || requires_continuous_casting) && concentration.is_some(),
         "revision":sheet.revision});
+    if let Some(variant) = summon_variant {
+        view["summonVariant"] = variant.clone();
+    }
     Ok(Preview {
         view,
         core_edition,

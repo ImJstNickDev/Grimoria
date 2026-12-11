@@ -89,6 +89,8 @@ pub(super) struct Selection {
     pub casting_time_variant: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub damage_scaling_component: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summon_variant: Option<String>,
     #[serde(default)]
     pub targets: Vec<Target>,
     #[serde(default)]

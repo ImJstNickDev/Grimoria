@@ -164,6 +164,11 @@ impl Duration {
         self
     }
 
+    pub(crate) fn after_current_start(mut self) -> Self {
+        self.skip_current_end = true;
+        self
+    }
+
     pub(crate) fn counting(&self) -> bool {
         self.status == Status::Counting
     }

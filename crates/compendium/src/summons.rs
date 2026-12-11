@@ -71,7 +71,10 @@ pub struct ItemActivation {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Definition {
     pub version: u8,
-    pub stat_block: EntryRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stat_block: Option<EntryRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<SummonVariant>,
     pub initiative: Initiative,
     pub max_active: Option<u8>,
     pub range_feet: u32,
@@ -87,6 +90,14 @@ pub struct Definition {
     pub item_activation: Option<ItemActivation>,
     #[serde(default)]
     pub variations: Variations,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SummonVariant {
+    pub id: String,
+    pub name: String,
+    pub stat_block: EntryRef,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -119,6 +130,18 @@ impl PhaseSummon {
 }
 
 impl Definition {
+    pub fn provider(&self, variant: Option<&str>) -> Option<&EntryRef> {
+        match (self.stat_block.as_ref(), variant) {
+            (Some(provider), None) if self.variants.is_empty() => Some(provider),
+            (None, Some(id)) => self
+                .variants
+                .iter()
+                .find(|row| row.id == id)
+                .map(|row| &row.stat_block),
+            _ => None,
+        }
+    }
+
     pub(crate) fn valid_source(&self, kind: &str, data: &serde_json::Value) -> bool {
         let concentrated = data["concentration"] == true
             || data["castDurationSteps"]
@@ -132,7 +155,18 @@ impl Definition {
             _ => false,
         };
         let mut indexes = std::collections::BTreeSet::new();
+        let mut choices = std::collections::BTreeSet::new();
+        let providers = self.stat_block.is_some() && self.variants.is_empty()
+            || self.stat_block.is_none()
+                && kind == "spell"
+                && (1..=24).contains(&self.variants.len())
+                && self.variants.iter().all(|variant| {
+                    choices.insert(&variant.id)
+                        && !variant.name.trim().is_empty()
+                        && !variant.name.chars().any(char::is_control)
+                });
         source
+            && providers
             && self.item_activation.as_ref().is_none_or(|activation| {
                 !activation.limit_per_creator || activation.instance_property.is_some()
             })

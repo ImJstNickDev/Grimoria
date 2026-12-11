@@ -500,6 +500,60 @@ pub(in crate::platform) async fn suspend(
     Ok(())
 }
 
+pub(in crate::platform) async fn bind_summon_duration(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    id: Uuid,
+    encounter: Uuid,
+    participant: Uuid,
+    caster_turn: bool,
+    elapsed_minutes: u32,
+) -> Result<()> {
+    let mut row: TimedConcentration = sqlx::query_as(
+        "SELECT f.id,f.character_id,s.account_id,f.duration
+         FROM grimoria.character_concentrations f
+         JOIN grimoria.character_sheets s USING(campaign_id,character_id)
+         WHERE f.campaign_id=$1 AND f.character_id=$2 AND f.id=$3 AND f.ended_at IS NULL
+           AND f.duration IS NOT NULL",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(stale)?;
+    if row.duration.0.counting() && row.duration.0.encounter_id != encounter {
+        return Err(stale());
+    }
+    let elapsed = elapsed_minutes.saturating_mul(10);
+    let remaining = row.duration.0.rounds_remaining.saturating_sub(elapsed);
+    if remaining == 0 {
+        return Err(stale());
+    }
+    if row.duration.0.counting() {
+        if elapsed == 0 {
+            return Ok(());
+        }
+        row.duration.0.rounds_remaining = remaining;
+    } else {
+        use super::effects::timing::Anchor;
+        let next = Duration::new(
+            encounter,
+            participant,
+            Some(character),
+            Anchor::ActivatorReturn,
+            remaining,
+        );
+        row.duration.0 = if caster_turn {
+            next
+        } else {
+            next.after_current_start()
+        };
+    }
+    store_duration(tx, campaign, row).await
+}
+
 pub(super) async fn resume(
     tx: &mut Tx<'_>,
     campaign: Uuid,

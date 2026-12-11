@@ -188,17 +188,21 @@ pub(super) async fn add_creatures(
     enc: &mut Encounter,
     seeds: Vec<Seed>,
 ) -> Result<()> {
-    add_creatures_with_cast(tx, campaign, actor, enc, seeds, None).await
+    add_creatures_with_provider(tx, campaign, actor, enc, seeds, None, None).await
 }
 
-pub(super) async fn add_creatures_with_cast(
+pub(super) async fn add_creatures_with_provider(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &game::GameActor,
     enc: &mut Encounter,
     seeds: Vec<Seed>,
     cast_level: Option<u8>,
+    mut pinned_block: Option<Value>,
 ) -> Result<()> {
+    if pinned_block.is_some() && seeds.len() != 1 {
+        return Err(Problem::internal());
+    }
     let mut groups = BTreeMap::new();
     if seeds.len() > 150 {
         return Err(Problem::bad("Troppi partecipanti."));
@@ -222,7 +226,9 @@ pub(super) async fn add_creatures_with_cast(
                 joined_row = uid(controller, "rowId");
             }
         }
-        let block = if let Some(r) = &seed.reference {
+        let block = if let Some(block) = pinned_block.take() {
+            block
+        } else if let Some(r) = &seed.reference {
             stat_block(tx, campaign, actor, r).await?
         } else {
             json!({})
