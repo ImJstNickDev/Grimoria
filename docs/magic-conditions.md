@@ -177,6 +177,8 @@ I confini geometrici, l’interferenza con portali e viaggi planari e i danni in
 
 Per le fonti che dichiarano cambi successivi, Il Dungeon Master può scegliere nuove forme dalla scheda Effetti del lancio. La selezione riguarda il lanciatore o i destinatari già trasformati secondo la fonte. La ricerca usa il bestiario selezionato per la campagna. La conferma richiede la stessa revisione della forma mostrata e le attestazioni previste dalla fonte.
 
+La ricerca e la conferma rispettano la posizione corrente del lanciatore e dei destinatari. Se una zona sopprime l’incantesimo del lanciatore, il cambio è indisponibile. Un personaggio o una creatura la cui trasformazione è sospesa torna selezionabile alla ripresa dell’effetto. Le eccezioni per gli incantesimi di artefatti o divinità seguono l’origine registrata al rilascio. Una zona che impedisce le azioni Magiche può comunque bloccare il cambio se l’incantesimo richiede quel tipo di azione.
+
 Una conferma valida spende un’unica azione del lanciatore per tutte le forme proposte. I limiti dei destinatari sono verificati insieme. Una scelta divenuta indisponibile lascia intatti i destinatari e l’azione. Gli effetti, le loro scadenze e l’eventuale concentrazione continuano sulla stessa istanza.
 
 Il profilo stabilisce se la nuova forma assume i propri PF, conserva i PF del corpo o limita il saldo rimasto al nuovo massimo. Le forme che assegnano PF temporanei alla prima scelta conservano il saldo rimasto nei cambi successivi. La cessazione continua a ripristinare separatamente il corpo di ciascun destinatario. [Trasformazioni #464](https://github.com/ImJstNickDev/Grimoria/issues/464)

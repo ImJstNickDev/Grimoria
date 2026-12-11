@@ -63,6 +63,10 @@ impl Profile {
         !matches!(origin, Origin::ArtifactOrDeitySpell)
             || matches!(self.artifact_or_deity_exemption, Scope::Spell)
     }
+
+    pub(in crate::platform) fn suppresses_ongoing_spell(self, origin: Origin) -> bool {
+        self.applies(origin, Intersection::Ongoing)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -85,6 +89,32 @@ impl CastContacts {
     }
 }
 
+pub(in crate::platform) async fn inventory_spell_origin(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    caster: Uuid,
+    item: Option<Uuid>,
+) -> Result<Origin> {
+    let artifact = if let Some(item) = item {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM grimoria.inventory_items WHERE campaign_id=$1
+             AND character_id=$2 AND id=$3 AND definition#>>'{mechanics,data,rarity}'='artifact')",
+        )
+        .bind(campaign)
+        .bind(caster)
+        .bind(item)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        false
+    };
+    Ok(if artifact {
+        Origin::ArtifactOrDeitySpell
+    } else {
+        Origin::OrdinarySpell
+    })
+}
+
 pub(in crate::platform) async fn capture_cast(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -101,24 +131,7 @@ pub(in crate::platform) async fn capture_cast(
     if captured {
         return Ok(());
     }
-    let artifact = if let Some(item) = item {
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM grimoria.inventory_items WHERE campaign_id=$1
-             AND character_id=$2 AND id=$3 AND definition#>>'{mechanics,data,rarity}'='artifact')",
-        )
-        .bind(campaign)
-        .bind(caster)
-        .bind(item)
-        .fetch_one(&mut **tx)
-        .await?
-    } else {
-        false
-    };
-    let origin = if artifact {
-        Origin::ArtifactOrDeitySpell
-    } else {
-        Origin::OrdinarySpell
-    };
+    let origin = inventory_spell_origin(tx, campaign, caster, item).await?;
     let presences: Vec<(bool, Uuid, DbJson<BTreeMap<Uuid, Profile>>)> = sqlx::query_as(
         "WITH recipients(creature,id,profiles) AS (
              SELECT false,s.character_id,s.state#>'{magicSuppression,character}'
@@ -402,6 +415,13 @@ pub(in crate::platform) fn blocks_magic_action(state: &Value) -> Result<bool> {
         .character
         .values()
         .any(|source| source.blocks_magic_action))
+}
+
+pub(in crate::platform) fn suppresses_ongoing_spell(state: &Value, origin: Origin) -> Result<bool> {
+    Ok(Presence::read(state)?
+        .character
+        .values()
+        .any(|profile| profile.suppresses_ongoing_spell(origin)))
 }
 
 pub(super) fn magical_item(definition: &Value) -> bool {

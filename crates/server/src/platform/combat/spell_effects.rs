@@ -90,6 +90,7 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
     actor: &game::GameActor,
     caster: Uuid,
     cast_id: Uuid,
+    origin: Option<Origin>,
 ) -> Result<Vec<Value>> {
     let Some(stored) = load(tx, campaign, None, false).await? else {
         return Ok(Vec::new());
@@ -112,20 +113,37 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
     let used: BTreeMap<Uuid, Uuid> = sqlx::query_as(
         "SELECT participant_id,effect_id FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1 AND encounter_id=$2",
     ).bind(cast_id).bind(stored.enc.id).fetch_all(&mut **tx).await?.into_iter().collect();
-    Ok(stored.enc.participants.iter().filter_map(|row| {
-        if row["kind"] == "character" || !super::suppression::present(row) { return None; }
-        let id = uid(row,"id")?;
-        let presentation = uid(row,"presentationId").unwrap_or(id);
+    let mut recipients = Vec::new();
+    for row in &stored.enc.participants {
+        let Some(id) = uid(row, "id")
+            .filter(|_| row["kind"] != "character" && super::suppression::present(row))
+        else {
+            continue;
+        };
+        let presentation = uid(row, "presentationId").unwrap_or(id);
         if let Some(allowed) = &allowed {
-            let item = allowed.iter().find(|row| uid(row,"id").is_some_and(|alias| alias == id || alias == presentation))?;
-            return Some(json!({"encounterId":stored.enc.id,"participantId":item["id"],"name":item["name"]}));
+            if let Some(item) = allowed.iter().find(|row| {
+                uid(row, "id").is_some_and(|alias| alias == id || alias == presentation)
+            }) {
+                recipients.push(json!({"encounterId":stored.enc.id,"participantId":item["id"],"name":item["name"]}));
+            }
+            continue;
         }
-        let active = used.get(&id).filter(|effect| uid(&row["transformation"],"effectId")==Some(**effect)
-            && row["transformation"].get("suspended").is_none());
-        Some(json!({"encounterId":stored.enc.id,"participantId":id,"presentationId":presentation,
+        let mut active = used.get(&id).filter(|effect| {
+            uid(&row["transformation"], "effectId") == Some(**effect)
+                && row["transformation"].get("suspended").is_none()
+        });
+        if active.is_some()
+            && let Some(origin) = origin
+            && super::suppression::suppresses_ongoing_spell(row, origin)?
+        {
+            active = None;
+        }
+        recipients.push(json!({"encounterId":stored.enc.id,"participantId":id,"presentationId":presentation,
             "name":row["name"],"expectedRevision":stored.revision,"applied":used.contains_key(&id),
-            "activeForm":active.map(|effect|json!({"effectId":effect,"form":row["transformation"]["form"]}))}))
-    }).collect())
+            "activeForm":active.map(|effect|json!({"effectId":effect,"form":row["transformation"]["form"]}))}));
+    }
+    Ok(recipients)
 }
 
 pub(in crate::platform) async fn transformation_challenge(
@@ -157,6 +175,7 @@ pub(in crate::platform) async fn reselect_creature_forms(
     cast: Uuid,
     command: Uuid,
     before_payment: Option<(Uuid, i32)>,
+    origin: Origin,
     choices: &[CreatureFormChoice<'_>],
 ) -> Result<Vec<Value>> {
     let Some(initial) = choices.first() else {
@@ -196,6 +215,11 @@ pub(in crate::platform) async fn reselect_creature_forms(
                     && super::suppression::present(row)
             })
             .ok_or_else(Problem::missing)?;
+        if super::suppression::suppresses_ongoing_spell(target, origin)? {
+            return Err(Problem::conflict(
+                "L’antimagia sospende la trasformazione di questo destinatario.",
+            ));
+        }
         transformation::creature::replace(tx, campaign, target, &selected.choice).await?;
         rules::advance_action_revision(target)?;
     }

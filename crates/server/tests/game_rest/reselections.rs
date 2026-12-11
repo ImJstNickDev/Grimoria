@@ -1,24 +1,58 @@
-use super::*;
+use super::{
+    magic_suppression::{cast_field, effect_command, fight_command},
+    *,
+};
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn caster_changes_seen_form_with_a_cap_on_remaining_hp(db: PgPool) {
-    exercise(db, "capCurrent", false).await;
+    exercise(db, "capCurrent", false, None).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn group_changes_keep_independent_originals_and_grant_new_classic_bodies(db: PgPool) {
-    exercise(db, "newForm", true).await;
+    exercise(db, "newForm", true, None).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn group_changes_retain_temporary_hp_without_regrant_or_ending_at_zero(db: PgPool) {
-    exercise(db, "unchanged", true).await;
+    exercise(db, "unchanged", true, None).await;
 }
 
-async fn exercise(db: PgPool, policy: &str, group: bool) {
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn both_antimagic_profiles_block_ordinary_reselection_and_roll_back_the_action(db: PgPool) {
+    exercise(db, "newForm", true, Some(SpellOrigin::Ordinary)).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn both_antimagic_profiles_exempt_an_ongoing_artifact_spell_using_an_ordinary_action(
+    db: PgPool,
+) {
+    exercise(db, "newForm", true, Some(SpellOrigin::Artifact)).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn only_the_magic_action_block_stops_an_exempt_artifact_spell_from_changing_form(db: PgPool) {
+    exercise(db, "unchanged", true, Some(SpellOrigin::Artifact)).await;
+}
+
+#[derive(Clone, Copy)]
+enum SpellOrigin {
+    Ordinary,
+    Artifact,
+}
+
+const FIELDS: [(&str, bool); 2] = [
+    ("spell.form-test.zone-classic", true),
+    ("spell.form-test.zone-modern", false),
+];
+
+async fn exercise(db: PgPool, policy: &str, group: bool, suppression: Option<SpellOrigin>) {
     let table = Table::new(&db).await;
     let caster = table.character(&db, &table.player, 15).await;
     let other = table.character(&db, &table.other, 12).await;
@@ -33,6 +67,13 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
     let initial = reference(normal, 1);
     let replacement = reference(bigger, 1);
     let temporary = policy == "unchanged";
+    let artifact = matches!(suppression, Some(SpellOrigin::Artifact));
+    let item_entry = "magic-item.form-test.fixture-artifact";
+    let item_data = json!({"rarity":"artifact","itemCasting":[{
+        "version":1,"target":spell,"edition":"2024","baseLevel":1,"maxLevel":1,
+        "baseCharges":0,"chargesPerLevel":0,"consumeItem":false,"requiresEquipped":false,
+        "requiresAttuned":false,"components":"none","abilitySource":"wielder"
+    }]});
 
     let mut definition = json!({
         "version":1,"hitPoints":if temporary {"retainedTemporary"} else {"formWithOverflow"},
@@ -95,6 +136,22 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
             }}),
         ));
     }
+    if suppression.is_some() {
+        for (field, classic) in FIELDS {
+            let scope = if classic {
+                "spellAndOtherMagic"
+            } else {
+                "spell"
+            };
+            entries.push(entry(field,"spell",json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
+                "range":{"kind":"self"},"components":{"verbal":true},"school":"abjuration",
+                "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},"concentration":true,
+                "magicSuppression":{"ongoingEffects":scope,"artifactOrDeityExemption":scope,"blocksMagicAction":!classic,"suppressesSummons":classic}})));
+        }
+    }
+    if artifact {
+        entries.push(entry(item_entry, "magic-item", item_data.clone()));
+    }
     let release = install_pack(&db, &table, entries).await;
     for id in [class, spell] {
         sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
@@ -108,6 +165,55 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
         .bind(json!({"spellSelectionTracks":{format!("{class}@demo.form-test@1.0.0@1/spells-prepared"):[sr]}}))
         .bind(json!({"level":9,"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
         .execute(&db).await.unwrap();
+    let mut fields = Vec::new();
+    if suppression.is_some() {
+        for (field, classic) in FIELDS {
+            let field_actor = actor(&db).await;
+            sqlx::query("INSERT INTO grimoria.memberships (campaign_id,account_id,role) VALUES ($1,$2,'player')")
+                .bind(table.campaign).bind(field_actor.id).execute(&db).await.unwrap();
+            let character = table.character(&db, &field_actor, 18).await;
+            for entry in [class, field] {
+                sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+                    VALUES ($1,$2,$3,$4,'character-test',$5,$6,1)")
+                    .bind(Uuid::new_v4()).bind(table.campaign).bind(field_actor.id).bind(character)
+                    .bind(release).bind(entry).execute(&db).await.unwrap();
+            }
+            let field_slot = Uuid::new_v4();
+            sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+                .bind(character).bind(json!({"classes":[cl]}))
+                .bind(json!({"spellSelectionTracks":{format!("{class}@demo.form-test@1.0.0@1/spells-prepared"):[reference(field,1)]}}))
+                .bind(json!({"resources":[{"id":field_slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
+                .execute(&db).await.unwrap();
+            let source = cast_field(
+                &table,
+                &field_actor,
+                character,
+                &reference(field, 1),
+                &cl,
+                field_slot,
+                false,
+            )
+            .await;
+            fields.push((source, classic));
+        }
+    }
+    let item = Uuid::new_v4();
+    if artifact {
+        sqlx::query(
+            "INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition)
+                     VALUES ($1,$2,$3,1,$4)",
+        )
+        .bind(item)
+        .bind(table.campaign)
+        .bind(caster)
+        .bind(
+            json!({"name":"Artefatto di prova","reference":reference(item_entry,1),
+                "mechanics":{"releaseId":release,"kind":"magic-item","data":item_data}}),
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    }
     let running = group && !temporary;
     if group {
         let caster_participant = Uuid::new_v4();
@@ -160,6 +266,18 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
         )
         .await;
     assert_eq!(status, 200, "{opts}");
+    let option = opts["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|option| {
+            if artifact {
+                option["itemId"] == json!(item)
+            } else {
+                option["resourceId"] == json!(slot)
+            }
+        })
+        .unwrap_or_else(|| panic!("Opzione di lancio assente. {opts}"));
     let target = if group {
         json!({"kind":"description","text":"Destinatari disponibili"})
     } else {
@@ -171,7 +289,8 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
     };
     let (status, prepared) = table.request(&table.player,Method::POST,&format!("{magic}/commands"),
         Some(&command(json!({"kind":"prepare","expectedTurn":opts["expectedTurn"],"expectedConcentrationId":null,"selection":{
-            "spell":sr,"source":cl,"mode":"slot","level":1,"resourceId":slot,"targets":[target],
+            "spell":sr,"source":option["source"],"mode":option["mode"],"level":option["level"],
+            "resourceId":option["resourceId"],"itemId":option["itemId"],"grantChoiceId":option["grantChoiceId"],"targets":[target],
             "turnPool":if running {Some("action")} else {None}
         }})))).await;
     assert_eq!(status, 200, "{prepared}");
@@ -186,6 +305,15 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
         )
         .await;
     assert_eq!(status, 200, "{cast}");
+    if artifact {
+        // The released item's origin must survive transfer out of the caster's inventory.
+        sqlx::query("UPDATE grimoria.inventory_items SET character_id=$2 WHERE id=$1")
+            .bind(item)
+            .bind(other)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
     let route = format!("/magic/{}/effects", cast["intentId"].as_str().unwrap());
     let forms_route = format!("{route}/forms");
     let primary = if group { other } else { caster };
@@ -354,7 +482,116 @@ async fn exercise(db: PgPool, policy: &str, group: bool) {
     let mut duplicate = choices.clone();
     duplicate.push(choices[0].clone());
     assert_eq!(mutate(&change(duplicate)).await.0, 400);
-    let command = change(choices.clone());
+    let mut command = change(choices.clone());
+    if suppression.is_some() {
+        let character_query = format!("{forms_route}?characterId={primary}");
+        let creature_query =
+            format!("{forms_route}?encounterId={encounter}&participantId={creature}");
+        let character_position = async |character, source: &Value, inside| {
+            effect_command(&table, &format!("/characters/{character}/effects"), json!({
+                "kind":"setSuppression","sourceId":source,"target":{"kind":"character"},"enabled":inside
+            })).await;
+        };
+        let creature_position = async |source: &Value, inside| {
+            fight_command(&table, "magicSuppression", json!({
+                "participantId":creature,"sourceId":source,"target":{"kind":"creature"},"enabled":inside
+            })).await;
+        };
+        let refresh = async |input: &mut Value| {
+            let current = get(&table, &route).await;
+            let row = current["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["characterId"] == json!(primary))
+                .unwrap();
+            input["forms"][0]["recipient"]["expectedRevision"] = row["revision"].clone();
+            input["forms"][1]["recipient"]["expectedRevision"] =
+                current["creatures"][0]["expectedRevision"].clone();
+            current
+        };
+        let forms_status =
+            async |path: &str| table.request(&table.dm, Method::GET, path, None).await.0;
+        let reject = async |input: &mut Value, message: &str| {
+            let current = refresh(input).await;
+            let (status, error) = mutate(input).await;
+            assert_eq!(status, 409, "{error}");
+            assert!(
+                error["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(message),
+                "{error}"
+            );
+            assert_eq!(get(&table, &route).await, current);
+            if running {
+                assert_eq!(used_action(&db, encounter).await, 0);
+            }
+        };
+        assert_eq!(forms_status(&character_query).await, 200);
+        assert_eq!(forms_status(&creature_query).await, 200);
+        for (source, classic) in &fields {
+            character_position(caster, source, true).await;
+            let current = refresh(&mut command).await;
+            assert_eq!(
+                current["formReselection"].is_object(),
+                artifact && (!temporary || *classic)
+            );
+            if !artifact || temporary && !classic {
+                assert_eq!(forms_status(&character_query).await, 404);
+                assert_eq!(forms_status(&creature_query).await, 404);
+                reject(&mut command, "Lo stato di chi lancia").await;
+                character_position(caster, source, false).await;
+            } else {
+                assert_eq!(forms_status(&character_query).await, 200);
+                assert_eq!(forms_status(&creature_query).await, 200);
+            }
+
+            character_position(primary, source, true).await;
+            let current = refresh(&mut command).await;
+            let row = current["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["characterId"] == json!(primary))
+                .unwrap();
+            assert_eq!(row["activeForm"].is_object(), artifact);
+            assert_eq!(
+                forms_status(&character_query).await,
+                if artifact { 200 } else { 404 }
+            );
+            if !artifact {
+                // The creature is processed first. A blocked character must roll back both changes.
+                reject(&mut command, "L’antimagia sospende la trasformazione").await;
+                character_position(primary, source, false).await;
+            }
+
+            creature_position(source, true).await;
+            let current = refresh(&mut command).await;
+            assert_eq!(current["creatures"][0]["activeForm"].is_object(), artifact);
+            assert_eq!(
+                forms_status(&creature_query).await,
+                if artifact { 200 } else { 404 }
+            );
+            if !artifact {
+                reject(&mut command, "L’antimagia sospende la trasformazione").await;
+                creature_position(source, false).await;
+            }
+        }
+        refresh(&mut command).await;
+        for index in 0..2 {
+            let mut outdated = command.clone();
+            outdated["commandId"] = json!(Uuid::new_v4());
+            let expected = &mut outdated["forms"][index]["recipient"]["expectedRevision"];
+            *expected = json!(expected.as_i64().unwrap() - 1);
+            assert_eq!(mutate(&outdated).await.0, 409);
+            if running {
+                assert_eq!(used_action(&db, encounter).await, 0);
+            }
+        }
+        assert_eq!(forms_status(&character_query).await, 200);
+        assert_eq!(forms_status(&creature_query).await, 200);
+    }
     let (status, receipt) = mutate(&command).await;
     assert_eq!(status, 200, "{receipt}");
     assert_eq!(receipt["forms"].as_array().unwrap().len(), choices.len());

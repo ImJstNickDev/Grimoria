@@ -108,6 +108,8 @@ pub(super) struct RecipientRow {
     applied: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     active_form: Option<DbJson<Value>>,
+    #[serde(skip)]
+    magic_zones: Option<DbJson<BTreeMap<Uuid, effects::suppression::Profile>>>,
     #[sqlx(default)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) antimagic_protected: bool,
@@ -157,6 +159,26 @@ impl Cast {
         self.suppression_contacts
             .as_ref()
             .map(|snapshot| snapshot.origin)
+    }
+
+    fn form_reselection(&self) -> Option<transformation::reselection::Rules> {
+        self.transformation
+            .as_ref()
+            .and_then(|rule| rule.0.reselection())
+    }
+
+    async fn ongoing_spell_origin(
+        &self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+    ) -> Result<effects::suppression::Origin> {
+        if let Some(origin) = self.spell_origin() {
+            return Ok(origin);
+        }
+        let item = (self.selection.mode == Mode::Item)
+            .then_some(self.selection.item_id)
+            .flatten();
+        effects::suppression::inventory_spell_origin(tx, campaign, self.character_id, item).await
     }
 
     pub(super) fn recipient_cap(&self) -> Option<usize> {
@@ -237,9 +259,20 @@ impl Cast {
         if !self.legal_target() {
             return Ok(Vec::new());
         }
-        let rows =
-            combat::cast_creature_effect_targets(tx, campaign, actor, self.character_id, cast)
-                .await?;
+        let origin = if actor.is_dm && self.form_reselection().is_some() {
+            Some(self.ongoing_spell_origin(tx, campaign).await?)
+        } else {
+            None
+        };
+        let rows = combat::cast_creature_effect_targets(
+            tx,
+            campaign,
+            actor,
+            self.character_id,
+            cast,
+            origin,
+        )
+        .await?;
         Ok(rows.into_iter().filter(|row| self.described() || self.selection.targets.iter().any(|t|
             matches!(t,Target::Creature { id } if row["presentationId"] == id.to_string() || row["participantId"] == id.to_string())
         )).map(|mut row| {
@@ -259,9 +292,10 @@ impl Cast {
         if !self.legal_target() {
             return Ok(Vec::new());
         }
-        let rows: Vec<RecipientRow> = sqlx::query_as("SELECT c.id AS character_id,c.name,s.revision,
+        let mut rows: Vec<RecipientRow> = sqlx::query_as("SELECT c.id AS character_id,c.name,s.revision,
             grimoria.character_reveal_target(c.reveal_target_id,m.joined_at) AS token,
             f.effect_id IS NOT NULL AS applied,
+            s.state#>'{magicSuppression,character}' AS magic_zones,
             CASE WHEN s.state#>>'{transformation,effectId}'=f.effect_id::text
               AND s.state#>'{transformation,suspended}' IS NULL
               THEN jsonb_build_object('effectId',f.effect_id,'form',s.state#>'{transformation,form}') END AS active_form
@@ -271,6 +305,23 @@ impl Cast {
             LEFT JOIN grimoria.magic_cast_effects f ON f.cast_id=$2 AND f.character_id=c.id
             WHERE c.campaign_id=$1 AND c.status='active' AND m.revoked_at IS NULL AND NOT a.suspended
             ORDER BY c.name,c.id").bind(campaign).bind(cast).fetch_all(&mut **tx).await?;
+        if self.form_reselection().is_some()
+            && rows
+                .iter()
+                .any(|row| row.active_form.is_some() && row.magic_zones.is_some())
+        {
+            let origin = self.ongoing_spell_origin(tx, campaign).await?;
+            for row in &mut rows {
+                if row.magic_zones.as_ref().is_some_and(|zones| {
+                    zones
+                        .0
+                        .values()
+                        .any(|profile| profile.suppresses_ongoing_spell(origin))
+                }) {
+                    row.active_form = None;
+                }
+            }
+        }
         Ok(rows
             .into_iter()
             .map(|mut row| {
@@ -330,10 +381,8 @@ async fn view(
     } else {
         Vec::new()
     };
-    let reselection = if let Some(rule) = cast
-        .transformation
-        .as_ref()
-        .and_then(|rule| rule.0.reselection())
+    let reselection = if available
+        && let Some(rule) = reselection::rule_for_read(&mut tx, campaign, &cast).await?
     {
         let expected_turn =
             AbilityCombat::read(&mut tx, campaign, cast.character_id, &actor, false)
@@ -390,17 +439,20 @@ async fn forms(
     if !cast.available(&mut tx, campaign).await? {
         return Err(Problem::missing());
     }
+    use transformation::reselection::Targets;
+    let reselection = reselection::rule_for_read(&mut tx, campaign, &cast).await?;
     let limit = match (input.character_id, input.encounter_id, input.participant_id) {
         (Some(character), None, None) => {
+            let can_reselect = reselection.is_some_and(|rule| {
+                matches!(rule.targets, Targets::Affected) || character == cast.character_id
+            });
             if !cast
                 .recipients(&mut tx, campaign, id)
                 .await?
                 .iter()
                 .any(|recipient| {
                     recipient.character_id == character
-                        && (!recipient.applied
-                            || definition.0.reselection().is_some()
-                                && recipient.active_form.is_some())
+                        && (!recipient.applied || can_reselect && recipient.active_form.is_some())
                         && !recipient.antimagic_protected
                 })
             {
@@ -416,6 +468,8 @@ async fn forms(
             .await?
         }
         (None, Some(encounter), Some(participant)) => {
+            let can_reselect =
+                reselection.is_some_and(|rule| matches!(rule.targets, Targets::Affected));
             if !cast
                 .creatures(&mut tx, &actor, campaign, id)
                 .await?
@@ -424,8 +478,7 @@ async fn forms(
                     row["encounterId"] == encounter.to_string()
                         && row["participantId"] == participant.to_string()
                         && (row["applied"] == false
-                            || definition.0.reselection().is_some()
-                                && row["activeForm"].is_object())
+                            || can_reselect && row["activeForm"].is_object())
                         && row["antimagicProtected"] != true
                 })
             {

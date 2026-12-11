@@ -2,8 +2,44 @@
 
 use super::*;
 use crate::platform::{
-    builder::storage::append_history, game::transformation::reselection as form,
+    builder::storage::append_history,
+    game::{effects::suppression, transformation::reselection as form},
 };
+
+fn caster_blocked(state: &Value, rule: form::Rules, origin: suppression::Origin) -> Result<bool> {
+    Ok(effects::activation_incapacitated(state)?
+        || suppression::suppresses_ongoing_spell(state, origin)?
+        || matches!(rule.action, form::Action::MagicAction)
+            && suppression::blocks_magic_action(state)?)
+}
+
+pub(super) async fn rule_for_read(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    cast: &Cast,
+) -> Result<Option<form::Rules>> {
+    let Some(rule) = cast.form_reselection() else {
+        return Ok(None);
+    };
+    let state: Option<Value> = sqlx::query_scalar(
+        "SELECT s.state FROM grimoria.character_sheets s
+         JOIN grimoria.characters c ON (c.campaign_id,c.id)=(s.campaign_id,s.character_id)
+         WHERE s.campaign_id=$1 AND s.character_id=$2 AND c.status='active'",
+    )
+    .bind(campaign)
+    .bind(cast.character_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(state) = state else {
+        return Ok(None);
+    };
+    let origin = cast.ongoing_spell_origin(tx, campaign).await?;
+    Ok((!caster_blocked(&state, rule, origin)?).then_some(rule))
+}
+
+fn protected() -> Problem {
+    Problem::conflict("L’antimagia sospende la trasformazione di questo destinatario.")
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -96,11 +132,7 @@ pub(super) async fn apply(
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-    let rule = cast
-        .transformation
-        .as_ref()
-        .and_then(|rule| rule.0.reselection())
-        .ok_or_else(Problem::missing)?;
+    let rule = cast.form_reselection().ok_or_else(Problem::missing)?;
     if revision != input.cast_revision
         || revision != cast.revision
         || !cast.available(&mut tx, campaign).await?
@@ -119,6 +151,9 @@ pub(super) async fn apply(
                 character_id,
                 expected_revision,
             } => {
+                if cast.blocks_character(character_id) {
+                    return Err(protected());
+                }
                 if matches!(rule.targets, form::Targets::Caster)
                     && character_id != cast.character_id
                     || characters
@@ -135,6 +170,9 @@ pub(super) async fn apply(
                 participant_id,
                 expected_revision,
             } => {
+                if cast.blocks_creature(participant_id) {
+                    return Err(protected());
+                }
                 if matches!(rule.targets, form::Targets::Caster)
                     || !selected.insert((encounter_id, participant_id))
                 {
@@ -153,10 +191,8 @@ pub(super) async fn apply(
     }
     let (caster, _) = lock_sheets(&mut tx, campaign, cast.character_id, &actor, None, true).await?;
     caster.playable(&mut tx).await?;
-    if effects::activation_incapacitated(&caster.state)?
-        || matches!(rule.action, form::Action::MagicAction)
-            && effects::suppression::blocks_magic_action(&caster.state)?
-    {
+    let origin = cast.ongoing_spell_origin(&mut tx, campaign).await?;
+    if caster_blocked(&caster.state, rule, origin)? {
         return Err(Problem::conflict(
             "Lo stato di chi lancia impedisce il cambio di forma.",
         ));
@@ -191,6 +227,7 @@ pub(super) async fn apply(
         id,
         meta.command_id,
         before_payment,
+        origin,
         &creatures,
     )
     .await?;
@@ -210,6 +247,9 @@ pub(super) async fn apply(
         let (sheet, _) = lock_sheets(&mut tx, campaign, character_id, &actor, None, true).await?;
         if sheet.revision != expected_revision {
             return Err(stale());
+        }
+        if suppression::suppresses_ongoing_spell(&sheet.state, origin)? {
+            return Err(protected());
         }
         let mut state = sheet.state;
         form::character(
