@@ -178,7 +178,58 @@ pub(in crate::platform) struct DamageProvenance {
     #[serde(skip_serializing_if = "Option::is_none")]
     magical: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    silvered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adamantine: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_light: Option<TargetLight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) held_shield: Option<ShieldAttestation>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum TargetLight {
+    Bright,
+    Dim,
+    Darkness,
+}
+
+impl DamageProvenance {
+    pub(in crate::platform) fn applies_to(&self, qualifier: &str) -> Option<bool> {
+        let nonmagical = match self.attack_source {
+            Some(AttackSource::SpellAttack) => Some(false),
+            _ => self.magical.map(|magical| !magical),
+        };
+        let attack = self
+            .attack_source
+            .map(|source| source != AttackSource::NotAttack);
+        let nonmagical_attack = both(nonmagical, attack);
+        let dim_or_dark = self
+            .target_light
+            .map(|light| matches!(light, TargetLight::Dim | TargetLight::Darkness));
+        match qualifier {
+            "nonmagical" => nonmagical,
+            "nonmagicalAttack" => nonmagical_attack,
+            "nonmagicalAttackWithoutSilver" => {
+                both(nonmagical_attack, self.silvered.map(|value| !value))
+            }
+            "nonmagicalAttackWithoutAdamantine" => {
+                both(nonmagical_attack, self.adamantine.map(|value| !value))
+            }
+            "targetInDimLightOrDarkness" => dim_or_dark,
+            "nonmagicalAttackInDimLightOrDarkness" => both(nonmagical_attack, dim_or_dark),
+            _ => None,
+        }
+    }
+}
+
+fn both(first: Option<bool>, second: Option<bool>) -> Option<bool> {
+    match (first, second) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1039,23 +1090,20 @@ impl Operation {
         )
     }
 
-    pub(in crate::platform) fn nonmagical_attack(&self) -> Option<bool> {
-        let Self::Damage {
-            basis: DamageBasis::Original,
-            override_final: None,
-            provenance: Some(provenance),
-            ..
-        } = self
-        else {
-            return None;
-        };
-        match (provenance.attack_source, provenance.magical) {
-            (Some(AttackSource::NotAttack | AttackSource::SpellAttack), _) | (_, Some(true)) => {
-                Some(false)
-            }
-            (Some(_), Some(false)) => Some(true),
+    pub(in crate::platform) fn defense_provenance(&self) -> Option<&DamageProvenance> {
+        match self {
+            Self::Damage {
+                basis: DamageBasis::Original,
+                override_final: None,
+                provenance,
+                ..
+            } => provenance.as_ref(),
             _ => None,
         }
+    }
+
+    pub(in crate::platform) fn nonmagical_attack(&self) -> Option<bool> {
+        self.defense_provenance()?.applies_to("nonmagicalAttack")
     }
 
     pub(in crate::platform) fn resolve(
