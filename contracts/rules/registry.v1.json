@@ -14,6 +14,7 @@
       "hpThreshold",
       "attackWeaponTag",
       "attackWithSource",
+      "incomingAttackMode",
       "all",
       "any",
       "not"
@@ -53,6 +54,9 @@
       ],
       "weapon.proficiency": [
         "grant"
+      ],
+      "defense.armorClass": [
+        "add"
       ]
     },
     "lifecycle": [

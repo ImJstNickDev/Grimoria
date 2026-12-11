@@ -5556,6 +5556,15 @@
         {
           "type": "object",
           "properties": {
+            "op": {"const": "incomingAttackMode"},
+            "mode": {"enum": ["melee", "ranged"]}
+          },
+          "required": ["op", "mode"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "op": {
               "const": "incapacitated"
             }
@@ -5663,7 +5672,8 @@
                 "movement.all",
                 "save.concentration",
                 "weapon.attack",
-                "weapon.damage"
+                "weapon.damage",
+                "defense.armorClass"
               ]
             },
             "operation": {
