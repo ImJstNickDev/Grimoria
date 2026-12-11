@@ -849,3 +849,6 @@ mod transformations;
 #[cfg(feature = "private-corpus-qa")]
 #[path = "game_rest/physical_formula_matrix.rs"]
 mod physical_formula_matrix;
+#[cfg(feature = "private-corpus-qa")]
+#[path = "game_rest/simultaneous_damage_matrix.rs"]
+mod simultaneous_damage_matrix;

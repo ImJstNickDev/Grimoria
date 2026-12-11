@@ -11,10 +11,10 @@ use std::{
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Archive {
-    id: String,
+pub(super) struct Archive {
+    pub(super) id: String,
     path: PathBuf,
-    sha256: String,
+    pub(super) sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -39,11 +39,15 @@ struct Matrix {
     cases: Vec<Case>,
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-async fn install(db: &PgPool, table: &Table, archives: &[Archive]) -> BTreeMap<String, Uuid> {
+pub(super) async fn install(
+    db: &PgPool,
+    table: &Table,
+    archives: &[Archive],
+) -> BTreeMap<String, Uuid> {
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
         .bind(table.dm.id)
         .execute(db)
@@ -86,7 +90,7 @@ fn parse_id(raw: &Value) -> Uuid {
     Uuid::parse_str(raw.as_str().unwrap()).unwrap()
 }
 
-async fn activate(table: &Table, releases: &[Uuid]) {
+pub(super) async fn activate(table: &Table, releases: &[Uuid]) {
     let (status, lock) = table
         .request(
             &table.dm,
@@ -138,16 +142,16 @@ async fn seed_materials(db: &PgPool, table: &Table, character: Uuid, releases: &
     }
 }
 
-async fn seed_caster(
+pub(super) async fn seed_caster(
     db: &PgPool,
     table: &Table,
     class: &Value,
-    cases: &[&Case],
+    spells: &[&Value],
     release_ids: &BTreeMap<String, Uuid>,
     char_level: u32,
 ) -> (Uuid, BTreeMap<u32, (Uuid, u32)>) {
     let caster = table.character(db, &table.player, 18).await;
-    let pins = std::iter::once(class).chain(cases.iter().map(|case| &case.reference));
+    let pins = std::iter::once(class).chain(spells.iter().copied());
     for reference in pins {
         pin(
             db,
@@ -159,7 +163,7 @@ async fn seed_caster(
         .await;
     }
     let resources = (1..=9)
-        .map(|rank| (rank, (Uuid::new_v4(), cases.len() as u32 * 2)))
+        .map(|rank| (rank, (Uuid::new_v4(), spells.len() as u32 * 2)))
         .collect::<BTreeMap<_, _>>();
     let list = resources.iter().map(|(rank, (id, count))| {
         json!({"id":id,"kind":"spellSlot","slotLevel":rank,"current":count,"maximum":count})
@@ -173,7 +177,7 @@ async fn seed_caster(
     );
     sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
         .bind(caster).bind(json!({"classes":[class]}))
-        .bind(json!({"spellSelectionTracks":{format!("{source_key}/spells-prepared"):cases.iter().map(|row|&row.reference).collect::<Vec<_>>()}}))
+        .bind(json!({"spellSelectionTracks":{format!("{source_key}/spells-prepared"):spells}}))
         .bind(json!({"level":char_level,"abilityScores":{"strength":10,"dexterity":10,"constitution":10,
             "intelligence":16,"wisdom":10,"charisma":10},"resources":list})).execute(db).await.unwrap();
     seed_materials(
@@ -223,12 +227,12 @@ fn test_limit(case: &Case, rank: u32, char_level: u32) -> Option<Value> {
     Some(json!({"kind":limit["kind"],"maximum":maximum}))
 }
 
-fn command(table: &Table, context: &Value, revision: Value, operation: Value) -> Value {
+pub(super) fn command(table: &Table, context: &Value, revision: Value, operation: Value) -> Value {
     json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":revision,
         "expectedSessionId":table.session,"expectedMembershipEpoch":context["membershipEpoch"],"operation":operation})
 }
 
-async fn ok(
+pub(super) async fn ok(
     table: &Table,
     actor: &Actor,
     method: Method,
@@ -500,8 +504,9 @@ async fn physical_formula_matrix_checks_exact_imports_through_cast_and_health(db
             }
             let table = Table::new(&db).await;
             activate(&table, &sequence).await;
+            let spells = full.iter().map(|case| &case.reference).collect::<Vec<_>>();
             let (caster, mut balances) =
-                seed_caster(&db, &table, class, &full, &releases, char_level).await;
+                seed_caster(&db, &table, class, &spells, &releases, char_level).await;
             let target = table.character(&db, &table.other, 18).await;
             sqlx::query(
                 "UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1",
