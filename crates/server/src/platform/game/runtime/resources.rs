@@ -100,7 +100,7 @@ impl Pool {
         self.recoverable
     }
 
-    fn slot(&self) -> bool {
+    pub(super) fn slot(&self) -> bool {
         matches!(self.kind.as_str(), "spellSlot" | "pactSlot") && self.slot_level.is_some()
     }
 
@@ -628,6 +628,7 @@ pub(super) enum BalanceChange {
 pub(super) enum ConversionId {
     SlotToWildShape,
     WildShapeToSlot,
+    SlotToResource,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -648,7 +649,9 @@ impl Conversion {
         let (old_cost, new_cost) =
             update_balance(pools, state, self.from_resource_id, BalanceChange::Spend(1))?;
         let gain = match self.id {
-            ConversionId::SlotToWildShape => BalanceChange::Recover(1),
+            ConversionId::SlotToWildShape | ConversionId::SlotToResource => {
+                BalanceChange::Recover(1)
+            }
             ConversionId::WildShapeToSlot => BalanceChange::CreateTemporarySlot,
         };
         let (old_gain, new_gain) = update_balance(pools, state, self.to_resource_id, gain)?;

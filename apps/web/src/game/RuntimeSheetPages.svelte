@@ -292,10 +292,11 @@
   }
 
   function convert(operation: RuntimeConversion, from: RuntimeResource, to: RuntimeResource, opener: HTMLButtonElement) {
-    if (operation.id === 'slotToWildShape') {
+    if (operation.id === 'slotToWildShape' || operation.id === 'slotToResource') {
+      const restriction = operation.id === 'slotToWildShape' ? ' Puoi usare questa conversione una volta per turno.' : '';
       openDetail({
         id: from.id, name: 'Converti lo slot', icon: 'spell-slot',
-        summary: `Consuma 1 uso di ${resourceName(from)} per ripristinare 1 uso di ${resourceName(to)}. Puoi usare questa conversione una volta per turno.`,
+        summary: `Consuma 1 uso di ${resourceName(from)} per ripristinare 1 uso di ${resourceName(to)}.${restriction}`,
       }, opener);
       selectedConversion = operation;
     } else {
@@ -437,12 +438,12 @@
   {/if}
   {#if conversions.length || runtime?.canResetConversion}
     <section class="rest-options"><h3>Conversioni</h3>
-      {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId)}
+      {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId + referenceKey(operation.source))}
         <p>{resourceName(from)} → {resourceName(to)}</p>
         {#if runtime?.capabilities.convert}
           <button type="button" class="shell-button" disabled={writing}
             onclick={event => convert(operation, from, to, event.currentTarget)}>
-            {operation.id === 'slotToWildShape' ? 'Converti lo slot' : 'Converti un uso'}
+            {operation.id === 'wildShapeToSlot' ? 'Converti un uso' : 'Converti lo slot'}
           </button>
         {/if}
       {/each}
@@ -837,8 +838,12 @@
       {#if selectedConversion && runtime?.capabilities.convert}
         {@const conversion = selectedConversion}
         <button type="button" class="shell-button shell-primary" disabled={writing}
-          onclick={() => command({kind: 'convert', conversionId: conversion.id, fromResourceId: conversion.fromResourceId, confirmTurn: true}, true)}>
-          Conferma conversione per il turno
+          onclick={() => command({
+            kind: 'convert', conversionId: conversion.id, fromResourceId: conversion.fromResourceId,
+            confirmTurn: conversion.id === 'slotToWildShape' ? true : undefined,
+            source: conversion.id === 'slotToResource' ? conversion.source : undefined,
+          }, true)}>
+          {conversion.id === 'slotToWildShape' ? 'Conferma conversione per il turno' : 'Conferma conversione'}
         </button>
       {/if}
       {#if page === 'magic' && detail && entry.pin?.kind === 'spell' && isDm && runtime}

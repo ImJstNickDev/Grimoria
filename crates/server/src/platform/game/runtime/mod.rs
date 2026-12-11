@@ -32,6 +32,7 @@ pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, s
 pub(in crate::platform::game) use magic::interrupt_casting_for_focus;
 pub(in crate::platform) use magic::{CastResultLink, HealthDecision, HealthRecipient};
 mod offense;
+mod resource_recovery;
 mod resources;
 mod rest;
 mod rest_rules;
@@ -318,10 +319,33 @@ async fn view(
     let wild_resurgence = active_capability(&sheet.report, &references, resources::WILD_RESURGENCE);
     let rest_conversion_pending = wild_resurgence.is_some()
         && rest::pending_resource_choice(&mut tx, campaign, &sheet, None).await?;
-    let conversions = wild_resurgence
+    let mut conversions = wild_resurgence
         .filter(|_| permissions.runtime[&RuntimeAction::Convert] && !rest_conversion_pending)
         .map(|source| resources::conversions(&resources, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
+    if permissions.runtime[&RuntimeAction::Convert] {
+        let recovery =
+            resource_recovery::qualified(&mut tx, &sheet, &references, &resources).await?;
+        for conversion in resource_recovery::slot_conversions(&recovery, &resources) {
+            if !rest::pending_resource_choice(
+                &mut tx,
+                campaign,
+                &sheet,
+                Some(conversion.from_resource_id),
+            )
+            .await?
+                && !rest::pending_resource_choice(
+                    &mut tx,
+                    campaign,
+                    &sheet,
+                    Some(conversion.to_resource_id),
+                )
+                .await?
+            {
+                conversions.push(conversion);
+            }
+        }
+    }
     let has_resourceful =
         active_capability(&sheet.report, &references, resources::RESOURCEFUL).is_some();
     let activations = activation::view(
@@ -438,6 +462,8 @@ enum Operation {
     Convert {
         conversion_id: ConversionId,
         from_resource_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<EntryRef>,
         #[serde(default)]
         confirm_turn: bool,
     },
@@ -611,7 +637,10 @@ async fn command_tx(
 
     if matches!(
         input.operation,
-        Operation::Convert { .. } | Operation::ResetConversion
+        Operation::Convert {
+            conversion_id: ConversionId::SlotToWildShape | ConversionId::WildShapeToSlot,
+            ..
+        } | Operation::ResetConversion
     ) && rest::pending_resource_choice(tx, campaign, &sheet, None).await?
     {
         return Err(Problem::conflict(
@@ -823,6 +852,7 @@ async fn apply(
         Operation::Convert {
             conversion_id,
             from_resource_id,
+            ref source,
             confirm_turn,
         } => {
             // Until the turn tracker exists, the player confirms the real table's
@@ -832,18 +862,46 @@ async fn apply(
                     "Conferma di non aver già effettuato la conversione in questo turno.",
                 ));
             }
-            let definition =
-                active_capability(&sheet.report, references, resources::WILD_RESURGENCE)
-                    .ok_or_else(Problem::missing)?;
             let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
-            let conversions =
-                resources::conversions(&pools, definition, private.wild_shape_to_slot_used);
+            let conversions = if conversion_id == ConversionId::SlotToResource {
+                let recovery = resource_recovery::qualified(tx, sheet, references, &pools).await?;
+                resource_recovery::slot_conversions(&recovery, &pools)
+            } else {
+                let definition =
+                    active_capability(&sheet.report, references, resources::WILD_RESURGENCE)
+                        .ok_or_else(Problem::missing)?;
+                resources::conversions(&pools, definition, private.wild_shape_to_slot_used)
+            };
             let conversion = conversions
                 .iter()
-                .find(|row| row.matches(conversion_id, from_resource_id))
+                .find(|row| {
+                    row.matches(conversion_id, from_resource_id)
+                        && (conversion_id != ConversionId::SlotToResource
+                            || source.as_ref() == Some(&row.source))
+                })
                 .ok_or_else(|| {
                     Problem::conflict("La conversione non è disponibile con questi saldi.")
                 })?;
+            if conversion_id == ConversionId::SlotToResource
+                && (rest::pending_resource_choice(
+                    tx,
+                    campaign,
+                    sheet,
+                    Some(conversion.from_resource_id),
+                )
+                .await?
+                    || rest::pending_resource_choice(
+                        tx,
+                        campaign,
+                        sheet,
+                        Some(conversion.to_resource_id),
+                    )
+                    .await?)
+            {
+                return Err(Problem::conflict(
+                    "Completa prima la relativa scelta del riposo.",
+                ));
+            }
             let (before, after) = conversion.apply(&pools, &mut sheet.state)?;
             let used = matches!(conversion_id, ConversionId::WildShapeToSlot);
             if used {

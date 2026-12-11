@@ -66,7 +66,7 @@ export type RuntimeActivation = {
   }[];
 };
 export type RuntimeConversion = {
-  id: 'slotToWildShape' | 'wildShapeToSlot';
+  id: 'slotToWildShape' | 'wildShapeToSlot' | 'slotToResource';
   source: EntryRef;
   fromResourceId: string;
   toResourceId: string;
@@ -94,7 +94,7 @@ export type RuntimeOperation =
   | {kind: 'setFavorite'; favoriteId: string; selected: boolean}
   | {kind: 'activateAbility'; reference: EntryRef; expectedTurn: AbilityTurn | null; confirmBonusAction: boolean; confirmRequirements: boolean}
   | {kind: 'endAbility'; reference: EntryRef; event?: AbilityTableEvent}
-  | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true}
+  | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true; source?: EntryRef}
   | {kind: 'grantInspiration'; fromResourceful?: true}
   | {kind: 'spendInspiration' | 'discardInspirationExcess' | 'resetConversion'}
   | {kind: 'assignInspiration'; recipientId: string};

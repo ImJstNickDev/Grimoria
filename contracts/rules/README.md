@@ -40,6 +40,8 @@ Saldo e capienza degli slot ordinari, di Pact Magic, dei dadi vita per tipo e de
 
 Rinascita Selvatica mantiene il limite di una conversione da Forma Selvatica verso uno slot di 1° livello per riposo lungo. Il limite si ripristina al riposo lungo dichiarato, dopo le eventuali operazioni antecedenti. Per la direzione da slot a Forma Selvatica gli usi devono essere esauriti e l’utente conferma il rispetto del limite per turno al tavolo. La concessione qualificata di Ispirazione eroica da Intraprendente si applica al riposo lungo dichiarato. La nuova concessione in eccedenza si può assegnare oppure scartare. L’Ispirazione resta binaria e il dado si rilancia fisicamente.
 
+Con Fonte di Ispirazione del 2024, il personaggio può spendere uno slot disponibile, ordinario o di Pact Magic, per recuperare un uso di Ispirazione Bardica. La conversione non richiede un’azione. Costo e recupero avvengono insieme e rimangono vincolati al saldo e al privilegio qualificato. [Fonte di Ispirazione #424](https://github.com/ImJstNickDev/Grimoria/issues/424)
+
 Il rapporto privato `verifiche/character-runtime-uses-v0.5.1.json` identifica dodici riferimenti esatti di risorse, conversioni e Ispirazione eroica nel manuale base 2024. Verifica inoltre digest e dati sulle cariche dei dodici archivi selezionati. Fra le 154 voci con capienza dichiarata, 32 non richiedono sintonia. La v0.5.1 esponeva il saldo per gli esemplari singoli. La v0.5.7 registra le cariche di ciascuna istanza e la sintonia. Dal repository locale dei manuali riprodurre il rapporto con `python mapping/audit_character_runtime_uses.py`. Eseguire `cargo test --locked -p grimoria-server --test game_hp runtime_ -- --ignored` sul PostgreSQL dedicato alla qualifica.
 
 ## Riposo breve e lungo
