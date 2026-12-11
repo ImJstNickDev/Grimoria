@@ -847,9 +847,21 @@ mod tests {
 
         let mut typed = damage(json!({"attackSource":"rangedWeapon","magical":false}));
         attack(false).normalize_provenance(&mut typed).unwrap();
-        assert_eq!(typed.nonmagical_attack(), Some(true));
+        assert_eq!(
+            typed
+                .defense_provenance()
+                .unwrap()
+                .applies_to("nonmagicalAttack"),
+            Some(true)
+        );
         attack(true).normalize_provenance(&mut typed).unwrap();
-        assert_eq!(typed.nonmagical_attack(), Some(true));
+        assert_eq!(
+            typed
+                .defense_provenance()
+                .unwrap()
+                .applies_to("nonmagicalAttack"),
+            Some(true)
+        );
 
         let mut spell = damage(json!({"attackSource":"spellAttack"}));
         assert!(attack(true).normalize_provenance(&mut spell).is_err());
