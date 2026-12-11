@@ -830,3 +830,6 @@ mod haste_concentration;
 mod magic_casting;
 #[path = "game_rest/spell_grants.rs"]
 mod spell_grants;
+
+#[path = "game_rest/magic_suppression.rs"]
+mod magic_suppression;
