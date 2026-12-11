@@ -1206,8 +1206,18 @@ impl Operation {
                     && override_final.is_none()
                     && let Some(source) = provenance
                 {
-                    after["_damageProvenance"] =
+                    let mut attested =
                         json!({"attackSource":source.attack_source,"magical":source.magical});
+                    if let Some(silvered) = source.silvered {
+                        attested["silvered"] = json!(silvered);
+                    }
+                    if let Some(adamantine) = source.adamantine {
+                        attested["adamantine"] = json!(adamantine);
+                    }
+                    if let Some(target_light) = source.target_light {
+                        attested["targetLight"] = json!(target_light);
+                    }
+                    after["_damageProvenance"] = attested;
                 }
             }
             Self::DeathSave { natural, total } => {
