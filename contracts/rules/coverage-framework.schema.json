@@ -364,6 +364,7 @@
             }
           }
         },
+        "externalSourceReview": {"$ref": "#/$defs/artifact"},
         "legacyInventory": {
           "$ref": "#/$defs/artifact"
         }

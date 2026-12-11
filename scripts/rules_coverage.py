@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 from rules_coverage_inventory import entity_digest, obligation_digest, reconcile
 from rules_coverage_evidence import exact_entry, field, qualification
+from rules_coverage_sources import reviewed_sources
 
 LEVELS = ("L0", "L1", "L2", "L3", "L4")
 MODES = ("automatic", "interactive", "assisted", "manual-uncovered", "not-applicable")
@@ -186,7 +187,10 @@ def audit(packs, configuration, proofs, artifact_root=None):
     citations = configuration.get("textualCitations", {"selectedSource": 0, "externalSource": 0})
     if set(citations) != {"selectedSource", "externalSource"} or any(type(count) is not int or count < 0 for count in citations.values()):
         raise ValueError("Textual citation counts must be non-negative integers")
-    inventory = reconcile(packs, configuration, evaluated, artifact_root)
+    gaps, external = reviewed_sources(packs, gaps, configuration.get("externalSourceReview"), artifact_root)
+    inventory = reconcile(packs, {**configuration, "sourceGaps": gaps}, evaluated, artifact_root)
+    if external and external["status"] == "stale":
+        inventory["reconciled"] = False
     if configuration["mechanicalDenominatorKnown"] and not inventory["reconciled"]:
         raise ValueError("An unreconciled scope cannot have a known denominator")
     eligible = sum(row["mode"] != "not-applicable" for row in evaluated)
@@ -199,6 +203,7 @@ def audit(packs, configuration, proofs, artifact_root=None):
             "eligibleCensusedObligations": eligible,
             "mechanicalDenominator": eligible if configuration["mechanicalDenominatorKnown"] else None,
             "sourceGaps": gaps,
+            **({"externalSourceReview": external} if external else {}),
             "textualCitations": citations,
         },
         "packs": [pack_summary(key, pack) for key, pack in sorted(packs.items())],
@@ -252,6 +257,9 @@ def public_summary(report, *, parity=False):
                            for status in ("reviewed", "partly-linked", "unreconciled", "out-of-scope")},
         "backlog": report["backlog"],
     }
+    if external := scope.get("externalSourceReview"):
+        summary["externalSourceReview"] = {"status": external["status"],
+                                           "decisions": dict(sorted(Counter(row["decision"] for row in external["sources"]).items()))}
     if parity:
         # Use the UTF-8 bytes from json_text (sorted keys, two-space indent and a final LF).
         lock = [{key: row[key] for key in ("id", "version", "sha256")}

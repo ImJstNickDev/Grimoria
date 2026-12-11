@@ -42,6 +42,31 @@ class RulesCoverageTests(unittest.TestCase):
     def audit(self):
         return coverage.audit(self.packs, self.configuration, self.proofs, self.artifacts)
 
+    def test_external_review_keeps_operational_dependencies_and_reopens_stale_context(self):
+        old = self.configuration["sourceGaps"]
+        archives = {f"{name}@{version}": data["sha256"] for (name, version), data in self.packs.items()}
+        rows = [dict(source=row["source"], prior=row, decision=decision, citationGroups=1,
+                     reason="Read the cited passage.", remaining="Review the operative dependency.")
+                for row, decision in zip(old, ["context-only", "selected-mechanics-dependency"])]
+        receipt = dict(schemaVersion=1, kind="external-source-review", archives=archives, sources=rows)
+        self.configuration["externalSourceReview"] = self.artifact("external.json", receipt)
+        report = self.audit()
+        self.assertEqual([row["source"] for row in report["scope"]["sourceGaps"]], [old[1]["source"]])
+        self.assertEqual(len(report["scope"]["externalSourceReview"]["sources"]), 2)
+        self.assertIsNone(report["scope"]["mechanicalDenominator"])
+        self.assertNotIn(old[1]["source"], json.dumps(coverage.public_summary(report)))
+        for content in [{**receipt, "archives": {}}, None]:
+            if content:
+                self.configuration["externalSourceReview"] = self.artifact("external.json", content)
+            else:
+                (self.artifacts / "external.json").unlink()
+            stale = self.audit()["scope"]
+            self.assertEqual(stale["sourceGaps"], old)
+            self.assertEqual(stale["externalSourceReview"]["status"], "stale")
+        self.configuration["externalSourceReview"] = self.artifact("external.json", {**receipt, "sources": rows * 2})
+        with self.assertRaisesRegex(ValueError, "duplicate external"):
+            self.audit()
+
     def represented_entity(self, entry_id="fixture.new-1", title="Runario 001"):
         canonical = self.pack["entries"][0]
         obligation = self.configuration["obligations"][0]

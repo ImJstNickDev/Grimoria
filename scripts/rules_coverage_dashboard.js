@@ -838,6 +838,26 @@
         empty('Nessuna fonte in sospeso per i criteri selezionati.'));
   }
 
+  function externalSourceReview(model, terms) {
+    const review = model.report.scope.externalSourceReview;
+    if (!review) return [];
+    if (review.status === 'stale') return [section('Riesame delle citazioni esterne', [
+      text('p', 'Il riesame richiede una prova valida per gli archivi di questa fotografia.'),
+    ])];
+    const labels = {
+      'context-only': 'Citazione di contesto',
+      'outside-lock-no-inbound-citation': 'Fonte esterna senza citazioni entranti',
+      'optional-external-operation': 'Operazione esterna facoltativa',
+      'selected-mechanics-dependency': 'Dipendenza della regola selezionata',
+      'selected-reprint-located': 'Ristampa individuata nel corpus',
+    };
+    const rows = review.sources.filter(row => model.includesTerm([row, labels[row.decision]], terms));
+    return [section('Riesame delle citazioni esterne', rows.length ? list(rows.map(row =>
+      node('details', {}, node('summary', {}, row.source, small(labels[row.decision])),
+        text('p', row.reason), text('p', row.remaining),
+        small(`${decimal(row.citationGroups)} gruppi di citazioni`)))) : empty('Nessuna fonte per la ricerca corrente.'))];
+  }
+
   function proofControl(model, id, row, previousProof) {
     const proof = model.proofById.get(id);
     return node('div', {}, pageLink(id, 'evidence', {detail: id, obligation: row?.id, previousProof}, 'line-button'),
@@ -1078,6 +1098,7 @@
       section('Stato del riesame delle fonti', list(model.sources.map(source => node('div', {},
         pageLink(model.packById.get(source.pack)?.name ?? source.pack, 'manuals', {detail: source.pack}, 'line-button'),
         small(`${source.version} · ${labelFor(reviews, source.status)}`), text('p', source.reason))))),
+      ...externalSourceReview(model, tokens(active.query)),
       section('Fonti da censire o verificare', sourceGaps(model, tokens(active.query))),
       section('Raccordo storico', [
         segments('Stato del raccordo', model.legacyCounts, legacyStatuses, legacyStatus => navigate('origin', {tab: 'legacy', legacyStatus})),

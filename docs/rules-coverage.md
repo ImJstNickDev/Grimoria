@@ -127,3 +127,8 @@ Lo stesso test Chromium genera fotografie sintetiche dei perimetri ignoto, compl
 Quando la fotografia confronta il lavoro con le fonti operative del censimento precedente, la panoramica mostra quante revisioni sono state riesaminate per tutti i domini, quante sono parziali e quante attendono il controllo. Una voce con una prova pregressa può quindi avere ancora un riesame trasversale aperto. I livelli degli obblighi si leggono separatamente.
 
 La fotografia Rules Parity distingue le 5.746 voci operative Z8 già esaminate per Magia e Condizioni dal loro successivo riesame sull’intero regolamento. La proiezione pubblica di parità riporta soltanto i conteggi della coda storica. Il gate della v0.5.11 verifica il completamento di quel riesame insieme a revisioni, obblighi applicabili e prove sul candidato.
+
+
+### Citazioni esterne al lock
+
+Il riesame di una citazione registra l’edizione, la voce del pack che la richiama e il motivo della decisione. Nella vista Provenienza si possono consultare le citazioni di contesto, le operazioni facoltative, le dipendenze operative e le ristampe individuate. Le operazioni facoltative e le ristampe conservano una verifica aperta finché il comportamento richiamato richiede lavoro. Le decisioni di solo contesto e di assenza di citazioni entranti valgono per la fotografia esaminata. Un archivio diverso o una prova mancante riportano in sospeso le fonti originarie. Il riepilogo pubblico contiene soltanto i conteggi per decisione.
