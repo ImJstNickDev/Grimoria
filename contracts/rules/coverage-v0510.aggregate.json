@@ -1,35 +1,35 @@
 {
   "backlog": {
     "content": {
-      "acquisition": 2819,
-      "activation": 844,
-      "conditions": 1375,
-      "durations": 1242,
-      "modifiers": 1913,
-      "movement": 2224,
-      "resources": 1695,
-      "rolls": 2592
+      "acquisition": 1498,
+      "activation": 445,
+      "conditions": 441,
+      "durations": 473,
+      "modifiers": 965,
+      "movement": 1047,
+      "resources": 756,
+      "rolls": 1358
     },
     "dependency": 17,
-    "integration": 11455,
+    "integration": 14786,
     "legacyUnreconciled": 41,
-    "platform": 3458,
-    "qualification": 39,
-    "regression": 97
+    "platform": 3557,
+    "qualification": 54,
+    "regression": 4
   },
   "entityReviews": {
-    "consultative": 0,
-    "reviewed": 2217,
-    "stale": 93,
-    "unreviewed": 15351
+    "consultative": 1742,
+    "reviewed": 5008,
+    "stale": 0,
+    "unreviewed": 10941
   },
   "inventory": {
     "dependencies": 45,
-    "entries": 17661,
+    "entries": 17691,
     "packs": 14,
     "relations": 52079,
     "releases": 14,
-    "structuredEntries": 8791,
+    "structuredEntries": 8849,
     "variantLinks": 126
   },
   "legacyRegister": {
@@ -39,24 +39,24 @@
     "unreconciled": 0
   },
   "levels": {
-    "L0": 7828,
-    "L1": 3627,
+    "L0": 11086,
+    "L1": 3700,
     "L2": 0,
-    "L3": 40,
+    "L3": 55,
     "L4": 6
   },
   "missingProofObligations": 4,
   "modes": {
-    "assisted": 0,
+    "assisted": 3,
     "automatic": 2,
-    "interactive": 48,
-    "manual-uncovered": 11450,
+    "interactive": 65,
+    "manual-uncovered": 14776,
     "not-applicable": 1
   },
   "schemaVersion": 1,
   "scope": {
-    "censusedObligations": 11501,
-    "eligibleCensusedObligations": 11500,
+    "censusedObligations": 14847,
+    "eligibleCensusedObligations": 14846,
     "mechanicalDenominator": null,
     "uncensused": 17,
     "unverified": 0

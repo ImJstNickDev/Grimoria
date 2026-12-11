@@ -124,6 +124,8 @@ Quando una fonte dichiara proiettili intercettabili, Il Dungeon Master può coll
 
 A pagina 84 di *Eberron: Forge of the Artificer*, Word of Stasis dello Scriba Sivis compare tra le azioni bonus, con ricarica 5–6. La precedente classificazione della trascrizione locale come reazione richiedeva un innesco assente dalla stampa. [Scheda dello Scriba Sivis](https://www.dndbeyond.com/sources/dnd/efota/dragonmarked-intrigue#SivisScribeStats)
 
+Le varianti di sottoclasse con classe base 2024 usano gli incantesimi omonimi del PHB 2024 quando il relativo riferimento è stato verificato. Il privilegio e il livello della concessione seguono la sottoclasse acquisita. Per il Giuramento della Gloria di Tasha, il Builder acquisisce la fonte supplementare e risolve i suoi incantesimi nel lock 2024.
+
 Il censimento associa queste decisioni alla stampa indicata. La qualifica del comportamento operativo è registrata per singolo obbligo.
 
 ## Qualifica della selezione
