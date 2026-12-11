@@ -352,7 +352,6 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         declared_modifiers: Vec::new(),
         condition: None,
         duration: Some(duration),
-        expires_at: None,
         item_control: None,
         definition: None,
         exhaustion: None,

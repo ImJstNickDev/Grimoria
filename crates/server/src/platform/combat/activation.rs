@@ -161,6 +161,19 @@ impl AbilityCombat {
         self.until_next_boundary(character, Anchor::TurnStart)
     }
 
+    pub(in crate::platform) fn resume_cast_duration(
+        &self,
+        duration: &mut Duration,
+        character: Uuid,
+    ) -> Result<()> {
+        let Some((encounter, _)) = self.own_cast_round() else {
+            return Err(Problem::conflict(
+                "Riprendi la durata durante il turno effettivo del portatore.",
+            ));
+        };
+        duration.resume(encounter, self.turn().participant_id, Some(character))
+    }
+
     pub(in crate::platform) fn until_next_boundary(
         &self,
         character: Uuid,

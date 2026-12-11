@@ -2,17 +2,13 @@ use super::*;
 
 pub(super) fn projection(row: &Row, dm: bool) -> Value {
     let cast = &row.cast.0;
-    let expired = cast
-        .expires_at
-        .is_some_and(|date| date <= time::OffsetDateTime::now_utc());
-    let ended = expired && cast.state == Lifecycle::Active;
     let mut view = json!({
         "id":row.id, "castRevision":row.revision,"wielderId":row.character_id,
         "caster":{"kind":"item","id":cast.item_id,"source":cast.source,"name":cast.item_name},
         "controller":"dm","spell":cast.spell,"spellName":cast.spell_name,
-        "saveDc":cast.definition.save_dc,"saveAbility":cast.save_ability,"state":if ended { Lifecycle::Ended } else { cast.state },
-        "duration":cast.duration_spec,"concentration":cast.definition.concentration && cast.state == Lifecycle::Active && !ended,
-        "outcome":cast.outcome,"endReason": if ended {Some("elapsed")} else {cast.end_reason.as_deref()}
+        "saveDc":cast.definition.save_dc,"saveAbility":cast.save_ability,"state":cast.state,
+        "duration":cast.duration_spec,"clock":cast.clock.as_ref().map(|clock| clock.view(false)),"concentration":cast.definition.concentration && cast.state == Lifecycle::Active,
+        "outcome":cast.outcome,"endReason": cast.end_reason
     });
     if dm {
         view["parentCastId"] = json!(cast.parent_cast);
@@ -27,6 +23,7 @@ pub(super) fn projection(row: &Row, dm: bool) -> Value {
         causes.push(EndCause::Dispelled);
         view["endEvents"] = json!(causes);
         view["startTurn"] = json!(cast.start);
+        view["startEncounterId"] = json!(cast.start_encounter);
         view["endTurn"] = json!(cast.end);
     }
     view
@@ -64,7 +61,17 @@ pub(super) async fn view(
         .await?;
     let mut casts = Vec::new();
     let owned = inventory::items(&mut tx, campaign, character).await?;
-    for row in rows {
+    for mut row in rows {
+        match row.linked_effect(&mut tx).await? {
+            LinkedEffect::Unlinked => (),
+            LinkedEffect::Active(clock) => {
+                row.sync_linked_clock(clock);
+            }
+            LinkedEffect::Ended => {
+                row.cast.state = Lifecycle::Ended;
+                row.cast.end_reason = Some("effectEnded".to_owned());
+            }
+        }
         let mut detail = projection(&row, actor.is_dm);
         if actor.is_dm
             && let Some(roll) = row.cast.roll_id
@@ -133,6 +140,7 @@ pub(super) async fn view(
     Ok(Json(
         json!({"casts":casts,"items":items,"revision":sheet.revision,
         "membershipEpoch":actor.membership_epoch,"sessionId":session,"expectedTurn":combat.as_ref().map(AbilityCombat::turn),
-        "currentWielderTurn":combat.as_ref().and_then(AbilityCombat::own_cast_round).is_some()}),
+        "currentWielderTurn":combat.as_ref().and_then(AbilityCombat::own_cast_round).is_some(),
+        "combatRunning":combat.as_ref().and_then(AbilityCombat::casting_boundary).is_some()}),
     ))
 }

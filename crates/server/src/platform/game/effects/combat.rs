@@ -110,6 +110,22 @@ impl Effects {
             .as_ref()
     }
 
+    pub(super) fn set_item_cast_duration(
+        &mut self,
+        id: Uuid,
+        duration: Duration,
+        kind: &'static str,
+    ) -> Option<Change> {
+        let effect = self.0.iter_mut().find(|row| row.id == id)?;
+        let previous = effect.clone();
+        effect.duration = Some(duration);
+        Some(Change {
+            kind,
+            previous: Some(previous),
+            next: Some(effect.clone()),
+        })
+    }
+
     pub(in crate::platform) async fn attach_cast(
         &mut self,
         tx: &mut Tx<'_>,

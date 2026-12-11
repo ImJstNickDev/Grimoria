@@ -67,7 +67,7 @@ async fn combat(table: &Table, kind: &str, payload: Value) -> Value {
 async fn sentient_item_cast_begins_and_ends_on_its_wielders_actual_turn_without_concentration(
     db: PgPool,
 ) {
-    let table = Table::new(&db).await;
+    let mut table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
     let wielder = table.character(&db, &table.player, 16).await;
     let other = table.character(&db, &table.other, 16).await;
@@ -160,6 +160,89 @@ async fn sentient_item_cast_begins_and_ends_on_its_wielders_actual_turn_without_
     .unwrap();
     assert_eq!(effect[0]["duration"]["roundsRemaining"], 10);
     assert_eq!(effect[0]["concentration"], false);
+    let cast_id = current["id"].clone();
+    let start_encounter = current["startEncounterId"].clone();
+    assert_eq!(cast_id, effect[0]["id"]);
+    combat(&table, "conclude", json!({})).await;
+    let reopened_pool = PgPool::connect_with((*db.connect_options()).clone())
+        .await
+        .unwrap();
+    table.app = grimoria_server::http::router(
+        grimoria_server::application::StatusService::new(grimoria_protocol::ReleaseInfo {
+            version: "0.5.10".into(),
+            revision: "synthetic-restart".into(),
+        }),
+        reopened_pool,
+        table.web.path(),
+    );
+    let suspended = cast_view(&table, &table.dm, &route).await;
+    let current = &suspended["casts"][0];
+    assert_eq!(current["id"], cast_id);
+    assert_eq!(current["state"], "active");
+    assert_eq!(current["clock"]["status"], "suspended");
+    assert_eq!(current["clock"]["roundsRemaining"], 10);
+    let elapsed = command(
+        &suspended,
+        json!({"kind":"elapse","castId":cast_id,"castRevision":current["castRevision"],"rounds":3}),
+    );
+    let (status, reduced) = table
+        .request(&table.dm, Method::POST, &route, Some(&elapsed))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reduced}");
+    assert_eq!(reduced["result"]["clock"]["roundsRemaining"], 7);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &route, Some(&elapsed))
+            .await
+            .1,
+        reduced
+    );
+    combat(
+        &table,
+        "startEncounter",
+        json!({"title":"Incontro ripreso","characters":[wielder]}),
+    )
+    .await;
+    let next_encounter = cast_view(&table, &table.dm, "/combat").await;
+    let next_id: Uuid = serde_json::from_value(next_encounter["active"]["id"].clone()).unwrap();
+    let row_id = &next_encounter["active"]["rows"][0]["id"];
+    combat(&table, "initiative", json!({"rowId":row_id,"total":15})).await;
+    combat(&table, "startTurns", json!({})).await;
+    let still = cast_view(&table, &table.dm, &route).await;
+    assert_eq!(still["casts"][0]["clock"]["status"], "suspended");
+    assert_eq!(still["casts"][0]["clock"]["roundsRemaining"], 7);
+    let resume = command(
+        &still,
+        json!({"kind":"resume","castId":cast_id,"castRevision":still["casts"][0]["castRevision"],"expectedTurn":still["expectedTurn"]}),
+    );
+    let (status, resumed) = table
+        .request(&table.dm, Method::POST, &route, Some(&resume))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    assert_eq!(resumed["result"]["id"], cast_id);
+    assert_eq!(resumed["result"]["startEncounterId"], start_encounter);
+    assert_eq!(
+        resumed["result"]["clock"],
+        json!({"anchor":"activatorReturn","status":"counting","roundsRemaining":7})
+    );
+    let persisted: Value = sqlx::query_scalar(
+        "SELECT state->'effects' FROM grimoria.character_sheets WHERE character_id=$1",
+    )
+    .bind(wielder)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(persisted[0]["id"], cast_id);
+    assert_eq!(persisted[0]["duration"]["encounterId"], json!(next_id));
+    assert_eq!(persisted[0]["duration"]["roundsRemaining"], 7);
+    let current_boundary: i32 =
+        sqlx::query_scalar("SELECT MAX(visit) FROM grimoria.combat_visits WHERE encounter_id=$1")
+            .bind(next_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let active = cast_view(&table, &table.dm, &route).await;
+    let current = &active["casts"][0];
     let request = command(
         &active,
         json!({"kind":"end","castId":current["id"],"castRevision":current["castRevision"],"expectedTurn":active["expectedTurn"]}),
@@ -176,7 +259,7 @@ async fn sentient_item_cast_begins_and_ends_on_its_wielders_actual_turn_without_
     combat(&table, "nextTurn", json!({})).await;
     let ended = cast_view(&table, &table.dm, &route).await;
     assert_eq!(ended["casts"][0]["state"], "ended");
-    assert_eq!(ended["casts"][0]["startTurn"], ended["casts"][0]["endTurn"]);
+    assert_eq!(ended["casts"][0]["endTurn"], current_boundary);
     let current_runtime: Value =
         sqlx::query_scalar("SELECT runtime FROM grimoria.inventory_items WHERE id=$1")
             .bind(instance)
@@ -453,4 +536,24 @@ async fn sentient_item_control_requires_its_own_charm_and_holds_its_own_focus(db
             .iter()
             .all(|effect| effect["concentrationId"].is_null())
     );
+    let cast = events.iter().find(|row| row["state"] == "active").unwrap();
+    assert_eq!(cast["clock"]["status"], "suspended");
+    let elapsed = command(
+        &active,
+        json!({"kind":"elapse","castId":cast["id"],"castRevision":cast["castRevision"],"rounds":4800}),
+    );
+    let (status, ended) = table
+        .request(&table.dm, Method::POST, &route, Some(&elapsed))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{ended}");
+    assert_eq!(ended["result"]["endReason"], "elapsed");
+    assert_eq!(ended["result"]["clock"]["roundsRemaining"], 0);
+    let effects: Value = sqlx::query_scalar(
+        "SELECT state->'effects' FROM grimoria.character_sheets WHERE character_id=$1",
+    )
+    .bind(wielder)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(effects.as_array().unwrap().len(), 1);
 }

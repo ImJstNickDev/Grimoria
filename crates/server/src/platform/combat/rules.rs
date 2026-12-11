@@ -725,6 +725,17 @@ pub(super) async fn suspend(
         effects.suspend(context.encounter, removed == Some(id), removed)
     })
     .await?;
+    let affected = match removed {
+        None => Some(None),
+        Some(id) => participants
+            .iter()
+            .find(|row| uid(row, "id") == Some(id))
+            .and_then(|row| uid(row, "characterId"))
+            .map(Some),
+    };
+    if let Some(character) = affected {
+        game::sentient_suspend(tx, context.campaign, context.encounter, character).await?;
+    }
     game::concentration::suspend(tx, context.campaign, context.encounter, removed).await?;
     effect_saves::close(tx, context, removed).await
 }

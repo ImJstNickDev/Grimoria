@@ -6,7 +6,7 @@ use effects::timing::{Anchor, Boundary};
 mod turns;
 mod view;
 pub(super) use turns::after_wielder_cast;
-pub(in crate::platform) use turns::{ItemTurn, sentient_turn};
+pub(in crate::platform) use turns::{ItemTurn, sentient_suspend, sentient_turn};
 use view::{projection, view};
 
 const PATH: &str = "/api/v1/campaigns/{campaign}/characters/{character}/magic/sentient";
@@ -115,6 +115,16 @@ enum Operation {
         expected_turn: Option<AbilityTurn>,
         cause: Option<EndCause>,
     },
+    Resume {
+        cast_id: Uuid,
+        cast_revision: i32,
+        expected_turn: AbilityTurn,
+    },
+    Elapse {
+        cast_id: Uuid,
+        cast_revision: i32,
+        rounds: u32,
+    },
     Dawn {
         item_id: Uuid,
         expected_item_revision: i32,
@@ -157,8 +167,8 @@ struct Cast {
     parent_cast: Option<Uuid>,
     state: Lifecycle,
     clock: Option<Duration>,
-    expires_at: Option<time::OffsetDateTime>,
     start: Option<i32>,
+    start_encounter: Option<Uuid>,
     end: Option<i32>,
     dismiss: bool,
     outcome: Option<Outcome>,
@@ -200,6 +210,50 @@ struct Row {
     encounter_id: Option<Uuid>,
     spell_release_id: Uuid,
     cast: DbJson<Cast>,
+}
+
+enum LinkedEffect {
+    Unlinked,
+    Ended,
+    Active(Option<Duration>),
+}
+
+impl Row {
+    async fn linked_effect(&self, tx: &mut Tx<'_>) -> Result<LinkedEffect> {
+        if self.cast.state != Lifecycle::Active
+            || (!self.cast.operational && self.cast.condition.is_none())
+            || self.cast.definition.audience != Audience::Wielder
+        {
+            return Ok(LinkedEffect::Unlinked);
+        }
+        let value: Option<Option<Value>> = sqlx::query_scalar(
+            "SELECT effect.row FROM grimoria.magic_cast_effects f
+            JOIN grimoria.character_sheets s ON s.character_id=f.character_id
+            LEFT JOIN LATERAL (SELECT row FROM jsonb_array_elements(s.state->'effects') row
+              WHERE row->>'id'=f.effect_id::text) effect ON true WHERE f.cast_id=$1",
+        )
+        .bind(self.id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        match value {
+            None => Ok(LinkedEffect::Unlinked),
+            Some(None) => Ok(LinkedEffect::Ended),
+            Some(Some(effect)) => Ok(LinkedEffect::Active(
+                serde_json::from_value(effect["duration"].clone())
+                    .map_err(|_| Problem::internal())?,
+            )),
+        }
+    }
+
+    fn sync_linked_clock(&mut self, clock: Option<Duration>) -> bool {
+        let encounter = clock
+            .as_ref()
+            .and_then(|clock| clock.counting().then_some(clock.encounter_id));
+        let changed = self.cast.clock != clock || self.encounter_id != encounter;
+        self.cast.clock = clock;
+        self.encounter_id = encounter;
+        changed
+    }
 }
 
 const ROW: &str = "id,character_id,session_id,revision,membership_epoch,encounter_id,spell_release_id,preview->'sentientCasting' AS cast";
@@ -348,12 +402,13 @@ async fn save_cast(tx: &mut Tx<'_>, row: &mut Row) -> Result<()> {
     row.revision = sqlx::query_scalar(
         "UPDATE grimoria.magic_casts SET status=$2,revision=revision+1,
         updated_at=clock_timestamp(),preview=jsonb_set(preview,'{sentientCasting}',$3),
-        turn_number=$4 WHERE id=$1 RETURNING revision",
+        turn_number=$4,encounter_id=$5 WHERE id=$1 RETURNING revision",
     )
     .bind(row.id)
     .bind(status)
     .bind(&row.cast)
     .bind(row.cast.start)
+    .bind(row.encounter_id)
     .fetch_one(&mut **tx)
     .await?;
     Ok(())
@@ -455,8 +510,8 @@ async fn insert(
         },
         definition,
         clock: None,
-        expires_at: None,
         start: None,
+        start_encounter: intent.encounter,
         end: None,
         dismiss: false,
         outcome: None,
@@ -514,12 +569,10 @@ async fn activate(
     let triggered = cast.state == Lifecycle::PendingSave && cast.definition.save_dc.is_some();
     cast.state = Lifecycle::Active;
     cast.start = cast.start.or(turn);
-    cast.clock = clock.clone();
-    if clock.is_none() {
-        cast.expires_at = concentration::rounds(&cast.duration_spec).map(|rounds| {
-            time::OffsetDateTime::now_utc() + time::Duration::seconds(i64::from(rounds) * 6)
-        });
-    }
+    cast.clock = clock.or_else(|| {
+        concentration::rounds(&cast.duration_spec)
+            .map(|rounds| Duration::unanchored(row.character_id, rounds))
+    });
     if (cast.operational || cast.condition.is_some())
         && cast.definition.audience == Audience::Wielder
         && let Some(session) = action.session
@@ -541,12 +594,11 @@ async fn activate(
                 release,
                 session,
                 command: action.command,
-                duration: clock,
+                duration: cast.clock.clone(),
                 concentration: None,
                 whole_target_inside: false,
             },
             row.id,
-            cast.expires_at,
             None,
         )
         .await?;
@@ -598,7 +650,7 @@ async fn read_cast(
         AND id=$3 AND membership_epoch=$4 AND preview ? 'sentientCasting'
         AND (session_id IS NOT DISTINCT FROM $5 OR status='confirmed') FOR UPDATE"
     );
-    sqlx::query_as(AssertSqlSafe(query))
+    let mut row: Row = sqlx::query_as(AssertSqlSafe(query))
         .bind(action.campaign)
         .bind(character)
         .bind(id)
@@ -606,7 +658,15 @@ async fn read_cast(
         .bind(action.session)
         .fetch_optional(&mut **tx)
         .await?
-        .ok_or_else(Problem::missing)
+        .ok_or_else(Problem::missing)?;
+    match row.linked_effect(tx).await? {
+        LinkedEffect::Unlinked => (),
+        LinkedEffect::Active(clock) => {
+            row.sync_linked_clock(clock);
+        }
+        LinkedEffect::Ended => return Err(stale()),
+    }
+    Ok(row)
 }
 
 fn cast_clock(cast: &Cast, character: Uuid, combat: Option<&AbilityCombat>) -> Option<Duration> {
@@ -614,6 +674,32 @@ fn cast_clock(cast: &Cast, character: Uuid, combat: Option<&AbilityCombat>) -> O
     combat
         .filter(|combat| combat.own_cast_round().is_some())
         .map(|combat| combat.duration(character, rounds))
+}
+
+async fn update_clock(
+    tx: &mut Tx<'_>,
+    action: &Action<'_>,
+    row: &mut Row,
+    clock: Duration,
+    kind: &'static str,
+) -> Result<()> {
+    if let Some(session) = action.session.or(row.session_id) {
+        effects::sync_item_cast_duration(
+            tx,
+            action.actor,
+            action.campaign,
+            row.character_id,
+            session,
+            action.command,
+            row.id,
+            clock.clone(),
+            kind,
+        )
+        .await?;
+    }
+    row.cast.clock = Some(clock);
+    save_cast(tx, row).await?;
+    notify_wielder(tx, action, row).await
 }
 
 async fn spend(
@@ -936,14 +1022,6 @@ async fn commit(
                     row.cast.state = Lifecycle::Cancelled;
                     save_cast(&mut tx, &mut row).await?;
                 }
-                Lifecycle::Active
-                    if row
-                        .cast
-                        .expires_at
-                        .is_some_and(|date| date <= time::OffsetDateTime::now_utc()) =>
-                {
-                    end(&mut tx, &action, &mut row, "elapsed", None).await?;
-                }
                 Lifecycle::Active if *cause == Some(EndCause::Dispelled) => {
                     end(
                         &mut tx,
@@ -983,6 +1061,85 @@ async fn commit(
                 }
                 Lifecycle::Ended | Lifecycle::Cancelled => return Err(stale()),
             }
+            projection(&row, true)
+        }
+        Operation::Resume {
+            cast_id,
+            cast_revision,
+            expected_turn,
+        } => {
+            let mut row = read_cast(&mut tx, &action, character, *cast_id, epoch).await?;
+            let combat = combat
+                .as_ref()
+                .filter(|combat| combat.turn() == *expected_turn)
+                .ok_or_else(stale)?;
+            if row.revision != *cast_revision || row.cast.state != Lifecycle::Active {
+                return Err(stale());
+            }
+            let mut clock = row.cast.clock.clone().ok_or_else(stale)?;
+            combat.resume_cast_duration(&mut clock, character)?;
+            row.encounter_id = Some(combat.encounter_id());
+            update_clock(
+                &mut tx,
+                &action,
+                &mut row,
+                clock,
+                "character.effect_resumed",
+            )
+            .await?;
+            ledger(
+                &mut tx,
+                campaign,
+                session,
+                &actor,
+                character,
+                meta.command_id,
+                "magic.sentient_resumed",
+                json!({"castId":row.id,"encounterId":row.encounter_id}),
+            )
+            .await?;
+            projection(&row, true)
+        }
+        Operation::Elapse {
+            cast_id,
+            cast_revision,
+            rounds,
+        } => {
+            let mut row = read_cast(&mut tx, &action, character, *cast_id, epoch).await?;
+            if row.revision != *cast_revision
+                || row.cast.state != Lifecycle::Active
+                || combat
+                    .as_ref()
+                    .and_then(AbilityCombat::casting_boundary)
+                    .is_some()
+            {
+                return Err(stale());
+            }
+            let mut clock = row.cast.clock.clone().ok_or_else(stale)?;
+            if clock.elapse_suspended(*rounds)? {
+                row.cast.clock = Some(clock);
+                end(&mut tx, &action, &mut row, "elapsed", None).await?;
+            } else {
+                update_clock(
+                    &mut tx,
+                    &action,
+                    &mut row,
+                    clock,
+                    "character.effect_elapsed",
+                )
+                .await?;
+            }
+            ledger(
+                &mut tx,
+                campaign,
+                session,
+                &actor,
+                character,
+                meta.command_id,
+                "magic.sentient_elapsed",
+                json!({"castId":row.id,"rounds":rounds}),
+            )
+            .await?;
             projection(&row, true)
         }
         Operation::Dawn {
@@ -1089,7 +1246,6 @@ async fn commit(
                         whole_target_inside: false,
                     },
                     Uuid::new_v4(),
-                    None,
                     Some(item.id),
                 )
                 .await?;

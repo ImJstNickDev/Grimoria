@@ -31,7 +31,7 @@ mod form_ability;
 mod magic;
 pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
 pub(in crate::platform::game) use magic::interrupt_casting_for_focus;
-pub(in crate::platform) use magic::sentient::{ItemTurn, sentient_turn};
+pub(in crate::platform) use magic::sentient::{ItemTurn, sentient_suspend, sentient_turn};
 pub(in crate::platform) use magic::{CastResultLink, HealthDecision, HealthRecipient};
 mod offense;
 mod resource_recovery;

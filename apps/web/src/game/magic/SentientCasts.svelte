@@ -10,6 +10,7 @@
     saveAbility: string | null; state: 'scheduled' | 'pendingSave' | 'active' | 'ended' | 'cancelled';
     rollId?: string | null; recordedTotal?: number | null;
     endEvents?: EndCause[];
+    clock?: {status: 'counting' | 'suspended'; roundsRemaining: number} | null;
     dismissScheduled?: boolean; endsAtTurnEnd?: boolean; concentration: boolean;
     duration: {amount?: number; unit?: string};
     outcome?: {physicalTotal: number; succeeded: boolean; instruction: string};
@@ -21,7 +22,7 @@
   };
   type Projection = {
     casts: Cast[]; items: Item[]; revision: number; membershipEpoch: string;
-    sessionId: string | null; expectedTurn: Turn | null; currentWielderTurn: boolean;
+    sessionId: string | null; expectedTurn: Turn | null; currentWielderTurn: boolean; combatRunning: boolean;
   };
   type Operation =
     | {kind: 'cast'; itemId: string; expectedItemRevision: number; ability: number}
@@ -29,6 +30,8 @@
     | {kind: 'dawn'; itemId: string; expectedItemRevision: number; occurrence: number}
     | {kind: 'resolve'; castId: string; castRevision: number; physicalTotal?: number; instruction: string}
     | {kind: 'requestSave'; castId: string; castRevision: number}
+    | {kind: 'resume'; castId: string; castRevision: number; expectedTurn: Turn}
+    | {kind: 'elapse'; castId: string; castRevision: number; rounds: number}
     | {kind: 'end'; castId: string; castRevision: number; expectedTurn: Turn | null; cause?: EndCause};
 
   let {campaignId, characterId, revision, isDm, onUpdate}: {
@@ -38,14 +41,13 @@
   let loaded = $state.raw<{path: string; data: Projection} | null>(null);
   const projection = $derived(loaded?.path === path ? loaded.data : null);
   let refresh = $state(0);
-  let pending = $state<{cast: Cast; kind?: 'finish'} | {item: Item; kind: 'control' | 'dawn'} | null>(null);
+  let pending = $state<{cast: Cast; kind?: 'finish' | 'elapse'} | {item: Item; kind: 'control' | 'dawn'} | null>(null);
   let physicalTotal = $state<number | undefined>();
   let instruction = $state('');
   let endCause = $state<EndCause | ''>('');
+  let elapsedRounds = $state<number | undefined>();
   let busy = $state(false);
   let error = $state('');
-  let expanded = $state(false);
-  const seenPending = new Set<string>();
   let prepared: {fingerprint: string; commandId: string} | undefined;
   const states = {
     scheduled: 'Al prossimo inizio turno', pendingSave: 'Tiro salvezza da registrare',
@@ -71,20 +73,13 @@
     return () => controller.abort();
   });
 
-  $effect(() => {
-    for (const cast of projection?.casts ?? []) {
-      if (cast.state === 'pendingSave' && !seenPending.has(cast.id)) {
-        seenPending.add(cast.id);
-        expanded = true;
-      }
-    }
-  });
 
   function open(selection: NonNullable<typeof pending>) {
     pending = selection;
     physicalTotal = undefined;
     instruction = '';
     endCause = '';
+    elapsedRounds = undefined;
     error = '';
   }
 
@@ -119,6 +114,10 @@
         if (endCause) void send({kind: 'end', castId: id, castRevision, expectedTurn: null, cause: endCause});
         return;
       }
+      if (pending.kind === 'elapse') {
+        if (elapsedRounds) void send({kind: 'elapse', castId: id, castRevision, rounds: elapsedRounds});
+        return;
+      }
       if (rollId || physicalTotal !== undefined) void send({kind: 'resolve', castId: id, castRevision,
         ...(rollId ? {} : {physicalTotal}), instruction: instruction.trim()});
     } else {
@@ -134,7 +133,7 @@
 </script>
 
 {#if (projection?.casts.length || projection?.items.length) || error}
-  <details class="sentient-casts" open={expanded} ontoggle={event => expanded = event.currentTarget.open}>
+  <details class="sentient-casts" open>
     <summary>Lanci degli oggetti</summary>
     {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
     {#each projection?.items ?? [] as item (item.itemId)}
@@ -163,7 +162,10 @@
     {#each (projection?.casts ?? []).filter(cast => cast.state !== 'cancelled') as cast (cast.id)}
       <section class="row">
         <strong>{cast.spellName} · {cast.caster.name}</strong>
-        <span class="facts">{states[cast.state]}{#if cast.saveDc} · CD {cast.saveDc}{/if}{#if cast.duration.amount && cast.duration.unit} · {cast.duration.amount} {units[cast.duration.unit] ?? cast.duration.unit}{/if}{#if cast.concentration} · Concentrazione dell’oggetto{/if}</span>
+        <span class="cast-state">{states[cast.state]}{#if cast.saveDc} · CD {cast.saveDc}{/if}{#if cast.duration.amount && cast.duration.unit} · {cast.duration.amount} {units[cast.duration.unit] ?? cast.duration.unit}{/if}{#if cast.concentration} · Concentrazione dell’oggetto{/if}</span>
+        {#if cast.state === 'active' && cast.clock?.status === 'counting'}
+          <span class="cast-state">Round residui · {cast.clock.roundsRemaining}</span>
+        {/if}
         {#if cast.outcome && !cast.outcome.succeeded}<p>{cast.outcome.instruction}</p>{/if}
         {#if isDm}
           <div class="actions">
@@ -177,7 +179,7 @@
                 onclick={() => open({cast})}>{cast.rollId ? 'Conferma esito' : 'Registra il tiro salvezza'}</button>
             {/if}
             {#if cast.state === 'scheduled' || (cast.state === 'active' && cast.endsAtTurnEnd)}
-              <button type="button" class="shell-button" disabled={busy || cast.dismissScheduled || (cast.state === 'active' && cast.endsAtTurnEnd && !projection?.currentWielderTurn)}
+              <button type="button" class="shell-button" disabled={busy || cast.dismissScheduled || (cast.state === 'active' && cast.endsAtTurnEnd && (!projection?.currentWielderTurn || cast.clock?.status !== 'counting'))}
                 onclick={() => send({kind: 'end', castId: cast.id, castRevision: cast.castRevision, expectedTurn: projection?.expectedTurn ?? null})}>
                 {cast.state === 'scheduled' ? 'Annulla' : 'Termina a fine turno'}
               </button>
@@ -186,13 +188,27 @@
               <button type="button" class="shell-button" disabled={busy}
                 onclick={() => open({cast, kind: 'finish'})}>Registra la fine dell’effetto</button>
             {/if}
+            {#if cast.state === 'active' && cast.clock?.status === 'suspended'}
+              {#if projection?.combatRunning && projection.expectedTurn}
+                {@const expectedTurn = projection.expectedTurn}
+                <button type="button" class="shell-button" disabled={busy || !projection.currentWielderTurn}
+                  onclick={() => send({kind: 'resume', castId: cast.id, castRevision: cast.castRevision, expectedTurn})}>Riprendi la durata</button>
+              {:else}
+                <button type="button" class="shell-button" disabled={busy}
+                  onclick={() => open({cast, kind: 'elapse'})}>Registra il tempo trascorso</button>
+              {/if}
+            {/if}
           </div>
         {/if}
       </section>
     {/each}
     {#if isDm && pending}
       <form class="row" onsubmit={event => {event.preventDefault(); submit();}}>
-        {#if 'cast' in pending && pending.kind === 'finish'}
+        {#if 'cast' in pending && pending.kind === 'elapse'}
+          <label>Tempo di gioco trascorso (in round)
+            <input type="number" min="1" step="1" required bind:value={elapsedRounds} />
+          </label>
+        {:else if 'cast' in pending && pending.kind === 'finish'}
           <label>Causa della fine
             <select bind:value={endCause} required>
               <option value="">Scegli una causa</option>
@@ -228,7 +244,7 @@
   .sentient-casts{border-block:1px solid var(--line);margin-block:1rem}
   summary{cursor:pointer;padding:.7rem 0;color:var(--text);font-weight:620}
   .row{display:grid;gap:.45rem;padding:.65rem 0;border-block-start:1px solid var(--line)}
-  .facts{color:var(--muted)}
+  .cast-state{color:var(--muted)}
   p{margin:0}
   .actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
   label{display:grid;gap:.25rem;max-width:28rem}

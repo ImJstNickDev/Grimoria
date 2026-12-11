@@ -371,12 +371,6 @@ struct Effect {
     condition: Option<Condition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duration: Option<Duration>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        with = "time::serde::rfc3339::option"
-    )]
-    expires_at: Option<time::OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     item_control: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -574,13 +568,7 @@ impl Effect {
 
 fn decode_effects(effects: Option<&Value>) -> Result<Vec<Effect>> {
     match effects {
-        Some(value) => {
-            let mut rows: Vec<Effect> =
-                serde_json::from_value(value.clone()).map_err(|_| Problem::internal())?;
-            let now = time::OffsetDateTime::now_utc();
-            rows.retain(|effect| effect.expires_at.is_none_or(|expires| expires > now));
-            Ok(rows)
-        }
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| Problem::internal()),
         None => Ok(Vec::new()),
     }
 }
@@ -611,19 +599,6 @@ pub(in crate::platform) fn redact_turn_anchors(state: &mut Value) {
         state.remove("magicSuppression");
     }
     if let Some(effects) = state.get_mut("effects").and_then(Value::as_array_mut) {
-        let now = time::OffsetDateTime::now_utc();
-        effects.retain(|effect| {
-            effect["expiresAt"]
-                .as_str()
-                .and_then(|date| {
-                    time::OffsetDateTime::parse(
-                        date,
-                        &time::format_description::well_known::Rfc3339,
-                    )
-                    .ok()
-                })
-                .is_none_or(|expires| expires > now)
-        });
         for effect in effects {
             redact_turn_anchor(effect);
         }
@@ -1123,7 +1098,6 @@ impl EffectInput {
             declared_modifiers: self.modifiers,
             condition: self.condition,
             duration: None,
-            expires_at: None,
             item_control: None,
             definition: None,
             exhaustion,
@@ -2071,7 +2045,6 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool)
         declared_modifiers: Vec::new(),
         condition: None,
         duration: entry.duration,
-        expires_at: None,
         item_control: None,
         definition,
         exhaustion: None,
@@ -2114,7 +2087,7 @@ pub(in crate::platform) async fn apply_cast_effect_instance(
     cast: CastEffect<'_>,
     instance: Uuid,
 ) -> Result<()> {
-    apply_cast_effect_to_instance(tx, actor, cast, instance, None, None, None).await
+    apply_cast_effect_to_instance(tx, actor, cast, instance, None, None).await
 }
 
 pub(in crate::platform::game) async fn attach_feature_transformation(
@@ -2139,7 +2112,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
     )>,
 ) -> Result<()> {
     let instance = cast.command;
-    apply_cast_effect_to_instance(tx, actor, cast, instance, transformation, None, None).await
+    apply_cast_effect_to_instance(tx, actor, cast, instance, transformation, None).await
 }
 
 pub(in crate::platform::game) async fn apply_item_cast_effect(
@@ -2147,10 +2120,9 @@ pub(in crate::platform::game) async fn apply_item_cast_effect(
     actor: &GameActor,
     cast: CastEffect<'_>,
     instance: Uuid,
-    expires_at: Option<time::OffsetDateTime>,
     item_control: Option<Uuid>,
 ) -> Result<()> {
-    apply_cast_effect_to_instance(tx, actor, cast, instance, None, expires_at, item_control).await
+    apply_cast_effect_to_instance(tx, actor, cast, instance, None, item_control).await
 }
 
 async fn apply_cast_effect_to_instance(
@@ -2162,7 +2134,6 @@ async fn apply_cast_effect_to_instance(
         super::transformation::Definition,
         &super::transformation::Selection,
     )>,
-    expires_at: Option<time::OffsetDateTime>,
     item_control: Option<Uuid>,
 ) -> Result<()> {
     let (owner, mut state, revision): (Uuid, Value, i32) = sqlx::query_as(
@@ -2186,7 +2157,6 @@ async fn apply_cast_effect_to_instance(
         transformation.is_some(),
     )
     .await?;
-    effect.expires_at = expires_at;
     effect.item_control = item_control;
     pin_reference(
         tx,
@@ -2360,6 +2330,32 @@ pub(in crate::platform::game) async fn end_item_cast(
             },
         )
         .await?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::platform::game) async fn sync_item_cast_duration(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    campaign: Uuid,
+    character: Uuid,
+    session: Uuid,
+    command: Uuid,
+    cast: Uuid,
+    duration: Duration,
+    kind: &'static str,
+) -> Result<()> {
+    let Some(mut sheet) = combat::sheets(tx, campaign, &[character], true, None)
+        .await?
+        .pop()
+    else {
+        return Ok(());
+    };
+    if let Some(change) = sheet.effects.set_item_cast_duration(cast, duration, kind) {
+        sheet
+            .persist(tx, campaign, session, actor, Some(command), &[change])
+            .await?;
     }
     Ok(())
 }

@@ -92,8 +92,8 @@ pub(in crate::platform) async fn sentient_turn(
         return Ok(());
     }
     let query = format!(
-        "SELECT {ROW} FROM grimoria.magic_casts WHERE campaign_id=$1 AND session_id=$2
-        AND encounter_id=$3 AND character_id=ANY($4) AND status IN ('prepared','confirmed')
+        "SELECT {ROW} FROM grimoria.magic_casts WHERE campaign_id=$1 AND character_id=ANY($4)
+        AND (status='confirmed' OR (status='prepared' AND session_id=$2 AND encounter_id=$3))
         AND preview ? 'sentientCasting' ORDER BY character_id,id"
     );
     let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(query))
@@ -162,9 +162,32 @@ pub(in crate::platform) async fn sentient_turn(
                 save_cast(tx, &mut row).await?;
             }
         } else if row.cast.state == Lifecycle::Active {
-            if row.cast.dismiss && turn.boundary == Boundary::End {
+            if row.cast.dismiss
+                && row.encounter_id == Some(turn.encounter)
+                && turn.boundary == Boundary::End
+            {
                 end(tx, &action, &mut row, "dismissed", Some(turn.number)).await?;
-            } else if let Some(clock) = row
+                continue;
+            }
+            match row.linked_effect(tx).await? {
+                LinkedEffect::Active(clock) => {
+                    if row.sync_linked_clock(clock) {
+                        save_cast(tx, &mut row).await?
+                    }
+                    continue;
+                }
+                LinkedEffect::Ended => {
+                    let elapsed =
+                        row.cast.clock.as_mut().is_some_and(|clock| {
+                            clock.tick(turn.encounter, *member, turn.boundary)
+                        });
+                    let reason = if elapsed { "elapsed" } else { "effectEnded" };
+                    end(tx, &action, &mut row, reason, Some(turn.number)).await?;
+                    continue;
+                }
+                LinkedEffect::Unlinked => (),
+            }
+            if let Some(clock) = row
                 .cast
                 .clock
                 .as_mut()
@@ -177,6 +200,47 @@ pub(in crate::platform) async fn sentient_turn(
                 }
             }
         }
+    }
+    Ok(())
+}
+
+pub(in crate::platform) async fn sentient_suspend(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    encounter: Uuid,
+    character: Option<Uuid>,
+) -> Result<()> {
+    let query = format!(
+        "SELECT {ROW} FROM grimoria.magic_casts WHERE campaign_id=$1 AND encounter_id=$2
+        AND ($3::uuid IS NULL OR character_id=$3) AND status IN ('prepared','confirmed')
+        AND preview ? 'sentientCasting' ORDER BY character_id,id FOR UPDATE"
+    );
+    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(query))
+        .bind(campaign)
+        .bind(encounter)
+        .bind(character)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut changed = false;
+    for mut row in rows {
+        if row.cast.state == Lifecycle::Scheduled {
+            row.cast.state = Lifecycle::Cancelled;
+        } else if row.cast.state == Lifecycle::Active {
+            let Some(clock) = row.cast.clock.as_mut() else {
+                continue;
+            };
+            if !clock.suspend(encounter) {
+                continue;
+            }
+            row.cast.dismiss = false;
+        } else {
+            continue;
+        }
+        save_cast(tx, &mut row).await?;
+        changed = true;
+    }
+    if changed {
+        events::changed_for_dms(tx, campaign, "magic.changed").await?
     }
     Ok(())
 }

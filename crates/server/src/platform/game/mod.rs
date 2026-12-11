@@ -20,7 +20,7 @@ mod receipt;
 mod runtime;
 pub(in crate::platform) mod transformation;
 pub(in crate::platform) use runtime::{CastResultLink, HealthDecision, HealthRecipient};
-pub(in crate::platform) use runtime::{ItemTurn, sentient_turn};
+pub(in crate::platform) use runtime::{ItemTurn, sentient_suspend, sentient_turn};
 pub(in crate::platform) use runtime::{
     action_surge_used, combat_action_sources, equipment, grant_narrative_inspiration,
     save_action_surge,
