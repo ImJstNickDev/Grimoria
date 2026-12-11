@@ -78,6 +78,8 @@ pub(in crate::platform::game) fn attach(
         whole_target_inside: false,
         suppressed_by: Default::default(),
         suppression_source: false,
+        antimagic_area_immune: false,
+        cast_origin: None,
     });
     state["effects"] = json!(effects);
     Ok(id)
