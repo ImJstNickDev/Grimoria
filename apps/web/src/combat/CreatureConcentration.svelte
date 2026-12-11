@@ -43,7 +43,13 @@
   $effect(() => {
     const kind = action;
     const text = query.trim();
-    if ((kind !== 'spell' && kind !== 'class') || !text || chosen) return;
+    if ((kind !== 'spell' && kind !== 'class') || chosen) return;
+    if (!text) {
+      entries = [];
+      error = '';
+      loading = false;
+      return;
+    }
     const controller = new AbortController();
     loading = true;
     error = '';
