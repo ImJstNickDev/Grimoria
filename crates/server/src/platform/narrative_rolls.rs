@@ -40,6 +40,10 @@ pub(super) fn routes() -> Router<PgPool> {
             get(missile_attraction),
         )
         .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/table-turn",
+            axum::routing::post(d20::advance),
+        )
+        .route(
             "/api/v1/campaigns/{campaign}/narrative/rolls/{id}",
             get(detail),
         )
@@ -992,7 +996,7 @@ async fn change(
         tx.commit().await?;
         return Ok(Json(done));
     }
-    if input.action == "resolveEffectSave" && actor.is_dm {
+    if (input.action == "resolveEffectSave" || substitute) && actor.is_dm {
         game::concentration::lock(&mut tx, campaign).await?;
     }
     let concentration = game::concentration::lock_roll(&mut tx, campaign, id, character).await?;
@@ -1000,7 +1004,7 @@ async fn change(
     let turn = if let Some(selected) = input.substitution.as_ref() {
         options::require_module_tx(&mut tx, campaign, "character-builder").await?;
         crate::platform::catalog::provenance::ensure_safe(&mut tx, campaign).await?;
-        if concentration || encounter.is_some() {
+        if encounter.is_some() {
             return Err(Problem::conflict(
                 "Questa richiesta usa un registro di tiro separato.",
             ));
@@ -1248,7 +1252,9 @@ async fn change(
         || ((input.action == "answer" || confirm_failure || substitute)
             && (status != "pending" || expired))
         || status == "cancelled"
-        || input.action == "correct" && substituted_d20.is_some()
+        || input.action == "correct"
+            && substituted_d20.is_some()
+            && !(concentration && input.concentration_outcome.is_some() && input.total == total)
     {
         return Err(Problem::conflict(
             "La richiesta è cambiata o è scaduta. Aggiorna la vista.",
@@ -1274,7 +1280,6 @@ async fn change(
         if !roller_active
             || automatic_failure
             || source.is_some()
-            || effect_save.is_some()
             || has_bonus_dice
             || frozen_mode.as_deref().unwrap_or(&request_mode) != "normal"
             || help
@@ -1385,7 +1390,7 @@ async fn change(
                 roll: id,
                 character,
                 command: meta.command_id,
-                total: input.total,
+                total: result_total,
                 decision: input.concentration_outcome,
                 was_answered: status == "answered",
             },

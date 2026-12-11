@@ -2,8 +2,9 @@ use super::{Page, Problem, Result, Tx, begin, projected};
 use crate::platform::{
     catalog::provenance,
     game::{
+        CommandMeta, complete,
         d20_substitution::{self, Opportunity, RollKind},
-        live_session,
+        live_session, require_enrollment, require_session, reserve,
     },
     options,
 };
@@ -12,6 +13,7 @@ use axum::{
     extract::{Path, State},
     http::HeaderMap,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -39,11 +41,9 @@ async fn excluded(tx: &mut Tx<'_>, campaign: Uuid, roll: Uuid, roller: Uuid) -> 
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM grimoria.narrative_run_effects e
                 WHERE e.kind='roll' AND (e.output_id,e.character_id)=($2,$3))
-             OR EXISTS(SELECT FROM grimoria.concentration_checks q
-                WHERE (q.campaign_id,q.roll_id,q.character_id)=($1,$2,$3))
              OR EXISTS(SELECT FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
                  WHERE (t.campaign_id,t.roll_id,t.character_id)=($1,$2,$3)
-                 AND (t.effect_save IS NOT NULL OR r.deadline<=clock_timestamp()))",
+                 AND r.deadline<=clock_timestamp())",
     ).bind(campaign).bind(roll).bind(roller).fetch_one(&mut **tx).await?)
 }
 
@@ -106,6 +106,71 @@ pub(super) async fn options(
         },
     )
     .await?;
+    let table = d20_substitution::table_turn(&mut tx, campaign, session, false).await?;
     tx.commit().await?;
-    Ok(Json(json!({"candidates":candidates,"sessionId":session})))
+    Ok(Json(
+        json!({"candidates":candidates,"sessionId":session,"tableTurn":table}),
+    ))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Advance {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_membership_epoch: Uuid,
+    expected_session_id: Uuid,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    previous: Option<Uuid>,
+    turn_confirmed: bool,
+}
+
+pub(super) async fn advance(
+    State(db): State<PgPool>,
+    headers: HeaderMap,
+    Path(campaign): Path<Uuid>,
+    Json(input): Json<Advance>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = begin(&db, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    options::require_module_tx(&mut tx, campaign, "character-builder").await?;
+    if !input.turn_confirmed {
+        return Err(Problem::bad(
+            "Attesta che al tavolo è iniziato un nuovo turno.",
+        ));
+    }
+    let meta = CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    if let Some(result) = reserve(
+        &mut tx,
+        campaign,
+        &actor,
+        &meta,
+        "narrative.table_turn.attest",
+        &input,
+    )
+    .await?
+    {
+        return Ok(Json(result));
+    }
+    let session = input.expected_session_id;
+    require_session(&mut tx, campaign, Some(session)).await?;
+    let turn = d20_substitution::advance_table_turn(
+        &mut tx,
+        &actor,
+        campaign,
+        session,
+        input.previous,
+        input.command_id,
+    )
+    .await?;
+    let done = json!(turn);
+    complete(&mut tx, campaign, &actor, &meta, &done).await?;
+    tx.commit().await?;
+    Ok(Json(done))
 }

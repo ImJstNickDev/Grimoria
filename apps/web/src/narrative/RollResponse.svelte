@@ -239,7 +239,7 @@
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
         </small>{/if}
       {#if isDm && r.characterId && r.status === 'pending' && roll.sessionId
-          && ['ability', 'skill', 'save', 'attack'].includes(roll.kind) && !roll.reason && !r.effectSave}
+          && ['ability', 'skill', 'save', 'attack'].includes(roll.kind)}
         <D20Substitution {campaignId} {epoch} rollId={roll.id} targetId={r.characterId}
           targetRevision={r.revision} {onUpdate} />
       {/if}

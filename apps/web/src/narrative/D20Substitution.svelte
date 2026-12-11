@@ -5,10 +5,11 @@
 
   type Candidate = {
     characterId: string; name: string; revision: number;
-    turn: { encounter: string; visit: number };
+    turn: { encounter: string; visit: number } | { session: string; boundary: string };
     pool: { source: EntryRef; name: string; results: number[] };
   };
-  type Options = { candidates: Candidate[]; sessionId?: string; unavailableReason?: string };
+  type Options = { candidates: Candidate[]; sessionId?: string; unavailableReason?: string;
+    tableTurn?: { session: string; boundary: string | null } | null };
 
   let { campaignId, epoch, rollId, targetId, targetRevision, onUpdate }: {
     campaignId: string; epoch: string; rollId: string; targetId: string;
@@ -20,6 +21,7 @@
   let holderChose = $state(false);
   let beforeRoll = $state(false);
   let seesRoller = $state(false);
+  let turnConfirmed = $state(false);
   let busy = $state(false);
   let error = $state('');
   const route = $derived('/rolls/' + rollId + '/' + targetId);
@@ -33,8 +35,27 @@
     error = '';
     selected = '';
     holderChose = beforeRoll = seesRoller = false;
+    turnConfirmed = false;
     try {
       options = await api<Options>(narrativePath(campaignId) + route + '/d20-substitutions');
+    } catch (e) {
+      error = message(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function advance(event: SubmitEvent) {
+    event.preventDefault();
+    const table = options?.tableTurn;
+    if (busy || !table || !turnConfirmed) return;
+    busy = true;
+    error = '';
+    try {
+      await write(campaignId, '/rolls/table-turn', 'POST', epoch, {
+        expectedSessionId: table.session, previous: table.boundary, turnConfirmed,
+      });
+      await load();
     } catch (e) {
       error = message(e);
     } finally {
@@ -105,6 +126,14 @@
   {:else}
     <p>{options.unavailableReason ?? 'Nessun d20 disponibile per questa richiesta nel turno attuale.'}</p>
   {/if}
+{/if}
+{#if options?.tableTurn}
+  <form class="n-answer" onsubmit={advance}>
+    <label><input type="checkbox" bind:checked={turnConfirmed} disabled={busy} /> Al tavolo è iniziato un nuovo turno</label>
+    <div class="n-actions">
+      <button type="submit" disabled={busy || !turnConfirmed}>Registra il turno al tavolo</button>
+    </div>
+  </form>
 {/if}
 {#if !options || !choices.length || error}
   <div class="n-actions">

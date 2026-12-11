@@ -2,6 +2,8 @@ use super::*;
 
 const FEATURE: &str = "feature.pending-d20.recorded-signs";
 const UPGRADE: &str = "feature.pending-d20.additional-sign";
+const FOCUS: &str = "spell.pending-d20.held-focus";
+const EFFECT: &str = "effect.pending-d20.muted-ears";
 
 fn reference(id: &str) -> Value {
     json!({"entryId":id,"packId":"demo.pending-d20","packVersion":"1.0.0","revision":1})
@@ -18,7 +20,7 @@ async fn checked(
     let response = call(&f.app, actor, method, path, input).await;
     let status = response.status();
     let result = body(response).await;
-    assert_eq!(status, expected, "{result}");
+    assert_eq!(status, expected, "{path}: {result}");
     result
 }
 
@@ -156,10 +158,22 @@ async fn one_recorded_d20_replaces_one_pending_roll_per_turn_without_exposing_it
         .execute(&db)
         .await
         .unwrap();
-    let pack = serde_json::from_str(include_str!(
+    let mut pack: Value = serde_json::from_str(include_str!(
         "../../../../contracts/rules/fixtures/d20-substitution.json"
     ))
     .unwrap();
+    pack["entries"].as_array_mut().unwrap().push(json!({
+        "id":FOCUS,"kind":"spell","source":"pending-d20","revision":1,"visibility":"public",
+        "translations":{"en":{"name":"Held Focus","description":"Synthetic concentration fixture."}},
+        "data":{"level":1,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"self"},
+                "components":{"verbal":true},"duration":{"kind":"timed","amount":1,"unit":"minute","endsOn":["elapsed","concentration-lost"]},"concentration":true},"relations":[]
+    }));
+    pack["entries"].as_array_mut().unwrap().push(json!({
+        "id":EFFECT,"kind":"effect","source":"pending-d20","revision":1,"visibility":"public",
+        "translations":{"en":{"name":"Muted Ears","description":"Synthetic repeated saving throw fixture."}},
+        "data":{"effectLifecycle":{"version":1,"condition":{"kind":"deafened","edition":"2024"},
+            "endOnSave":{"ability":"wis","when":"endOfTargetTurn"}}},"relations":[]
+    }));
     let installed = checked(
         &f,
         dm,
@@ -187,7 +201,9 @@ async fn one_recorded_d20_replaces_one_pending_roll_per_turn_without_exposing_it
         sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state,evaluation)
             VALUES($1,$2,$3,'transcription','{}',$4,$5)")
             .bind(member.character).bind(f.campaign).bind(member.id)
-            .bind(json!({"level":3,"hitPoints":{"current":18,"maximum":18,"temporary":0}}))
+            .bind(json!({"level":3,"hitPoints":{"current":18,"maximum":18,"temporary":0},
+                "proficiencyRanksLevel":3,"proficiencyRanks":{"saving-throw.con":"none","saving-throw.wis":"none"},
+                "abilityScores":{"strength":10,"dexterity":10,"constitution":14,"intelligence":10,"wisdom":10,"charisma":10}}))
             .bind(reports).execute(&db).await.unwrap();
     }
     for id in [FEATURE, UPGRADE] {
@@ -434,11 +450,334 @@ async fn one_recorded_d20_replaces_one_pending_roll_per_turn_without_exposing_it
     assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
     let balance = checked(&f, holder, Method::GET, &runtime, None, StatusCode::OK).await;
     assert_eq!(balance["d20Substitutions"][0]["results"], json!([7]));
+
+    combat::apply(&f, dm, "nextTurn", json!({})).await;
+    let concentration_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.character_concentrations
+        (campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+        VALUES($1,$2,$3,$4,$5,1,'2024')",
+    )
+    .bind(f.campaign)
+    .bind(roller_id)
+    .bind(concentration_id)
+    .bind(release)
+    .bind(FOCUS)
+    .execute(&db)
+    .await
+    .unwrap();
+    let effects = format!("{}/characters/{roller_id}/effects", f.base);
+    let view = checked(&f, dm, Method::GET, &effects, None, StatusCode::OK).await;
+    let request = envelope(
+        &f,
+        dm,
+        json!({"expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+        "operation":{"kind":"requestConcentrationCheck","concentrationId":concentration_id,"dc":15,
+        "circumstance":"Prova ambientale privata"}}),
+    )
+    .await;
+    checked(
+        &f,
+        dm,
+        Method::POST,
+        &effects,
+        Some(request),
+        StatusCode::OK,
+    )
+    .await;
+    let pending = checked(
+        &f,
+        dm,
+        Method::GET,
+        &format!("{}/narrative/rolls?pending=true", f.base),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let roll = pending["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["reason"] == "concentration")
+        .unwrap();
+    let path = format!(
+        "{}/narrative/rolls/{}",
+        f.base,
+        roll["id"].as_str().unwrap()
+    );
+    let focus_path = format!("{path}/{roller_id}");
+    let available = checked(
+        &f,
+        dm,
+        Method::GET,
+        &format!("{focus_path}/d20-substitutions"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        available["candidates"][0]["pool"]["results"],
+        json!([7]),
+        "{available}"
+    );
+    let selected = envelope(&f, dm, choice(selection(&available, 0))).await;
+    let focus_receipt = checked(
+        &f,
+        dm,
+        Method::PUT,
+        &focus_path,
+        Some(selected),
+        StatusCode::OK,
+    )
+    .await;
+    let focus_roll = checked(&f, roller, Method::GET, &path, None, StatusCode::OK).await;
+    assert_eq!(focus_roll["recipients"][0]["total"], 9);
+    assert!(focus_roll.get("dc").is_none());
+    if focus_roll["recipients"][0]["concentrationActive"] == true {
+        let correct = envelope(
+            &f,
+            dm,
+            json!({"action":"correct","expectedRevision":focus_receipt["revision"],
+            "total":9,"concentrationOutcome":"lost"}),
+        )
+        .await;
+        checked(
+            &f,
+            dm,
+            Method::PUT,
+            &focus_path,
+            Some(correct),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    let loss: bool = sqlx::query_scalar(
+        "SELECT ended_at IS NOT NULL FROM grimoria.character_concentrations WHERE id=$1",
+    )
+    .bind(concentration_id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(loss);
     combat::apply(&f, dm, "conclude", json!({})).await;
     record(&f, holder, 3, vec![3, 4, 5]).await;
     let refreshed = checked(&f, holder, Method::GET, &runtime, None, StatusCode::OK).await;
     assert_eq!(
         refreshed["d20Substitutions"][0]["results"],
         json!([3, 4, 5])
+    );
+
+    let view = checked(&f, dm, Method::GET, &effects, None, StatusCode::OK).await;
+    let apply = envelope(
+        &f,
+        dm,
+        json!({"expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+        "operation":{"kind":"apply","effect":{"name":"Muted Ears","description":"Synthetic",
+        "reference":reference(EFFECT),"concentration":false,"modifiers":[]}}}),
+    )
+    .await;
+    checked(&f, dm, Method::POST, &effects, Some(apply), StatusCode::OK).await;
+    let target_view = checked(&f, dm, Method::GET, &effects, None, StatusCode::OK).await;
+    let effect = target_view["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["reference"] == reference(EFFECT))
+        .unwrap();
+    let attempt = envelope(
+        &f,
+        dm,
+        json!({"kind":"save","stat":"wis","mode":"normal","dc":3,
+        "recipients":[roller_id],"label":"Tiro salvezza dell’effetto","endEffectId":effect["id"],
+        "expectedSessionId":target_view["sessionId"]}),
+    )
+    .await;
+    let linked = checked(
+        &f,
+        dm,
+        Method::POST,
+        &format!("{}/narrative/rolls", f.base),
+        Some(attempt),
+        StatusCode::OK,
+    )
+    .await;
+    let link = format!(
+        "{}/narrative/rolls/{}/{roller_id}",
+        f.base,
+        linked["id"].as_str().unwrap()
+    );
+    let link_options = format!("{link}/d20-substitutions");
+    let free = checked(&f, dm, Method::GET, &link_options, None, StatusCode::OK).await;
+    assert_eq!(free["candidates"], json!([]));
+    assert_eq!(free["tableTurn"]["boundary"], Value::Null);
+    let advance = format!("{}/narrative/rolls/table-turn", f.base);
+    let attest = |confirmed| json!({"expectedSessionId":free["sessionId"],"previous":null,"turnConfirmed":confirmed});
+    let denied = envelope(&f, holder, attest(true)).await;
+    checked(
+        &f,
+        holder,
+        Method::POST,
+        &advance,
+        Some(denied),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let missing = envelope(&f, dm, attest(false)).await;
+    checked(
+        &f,
+        dm,
+        Method::POST,
+        &advance,
+        Some(missing),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let accepted = envelope(&f, dm, attest(true)).await;
+    let turn = checked(
+        &f,
+        dm,
+        Method::POST,
+        &advance,
+        Some(accepted.clone()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        checked(
+            &f,
+            dm,
+            Method::POST,
+            &advance,
+            Some(accepted),
+            StatusCode::OK
+        )
+        .await,
+        turn
+    );
+    let stale = envelope(&f, dm, attest(true)).await;
+    checked(
+        &f,
+        dm,
+        Method::POST,
+        &advance,
+        Some(stale),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let offered = checked(&f, dm, Method::GET, &link_options, None, StatusCode::OK).await;
+    assert_eq!(offered["tableTurn"], turn);
+    let select = envelope(&f, dm, choice(selection(&offered, 0))).await;
+    let proposed = checked(&f, dm, Method::PUT, &link, Some(select), StatusCode::OK).await;
+    let end = envelope(
+        &f,
+        dm,
+        json!({"action":"resolveEffectSave","expectedRevision":proposed["revision"]}),
+    )
+    .await;
+    let resolved = checked(&f, dm, Method::PUT, &link, Some(end), StatusCode::OK).await;
+    assert_eq!(resolved["effectSaveOutcome"], "ended");
+    let after = checked(&f, holder, Method::GET, &runtime, None, StatusCode::OK).await;
+    assert_eq!(after["d20Substitutions"][0]["results"], json!([4, 5]));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn an_upgrade_resolves_its_own_release_when_two_pinned_pools_share_an_entry_id(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let dm = &f.dm;
+    let owner = &f.players[0];
+    let character = owner.character.unwrap();
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/rules/fixtures/d20-substitution.json"
+    ))
+    .unwrap();
+    let first = checked(
+        &f,
+        dm,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        Some(pack.clone()),
+        StatusCode::OK,
+    )
+    .await;
+    pack["manifest"]["version"] = json!("1.1.0");
+    let later = checked(
+        &f,
+        dm,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        Some(pack),
+        StatusCode::OK,
+    )
+    .await;
+    let old: Uuid = serde_json::from_value(first["releaseId"].clone()).unwrap();
+    let new: Uuid = serde_json::from_value(later["releaseId"].clone()).unwrap();
+    checked(
+        &f,
+        dm,
+        Method::PUT,
+        &format!("{}/catalog/lock", f.base),
+        Some(json!({"ruleset":"2024","releaseIds":[new],"expectedReleaseIds":[]})),
+        StatusCode::OK,
+    )
+    .await;
+    let exact = |edition, id| json!({"entryId":id,"packId":"demo.pending-d20","packVersion":edition,"revision":1});
+    let (version, release) = if old > new {
+        ("1.0.0", old)
+    } else {
+        ("1.1.0", new)
+    };
+    let granted = [
+        exact("1.0.0", FEATURE),
+        exact("1.1.0", FEATURE),
+        exact(version, UPGRADE),
+    ]
+    .map(|entry| json!({"benefit":{"kind":"entry","entry":entry}}));
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state,evaluation)
+        VALUES($1,$2,$3,'transcription','{}',$4,$5)")
+        .bind(character).bind(f.campaign).bind(owner.id)
+        .bind(json!({"level":3,"hitPoints":{"current":18,"maximum":18,"temporary":0}}))
+        .bind(json!({"grants":granted})).execute(&db).await.unwrap();
+    for (release, id) in [(old, FEATURE), (new, FEATURE), (release, UPGRADE)] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_references
+            (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+            VALUES($1,$2,$3,$4,'builder',$5,$6,1)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(f.campaign)
+        .bind(owner.id)
+        .bind(character)
+        .bind(release)
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let path = format!("{}/characters/{character}/rests", f.base);
+    let options = checked(&f, owner, Method::GET, &path, None, StatusCode::OK).await;
+    let plans: std::collections::BTreeMap<_, _> = options["long"]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|choice| choice["kind"] == "recordD20Substitution")
+        .map(|choice| {
+            (
+                choice["source"]["packVersion"].as_str().unwrap(),
+                choice["count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans[version], 3);
+    assert!(
+        plans
+            .iter()
+            .any(|(other, count)| *other != version && *count == 2)
     );
 }

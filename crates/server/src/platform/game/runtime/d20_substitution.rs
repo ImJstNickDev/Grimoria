@@ -67,10 +67,10 @@ pub(super) struct Pool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::platform) struct Turn {
-    encounter: Uuid,
-    visit: i32,
+#[serde(untagged, deny_unknown_fields)]
+pub(in crate::platform) enum Turn {
+    Encounter { encounter: Uuid, visit: i32 },
+    Table { session: Uuid, boundary: Uuid },
 }
 
 struct Plan<'a> {
@@ -79,9 +79,19 @@ struct Plan<'a> {
     kinds: Vec<RollKind>,
     targets: Targets,
     legacy: bool,
+    legacy_results: bool,
 }
 
 impl Plan<'_> {
+    fn turn_key(&self) -> String {
+        format!("{}/{}", self.pin.pack_id, self.pin.entry_id)
+    }
+
+    fn used(&self, state: &PrivateState, turn: Turn) -> bool {
+        state.d20_substitution_turns.get(&self.turn_key()) == Some(&turn)
+            || state.d20_substitution_turns.get(&self.pin.entry_id) == Some(&turn)
+    }
+
     fn allows(&self, source: Uuid, roller: Uuid, kind: RollKind) -> bool {
         self.kinds.contains(&kind)
             && (source == roller || self.targets == Targets::SelfOrVisibleCreature)
@@ -94,7 +104,7 @@ impl Plan<'_> {
             .find(|row| same_reference(self.pin, &row.source))
         {
             &pool.results
-        } else if self.legacy {
+        } else if self.legacy || self.legacy_results {
             &state.portent
         } else {
             &[]
@@ -134,6 +144,7 @@ async fn plans<'a>(
                     legacy: legacy.is_some_and(|(_, source)| {
                         source.release_id == pin.release_id && source.entry_id == pin.entry_id
                     }),
+                    legacy_results: false,
                 });
             }
             Ok(Definition::IncreasePool {
@@ -147,35 +158,62 @@ async fn plans<'a>(
         }
     }
     for (pin, target, count) in upgrades {
-        let Some(plan) = plans.iter_mut().find(|plan| plan.pin.entry_id == target) else {
-            continue;
-        };
-        let exact: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM grimoria.catalog_relations link
+        let bound: Option<(Uuid, i32)> = sqlx::query_as(
+            "SELECT e.release_id,e.revision FROM grimoria.catalog_relations link
              JOIN grimoria.catalog_entries e ON (e.release_id,e.entry_id)=(link.target_release_id,link.target_entry_id)
              WHERE (link.release_id,link.entry_id,link.kind)=($1,$2,'/d20Substitution/source/target')
-             AND (e.release_id,e.entry_id,e.revision)=($3,$4,$5))")
+             AND e.entry_id=$3")
             .bind(pin.release_id).bind(&pin.entry_id)
-            .bind(plan.pin.release_id).bind(&plan.pin.entry_id).bind(plan.pin.revision)
-            .fetch_one(&mut **tx).await?;
-        if exact {
+            .bind(&target)
+            .fetch_optional(&mut **tx).await?;
+        if let Some((release, revision)) = bound
+            && let Some(plan) = plans.iter_mut().find(|plan| {
+                plan.pin.release_id == release
+                    && plan.pin.revision == revision
+                    && plan.pin.entry_id == target
+            })
+        {
             plan.count = plan.count.max(count);
         }
     }
-    if let Some((count, pin)) = legacy
-        && !plans.iter().any(|plan| plan.legacy)
-    {
-        plans.push(Plan {
-            pin,
-            count,
-            legacy: true,
-            targets: Targets::SelfOrVisibleCreature,
-            kinds: vec![
-                RollKind::AbilityCheck,
-                RollKind::SavingThrow,
-                RollKind::AttackRoll,
-            ],
-        });
+    if let Some((count, pin)) = legacy {
+        let current = plans
+            .iter_mut()
+            .filter(|plan| plan.pin.pack_id == pin.pack_id && plan.pin.entry_id == pin.entry_id)
+            .max_by_key(|plan| plan.pin.revision);
+        if let Some(current) = current {
+            let release = current.pin.release_id;
+            current.legacy_results = !current.legacy;
+            plans.retain(|plan| {
+                plan.pin.pack_id != pin.pack_id
+                    || plan.pin.entry_id != pin.entry_id
+                    || plan.pin.release_id == release
+            });
+        } else {
+            plans.push(Plan {
+                pin,
+                count,
+                legacy: true,
+                legacy_results: false,
+                targets: Targets::SelfOrVisibleCreature,
+                kinds: vec![
+                    RollKind::AbilityCheck,
+                    RollKind::SavingThrow,
+                    RollKind::AttackRoll,
+                ],
+            });
+        }
+    } else if legacy.is_none() {
+        // Historical rolls were unlabelled. A single acquired replacement of
+        // that official feature may spend them until the next long rest.
+        let mut upgraded = plans
+            .iter_mut()
+            .filter(|plan| traits::historical_portent_identity(plan.pin));
+        if let Some(plan) = upgraded.next()
+            && upgraded.next().is_none()
+        {
+            plan.legacy_results = true;
+        }
     }
     Ok(plans)
 }
@@ -198,6 +236,11 @@ pub(super) async fn rest_choices(
                 continue;
             }
             pending.retain(|choice| !matches!(choice,Choice::RecordPortent { source: old, .. } if old == &source));
+        } else if plan.legacy_results {
+            pending.retain(|choice| {
+                !matches!(choice, Choice::RecordPortent { source: old, .. }
+                    if old.pack_id == source.pack_id && old.entry_id == source.entry_id)
+            });
         }
         pending.push(Choice::RecordD20Substitution {
             count: plan.count,
@@ -251,6 +294,7 @@ pub(super) async fn owner_view(
     references: &[SheetReference],
     state: &PrivateState,
 ) -> Result<Vec<PoolView>> {
+    let already_visible = traits::portent(sheet, references).is_some();
     Ok(plans(tx, sheet, references)
         .await?
         .iter()
@@ -258,11 +302,16 @@ pub(super) async fn owner_view(
             let pool = state
                 .d20_substitution
                 .iter()
-                .find(|pool| same_reference(plan.pin, &pool.source))?;
+                .find(|pool| same_reference(plan.pin, &pool.source));
+            if pool.is_none()
+                && !(plan.legacy_results && !already_visible && !state.portent.is_empty())
+            {
+                return None;
+            }
             Some(PoolView {
-                source: pool.source.clone(),
+                source: entry_reference(plan.pin),
                 name: plan.pin.name.clone(),
-                results: pool.results.clone(),
+                results: plan.results(state).to_vec(),
             })
         })
         .collect())
@@ -317,10 +366,101 @@ async fn turn(
     let Some(owner) = owner else { return Ok(None) };
     let owner = enroll(tx, campaign, owner, false).await?;
     let combat = AbilityCombat::read(tx, campaign, character, &owner, lock).await?;
-    Ok(combat
+    if let Some((encounter, visit)) = combat
         .filter(|combat| combat.live_boundary(session))
         .and_then(|combat| combat.casting_boundary())
-        .map(|(encounter, visit)| Turn { encounter, visit }))
+    {
+        return Ok(Some(Turn::Encounter { encounter, visit }));
+    }
+    Ok(table_turn(tx, campaign, session, lock)
+        .await?
+        .and_then(|state| {
+            state
+                .boundary
+                .map(|boundary| Turn::Table { session, boundary })
+        }))
+}
+
+const TABLE_TURN: &str = "narrative.table_turn.attested";
+
+#[derive(Serialize)]
+pub(in crate::platform) struct TableTurn {
+    pub session: Uuid,
+    pub boundary: Option<Uuid>,
+}
+
+pub(in crate::platform) async fn table_turn(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    lock: bool,
+) -> Result<Option<TableTurn>> {
+    if lock {
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,58))")
+            .bind(campaign.to_string())
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,85039))")
+            .bind(session.to_string())
+            .execute(&mut **tx)
+            .await?;
+    }
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.combat_encounters WHERE campaign_id=$1 AND ended_at IS NULL)",
+    )
+    .bind(campaign)
+    .fetch_one(&mut **tx)
+    .await?;
+    if active {
+        return Ok(None);
+    }
+    let boundary = sqlx::query_scalar(
+        "SELECT id FROM grimoria.game_events WHERE campaign_id=$1 AND session_id=$2 AND kind=$3
+         AND occurred_at > COALESCE((SELECT max(ended_at) FROM grimoria.combat_encounters
+               WHERE campaign_id=$1 AND session_id=$2),'-infinity'::timestamptz)
+         ORDER BY occurred_at DESC,id DESC LIMIT 1",
+    )
+    .bind(campaign)
+    .bind(session)
+    .bind(TABLE_TURN)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(Some(TableTurn { session, boundary }))
+}
+
+pub(in crate::platform) async fn advance_table_turn(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    campaign: Uuid,
+    session: Uuid,
+    previous: Option<Uuid>,
+    command: Uuid,
+) -> Result<TableTurn> {
+    let current = table_turn(tx, campaign, session, true)
+        .await?
+        .filter(|state| state.boundary == previous)
+        .ok_or_else(|| {
+            Problem::conflict("Il turno al tavolo è cambiato oppure è attivo un incontro.")
+        })?;
+    let boundary = record_event(
+        tx,
+        campaign,
+        actor,
+        GameEvent {
+            kind: TABLE_TURN,
+            session_id: Some(session),
+            character_id: None,
+            command_id: Some(command),
+            before: json!({"boundary":current.boundary}),
+            after: json!({"_dmDetails":true}),
+            disclosure: None,
+        },
+    )
+    .await?;
+    Ok(TableTurn {
+        session,
+        boundary: Some(boundary),
+    })
 }
 
 pub(in crate::platform) struct Opportunity {
@@ -365,10 +505,7 @@ pub(in crate::platform) async fn candidates(
         let refs = sheet_references(tx, campaign, sheet.account_id, false, id).await?;
         for plan in plans(tx, &sheet, &refs).await? {
             let results = plan.results(&private);
-            if plan.allows(id, roller, kind)
-                && !results.is_empty()
-                && private.d20_substitution_turns.get(&plan.pin.entry_id) != Some(&turn)
-            {
+            if plan.allows(id, roller, kind) && !results.is_empty() && !plan.used(&private, turn) {
                 applicable.push(Candidate {
                     character_id: id,
                     name: name.clone(),
@@ -435,7 +572,7 @@ pub(in crate::platform) async fn consume(
         .filter(|plan| plan.allows(sheet.character_id, roller, kind))
         .ok_or_else(Problem::missing)?;
     let mut private = read_private(tx, sheet.character_id).await?;
-    if private.d20_substitution_turns.get(&plan.pin.entry_id) == Some(&turn) {
+    if plan.used(&private, turn) {
         return Err(Problem::conflict(
             "Questa fonte ha già sostituito un d20 nel turno in corso.",
         ));
@@ -454,9 +591,7 @@ pub(in crate::platform) async fn consume(
     } else {
         private.portent.remove(input.pool_index);
     }
-    private
-        .d20_substitution_turns
-        .insert(plan.pin.entry_id.clone(), turn);
+    private.d20_substitution_turns.insert(plan.turn_key(), turn);
     save(tx, campaign, sheet.character_id, None, Some(&private)).await?;
     record_event(
         tx,
