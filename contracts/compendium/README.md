@@ -58,6 +58,12 @@ Una relazione appartiene alla voce di origine e contiene `kind` e `target`. Il t
 
 Le meccaniche possono contenere ulteriori riferimenti `target` tipizzati nel campo `data`. Il validatore controlla l’esistenza anche di questi target. I percorsi di diagnostica JSON sono JSON Pointer RFC 6901. Per esempio, un target errato nella prima relazione della prima voce riceve il percorso `/entries/0/relations/0/target`.
 
+## Profili arma negli oggetti
+
+Le voci `equipment` e `magic-item` possono dichiarare `weaponProfile` con `version: 1`. Un profilo con `data.base.target` eredita modalità, categoria e campi dell’arma base risolta nella release esatta. Può sostituire `damage`, `alternateDamage`, `properties`, `rangeFeet` e `longRangeFeet`. La lista `properties: []` esclude tutte le proprietà ereditate. Un profilo intrinseco dichiara `mode` (`melee` o `ranged`), `category` e almeno una parte di `damage`. I tipi di danno e le proprietà puntano a voci del catalogo dalla definizione che li dichiara.
+
+Inventario ed Elementi offensivi applicano il profilo magico all’istanza equipaggiata quando è disponibile e soddisfa la sintonia richiesta. Quando il profilo magico è inattivo, la proiezione usa l’eventuale arma base. I modificatori `attack` e `damage` di un oggetto si applicano all’opzione di attacco della sua istanza equipaggiata. Una voce con categoria di focus conserva quella funzione sulla stessa istanza.
+
 ## Selezioni da progressione nel Character Builder
 
 Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo contiene un `id`, un eventuale `count` e un insieme di candidati. Può usare le `categories` dei talenti, le `entries` tipizzate oppure `anyEligible: true`. I candidati rispettano il catalogo autorizzato, i prerequisiti e la ripetibilità del talento.

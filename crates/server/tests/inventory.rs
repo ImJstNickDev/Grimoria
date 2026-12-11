@@ -1123,3 +1123,6 @@ mod spellbook;
 
 #[path = "inventory/depletion.rs"]
 mod depletion;
+
+#[path = "inventory/weapon_profiles.rs"]
+mod weapon_profiles;

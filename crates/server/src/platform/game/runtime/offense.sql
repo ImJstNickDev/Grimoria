@@ -24,3 +24,5 @@ SELECT e.release_id, e.entry_id, e.entry->'data' AS data,
     ), '{}'::jsonb) AS damage_names
 FROM pins JOIN grimoria.catalog_entries e USING(release_id,entry_id)
 WHERE e.kind IN ('weapon','spell','action','proficiency')
+   OR (e.kind IN ('equipment','magic-item') AND EXISTS (
+       SELECT FROM inventory_pins owned WHERE (owned.release_id,owned.entry_id)=(e.release_id,e.entry_id)))

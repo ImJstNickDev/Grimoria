@@ -1,0 +1,400 @@
+use super::*;
+#[cfg(feature = "private-corpus-qa")]
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileCase {
+    reference: Value,
+    sides: u8,
+    damage_type: String,
+    #[serde(default)]
+    damage_bonus: i32,
+    #[serde(default)]
+    base_damage_type: Option<String>,
+    #[serde(default)]
+    alternate_sides: Option<u8>,
+    #[serde(default)]
+    properties: Vec<String>,
+    #[serde(default)]
+    range: Option<[u16; 2]>,
+    #[serde(default)]
+    focus: bool,
+    #[serde(default)]
+    shield: Option<Value>,
+}
+
+async fn install(table: &Table, pack: Value) -> (StatusCode, Value) {
+    let response = table
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/admin/catalog/install")
+                .method(Method::POST)
+                .header(header::COOKIE, &table.dm.cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(pack.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+async fn authorize(table: &Table) {
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(table.dm.account)
+        .execute(&table.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(table.first.character)
+        .bind(
+            json!({"abilityScores":{"strength":16,"dexterity":14,"constitution":14,
+        "intelligence":10,"wisdom":10,"charisma":10}}),
+        )
+        .execute(&table.db)
+        .await
+        .unwrap();
+}
+
+async fn adopt(table: &Table, releases: Vec<Value>) {
+    let (status, result) = table
+        .request(
+            &table.dm,
+            Method::PUT,
+            "catalog/lock",
+            json!({"ruleset":"2024","releaseIds":releases,"expectedReleaseIds":[]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+}
+
+async fn grant(table: &Table, reference: &Value) -> Value {
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"assign","reward":{"kind":"grantItem",
+        "distribution":"each","quantity":1,"item":{"reference":reference}}}),
+        )
+        .await["itemId"]
+        .clone()
+}
+
+fn row<'a>(view: &'a Value, item: &Value) -> &'a Value {
+    view["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == *item)
+        .unwrap()
+}
+
+fn assert_damage(option: &Value, sides: u8, bonus: i32, damage_type: &str) {
+    let ability = option["abilityModifier"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("missing ability modifier for {damage_type} d{sides}"));
+    let modifier = ability + i64::from(bonus);
+    let formula = if modifier == 0 {
+        format!("1d{sides}")
+    } else {
+        format!("1d{sides}{modifier:+}")
+    };
+    assert_eq!(
+        option["damage"],
+        json!([{"formula":formula,"damageType":damage_type}])
+    );
+}
+
+async fn check(table: &Table, profile: ProfileCase, suppress: bool) {
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+        .bind(table.first.character)
+        .bind(json!({"stats":{"proficiencies":[{"entry":profile.reference}]}}))
+        .execute(&table.db)
+        .await
+        .unwrap();
+    let item = grant(table, &profile.reference).await;
+    let before = table.view(&table.dm, &table.first).await;
+    let gear = &row(&before, &item)["gear"];
+    assert_eq!(gear["kind"], "weapon");
+    let attunes = gear["requiresAttunement"] == true;
+    if attunes {
+        if let Some(base_damage) = &profile.base_damage_type {
+            assert_eq!(gear["weapon"]["damage"][0]["damageType"], *base_damage);
+        } else {
+            assert_eq!(gear["weapon"]["damage"], json!([]));
+        }
+        table
+            .ok(
+                &table.dm,
+                &table.first,
+                json!({"kind":"attune","itemId":item,"attuned":true,
+            "overrideReason":"Prova in una campagna isolata"}),
+            )
+            .await;
+    }
+    let stowed = table.view(&table.dm, &table.first).await;
+    let stowed_weapon = &row(&stowed, &item)["gear"]["weapon"];
+    if let Some(base_damage) = &profile.base_damage_type {
+        assert_eq!(stowed_weapon["damage"][0]["damageType"], *base_damage);
+    } else if profile.focus {
+        assert_damage(
+            &stowed_weapon["options"][0],
+            profile.sides,
+            0,
+            &profile.damage_type,
+        );
+    } else {
+        assert_eq!(stowed_weapon["options"], json!([]));
+    }
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"equip","itemId":item,"equipped":true}),
+        )
+        .await;
+    let active = table.view(&table.dm, &table.first).await;
+    let weapon = &row(&active, &item)["gear"]["weapon"];
+    assert_damage(
+        &weapon["options"][0],
+        profile.sides,
+        profile.damage_bonus,
+        &profile.damage_type,
+    );
+    assert_eq!(weapon["proficient"], true);
+    assert_eq!(
+        weapon["attackBonus"].as_i64(),
+        weapon["options"][0]["abilityModifier"]
+            .as_i64()
+            .map(|modifier| modifier + 2 + i64::from(profile.damage_bonus)),
+    );
+    let (status, runtime) = table
+        .request(
+            &table.dm,
+            Method::GET,
+            &format!("characters/{}/runtime", table.first.character),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{runtime}");
+    let favorite = runtime["eligibleFavorites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|favorite| favorite["itemId"] == item)
+        .expect("an equipped weapon is available as a favorite");
+    assert_eq!(favorite["damage"], weapon["damage"]);
+    assert_eq!(favorite["attackBonus"], weapon["attackBonus"]);
+    assert_eq!(
+        weapon["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["reference"]["entryId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        profile.properties,
+    );
+    if let Some([short, long]) = profile.range {
+        assert_eq!(weapon["rangeFeet"], short);
+        assert_eq!(weapon["longRangeFeet"], long);
+    }
+    if let Some(sides) = profile.alternate_sides {
+        let option = weapon["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["grip"] == "twoHands")
+            .unwrap();
+        assert_damage(
+            option,
+            sides,
+            profile.damage_bonus,
+            profile
+                .base_damage_type
+                .as_deref()
+                .unwrap_or(&profile.damage_type),
+        );
+        assert_eq!(option["available"], true);
+    }
+    if profile.focus {
+        let mechanics: Value = sqlx::query_scalar(
+            "SELECT definition->'mechanics' FROM grimoria.inventory_items WHERE id=$1",
+        )
+        .bind(Uuid::parse_str(item.as_str().unwrap()).unwrap())
+        .fetch_one(&table.db)
+        .await
+        .unwrap();
+        assert!(grimoria_compendium::semantic::casting_implement(&mechanics));
+    }
+    if let Some(shield) = profile.shield {
+        let shield = grant(table, &shield).await;
+        table
+            .ok(
+                &table.dm,
+                &table.first,
+                json!({"kind":"equip","itemId":shield,"equipped":true,
+            "overrideReason":"Verifica del vincolo sulle mani con scudo"}),
+            )
+            .await;
+        let constrained = table.view(&table.dm, &table.first).await;
+        let options = row(&constrained, &item)["gear"]["weapon"]["options"]
+            .as_array()
+            .unwrap();
+        let grip = if profile.alternate_sides.is_some() {
+            "twoHands"
+        } else {
+            "normal"
+        };
+        assert!(
+            options
+                .iter()
+                .any(|op| op["grip"] == grip && op["available"] == false)
+        );
+        table
+            .ok(
+                &table.dm,
+                &table.first,
+                json!({"kind":"equip","itemId":shield,"equipped":false}),
+            )
+            .await;
+    }
+    if suppress {
+        sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+            .bind(table.first.character)
+            .bind(json!({"magicSuppression":{"items":{(item.as_str().unwrap()):[Uuid::new_v4()]}}}))
+            .execute(&table.db)
+            .await
+            .unwrap();
+        let suppressed = table.view(&table.dm, &table.first).await;
+        let weapon = &row(&suppressed, &item)["gear"]["weapon"];
+        if let Some(base_damage) = &profile.base_damage_type {
+            assert_eq!(weapon["damage"][0]["damageType"], *base_damage);
+        } else if profile.focus {
+            assert_damage(
+                &weapon["options"][0],
+                profile.sides,
+                0,
+                &profile.damage_type,
+            );
+        } else {
+            assert_eq!(weapon["options"], json!([]));
+        }
+        sqlx::query("UPDATE grimoria.character_sheets SET state=state - 'magicSuppression' WHERE character_id=$1")
+            .bind(table.first.character).execute(&table.db).await.unwrap();
+    }
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"equip","itemId":item,"equipped":false}),
+        )
+        .await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn homebrew_weapon_profiles_resolve_pins_and_preserve_mundane_fallback(db: PgPool) {
+    let table = Table::new(db).await;
+    authorize(&table).await;
+    let mut pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/rules/fixtures/balanced-weapon.json"
+    ))
+    .unwrap();
+    let entries = pack["entries"].as_array_mut().unwrap();
+    let target = "damage-type.balance.arc";
+    entries.push(json!({"id":target,"kind":"damage-type","source":"balance","revision":1,
+        "visibility":"public","translations":{"en":{"name":"Arc","description":"Synthetic damage."}},
+        "data":{},"relations":[]}));
+    let damage = json!([{"dice":{"count":1,"sides":10},"type":{"target":target}}]);
+    let intrinsic = "magic-item.balance.arc-projector";
+    let based = "magic-item.balance.arc-blade";
+    let variants = [
+        (
+            intrinsic,
+            json!({"weaponProfile":{"version":1,"mode":"ranged","category":"martial",
+            "damage":damage,"rangeFeet":40,"longRangeFeet":120,"properties":[]}}),
+        ),
+        (
+            based,
+            json!({"base":{"target":"weapon.balance.practice-blade"},"attunement":true,
+            "modifiers":[{"stat":"attack","operation":"add","value":2},
+                {"stat":"damage","operation":"add","value":2}],
+            "weaponProfile":{"version":1,"damage":damage}}),
+        ),
+    ];
+    for (id, data) in variants {
+        entries.push(json!({"id":id,"kind":"magic-item","source":"balance","revision":1,
+            "visibility":"public","translations":{"en":{"name":id,"description":"Synthetic example."}},
+            "data":data,"relations":[]}));
+    }
+    let mut invalid = pack.clone();
+    invalid["entries"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["data"]["base"] = json!({"target":"magic-item.balance.allocation-blade"});
+    let (status, problem) = install(&table, invalid).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    let (status, result) = install(&table, pack).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    adopt(&table, vec![result["releaseId"].clone()]).await;
+    for (entry, bonus, fallback, range) in [
+        (intrinsic, 0, None, Some([40, 120])),
+        (based, 2, Some("Cut"), None),
+    ] {
+        check(&table, ProfileCase {
+            reference: json!({"packId":"demo.balance","packVersion":"1.0.0","entryId":entry,"revision":1}),
+            sides: 10, damage_type: "Arc".into(), damage_bonus: bonus,
+            base_damage_type: fallback.map(str::to_owned), alternate_sides: None, properties: vec![],
+            range, focus:false, shield:None,
+        }, true).await;
+    }
+}
+
+#[cfg(feature = "private-corpus-qa")]
+async fn review_source(db: PgPool, family: &str) {
+    #[derive(Deserialize)]
+    struct Fixture {
+        archives: Vec<std::path::PathBuf>,
+        cases: Vec<ProfileCase>,
+    }
+    let path =
+        std::env::var("GRIMORIA_WEAPON_SOURCE_FIXTURE").expect("reviewed private fixture path");
+    let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let fixture: Fixture = serde_json::from_value(document[family].clone()).unwrap();
+    let table = Table::new(db).await;
+    authorize(&table).await;
+    let mut releases = Vec::new();
+    for path in fixture.archives {
+        let bytes = std::fs::read(&path).unwrap();
+        let (status, result) =
+            install(&table, json!({"archiveBase64":STANDARD.encode(bytes)})).await;
+        assert_eq!(status, StatusCode::OK, "{}: {result}", path.display());
+        releases.push(result["releaseId"].clone());
+    }
+    adopt(&table, releases).await;
+    for case in fixture.cases {
+        println!("Checking {}", case.reference["entryId"]);
+        check(&table, case, true).await;
+    }
+}
+
+#[cfg(feature = "private-corpus-qa")]
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL and GRIMORIA_WEAPON_SOURCE_FIXTURE with the reviewed official archives"]
+async fn reviewed_weapon_profiles_resolve_through_inventory(db: PgPool) {
+    review_source(db, "bgg").await;
+}
+
+#[cfg(feature = "private-corpus-qa")]
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL and GRIMORIA_WEAPON_SOURCE_FIXTURE with the reviewed official archives"]
+async fn reviewed_weapon_profiles_keep_both_focus_functions(db: PgPool) {
+    review_source(db, "focus").await;
+}

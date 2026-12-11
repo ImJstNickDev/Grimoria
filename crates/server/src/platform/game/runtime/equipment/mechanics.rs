@@ -74,9 +74,11 @@ impl CombatItem {
     }
 
     pub(in crate::platform::game::runtime) fn active(&self) -> bool {
-        self.equipped
-            && !self.magically_suppressed
-            && (!attunement_required(&self.definition) || self.attuned)
+        self.equipped && self.magic_available()
+    }
+
+    pub(in crate::platform::game::runtime) fn magic_available(&self) -> bool {
+        !self.magically_suppressed && (!attunement_required(&self.definition) || self.attuned)
     }
 
     pub(in crate::platform::game::runtime) fn reference(&self) -> Option<EntryRef> {

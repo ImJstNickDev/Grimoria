@@ -51,13 +51,19 @@ static COMMON: LazyLock<BTreeMap<String, Membership>> = LazyLock::new(|| {
 });
 
 pub fn effective_kind(mechanics: &Value) -> Option<&str> {
+    if mechanics["weaponData"].is_object() {
+        return Some("weapon");
+    }
     mechanics["baseKind"]
         .as_str()
         .or_else(|| mechanics["kind"].as_str())
 }
 
 pub fn base_data(mechanics: &Value) -> &Value {
-    mechanics.get("baseData").unwrap_or(&mechanics["data"])
+    mechanics
+        .get("weaponData")
+        .or_else(|| mechanics.get("baseData"))
+        .unwrap_or(&mechanics["data"])
 }
 
 pub fn equipment_has_tag(mechanics: &Value, tag: &str) -> bool {
