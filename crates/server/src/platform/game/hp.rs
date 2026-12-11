@@ -1102,10 +1102,6 @@ impl Operation {
         }
     }
 
-    pub(in crate::platform) fn nonmagical_attack(&self) -> Option<bool> {
-        self.defense_provenance()?.applies_to("nonmagicalAttack")
-    }
-
     pub(in crate::platform) fn resolve(
         &self,
         before: HitPoints,

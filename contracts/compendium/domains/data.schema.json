@@ -5276,6 +5276,16 @@
         }
       ]
     },
+    "damageDefenseQualifier": {
+      "enum": [
+        "nonmagical",
+        "nonmagicalAttack",
+        "nonmagicalAttackWithoutSilver",
+        "nonmagicalAttackWithoutAdamantine",
+        "targetInDimLightOrDarkness",
+        "nonmagicalAttackInDimLightOrDarkness"
+      ]
+    },
     "defenses": {
       "type": "object",
       "properties": {
@@ -5292,7 +5302,7 @@
                 ]
               },
               "qualifier": {
-                "const": "nonmagicalAttack"
+                "$ref": "#/$defs/damageDefenseQualifier"
               }
             },
             "additionalProperties": false,
@@ -5316,7 +5326,7 @@
                 ]
               },
               "qualifier": {
-                "const": "nonmagicalAttack"
+                "$ref": "#/$defs/damageDefenseQualifier"
               }
             },
             "additionalProperties": false,
@@ -5351,7 +5361,7 @@
                 ]
               },
               "qualifier": {
-                "const": "nonmagicalAttack"
+                "$ref": "#/$defs/damageDefenseQualifier"
               }
             },
             "additionalProperties": false,
