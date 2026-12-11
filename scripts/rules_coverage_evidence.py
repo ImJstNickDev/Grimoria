@@ -60,21 +60,24 @@ def test_run_matches(run, scope):
 
 def source_review_matches(artifact, scope, entries, fingerprints):
     expected = set(scope.get("sourceChecks", []))
-    if not expected or {row["id"] for row in artifact["facts"]} != expected:
+    facts = artifact["facts"]
+    reviewed_entries = {tuple(row["reference"]): row["digest"] for row in artifact["entries"]}
+    if not expected or len(facts) != len(expected) or {row["id"] for row in facts} != expected:
         return False
-    if {tuple(row["reference"]): row["digest"] for row in artifact["entries"]} != fingerprints:
+    if len(reviewed_entries) != len(artifact["entries"]) or reviewed_entries != fingerprints:
         return False
-    return all(tuple(row["reference"]) in fingerprints
-               and field(exact_entry(entries, row["reference"]), row["pointer"]) == row["observed"]
-               for row in artifact["facts"])
+    if {tuple(row["reference"]) for row in facts} != fingerprints.keys():
+        return False
+    return all(json.dumps(field(exact_entry(entries, row["reference"]), row["pointer"]), sort_keys=True, allow_nan=False)
+               == json.dumps(row["observed"], sort_keys=True, allow_nan=False) for row in facts)
 
 
 def migrated_runtime_matches(location, scope, archives, references, root):
-    expected_cases = scope.get("runtimeCases", [])
-    if not expected_cases:
+    if "runtimeCases" not in scope and "legacyArchives" not in scope:
         return True
+    expected_cases = scope.get("runtimeCases", [])
     report = attestation(location, root)
-    if not report or report.get("runner") != "grimoria-effects-http" or report.get("schemaVersion") != 1:
+    if not expected_cases or not report or report.get("runner") != "grimoria-effects-http" or report.get("schemaVersion") != 1:
         return False
     binary = report.get("binarySha256", "")
     if len(binary) != 64 or any(character not in "0123456789abcdef" for character in binary):
@@ -87,19 +90,19 @@ def migrated_runtime_matches(location, scope, archives, references, root):
     if len(actual_cases) != len(report["cases"]):
         return False
     checks = ("legacyApplied", "duplicateSuppressed", "survivingSourceVerified", "retry", "restart", "removed", "otherPlayerDenied")
+    covered_references = set()
     for query in expected_cases:
-        row = actual_cases[(query["edition"], query["slug"])]
-        if any(row[key] != value for key, value in query.items()):
+        row = actual_cases.get((query["edition"], query["slug"]))
+        if row is None or any(row[key] != value for key, value in query.items()):
             return False
         candidate = query["declared"]
         legacy = query["legacy"]
-        if (candidate["packId"], candidate["packVersion"], candidate["entryId"], candidate["revision"]) not in references:
-            return False
+        covered_references.add((candidate["packId"], candidate["packVersion"], candidate["entryId"], candidate["revision"]))
         if f"{legacy['packId']}@{legacy['packVersion']}" not in legacy_archives:
             return False
         if not all(row[check] is True for check in checks) or type(row["baseline"]) not in (int, float):
             return False
-    return True
+    return covered_references == references
 
 
 def cast_runtime_matches(artifact, scope, archives, references, root):
@@ -134,8 +137,10 @@ def cast_runtime_matches(artifact, scope, archives, references, root):
     if case["result"] is not True or actual_refs != references or len(actual_refs) != len(case["references"]):
         return False
     assertions = expected["assertions"]
+    if not isinstance(assertions, dict) or not assertions.keys() - {"id", "result", "references"}:
+        return False
     actual_assertions = {key: case[key] for key in assertions}
-    return bool(assertions) and json.dumps(actual_assertions, sort_keys=True) == json.dumps(assertions, sort_keys=True)
+    return json.dumps(actual_assertions, sort_keys=True) == json.dumps(assertions, sort_keys=True)
 
 
 def qualification(proof, obligation, entries, fingerprints, archives, root):

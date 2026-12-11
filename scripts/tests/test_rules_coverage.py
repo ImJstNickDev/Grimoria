@@ -89,6 +89,45 @@ class RulesCoverageTests(unittest.TestCase):
         case["qualification"]["runtimeCases"] = [{"edition": "2024", "slug": "shield", "stat": "armor.class", "bonus": 5, "unit": None}]
         self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
 
+    def test_empty_runtime_scope_cannot_fall_back_to_synthetic_evidence(self):
+        obligation = self.configuration["obligations"][0]
+        obligation["qualification"]["runtimeCases"] = []
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+
+    def test_source_review_needs_a_fact_for_each_pinned_revision(self):
+        obligation = self.configuration["obligations"][0]
+        entry = {**self.pack["entries"][0], "id": "rule.test.inlay"}
+        self.pack["entries"].append(entry)
+        reference = {**obligation["references"][0], "entry": entry["id"]}
+        obligation["references"].append(reference)
+        obligation["qualification"]["sourceChecks"].append("inlay-present")
+        for proof in self.proofs:
+            proof["references"].append({key: value for key, value in reference.items() if key != "requiredPaths"})
+
+        run = json.loads((self.artifacts / "qualification.json").read_text())
+        run["references"] = self.proofs[2]["references"]
+        self.proofs[2]["artifact"] = self.artifact("qualification.json", run)
+        review = json.loads((self.artifacts / "source-review.json").read_text())
+        review["references"] = self.proofs[3]["references"]
+        revision = (reference["pack"], reference["version"], reference["entry"], reference["revision"])
+        review["entries"].append({"reference": revision, "digest": coverage.entity_digest(entry)})
+        review["facts"].append({**review["facts"][0], "reference": revision, "id": "inlay-present"})
+        self.proofs[3]["artifact"] = self.artifact("source-review.json", review)
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L4")
+
+        review["facts"][1]["reference"] = review["facts"][0]["reference"]
+        self.proofs[3]["artifact"] = self.artifact("source-review.json", review)
+        self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+
+    def test_source_review_rejects_repeated_facts_and_type_mismatches(self):
+        path = self.artifacts / "source-review.json"
+        review = json.loads(path.read_text())
+        fact = review["facts"][0]
+        for facts in ([fact, fact], [{**fact, "observed": 1}]):
+            with self.subTest(facts=facts):
+                self.proofs[3]["artifact"] = self.artifact(path.name, {**review, "facts": facts})
+                self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
+
     def test_migration_receipt_requires_both_evidence_and_exact_archive(self):
         pack, entry = "demo.atelier", "effect.runic-ward"
         legacy = {"packId": pack, "packVersion": "2.0.1", "entryId": entry, "revision": 7}
@@ -107,6 +146,8 @@ class RulesCoverageTests(unittest.TestCase):
         refs = {(pack, "2.4.0", entry, 9)}
         artifact = self.artifact("runtime.json", receipt)
         self.assertTrue(migrated_runtime_matches(artifact, scope, current, refs, self.artifacts))
+        extra_refs = refs | {(pack, "2.4.0", "effect.second-ward", 1)}
+        self.assertFalse(migrated_runtime_matches(artifact, scope, current, extra_refs, self.artifacts))
         self.assertFalse(migrated_runtime_matches(artifact, scope, {f"{pack}@2.4.0": "c" * 64}, refs, self.artifacts))
         receipt["cases"][0]["legacy"] = {**legacy, "revision": 6}
         self.assertFalse(migrated_runtime_matches(self.artifact("runtime.json", receipt), scope, current, refs, self.artifacts))
@@ -159,6 +200,11 @@ class RulesCoverageTests(unittest.TestCase):
             {**receipt, "restarted": False},
         ):
             self.assertEqual(verify(altered), "L3")
+        cast_runtime = obligation["qualification"]["castRuntime"]
+        assertions = cast_runtime["assertions"]
+        cast_runtime["assertions"] = {"id": case["id"], "result": True, "references": case["references"]}
+        self.assertEqual(verify(receipt), "L3")
+        cast_runtime["assertions"] = assertions
         verify(receipt)
         self.proofs[2]["artifact"] = self.artifact("qualification.json", {key: value for key, value in run.items() if key != "runtime"})
         self.assertEqual(self.audit()["obligations"][0]["level"], "L3")
