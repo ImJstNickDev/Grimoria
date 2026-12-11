@@ -39,7 +39,7 @@ export type CatalogLink = {
 export type CatalogPrice = ShopPrice | {amount: string; symbol?: string; name: string};
 export type CatalogDetail = CatalogItem & {
   canLookupPhysicalTotal?: boolean;
-  physicalLookupResult?: {total: number; rowIndex: number | null};
+  physicalLookupResult?: {total: number; rowIndex: number | null; houseRule?: true};
   description: string;
   price?: CatalogPrice;
   illustrations?: EntryIllustrationView[];

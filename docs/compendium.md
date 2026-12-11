@@ -183,3 +183,5 @@ Il formato dei pack supporta definizioni versionate per l’attivazione volontar
 ## Pack e compatibilità di Magia e condizioni
 
 Le nuove proprietà delle voci sono opzionali e versionate. La fonte acquisita stabilisce quali modalità sono utilizzabili. Gli archivi precedenti rimangono importabili. Per adottare una nuova definizione occorrono la release e le dipendenze fissate, il lock della campagna e, per un riferimento già acquisito, la migrazione della scheda. L’Owner può provare un nuovo focus e il relativo incantesimo con il pack sintetico Glasswork. [Pack](../contracts/rules/fixtures/glasswork.json) · [Adattatori dichiarativi](declarative-rules-engine.md#adattatori-della-magia)
+
+Nelle tabelle con `physicalLookup`, una riga può dichiarare `houseRuleBounds` per un intervallo concordato dal tavolo. L’intervallo deve essere disgiunto da ogni intervallo stampato o aggiunto. I totali aggiunti mostrano «Regola del tavolo» nel risultato. Le celle della fonte e le revisioni precedenti conservano la loro identità.

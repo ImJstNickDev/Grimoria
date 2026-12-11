@@ -16,6 +16,8 @@ async fn physical_table_lookup_keeps_revision_scope_intervals_and_private_rows(d
         "../../../../contracts/compendium/domains/table.fixture.json"
     ))
     .unwrap();
+    let mut fixture = fixture;
+    fixture["entries"][0]["data"]["rows"][2]["houseRuleBounds"] = json!({"min":0,"max":0});
     let release = install(&app, &owner, fixture.clone()).await;
     let (status, lock) = request(
         &app,
@@ -48,7 +50,6 @@ async fn physical_table_lookup_keeps_revision_scope_intervals_and_private_rows(d
     for (total, row) in [
         (i32::MIN, Some(1)),
         (-1, Some(1)),
-        (0, None),
         (1, Some(2)),
         (4, Some(2)),
         (5, None),
@@ -75,6 +76,17 @@ async fn physical_table_lookup_keeps_revision_scope_intervals_and_private_rows(d
         }
     }
 
+    let policy = get(
+        &app,
+        &owner,
+        &format!("{item}?releaseId={release}&revision=1&physicalTotal=0"),
+    )
+    .await;
+    assert_eq!(
+        policy["physicalLookupResult"],
+        json!({"total":0,"rowIndex":2,"houseRule":true})
+    );
+    assert_eq!(policy["data"]["rows"][2]["cells"][0], "Da 1 a 4");
     let legacy = format!("{path}/entries/table.wayfinder.archive");
     let old_data = get(&app, &owner, &legacy).await;
     assert!(old_data.get("canLookupPhysicalTotal").is_none());

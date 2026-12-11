@@ -42,8 +42,14 @@ struct Profile {
 
 struct Row {
     index: usize,
+    field: &'static str,
     min: i32,
     max: i32,
+}
+
+pub struct PhysicalOutcome {
+    pub row_index: usize,
+    pub house_rule: bool,
 }
 
 pub struct PhysicalLookup {
@@ -69,22 +75,33 @@ impl PhysicalLookup {
         };
         let mut intervals = Vec::new();
         for (index, row) in rows.iter().enumerate() {
-            let (min, max) = serde_json::from_value::<Bounds>(row["bounds"].clone())
-                .ok()
-                .and_then(Bounds::closed)
-                .ok_or_else(|| {
-                    ValidationError::new(
-                        format!("{path}/rows/{index}/bounds"),
-                        "empty_physical_interval",
-                        "L’intervallo deve contenere almeno un totale fisico intero.",
-                    )
-                })?;
-            intervals.push(Row { index, min, max });
+            for (field, value) in [
+                ("bounds", Some(&row["bounds"])),
+                ("houseRuleBounds", row.get("houseRuleBounds")),
+            ] {
+                let Some(value) = value else { continue };
+                let (min, max) = serde_json::from_value::<Bounds>(value.clone())
+                    .ok()
+                    .and_then(Bounds::closed)
+                    .ok_or_else(|| {
+                        ValidationError::new(
+                            format!("{path}/rows/{index}/{field}"),
+                            "empty_physical_interval",
+                            "L’intervallo deve contenere almeno un totale fisico intero.",
+                        )
+                    })?;
+                intervals.push(Row {
+                    index,
+                    min,
+                    max,
+                    field,
+                });
+            }
         }
         intervals.sort_unstable_by_key(|row| (row.min, row.max, row.index));
         if let Some(pair) = intervals.windows(2).find(|pair| pair[0].max >= pair[1].min) {
             return Err(ValidationError::new(
-                format!("{path}/rows/{}/bounds", pair[1].index),
+                format!("{path}/rows/{}/{}", pair[1].index, pair[1].field),
                 "overlapping_physical_intervals",
                 format!(
                     "L’intervallo si sovrappone alla riga {}.",
@@ -96,9 +113,16 @@ impl PhysicalLookup {
     }
 
     pub fn locate(&self, total: i32) -> Option<usize> {
+        self.resolve(total).map(|result| result.row_index)
+    }
+
+    pub fn resolve(&self, total: i32) -> Option<PhysicalOutcome> {
         let end = self.rows.partition_point(|row| row.min <= total);
         let row = self.rows.get(end.checked_sub(1)?)?;
-        (total <= row.max).then_some(row.index)
+        (total <= row.max).then_some(PhysicalOutcome {
+            row_index: row.index,
+            house_rule: row.field == "houseRuleBounds",
+        })
     }
 }
 
@@ -142,6 +166,25 @@ mod tests {
         ] {
             assert_eq!(lookup.locate(total), row, "total {total}");
         }
+    }
+
+    #[test]
+    fn agreed_gap_points_to_the_printed_row_only_within_its_own_bounds() {
+        let mut data = json!({"physicalLookup":{"version":1},"rows":[
+            {"bounds":{"max":1},"houseRuleBounds":{"min":2,"max":5}},
+            {"bounds":{"min":6,"max":8}}
+        ]});
+        let table = PhysicalLookup::from_data(&data, "/data").unwrap().unwrap();
+        for n in 2..=5 {
+            let result = table.resolve(n).unwrap();
+            assert!(result.house_rule);
+            assert_eq!(result.row_index, 0);
+        }
+        assert!(!table.resolve(1).unwrap().house_rule);
+        assert!(!table.resolve(6).unwrap().house_rule);
+        assert!(table.resolve(9).is_none());
+        data["rows"][0]["houseRuleBounds"]["max"] = json!(6);
+        assert!(PhysicalLookup::from_data(&data, "/data").is_err());
     }
 
     #[test]

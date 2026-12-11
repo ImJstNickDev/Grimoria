@@ -61,7 +61,7 @@
       {#if result?.rowIndex === null}
         <p>Nessun esito disponibile per {result.total}.</p>
       {:else if result}
-        <p>Esito per {result.total}</p>
+        <p>Esito per {result.total}{result.houseRule ? ' · Regola del tavolo' : ''}</p>
         <dl class="lookup-result" lang={entry.language}>
           {#each columns as column, index}
             <div><dt>{column}</dt><dd>{rows[result.rowIndex!]?.[index]}</dd></div>

@@ -184,8 +184,13 @@ pub(super) async fn get(
                 .ok()
                 .flatten()
                 .ok_or_else(|| Problem::conflict("Controlla gli intervalli della tabella."))?;
-            detail.summary["physicalLookupResult"] =
-                json!({"total":total,"rowIndex":lookup.locate(total)});
+            let outcome = lookup.resolve(total);
+            let mut result =
+                json!({"total":total,"rowIndex":outcome.as_ref().map(|value| value.row_index)});
+            if outcome.is_some_and(|value| value.house_rule) {
+                result["houseRule"] = json!(true);
+            }
+            detail.summary["physicalLookupResult"] = result;
         }
         let release_id = &detail.release_id;
         let mut illustrations = Vec::with_capacity(entry.illustrations.len());

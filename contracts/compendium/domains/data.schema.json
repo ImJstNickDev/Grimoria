@@ -5611,6 +5611,9 @@
           },
           "uniqueItems": true
         },
+        "houseRuleBounds": {
+          "$ref": "#/$defs/physicalLookupBounds"
+        },
         "bounds": {
           "$ref": "#/$defs/physicalLookupBounds"
         },
@@ -5673,7 +5676,8 @@
         "rows"
       ],
       "if": {"required": ["physicalLookup"]},
-      "then": {"properties": {"rows": {"items": {"required": ["bounds"]}}}}
+      "then": {"properties": {"rows": {"items": {"required": ["bounds"]}}}},
+      "else": {"properties": {"rows": {"items": {"not": {"required": ["houseRuleBounds"]}}}}}
     },
     "physicalLookupBounds": {
       "type": "object",
