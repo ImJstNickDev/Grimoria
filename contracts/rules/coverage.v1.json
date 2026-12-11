@@ -387,27 +387,12 @@
       "integrationTests": ["inventory_seed_keeps_existing_charges_and_does_not_restore_spent_items", "migration_updates_only_the_selected_sheet_and_preserves_retired_details", "advancement_unlock_preserves_spent_slots_and_cannot_be_applied_twice"]
     },
     {
-      "id": "inventory.timed-item-effects",
-      "state": "interactive",
-      "sources": ["inventory-table-packs", "operational-effects-table-packs"],
-      "behavior": "L’esemplare può produrre immunità, resistenze o velocità di volo per la durata dichiarata, spendendo l’azione prevista nell’incontro. L’uso si ripristina all’alba attestata dal Dungeon Master e il relativo saldo segue l’esemplare anche dopo un trasferimento. La soppressione sospende i contributi durante il conteggio.",
-      "integrationTests": ["timed_items_use_exact_turn_and_retain_dawn_through_transfer", "timed_items_worn_profile_stops_on_suppression_or_dismissal"],
-      "limit": "Fuori dall’incontro il Dungeon Master attesta il tempo di gioco trascorso. Geometria, bersagli e capacità aggiuntive si risolvono secondo le dichiarazioni operative disponibili per quella revisione."
-    },
-    {
       "id": "combat.creature-hit-points",
       "state": "automatic",
       "sources": ["combat-table-packs", "core-2024"],
       "behavior": "Cure, danni tipizzati e temporanei delle creature riusano il motore PF della scheda. Le difese tipizzate dello stat block sono applicate al danno originale una volta per tipo e categoria.",
       "tests": ["creature_compendium_damage_and_condition_references_stay_typed", "creature_assisted_damage_reuses_typed_subtotals_and_temporary_hp"],
       "limit": "Il Dungeon Master può confermare l’anteprima assistita, usare un valore finale in modalità manuale, correggere e dichiarare la morte. Le difese che dipendono da requisiti testuali si risolvono al tavolo."
-    },
-    {
-      "id": "combat.timed-item-attack-replacement",
-      "state": "interactive",
-      "sources": ["inventory-table-packs", "combat-table-packs"],
-      "behavior": "Il Dungeon Master associa l’esemplare attivo e l’attacco sostituito all’azione disponibile o già registrata. Il server valida l’ordinale rispetto agli attacchi ammessi al tavolo, fissa CD e profilo, compara il tiro fisico e consegna al bersaglio danni tipizzati ed eventuale condizione.",
-      "integrationTests": ["item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequences"]
     },
     {
       "id": "combat.action-economy-turn-windows",

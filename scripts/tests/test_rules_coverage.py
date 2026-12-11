@@ -135,6 +135,14 @@ class RulesCoverageTests(unittest.TestCase):
         report = self.audit()
         self.assertEqual(report["obligations"][0]["level"], "L3")
 
+    def test_historical_crosswalk_keeps_the_v0510_source_roster(self):
+        registry = json.loads(FIXTURE.with_name("coverage.v1.json").read_bytes())
+        identifiers = sorted(row["id"] for row in registry["mechanics"])
+        self.assertEqual(len(identifiers), 51)
+        # Sorted stable IDs from v0.5.10; wording and formatting may evolve.
+        self.assertEqual(sha256("\n".join(identifiers).encode()).hexdigest(),
+                         "8625795011160560b3981559c87082fc96d4410ff64dc3e47078536f0dd4f72d")
+
     def test_declared_legacy_rows_cannot_replace_the_legacy_source(self):
         manifest, entry = self.pack["manifest"], self.pack["entries"][0]
         ref = dict(pack=manifest["id"], version=manifest["version"], entry=entry["id"], revision=entry["revision"])
