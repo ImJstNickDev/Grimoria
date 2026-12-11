@@ -44,6 +44,8 @@ Il Dungeon Master apre la finestra leggendaria terminando il turno del partecipa
 
 Una fase dichiarata dalla revisione interviene se un danno ridurrebbe la creatura a zero PF. L’anteprima mostra i PF della nuova fase. La conferma ripristina gli usi indicati e abilita le azioni mitiche nel saldo leggendario. Il Dungeon Master registra il tempo trascorso se la fonte prevede una scadenza e il riposo completato se il tratto può essere recuperato. Ogni esemplare conserva questi dati fra i propri turni e quando viene richiamato.
 
+Una forma con PF propri può attivare la propria fase prima di tornare al corpo originale. Se la forma cessa, il danno eccedente può attivare la fase del corpo originale. Quando esaurire i PF temporanei termina la trasformazione, la fase si valuta sul corpo originale. Ogni profilo conserva il proprio saldo delle azioni e gli usi della fase.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.
