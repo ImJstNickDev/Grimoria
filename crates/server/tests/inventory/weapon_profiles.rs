@@ -23,6 +23,15 @@ struct ProfileCase {
     focus: bool,
     #[serde(default)]
     shield: Option<Value>,
+    #[cfg(feature = "private-corpus-qa")]
+    focus_cast: Option<FocusCast>,
+}
+
+#[cfg(feature = "private-corpus-qa")]
+#[derive(Deserialize)]
+struct FocusCast {
+    class: Value,
+    spell: Value,
 }
 
 async fn install(table: &Table, pack: Value) -> (StatusCode, Value) {
@@ -109,6 +118,77 @@ fn assert_damage(option: &Value, sides: u8, bonus: i32, damage_type: &str) {
         option["damage"],
         json!([{"formula":formula,"damageType":damage_type}])
     );
+}
+
+#[cfg(feature = "private-corpus-qa")]
+async fn check_focus_cast(table: &Table, cast: &FocusCast, item: &Value) {
+    for pin in [&cast.class, &cast.spell] {
+        let inserted = sqlx::query(
+            "INSERT INTO grimoria.catalog_references
+             (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+             SELECT $1,$2,$3,$4,'character-test',release_id,entry_id,revision
+             FROM grimoria.catalog_entry_details
+             WHERE pack_id=$5 AND version=$6 AND entry_id=$7 AND revision=$8",
+        )
+        .bind(Uuid::new_v4())
+        .bind(table.campaign)
+        .bind(table.first.account)
+        .bind(table.first.character)
+        .bind(pin["packId"].as_str().unwrap())
+        .bind(pin["packVersion"].as_str().unwrap())
+        .bind(pin["entryId"].as_str().unwrap())
+        .bind(i32::try_from(pin["revision"].as_i64().unwrap()).unwrap())
+        .execute(&table.db)
+        .await
+        .unwrap();
+        assert_eq!(inserted.rows_affected(), 1);
+    }
+    let source: grimoria_compendium::builder::EntryRef =
+        serde_json::from_value(cast.class.clone()).unwrap();
+    let track = format!("{}/spells-prepared", source.key());
+    sqlx::query("UPDATE grimoria.character_sheets SET build=$2, evaluation=$3, state=state || $4 WHERE character_id=$1")
+        .bind(table.first.character)
+        .bind(json!({"classes":[cast.class]}))
+        .bind(json!({"spellSelectionTracks":{(track):[cast.spell]}}))
+        .bind(json!({"resources":[{"id":Uuid::new_v4(),"kind":"spellSlot","slotLevel":1,"maximum":1,"current":1}]}))
+        .execute(&table.db)
+        .await
+        .unwrap();
+    for equipped in [true, false] {
+        let (status, options) = table
+            .request(
+                &table.first,
+                Method::POST,
+                &format!("characters/{}/magic/options", table.first.character),
+                json!({"spell":cast.spell}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{options}");
+        let slot = options["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["mode"] == "slot" && row["source"] == cast.class)
+            .expect("a prepared spell must have an option for its class slot");
+        assert!(slot["components"]["material"].is_object());
+        assert_eq!(
+            slot["focuses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|candidate| candidate["id"] == *item),
+            equipped,
+        );
+        if equipped {
+            table
+                .ok(
+                    &table.dm,
+                    &table.first,
+                    json!({"kind":"equip","itemId":item,"equipped":false}),
+                )
+                .await;
+        }
+    }
 }
 
 async fn check(table: &Table, profile: ProfileCase, suppress: bool) {
@@ -288,6 +368,11 @@ async fn check(table: &Table, profile: ProfileCase, suppress: bool) {
         sqlx::query("UPDATE grimoria.character_sheets SET state=state - 'magicSuppression' WHERE character_id=$1")
             .bind(table.first.character).execute(&table.db).await.unwrap();
     }
+    #[cfg(feature = "private-corpus-qa")]
+    if let Some(cast) = &profile.focus_cast {
+        check_focus_cast(table, cast, &item).await;
+        return;
+    }
     table
         .ok(
             &table.dm,
@@ -352,7 +437,9 @@ async fn homebrew_weapon_profiles_resolve_pins_and_preserve_mundane_fallback(db:
             reference: json!({"packId":"demo.balance","packVersion":"1.0.0","entryId":entry,"revision":1}),
             sides: 10, damage_type: "Arc".into(), damage_bonus: bonus,
             base_damage_type: fallback.map(str::to_owned), alternate_sides: None, properties: vec![],
-            range, focus:false, shield:None,
+                range, focus:false, shield:None,
+                #[cfg(feature = "private-corpus-qa")]
+                focus_cast: None,
         }, true).await;
     }
 }
