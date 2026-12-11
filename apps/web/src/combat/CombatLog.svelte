@@ -18,6 +18,7 @@
     creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
     resolveCreatureEffectSave:'Tiro salvezza di fine turno',
+    grantHelp:'Aiuto concesso', withdrawHelp:'Aiuto ritirato', 'help.used':'Aiuto utilizzato', 'help.expired':'Aiuto scaduto',
     openLegendaryWindow:'Finestra leggendaria aperta', closeLegendaryWindow:'Finestra leggendaria chiusa',
     useRecharge:'Uso registrato', rollRecharge:'Ricarica a dado', correctRecharge:'Ricarica corretta',
     useLegendary:'Azione leggendaria', correctLegendary:'Usi leggendari corretti', setLair:'Contesto della tana aggiornato',

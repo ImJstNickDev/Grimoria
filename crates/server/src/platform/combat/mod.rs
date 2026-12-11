@@ -3,6 +3,7 @@ mod activation;
 mod commands;
 mod creature_actions;
 pub(in crate::platform) mod effect_saves;
+pub(in crate::platform) mod help;
 mod initiative;
 mod library;
 mod model;
@@ -313,7 +314,7 @@ async fn command(
     runtime_timing::command("received", c.command_id, None);
     let (mut tx, actor) = game::begin_mechanics(&db, &h, campaign).await?;
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
-    if !actor.is_dm && c.kind != "economy" {
+    if !actor.is_dm && !matches!(c.kind.as_str(), "economy" | "withdrawHelp") {
         return Err(Problem::forbidden());
     }
     let session = game::require_session(&mut tx, campaign, c.expected_session_id).await?;

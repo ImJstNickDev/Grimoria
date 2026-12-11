@@ -140,6 +140,13 @@
         {#key participant.id}
           {#if !suppressed}<CombatPools {participant} {session} onDialog={open => dialogActor = open ? participant?.id : undefined} />{/if}
         {/key}
+        {#each participant.help ?? [] as help (help.id)}
+          <div class="cb-actions">
+            <span>{help.role === 'helper' ? 'Aiuto concesso' : 'Aiuto disponibile'}{help.role === 'beneficiary' && help.helperName ? ' · ' + help.helperName : ''}</span>
+            <button type="button" class="shell-button" disabled={session.busy || session.uncertain}
+              onclick={() => session.command('withdrawHelp', { participantId: participant.id, helpId: help.id }, participant.economy?.revision)}>Rinuncia</button>
+          </div>
+        {/each}
         <CombatCommandStatus {session} />
       {/if}
     </div>

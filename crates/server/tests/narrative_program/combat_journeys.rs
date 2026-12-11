@@ -615,3 +615,439 @@ fn creature_action_view<'a>(view: &'a Value, participant: &Value) -> &'a Value {
         .find(|row| row["id"] == *participant)
         .unwrap()["creatureActions"]
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let release = catalog_fixture(&db, f.campaign).await;
+    let pack: Uuid =
+        sqlx::query_scalar("SELECT pack_key FROM grimoria.catalog_releases WHERE id=$1")
+            .bind(release)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let entry = "action.codex.assist";
+    let legacy = "action.codex.legacy-assist";
+    for (id, check, attack) in [
+        (entry, "proficientSkillOrTool", "firstAlly"),
+        (legacy, "task", "selectedAlly"),
+    ] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+            VALUES ($1,$2,1,'synthetic')",
+        )
+        .bind(pack)
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_entries
+            (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+            VALUES ($1,$2,$3,'codex','action',1,'synthetic','dm',$4)",
+        )
+        .bind(release)
+        .bind(pack)
+        .bind(id)
+        .bind(json!({"data":{"economy":"action","help":{
+            "version":1,"check":check,"attack":attack,"expires":"startOfHelperNextTurn"
+        }}}))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    opened(&f).await;
+    let [helper, ally, outsider] = &f.players;
+    let ally_character = ally.character.unwrap();
+    for member in [helper, ally, outsider] {
+        sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+            VALUES($1,$2,$3,'transcription','{}','{}')")
+            .bind(member.character).bind(f.campaign).bind(member.id).execute(&db).await.unwrap();
+    }
+
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({"title":"L’argano","mode":"hidden",
+        "characters":[helper.character,ally.character,outsider.character]}),
+    )
+    .await;
+    let prepared = snapshot(&f, &f.dm).await;
+    let helper_id = &participant(&prepared, "Viandante 0")["id"];
+    let ally_id = &participant(&prepared, "Viandante 1")["id"];
+    for (name, total) in [
+        ("Viandante 0", 18),
+        ("Viandante 1", 14),
+        ("Viandante 2", 10),
+    ] {
+        let row = &participant(&prepared, name)["rowId"];
+        apply(&f, &f.dm, "initiative", json!({"rowId":row,"total":total})).await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let active = snapshot(&f, &f.dm).await;
+    assert_eq!(active["active"]["helpSources"][0]["entryId"], entry);
+    let source = json!({"entryId":entry,"releaseId":release,"revision":1});
+    let grant = |scope: Value| {
+        json!({"participantId":helper_id,"allies":[ally_id],"scope":scope,
+        "source":source,"secret":true,"confirm":true})
+    };
+    let grant_skill = grant(json!({"kind":"skill","stat":"skill.athletics"}));
+    let cmd = command(&active, "grantHelp", grant_skill.clone());
+    let first = send(&f, &f.dm, &cmd).await;
+    assert_eq!(first.status(), StatusCode::OK, "{}", body(first).await);
+    assert_eq!(send(&f, &f.dm, &cmd).await.status(), StatusCode::OK);
+    let active = snapshot(&f, &f.dm).await;
+    let help_id = &active["active"]["help"][0]["id"];
+    assert_eq!(active["active"]["help"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        participant(&active, "Viandante 0")["economy"]["pools"][0]["remaining"],
+        0
+    );
+    let beneficiary = snapshot(&f, ally).await;
+    let projected_ally = beneficiary["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["own"] == true)
+        .unwrap();
+    assert_eq!(projected_ally["help"][0]["id"], *help_id);
+    assert!(projected_ally["help"][0]["helperName"].is_null());
+    assert!(!beneficiary.to_string().contains(entry));
+    let third = snapshot(&f, outsider).await;
+    assert!(!third.to_string().contains(help_id.as_str().unwrap()));
+
+    let failed = command(&active, "grantHelp", grant_skill.clone());
+    assert_eq!(
+        send(&f, &f.dm, &failed).await.status(),
+        StatusCode::CONFLICT
+    );
+    let unrelated = new_help_roll(
+        &f,
+        "skill",
+        "skill.acrobatics",
+        "normal",
+        ally_character,
+        None,
+    )
+    .await;
+    let unrelated_view = help_roll_detail(&f, ally, &unrelated).await;
+    assert!(unrelated_view["recipients"][0].get("helpId").is_none());
+    let request = help_roll_change(&f, ally, &unrelated_view, None, "answer").await;
+    assert_eq!(
+        f.api(
+            ally,
+            Method::PUT,
+            &format!("/rolls/{unrelated}/{ally_character}"),
+            Some(request)
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let compatible = new_help_roll(
+        &f,
+        "skill",
+        "skill.athletics",
+        "disadvantage",
+        ally_character,
+        None,
+    )
+    .await;
+    let read = help_roll_detail(&f, ally, &compatible).await;
+    assert_eq!(read["recipients"][0]["helpId"], *help_id);
+    assert_eq!(read["recipients"][0]["mode"], "normal");
+    assert!(!read.to_string().contains("_help"));
+    let path = format!("/rolls/{compatible}/{ally_character}");
+    let stale = help_roll_change(&f, ally, &read, None, "answer").await;
+    assert_eq!(
+        f.api(ally, Method::PUT, &path, Some(stale)).await.status(),
+        StatusCode::CONFLICT
+    );
+    let ready = help_roll_change(&f, ally, &read, Some(help_id), "answer").await;
+    for _ in 0..2 {
+        let use_help = f.api(ally, Method::PUT, &path, Some(ready.clone())).await;
+        assert_eq!(
+            use_help.status(),
+            StatusCode::OK,
+            "{}",
+            body(use_help).await
+        );
+    }
+    let settled = help_roll_detail(&f, ally, &compatible).await;
+    assert_eq!(settled["recipients"][0]["helpApplied"], true);
+    assert_eq!(settled["recipients"][0]["mode"], "normal");
+    let later = new_help_roll(
+        &f,
+        "skill",
+        "skill.athletics",
+        "normal",
+        ally_character,
+        None,
+    )
+    .await;
+    assert!(
+        help_roll_detail(&f, ally, &later).await["recipients"][0]
+            .get("helpId")
+            .is_none()
+    );
+    assert!(
+        snapshot(&f, &f.codm).await["active"]["help"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    for _ in 0..3 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let grant_tool = grant(json!({"kind":"tool","tool":"Attrezzi del fogliame"}));
+    apply(&f, &f.dm, "grantHelp", grant_tool.clone()).await;
+    let tool = new_help_roll(
+        &f,
+        "custom",
+        "",
+        "normal",
+        ally_character,
+        Some(json!({"kind":"tool","tool":"Attrezzi del fogliame"})),
+    )
+    .await;
+    let before = help_roll_detail(&f, ally, &tool).await;
+    assert_eq!(before["recipients"][0]["mode"], "advantage");
+    for _ in 0..3 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let expired = help_roll_detail(&f, ally, &tool).await;
+    assert!(expired["recipients"][0].get("helpId").is_none());
+    let obsolete = help_roll_change(
+        &f,
+        ally,
+        &before,
+        Some(&before["recipients"][0]["helpId"]),
+        "answer",
+    )
+    .await;
+    assert_eq!(
+        f.api(
+            ally,
+            Method::PUT,
+            &format!("/rolls/{tool}/{ally_character}"),
+            Some(obsolete)
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+
+    apply(&f, &f.dm, "grantHelp", grant_tool).await;
+    let granted_again = snapshot(&f, ally).await;
+    let pc = granted_again["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["own"] == true)
+        .unwrap();
+    let mut withdraw = command(
+        &granted_again,
+        "withdrawHelp",
+        json!({"participantId":pc["id"],"helpId":pc["help"][0]["id"]}),
+    );
+    withdraw["expectedRevision"] = pc["economy"]["revision"].clone();
+    assert_eq!(send(&f, ally, &withdraw).await.status(), StatusCode::OK);
+    assert_eq!(send(&f, ally, &withdraw).await.status(), StatusCode::OK);
+    assert!(
+        help_roll_detail(&f, ally, &tool).await["recipients"][0]
+            .get("helpId")
+            .is_none()
+    );
+
+    for _ in 0..3 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let task = "Sollevare l’argano";
+    let mut grant_task = grant(json!({"kind":"task","task":task}));
+    grant_task["source"]["entryId"] = json!(legacy);
+    apply(&f, &f.dm, "grantHelp", grant_task).await;
+    let wrong_task = new_help_roll(
+        &f,
+        "ability",
+        "str",
+        "normal",
+        ally_character,
+        Some(json!({"kind":"task","task":"Raddrizzare il paletto"})),
+    )
+    .await;
+    assert!(
+        help_roll_detail(&f, ally, &wrong_task).await["recipients"][0]
+            .get("helpId")
+            .is_none()
+    );
+    let matched_task = new_help_roll(
+        &f,
+        "ability",
+        "str",
+        "normal",
+        ally_character,
+        Some(json!({"kind":"task","task":task})),
+    )
+    .await;
+    let task_read = help_roll_detail(&f, ally, &matched_task).await;
+    let confirmation = help_roll_change(
+        &f,
+        ally,
+        &task_read,
+        Some(&task_read["recipients"][0]["helpId"]),
+        "answer",
+    )
+    .await;
+    let task_result = f
+        .api(
+            ally,
+            Method::PUT,
+            &format!("/rolls/{matched_task}/{ally_character}"),
+            Some(confirmation),
+        )
+        .await;
+    assert_eq!(
+        task_result.status(),
+        StatusCode::OK,
+        "{}",
+        body(task_result).await
+    );
+
+    for _ in 0..3 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    apply(
+        &f,
+        &f.dm,
+        "reinforce",
+        json!({"creatures":[
+            {"name":"Primo automa","kind":"enemy","maxHp":12,"quantity":1},
+            {"name":"Secondo automa","kind":"enemy","maxHp":12,"quantity":1}
+        ]}),
+    )
+    .await;
+    let with_targets = snapshot(&f, &f.dm).await;
+    let enemy = &participant(&with_targets, "Primo automa")["id"];
+    let other_enemy = &participant(&with_targets, "Secondo automa")["id"];
+    let other_ally = &participant(&with_targets, "Viandante 2")["id"];
+    let other_character = outsider.character.unwrap();
+    let mut distract = grant(json!({"kind":"attack","target":enemy}));
+    distract["allies"] = json!([ally_id, other_ally]);
+    apply(&f, &f.dm, "grantHelp", distract).await;
+    let encounter_id = &with_targets["active"]["id"];
+    let wrong_target = help_attack_roll(&f, ally_character, encounter_id, other_enemy).await;
+    assert!(
+        help_roll_detail(&f, ally, &wrong_target).await["recipients"][0]
+            .get("helpId")
+            .is_none()
+    );
+    let attack_a = help_attack_roll(&f, ally_character, encounter_id, enemy).await;
+    let attack_b = help_attack_roll(&f, other_character, encounter_id, enemy).await;
+    let read_a = help_roll_detail(&f, ally, &attack_a).await;
+    let read_b = help_roll_detail(&f, outsider, &attack_b).await;
+    assert_eq!(read_a["mode"], "advantage");
+    assert_eq!(read_b["mode"], "advantage");
+    assert!(read_a.get("attackTargetName").is_none());
+    let answer_a = help_roll_change(
+        &f,
+        ally,
+        &read_a,
+        Some(&read_a["recipients"][0]["helpId"]),
+        "answer",
+    )
+    .await;
+    let answer_b = help_roll_change(
+        &f,
+        outsider,
+        &read_b,
+        Some(&read_b["recipients"][0]["helpId"]),
+        "answer",
+    )
+    .await;
+    let path_a = format!("/rolls/{attack_a}/{ally_character}");
+    let path_b = format!("/rolls/{attack_b}/{other_character}");
+    let (a, b) = tokio::join!(
+        f.api(ally, Method::PUT, &path_a, Some(answer_a)),
+        f.api(outsider, Method::PUT, &path_b, Some(answer_b)),
+    );
+    let (a_status, b_status) = (a.status(), b.status());
+    assert!(
+        matches!(
+            (a_status, b_status),
+            (StatusCode::OK, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::OK)
+        ),
+        "{} {}",
+        body(a).await,
+        body(b).await
+    );
+    let settled_a = help_roll_detail(&f, ally, &attack_a).await;
+    let settled_b = help_roll_detail(&f, outsider, &attack_b).await;
+    assert_eq!(
+        usize::from(settled_a["recipients"][0]["helpApplied"] == true)
+            + usize::from(settled_b["recipients"][0]["helpApplied"] == true),
+        1
+    );
+    assert!(settled_a["recipients"][0].get("helpId").is_none());
+    assert!(settled_b["recipients"][0].get("helpId").is_none());
+}
+
+async fn help_attack_roll(
+    f: &Fixture,
+    recipient: Uuid,
+    encounter: &Value,
+    target: &Value,
+) -> String {
+    let dm = &f.dm;
+    let payload = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":f.program(dm).await["membershipEpoch"],"kind":"attack",
+        "label":"Tiro fisico per colpire","mode":"normal","recipients":[recipient],
+        "attackContext":{"target":{"kind":"creature","encounterId":encounter,"participantId":target}}});
+    let response = f.api(dm, Method::POST, "/rolls", Some(payload)).await;
+    let status = response.status();
+    let saved = body(response).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    saved["id"].as_str().unwrap().into()
+}
+
+async fn new_help_roll(
+    f: &Fixture,
+    kind: &str,
+    stat: &str,
+    mode: &str,
+    recipient: Uuid,
+    context: Option<Value>,
+) -> String {
+    let dm = &f.dm;
+    let body_data = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":f.program(dm).await["membershipEpoch"],"kind":kind,"stat":stat,
+        "label":"Prova fisica","mode":mode,"recipients":[recipient],"helpContext":context});
+    let response = f.api(dm, Method::POST, "/rolls", Some(body_data)).await;
+    let status = response.status();
+    let saved = body(response).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    saved["id"].as_str().unwrap().into()
+}
+
+async fn help_roll_detail(f: &Fixture, actor: &Member, id: &str) -> Value {
+    let response = f
+        .api(actor, Method::GET, &format!("/rolls/{id}"), None)
+        .await;
+    let status = response.status();
+    let result = body(response).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    result
+}
+
+async fn help_roll_change(
+    f: &Fixture,
+    actor: &Member,
+    roll: &Value,
+    help: Option<&Value>,
+    action: &str,
+) -> Value {
+    json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":f.program(actor).await["membershipEpoch"],
+        "expectedRevision":roll["recipients"][0]["revision"],"action":action,"total":12,"expectedHelpId":help})
+}

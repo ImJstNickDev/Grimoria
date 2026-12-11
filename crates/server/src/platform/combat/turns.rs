@@ -54,6 +54,7 @@ async fn boundary_members(
         let context = s.context(scope);
         rules::boundaries(tx, &context, &mut s.enc.participants, &members, edge).await?;
         if label == "start" {
+            help::expire(tx, scope, s, &members).await?;
             s.enc.discovered.extend(members);
         }
     }

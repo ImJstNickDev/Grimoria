@@ -41,6 +41,8 @@
     deadline = $state(saved?.deadline ?? ''),
     adjustment = $state(saved?.adjustment ?? 0),
     notice = $state(saved?.notice ?? defaultNotice());
+  let helpTask = $state(saved?.helpTask ?? '');
+  let helpTool = $state(saved?.helpTool ?? '');
   let attackTarget = $state<AttackTarget | undefined>(saved?.attackTarget);
   let attackCircumstances = $state<AttackCircumstances>(saved?.attackCircumstances ?? {});
   let rolls = $state<Roll[]>([]),
@@ -67,6 +69,8 @@
         publicDc,
         deadline,
         adjustment,
+        helpTask,
+        helpTool,
         attackTarget: $state.snapshot(attackTarget),
         attackCircumstances: $state.snapshot(attackCircumstances),
         notice: $state.snapshot(notice),
@@ -138,6 +142,8 @@
         mode,
         dc: kind === 'attack' ? null : dc ?? null,
         publicDc: kind !== 'attack' && dc != null && publicDc,
+        helpContext: ((kind === 'skill' || kind === 'ability') && helpTask.trim()) ? { kind: 'task', task: helpTask.trim() }
+          : kind === 'custom' && helpTool.trim() ? { kind: 'tool', tool: helpTool.trim() } : undefined,
         attackContext: kind === 'attack' && attackTarget ? { ...attackCircumstances, target: attackTarget } : undefined,
         deadline: deadline ? new Date(deadline).toISOString() : null,
         adjustment,
@@ -150,6 +156,8 @@
       instructions = '';
       targets = [];
       attackTarget = undefined;
+      helpTask = '';
+      helpTool = '';
       attackCircumstances = {};
       cursor = '';
       previous = [];
@@ -219,6 +227,11 @@
               {#each Object.entries(abilityLabels) as [key, title]}<option value={key}>{title}</option>{/each}
             </select>
           </label>
+        {/if}
+        {#if kind === 'skill' || kind === 'ability'}
+          <label>Compito favorito da Aiutare (facoltativo)<input maxlength="140" bind:value={helpTask} /></label>
+        {:else if kind === 'custom'}
+          <label>Strumento usato nella prova (facoltativo)<input maxlength="125" bind:value={helpTool} /></label>
         {/if}
         <label>Titolo della richiesta<input required maxlength="160" bind:value={label} /></label>
         <label>Istruzioni<textarea rows="3" maxlength="4000" bind:value={instructions}></textarea></label>

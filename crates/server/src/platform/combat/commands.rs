@@ -69,6 +69,12 @@ pub(super) async fn apply(
         "closeLegendaryWindow" => {
             detail = turns::close_legendary_window(s, required(p, "windowId")?)?;
         }
+        "grantHelp" => {
+            detail = help::grant(tx, scope, s, p.clone()).await?;
+        }
+        "withdrawHelp" => {
+            detail = help::withdraw(s, p.clone(), scope.actor.is_dm)?;
+        }
         "creatureAction" => {
             detail = creature_actions::apply(tx, scope, s, p.clone()).await?;
         }
@@ -146,6 +152,7 @@ pub(super) async fn apply(
                     }
                 }
                 s.enc.participants.retain(|v| uid(v, "id") != Some(pid));
+                help::remove(&mut s.enc, pid);
             }
             s.enc.unlink(pid);
             if kind == "regroup" {
@@ -272,6 +279,7 @@ pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -
     let context = s.context(scope);
     rules::suspend(tx, &context, &mut s.enc.participants, None).await?;
     initiative::retire(tx, scope.campaign, s).await?;
+    s.enc.help.clear();
     s.enc.legendary_window = None;
     s.enc.phase = Phase::Concluded;
     s.enc.current_row = None;

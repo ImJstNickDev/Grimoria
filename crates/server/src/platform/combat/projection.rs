@@ -124,6 +124,10 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                 }
                 // Used for comparison; replaced by computed economy on reads.
                 item["actionRevision"] = json!(rules::action_revision(p));
+                let benefits = help::view(&s.enc, Some(*pid));
+                if !benefits.is_empty() {
+                    item["help"] = json!(benefits);
+                }
             }
             if !pc {
                 if let Some(h) = health(p) {
@@ -172,12 +176,27 @@ pub(super) async fn notify(
         },
     )
     .await?;
+    let global_help = |s: Option<&Stored>| s.map(|s| help::view(&s.enc, None)).unwrap_or_default();
+    if global_help(before) != global_help(after) {
+        events::changed_for_dms(tx, campaign, "narrative.rolls").await?;
+    }
     let empty = BTreeMap::new();
     for v in viewers(tx, campaign).await? {
         let a = before.map(|s| player(s, &v, &empty)).unwrap_or(Value::Null);
         let b = after.map(|s| player(s, &v, &empty)).unwrap_or(Value::Null);
         if a != b {
             events::changed_for(tx, campaign, v.account, "combat.changed").await?;
+        }
+        let authorized_help = |state: &Value| -> Vec<Value> {
+            state["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.get("help").cloned())
+                .collect()
+        };
+        if authorized_help(&a) != authorized_help(&b) {
+            events::changed_for(tx, campaign, v.account, "narrative.rolls").await?;
         }
     }
     Ok(())
@@ -233,6 +252,12 @@ pub(super) async fn read(
             game::effects::suppression::source_views(tx, scope.campaign, scope.actor).await?;
         let mut log = history(tx, scope.campaign, s.enc.id, 0).await?;
         log.truncate(30);
+        let helps = help::view(&s.enc, None);
+        let help_sources = if include_mechanics && s.enc.phase == Phase::Running {
+            help::sources(tx, scope).await?
+        } else {
+            Vec::new()
+        };
         let legendary_ends: Vec<_> = if include_mechanics {
             creature_actions::eligible_ends(&s.enc)?
                 .into_iter()
@@ -250,7 +275,7 @@ pub(super) async fn read(
                 json!({"id":window.id,"participantId":window.participant,"name":member.and_then(|m| m["name"].as_str())})
             });
         return Ok(
-            json!({"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources}),
+            json!({"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources}),
         );
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;

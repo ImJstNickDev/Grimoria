@@ -92,6 +92,10 @@ export type CreatureActionView = {
     actions: { id: string; name: string; cost: number; canUse: boolean }[];
   } | null;
 };
+export type HelpScope = { kind: 'task'; task: string } | { kind: 'skill'; stat: string }
+  | { kind: 'tool'; tool: string } | { kind: 'attack'; target: string };
+export type HelpSource = { entryId: string; releaseId: string; revision: number; name: string; edition: string;
+  rule: { check: 'task' | 'proficientSkillOrTool'; attack: 'selectedAlly' | 'firstAlly' } };
 export type CombatParticipant = {
   id: string;
   name: string;
@@ -119,6 +123,7 @@ export type CombatParticipant = {
   creatureActions?: CreatureActionView;
   summonId?: string;
   magicSuppressedSummon?: string[];
+  help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
 };
@@ -144,6 +149,8 @@ export type Encounter = {
   log?: LogEvent[];
   rollId?: string | null;
   legendaryEnds?: { id: string; name: string }[];
+  helpSources?: HelpSource[];
+  help?: { id: string; helper: string; allies: string[]; scope: HelpScope; secret: boolean }[];
   legendaryWindow?: { id: string; participantId: string; name?: string } | null;
   suppressionSources?: SuppressionSource[];
 };

@@ -24,6 +24,8 @@ use uuid::Uuid;
 
 mod physical_attack;
 
+use super::combat::help::{self, CheckRoll, HelpEncounter, HelpRoll};
+
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route(
@@ -60,6 +62,8 @@ pub(super) struct NewRoll {
     dc: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attack_context: Option<physical_attack::Context>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    help_context: Option<CheckRoll>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end_effect_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +126,8 @@ struct RollStatistics {
     revision: Option<i32>,
     modifier: Option<f64>,
     mode: Option<&'static str>,
+    advantage: bool,
+    disadvantage: bool,
     bonus_dice: Vec<BonusDie>,
     automatic_failure: bool,
 }
@@ -132,6 +138,8 @@ impl RollStatistics {
             revision: None,
             modifier,
             mode: None,
+            advantage: false,
+            disadvantage: false,
             bonus_dice: Vec::new(),
             automatic_failure: false,
         }
@@ -190,6 +198,8 @@ async fn modifier(
         let (advantage, disadvantage) = attack.modes(None)?;
         let mut result = RollStatistics::freeform(Some(f64::from(adjustment)));
         result.mode = effective_mode(requested_mode, advantage, disadvantage);
+        result.advantage = advantage;
+        result.disadvantage = disadvantage;
         return Ok(result);
     };
     let (mut stats, refs) = if builder_enabled {
@@ -247,6 +257,8 @@ async fn modifier(
         revision: Some(revision),
         modifier: value,
         mode: effective_mode(requested_mode, advantage, disadvantage),
+        advantage,
+        disadvantage,
         bonus_dice: CheckScope::for_stat(key)
             .map(|scope| bonus_dice(&state, scope))
             .transpose()?
@@ -288,6 +300,9 @@ pub(super) async fn create_tx(
         return Err(Problem::bad(
             "Verifica titolo, istruzioni, modalità e destinatari del tiro.",
         ));
+    }
+    if let Some(context) = &input.help_context {
+        context.validate(&input.kind)?;
     }
     let key = if input.kind == "attack"
         && input
@@ -333,6 +348,14 @@ pub(super) async fn create_tx(
         return Err(Problem::bad("Destinatario duplicato."));
     }
     let session = game::live_session(tx, campaign).await?;
+    if input.help_context.is_some()
+        && (session.is_none()
+            || input
+                .expected_session_id
+                .is_some_and(|expected| Some(expected) != session))
+    {
+        return Err(help::stale());
+    }
     let attack = if let Some(context) = &input.attack_context {
         let active = session.ok_or_else(physical_attack::stale)?;
         if input
@@ -362,7 +385,9 @@ pub(super) async fn create_tx(
             ));
         }
         Some(DbJson(link))
-    } else if (input.expected_session_id.is_some() && attack.is_none())
+    } else if (input.expected_session_id.is_some()
+        && attack.is_none()
+        && input.help_context.is_none())
         || input.effect_save_window_id.is_some()
     {
         return Err(Problem::bad(
@@ -373,8 +398,8 @@ pub(super) async fn create_tx(
     };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO grimoria.narrative_rolls(id,campaign_id,session_id,author_id,kind,stat,label,instructions,mode,dc,public_dc,adjustment,deadline,attack_context,attack_critical_on_hit)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+        "INSERT INTO grimoria.narrative_rolls(id,campaign_id,session_id,author_id,kind,stat,label,instructions,mode,dc,public_dc,adjustment,deadline,attack_context,attack_critical_on_hit,help_context)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
         .bind(id)
         .bind(campaign)
@@ -391,6 +416,7 @@ pub(super) async fn create_tx(
         .bind(input.deadline)
         .bind(input.attack_context.as_ref().zip(attack.as_ref()).map(|(context, prepared)| DbJson(context.snapshot(prepared))))
         .bind(attack.as_ref().is_some_and(physical_attack::Prepared::critical_on_hit))
+        .bind(input.help_context.as_ref().map(DbJson))
         .execute(&mut **tx)
         .await?;
     let mut recipients = Vec::new();
@@ -419,8 +445,8 @@ pub(super) async fn create_tx(
         )
         .await?;
         sqlx::query(
-        "INSERT INTO grimoria.narrative_roll_targets(campaign_id,roll_id,character_id,account_id,joined_at,name,sheet_revision,modifier,effective_mode,bonus_dice,automatic_failure,effect_save)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+        "INSERT INTO grimoria.narrative_roll_targets(campaign_id,roll_id,character_id,account_id,joined_at,name,sheet_revision,modifier,effective_mode,bonus_dice,automatic_failure,effect_save,base_roll_modes)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
             .bind(campaign)
             .bind(id)
@@ -434,6 +460,7 @@ pub(super) async fn create_tx(
             .bind(DbJson(stats.bonus_dice))
             .bind(stats.automatic_failure)
             .bind(&linked)
+            .bind(DbJson(json!({"advantage":stats.advantage,"disadvantage":stats.disadvantage})))
             .execute(&mut **tx)
             .await?;
         notices::enqueue(
@@ -611,14 +638,17 @@ async fn projected(
                 AND NOT EXISTS (SELECT FROM grimoria.narrative_run_audience p WHERE (p.run_id,p.character_id)=(e.run_id,e.character_id)))))
     ) SELECT jsonb_build_object('id',r.id,'kind',r.kind,'stat',r.stat,'label',r.label,'instructions',r.instructions,'mode',
         CASE WHEN r.attack_context IS NOT NULL AND NOT $3 THEN COALESCE(targets.attack_mode,r.mode) ELSE r.mode END,
-        'publicDc',r.public_dc,'deadline',r.deadline,'createdAt',r.created_at,'sessionId',r.session_id,'adjustment',r.adjustment,'recipients',targets.rows)
+        'publicDc',r.public_dc,'deadline',r.deadline,'createdAt',r.created_at,'sessionId',r.session_id,'adjustment',r.adjustment,'recipients',targets.rows,
+        '_requestMode',r.mode,'_helpContext',r.help_context,'_helpAttack',r.attack_context)
         || CASE WHEN $3 OR r.public_dc THEN jsonb_build_object('dc',r.dc) ELSE '{}'::jsonb END
         || CASE WHEN targets.concentration THEN jsonb_build_object('reason','concentration') ELSE '{}'::jsonb END
         || CASE WHEN $3 AND r.attack_context IS NOT NULL THEN jsonb_build_object('attackContext',r.attack_context-'targetName',
             'attackTargetName',r.attack_context->>'targetName') ELSE '{}'::jsonb END
       FROM grimoria.narrative_rolls r CROSS JOIN LATERAL (
         SELECT jsonb_agg(jsonb_build_object('characterId',t.character_id,'name',t.name,'revision',t.revision,'modifier',t.modifier,
-            'deliveredAt',t.delivered_at,'readAt',t.opened_at,'sheetRevision',t.sheet_revision,'status',t.effective_status,'total',t.total)
+            'deliveredAt',t.delivered_at,'readAt',t.opened_at,'sheetRevision',t.sheet_revision,'status',t.effective_status,'total',t.total,
+            '_helpModes',t.base_roll_modes,'_helpOwner',t.account_id,'_helpJoined',t.joined_at)
+            || CASE WHEN t.help_used IS NOT NULL THEN jsonb_build_object('helpApplied',true) ELSE '{}'::jsonb END
             || CASE WHEN t.effective_mode IS NOT NULL AND ($3 OR r.attack_context IS NULL) THEN jsonb_build_object('mode',t.effective_mode) ELSE '{}'::jsonb END
             || CASE WHEN t.bonus_dice <> '[]'::jsonb THEN jsonb_build_object('bonusDice',t.bonus_dice) ELSE '{}'::jsonb END
             || CASE WHEN t.automatic_failure THEN jsonb_build_object('automaticFailure',true,
@@ -662,6 +692,20 @@ async fn projected(
         .bind(query.answered.unwrap_or(false))
         .fetch_all(&mut **tx)
         .await?;
+    let relevant = items.iter().any(|roll| {
+        roll["recipients"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|p| p["status"] == "pending" && !p["_helpModes"].is_null())
+        })
+    });
+    let help = if relevant {
+        HelpEncounter::load(tx, campaign, false).await?
+    } else {
+        None
+    };
+    for item in &mut items {
+        project_help(item, campaign, actor.is_dm, help.as_ref());
+    }
     let next = if items.len() > limit as usize {
         items.pop();
         items.last().map(|r| r["id"].clone())
@@ -673,6 +717,70 @@ async fn projected(
     }
     Ok(json!({"items":items,"nextCursor":next}))
 }
+fn project_help(item: &mut Value, campaign: Uuid, dm: bool, help: Option<&HelpEncounter>) {
+    fn take(item: &mut Value, field: &str) -> Value {
+        item.as_object_mut()
+            .and_then(|object| object.remove(field))
+            .unwrap_or_default()
+    }
+    let request_mode = take(item, "_requestMode");
+    let mode = request_mode.as_str().unwrap_or("normal");
+    let context = take(item, "_helpContext");
+    let attack = take(item, "_helpAttack");
+    let session = item["sessionId"].as_str().and_then(|id| id.parse().ok());
+    let kind = item["kind"].as_str().unwrap_or("").to_owned();
+    let stat = item["stat"].as_str().map(str::to_owned);
+    let mut attack_mode = None;
+    if let Some(recipients) = item["recipients"].as_array_mut() {
+        for recipient in recipients {
+            let modes = take(recipient, "_helpModes");
+            let owner = take(recipient, "_helpOwner");
+            let joined = take(recipient, "_helpJoined");
+            if recipient["status"] != "pending" || modes.is_null() {
+                continue;
+            }
+            let Some(help) = help else {
+                continue;
+            };
+            let Some(owner) = owner.as_str().and_then(|id| id.parse().ok()) else {
+                continue;
+            };
+            let Some(joined) = joined.as_str().and_then(|value| {
+                OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+            }) else {
+                continue;
+            };
+            let Some(character) = recipient["characterId"]
+                .as_str()
+                .and_then(|id| id.parse().ok())
+            else {
+                continue;
+            };
+            if let Some(id) = help.current(HelpRoll {
+                session,
+                character,
+                epoch: game::membership_epoch(campaign, owner, joined),
+                kind: &kind,
+                stat: stat.as_deref(),
+                check: Some(&context),
+                attack: Some(&attack),
+            }) {
+                recipient["helpId"] = json!(id);
+                let selected =
+                    effective_mode(mode, true, modes["disadvantage"] == true).unwrap_or(mode);
+                if kind == "attack" && !dm {
+                    attack_mode = Some(selected);
+                } else {
+                    recipient["mode"] = json!(selected);
+                }
+            }
+        }
+    }
+    if let Some(selected) = attack_mode {
+        item["mode"] = json!(selected);
+    }
+}
+
 async fn list(
     State(db): State<PgPool>,
     Path(campaign): Path<Uuid>,
@@ -710,6 +818,8 @@ struct Change {
     attack_hit: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attack_critical: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_help_id: Option<Uuid>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -729,6 +839,13 @@ struct LockedTarget {
     attack_critical_on_hit: bool,
     attack_outcome: Option<String>,
     attack_critical_cause: Option<String>,
+    joined_at: OffsetDateTime,
+    roll_kind: String,
+    roll_stat: Option<String>,
+    request_mode: String,
+    help_context: Option<Value>,
+    help_attack: Option<Value>,
+    base_roll_modes: Option<Value>,
 }
 
 async fn change(
@@ -744,14 +861,28 @@ async fn change(
     }
     let concentration = game::concentration::lock_roll(&mut tx, campaign, id, character).await?;
     let encounter = super::combat::lock_roll(&mut tx, campaign, id).await?;
+    let can_consume_help = if matches!(input.action.as_str(), "answer" | "correct") {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM grimoria.narrative_roll_targets t
+            WHERE (t.campaign_id,t.roll_id,t.character_id)=($1,$2,$3) AND t.base_roll_modes IS NOT NULL AND t.status='pending')")
+            .bind(campaign).bind(id).bind(character).fetch_one(&mut *tx).await?
+    } else {
+        false
+    };
+    let mut help = if can_consume_help {
+        HelpEncounter::load(&mut tx, campaign, true).await?
+    } else {
+        None
+    };
     let source = super::narrative::lock_roll_run(&mut tx, campaign, id, character).await?;
     let LockedTarget { owner, status, total, revision, expired, observed_ms, automatic_failure,
         effect_save, effect_save_success, session_id, dc, attack, attack_critical_on_hit,
-        attack_outcome, attack_critical_cause }: LockedTarget=sqlx::query_as(
+        attack_outcome, attack_critical_cause, joined_at, roll_kind, roll_stat, request_mode, help_context, help_attack, base_roll_modes }: LockedTarget=sqlx::query_as(
         "SELECT t.account_id AS owner,t.status,t.total,t.revision,COALESCE(r.deadline<=clock_timestamp(),false) AS expired,
         floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS observed_ms,
         t.automatic_failure,t.effect_save,t.effect_save_success,r.session_id,r.dc,
-        r.attack_context IS NOT NULL AS attack,r.attack_critical_on_hit,t.attack_outcome,t.attack_critical_cause
+        r.attack_context IS NOT NULL AS attack,r.attack_critical_on_hit,t.attack_outcome,t.attack_critical_cause,
+        t.joined_at,r.kind AS roll_kind,r.stat AS roll_stat,r.mode AS request_mode,r.help_context,
+        r.attack_context AS help_attack,t.base_roll_modes
         FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id JOIN grimoria.characters c ON c.id=t.character_id
         WHERE t.campaign_id=$1 AND t.roll_id=$2 AND t.character_id=$3 AND ($4 OR (t.account_id=$5 AND t.joined_at=$6 AND c.status='active' AND c.account_id=$5))
         FOR UPDATE OF t FOR SHARE OF c")
@@ -771,6 +902,11 @@ async fn change(
         "resolveEffectSave" if actor.is_dm && input.total.is_none() => (),
         "resolveAttack" if actor.is_dm && input.total.is_none() && input.attack_hit.is_some() => (),
         _ => return Err(Problem::forbidden()),
+    }
+    if input.expected_help_id.is_some() && !matches!(input.action.as_str(), "answer" | "correct") {
+        return Err(Problem::bad(
+            "L’aiuto si conferma insieme al risultato fisico.",
+        ));
     }
     if input.concentration_outcome.is_some()
         && !(concentration && actor.is_dm && input.action == "correct")
@@ -952,7 +1088,47 @@ async fn change(
     } else {
         "answered"
     };
+    let applied_help =
+        if status == "pending" && matches!(input.action.as_str(), "answer" | "correct") {
+            if let Some(help) = &mut help {
+                help.consume(
+                    &mut tx,
+                    campaign,
+                    &actor,
+                    meta.command_id,
+                    id,
+                    HelpRoll {
+                        session: session_id,
+                        character,
+                        epoch: game::membership_epoch(campaign, owner, joined_at),
+                        kind: &roll_kind,
+                        stat: roll_stat.as_deref(),
+                        check: help_context.as_ref(),
+                        attack: help_attack.as_ref(),
+                    },
+                    input.expected_help_id,
+                )
+                .await?
+            } else if input.expected_help_id.is_some() {
+                return Err(help::stale());
+            } else {
+                None
+            }
+        } else if input.expected_help_id.is_some() {
+            return Err(help::stale());
+        } else {
+            None
+        };
     store_result(&mut tx, campaign, id, character, owner, input.total, next).await?;
+    if let Some(help) = applied_help {
+        let effective = effective_mode(
+            &request_mode,
+            true,
+            base_roll_modes.is_some_and(|value| value["disadvantage"] == true),
+        );
+        sqlx::query("UPDATE grimoria.narrative_roll_targets SET effective_mode=$3,help_used=$4 WHERE roll_id=$1 AND character_id=$2")
+            .bind(id).bind(character).bind(effective).bind(help).execute(&mut *tx).await?;
+    }
     if attack && attack_outcome.is_some() {
         sqlx::query("UPDATE grimoria.narrative_roll_targets SET attack_outcome=NULL,attack_critical_cause=NULL WHERE roll_id=$1 AND character_id=$2")
             .bind(id).bind(character).execute(&mut *tx).await?;

@@ -43,12 +43,12 @@
     error = '';
     status = '';
     const saved = drafts.totals.get(roll.id);
-    if (saved?.active === r.characterId) value = saved.value;
-    drafts.totals.set(roll.id, { active, value });
+    if (saved?.active === r.characterId && saved.helpId === r.helpId) value = saved.value;
+    drafts.totals.set(roll.id, { active, value, helpId: r.helpId });
   }
   function changeValue(n: number | undefined) {
     value = n;
-    drafts.totals.set(roll.id, { active, value });
+    drafts.totals.set(roll.id, { active, value, helpId: roll.recipients.find(r => r.characterId === active)?.helpId });
   }
   function clear() {
     drafts.totals.delete(roll.id);
@@ -58,7 +58,12 @@
   $effect(() => {
     const saved = drafts.totals.get(roll.id);
     active = saved?.active ?? '';
-    value = saved?.value;
+    const recipient = roll.recipients.find(r => r.characterId === saved?.active);
+    if (saved && recipient?.status === 'pending' && saved.helpId !== recipient.helpId) {
+      drafts.totals.set(roll.id, { active: saved.active, helpId: recipient.helpId });
+      value = undefined;
+      status = 'Aiutare è cambiato. Verifica la modalità e inserisci di nuovo il totale.';
+    } else value = saved?.value;
   });
   const write = commandWriter();
   const statName = $derived.by(() => {
@@ -88,6 +93,7 @@
     try {
       await write(campaignId, '/rolls/' + roll.id + '/' + r.characterId, 'PUT', epoch, {
         expectedRevision: r.revision,
+        expectedHelpId: needsTotal && r.status === 'pending' ? r.helpId : undefined,
         action,
         total: needsTotal ? total : undefined,
         concentrationOutcome,
@@ -147,6 +153,7 @@
       {#if isDm}<strong>{r.name}</strong>{/if}
       <p>{states[r.status]}{r.total != null ? ' · Totale ' + r.total : ''}</p>
       {#if roll.recipients.some(person => person.mode)}<small>{advantages[r.mode ?? roll.mode]}</small>{/if}
+      {#if r.helpId || r.helpApplied}<small>{r.helpApplied ? 'Aiuto utilizzato' : 'Aiuto applicabile a questo tiro'}</small>{/if}
       {#if r.concentrationOutcome}<small>{r.concentrationOutcome === 'retained'
         ? 'Concentrazione mantenuta' : 'Concentrazione interrotta'}</small>{/if}
       {#if isDm && r.concentrationTrigger === 'environment'}<small>Evento ambientale</small>{/if}

@@ -137,6 +137,8 @@ pub(super) struct Encounter {
     pub ended_turn_members: BTreeSet<Uuid>,
     #[serde(default)]
     pub legendary_window: Option<super::creature_actions::LegendaryWindow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub help: Vec<super::help::Help>,
     pub rows: Vec<Row>,
     pub participants: Vec<Value>,
     pub discovered: BTreeSet<Uuid>,
@@ -158,6 +160,7 @@ impl Encounter {
             turn_members: vec![],
             ended_turn_members: BTreeSet::new(),
             legendary_window: None,
+            help: Vec::new(),
             rows: vec![],
             participants: vec![],
             discovered: BTreeSet::new(),

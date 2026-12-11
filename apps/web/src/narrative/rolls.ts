@@ -34,6 +34,8 @@ export type RollPerson = {
   bonusDice?: PhysicalDie[];
   automaticFailure?: boolean;
   canResolveAttack?: boolean;
+  helpId?: string;
+  helpApplied?: boolean;
   attackOutcome?: 'miss' | 'hit' | 'critical';
   attackCriticalCause?: 'condition' | 'declared';
   canConfirmAutomaticFailure?: boolean;
