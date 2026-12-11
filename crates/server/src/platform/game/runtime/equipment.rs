@@ -12,6 +12,7 @@ pub(super) mod attunement;
 mod charges;
 pub(super) mod mechanics;
 mod seed;
+pub(super) mod spellbooks;
 pub(super) mod styles;
 #[cfg(test)]
 mod tests;
@@ -204,6 +205,14 @@ pub(in crate::platform) async fn project_owned_items(
     state: &mut Value,
     inventory: &SheetItems,
 ) -> Result<()> {
+    if let Some(preparations) = state
+        .get_mut("restPreparedSpells")
+        .and_then(Value::as_array_mut)
+    {
+        for preparation in preparations.iter_mut().filter_map(Value::as_object_mut) {
+            preparation.remove("itemSources");
+        }
+    }
     if inventory.owned.is_empty() && inventory.seeded.is_empty() {
         return Ok(());
     }

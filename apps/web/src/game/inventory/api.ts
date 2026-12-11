@@ -108,8 +108,15 @@ export type Gear = {
   };
   lastChargeResolution?: { sides: number | null; table: boolean; tableRollTrigger: number | null };
   chargesDisabled?: boolean;
+  spellbookStudy?: {
+    class: EntryRef;
+    className: string;
+    removals: StudySpell[];
+    candidates: StudySpell[];
+  }[];
   warnings?: string[];
 };
+type StudySpell = { reference: EntryRef; name: string; spellLevel: number };
 export type Item = {
   details?: {
     origin: { kind: string; label: string };

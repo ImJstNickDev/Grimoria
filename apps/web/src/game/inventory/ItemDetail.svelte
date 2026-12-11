@@ -1,6 +1,6 @@
 <script lang="ts">
   import { readEntry, authorizedIllustrationUrl, type CatalogDetail } from '../../catalog/api';
-  import { builderError } from '../../builder/api';
+  import { builderError, referenceKey } from '../../builder/api';
   import { resourceName } from '../runtime/pages-model';
   import type { RuntimeFavorite, RuntimeResource } from '../runtime-api';
   import EntryFacts from '../../catalog/EntryFacts.svelte';
@@ -48,6 +48,8 @@
     caps = $derived(view.capabilities);
   const recharge = $derived(gear?.rechargeEvent);
   const lastCharge = $derived(gear?.lastChargeResolution);
+  let studyClass = $state(''), studyRemoved = $state(''), studyPrepared = $state('');
+  const study = $derived(gear?.spellbookStudy?.find((plan) => referenceKey(plan.class) === studyClass) ?? gear?.spellbookStudy?.[0]);
   const requiresTableOutcome = $derived(lastCharge?.table && (!lastCharge.sides || result === lastCharge.tableRollTrigger));
   let mergeId = $state(''),
     name = $state(''),
@@ -79,6 +81,7 @@
   const choices = $derived([
     ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
+    ...(caps.use && study ? [['study', 'Studia il grimorio']] : []),
     ...(caps.use && lastCharge && (!lastCharge.table || view.isDm) ? [['lastCharge', 'Risolvi l’ultima carica']] : []),
     ...(caps.attune && (gear?.attuned || (gear?.requiresAttunement && (gear?.attunementEligible !== false || view.isDm)))
       ? [['attune', gear.attuned ? 'Interrompi sintonia' : 'Sintonizza']]
@@ -150,6 +153,12 @@
         ...(lastCharge.sides && { physicalTotal: result }),
         ...(requiresTableOutcome && { tableOutcome: reason.trim() }),
       };
+    }
+    if (action === 'study' && study && attest) {
+      const removed = study.removals.find((spell) => referenceKey(spell.reference) === studyRemoved);
+      const prepared = study.candidates.find((spell) => referenceKey(spell.reference) === studyPrepared);
+      if (removed && prepared) op = { kind: 'studySpellbook', itemId: item.id,
+        class: study.class, removed: removed.reference, prepared: prepared.reference, studyConfirmed: true };
     }
     if (
       action === 'use' &&
@@ -343,6 +352,9 @@
         reason = '';
         result = undefined;
         occurrence = recharge ? recharge.lastOccurrence + 1 : undefined;
+        attest = false;
+        studyRemoved = '';
+        studyPrepared = '';
         quantity =
           key === 'correct' ? item.quantity : key === 'charges' ? (gear?.charges?.current ?? undefined) : 1;
         maximum = gear?.charges?.maximum;
@@ -422,6 +434,27 @@
     {#if lastCharge.sides}<label>Risultato del tiro fisico (d{lastCharge.sides})<input
       type="number" min="1" max={lastCharge.sides} step="1" bind:value={result} /></label>{/if}
     {#if requiresTableOutcome}<label>Esito deciso al tavolo<textarea rows="2" maxlength="500" bind:value={reason}></textarea></label>{/if}
+  {/if}
+  {#if action === 'study' && study}
+    {#if (gear?.spellbookStudy?.length ?? 0) > 1}
+      <label>Classe<select value={referenceKey(study.class)} onchange={(event) => {
+        studyClass = event.currentTarget.value;
+        studyRemoved = '';
+        studyPrepared = '';
+      }}>
+        {#each gear?.spellbookStudy ?? [] as plan}<option value={referenceKey(plan.class)}>{plan.className}</option>{/each}
+      </select></label>
+    {/if}
+    <label>Incantesimo da sostituire<select bind:value={studyRemoved}>
+      <option value="">Scegli un incantesimo preparato</option>
+      {#each study.removals as spell}<option value={referenceKey(spell.reference)}>{spell.name}</option>{/each}
+    </select></label>
+    <label>Incantesimo dal grimorio<select bind:value={studyPrepared}>
+      <option value="">Scegli una magia da preparare</option>
+      {#each study.candidates as spell}<option value={referenceKey(spell.reference)}>{spell.name}</option>{/each}
+    </select></label>
+    <label class="inv-check"><input type="checkbox" bind:checked={attest} />Ho impugnato e studiato il grimorio per un minuto.</label>
+    <p>La sostituzione consuma una carica dell’esemplare.</p>
   {/if}
   {#if view.isDm && ['attune', 'equip'].includes(action)}<label class="inv-check"
       ><input type="checkbox" bind:checked={exception} />Applica un’eccezione del Dungeon Master</label

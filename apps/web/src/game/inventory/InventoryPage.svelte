@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { builderError, referenceKey } from '../../builder/api';
+  import { builderError, referenceKey, type EntryRef } from '../../builder/api';
   import { latestRequest } from '../../campaigns/view';
   import { errorStatus } from '../../campaigns/api';
   import { ApiError } from '../../ui/api';
@@ -257,6 +257,7 @@
     correctCharges: 'Correzione delle cariche',
     rechargeItem: 'Ricarica dell’esemplare',
     resolveLastCharge: 'Esito dell’ultima carica',
+    studySpellbook: 'Studio del grimorio',
     dropCoins: 'Deposito delle monete',
     saveDefinition: 'Salvataggio nel Compendium',
   };
@@ -491,6 +492,10 @@
         {@const change = confirmed.preview.changes?.[0]?.after}
         {@const itemChange = change?._dmDetails ?? change}
         {@const lastCharge = itemChange?.lastCharge ?? itemChange?.charges?.lastCharge}
+        {@const op = confirmed.intent.operation}
+        {@const studyPlan = op.kind === 'studySpellbook' ? confirmed.item?.gear?.spellbookStudy?.find(
+          (plan) => referenceKey(plan.class) === referenceKey(op.class as EntryRef)
+        ) : undefined}
         <div class="inv-review" aria-live="polite">
           <h3>{operationLabel(confirmed.intent.operation.kind)}</h3>
           {#if confirmed.preview.before && confirmed.preview.after}
@@ -557,6 +562,17 @@
             <div class="inv-fact"><span>Cariche dopo la ricarica</span><strong>
               {itemChange.charges.current} / {itemChange.charges.maximum}
             </strong></div>
+          {/if}
+          {#if studyPlan}
+            <div class="inv-fact"><span>Sostituisci</span><strong>{studyPlan.removals.find(
+              (spell) => referenceKey(spell.reference) === referenceKey(op.removed as EntryRef)
+            )?.name}</strong></div>
+            <div class="inv-fact"><span>Prepara</span><strong>{studyPlan.candidates.find(
+              (spell) => referenceKey(spell.reference) === referenceKey(op.prepared as EntryRef)
+            )?.name}</strong></div>
+            {#if itemChange?.charges}<div class="inv-fact"><span>Cariche dopo lo studio</span><strong>
+              {itemChange.charges.current} / {itemChange.charges.maximum}
+            </strong></div>{/if}
           {/if}
           {#if lastCharge && lastChargeLabels[lastCharge]}
             <div class="inv-fact"><span>Ultima carica</span><strong>{lastChargeLabels[lastCharge]}</strong></div>

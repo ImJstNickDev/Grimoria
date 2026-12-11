@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use grimoria_compendium::builder::{EntryRef, preparation_options_with_modifier};
+use grimoria_compendium::builder::{EntryRef, preparation_options_with_modifier, preparation_rank};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -23,6 +23,27 @@ pub(in crate::platform) struct Spell {
     pub name: String,
     pub level: u8,
     pub release: Uuid,
+}
+
+pub(in crate::platform) async fn study_ranks(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    classes: &BTreeMap<EntryRef, u8>,
+) -> Result<BTreeMap<EntryRef, u8>> {
+    if classes.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let entries = catalog::with_pins(tx, campaign, account, false, character)
+        .await?
+        .entries();
+    Ok(classes
+        .iter()
+        .filter_map(|(class, level)| {
+            Some((class.clone(), preparation_rank(&entries, class, *level)?))
+        })
+        .collect())
 }
 
 pub(in crate::platform) async fn options(

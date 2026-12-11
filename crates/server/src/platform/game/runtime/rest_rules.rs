@@ -34,8 +34,8 @@ pub(super) mod slot_recovery;
 mod sorcery;
 mod traits;
 pub(super) use preparation::{
-    PreparedSpells, prepared_spells, refresh_preparation_choice, tracked_spells,
-    validate_preparation,
+    PreparedSpells, Spell as StudySpell, prepared_spells, refresh_preparation_choice,
+    replace_from_spellbook, study_preparation, study_sources, tracked_spells, validate_preparation,
 };
 pub(super) use traits::portent_count;
 

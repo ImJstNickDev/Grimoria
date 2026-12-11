@@ -1056,3 +1056,6 @@ async fn policy_enrollment_and_session_reauthorize_before_applying_a_command(db:
     assert_eq!(view["wallet"]["gp"], 100);
     assert_eq!(view["ledger"], json!([]));
 }
+
+#[path = "inventory/spellbook.rs"]
+mod spellbook;

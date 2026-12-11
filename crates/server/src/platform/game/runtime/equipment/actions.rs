@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
+use grimoria_compendium::builder::EntryRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
     attunement, attunement_required, charge_rule, charges, healing_formula, is_pearl, mechanics,
-    save_runtime,
+    save_runtime, spellbooks,
 };
 use crate::platform::game::runtime::resources::{self, BalanceChange};
 use crate::platform::{
@@ -63,6 +64,13 @@ pub(in crate::platform::game) enum Operation {
         physical_total: Option<u32>,
         table_outcome: Option<String>,
     },
+    StudySpellbook {
+        item_id: Uuid,
+        class: EntryRef,
+        removed: EntryRef,
+        prepared: EntryRef,
+        study_confirmed: bool,
+    },
 }
 
 impl Operation {
@@ -74,6 +82,7 @@ impl Operation {
             Self::CorrectCharges { .. } => "inventory.item_charges_corrected",
             Self::RechargeItem { .. } => "inventory.item_recharged",
             Self::ResolveLastCharge { .. } => "inventory.item_last_charge_resolved",
+            Self::StudySpellbook { .. } => "inventory.spellbook_studied",
         }
     }
 
@@ -84,7 +93,8 @@ impl Operation {
             Self::UseItem { .. }
             | Self::CorrectCharges { .. }
             | Self::RechargeItem { .. }
-            | Self::ResolveLastCharge { .. } => InventoryAction::Use,
+            | Self::ResolveLastCharge { .. }
+            | Self::StudySpellbook { .. } => InventoryAction::Use,
         }
     }
 
@@ -95,7 +105,8 @@ impl Operation {
             | Self::UseItem { item_id, .. }
             | Self::CorrectCharges { item_id, .. }
             | Self::RechargeItem { item_id, .. }
-            | Self::ResolveLastCharge { item_id, .. } => *item_id,
+            | Self::ResolveLastCharge { item_id, .. }
+            | Self::StudySpellbook { item_id, .. } => *item_id,
         }
     }
 }
@@ -299,6 +310,11 @@ async fn item_view(
     let reconciliation = charges && item.runtime["chargeReconciliationRequired"] == true;
     let rule = charge_rule(&item.definition);
     let blocked = charges::blocked(item);
+    let study = if charges && eligible {
+        spellbooks::view(tx, campaign, actor, sheet, item).await?
+    } else {
+        Vec::new()
+    };
     let armor = match mechanics::kind(&item.definition) {
         Some("armor" | "shield") => {
             let data = mechanics::base_data(&item.definition);
@@ -316,7 +332,7 @@ async fn item_view(
     Ok(json!({
         "weapon":weapon,"armor":armor,
         "kind":mechanics::kind(&item.definition),
-        "canEquip":mechanics::can_equip(&item.definition), "equipped":item.runtime["equipped"] == true,
+        "canEquip":can_equip(item), "equipped":item.runtime["equipped"] == true,
         "requiresAttunement":attunes, "attuned":item.runtime["attuned"] == true,
         "requiresConfirmation":confirmation, "attunementRequirement":requirement,
         "attunementEligible":eligible,
@@ -325,6 +341,7 @@ async fn item_view(
         "recharge":if charges { rule["recharge"].clone() } else { Value::Null },
         "rechargeEvent":if charges { charges::recovery_view(item) } else { None },
         "lastChargeResolution":if charges { charges::pending_view(item) } else { None },
+        "spellbookStudy":study,
         "chargesDisabled":charges && item.runtime["chargeDisabled"] == true,
         "chargeReconciliationRequired":reconciliation,
         "magicallySuppressed":magically_suppressed,
@@ -334,6 +351,10 @@ async fn item_view(
         "healingRoll":healing_formula(&item.definition),
         "restoresSpellSlot":is_pearl(&item.definition) && charges,
     }))
+}
+
+fn can_equip(item: &Item) -> bool {
+    mechanics::can_equip(&item.definition) || spellbooks::declared(&item.definition)
 }
 
 pub(in crate::platform::game) async fn apply(
@@ -360,7 +381,7 @@ pub(in crate::platform::game) async fn apply(
             ..
         } => {
             let exception = authorized_reason(actor, override_reason.as_deref())?;
-            if equipped && exception.is_none() && !mechanics::can_equip(&item.definition) {
+            if equipped && exception.is_none() && !can_equip(item) {
                 return Err(Problem::bad(
                     "Questo oggetto non dispone di una modalità di equipaggiamento.",
                 ));
@@ -568,6 +589,28 @@ pub(in crate::platform::game) async fn apply(
             )
             .await
         }
+        Operation::StudySpellbook {
+            ref class,
+            ref removed,
+            ref prepared,
+            study_confirmed,
+            ..
+        } => {
+            spellbooks::study(
+                tx,
+                campaign,
+                actor,
+                sheet,
+                item,
+                spellbooks::StudySelection {
+                    class,
+                    removed,
+                    prepared,
+                    confirmed: study_confirmed,
+                },
+            )
+            .await
+        }
         Operation::UseItem {
             amount,
             healing_roll,
@@ -596,6 +639,7 @@ pub(in crate::platform::game) async fn apply(
                     | Operation::UseItem { .. }
                     | Operation::RechargeItem { .. }
                     | Operation::ResolveLastCharge { .. }
+                    | Operation::StudySpellbook { .. }
             ) && !visible(tx, campaign, &owner, item, Field::Charges).await?);
         if hidden {
             return Ok((

@@ -335,6 +335,14 @@ async fn view(
         &permissions.runtime,
     )
     .await?;
+    let attuned_books = equipment::spellbooks::attuned_sources(
+        &mut tx,
+        campaign,
+        &actor,
+        &sheet,
+        inventory.owned(),
+    )
+    .await?;
     let view = View {
         revision: sheet.revision,
         membership_epoch: actor.membership_epoch,
@@ -360,7 +368,7 @@ async fn view(
         } else {
             Vec::new()
         },
-        prepared_spells: rest_rules::prepared_spells(&sheet, &references),
+        prepared_spells: rest_rules::prepared_spells(&sheet, &references, &attuned_books),
         temporary_proficiencies: rest_rules::rest_choice::temporary_training(
             &sheet.state,
             &sheet.report,

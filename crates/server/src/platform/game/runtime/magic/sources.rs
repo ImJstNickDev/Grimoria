@@ -20,7 +20,7 @@ fn armor_allows_casting(training: &[(&str, Option<bool>)], edition: Edition) -> 
 /// overrides only the initial preparation of its own class.
 fn spell_access(
     sheet: &LockedSheet,
-    pins: &[SheetReference],
+    prepared_spells: &[rest_rules::PreparedSpells],
     source: &EntryRef,
     spell: &EntryRef,
 ) -> Access {
@@ -32,7 +32,7 @@ fn spell_access(
         resources::read_reference(&row["class"]).as_ref() == Some(source)
             && resources::read_reference(&row["entry"]).as_ref() == Some(spell)
     });
-    let prepared = rest_rules::prepared_spells(sheet, pins)
+    let prepared = prepared_spells
         .iter()
         .find(|saved| &saved.class == source)
         .map_or_else(
@@ -162,6 +162,14 @@ pub(super) async fn nonitem_casting(
     pools: &[resources::Pool],
 ) -> Result<NonItemCasting> {
     let mut result = NonItemCasting::default();
+    let attuned_books = if rest_rules::study_sources(sheet).is_empty() {
+        BTreeSet::new()
+    } else {
+        let inventory = equipment::sheet_items(tx, campaign, sheet.character_id).await?;
+        equipment::spellbooks::attuned_sources(tx, campaign, actor, sheet, inventory.owned())
+            .await?
+    };
+    let prepared = rest_rules::prepared_spells(sheet, pins, &attuned_books);
     let sources = casting_sources(sheet, pins);
     for row in casting_policies(tx, &sources).await? {
         let Some(pin) = sources
@@ -175,7 +183,12 @@ pub(super) async fn nonitem_casting(
             continue;
         };
         for spell in pins.iter().filter(|pin| pin.kind == "spell") {
-            let access = spell_access(sheet, pins, &source, &resources::entry_reference(spell));
+            let access = spell_access(
+                sheet,
+                &prepared,
+                &source,
+                &resources::entry_reference(spell),
+            );
             if (access.known || access.prepared)
                 && spell.spell_level.is_some_and(|level| {
                     level == 0
@@ -265,6 +278,10 @@ pub(super) async fn options(
     )
     .await?;
     let inventory = equipment::sheet_items(tx, campaign, sheet.character_id).await?;
+    let attuned_books =
+        equipment::spellbooks::attuned_sources(tx, campaign, actor, sheet, inventory.owned())
+            .await?;
+    let prepared = rest_rules::prepared_spells(sheet, &pins, &attuned_books);
     let pools = resources::visible_pools(&sheet.state, &sheet.report, &pins);
     let alternative =
         alternatives::available(tx, campaign, actor, sheet, &pins, &inventory, &pools).await?;
@@ -373,7 +390,7 @@ pub(super) async fn options(
         let policy: CastPolicy = serde_json::from_value(row.policy)
             .map_err(|_| Problem::conflict("Le modalità della fonte non sono interpretabili."))?;
         let source = resources::entry_reference(src);
-        let access = spell_access(sheet, &pins, &source, spell);
+        let access = spell_access(sheet, &prepared, &source, spell);
         if !access.known && !access.book && !access.prepared {
             continue;
         }

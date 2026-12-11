@@ -232,6 +232,19 @@ pub struct PreparationOptions<'a> {
     pub candidates: Vec<(&'a CatalogEntry, u8)>,
 }
 
+/// A separate spellbook can widen the list but keeps the class's own slot ceiling.
+pub fn preparation_rank(entries: &[CatalogEntry], class: &EntryRef, level: u8) -> Option<u8> {
+    let catalog = Catalog::new(entries);
+    let owner = catalog.get(class)?;
+    u8::try_from(spell_ceiling(
+        &catalog,
+        owner,
+        &owner.data["spellcasting"],
+        level,
+    ))
+    .ok()
+}
+
 pub(super) fn formula_capacity(
     catalog: &Catalog<'_>,
     owner: &CatalogEntry,

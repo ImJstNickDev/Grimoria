@@ -17,7 +17,7 @@ mod shop;
 mod stats;
 
 pub use dynamic_choices::{
-    PreparationOptions, preparation_options, preparation_options_with_modifier,
+    PreparationOptions, preparation_options, preparation_options_with_modifier, preparation_rank,
 };
 pub use mechanics::{Ability, Modifier, ModifierOperation, Prerequisite, Target};
 pub use origin::guided_background_issue;
