@@ -1027,11 +1027,7 @@ impl Operation {
     pub(in crate::platform) fn record_attack_source(&mut self, source: AttackSource) {
         if let Self::Damage { provenance, .. } = self {
             provenance
-                .get_or_insert(DamageProvenance {
-                    attack_source: None,
-                    magical: None,
-                    held_shield: None,
-                })
+                .get_or_insert_with(DamageProvenance::default)
                 .attack_source = Some(source);
         }
     }
