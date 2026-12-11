@@ -1,4 +1,5 @@
 use super::{
+    magic_suppression::{cast_field, effect_command, fight_command},
     qualified::{Catalog, reference},
     *,
 };
@@ -45,6 +46,26 @@ async fn creature_temporary_form_reverts_before_resolving_the_original_mythic_ph
     exercise(db, "formTemporary", "mythicTemporary").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn suppressed_classic_form_keeps_both_hit_point_reserves(db: PgPool) {
+    exercise(db, "formWithOverflow", "suppressedClassic").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn suppressed_temporary_form_honors_damage_replacement_and_concentration_end(db: PgPool) {
+    exercise(db, "formTemporary", "suppressedTemporary").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn suppressed_creature_form_swaps_its_block_and_hit_points_without_replacing_the_instance(
+    db: PgPool,
+) {
+    exercise(db, "formWithOverflow", "suppressedCreature").await;
+}
+
 fn mythic_profile(block: &mut Value, phase: &str, restored_hp: u32) {
     block["traits"] = json!([{"name":phase}]);
     block["actions"] = json!([{"name":"Scintilla"},{"name":"Lampo"}]);
@@ -71,13 +92,17 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let creature = Uuid::new_v4();
     let encounter = Uuid::new_v4();
     let has_mythic = matches!(ending, "mythicClassic" | "mythicTemporary");
-    let creature_target = ending == "creature" || has_mythic;
+    let creature_target = matches!(ending, "creature" | "suppressedCreature") || has_mythic;
     let mut retained = vec!["alignment", "personality"];
     if hit_points == "formTemporary" {
         retained.extend(["creatureType", "hitDice"]);
     }
 
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
+    let mut field = None;
+    if ending.starts_with("suppressed") {
+        field = Some(start_suppressor(&db, &table, &catalog, class, &cl).await);
+    }
     catalog.entry(&db,spell,"spell",1,json!({
         "level":1,"castingTime":{"amount":1,"unit":"action"},"school":"transmutation",
         "components":{},"duration":{"kind":"timed","amount":1,"unit":"minute"},
@@ -303,6 +328,23 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         check_mythic_creature(&db, &table, encounter, creature, hit_points).await;
         return;
     }
+    if let Some((source, field_caster)) = field {
+        if creature_target {
+            check_suppressed_creature(&table, creature, &applied["effectId"], &source).await;
+        } else {
+            check_suppressed_character(
+                &table,
+                recipient,
+                caster,
+                field_caster,
+                &applied["effectId"],
+                &source,
+                hit_points,
+            )
+            .await;
+        }
+        return;
+    }
     if creature_target {
         let (status, combat) = table.request(&table.dm, Method::GET, "/combat", None).await;
         assert_eq!(status, 200, "{combat}");
@@ -411,6 +453,175 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(finished["effects"][0]["id"], original_effect.to_string());
     let (_, status) = table.request(&table.other, Method::GET, &hp, None).await;
     assert_eq!(status["hitPoints"], expected);
+}
+
+async fn start_suppressor(
+    db: &PgPool,
+    table: &Table,
+    catalog: &Catalog,
+    class: &str,
+    class_ref: &Value,
+) -> (Value, Uuid) {
+    let caster = table.character(db, &table.dm, 18).await;
+    let entry = "spell.phb-2024.fixture-suppression";
+    let reference = reference(entry, 1);
+    catalog.entry(db,entry,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"self"},"components":{"verbal":true},"duration":{"kind":"timed","amount":1,"unit":"hour"},"concentration":true,
+        "magicSuppression":{"ongoingEffects":"spell","artifactOrDeityExemption":"spell",
+            "blocksMagicAction":true,"suppressesSummons":false}}),true).await;
+    for pinned in [class, entry] {
+        catalog.pin(db, table, caster, pinned, 1).await;
+    }
+    let slot = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+        .bind(caster).bind(json!({"classes":[class_ref]}))
+        .bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[reference]}}))
+        .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]})).execute(db).await.unwrap();
+    (
+        cast_field(table, &table.dm, caster, &reference, class_ref, slot, false).await,
+        caster,
+    )
+}
+
+fn damage(amount: u32) -> Value {
+    json!({"kind":"damage","basis":"final","parts":[{"type":"generic","amount":amount}]})
+}
+
+fn effect_target(effect: &Value) -> Value {
+    json!({"kind":"effect","effectId":effect,"origin":"ordinarySpell"})
+}
+
+async fn read_dm(table: &Table, path: &str) -> Value {
+    let (status, view) = table.request(&table.dm, Method::GET, path, None).await;
+    assert_eq!(status, 200, "{view}");
+    view
+}
+
+async fn check_suppressed_character(
+    table: &Table,
+    character: Uuid,
+    caster: Uuid,
+    field_caster: Uuid,
+    effect: &Value,
+    source: &Value,
+    health: &str,
+) {
+    let classic = health == "formWithOverflow";
+    let effects = format!("/characters/{character}/effects");
+    let hp = format!("/characters/{character}/hp");
+    let suppress = |enabled| {
+        json!({"kind":"setSuppression","sourceId":source,
+        "target":effect_target(effect),"enabled":enabled})
+    };
+
+    effect_command(table, &hp, damage(3)).await;
+    assert_eq!(
+        read_dm(table, &hp).await["hitPoints"],
+        if classic {
+            json!({"current":7,"maximum":8,"temporary":0})
+        } else {
+            json!({"current":12,"maximum":24,"temporary":5})
+        }
+    );
+    effect_command(table, &effects, suppress(true)).await;
+    let suspended = read_dm(table, &effects).await;
+    assert_eq!(suspended["transformation"]["suppressed"], true);
+    assert_eq!(suspended["transformation"]["effectId"], *effect);
+    assert_eq!(suspended["transformation"]["blocksCasting"], false);
+    assert_eq!(suspended["transformation"]["equipment"], "retained");
+    assert_eq!(
+        read_dm(table, &hp).await["hitPoints"],
+        json!({"current":12,"maximum":24,"temporary":0})
+    );
+    effect_command(table, &hp, damage(2)).await;
+    assert_eq!(read_dm(table, &hp).await["hitPoints"]["current"], 10);
+
+    if classic {
+        effect_command(
+            table,
+            &format!("/characters/{field_caster}/effects"),
+            json!({"kind":"endConcentration","concentrationId":source}),
+        )
+        .await;
+    } else {
+        effect_command(table, &effects, suppress(false)).await;
+    }
+    let resumed = read_dm(table, &effects).await;
+    assert_eq!(resumed["transformation"]["effectId"], *effect);
+    assert_eq!(resumed["transformation"]["blocksCasting"], true);
+    assert!(resumed["transformation"].get("suppressed").is_none());
+    if classic {
+        assert_eq!(
+            read_dm(table, &hp).await["hitPoints"],
+            json!({"current":7,"maximum":8,"temporary":0})
+        );
+        effect_command(table, &hp, damage(8)).await;
+        assert_eq!(
+            read_dm(table, &hp).await["hitPoints"],
+            json!({"current":9,"maximum":24,"temporary":0})
+        );
+    } else {
+        assert_eq!(
+            read_dm(table, &hp).await["hitPoints"],
+            json!({"current":10,"maximum":24,"temporary":5})
+        );
+        effect_command(table, &effects, suppress(true)).await;
+        effect_command(
+            table,
+            &hp,
+            json!({"kind":"grantTemporary","amount":4,"replace":true}),
+        )
+        .await;
+        effect_command(table, &effects, suppress(false)).await;
+        assert_eq!(read_dm(table, &hp).await["hitPoints"]["temporary"], 4);
+        effect_command(table, &effects, suppress(true)).await;
+        let parent = format!("/characters/{caster}/effects");
+        let active = read_dm(table, &parent).await;
+        effect_command(
+            table,
+            &parent,
+            json!({"kind":"endConcentration","concentrationId":active["concentration"]["id"]}),
+        )
+        .await;
+        assert_eq!(
+            read_dm(table, &hp).await["hitPoints"],
+            json!({"current":10,"maximum":24,"temporary":4})
+        );
+    }
+    let reverted = read_dm(table, &effects).await;
+    assert!(reverted["transformation"].is_null());
+    assert_eq!(reverted["effects"].as_array().unwrap().len(), 1);
+}
+
+async fn check_suppressed_creature(table: &Table, creature: Uuid, effect: &Value, source: &Value) {
+    let suppress = |enabled| {
+        json!({"participantId":creature,"sourceId":source,
+        "target":effect_target(effect),"enabled":enabled})
+    };
+    let hurt = |amount| json!({"participantId":creature,"operation":damage(amount)});
+    fight_command(table, "creatureHp", hurt(3)).await;
+    fight_command(table, "magicSuppression", suppress(true)).await;
+    let suspended = &read_dm(table, "/combat").await["active"]["participants"][0];
+    assert_eq!(suspended["id"], creature.to_string());
+    assert_eq!(suspended["hp"], 12);
+    assert_eq!(suspended["armorClass"], 11);
+    assert_eq!(suspended["statBlock"]["type"], "humanoid");
+    assert_eq!(suspended["transformation"]["suppressed"], true);
+    assert!(suspended.get("formOriginalBlock").is_none());
+    fight_command(table, "creatureHp", hurt(2)).await;
+    fight_command(table, "magicSuppression", suppress(false)).await;
+    let resumed = &read_dm(table, "/combat").await["active"]["participants"][0];
+    assert_eq!(resumed["id"], creature.to_string());
+    assert_eq!(resumed["hp"], 7);
+    assert_eq!(resumed["armorClass"], 13);
+    assert_eq!(resumed["statBlock"]["type"], "beast");
+    assert_eq!(resumed["transformation"]["effectId"], *effect);
+    fight_command(table, "creatureHp", hurt(8)).await;
+    let ended = &read_dm(table, "/combat").await["active"]["participants"][0];
+    assert_eq!(ended["id"], creature.to_string());
+    assert_eq!(ended["hp"], 9);
+    assert_eq!(ended["armorClass"], 11);
+    assert!(ended["transformation"].is_null());
 }
 
 async fn saved_creature_state(db: &PgPool, encounter: Uuid) -> Value {

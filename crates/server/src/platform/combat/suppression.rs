@@ -61,6 +61,7 @@ pub(super) async fn apply(
                 return Err(already());
             }
             participant["ruleEffects"] = effects.value();
+            game::transformation::creature::reconcile(participant, false)?;
             Some(effect_id)
         }
         Target::Summon => {
@@ -159,6 +160,7 @@ fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
             let mut effects = Effects::read(Some(raw))?;
             if effects.release_suppression(id) {
                 participant["ruleEffects"] = effects.value();
+                game::transformation::creature::reconcile(participant, false)?;
                 changed = true;
             }
         }

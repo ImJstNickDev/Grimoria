@@ -768,6 +768,11 @@ pub(in crate::platform) fn ability_check_effects(state: &Value, key: &str) -> Re
     Ok((bonus, disadvantage))
 }
 
+pub(super) fn entry_suppressed(row: &Value) -> Result<bool> {
+    let effect: Effect = serde_json::from_value(row.clone()).map_err(|_| Problem::internal())?;
+    Ok(effect.suppressed())
+}
+
 pub(in crate::platform) fn apply_statistics(
     statistics: &mut RuntimeStatistics,
     state: &Value,

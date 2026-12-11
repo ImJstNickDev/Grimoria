@@ -1,7 +1,7 @@
 use super::qualified::{Catalog, reference};
 use super::*;
 
-async fn cast_field(
+pub(super) async fn cast_field(
     table: &Table,
     caster: &Actor,
     character: Uuid,
@@ -92,7 +92,7 @@ fn command(table: &Table, view: &Value, operation: Value) -> Value {
         "expectedSessionId":table.session,"expectedMembershipEpoch":view["membershipEpoch"],"operation":operation})
 }
 
-async fn effect_command(table: &Table, path: &str, operation: Value) -> Value {
+pub(super) async fn effect_command(table: &Table, path: &str, operation: Value) -> Value {
     let view = get(table, &table.dm, path).await;
     let input = command(table, &view, operation);
     let (status, receipt) = table
@@ -108,7 +108,7 @@ async fn effect_command(table: &Table, path: &str, operation: Value) -> Value {
     receipt
 }
 
-async fn fight_command(table: &Table, kind: &str, payload: Value) -> Value {
+pub(super) async fn fight_command(table: &Table, kind: &str, payload: Value) -> Value {
     let view = get(table, &table.dm, "/combat").await;
     let input = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":view["membershipEpoch"],
         "expectedSessionId":view["sessionId"],"expectedRevision":view["active"]["revision"].as_i64().unwrap_or(0),

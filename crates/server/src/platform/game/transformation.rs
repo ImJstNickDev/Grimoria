@@ -17,6 +17,7 @@ use crate::platform::{
 pub(in crate::platform) mod creature;
 pub(in crate::platform::game) mod feature;
 mod statistics;
+mod suppression;
 pub(in crate::platform) use statistics::apply_statistics;
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -225,6 +226,8 @@ pub(super) struct Active {
     profile: Profile,
     original: Option<Reserve>,
     owns_temporary: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suspended: Option<suppression::Suspended>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     worn: BTreeSet<Uuid>,
 }
@@ -240,8 +243,18 @@ impl Active {
             .transpose()
     }
 
+    pub(super) fn effective(value: Option<&Value>) -> Result<Option<Self>> {
+        Ok(Self::read(value)?.filter(|active| !active.suspended()))
+    }
+
+    pub(super) fn suspended(&self) -> bool {
+        self.suspended.is_some()
+    }
+
     fn temporary_exhausted(&self, points: HitPoints) -> bool {
-        self.definition.hit_points == Health::FormTemporary && points.temporary == 0
+        !self.suspended()
+            && self.definition.hit_points == Health::FormTemporary
+            && points.temporary == 0
     }
 
     pub(super) fn view(&self, references: &[SheetReference]) -> Value {
@@ -256,10 +269,13 @@ impl Active {
             "effectId":self.effect_id,
             "hitPoints":self.definition.hit_points,
             "retained":self.definition.retain,
-            "equipment":self.definition.equipment,
-            "blocksCasting":self.definition.blocks_casting,
-            "blocksSpeech":self.definition.blocks_speech,
+            "equipment":if self.suspended() { Gear::Retained } else { self.definition.equipment },
+            "blocksCasting":!self.suspended() && self.definition.blocks_casting,
+            "blocksSpeech":!self.suspended() && self.definition.blocks_speech,
         });
+        if self.suspended() {
+            view["suppressed"] = json!(true);
+        }
         if visible {
             view["form"] = json!(self.form);
         }
@@ -296,7 +312,7 @@ impl Active {
 }
 
 pub(in crate::platform) fn melds_equipment(state: &Value) -> Result<bool> {
-    Ok(Active::read(state.get("transformation"))?
+    Ok(Active::effective(state.get("transformation"))?
         .is_some_and(|active| active.definition.equipment == Gear::Melded))
 }
 
@@ -309,7 +325,7 @@ pub(in crate::platform) fn require_equipment_available(state: &Value) -> Result<
 
 pub(in crate::platform) fn equipment_available(state: &Value, id: Option<Uuid>) -> Result<bool> {
     Ok(
-        Active::read(state.get("transformation"))?.is_none_or(|active| {
+        Active::effective(state.get("transformation"))?.is_none_or(|active| {
             active.definition.equipment == Gear::Retained
                 || active.definition.equipment == Gear::Chosen
                     && id.is_some_and(|id| active.worn.contains(&id))
@@ -324,12 +340,12 @@ pub(in crate::platform) enum CastingForm {
 }
 
 pub(in crate::platform) fn blocks_casting(state: &Value) -> Result<bool> {
-    Ok(Active::read(state.get("transformation"))?
+    Ok(Active::effective(state.get("transformation"))?
         .is_some_and(|active| active.definition.blocks_casting))
 }
 
 pub(in crate::platform) fn casting_form(state: &Value) -> Result<CastingForm> {
-    let Some(active) = Active::read(state.get("transformation"))? else {
+    let Some(active) = Active::effective(state.get("transformation"))? else {
         return Ok(CastingForm::Ordinary);
     };
     if !active.definition.blocks_casting {
@@ -493,6 +509,7 @@ pub(super) async fn start(tx: &mut Tx<'_>, state: &mut Value, start: Start<'_>) 
             profile,
             original: None,
             owns_temporary: false,
+            suspended: None,
             worn: BTreeSet::new(),
         },
         level as f64,
@@ -524,7 +541,7 @@ fn finish(state: &mut Value, active: &Active) {
 }
 
 pub(super) fn reconcile_effects(state: &mut Value, incapacitated: bool) -> Result<Option<Uuid>> {
-    let Some(active) = Active::read(state.get("transformation"))? else {
+    let Some(mut active) = Active::read(state.get("transformation"))? else {
         return Ok(None);
     };
     let id = active.effect_id.to_string();
@@ -533,13 +550,12 @@ pub(super) fn reconcile_effects(state: &mut Value, incapacitated: bool) -> Resul
     let rows = state["effects"]
         .as_array_mut()
         .ok_or_else(Problem::internal)?;
-    let ended = if knocks_out {
+    if knocks_out {
         rows.retain(|row| row["id"] != id);
-        true
-    } else {
-        !rows.iter().any(|row| row["id"] == id)
-    };
-    if !ended {
+    }
+    if let Some(effect) = rows.iter().find(|row| row["id"] == id) {
+        let suppressed = effects::entry_suppressed(effect)?;
+        active.set_suppressed(state, suppressed)?;
         return Ok(None);
     }
     finish(state, &active);
@@ -567,6 +583,17 @@ pub(super) fn after_health(
     let Some(active) = active else {
         return Ok(HealthChange::default());
     };
+    if active.suspended() {
+        let ended = active.definition.hit_points == Health::FormWithOverflow
+            && resolution.after.current == 0
+            || active.definition.ends_on_incapacitated
+                && life.after_hit_points(resolution, critical).state
+                    != grimoria_compendium::hit_points::life::State::Healthy;
+        return Ok(HealthChange {
+            ended,
+            ..HealthChange::default()
+        });
+    }
     let mut next = active.clone();
     if replaces_temporary {
         next.owns_temporary = false;
@@ -622,7 +649,7 @@ pub(super) fn remove_form_effect(rows: &mut Value, active: &Active) -> Result<()
 }
 
 pub(in crate::platform) fn reconcile_recovery(state: &mut Value) -> Result<()> {
-    let Some(active) = Active::read(state.get("transformation"))? else {
+    let Some(active) = Active::effective(state.get("transformation"))? else {
         return Ok(());
     };
     if active.definition.hit_points == Health::FormTemporary && state["hitPoints"]["temporary"] == 0

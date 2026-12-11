@@ -22,9 +22,13 @@ fn write_points(participant: &mut Value, points: &Value) {
 }
 
 fn original_block(participant: &Value) -> &Value {
-    let original = participant
-        .pointer("/formOriginalBlock/statBlock")
-        .unwrap_or(&participant["statBlock"]);
+    let original = if participant.pointer("/transformation/suspended").is_some() {
+        &participant["statBlock"]
+    } else {
+        participant
+            .pointer("/formOriginalBlock/statBlock")
+            .unwrap_or(&participant["statBlock"])
+    };
     original.get("statBlock").unwrap_or(original)
 }
 
@@ -75,6 +79,7 @@ pub(in crate::platform) async fn start(
             profile,
             original: None,
             owns_temporary: false,
+            suspended: None,
             worn: BTreeSet::new(),
         },
         limit,
@@ -84,16 +89,11 @@ pub(in crate::platform) async fn start(
         crate::platform::combat::clear_temporary_duration(participant);
     }
     write_points(participant, &state["hitPoints"]);
-    let action_state = participant
+    participant[ORIGINAL_BLOCK] = body_snapshot(participant);
+    participant
         .as_object_mut()
         .ok_or_else(Problem::internal)?
         .remove(ACTION_STATE);
-    participant[ORIGINAL_BLOCK] = json!({
-        "statBlock":participant["statBlock"],
-        "armorClass":participant["armorClass"],
-        "speedFeet":participant["speedFeet"],
-        "creatureActionState":action_state,
-    });
     participant["armorClass"] = form["armorClass"].clone();
     participant["speedFeet"] = json!(
         form["movement"]
@@ -143,28 +143,69 @@ pub(in crate::platform) fn persist_health_change(
         let active =
             Active::read(participant.get("transformation"))?.ok_or_else(Problem::internal)?;
         remove_form_effect(&mut participant["ruleEffects"], &active)?;
-        restore_block(participant)?;
+        restore_block(participant, active.suspended())?;
     } else if let Some(active) = change.active {
         participant["transformation"] = active;
     }
     Ok(())
 }
 
-fn restore_block(participant: &mut Value) -> Result<()> {
+fn body_snapshot(participant: &Value) -> Value {
+    json!({
+        "statBlock":participant["statBlock"],
+        "armorClass":participant["armorClass"],
+        "speedFeet":participant["speedFeet"],
+        "creatureActionState":participant[ACTION_STATE],
+    })
+}
+
+fn take_body(participant: &mut Value) -> Result<Value> {
+    participant
+        .as_object_mut()
+        .ok_or_else(Problem::internal)?
+        .remove(ORIGINAL_BLOCK)
+        .ok_or_else(Problem::internal)
+}
+
+fn apply_body(participant: &mut Value, body: &Value) -> Result<()> {
     let row = participant.as_object_mut().ok_or_else(Problem::internal)?;
-    let original = row.remove(ORIGINAL_BLOCK).ok_or_else(Problem::internal)?;
     for field in ["statBlock", "armorClass", "speedFeet"] {
-        row.insert(field.into(), original[field].clone());
+        row.insert(field.into(), body[field].clone());
     }
     // Older in-progress forms lack a saved action state. Keep their live balances.
-    if let Some(state) = original.get(ACTION_STATE) {
+    if let Some(state) = body.get(ACTION_STATE) {
         if state.is_null() {
             row.remove(ACTION_STATE);
         } else {
             row.insert(ACTION_STATE.into(), state.clone());
         }
     }
-    row.remove("transformation");
+    Ok(())
+}
+
+fn swap_body(participant: &mut Value) -> Result<()> {
+    let other = take_body(participant)?;
+    let mut current = body_snapshot(participant);
+    if other.get(ACTION_STATE).is_none() {
+        current
+            .as_object_mut()
+            .ok_or_else(Problem::internal)?
+            .remove(ACTION_STATE);
+    }
+    apply_body(participant, &other)?;
+    participant[ORIGINAL_BLOCK] = current;
+    Ok(())
+}
+
+fn restore_block(participant: &mut Value, original_is_current: bool) -> Result<()> {
+    let other = take_body(participant)?;
+    if !original_is_current {
+        apply_body(participant, &other)?;
+    }
+    participant
+        .as_object_mut()
+        .ok_or_else(Problem::internal)?
+        .remove("transformation");
     Ok(())
 }
 
@@ -179,7 +220,7 @@ mod tests {
             "formOriginalBlock":{"statBlock":{},"armorClass":11,"speedFeet":25},
             "transformation":{},"creatureActionState":state,
         });
-        restore_block(&mut participant).unwrap();
+        restore_block(&mut participant, false).unwrap();
         assert_eq!(participant[ACTION_STATE], state);
         assert!(participant.get("transformation").is_none());
     }
@@ -193,13 +234,21 @@ pub(in crate::platform) fn reconcile(participant: &mut Value, dies: bool) -> Res
     if dies {
         remove_form_effect(&mut state["effects"], &active)?;
     }
-    if reconcile_effects(&mut state, false)?.is_none() {
+    let ended = reconcile_effects(&mut state, false)?.is_some();
+    let changed = Active::read(state.get("transformation"))?
+        .is_some_and(|next| next.suspended() != active.suspended());
+    if !ended && !changed {
         return Ok(false);
     }
     write_points(participant, &state["hitPoints"]);
     participant["ruleEffects"] = state["effects"].clone();
-    restore_block(participant)?;
-    Ok(true)
+    if ended {
+        restore_block(participant, active.suspended())?;
+    } else {
+        swap_body(participant)?;
+        participant["transformation"] = state["transformation"].clone();
+    }
+    Ok(ended)
 }
 
 pub(in crate::platform) fn project(participant: &mut Value) -> Result<()> {

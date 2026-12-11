@@ -138,6 +138,7 @@ pub(in crate::platform::game) async fn start(
         profile,
         original: None,
         owns_temporary: false,
+        suspended: None,
         worn: BTreeSet::new(),
     };
     begin_form(

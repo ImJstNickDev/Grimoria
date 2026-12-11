@@ -558,14 +558,18 @@ impl<'a> HpContext<'a> {
                     .bind(self.character.id)
                     .fetch_one(&mut *self.tx)
                     .await?;
-                    let mut qualified = self.transformation.as_ref().map_or_else(
-                        || {
-                            crate::platform::builder::runtime_statistics::damage_defenses(
-                                species, grants,
-                            )
-                        },
-                        Active::defenses,
-                    );
+                    let mut qualified = self
+                        .transformation
+                        .as_ref()
+                        .filter(|form| !form.suspended())
+                        .map_or_else(
+                            || {
+                                crate::platform::builder::runtime_statistics::damage_defenses(
+                                    species, grants,
+                                )
+                            },
+                            Active::defenses,
+                        );
                     qualified.extend(super::effects::damage_defenses(self.state.get("effects"))?);
                     let Operation::Damage { provenance, .. } = operation else {
                         unreachable!()

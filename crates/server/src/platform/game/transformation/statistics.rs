@@ -56,7 +56,7 @@ pub(in crate::platform) fn apply_statistics(
     state: &Value,
 ) -> Result<()> {
     use grimoria_compendium::builder::{ProficiencyRank, QualifiedDefense};
-    let Some(active) = Active::read(state.get("transformation"))? else {
+    let Some(active) = Active::effective(state.get("transformation"))? else {
         return Ok(());
     };
     let profile = &active.profile;
