@@ -21,6 +21,8 @@ try {
   await page.goto(pathToFileURL(fixture).href);
   await page.getByRole('heading', {name: 'Da determinare'}).waitFor({timeout: 3000});
   await page.getByRole('heading', {name: 'Lotti di riesame', exact: true}).waitFor();
+  await page.getByRole('heading', {name: 'Riesame delle fonti operative storiche'}).waitFor();
+  await page.getByText('2 revisioni parziali · 7 ancora da verificare').waitFor();
   assert.match(await page.getByText('Voci accettate nella coda', {exact: true}).locator('..').textContent(), /3\s*\/\s*8/u);
   await page.locator('#snapshot').selectOption({label: 'Atelier precedente'});
   assert.equal(await page.getByRole('heading', {name: 'Lotti di riesame', exact: true}).count(), 0);

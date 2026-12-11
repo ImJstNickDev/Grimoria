@@ -123,3 +123,5 @@ CHROMIUM=/usr/bin/chromium node tests/builder/rules-coverage-dashboard.mjs
 ```
 
 Lo stesso test Chromium genera fotografie sintetiche dei perimetri ignoto, completo e non applicabile. Usa la fixture pubblica per navigare offline. Per rigenerare un HTML sintetico autonomo, eseguire `python scripts/tests/rules_coverage_dashboard_fixture.py dashboard.synthetic.html`. L’opzione `--scale` produce due fotografie sintetiche grandi per ripetere una prova di carico.
+
+Quando la fotografia confronta il lavoro con le fonti operative del censimento precedente, la panoramica mostra quante revisioni sono state riesaminate per tutti i domini, quante sono parziali e quante attendono il controllo. Una voce con una prova pregressa può quindi avere ancora un riesame trasversale aperto. I livelli degli obblighi si leggono separatamente.

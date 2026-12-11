@@ -46,6 +46,8 @@ def snapshots():
                                     "accepted": 1, "partial": 1, "pending": 1,
                                     "entries": {"total": 8, "accepted": 3, "pending": 5}}
 
+        current["historicalReviewProgress"] = {"total": 12, "complete": 3, "partial": 2, "pending": 7}
+
         test.configuration["obligations"] = []
         test.configuration["sourceGaps"] = []
         test.configuration["mechanicalDenominatorKnown"] = True

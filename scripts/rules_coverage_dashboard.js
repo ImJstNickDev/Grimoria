@@ -269,6 +269,19 @@
     });
   }
 
+  function historicalReviewProgress(report) {
+    const progress = report.historicalReviewProgress;
+    if (!progress) return null;
+    const {total, complete, partial, pending} = progress;
+    if (![total, complete, partial, pending].every(n => Number.isSafeInteger(n) && n >= 0)
+      || complete + partial + pending !== total) return null;
+    return section('Riesame delle fonti operative storiche', [
+      graph('Riesame esteso a tutti i domini', complete, total,
+        `${decimal(partial)} revisioni parziali · ${decimal(pending)} ancora da verificare`),
+      small('Le voci di questa coda avevano già un riscontro nel precedente censimento di Magia e Condizioni.'),
+    ]);
+  }
+
   function overview(model) {
     const parity = denominator(model);
     const reviewed = (model.reviewCounts.get('reviewed') ?? 0) + (model.reviewCounts.get('consultative') ?? 0);
@@ -286,7 +299,7 @@
           `${decimal(parity.qualified)} / ${decimal(parity.declared)} obblighi applicabili qualificati nel corpus.`, 'muted'),
       pageLink('Esplora il censimento', 'entities', {}, 'action primary', 'arrow')),
     node('div', {class: 'completeness'},
-      text('h3', 'Riesame del corpus'),
+      text('h3', model.report.historicalReviewProgress ? 'Voci con un riesame registrato' : 'Riesame del corpus'),
       text('p', inventoryKnown ? `${decimal(reviewed)} / ${decimal(model.entityCount)} voci` : 'Riepilogo del riesame assente', 'muted'),
       meter([{value: reviewed, tone: 'reviewed'}], inventoryKnown ? model.entityCount : null, 'Riesame delle voci'),
       small(inventoryKnown && model.entityCount > 0 ? `${formatPercent(fraction(reviewed, model.entityCount))} · ${decimal(model.entityCount - reviewed)} voci da riesaminare` :
@@ -319,6 +332,7 @@
         }))),
       ], pageLink('Obblighi', 'obligations', {}, 'text-action', 'arrow'))),
       batchReviewProgress(model.report),
+      historicalReviewProgress(model.report),
       grid(section('Progresso per dominio', domainRows(model, 6), pageLink('Tutti i domini', 'domains', {}, 'text-action', 'arrow')),
       section('Lacune note', [
         text('p', `${decimal(uncovered)} obblighi con modalità Manuale da coprire.`, 'muted'),
