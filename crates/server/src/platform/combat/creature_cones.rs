@@ -104,15 +104,28 @@ struct Cone {
     creature_entry_id: String,
     creature_revision: i32,
     direction: String,
+    visit: i32,
     sighted: bool,
     eye_open: bool,
     blinded: bool,
 }
 
+impl Cone {
+    fn matches(&self, reference: &Reference) -> bool {
+        reference.release_id == self.creature_release_id
+            && reference.entry_id == self.creature_entry_id
+            && reference.revision == self.creature_revision
+    }
+
+    fn can_orient(&self, visit: i32) -> bool {
+        self.sighted && self.visit != visit
+    }
+}
+
 async fn cones(tx: &mut Tx<'_>, encounter: Uuid) -> Result<Vec<Cone>> {
     Ok(sqlx::query_as(
         "SELECT id,participant_id,creature_release_id,creature_entry_id,creature_revision,
-        direction,sighted,eye_open,blinded FROM grimoria.creature_antimagic_cones
+        direction,visit,sighted,eye_open,blinded FROM grimoria.creature_antimagic_cones
         WHERE encounter_id=$1 AND ended_at IS NULL ORDER BY id",
     )
     .bind(encounter)
@@ -187,19 +200,10 @@ pub(super) async fn command(
                 ));
             }
             let source = reference(member)?.ok_or_else(Problem::missing)?;
-            let name = member["name"]
-                .as_str()
-                .ok_or_else(Problem::internal)?
-                .to_owned();
-            if cones(tx, stored.enc.id)
+            let current = cones(tx, stored.enc.id)
                 .await?
-                .iter()
-                .any(|cone| cone.participant_id == participant_id)
-            {
-                return Err(Problem::conflict(
-                    "Il cono è già orientato in questo turno.",
-                ));
-            }
+                .into_iter()
+                .find(|cone| cone.participant_id == participant_id);
             let sighted_trigger = matches!(profile.trigger, Trigger::SightedTrait { .. });
             let blinded = sighted_trigger && blinded(member)?;
             if sighted_trigger != eye_open.is_some() {
@@ -207,11 +211,41 @@ pub(super) async fn command(
                     "Attesta lo stato dell’occhio per il tratto che lo richiede.",
                 ));
             }
+            if let Some(cone) = current {
+                if !cone.can_orient(visit) || !sighted_trigger || !cone.matches(&source) {
+                    return Err(Problem::conflict(
+                        "Il cono è già orientato in questo turno.",
+                    ));
+                }
+                let eye_open = eye_open.ok_or_else(Problem::internal)?;
+                let changed_area = cone.direction != direction || !eye_open || blinded;
+                sqlx::query(
+                    "UPDATE grimoria.creature_antimagic_cones
+                    SET direction=$2, visit=$3, eye_open=$4, blinded=$5 WHERE id=$1",
+                )
+                .bind(cone.id)
+                .bind(direction)
+                .bind(visit)
+                .bind(eye_open)
+                .bind(blinded)
+                .execute(&mut **tx)
+                .await?;
+                if changed_area {
+                    release(tx, scope, stored, cone.id).await?;
+                }
+                return Ok(
+                    json!({"zoneId":cone.id,"direction":direction,"payment":null,"_dmDetails":true}),
+                );
+            }
             if !sighted_trigger && !creature_actions::can_act(member)? {
                 return Err(Problem::conflict(
                     "La creatura non può spendere l’azione bonus.",
                 ));
             }
+            let name = member["name"]
+                .as_str()
+                .ok_or_else(Problem::internal)?
+                .to_owned();
             let field: (Uuid, String, i32) = sqlx::query_as(
                 "SELECT e.release_id,e.entry_id,e.revision FROM grimoria.catalog_relations r
                  JOIN grimoria.catalog_entries u ON (u.release_id,u.entry_id)=(r.release_id,r.entry_id)
@@ -356,7 +390,8 @@ pub(super) async fn view(
     let sighted = matches!(profile.trigger, Trigger::SightedTrait { .. });
     Ok(Some(
         json!({"name":profile.name(member),"distanceFeet":profile.distance_feet,"sighted":sighted,
-        "canOrient":current.is_none() && active_turn(&stored.enc,participant,stored.enc.frontier),
+        "canOrient":current.as_ref().is_none_or(|cone|cone.can_orient(stored.enc.frontier))
+            && active_turn(&stored.enc,participant,stored.enc.frontier),
         "rays":profile.own_rays.map(|rays|rays.maximum_targets),"visit":stored.enc.frontier,
         "current":current.map(|cone|json!({"id":cone.id,"direction":cone.direction,"eyeOpen":cone.eye_open,"blinded":cone.blinded}))}),
     ))
@@ -370,11 +405,10 @@ pub(super) async fn reconcile(
     for cone in cones(tx, stored.enc.id).await? {
         let member = stored.enc.participant(cone.participant_id).ok();
         let effective = member.map(reference).transpose()?.flatten();
-        if effective.as_ref().is_none_or(|reference| {
-            reference.release_id != cone.creature_release_id
-                || reference.entry_id != cone.creature_entry_id
-                || reference.revision != cone.creature_revision
-        }) || member.is_some_and(|row| row["dead"] == true || !super::suppression::present(row))
+        if effective
+            .as_ref()
+            .is_none_or(|reference| !cone.matches(reference))
+            || member.is_some_and(|row| row["dead"] == true || !super::suppression::present(row))
         {
             end(tx, scope, stored, cone.id).await?;
         } else if cone.sighted
@@ -403,7 +437,7 @@ pub(super) async fn expire_at_start(
     members: &[Uuid],
 ) -> Result<()> {
     for cone in cones(tx, stored.enc.id).await? {
-        if members.contains(&cone.participant_id) {
+        if !cone.sighted && members.contains(&cone.participant_id) {
             end(tx, scope, stored, cone.id).await?;
         }
     }

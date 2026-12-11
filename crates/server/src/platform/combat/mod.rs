@@ -371,42 +371,12 @@ async fn command(
         protocol_version: c.protocol_version,
         command_id: c.command_id,
     };
-    if matches!(
-        c.kind.as_str(),
-        "startTurns"
-            | "nextTurn"
-            | "skipTurn"
-            | "openLegendaryWindow"
-            | "condition"
-            | "remove"
-            | "conclude"
-            | "magicSuppression"
-            | "creatureAntimagic"
-            | "summon"
-            | "summonPhase"
-            | "restoreSummon"
-            | "endParkedSummon"
-            | "dismissSummon"
-            | "expireSummon"
-            | "dispelObjectForm"
-            | "creatureHp"
-            | "creatureAction"
-            | "escapeCreatureWeb"
-            | "escapeCreatureGrapple"
-            | "damageCreatureWeb"
-            | "creatureLife"
-            | "control"
-            | "returnCreature"
-            | "endEffect"
-            | "endCreatureForm"
-            | "resolveCreatureEffectSave"
-            | "resolveHitReaction"
-            | "resolveDamageReaction"
-            | "prepareItemAttackReplacement"
-            | "resolveItemAttackReplacement"
-            | "cleanseItemCondition"
-    ) || creature_focus::is_command(&c.kind)
-    {
+    let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
+    let new = c.kind == "startEncounter";
+    let parked_end = c.kind == "endParkedSummon";
+    // Encounter reconciliation can end a cone and release effects on several sheets.
+    // Acquire the concentration lease before taking the encounter row lock.
+    if !library && !new {
         game::concentration::lock(&mut tx, campaign).await?;
     }
     if matches!(
@@ -424,9 +394,6 @@ async fn command(
     ) {
         game::inventory::lock_campaign(&mut tx, campaign, false).await?;
     }
-    let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
-    let new = c.kind == "startEncounter";
-    let parked_end = c.kind == "endParkedSummon";
     if parked_end && (c.encounter_id.is_some() || c.expected_revision != 0) {
         return Err(Problem::bad(
             "La cessazione dell’evocazione in pausa appartiene alla campagna.",

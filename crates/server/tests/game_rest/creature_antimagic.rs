@@ -116,6 +116,29 @@ async fn qualified_cones_use_their_own_boundaries_and_keep_effect_lifetimes_inde
     let (status, receipt) = send(&table, &input).await;
     assert_eq!(status, 200, "{receipt}");
     assert_eq!(send(&table, &input).await, (StatusCode::OK, receipt));
+    let mut stale = input.clone();
+    stale["commandId"] = json!(Uuid::new_v4());
+    assert_eq!(send(&table, &stale).await.0, StatusCode::CONFLICT);
+
+    let public = get(&table, &table.other, "/combat").await;
+    assert!(public["active"].get("suppressionSources").is_none());
+    assert!(!public.to_string().contains("antimagicCone"));
+    assert!(!public.to_string().contains("Verso il passaggio"));
+    let mut unauthorized = input.clone();
+    unauthorized["commandId"] = json!(Uuid::new_v4());
+    unauthorized["expectedMembershipEpoch"] = public["membershipEpoch"].clone();
+    assert_eq!(
+        table
+            .request(
+                &table.other,
+                Method::POST,
+                "/combat/commands",
+                Some(&unauthorized)
+            )
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     let emitter = creature(&table, "Emettitore").await;
     let modern_zone = emitter["antimagicCone"]["current"]["id"].clone();
     let modern_spent: i64 = sqlx::query_scalar("SELECT COALESCE((p#>>'{ruleEconomy,used,bonusAction}')::bigint,0)
@@ -290,6 +313,45 @@ async fn qualified_cones_use_their_own_boundaries_and_keep_effect_lifetimes_inde
     assert_eq!(view["magicActionBlocked"], false);
     assert!(view.get("suppressionSources").is_none());
     fight_command(&table, "nextTurn", json!({})).await;
+    assert_eq!(
+        get(&table, &table.other, &sheet).await["magicBlocked"],
+        true
+    );
+    let observer = creature(&table, "Osservatore").await;
+    assert_eq!(observer["antimagicCone"]["canOrient"], true);
+    assert_eq!(observer["antimagicCone"]["current"]["id"], classic_zone);
+    fight_command(
+        &table,
+        "creatureAntimagic",
+        orient(&observer, &observer["antimagicCone"]["visit"], Some(true)),
+    )
+    .await;
+    assert_eq!(
+        creature(&table, "Bersaglio").await["antimagicZones"],
+        json!([classic_zone])
+    );
+    assert_eq!(
+        get(&table, &table.other, &sheet).await["magicBlocked"],
+        true
+    );
+
+    for _ in 0..4 {
+        fight_command(&table, "nextTurn", json!({})).await;
+    }
+    let observer = creature(&table, "Osservatore").await;
+    let mut changed = orient(&observer, &observer["antimagicCone"]["visit"], Some(true));
+    changed["direction"] = json!("Verso il fondo della sala");
+    fight_command(&table, "creatureAntimagic", changed).await;
+    assert_eq!(
+        get(&table, &table.other, &sheet).await["magicBlocked"],
+        false
+    );
+    assert_eq!(
+        creature(&table, "Osservatore").await["antimagicCone"]["current"]["id"],
+        classic_zone
+    );
+    effect_command(&table, &sheet, position(&classic_zone)).await;
+    fight_command(&table, "conclude", json!({})).await;
     assert_eq!(
         get(&table, &table.other, &sheet).await["magicBlocked"],
         false
