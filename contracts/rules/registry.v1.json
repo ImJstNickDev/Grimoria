@@ -4,11 +4,16 @@
   "primitives": {
     "trigger": [
       "activate",
-      "effectApplied"
+      "effectApplied",
+      "itemPassive"
     ],
     "predicate": [
       "equippedTag",
       "incapacitated",
+      "itemState",
+      "hpThreshold",
+      "attackWeaponTag",
+      "attackWithSource",
       "all",
       "any",
       "not"
@@ -39,6 +44,15 @@
       ],
       "check.acrobatics": [
         "advantage"
+      ],
+      "weapon.attack": [
+        "add"
+      ],
+      "weapon.damage": [
+        "add"
+      ],
+      "weapon.proficiency": [
+        "grant"
       ]
     },
     "lifecycle": [

@@ -4,6 +4,126 @@
   "title": "Compendium v1 category data",
   "$comment": "Select the definition named by the entry kind. Content IDs used in mechanics always occupy a target property. Distances are in feet. The VTT projection is an explicit allowlist.",
   "$defs": {
+    "help": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "check": {
+          "enum": [
+            "task",
+            "proficientSkillOrTool"
+          ]
+        },
+        "attack": {
+          "enum": [
+            "selectedAlly",
+            "firstAlly"
+          ]
+        },
+        "expires": {
+          "const": "startOfHelperNextTurn"
+        }
+      },
+      "required": [
+        "version",
+        "check",
+        "attack",
+        "expires"
+      ]
+    },
+    "restSong": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "dieFaces": {
+          "enum": [
+            6,
+            8,
+            10,
+            12
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "dieFaces"
+      ]
+    },
+    "transformation": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "hitPoints": {
+          "enum": [
+            "formWithOverflow",
+            "formTemporary",
+            "retain"
+          ]
+        },
+        "retain": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "alignment",
+              "personality",
+              "creatureType",
+              "hitDice",
+              "mentalAbilities",
+              "skillAndSaveProficiencies"
+            ]
+          }
+        },
+        "creatureType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "equipment": {
+          "enum": [
+            "melded",
+            "retained"
+          ]
+        },
+        "blocksCasting": {
+          "type": "boolean"
+        },
+        "blocksSpeech": {
+          "type": "boolean"
+        },
+        "excludesZeroHp": {
+          "type": "boolean"
+        },
+        "excludesShapechangers": {
+          "type": "boolean"
+        },
+        "endsOnIncapacitated": {
+          "type": "boolean"
+        },
+        "targetSave": {
+          "enum": [
+            "failedSave",
+            "willingOrFailedSave"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "hitPoints",
+        "retain",
+        "creatureType",
+        "equipment"
+      ],
+      "additionalProperties": false
+    },
     "slotRecovery": {
       "type": "object",
       "additionalProperties": false,
@@ -1917,6 +2037,7 @@
     "feature": {
       "type": "object",
       "properties": {
+        "restSong": {"$ref":"#/$defs/restSong"},
         "slotRecovery": {
           "$ref": "#/$defs/slotRecovery"
         },
@@ -3498,6 +3619,7 @@
     "spell": {
       "type": "object",
       "properties": {
+        "transformation": {"$ref":"#/$defs/transformation"},
         "magicSuppression": {
           "$ref": "#/$defs/magicSuppression"
         },
@@ -4279,6 +4401,9 @@
             "unknown"
           ]
         },
+        "rules": {
+          "$ref": "#/$defs/ruleDefinition"
+        },
         "attunement": {
           "type": "boolean"
         },
@@ -4758,6 +4883,7 @@
     "action": {
       "type": "object",
       "properties": {
+        "help": {"$ref":"#/$defs/help"},
         "economy": {
           "type": "string",
           "enum": [
@@ -5394,6 +5520,42 @@
         {
           "type": "object",
           "properties": {
+            "op": {"const": "itemState"},
+            "state": {"enum": ["possessed", "equipped", "attuned", "held"]}
+          },
+          "required": ["op", "state"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "hpThreshold"},
+            "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+            "comparison": {"enum": ["below", "atOrBelow"]}
+          },
+          "required": ["op", "percent", "comparison"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "attackWeaponTag"},
+            "tag": {"$ref": "#/$defs/semanticId"}
+          },
+          "required": ["op", "tag"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "attackWithSource"}
+          },
+          "required": ["op"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "op": {
               "const": "incapacitated"
             }
@@ -5499,7 +5661,9 @@
                 "armor.class",
                 "movement.walk",
                 "movement.all",
-                "save.concentration"
+                "save.concentration",
+                "weapon.attack",
+                "weapon.damage"
               ]
             },
             "operation": {
@@ -5530,6 +5694,15 @@
             "stat",
             "operation"
           ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "stat": {"const": "weapon.proficiency"},
+            "operation": {"const": "grant"}
+          },
+          "required": ["stat", "operation"],
           "additionalProperties": false
         }
       ]
@@ -5577,7 +5750,8 @@
         "trigger": {
           "enum": [
             "effectApplied",
-            "activate"
+            "activate",
+            "itemPassive"
           ]
         },
         "cost": {
