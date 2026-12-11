@@ -447,27 +447,32 @@ fn spell_form_reselection_requires_matching_bodies_and_cast_scope() {
     use grimoria_compendium::domain_schema::validate_data;
 
     let mut definition = json!({
-        "range":{"kind":"self"},
+        "level":1,"castingTime":{"amount":1,"unit":"action"},
+        "components":{"verbal":true,"somatic":true},
+        "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed"]},
+        "concentration":true,"range":{"kind":"self"},
         "transformation":{
             "version":1,"hitPoints":"formWithOverflow","retain":[],"equipment":"chosen",
             "criteria":{"forbiddenTypes":["construct","undead"],"seen":true},
             "reselection":{"action":"action","targets":"caster","hitPoints":"capCurrent"}
         }
     });
-    let changes = |doc| validate_data("spell", doc, "/data");
-    assert!(changes(&definition).is_empty());
+    fn valid_spell(doc: &serde_json::Value) -> bool {
+        validate_data("spell", doc, "/data").is_empty()
+    }
+    assert!(valid_spell(&definition));
     assert!(!validate_data("feature", &definition, "/data").is_empty());
     definition["transformation"]["hitPoints"] = json!("retainedTemporary");
-    assert!(!changes(&definition).is_empty());
+    assert!(!valid_spell(&definition));
     definition["transformation"]["reselection"]["hitPoints"] = json!("unchanged");
-    assert!(changes(&definition).is_empty());
+    assert!(valid_spell(&definition));
     definition["transformation"]["criteria"]["forbiddenTypes"] = json!([]);
-    assert!(!changes(&definition).is_empty());
+    assert!(!valid_spell(&definition));
     definition["transformation"]["creatureType"] = json!("beast");
-    assert!(changes(&definition).is_empty());
+    assert!(valid_spell(&definition));
     definition["range"] = json!({"kind":"distance","feet":30});
-    assert!(!changes(&definition).is_empty());
+    assert!(!valid_spell(&definition));
     definition["transformation"]["reselection"]["targets"] = json!("affected");
     definition["transformation"]["targetSave"] = json!("willing");
-    assert!(changes(&definition).is_empty());
+    assert!(valid_spell(&definition));
 }
