@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -94,12 +94,7 @@ impl Context {
     pub(super) fn snapshot(&self, attack: &Prepared) -> Value {
         let mut context = json!(self);
         context["targetName"] = json!(attack.target_name);
-        if self.redirect.is_some()
-            || matches!(
-                self.missile_attraction,
-                Some(item_curse::Attraction::Nearby { .. })
-            )
-        {
+        if self.target != attack.effective_target {
             context["redirectedFrom"] = json!(self.target);
             context["target"] = json!(attack.effective_target);
         }
@@ -123,6 +118,15 @@ impl Context {
     ) -> Result<Prepared> {
         crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
         game::concentration::lock(tx, campaign).await?;
+        if self.weapon_use.is_some()
+            && self
+                .attack_source
+                .is_some_and(|source| source != AttackSource::MeleeWeapon)
+        {
+            return Err(Problem::bad(
+                "La ripartizione dichiarata richiede l’attacco con la sua arma da mischia.",
+            ));
+        }
         if self.attack_source == Some(AttackSource::NotAttack)
             || self.attack_source == Some(AttackSource::RangedWeapon)
                 && self.attack_mode != Some(AttackMode::Ranged)
