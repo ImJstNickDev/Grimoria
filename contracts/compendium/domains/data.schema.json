@@ -4344,6 +4344,22 @@
           "maxItems": 32,
           "uniqueItems": true
         },
+        "sentientCasting": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/sentientSpellCast"}
+        },
+        "sentientControl": {
+          "type": "object",
+          "properties": {
+            "saveDc": {"type": "integer", "minimum": 1, "maximum": 99},
+            "condition": {"$ref": "#/$defs/sentientConditionReference"}
+          },
+          "required": ["saveDc", "condition"],
+          "additionalProperties": false
+        },
         "itemCasting": {
           "type": "array",
           "minItems": 1,
@@ -6497,6 +6513,50 @@
         "addCastingModifier"
       ],
       "additionalProperties": false
+    },
+    "sentientConditionReference": {
+      "type": "object",
+      "properties": {
+        "target": {"type": "string", "pattern": "^condition\\.", "x-target-kinds": ["condition"]}
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    },
+    "sentientSpellCast": {
+      "type": "object",
+      "properties": {
+        "target": {"type": "string", "pattern": "^spell\\.", "x-target-kinds": ["spell"]},
+        "trigger": {"enum": ["turnStart", "afterWielderCast", "whileControllingWielder"]},
+        "audience": {"enum": ["dm", "wielder"]},
+        "concentration": {"type": "boolean"},
+        "oncePerDawn": {"type": "boolean"},
+        "endsAtTurnEnd": {"type": "boolean"},
+        "requiresEquipped": {"type": "boolean"},
+        "condition": {"$ref": "#/$defs/sentientConditionReference"},
+        "instructionWordLimit": {"type": "integer", "minimum": 1, "maximum": 100},
+        "endEvents": {
+          "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true,
+          "items": {"enum": ["instructionCompleted", "damageByCasterOrAlly"]}
+        },
+        "saveDc": {"type": "integer", "minimum": 1, "maximum": 99}
+      },
+      "required": ["target", "trigger", "audience", "concentration"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"trigger": {"const": "turnStart"}}},
+          "then": {"not": {"anyOf": [{"required": ["saveDc"]}, {"required": ["condition"]}]}},
+          "else": {"required": ["saveDc"]}
+        },
+        {
+          "if": {"properties": {"trigger": {"const": "afterWielderCast"}}},
+          "then": {"properties": {"oncePerDawn": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"trigger": {"enum": ["afterWielderCast", "whileControllingWielder"]}}},
+          "then": {"properties": {"endsAtTurnEnd": {"const": false}}}
+        }
+      ]
     },
     "itemSpellCast": {
       "type": "object",
