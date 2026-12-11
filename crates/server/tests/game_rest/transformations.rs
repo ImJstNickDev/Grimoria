@@ -456,7 +456,7 @@ async fn damage_mythic_creature(
         table
             .request(&table.dm, Method::POST, "/combat/commands", Some(&input))
             .await,
-        (200, receipt)
+        (status, receipt)
     );
     let after = saved_creature_state(db, encounter).await;
     assert_eq!(after["id"], creature.to_string());
