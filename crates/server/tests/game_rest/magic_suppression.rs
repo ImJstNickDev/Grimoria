@@ -8,6 +8,7 @@ async fn cast_field(
     spell: &Value,
     class: &Value,
     slot: Uuid,
+    announce: bool,
 ) -> Value {
     let prefix = format!("/characters/{character}/magic");
     let (status, context) = table
@@ -40,8 +41,33 @@ async fn cast_field(
         )
         .await;
     assert_eq!(status, 200, "{ready}");
-    let confirm =
-        command(json!({"kind":"confirm","intentId":ready["intentId"],"intentRevision":1}));
+    let mut revision = context["revision"].clone();
+    let mut intent_revision = json!(1);
+    let focus = if announce {
+        let notice =
+            command(json!({"kind":"announce","intentId":ready["intentId"],"intentRevision":1}));
+        let (status, pending) = table
+            .request(
+                caster,
+                Method::POST,
+                &format!("{prefix}/commands"),
+                Some(&notice),
+            )
+            .await;
+        assert_eq!(status, 200, "{pending}");
+        assert_eq!(pending["status"], "announced");
+        let caster_view = get(table, caster, &format!("/characters/{character}/effects")).await;
+        assert_eq!(caster_view["magicBlocked"], false);
+        revision = pending["revision"].clone();
+        intent_revision = pending["intentRevision"].clone();
+        Some(notice["commandId"].clone())
+    } else {
+        None
+    };
+    let mut confirm = command(
+        json!({"kind":"confirm","intentId":ready["intentId"],"intentRevision":intent_revision}),
+    );
+    confirm["expectedRevision"] = revision;
     let (status, result) = table
         .request(
             caster,
@@ -52,7 +78,7 @@ async fn cast_field(
         .await;
     assert_eq!(status, 200, "{result}");
     assert_eq!(result["status"], "confirmed");
-    confirm["commandId"].clone()
+    focus.unwrap_or_else(|| confirm["commandId"].clone())
 }
 
 async fn get(table: &Table, actor: &Actor, path: &str) -> Value {
@@ -135,7 +161,12 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
             .bind(character).bind(json!({"classes":[class_ref]}))
             .bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[field_ref]}}))
             .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]})).execute(&db).await.unwrap();
-        ids.push(cast_field(&table, actor, character, &field_ref, &class_ref, slot).await);
+        ids.push(
+            cast_field(
+                &table, actor, character, &field_ref, &class_ref, slot, !classic,
+            )
+            .await,
+        );
         let caster_view = get(&table, actor, &format!("/characters/{character}/effects")).await;
         assert_eq!(caster_view["magicBlocked"], true);
         assert_eq!(caster_view["magicActionBlocked"], !classic);
@@ -230,7 +261,7 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
         &table,
         "saveDefinition",
         json!({"title":"Prova soppressione","mode":"public",
-        "creatures":[{"name":"Eco","kind":"enemy","quantity":1,"maxHp":24}]}),
+        "creatures":[{"name":"Eco","kind":"enemy","quantity":1,"maxHp":24,"visibility":{"identity":true,"initiative":true}}]}),
     )
     .await;
     let template_id = template["id"].clone();
@@ -243,7 +274,7 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
             .unwrap()
             .iter()
             .find(|row| row["name"] == name)
-            .unwrap()
+            .unwrap_or_else(|| panic!("Missing {name} in {fight}"))
             .clone()
     };
     let enemy = participant(&fight, "Eco");
@@ -293,4 +324,46 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
     assert_eq!(view["effects"][0]["magicallySuppressed"], false);
     assert_eq!(view["effects"][0]["modifiers"][0]["amount"], 3);
     assert_eq!(view["suppressionSources"][0]["id"], a);
+
+    // Mark the encounter fixture as a summon with the identifier used by its domain.
+    let encounter = fight["active"]["id"]
+        .as_str()
+        .unwrap()
+        .parse::<Uuid>()
+        .unwrap();
+    let enemy_id = enemy["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    sqlx::query("UPDATE grimoria.combat_encounters SET state=jsonb_set(state,'{participants}',(
+        SELECT jsonb_agg(CASE WHEN member_value->>'id'=$2::text THEN member_value || jsonb_build_object('summonId',$2::text) ELSE member_value END ORDER BY pos)
+        FROM jsonb_array_elements(state->'participants') WITH ORDINALITY AS member(member_value,pos))) WHERE id=$1")
+        .bind(encounter).bind(enemy_id).execute(&db).await.unwrap();
+    let present = get(&table, &table.player, "/combat").await;
+    assert_ne!(participant(&present, "Eco")["id"], enemy["id"]);
+    fight_command(
+        &table,
+        "magicSuppression",
+        json!({"participantId":enemy_id,"sourceId":&a,
+        "target":{"kind":"summon"},"enabled":true}),
+    )
+    .await;
+    let absent = get(&table, &table.player, "/combat").await;
+    assert!(
+        !absent["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["name"] == "Eco")
+    );
+    let dm = get(&table, &table.dm, "/combat").await;
+    assert_eq!(participant(&dm, "Eco")["magicSuppressedSummon"], json!([a]));
+    effect_command(
+        &table,
+        &format!("/characters/{caster_a}/effects"),
+        json!({"kind":"endConcentration","concentrationId":&a}),
+    )
+    .await;
+    let again = get(&table, &table.player, "/combat").await;
+    assert_eq!(
+        participant(&again, "Eco")["id"],
+        participant(&present, "Eco")["id"]
+    );
 }
