@@ -6,10 +6,11 @@ fn antimagic_exemption_is_a_spell_area_declaration() {
     let spell = |exemption| {
         json!({"level":9,"castingTime":{"amount":1,"unit":"action"},
         "range":{"kind":"distance","feet":60},"components":{"verbal":true},
-        "duration":{"kind":"timed","amount":10,"unit":"minute"},"concentration":false,
+        "duration":{"kind":"timed","amount":10,"unit":"minute","endsOn":["elapsed"]},"concentration":false,
         "antimagicAreaImmune":exemption})
     };
-    assert!(validate_data("spell", &spell(json!(true)), "/data").is_empty());
+    let issues = validate_data("spell", &spell(json!(true)), "/data");
+    assert!(issues.is_empty(), "{issues:?}");
     for exemption in [
         json!(false),
         json!("ordinarySpell"),
