@@ -1,6 +1,7 @@
 use super::*;
 
 const ORIGINAL_BLOCK: &str = "formOriginalBlock";
+const ACTION_STATE: &str = "creatureActionState";
 
 fn form_state(participant: &Value) -> Value {
     let mut state = json!({
@@ -80,10 +81,15 @@ pub(in crate::platform) async fn start(
         temporary_grant,
     )?;
     write_points(participant, &state["hitPoints"]);
+    let action_state = participant
+        .as_object_mut()
+        .ok_or_else(Problem::internal)?
+        .remove(ACTION_STATE);
     participant[ORIGINAL_BLOCK] = json!({
         "statBlock":participant["statBlock"],
         "armorClass":participant["armorClass"],
         "speedFeet":participant["speedFeet"],
+        "creatureActionState":action_state,
     });
     participant["armorClass"] = form["armorClass"].clone();
     participant["speedFeet"] = json!(
@@ -98,6 +104,14 @@ pub(in crate::platform) async fn start(
     participant["statBlock"] = form;
     participant["transformation"] = state["transformation"].clone();
     Ok(())
+}
+
+pub(in crate::platform) fn temporary_exhausts_form(
+    participant: &Value,
+    resolution: &Resolution,
+) -> Result<bool> {
+    Ok(Active::read(participant.get("transformation"))?
+        .is_some_and(|active| active.temporary_exhausted(resolution.after)))
 }
 
 pub(in crate::platform) fn after_health_change(
@@ -139,8 +153,33 @@ fn restore_block(participant: &mut Value) -> Result<()> {
     for field in ["statBlock", "armorClass", "speedFeet"] {
         row.insert(field.into(), original[field].clone());
     }
+    // Older in-progress forms lack a saved action state. Keep their live balances.
+    if let Some(state) = original.get(ACTION_STATE) {
+        if state.is_null() {
+            row.remove(ACTION_STATE);
+        } else {
+            row.insert(ACTION_STATE.into(), state.clone());
+        }
+    }
     row.remove("transformation");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_transformation_snapshots_keep_unattributed_action_balances() {
+        let state = json!({"phaseUsed":true,"recharge":{"spark":{"spent":1}}});
+        let mut participant = json!({
+            "formOriginalBlock":{"statBlock":{},"armorClass":11,"speedFeet":25},
+            "transformation":{},"creatureActionState":state,
+        });
+        restore_block(&mut participant).unwrap();
+        assert_eq!(participant[ACTION_STATE], state);
+        assert!(participant.get("transformation").is_none());
+    }
 }
 
 pub(in crate::platform) fn reconcile(participant: &mut Value, dies: bool) -> Result<bool> {

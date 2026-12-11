@@ -240,6 +240,10 @@ impl Active {
             .transpose()
     }
 
+    fn temporary_exhausted(&self, points: HitPoints) -> bool {
+        self.definition.hit_points == Health::FormTemporary && points.temporary == 0
+    }
+
     pub(super) fn view(&self, references: &[SheetReference]) -> Value {
         let visible = references.iter().any(|pin| {
             pin.release_id == self.release
@@ -594,8 +598,7 @@ pub(super) fn after_health(
         result.stored_maximum = Some(original.maximum);
         result.life_resolution = Some(life_resolution);
         result.ended = true;
-    } else if active.definition.hit_points == Health::FormTemporary
-        && resolution.after.temporary == 0
+    } else if active.temporary_exhausted(resolution.after)
         || active.definition.ends_on_incapacitated
             && life.after_hit_points(resolution, critical).state
                 != grimoria_compendium::hit_points::life::State::Healthy

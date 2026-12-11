@@ -33,6 +33,29 @@ async fn creature_form_keeps_the_same_participant_and_reverts_with_overflow(db: 
     exercise(db, "formWithOverflow", "creature").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_classic_mythic_phases_keep_separate_body_balances(db: PgPool) {
+    exercise(db, "formWithOverflow", "mythicClassic").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_temporary_form_reverts_before_resolving_the_original_mythic_phase(db: PgPool) {
+    exercise(db, "formTemporary", "mythicTemporary").await;
+}
+
+fn mythic_profile(block: &mut Value, phase: &str, restored_hp: u32) {
+    block["traits"] = json!([{"name":phase}]);
+    block["actions"] = json!([{"name":"Scintilla"},{"name":"Lampo"}]);
+    block["actionEconomy"] = json!({
+        "version":1,"phase":{"traitIndex":0,"restoredHp":restored_hp,
+            "recovery":"shortOrLongRest","recharge":["flash"]},
+        "recharge":[{"id":"spark","section":"actions","index":0,"minimum":5},
+            {"id":"flash","section":"actions","index":1,"minimum":6}]
+    });
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -47,6 +70,12 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let original_effect = Uuid::new_v4();
     let creature = Uuid::new_v4();
     let encounter = Uuid::new_v4();
+    let has_mythic = matches!(ending, "mythicClassic" | "mythicTemporary");
+    let creature_target = ending == "creature" || has_mythic;
+    let mut retained = vec!["alignment", "personality"];
+    if hit_points == "formTemporary" {
+        retained.extend(["creatureType", "hitDice"]);
+    }
 
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
     catalog.entry(&db,spell,"spell",1,json!({
@@ -54,22 +83,26 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         "components":{},"duration":{"kind":"timed","amount":1,"unit":"minute"},
         "concentration":true,"range":{"kind":"touch"},"save":{"ability":"wis","success":"custom"},
         "transformation":{
-            "version":1,"hitPoints":hit_points,"retain":["alignment","personality"],
+            "version":1,"hitPoints":hit_points,"retain":retained,
             "creatureType":"beast","equipment":"melded","blocksSpeech":true,"blocksCasting":true,"targetSave":"failedSave"
         }
     }),true).await;
+    let mut form_block = json!({
+        "type":"beast","challenge":1,"size":"small","armorClass":13,"hitPoints":8,
+        "abilities":{"str":8,"dex":16,"con":12,"int":4,"wis":13,"cha":8},
+        "movement":[{"mode":"walk","feet":45}],"saves":[{"ability":"dex","bonus":5}],
+        "skills":[{"name":"Stealth","bonus":5}]
+    });
+    if has_mythic {
+        mythic_profile(&mut form_block, "Fase della forma", 6);
+    }
     catalog
         .entry(
             &db,
             form,
             "creature",
             1,
-            json!({"statBlock":{
-                "type":"beast","challenge":1,"size":"small","armorClass":13,"hitPoints":8,
-                "abilities":{"str":8,"dex":16,"con":12,"int":4,"wis":13,"cha":8},
-                "movement":[{"mode":"walk","feet":45}],"saves":[{"ability":"dex","bonus":5}],
-                "skills":[{"name":"Stealth","bonus":5}]
-            }}),
+            json!({"statBlock":form_block}),
             true,
         )
         .await;
@@ -147,13 +180,18 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         )
         .await;
     assert_eq!(status, 200, "{opts}");
-    let target = if ending == "creature" {
-        let participant = json!({
+    let target = if creature_target {
+        let mut participant = json!({
             "id":creature,"presentationId":Uuid::new_v4(),"name":"Originale","kind":"enemy",
             "hp":12,"maxHp":24,"temporaryHp":2,"armorClass":11,"speedFeet":30,
-            "statBlock":{"challenge":1,"type":"humanoid","armorClass":11},
+            "statBlock":{"challenge":1,"type":"humanoid","armorClass":11,"hitDice":{"count":3,"sides":8}},
             "ruleEffects":[{"id":original_effect,"name":"Riferimento","description":"","concentration":false}]
         });
+        if has_mythic {
+            mythic_profile(&mut participant["statBlock"], "Fase originale", 17);
+            participant["creatureActionState"] =
+                json!({"recharge":{"spark":{"spent":1},"flash":{"spent":1}}});
+        }
         sqlx::query("INSERT INTO grimoria.combat_encounters (id,campaign_id,session_id,state) VALUES($1,$2,$3,$4)")
             .bind(encounter).bind(table.campaign).bind(table.session).bind(json!({
                 "id":encounter,"title":"Forma della creatura","notes":"","mode":"hidden","phase":"preparation",
@@ -204,7 +242,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(status, 200, "{panel}");
     assert_eq!(panel["requiresForm"], true);
     assert_eq!(panel["requiredOutcome"], "failedSave");
-    let forms = if ending == "creature" {
+    let forms = if creature_target {
         format!("{route}/forms?participantId={creature}&encounterId={encounter}")
     } else {
         format!("{route}/forms?characterId={recipient}")
@@ -223,7 +261,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let mut application = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
         "expectedSessionId":table.session,"expectedMembershipEpoch":panel["membershipEpoch"],"castRevision":cast["intentRevision"],
         "characterId":recipient,"attestedOutcome":"failedSave","transformation":{"form":fr}});
-    if ending == "creature" {
+    if creature_target {
         application.as_object_mut().unwrap().remove("characterId");
         application["participantId"] = json!(creature);
         application["encounterId"] = json!(encounter);
@@ -261,7 +299,11 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             .1,
         applied
     );
-    if ending == "creature" {
+    if has_mythic {
+        check_mythic_creature(&db, &table, encounter, creature, hit_points).await;
+        return;
+    }
+    if creature_target {
         let (status, combat) = table.request(&table.dm, Method::GET, "/combat", None).await;
         assert_eq!(status, 200, "{combat}");
         let target = &combat["active"]["participants"][0];
@@ -369,6 +411,154 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(finished["effects"][0]["id"], original_effect.to_string());
     let (_, status) = table.request(&table.other, Method::GET, &hp, None).await;
     assert_eq!(status["hitPoints"], expected);
+}
+
+async fn saved_creature_state(db: &PgPool, encounter: Uuid) -> Value {
+    sqlx::query_scalar(
+        "SELECT state->'participants'->0 FROM grimoria.combat_encounters WHERE id=$1",
+    )
+    .bind(encounter)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+async fn damage_mythic_creature(
+    db: &PgPool,
+    table: &Table,
+    encounter: Uuid,
+    creature: Uuid,
+    amount: u32,
+    expected_hp: u32,
+    expected_phase: Option<&str>,
+) -> Value {
+    let before = saved_creature_state(db, encounter).await;
+    let (status, combat) = table.request(&table.dm, Method::GET, "/combat", None).await;
+    assert_eq!(status, 200, "{combat}");
+    let mut input = json!({"protocolVersion":1,"encounterId":encounter,
+        "expectedSessionId":table.session,"expectedRevision":combat["active"]["revision"],
+        "expectedMembershipEpoch":combat["membershipEpoch"],"kind":"creatureHp",
+        "payload":{"participantId":creature,"operation":{"kind":"damage","basis":"final",
+            "parts":[{"type":"generic","amount":amount}]}}});
+    let (status, preview) = table
+        .request(&table.dm, Method::POST, "/combat/preview", Some(&input))
+        .await;
+    assert_eq!(status, 200, "{preview}");
+    assert_eq!(preview["resolution"]["after"]["current"], expected_hp);
+    assert_eq!(preview["phase"]["name"].as_str(), expected_phase);
+    assert_eq!(saved_creature_state(db, encounter).await, before);
+    input["commandId"] = json!(Uuid::new_v4());
+    let (status, receipt) = table
+        .request(&table.dm, Method::POST, "/combat/commands", Some(&input))
+        .await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, "/combat/commands", Some(&input))
+            .await,
+        (200, receipt)
+    );
+    let after = saved_creature_state(db, encounter).await;
+    assert_eq!(after["id"], creature.to_string());
+    assert_eq!(after["hp"], expected_hp);
+    after
+}
+
+async fn check_mythic_creature(
+    db: &PgPool,
+    table: &Table,
+    encounter: Uuid,
+    creature: Uuid,
+    hit_points: &str,
+) {
+    let before = saved_creature_state(db, encounter).await;
+    assert_eq!(before["armorClass"], 13);
+    assert_eq!(before["statBlock"]["traits"][0]["name"], "Fase della forma");
+    assert!(before.get("creatureActionState").is_none());
+    let personal = &before["formOriginalBlock"]["creatureActionState"];
+    assert_eq!(personal["recharge"]["spark"]["spent"], 1);
+    assert_eq!(personal["recharge"]["flash"]["spent"], 1);
+    let finishing_damage = if hit_points == "formWithOverflow" {
+        let stayed = damage_mythic_creature(
+            db,
+            table,
+            encounter,
+            creature,
+            10,
+            6,
+            Some("Fase della forma"),
+        )
+        .await;
+        assert_eq!(stayed["statBlock"]["type"], "beast");
+        assert_eq!(stayed["creatureActionState"]["phaseUsed"], true);
+        assert!(stayed["transformation"].is_object());
+        assert_eq!(
+            stayed["formOriginalBlock"]["creatureActionState"],
+            *personal
+        );
+        18
+    } else {
+        assert_eq!(before["hp"], 12);
+        assert_eq!(before["temporaryHp"], 8);
+        assert_eq!(before["statBlock"]["type"], "humanoid");
+        assert_eq!(before["statBlock"]["hitDice"], json!({"count":3,"sides":8}));
+        20
+    };
+    let reverted = damage_mythic_creature(
+        db,
+        table,
+        encounter,
+        creature,
+        finishing_damage,
+        17,
+        Some("Fase originale"),
+    )
+    .await;
+    assert_eq!(reverted["statBlock"]["type"], "humanoid");
+    assert_eq!(reverted["armorClass"], 11);
+    assert_eq!(reverted["temporaryHp"], 0);
+    assert_eq!(reverted["creatureActionState"]["phaseUsed"], true);
+    assert_eq!(
+        reverted["creatureActionState"]["recharge"]["spark"]["spent"],
+        1
+    );
+    assert!(
+        reverted["creatureActionState"]["recharge"]
+            .get("flash")
+            .is_none()
+    );
+    assert!(reverted.get("transformation").is_none());
+    assert_eq!(reverted["ruleEffects"].as_array().unwrap().len(), 1);
+    damage_mythic_creature(db, table, encounter, creature, 17, 0, None).await;
+    for (kind, payload) in [
+        (
+            "creatureAction",
+            json!({"participantId":creature,"operation":"recover","rest":"short"}),
+        ),
+        (
+            "creatureHp",
+            json!({"participantId":creature,"operation":{"kind":"heal","amount":5}}),
+        ),
+    ] {
+        let (_, combat) = table.request(&table.dm, Method::GET, "/combat", None).await;
+        let command = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"encounterId":encounter,
+            "expectedSessionId":table.session,"expectedRevision":combat["active"]["revision"],
+            "expectedMembershipEpoch":combat["membershipEpoch"],"kind":kind,"payload":payload});
+        let (status, receipt) = table
+            .request(&table.dm, Method::POST, "/combat/commands", Some(&command))
+            .await;
+        assert_eq!(status, 200, "{receipt}");
+    }
+    damage_mythic_creature(
+        db,
+        table,
+        encounter,
+        creature,
+        5,
+        17,
+        Some("Fase originale"),
+    )
+    .await;
 }
 
 #[sqlx::test(migrations = false)]

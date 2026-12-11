@@ -282,7 +282,12 @@ fn apply_resolution(
     before: HitPoints,
     resolution: &mut Option<grimoria_compendium::hit_points::Resolution>,
 ) -> Result<(bool, Option<Value>)> {
-    let mut phase = phase_transition(participant, operation, before, resolution)?;
+    let mut phase = None;
+    if let Some(result) = resolution.as_ref()
+        && !creature::temporary_exhausts_form(participant, result)?
+    {
+        phase = phase_transition(participant, operation, before, resolution)?;
+    }
     let Some(result) = resolution else {
         return Ok((false, phase));
     };
@@ -294,10 +299,13 @@ fn apply_resolution(
         .as_ref()
         .map(|original| original.before);
     creature::persist_health_change(participant, result, change)?;
-    if phase.is_none()
-        && let Some(original) = original_before
-    {
-        phase = phase_transition(participant, operation, original, resolution)?;
+    if phase.is_none() && ended {
+        phase = phase_transition(
+            participant,
+            operation,
+            original_before.unwrap_or(before),
+            resolution,
+        )?;
         if let Some(transition) = &phase {
             participant["hp"] = transition["restoredHp"].clone();
         }
