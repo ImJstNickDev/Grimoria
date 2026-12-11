@@ -86,6 +86,14 @@ impl Pool {
             && self.recoverable > 0
     }
 
+    pub(super) fn is_standard_spell_slot(&self, highest_level: u8) -> bool {
+        self.kind == "spellSlot" && self.is_recoverable_spell_slot(highest_level)
+    }
+
+    pub(super) fn recoverable(&self) -> u64 {
+        self.recoverable
+    }
+
     fn slot(&self) -> bool {
         matches!(self.kind.as_str(), "spellSlot" | "pactSlot") && self.slot_level.is_some()
     }

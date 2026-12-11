@@ -28,6 +28,7 @@ pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
 
 mod preparation;
 pub(in crate::platform::game) mod rest_choice;
+pub(super) mod slot_recovery;
 mod sorcery;
 mod traits;
 pub(super) use preparation::{
@@ -77,6 +78,9 @@ pub(super) enum Choice {
         resource_id: Uuid,
         limit: u32,
     },
+    RecoverSpellSlots {
+        plan: slot_recovery::Plan,
+    },
     RecordPortent {
         count: usize,
         source: EntryRef,
@@ -122,6 +126,7 @@ impl Choice {
                 | Self::RecoverHitDice { .. }
                 | Self::SpendHitDice { .. }
                 | Self::RecoverSorceryPoints { .. }
+                | Self::RecoverSpellSlots { .. }
                 | Self::MeditateForKi { .. }
         )
     }
@@ -146,6 +151,7 @@ impl Choice {
                 !classes.is_empty()
             }
             Self::RestChoice { plan } => visible(&plan.source) && visible(&plan.feature),
+            Self::RecoverSpellSlots { plan } => visible(&plan.source),
             Self::AcknowledgePreparation { sources } => {
                 sources.retain(|source| visible(&source.reference));
                 !sources.is_empty()
@@ -196,6 +202,11 @@ pub(super) enum Resolution {
     },
     RecoverSorceryPoints {
         amount: u32,
+    },
+    RecoverSpellSlots {
+        allocations: Vec<DieAllocation>,
+        #[serde(default)]
+        confirmed: bool,
     },
     RecordPortent {
         results: Vec<u8>,
@@ -503,6 +514,7 @@ pub(super) fn begin_attested(
         RestKind::Long => {
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
+            private.slot_recovery_uses.long_rest();
             let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
             let healing_blocked = prevents_healing
                 || (recovery.no_long_rest_healing_or_exhaustion && before.exhaustion.is_some());
@@ -575,6 +587,7 @@ pub(super) fn preview(
         excess_inspiration: private.excess_inspiration.clone(),
         wild_shape_to_slot_used: private.wild_shape_to_slot_used,
         sorcerous_restoration_used: private.sorcerous_restoration_used,
+        slot_recovery_uses: private.slot_recovery_uses.clone(),
         portent: private.portent.clone(),
         favorites: Default::default(),
         action_surge_used: private.action_surge_used,
@@ -700,6 +713,15 @@ pub(super) fn resolve(
                 *limit,
                 amount,
             )?;
+        }
+        (
+            Choice::RecoverSpellSlots { plan },
+            Resolution::RecoverSpellSlots {
+                allocations,
+                confirmed,
+            },
+        ) if kind == RestKind::Short => {
+            slot_recovery::apply(plan, &allocations, confirmed, sheet, private, &pools)?;
         }
         (Choice::RecordPortent { count, source }, Resolution::RecordPortent { results }) => {
             let qualified =

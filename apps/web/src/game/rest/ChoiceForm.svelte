@@ -23,7 +23,7 @@
   }
 </script>
 <section class="choice" aria-labelledby={uid}>
-  <h4 id={uid}>{choice.kind === 'restChoice' ? choice.plan.name : choiceName[choice.kind]}</h4>
+  <h4 id={uid}>{choice.kind === 'restChoice' || choice.kind === 'recoverSpellSlots' ? choice.plan.name : choiceName[choice.kind]}</h4>
   {#if choice.kind === 'spendHitDice'}
     <p>Inserisci le facce dei dadi tirati al tavolo. La cura include il modificatore di Costituzione ({choice.constitutionModifier >= 0 ? '+' : ''}{choice.constitutionModifier}).</p>
     {#each choice.dice as die (die.resourceId)}
@@ -82,6 +82,22 @@
           oninput={event => fields.amount = event.currentTarget.value} />
       </label>
       {#if pointPool && resolution?.kind === 'recoverSorceryPoints'}<p>{pointPool.current}/{pointPool.maximum} → {pointPool.current + resolution.amount}/{pointPool.maximum}</p>{/if}
+    {/if}
+  {:else if choice.kind === 'recoverSpellSlots'}
+    <p>Somma i livelli degli slot da recuperare, fino a {choice.plan.budget}.
+      {choice.plan.cadence === 'gameDay' ? 'Una volta per giorno di gioco.' : 'Una volta per riposo lungo.'}</p>
+    {#each choice.plan.slots as slot (slot.resourceId)}
+      {#if canResolve}
+        <label>Livello {slot.level} · {slot.recoverable} da recuperare
+          <input type="number" min="0" max={Math.min(slot.recoverable, Math.floor(choice.plan.budget / slot.level))}
+            step="1" value={fields[slot.resourceId] ?? ''} disabled={busy}
+            oninput={event => fields[slot.resourceId] = event.currentTarget.value} />
+        </label>
+      {:else}<p>Livello {slot.level} · {slot.recoverable} da recuperare</p>{/if}
+    {/each}
+    {#if canResolve && choice.plan.attestation}
+      <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />
+        {choice.plan.attestation === 'studiedSpellbook' ? 'Ho studiato il libro degli incantesimi' : 'Ho meditato durante il riposo'}</label>
     {/if}
   {:else if choice.kind === 'recordPortent'}
     <p>{sourceLabel(choice.source)} · Tira {choice.count}d20 al tavolo e registra le facce.</p>

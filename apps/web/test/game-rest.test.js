@@ -78,6 +78,22 @@ test('Sorcerous Restoration accepts a positive integer within the remaining enti
   assert.deepEqual(choiceResolution(choice,{amount:'3'}),{kind:'recoverSorceryPoints',amount:3});
 });
 
+test('slot recovery uses the sum of spell levels and requires the declared activity', () => {
+  const choice = {kind:'recoverSpellSlots', plan: {
+    budget:3, attestation:'studiedSpellbook', slots:[
+      {resourceId:'one',level:1,recoverable:2}, {resourceId:'two',level:2,recoverable:2},
+    ],
+  }};
+  assert.equal(choiceResolution(choice,{one:'1',two:'1'}),null);
+  assert.equal(choiceResolution(choice,{one:'2',two:'1'},true),null);
+  assert.equal(choiceResolution(choice,{one:'3'},true),null);
+  assert.deepEqual(choiceResolution(choice,{one:'1',two:'1'},true),{
+    kind:'recoverSpellSlots',confirmed:true,allocations:[
+      {resourceId:'one',amount:1},{resourceId:'two',amount:1},
+    ],
+  });
+});
+
 test('meditation confirmation has no editable balance or die roll', async () => {
   const {choiceResolution} = await import('../src/game/rest/model.ts');
   assert.deepEqual(choiceResolution({kind:'meditateForKi',amount:3,resourceId:'ki'},{amount:'99'}),{kind:'meditateForKi'});

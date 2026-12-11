@@ -72,6 +72,7 @@ struct PrivateState {
     excess_inspiration: Option<InspirationGrant>,
     wild_shape_to_slot_used: bool,
     sorcerous_restoration_used: bool,
+    slot_recovery_uses: rest_rules::slot_recovery::Uses,
     portent: Vec<u8>,
     favorites: BTreeSet<String>,
     action_surge_used: u32,

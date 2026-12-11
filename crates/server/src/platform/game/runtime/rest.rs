@@ -18,7 +18,7 @@ use super::{
     changed_for_character, complete, lock_sheets, policy, read_private, record_event,
     require_enrollment, reserve,
     resources::{self, WILD_RESURGENCE, active_capability},
-    rest_rules::{self, Choice, Outcome, Resolution, RestEdition, RestKind},
+    rest_rules::{self, Choice, Outcome, Resolution, RestEdition, RestKind, slot_recovery},
     save,
 };
 use crate::platform::{
@@ -167,6 +167,8 @@ struct Participant {
     needs_exhaustion_recovery_confirmation: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     exhaustion_recovery_blocked: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    daily_slot_recovery_used: bool,
     short: Vec<Requirement>,
     long: Vec<Requirement>,
 }
@@ -217,6 +219,10 @@ async fn roster(
         let checks = ByKind::new(|kind| requirements(kind, edition, sheet, playable, has_pending));
         let (needs_exhaustion_recovery_confirmation, exhaustion_recovery_blocked) =
             exhaustion::rest_attestations(&sheet.state)?;
+        let daily_slot_recovery_used = read_private(&mut tx, sheet.character_id)
+            .await?
+            .slot_recovery_uses
+            .daily_used();
         participants.push(Participant {
             character_id: sheet.character_id,
             name: candidate.name,
@@ -224,6 +230,7 @@ async fn roster(
             edition,
             needs_exhaustion_recovery_confirmation,
             exhaustion_recovery_blocked,
+            daily_slot_recovery_used,
             short: checks.short,
             long: checks.long,
         });
@@ -275,6 +282,8 @@ struct ParticipantInput {
     override_reason: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     exhaustion_recovery_confirmed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    new_game_day: bool,
 }
 
 #[derive(Serialize)]
@@ -389,6 +398,9 @@ async fn declare(
         // cannot change the effects or reveal a private source to the player.
         let references = owner_references(&mut tx, campaign, sheet).await?;
         let mut private = read_private(&mut tx, sheet.character_id).await?;
+        if selection.new_game_day {
+            private.slot_recovery_uses.new_game_day();
+        }
         let original_items = sheet.state.get("items").cloned();
         let legacy =
             super::equipment::legacy_pool_state(&mut tx, sheet.character_id, &sheet.state).await?;
@@ -425,6 +437,18 @@ async fn declare(
             &mut outcome,
         )
         .await?;
+        if !outcome
+            .pending
+            .iter()
+            .any(|choice| matches!(choice, Choice::ConvertWildShape { .. }))
+        {
+            outcome.pending.extend(
+                slot_recovery::plans(&mut tx, input.kind, sheet, &references, &private)
+                    .await?
+                    .into_iter()
+                    .map(|plan| Choice::RecoverSpellSlots { plan }),
+            );
+        }
         let changes = Changes::from_outcome(&outcome);
         let revision = save_outcome(&mut tx, campaign, sheet, &private, &outcome).await?;
         let pending_choices = pending_choices(outcome.pending);
@@ -460,6 +484,7 @@ async fn declare(
                         "restId":rest_id, "restKind":input.kind, "edition":edition,
                         "requirementsConfirmed":input.requirements_confirmed, "overrideReason":override_reason,
                         "exhaustionRecoveryConfirmed":selection.exhaustion_recovery_confirmed,
+                        "newGameDay":selection.new_game_day,
                         "pendingChoices":pending_choices.len(), "expiredChoices":expired_choices,
                     }),
                 )?,
@@ -683,11 +708,21 @@ impl RestHistoryVisibility {
             Some("recoverSorceryPoints") if !displayed_balance => {
                 resolution.remove("amount");
             }
-            Some("spendHitDice" | "recoverHitDice") => {
+            Some("spendHitDice" | "recoverHitDice" | "recoverSpellSlots") => {
                 for key in ["rolls", "allocations"] {
                     if let Some(rows) = resolution.get_mut(key).and_then(Value::as_array_mut) {
                         rows.retain(owns_resource);
                     }
+                }
+                if resolution.contains_key("source")
+                    && !resolution
+                        .get("source")
+                        .and_then(resources::read_reference)
+                        .is_some_and(|reference| self.visible_references.contains(&reference))
+                {
+                    resolution.remove("source");
+                    resolution.remove("allocations");
+                    resolution.remove("confirmed");
                 }
             }
             _ => {}
@@ -805,6 +840,8 @@ async fn character_view(
         .resources
         .extend(charges.iter().map(|pool| pool.id));
     let mut pending = Vec::new();
+    let slot_plans =
+        slot_recovery::plans(&mut tx, RestKind::Short, &sheet, &references, &private).await?;
     for mut row in rows {
         if !actor.is_dm {
             visibility.filter(&mut row.changes.before);
@@ -824,6 +861,7 @@ async fn character_view(
             let visible = acquired
                 && choice.retain_resources(&visibility.resources)
                 && choice.retain_visible(&references)
+                && slot_recovery::refresh(&mut choice, &slot_plans)
                 && rest_rules::refresh_preparation_choice(
                     &mut tx,
                     campaign,
@@ -877,6 +915,11 @@ async fn character_view(
         &mut short,
     )
     .await?;
+    short.pending.extend(
+        slot_plans
+            .into_iter()
+            .map(|plan| Choice::RecoverSpellSlots { plan }),
+    );
     let mut long = rest_rules::preview(RestKind::Long, edition, &sheet, &private, &references)?;
     rest_rules::prepare_choices(
         &mut tx,
@@ -933,6 +976,7 @@ fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
         Choice::RecoverHitDice { .. }
         | Choice::MeditateForKi { .. }
         | Choice::RecoverSorceryPoints { .. }
+        | Choice::RecoverSpellSlots { .. }
         | Choice::RecordPortent { .. } => effective.runtime[&RuntimeAction::RecoverResource],
         Choice::ConvertWildShape { .. } => effective.runtime[&RuntimeAction::Convert],
         // The Dungeon Master already declared the rest that granted this opportunity.
@@ -1028,6 +1072,15 @@ async fn resolve(
     }
 
     let kind = read_kind(&row.kind)?;
+    let mut private = read_private(&mut tx, character).await?;
+    if !skipped && matches!(choice, Choice::RecoverSpellSlots { .. }) {
+        let plans = slot_recovery::plans(&mut tx, kind, &sheet, &references, &private).await?;
+        if !slot_recovery::refresh(&mut choice, &plans) {
+            return Err(Problem::conflict(
+                "Il recupero di slot non è più disponibile.",
+            ));
+        }
+    }
     rest_rules::validate_preparation(
         &mut tx,
         campaign,
@@ -1038,18 +1091,26 @@ async fn resolve(
         &input.resolution,
     )
     .await?;
-    let resolution = match &input.resolution {
-        Resolution::PrepareSpells { changes } => json!({
+    let resolution = match (&choice, &input.resolution) {
+        (_, Resolution::PrepareSpells { changes }) => json!({
             "kind":"prepareSpells", "classesChanged":changes.len(),
         }),
-        Resolution::RestChoice { proficiencies, .. } => json!({
+        (_, Resolution::RestChoice { proficiencies, .. }) => json!({
             "kind": "restChoice", "proficiencyCount": proficiencies.len(),
         }),
-        selection => serde_json::to_value(selection).map_err(|_| Problem::internal())?,
+        (
+            Choice::RecoverSpellSlots { plan },
+            Resolution::RecoverSpellSlots {
+                allocations,
+                confirmed,
+            },
+        ) => {
+            json!({"kind":"recoverSpellSlots","source":plan.source,"allocations":allocations,"confirmed":confirmed})
+        }
+        (_, selection) => serde_json::to_value(selection).map_err(|_| Problem::internal())?,
     };
-    let mut private = read_private(&mut tx, character).await?;
     let before = rest_rules::rest_choice::summarize(&sheet.state);
-    let outcome = if rest_rules::rest_choice::apply(
+    let mut outcome = if rest_rules::rest_choice::apply(
         &mut tx,
         campaign,
         kind,
@@ -1076,6 +1137,14 @@ async fn resolve(
             input.resolution,
         )?
     };
+    if matches!(choice, Choice::ConvertWildShape { .. }) {
+        outcome.pending.extend(
+            slot_recovery::plans(&mut tx, kind, &sheet, &references, &private)
+                .await?
+                .into_iter()
+                .map(|plan| Choice::RecoverSpellSlots { plan }),
+        );
+    }
     let change = Changes::from_outcome(&outcome);
     row.changes.extend(&change)?;
     let revision = save_outcome(&mut tx, campaign, &sheet, &private, &outcome).await?;

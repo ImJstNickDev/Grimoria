@@ -12,6 +12,7 @@
   let reasons = $state<Record<string,string>>({});
   let confirmed = $state(false);
   let sustained = $state<Record<string, boolean>>({});
+  let newGameDay = $state<Record<string, boolean>>({});
   let tableReason = $state('');
   let busy = $state(false);
   let loading = $state(false);
@@ -40,12 +41,19 @@
     try {
       const needsRecoveryCheck = new Set(roster.participants.filter(p =>
         p.needsExhaustionRecoveryConfirmation && !p.exhaustionRecoveryBlocked).map(p => p.characterId));
-      const members = participants.map(selection => kind === 'long' && sustained[selection.characterId] && needsRecoveryCheck.has(selection.characterId)
-        ? {...selection, exhaustionRecoveryConfirmed: true} : selection);
+      const dailyRecovery = new Set(roster.participants.filter(p => p.dailySlotRecoveryUsed).map(p => p.characterId));
+      const members = participants.map(selection => {
+        const id = selection.characterId;
+        return {
+          ...selection,
+          exhaustionRecoveryConfirmed: kind === 'long' && sustained[id] && needsRecoveryCheck.has(id) || undefined,
+          newGameDay: newGameDay[id] && dailyRecovery.has(id) || undefined,
+        };
+      });
       const result = await writer.declare(campaignId, roster, kind, members, confirmed);
       const n = result.participants.length;
       receipt = restName[kind] + ' dichiarato per ' + n + (n === 1 ? ' personaggio.' : ' personaggi.');
-      selected = []; reasons = {}; confirmed = false; sustained = {}; tableReason = '';
+      selected = []; reasons = {}; confirmed = false; sustained = {}; newGameDay = {}; tableReason = '';
       onUpdate();
     } catch (error) { problem = restError(error); await load(); }
     finally { busy = false; }
@@ -84,6 +92,10 @@
                   <label><input type="checkbox" bind:checked={sustained[p.characterId]} />
                     Ha mangiato e bevuto · riduci l’Esaurimento 2014</label>
                 {/if}
+              {/if}
+              {#if selected.includes(p.characterId) && p.dailySlotRecoveryUsed}
+                <label><input type="checkbox" bind:checked={newGameDay[p.characterId]} />
+                  È iniziato un nuovo giorno di gioco dall’ultimo recupero giornaliero degli slot</label>
               {/if}
               {#if selected.includes(p.characterId) && p[kind].length && p[kind].every(rule => rule.canOverride) && (confirmed || !tableReason.trim())}
                 <label class="reason">Motivo della deroga per {p.name}<input type="text" maxlength="500" required bind:value={reasons[p.characterId]} /></label>

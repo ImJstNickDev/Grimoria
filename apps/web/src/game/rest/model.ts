@@ -8,8 +8,12 @@ export type Requirement = {code: string; message: string; canOverride: boolean};
 export type Participant = {
   characterId: string; name: string; revision: number;
   needsExhaustionRecoveryConfirmation?: boolean; exhaustionRecoveryBlocked?: boolean;
+  dailySlotRecoveryUsed?: boolean;
 } & Record<RestKind, Requirement[]>;
-export type Selection = {characterId: string; expectedRevision: number; overrideReason?: string; exhaustionRecoveryConfirmed?: boolean};
+export type Selection = {
+  characterId: string; expectedRevision: number; overrideReason?: string;
+  exhaustionRecoveryConfirmed?: boolean; newGameDay?: boolean;
+};
 export type Roster = Omit<HitPointContext, 'revision'> & {
   participants: Participant[]; attestations: Record<RestKind, string[]>;
 };
@@ -34,6 +38,11 @@ export type RestChoicePlan = {
   source: EntryRef; feature: EntryRef; name: string; current: string | null; minimumLevel: number;
   options: RestChoiceOption[]; proficiencyCount: number; candidates: RestProficiency[];
 };
+type SlotRecoveryPlan = {
+  source: EntryRef; name: string; cadence: 'gameDay' | 'longRest';
+  attestation?: 'studiedSpellbook' | 'meditated';
+  budget: number; slots: {resourceId: string; level: number; recoverable: number}[];
+};
 export type Choice =
   | {kind: 'spendHitDice'; constitutionModifier: number; dice: Die[]}
   | {kind: 'recoverHitDice'; limit: number; dice: Die[]}
@@ -41,6 +50,7 @@ export type Choice =
   | {kind: 'grantResourceful'; source:EntryRef}
   | {kind: 'meditateForKi'; source:EntryRef; resourceId:string; amount:number}
   | {kind: 'recoverSorceryPoints'; source:EntryRef; resourceId:string; limit:number}
+  | {kind: 'recoverSpellSlots'; plan: SlotRecoveryPlan}
   | {kind: 'recordPortent'; count: number; source: EntryRef}
   | {kind: 'restChoice'; plan: RestChoicePlan}
   | {kind: 'prepareSpells'; classes:PreparationClass[]}
@@ -53,6 +63,7 @@ export type Resolution =
   | {kind: 'recoverHitDice'; allocations: {resourceId: string; amount: number}[]}
   | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean}
   | {kind: 'recoverSorceryPoints'; amount:number}
+  | {kind: 'recoverSpellSlots'; allocations: {resourceId: string; amount: number}[]; confirmed: boolean}
   | {kind: 'recordPortent'; results: number[]};
 export const choiceName: Record<Choice['kind'], string> = {
   spendHitDice: 'Tirare i Dadi Vita',
@@ -61,6 +72,7 @@ export const choiceName: Record<Choice['kind'], string> = {
   grantResourceful: 'Intraprendente',
   meditateForKi: 'Meditazione per il Ki',
   recoverSorceryPoints: 'Recuperare Punti Stregoneria',
+  recoverSpellSlots: 'Recuperare slot incantesimo',
   recordPortent: 'Portento',
   restChoice: 'Scelta di riposo',
   prepareSpells: 'Preparare gli incantesimi',
@@ -133,6 +145,18 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
     case 'recoverSorceryPoints': {
       const amount = Number(fields.amount);
       return Number.isInteger(amount) && amount >= 1 && amount <= choice.limit ? {kind:choice.kind,amount} : null;
+    }
+    case 'recoverSpellSlots': {
+      if (choice.plan.attestation && !confirmed) return null;
+      const allocations = [];
+      let total = 0;
+      for (const slot of choice.plan.slots) {
+        const amount = Number(fields[slot.resourceId] ?? 0);
+        if (!Number.isInteger(amount) || amount < 0 || amount > slot.recoverable) return null;
+        if (amount) allocations.push({resourceId: slot.resourceId, amount});
+        total += amount * slot.level;
+      }
+      return total && total <= choice.plan.budget ? {kind: choice.kind, allocations, confirmed} : null;
     }
     case 'recordPortent': {
       const results = physicalRolls(fields.portent ?? '', 20, choice.count);
