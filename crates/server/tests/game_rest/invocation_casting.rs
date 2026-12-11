@@ -349,3 +349,207 @@ async fn targeted_cast_uses_follow_individuals_outside_initiative_and_through_re
     rest(&table, character, "long").await;
     assert_eq!(caster.preview(&table.dm, &latest).await.1["ready"], true);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn indistinguishable_target_attempts_pay_the_same_cost_and_resolve_privately(db: PgPool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 18).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let source = "option.phb-2024.fixture-targeting";
+    let spell = "spell.phb-2024.fixture-haze";
+    let good = "creature.phb-2024.fixture-spirit";
+    let bad = "creature.phb-2024.fixture-animal";
+    for (id, kind, data) in [
+        (
+            source,
+            "option",
+            json!({"spellGrants":[{"version":1,"target":spell,"minLevel":1,"freeLevel":1,
+            "edition":"2014","ability":"cha","castWithSlots":true,"freeComponents":"without-material","freeConcentration":"normal",
+            "targetUsage":{"creatureTypes":["celestial"]}}]}),
+        ),
+        (
+            spell,
+            "spell",
+            json!({"level":1,"range":{"kind":"distance","feet":60},"castingTime":{"amount":1,"unit":"action"},
+            "duration":{"kind":"timed","amount":1,"unit":"minute"},"concentration":false,"components":{"verbal":true},
+            "rules":{"version":1,"trigger":"effectApplied","contributions":[{"stat":"movement.all","operation":"add",
+                "value":{"op":"constant","value":-10}}]}}),
+        ),
+        (
+            good,
+            "creature",
+            json!({"statBlock":{"type":"celestial","hitPoints":14}}),
+        ),
+        (
+            bad,
+            "creature",
+            json!({"statBlock":{"type":"beast","hitPoints":14}}),
+        ),
+    ] {
+        catalog.entry(&db, id, kind, 1, data, true).await;
+        if kind != "creature" {
+            catalog.pin(&db, &table, character, id, 1).await;
+        }
+    }
+    relate(&db, &catalog, source, "/spellGrants/0/target", spell).await;
+    let slot = Uuid::new_v4();
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET evaluation=$2,state=state||$3 WHERE character_id=$1",
+    )
+    .bind(character)
+    .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference(source,1)}}]}))
+    .bind(
+        json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"maximum":3,"current":3}]}),
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let combat = async |actor: &Actor| -> Value {
+        let (status, view) = table.request(actor, Method::GET, "/combat", None).await;
+        assert_eq!(status, 200, "{view}");
+        view
+    };
+    let command = async |kind, payload: Value| {
+        let view = combat(&table.dm).await;
+        let body = json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"kind":kind,"payload":payload,
+            "encounterId":view["active"]["id"],"expectedRevision":view["active"]["revision"].as_i64().unwrap_or(0),
+            "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"]});
+        let (status, result) = table
+            .request(&table.dm, Method::POST, "/combat/commands", Some(&body))
+            .await;
+        assert_eq!(status, 200, "{result}");
+    };
+    let seed = |entry| {
+        json!({"name":"Custode","kind":"enemy","quantity":1,"visibility":{"initiative":true,"identity":true},
+        "reference":{"entryId":entry,"revision":1,"releaseId":catalog.release}})
+    };
+    command("startEncounter",json!({"title":"Prova riservata","mode":"public","characters":[character],"creatures":[seed(good),seed(bad)]})).await;
+    let initial = combat(&table.dm).await;
+    for (index, row) in initial["active"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        command("initiative", json!({"rowId":row["id"],"total":20-index})).await;
+    }
+    command("startTurns", json!({})).await;
+    let master = combat(&table.dm).await;
+    let select_creature = |origin: &str| {
+        master["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["reference"]["entryId"] == origin)
+            .unwrap()
+    };
+    let [eligible, invalid] = [select_creature(good), select_creature(bad)];
+    let choice = |id: &Value, paid: bool| {
+        json!({"spell":reference(spell,1),"source":reference(source,1),
+        "mode":if paid {"slot"} else {"resource"},"level":1,"resourceId":paid.then_some(slot),
+        "turnPool":"action","targets":[{"kind":"creature","id":id}],"attestations":{"voice":true}})
+    };
+    let caster = Casting::new(&table, character, spell);
+    let good_choice = choice(&eligible["presentationId"], true);
+    let bad_choice = choice(&invalid["presentationId"], true);
+    let (_, mut a) = caster.preview(&table.player, &good_choice).await;
+    let (_, mut b) = caster.preview(&table.player, &bad_choice).await;
+    assert_eq!(a["ready"], true, "{a}");
+    a["targets"][0]["id"] = Value::Null;
+    b["targets"][0]["id"] = Value::Null;
+    assert_eq!(a, b);
+    assert_eq!(caster.preview(&table.dm, &bad_choice).await.0, 404);
+    let (_, private_preview) = caster
+        .preview(&table.dm, &choice(&invalid["id"], true))
+        .await;
+    assert_eq!(private_preview["ready"], false, "{private_preview}");
+    let balance = async || -> i64 {
+        sqlx::query_scalar("SELECT (state #>> '{resources,0,current}')::integer::bigint FROM grimoria.character_sheets WHERE character_id=$1")
+            .bind(character).fetch_one(&db).await.unwrap()
+    };
+    let mut ids = Vec::new();
+    for (selected, left, verdict) in [
+        (&good_choice, 2, "eligible"),
+        (&bad_choice, 1, "invalid"),
+        (&good_choice, 0, "spent"),
+    ] {
+        let input = caster.prepare(&table.player, selected).await;
+        let result = caster.command(&table.player, &input).await;
+        assert_eq!(result.0, 200, "{}", result.1);
+        assert_eq!(result.1["status"], "confirmed");
+        assert!(result.1.get("targetDisposition").is_none());
+        assert_eq!(caster.command(&table.player, &input).await, result);
+        assert_eq!(balance().await, left);
+        let intent = result.1["intentId"].clone();
+        let (_, private) = table.request(&table.dm, Method::GET, "/magic", None).await;
+        let row = private["casts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == intent)
+            .unwrap();
+        assert_eq!(row["targetDisposition"], verdict);
+        let path = format!("/magic/{}/effects", intent.as_str().unwrap());
+        let (status, effects) = table.request(&table.dm, Method::GET, &path, None).await;
+        assert_eq!(status, 200, "{effects}");
+        assert_eq!(effects["available"], verdict == "eligible", "{effects}");
+        let current = combat(&table.dm).await;
+        let request = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedMembershipEpoch":current["membershipEpoch"],"expectedSessionId":current["sessionId"],
+            "expectedRevision":current["active"]["revision"],"castRevision":row["intentRevision"],
+            "encounterId":current["active"]["id"],"participantId":if verdict=="invalid" {&invalid["id"]} else {&eligible["id"]}});
+        let (status, result) = table
+            .request(&table.dm, Method::POST, &path, Some(&request))
+            .await;
+        assert_eq!(
+            status,
+            if verdict == "eligible" { 200 } else { 409 },
+            "{result}"
+        );
+        ids.push(intent);
+        for _ in 0..3 {
+            command("nextTurn", json!({})).await;
+        }
+    }
+    let (_, records) = table
+        .request(&table.player, Method::GET, &caster.path, None)
+        .await;
+    for intent in ids {
+        let row = records["casts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == intent)
+            .unwrap();
+        assert!(row.get("targetDisposition").is_none());
+    }
+    let player_view = combat(&table.player).await;
+    assert!(
+        player_view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("creatureType").is_none())
+    );
+    command("visibility",json!({"participantId":invalid["id"],"visibility":{"initiative":true,"identity":true,"creatureType":true}})).await;
+    let visible = combat(&table.player).await;
+    assert!(
+        visible["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["creatureType"] == "beast")
+    );
+    let (_, publicly_invalid) = caster
+        .preview(&table.player, &choice(&invalid["presentationId"], false))
+        .await;
+    assert_eq!(publicly_invalid["ready"], false, "{publicly_invalid}");
+    assert!(
+        publicly_invalid["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|text| text == "La creatura non soddisfa i requisiti della fonte.")
+    );
+}

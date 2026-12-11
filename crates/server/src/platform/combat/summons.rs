@@ -143,6 +143,7 @@ async fn casts(
            AND ($4::uuid IS NULL OR v.id=$4) AND v.status IN ('confirmed','resolved')
            AND v.selection->>'reactionId' IS NULL
            AND NOT v.preview ? 'sentientCasting'
+           AND (v.target_use_outcome IS NULL OR v.target_use_outcome='eligible')
            AND e.entry#>'{data,summon}' IS NOT NULL AND c.status='active'
            AND m.revoked_at IS NULL AND NOT a.suspended
            AND NOT EXISTS (SELECT FROM grimoria.combat_summons x WHERE x.cast_id=v.id)

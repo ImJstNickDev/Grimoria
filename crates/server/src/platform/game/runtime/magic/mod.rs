@@ -455,6 +455,7 @@ async fn command(
                         combat.as_mut(),
                         session,
                         meta.command_id,
+                        *intent_id,
                         &row.selection,
                         *elapsed_attested,
                         *abandon,
@@ -542,6 +543,7 @@ async fn command(
                         &plan,
                     )
                     .await?;
+                    target_usage::record(&mut tx, *intent_id, plan.target_check.as_ref()).await?;
                     sheet.revision = save(
                         &mut tx,
                         campaign,
@@ -849,6 +851,7 @@ async fn command(
             }
             if newly_confirmed
                 && updated["option"]["concentration"] == true
+                && target_usage::can_affect(&mut tx, *intent_id).await?
                 && let Some(focus) = updated["concentrationAfter"]
                     .as_str()
                     .and_then(|id| Uuid::parse_str(id).ok())

@@ -15,11 +15,11 @@ export const creatureKinds = {
 } as const;
 type CreatureKind = keyof typeof creatureKinds;
 export const visibilityLabels = {
-  identity: 'Identità', initiative: 'Iniziativa', health: 'Salute qualitativa',
+  identity: 'Identità', creatureType: 'Tipo di creatura', initiative: 'Iniziativa', health: 'Salute qualitativa',
   conditions: 'Condizioni divulgabili', death: 'Stato di morte',
 } as const;
-export type Visibility = Record<keyof typeof visibilityLabels, boolean>;
-export const defaultVisibility: Visibility = { identity: false, initiative: true, health: false, conditions: false, death: false };
+export type Visibility = Record<Exclude<keyof typeof visibilityLabels, 'creatureType'>, boolean> & {creatureType?: boolean};
+export const defaultVisibility: Visibility = { identity: false, creatureType: false, initiative: true, health: false, conditions: false, death: false };
 export type CreatureSeed = {
   name: string;
   kind: CreatureKind;
@@ -164,6 +164,7 @@ export type CombatParticipant = {
   effects?: CombatEffect[];
   effectSaves?: CreatureEffectSave[];
   creatureActions?: CreatureActionView;
+  creatureType?: string;
   magicSuppressedSummon?: string[];
   antimagicZones?: string[];
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];

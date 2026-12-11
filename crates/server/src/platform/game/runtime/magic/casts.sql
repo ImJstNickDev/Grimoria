@@ -4,7 +4,9 @@ SELECT cast_row.updated_at, cast_row.id AS cast_id, (cast_row.status IN ('prepar
     'castAt',CASE WHEN $6 THEN cast_row.projectiles_at END,
     'selection',cast_row.selection,'preview',(CASE WHEN $6 THEN cast_row.preview ELSE cast_row.preview - 'payments' - 'metamagicPayments' END) #- '{option,focuses}','result',cast_row.result,
     'reaction',CASE WHEN r.id IS NOT NULL THEN jsonb_build_object('id',r.id,'trigger',r.trigger,'status',r.status,
-        'resolution',CASE WHEN $6 THEN r.result END) END) AS row
+        'resolution',CASE WHEN $6 THEN r.result END) END)
+    || CASE WHEN $6 AND cast_row.target_use_outcome IS NOT NULL
+       THEN jsonb_build_object('targetDisposition',cast_row.target_use_outcome) ELSE '{}'::jsonb END AS row
 FROM grimoria.magic_casts cast_row
 JOIN grimoria.characters c ON (c.campaign_id,c.id)=(cast_row.campaign_id,cast_row.character_id)
 LEFT JOIN grimoria.spell_reactions r ON r.campaign_id=cast_row.campaign_id AND r.id=(cast_row.selection->>'reactionId')::uuid

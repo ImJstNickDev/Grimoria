@@ -11,7 +11,7 @@ export type CastTarget =
   | {kind: 'person' | 'creature'; id: string}
   | {kind: 'description' | 'area'; text: string};
 
-export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: string; tracked?: boolean; encounterName?: string};
+export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: string; tracked?: boolean; encounterName?: string; creatureType?: string};
 type ResultTarget = {kind: CastTarget['kind']; id?: string; name: string};
 type Turn = {encounterId: string; participantId: string; actionRevision: number};
 export type MaterialTiming = 'effectEnd' | 'laterUse' | 'sequenceCompletion';
@@ -150,6 +150,7 @@ export type CastRecord = {
   characterId: string;
   characterName: string;
   castAt?: string | null;
+  targetDisposition?: 'eligible' | 'invalid' | 'spent';
   status: 'prepared' | 'casting' | 'delayed' | 'announced' | 'confirmed' | 'resolved' | 'cancelled' | 'interrupted';
   selection: CastSelection;
   preview: CastPreview;

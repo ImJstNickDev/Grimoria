@@ -53,6 +53,7 @@ pub(super) struct Cast {
     pub(super) character_id: Uuid,
     pub(super) revision: i32,
     pub(super) status: String,
+    target_use_outcome: Option<String>,
     pub(super) projectiles: bool,
     pub(super) result: Option<Value>,
     pub(super) selection: DbJson<Selection>,
@@ -76,7 +77,7 @@ pub(super) async fn read(
     cast: Uuid,
     session: Uuid,
 ) -> Result<Cast> {
-    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.projectiles_at IS NOT NULL AS projectiles,v.result,v.selection,v.preview,v.suppression_contacts,v.spell_release_id,v.encounter_id,v.turn_number,
+    let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.target_use_outcome,v.projectiles_at IS NOT NULL AS projectiles,v.result,v.selection,v.preview,v.suppression_contacts,v.spell_release_id,v.encounter_id,v.turn_number,
             (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
             COALESCE(e.entry #> '{data,castTraits,attackRoll}' = 'true'::jsonb,false) AS qualified_attack,
             e.entry#>'{data,castEffectWindow,on}' AS outcome,
@@ -194,8 +195,15 @@ impl Cast {
         serde_json::from_value(self.preview["concentrationAfter"].clone())
             .map_err(|_| Problem::internal())
     }
+    pub(super) fn legal_target(&self) -> bool {
+        self.target_use_outcome
+            .as_deref()
+            .is_none_or(|outcome| outcome == "eligible")
+    }
+
     async fn available(&self, tx: &mut Tx<'_>, campaign: Uuid) -> Result<bool> {
-        if self.spell_release_id.is_none()
+        if !self.legal_target()
+            || self.spell_release_id.is_none()
             || self.preview.pointer("/option/appliesEffect") != Some(&Value::Bool(true))
                 && !self.removes_item_curses()
                 && !self.restores_reduction()
@@ -226,6 +234,9 @@ impl Cast {
         campaign: Uuid,
         cast: Uuid,
     ) -> Result<Vec<Value>> {
+        if !self.legal_target() {
+            return Ok(Vec::new());
+        }
         let rows =
             combat::cast_creature_effect_targets(tx, campaign, actor, self.character_id, cast)
                 .await?;
@@ -245,6 +256,9 @@ impl Cast {
         campaign: Uuid,
         cast: Uuid,
     ) -> Result<Vec<RecipientRow>> {
+        if !self.legal_target() {
+            return Ok(Vec::new());
+        }
         let rows: Vec<RecipientRow> = sqlx::query_as("SELECT c.id AS character_id,c.name,s.revision,
             grimoria.character_reveal_target(c.reveal_target_id,m.joined_at) AS token,
             f.effect_id IS NOT NULL AS applied,

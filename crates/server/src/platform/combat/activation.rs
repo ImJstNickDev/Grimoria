@@ -228,7 +228,11 @@ impl AbilityCombat {
                 if original["kind"] == "character" {
                     return None;
                 }
-                Some(json!({"kind":"creature","id":id,"name":row["name"]}))
+                let mut target = json!({"kind":"creature","id":id,"name":row["name"]});
+                if let Some(kind) = row.get("creatureType") {
+                    target["creatureType"] = kind.clone();
+                }
+                Some(target)
             })
             .collect()
     }
@@ -236,7 +240,7 @@ impl AbilityCombat {
     pub(in crate::platform) fn casting_creature_identity(
         &self,
         alias: Uuid,
-    ) -> Option<(Uuid, &str)> {
+    ) -> Option<(Uuid, &str, bool)> {
         let original = self.encounter.enc.participants.iter().find(|p| {
             p["kind"] != "character"
                 && p["dead"] != true
@@ -246,6 +250,7 @@ impl AbilityCombat {
         Some((
             uid(original, "id")?,
             original.pointer("/statBlock/type")?.as_str()?,
+            original["visibility"]["creatureType"] == true,
         ))
     }
 

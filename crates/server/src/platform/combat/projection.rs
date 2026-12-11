@@ -140,6 +140,11 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                 }
             }
             if !pc {
+                if p["visibility"]["creatureType"] == true
+                    && let Some(kind) = p.pointer("/statBlock/type").and_then(Value::as_str)
+                {
+                    item["creatureType"] = json!(kind);
+                }
                 if let Some(h) = health(p) {
                     item["health"] = json!(h);
                 }

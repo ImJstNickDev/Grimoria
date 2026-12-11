@@ -249,7 +249,8 @@ impl CastResultLink {
             .as_ref()
             .and_then(|r| r["entries"].get(usize::from(self.result_index)))
             .ok_or_else(stale)?;
-        if !matches!(cast.status.as_str(), "confirmed" | "resolved")
+        if !cast.legal_target()
+            || !matches!(cast.status.as_str(), "confirmed" | "resolved")
             || entry["kind"] != decision.kind
             || entry["total"] != self.reported_total
         {

@@ -119,7 +119,7 @@
   function targetLabel(row: (typeof targetRows)[number]) {
     const sameName = targetRows.filter(target => target.name === row.name && target.encounterName === row.encounterName);
     const disambiguator = sameName.length > 1 ? ` · ${sameName.indexOf(row) + 1}` : '';
-    return `${row.name}${row.encounterName ? ` · ${row.encounterName}` : ''}${disambiguator}`;
+    return `${[row.name, row.creatureType, row.encounterName].filter(Boolean).join(' · ')}${disambiguator}`;
   }
   const castingCheck = $derived(preview?.castingCheck);
   const castingCheckReady = $derived(!castingCheck || (Number.isInteger(castingDie) && castingDie! >= 1 && castingDie! <= castingCheck.sides));

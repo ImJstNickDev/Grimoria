@@ -7,7 +7,7 @@ pub(super) struct Preview {
     pub core_edition: Edition,
     pub release: Uuid,
     pub extra_cost: Vec<(Uuid, u32)>,
-    pub target_debit: Option<target_usage::Debit>,
+    pub target_check: Option<target_usage::Check>,
     pub save_advantage: bool,
     pub material_costs: BTreeMap<Uuid, i64>,
     pub turn: Option<(Uuid, i32, TurnCast)>,
@@ -236,9 +236,10 @@ pub(super) async fn evaluate(
         };
         targets.push(row);
     }
-    let target_debit = target_usage::preview(
+    let target_check = target_usage::preview(
         tx,
         sheet,
+        actor,
         combat.as_deref(),
         &option,
         selection,
@@ -491,7 +492,7 @@ pub(super) async fn evaluate(
         core_edition,
         option,
         extra_cost,
-        target_debit,
+        target_check,
         save_advantage,
         release: opts.spell_release,
         material_costs,

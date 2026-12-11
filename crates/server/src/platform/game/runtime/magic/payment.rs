@@ -17,11 +17,14 @@ pub(super) async fn apply(
     }
     let costs = totals(plan.option.costs().chain(plan.extra_cost.iter().copied()))?;
     let mut ledger = spend(tx, campaign, actor, sheet, &permissions, &costs).await?;
-    let private = if let Some(debit) = &plan.target_debit {
-        if !permissions.runtime[&RuntimeAction::SpendResource] {
-            return Err(Problem::forbidden());
-        }
-        ledger.push(json!({"kind":"targetUse","remaining":0}));
+    if plan.target_check.is_some() && !permissions.runtime[&RuntimeAction::SpendResource] {
+        return Err(Problem::forbidden());
+    }
+    let private = if let Some(debit) = plan
+        .target_check
+        .as_ref()
+        .and_then(|check| check.debit.as_ref())
+    {
         Some(target_usage::spend(tx, character, debit).await?)
     } else {
         None

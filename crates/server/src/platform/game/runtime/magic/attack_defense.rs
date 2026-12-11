@@ -105,7 +105,8 @@ async fn creatures(
 }
 
 async fn open(tx: &mut Tx<'_>, cast_id: Uuid, cast: &consequences::Cast) -> Result<bool> {
-    Ok(cast.awaits_attack()
+    Ok(cast.legal_target()
+        && cast.awaits_attack()
         && !sqlx::query_scalar(
             "SELECT EXISTS(SELECT FROM grimoria.magic_cast_effects WHERE cast_id=$1)
                  OR EXISTS(SELECT FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1)

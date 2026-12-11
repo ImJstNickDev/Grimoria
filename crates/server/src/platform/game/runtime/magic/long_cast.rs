@@ -77,6 +77,7 @@ pub(super) async fn finish(
     mut combat: Option<&mut AbilityCombat>,
     session: Option<Uuid>,
     command: Uuid,
+    intent: Uuid,
     selection: &Selection,
     elapsed: bool,
     abandon: bool,
@@ -134,6 +135,7 @@ pub(super) async fn finish(
     let final_boundary = combat.as_ref().and_then(|w| w.casting_boundary());
     let (mut ledger, private) =
         payment::apply(tx, campaign, actor, sheet, None, &choice, &plan).await?;
+    target_usage::record(tx, intent, plan.target_check.as_ref()).await?;
     if let Some(window) = combat.as_deref_mut() {
         let turn = window.own_cast_round().ok_or_else(stale)?;
         if snapshot["longCastStartTurn"] == json!(turn) {

@@ -14,9 +14,10 @@ pub(super) enum Mode {
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Visibility {
     pub identity: bool,
+    pub creature_type: bool,
     pub initiative: bool,
     pub health: bool,
     pub conditions: bool,
