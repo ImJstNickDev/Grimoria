@@ -137,7 +137,15 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
     let class_ref = reference(class, 1);
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"prepared","focusTags":[]}}}),true).await;
     catalog
-        .entry(&db, spell, "spell", 1, json!({"level":1}), true)
+        .entry(
+            &db,
+            spell,
+            "spell",
+            1,
+            json!({"level":1,"concentration":true,
+            "duration":{"kind":"timed","amount":1,"unit":"minute"}}),
+            true,
+        )
         .await;
     let mut ids = Vec::new();
     for (field, classic, character, actor) in [
@@ -325,6 +333,22 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
     assert_eq!(view["effects"][0]["modifiers"][0]["amount"], 3);
     assert_eq!(view["suppressionSources"][0]["id"], a);
 
+    fight_command(&table,"condition",json!({"participantId":enemy["id"],"operation":"apply",
+        "effect":{"name":"Stasi di prova","description":"","concentration":false,"condition":"stunned","modifiers":[]}})).await;
+    let restrained = participant(&get(&table, &table.dm, "/combat").await, "Eco");
+    let restraint = &restrained["effects"][0]["id"];
+    fight_command(&table,"magicSuppression",json!({"participantId":enemy["id"],"sourceId":a,
+        "target":{"kind":"effect","effectId":restraint,"origin":"ordinaryMagic","intersection":"area"},"enabled":true})).await;
+    fight_command(
+        &table,
+        "startCreatureConcentration",
+        json!({"participantId":enemy["id"],"spell":reference(spell,1),"castLevel":1}),
+    )
+    .await;
+    let concentrating = participant(&get(&table, &table.dm, "/combat").await, "Eco");
+    let creature_focus: Uuid =
+        serde_json::from_value(concentrating["concentration"]["id"].clone()).unwrap();
+
     // Mark the encounter fixture as a summon with the identifier used by its domain.
     let encounter = fight["active"]["id"]
         .as_str()
@@ -361,6 +385,17 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
         json!({"kind":"endConcentration","concentrationId":&a}),
     )
     .await;
+    let restored = participant(&get(&table, &table.dm, "/combat").await, "Eco");
+    assert!(restored["concentration"].is_null());
+    assert_eq!(restored["effects"][0]["magicallySuppressed"], false);
+    let terminated: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grimoria.creature_concentration_ends WHERE concentration_id=$1",
+    )
+    .bind(creature_focus)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(terminated, 1);
     let again = get(&table, &table.player, "/combat").await;
     assert_eq!(
         participant(&again, "Eco")["id"],

@@ -24,16 +24,33 @@ fn placement() -> Value {
 }
 
 async fn setup(db: &PgPool) -> (Fixture, Uuid, Value, Value) {
+    setup_with_concentration_end(db, "loseControl").await
+}
+
+async fn setup_with_concentration_end(
+    db: &PgPool,
+    concentration_end: &str,
+) -> (Fixture, Uuid, Value, Value) {
     let f = Fixture::new(db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
         .bind(f.dm.id)
         .execute(db)
         .await
         .unwrap();
-    let pack: Value = serde_json::from_str(include_str!(
+    let mut pack: Value = serde_json::from_str(include_str!(
         "../../../../contracts/compendium/domains/summon.fixture.json"
     ))
     .unwrap();
+    let spell = pack["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["id"] == SPELL)
+        .unwrap();
+    spell["data"]["summon"]["concentrationEnd"] = json!(concentration_end);
+    if concentration_end == "dismiss" {
+        pack["manifest"]["sources"][0]["edition"] = json!("2024");
+    }
     let installed = call(
         &f.app,
         &f.dm,
@@ -370,4 +387,70 @@ async fn ended_concentration_revokes_control_without_deleting_the_creature(db: P
     )
     .await;
     assert!(summons(&snapshot(&f, &f.dm).await).is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_focus_ends_durably_when_the_summoners_sheet_despawns_it(db: PgPool) {
+    let (f, release, _, view) = setup_with_concentration_end(&db, "dismiss").await;
+    let owner = &f.players[0];
+    let character = owner.character.unwrap();
+    let epoch = snapshot(&f, owner).await["membershipEpoch"].clone();
+    let encounter: Uuid = serde_json::from_value(view["active"]["id"].clone()).unwrap();
+    let session: Uuid = serde_json::from_value(view["sessionId"].clone()).unwrap();
+    let summoner_focus = Uuid::new_v4();
+    let cast = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.character_concentrations(campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+      VALUES($1,$2,$3,$4,$5,1,'2024')")
+        .bind(f.campaign).bind(character).bind(summoner_focus).bind(release).bind(SPELL).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.magic_casts(id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,encounter_id,spell_release_id)
+      VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8,$9)")
+        .bind(cast).bind(f.campaign).bind(character).bind(serde_json::from_value::<Uuid>(epoch.clone()).unwrap()).bind(session)
+        .bind(json!({"spell":reference(SPELL)})).bind(json!({"concentrationAfter":summoner_focus})).bind(encounter).bind(release)
+        .execute(&db).await.unwrap();
+    apply(&f,&f.dm,"summon",json!({"source":{"kind":"cast","castId":cast,"castRevision":1},"placement":placement(),"initiativeTotal":19})).await;
+    let pid = summons(&snapshot(&f, &f.dm).await)[0]["id"].clone();
+    apply(
+        &f,
+        &f.dm,
+        "startCreatureConcentration",
+        json!({"participantId":pid,"spell":reference(SPELL),"castLevel":1}),
+    )
+    .await;
+    let focus: Uuid = serde_json::from_value(
+        summons(&snapshot(&f, &f.dm).await)[0]["concentration"]["id"].clone(),
+    )
+    .unwrap();
+    apply(
+        &f,
+        &f.dm,
+        "requestCreatureConcentrationCheck",
+        json!({"participantId":pid,"concentrationId":focus,"dc":12}),
+    )
+    .await;
+    let result = call(&f.app,owner,Method::POST,&format!("{}/characters/{character}/effects",f.base),Some(json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,"expectedSessionId":session,
+        "expectedMembershipEpoch":epoch,"operation":{"kind":"endConcentration","concentrationId":summoner_focus},
+    }))).await;
+    assert_eq!(result.status(), StatusCode::OK, "{}", body(result).await);
+    let stored: bool = sqlx::query_scalar(
+        "SELECT state->'participants' @> jsonb_build_array(jsonb_build_object('id',$2::uuid))
+        FROM grimoria.combat_encounters WHERE id=$1",
+    )
+    .bind(encounter)
+    .bind(serde_json::from_value::<Uuid>(pid).unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(
+        stored,
+        "A sheet command must leave the encounter row untouched"
+    );
+    assert!(summons(&snapshot(&f, &f.dm).await).is_empty());
+    let ended: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM grimoria.creature_concentration_ends WHERE campaign_id=$1 AND concentration_id=$2)")
+        .bind(f.campaign).bind(focus).fetch_one(&db).await.unwrap();
+    assert!(ended);
+    let live_checks: i64 = sqlx::query_scalar("SELECT count(*) FROM grimoria.creature_concentration_checks WHERE concentration_id=$1 AND retired_at IS NULL")
+        .bind(focus).fetch_one(&db).await.unwrap();
+    assert_eq!(live_checks, 0);
 }
