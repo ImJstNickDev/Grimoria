@@ -2,6 +2,7 @@
   import { readCombat } from '../combat/api';
   import type { Encounter } from '../combat/model';
   import { readInventory, type Item } from '../game/inventory/api';
+  import AttackRedirectFields from './AttackRedirectFields.svelte';
   import type { Person } from './model';
   import type { AttackCircumstances, AttackTarget } from './rolls';
 
@@ -150,13 +151,19 @@
         const mode = event.currentTarget.value;
         circumstances.attackMode = mode === 'melee' || mode === 'ranged' ? mode : undefined;
         if (!circumstances.attackMode) circumstances.targetShieldHeld = undefined;
+        if (mode !== 'ranged') circumstances.redirect = undefined;
       }}>
         <option value="">Non verificato al tavolo</option>
         <option value="melee">In mischia</option>
         <option value="ranged">A distanza</option>
       </select>
     </label>
-    {#if target.kind === 'character' && circumstances.attackMode}
+    {#if circumstances.attackMode === 'ranged' && encounter?.phase === 'running'}
+      <AttackRedirectFields {campaignId} candidates={characters.flatMap(person =>
+        person.characterId && !(target?.kind === 'character' && target.characterId === person.characterId)
+          ? [{characterId:person.characterId,name:person.name}] : [])} bind:value={circumstances.redirect} />
+    {/if}
+    {#if target.kind === 'character' && circumstances.attackMode && !circumstances.redirect}
       <label>
         Il bersaglio impugna lo scudo equipaggiato
         <select value={circumstances.targetShieldHeld === undefined ? '' : String(circumstances.targetShieldHeld)}
@@ -170,6 +177,7 @@
         </select>
       </label>
     {/if}
+    {#if circumstances.redirect}<small>Le altre circostanze riguardano il nuovo bersaglio.</small>{/if}
     {#each fields as field (field.key)}
       <label>
         {field.title}

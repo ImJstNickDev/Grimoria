@@ -44,6 +44,28 @@ fn weapon_allocation_import_requires_a_concrete_attuned_weapon_without_exported_
 }
 
 #[test]
+fn attack_redirection_requires_a_shield_and_the_supported_distance() {
+    let mut input = fixture();
+    input["entries"].as_array_mut().unwrap().push(json!({
+        "id":"magic-item.testatelier.redirect-shield","kind":"magic-item","source":"testatelier",
+        "revision":1,"visibility":"public",
+        "translations":{"en":{"name":"Training shield","description":"Synthetic example."}},
+        "data":{"base":{"target":"shield.testatelier.bronze"},"attackRedirection":{"version":1,"distanceFeet":5}},
+        "relations":[]
+    }));
+    let pack = parse_pack(&input).unwrap();
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+    let data = &mut input["entries"].as_array_mut().unwrap().last_mut().unwrap()["data"];
+    data["attackRedirection"]["distanceFeet"] = json!(10);
+    assert!(
+        parse_pack(&input)
+            .unwrap_err()
+            .iter()
+            .any(|error| error.code == "invalid_attack_redirection")
+    );
+}
+
+#[test]
 fn rejects_unknown_operations_versions_and_categories() {
     for (pointer, value) in [
         ("/entries/0/data/rules/version", json!(2)),

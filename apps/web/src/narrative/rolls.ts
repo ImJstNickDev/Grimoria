@@ -10,8 +10,14 @@ export type RollKind = keyof typeof rollTypes;
 export const advantages = { normal: 'Normale', advantage: 'Vantaggio', disadvantage: 'Svantaggio' } as const;
 export type AttackTarget = { kind: 'character'; characterId: string }
   | { kind: 'creature'; encounterId: string; participantId: string };
+export type AttackRedirect = {characterId: string; itemId: string; itemRevision: number;
+  distanceFeet?: number; held: boolean; reactionConfirmed: boolean};
+export const redirectReady = (value: AttackRedirect | undefined) =>
+  !value || (value.held && value.reactionConfirmed && value.distanceFeet != null
+    && Number.isInteger(value.distanceFeet) && value.distanceFeet >= 0 && value.distanceFeet <= 5);
 export type AttackContext = {
   target: AttackTarget;
+  redirect?: AttackRedirect;
   weaponUse?: { itemId: string; itemRevision: number; held: boolean; armor?: number };
   attackMode?: 'melee' | 'ranged';
   targetShieldHeld?: boolean;
@@ -23,6 +29,7 @@ export type AttackContext = {
 export type AttackCircumstances = Omit<AttackContext, 'target'>;
 type ProjectedAttackContext = AttackContext & {
   contextualArmorClass?: { value: number; bonus: number };
+  redirectedFrom?: AttackTarget;
   weaponBonus?: { remaining: number; armor: number };
 };
 export type PhysicalDie = {count: number; sides: number; sign: 'add' | 'subtract'};

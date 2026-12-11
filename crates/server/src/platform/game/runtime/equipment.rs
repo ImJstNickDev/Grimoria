@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::platform::{Problem, Result, game::Tx};
 
 mod actions;
+pub(in crate::platform) mod attack_redirection;
 pub(super) mod attunement;
 mod charges;
 pub(super) mod mechanics;

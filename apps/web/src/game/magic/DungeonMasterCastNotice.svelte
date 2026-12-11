@@ -3,6 +3,7 @@
   import { readDungeonMasterCasts, type CastRecord } from './api';
   import ApplyCastEffect from './ApplyCastEffect.svelte';
   import ApplyCastHealth from './ApplyCastHealth.svelte';
+  import CastAttackDefense from './CastAttackDefense.svelte';
   import CastSummary from './CastSummary.svelte';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
@@ -36,6 +37,9 @@
   <p class="caster">{cast.characterName}</p>
   <h3>{cast.preview.option.spellName}</h3>
   <CastSummary preview={cast.preview} record={cast} presentation={canDecideHealth ? 'ledger' : 'full'} />
+  {#if cast.status === 'confirmed' && !cast.result}
+    <CastAttackDefense {campaignId} {castId} revision={revision + cast.intentRevision} />
+  {/if}
   {#if canDecideHealth}
     {#key cast.id}
       <ApplyCastHealth {campaignId} castId={cast.id} revision={revision + cast.intentRevision} />

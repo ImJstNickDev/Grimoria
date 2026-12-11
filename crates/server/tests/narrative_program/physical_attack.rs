@@ -493,6 +493,215 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn shield_redirection_shares_reaction_authority_across_physical_and_magic_attacks(
+    db: PgPool,
+) {
+    let f = Fixture::new(&db).await;
+    let [attacker, original, interceptor] = &f.players;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let installed = success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            Some(
+                serde_json::from_str(include_str!(
+                    "../../../../contracts/rules/fixtures/glasswork.json"
+                ))
+                .unwrap(),
+            ),
+        )
+        .await,
+    )
+    .await;
+    let session = success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{}/sessions", f.base),
+            Some(json!({})),
+        )
+        .await,
+    )
+    .await;
+    for participant in &f.players {
+        effects(&db, &f, participant, vec![]).await;
+        sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+            .bind(participant.character)
+            .bind(json!({"level":1,"hitPoints":{"current":10,"maximum":10},"abilityScores":{
+                "strength":10,"dexterity":14,"constitution":10,"intelligence":10,"wisdom":10,"charisma":10}}))
+            .execute(&db).await.unwrap();
+    }
+    let shield = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.inventory_items (id,campaign_id,character_id,quantity,definition,runtime)
+        VALUES ($1,$2,$3,1,$4,$5)")
+        .bind(shield).bind(f.campaign).bind(interceptor.character)
+        .bind(json!({"reference":{"packId":"official.dmg","packVersion":"1.5.0","entryId":"magic-item.dmg.arrow-catching-shield","revision":5},
+            "mechanics":{"kind":"magic-item","baseKind":"shield","baseData":{"armorBonus":2},"data":{"attunement":true}}}))
+        .bind(json!({"equipped":true,"attuned":true}))
+        .execute(&db).await.unwrap();
+    combat::apply(&f, &f.dm, "startEncounter", json!({
+        "title":"Prova","mode":"public","characters":[attacker.character,original.character,interceptor.character],"creatures":[]
+    })).await;
+    let view = combat::snapshot(&f, &f.dm).await;
+    let participants = view["active"]["participants"].as_array().unwrap();
+    let attacker_id = &participants
+        .iter()
+        .find(|row| row["characterId"] == json!(attacker.character))
+        .unwrap()["id"];
+    let interceptor_id = &participants
+        .iter()
+        .find(|row| row["characterId"] == json!(interceptor.character))
+        .unwrap()["id"];
+    for row in view["active"]["rows"].as_array().unwrap() {
+        let members = row["members"].as_array().unwrap();
+        let total = if members.contains(attacker_id) {
+            20
+        } else if members.contains(interceptor_id) {
+            10
+        } else {
+            1
+        };
+        combat::apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":row["id"],"total":total}),
+        )
+        .await;
+    }
+    combat::apply(&f, &f.dm, "startTurns", json!({})).await;
+    let redirect = json!({"characterId":interceptor.character,"itemId":shield,"itemRevision":1,
+        "distanceFeet":5,"held":true,"reactionConfirmed":true});
+    let physical = |mode: &str, redirect: Value| {
+        json!({"kind":"attack","label":"Tiro fisico","mode":"normal",
+        "recipients":[attacker.character],"attackContext":{"target":{"kind":"character","characterId":original.character},
+            "attackMode":mode,"redirect":redirect}})
+    };
+    let melee = request(&f, &f.dm, physical("melee", redirect.clone())).await;
+    assert_eq!(
+        f.api(&f.dm, Method::POST, "/rolls", Some(melee))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut far = redirect.clone();
+    far["distanceFeet"] = json!(6);
+    let distant = request(&f, &f.dm, physical("ranged", far)).await;
+    assert_eq!(
+        f.api(&f.dm, Method::POST, "/rolls", Some(distant))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let declared = request(&f, &f.dm, physical("ranged", redirect.clone())).await;
+    let rolled = success(
+        f.api(&f.dm, Method::POST, "/rolls", Some(declared.clone()))
+            .await,
+    )
+    .await;
+    assert_eq!(
+        rolled,
+        success(f.api(&f.dm, Method::POST, "/rolls", Some(declared)).await).await
+    );
+    let detail = format!("/rolls/{}", rolled["id"].as_str().unwrap());
+    let dm = success(f.api(&f.dm, Method::GET, &detail, None).await).await;
+    assert_eq!(
+        dm["attackContext"]["target"]["characterId"],
+        json!(interceptor.character)
+    );
+    assert_eq!(
+        dm["attackContext"]["redirectedFrom"]["characterId"],
+        json!(original.character)
+    );
+    assert_eq!(dm["attackContext"]["contextualArmorClass"]["value"], 16.0);
+    let player = success(f.api(attacker, Method::GET, &detail, None).await).await;
+    assert!(player.get("attackContext").is_none());
+
+    let cast = Uuid::new_v4();
+    let spell = json!({"packId":"demo.prism-atelier","packVersion":"1.0.0","entryId":"spell.prismatelier.refraction","revision":1});
+    let token: Uuid = sqlx::query_scalar(
+        "SELECT grimoria.character_reveal_target(c.reveal_target_id,m.joined_at)
+         FROM grimoria.characters c JOIN grimoria.memberships m ON (c.campaign_id,c.account_id)=(m.campaign_id,m.account_id)
+         WHERE c.id=$1"
+    ).bind(original.character).fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.magic_casts (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+                  VALUES ($1,$2,$3,$4,$5,'confirmed',$6,'{}',$7)")
+        .bind(cast).bind(f.campaign).bind(attacker.character)
+        .bind(serde_json::from_value::<Uuid>(f.program(attacker).await["membershipEpoch"].clone()).unwrap())
+        .bind(serde_json::from_value::<Uuid>(session["id"].clone()).unwrap())
+        .bind(json!({"spell":spell,"source":spell,"mode":"cantrip","level":0,"targets":[{"kind":"person","id":token}]}))
+        .bind(serde_json::from_value::<Uuid>(installed["releaseId"].clone()).unwrap())
+        .execute(&db).await.unwrap();
+    let attack_path = format!("{}/magic/{cast}/attack-defense", f.base);
+    let options = success(call(&f.app, &f.dm, Method::GET, &attack_path, None).await).await;
+    assert_eq!(
+        options["targets"][0]["characterId"],
+        json!(original.character)
+    );
+    assert_eq!(
+        call(&f.app, attacker, Method::GET, &attack_path, None)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let magic = |revision: i32| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":options["membershipEpoch"],"expectedSessionId":session["id"],
+        "castRevision":revision,"targetIndex":0,"attackMode":"ranged","redirect":redirect})
+    };
+    let denied = call(&f.app, &f.dm, Method::POST, &attack_path, Some(magic(1))).await;
+    assert_eq!(
+        denied.status(),
+        StatusCode::CONFLICT,
+        "{}",
+        body(denied).await
+    );
+    combat::apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let chosen = magic(1);
+    let changed = success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &attack_path,
+            Some(chosen.clone()),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        changed,
+        success(call(&f.app, &f.dm, Method::POST, &attack_path, Some(chosen)).await).await
+    );
+    assert_eq!(
+        changed["target"]["characterId"],
+        json!(interceptor.character)
+    );
+    assert_eq!(changed["contextualArmorClass"]["value"], 16.0);
+    let changed_options = success(call(&f.app, &f.dm, Method::GET, &attack_path, None).await).await;
+    assert_eq!(
+        changed_options["targets"][0]["characterId"],
+        json!(interceptor.character)
+    );
+    assert_eq!(changed_options["targets"][0]["redirected"], true);
+    let duplicate = call(&f.app, &f.dm, Method::POST, &attack_path, Some(magic(2))).await;
+    assert_eq!(
+        duplicate.status(),
+        StatusCode::CONFLICT,
+        "{}",
+        body(duplicate).await
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn qualified_editions_use_relative_sight_distance_and_grapple_source(db: PgPool) {
     let f = Fixture::new(&db).await;
     let [a, b, outsider] = &f.players;

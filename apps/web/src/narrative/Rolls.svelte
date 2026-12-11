@@ -7,7 +7,7 @@
   import RollResponse from './RollResponse.svelte';
   import { commandWriter, message, read } from './api';
   import { defaultNotice, type Person, type Target, type Page } from './model';
-  import { rollTypes, advantages, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
+  import { rollTypes, advantages, redirectReady, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
   let {
     campaignId,
     epoch,
@@ -124,11 +124,13 @@
   const ready = $derived(Boolean(label.trim() && (kind === 'attack'
     ? targets.length === 1 && targets[0].characterId && attackTarget
       && (!attackCircumstances.weaponUse || attackCircumstances.weaponUse.held)
+      && redirectReady(attackCircumstances.redirect)
     : targets.length)));
   function selectAttacker(characterId: string) {
     const person = people.find(candidate => candidate.characterId === characterId);
     targets = person ? [{ characterId: person.characterId, accountId: person.accountId }] : [];
     attackCircumstances.weaponUse = undefined;
+    attackCircumstances.redirect = undefined;
   }
   async function create() {
     if (!ready || busy) return;

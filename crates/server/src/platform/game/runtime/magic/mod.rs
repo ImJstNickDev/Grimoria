@@ -1,5 +1,6 @@
 //! Casting coordinates existing domain commands. A draft holds no resource locks.
 mod alternatives;
+mod attack_defense;
 mod checks;
 mod components;
 mod consequences;
@@ -49,6 +50,7 @@ pub(super) fn routes() -> Router<PgPool> {
         .merge(consequences::routes())
         .merge(health::routes())
         .merge(sentient::routes())
+        .merge(attack_defense::routes())
         .route("/api/v1/campaigns/{campaign}/magic", get(dm_casts))
 }
 

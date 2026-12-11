@@ -294,6 +294,21 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             "I modificatori statici dell’equipaggiamento richiedono un valore incondizionato. Usare un predicato in rules per i contributi supportati degli oggetti magici.",
         )];
     }
+    if let Some(redirection) = data.get("attackRedirection") {
+        let valid = kind == "magic-item"
+            && data["base"]["target"]
+                .as_str()
+                .is_some_and(|target| target.starts_with("shield."))
+            && serde_json::from_value::<crate::rules::AttackRedirection>(redirection.clone())
+                .is_ok_and(|definition| definition.valid());
+        if !valid {
+            return vec![ValidationError::new(
+                format!("{path}/attackRedirection"),
+                "invalid_attack_redirection",
+                "La deviazione a 5 piedi richiede uno scudo magico con base concreta.",
+            )];
+        }
+    }
     if let Some(allocation) = data.get("weaponBonusAllocation") {
         let valid = kind == "magic-item"
             && data["attunement"] == true

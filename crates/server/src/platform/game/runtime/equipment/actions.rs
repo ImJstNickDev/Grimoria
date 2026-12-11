@@ -339,6 +339,7 @@ async fn item_view(
         .map(|context| super::super::offense::inventory_weapon_details(sheet, item, context));
     Ok(json!({
         "weapon":weapon,"armor":armor,
+        "attackRedirection":super::attack_redirection::definition(&item.definition).is_some(),
         "kind":mechanics::kind(&item.definition),
         "canEquip":!melded && can_equip(item),
         "equipped":item.runtime["equipped"] == true, "melded":melded,

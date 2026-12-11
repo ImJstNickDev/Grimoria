@@ -153,6 +153,10 @@ impl AbilityCombat {
         .then_some((encounter, visit, participant))
     }
 
+    pub(in crate::platform) fn live_boundary(&self, session: Uuid) -> bool {
+        self.encounter.session == session && self.casting_boundary().is_some()
+    }
+
     pub(in crate::platform) fn until_next_start(&self, character: Uuid) -> Duration {
         self.until_next_boundary(character, Anchor::TurnStart)
     }

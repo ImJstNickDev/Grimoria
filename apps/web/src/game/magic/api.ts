@@ -258,6 +258,31 @@ export function readCastForms(campaign: string, cast: string, target: CastEffect
   return api<{forms: CastForm[]}>(`${castEffectsPath(campaign, cast)}/forms?${query}`, {signal});
 }
 
+export type CastAttackDefenseOptions = {
+  sessionId: string; membershipEpoch: string; castRevision: number;
+  targets: {index: number; characterId: string; name: string; redirected: boolean}[];
+  candidates: {characterId: string; name: string}[];
+};
+
+function castAttackDefensePath(campaign: string, cast: string) {
+  return `${campaignPath(campaign)}/magic/${encodeURIComponent(cast)}/attack-defense`;
+}
+
+export function readCastAttackDefense(campaign: string, cast: string, signal: AbortSignal) {
+  return api<CastAttackDefenseOptions>(castAttackDefensePath(campaign, cast), {signal});
+}
+
+export function applyCastAttackDefense(campaign: string, cast: string, options: CastAttackDefenseOptions,
+    targetIndex: number, attackMode: 'melee' | 'ranged', targetShieldHeld?: boolean,
+    redirect?: import('../../narrative/rolls').AttackRedirect) {
+  return api<{castRevision: number; target: {name: string}; contextualArmorClass?: {value: number; bonus: number}}>(
+    castAttackDefensePath(campaign, cast), {method:'POST', body:{
+      protocolVersion:1, commandId:crypto.randomUUID(), expectedMembershipEpoch:options.membershipEpoch,
+      expectedSessionId:options.sessionId, castRevision:options.castRevision,
+      targetIndex, attackMode, targetShieldHeld, redirect,
+    }});
+}
+
 export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
     target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean,
     attestedOutcome?: CastEffectOptions['requiredOutcome'] | 'willing', transformation?: CastFormSelection) {

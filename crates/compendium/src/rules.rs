@@ -64,6 +64,19 @@ impl WeaponBonusAllocation {
     }
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttackRedirection {
+    pub version: u8,
+    pub distance_feet: u8,
+}
+
+impl AttackRedirection {
+    pub fn valid(self) -> bool {
+        self.version == 1 && self.distance_feet == 5
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ItemState {

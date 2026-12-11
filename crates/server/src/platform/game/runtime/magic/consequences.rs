@@ -40,20 +40,21 @@ impl EffectBoundary {
 
 #[derive(sqlx::FromRow)]
 pub(super) struct Cast {
-    owner: Uuid,
+    pub(super) owner: Uuid,
     epoch: Uuid,
     joined: time::OffsetDateTime,
     pub(super) character_id: Uuid,
-    revision: i32,
+    pub(super) revision: i32,
     pub(super) status: String,
     pub(super) projectiles: bool,
     pub(super) result: Option<Value>,
     pub(super) selection: DbJson<Selection>,
-    preview: Value,
+    pub(super) preview: Value,
     spell_release_id: Option<Uuid>,
     encounter_id: Option<Uuid>,
     turn_number: Option<i32>,
     whole_target_inside: bool,
+    qualified_attack: bool,
     outcome: Option<DbJson<Outcome>>,
     effect_boundary: Option<DbJson<EffectBoundary>>,
     effect_rounds: Option<DbJson<u32>>,
@@ -68,6 +69,7 @@ pub(super) async fn read(
 ) -> Result<Cast> {
     let row:Cast=sqlx::query_as("SELECT v.character_id,v.revision,v.status,v.projectiles_at IS NOT NULL AS projectiles,v.result,v.selection,v.preview,v.spell_release_id,v.encounter_id,v.turn_number,
             (e.entry#>'{data,effectLifecycle,wholeTargetInside}' IS NOT NULL) AS whole_target_inside,
+            COALESCE(e.entry #> '{data,castTraits,attackRoll}' = 'true'::jsonb,false) AS qualified_attack,
             e.entry#>'{data,castEffectWindow,on}' AS outcome,
             e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
             e.entry#>'{data,castEffectWindow,rounds}' AS effect_rounds,
@@ -102,6 +104,18 @@ impl Cast {
             return None;
         }
         limit["maximum"].as_u64()?.try_into().ok()
+    }
+
+    pub(super) fn awaits_attack(&self) -> bool {
+        self.spell_release_id.is_some()
+            && self.status == "confirmed"
+            && self.result.is_none()
+            && !self.projectiles
+            && (self
+                .outcome
+                .as_ref()
+                .is_some_and(|outcome| outcome.0 == Outcome::AttackHit)
+                || self.qualified_attack)
     }
 
     fn concentration_id(&self) -> Result<Option<Uuid>> {
