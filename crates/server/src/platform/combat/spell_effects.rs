@@ -157,12 +157,19 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
     }
     target["ruleEffects"] = effects.value();
     rules::advance_action_revision(target)?;
+    let scope = Scope {
+        campaign: effect.campaign,
+        actor,
+        cmd: Some(effect.command),
+    };
+    let context = stored.context(&scope);
+    creature_focus::end_incapacitated(tx, &context, &mut stored.enc.participants).await?;
     stored.revision = stored
         .revision
         .checked_add(1)
         .ok_or_else(Problem::internal)?;
     stored.persist(tx).await?;
-    Scope {campaign:effect.campaign,actor,cmd:Some(effect.command)}.log(
+    scope.log(
         tx,&stored,"combat.effect.transition",
         json!({"effectId":effect.command,"participantId":effect.participant,"intentId":effect.cast_id,"_dmDetails":true}),
     ).await?;
