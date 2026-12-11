@@ -306,7 +306,7 @@ def http_case_matches(declared, captured, entries, root):
 def parameterized_runtime_matches(artifact, scope, obligation, entries, selected_archives, root):
     required = scope["parameterizedRuntime"]
     runtime = attestation(artifact.get("runtime"), root)
-    if not runtime or set(runtime) != {"schemaVersion", "runner", "command", "exitCode", "productRevision", "binarySha256", "lockIndex", "buildProvenance", "cases"}:
+    if not runtime or set(runtime) != {"schemaVersion", "runner", "command", "exitCode", "productRevision", "binarySha256", "lockIndex", "buildProvenance", "executionArchives", "cases"}:
         return False
     if (type(runtime["schemaVersion"]) is not int or runtime["schemaVersion"] != 1
             or runtime["runner"] != HTTP_RUNNER or type(runtime["exitCode"]) is not int or runtime["exitCode"] != 0
@@ -323,6 +323,15 @@ def parameterized_runtime_matches(artifact, scope, obligation, entries, selected
     lock_archives = {f"{pack}@{record['version']}": record["sha256"] for pack, record in lock.items()}
     if lock_archives != selected_archives:
         return False
+    exercised = runtime["executionArchives"]
+    if (not exercised or exercised != required["executionArchives"]
+            or any(lock_archives.get(release) != digest for release, digest in exercised.items())
+            or any(f"{pack}@{version}" not in exercised for pack, version, _, _ in refs(obligation))):
+        return False
+    for release, packed in lock.items():
+        if f"{release}@{packed['version']}" in exercised and any(
+                f"{dep['id']}@{dep['version']}" not in exercised for dep in packed.get("dependencies", [])):
+            return False
     expected = indexed(required["cases"], lambda row: row["id"])
     actual = indexed(runtime["cases"], lambda row: row["id"])
     if not expected or expected.keys() != actual.keys() or any(not HTTP_ID.fullmatch(key) for key in expected):

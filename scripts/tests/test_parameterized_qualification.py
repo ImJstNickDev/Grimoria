@@ -65,7 +65,7 @@ class ParameterizedQualificationTests(unittest.TestCase):
         ]}
         self.obligation["qualification"] = {"sourceChecks": ["capacity"], "parameterizedRuntime": {
             "command": self.command, "productRevision": self.build["commit"], "binarySha256": "3" * 64,
-            "lockSha256": self.lock_file["sha256"], "cases": [self.case],
+            "lockSha256": self.lock_file["sha256"], "cases": [self.case], "executionArchives": self.archive,
         }}
         reference = [self.reference[field] for field in ("pack", "version", "entry", "revision")]
         self.proofs[3]["artifact"] = self.artifact("source-review.json", {
@@ -82,7 +82,7 @@ class ParameterizedQualificationTests(unittest.TestCase):
     def result(self, edit_runtime=None):
         runtime = {"schemaVersion": 1, "runner": "grimoria-http-qualification", "command": self.command[:], "exitCode": 0,
                    "productRevision": self.build["commit"], "binarySha256": self.build["binaries"]["grimoria-server"],
-                   "lockIndex": self.lock_file, "buildProvenance": self.artifact("build.json", self.build),
+                   "lockIndex": self.lock_file, "buildProvenance": self.artifact("build.json", self.build), "executionArchives": self.archive,
                    "cases": [{"id": "capacity", "references": [deepcopy(self.reference)], "trace": self.artifact("trace.json", self.trace)}]}
         if edit_runtime:
             edit_runtime(runtime)
@@ -113,6 +113,15 @@ class ParameterizedQualificationTests(unittest.TestCase):
         self.assertEqual(self.result(lambda run: run.update(command=["node", "different.mjs"]))["level"], "L3")
         self.assertEqual(self.result(lambda run: run.update(binarySha256="4" * 64))["level"], "L3")
         self.packs[("test.extra", "1.0.0")] = {"manifest": {"id": "test.extra", "version": "1.0.0", "name": "Extra", "dependencies": []}, "entries": [], "sha256": "4" * 64}
+        self.assertEqual(self.result()["level"], "L3")
+
+    def test_execution_sublock_must_include_exact_sources_and_dependencies(self):
+        self.assertEqual(self.result(lambda run: run.update(executionArchives={}))["level"], "L3")
+        self.assertEqual(self.result(lambda run: run.update(executionArchives={"test.foundry@1.1.0": "a" * 64}))["level"], "L3")
+        self.lock["test.foundry"]["dependencies"] = [{"id": "test.addendum", "version": "1.0.0"}]
+        self.lock_file = self.artifact("lock.json", self.lock)
+        self.build["lockSha256"] = self.lock_file["sha256"]
+        self.obligation["qualification"]["parameterizedRuntime"]["lockSha256"] = self.lock_file["sha256"]
         self.assertEqual(self.result()["level"], "L3")
 
     def test_source_data_and_runtime_actor_roles_are_independently_bound(self):

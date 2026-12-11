@@ -686,7 +686,8 @@
         "productRevision",
         "binarySha256",
         "lockSha256",
-        "cases"
+        "cases",
+        "executionArchives"
       ],
       "properties": {
         "command": {
@@ -714,6 +715,14 @@
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/parameterizedCase"
+          }
+        },
+        "executionArchives": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         }
       }
