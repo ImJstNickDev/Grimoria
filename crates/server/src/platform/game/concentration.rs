@@ -284,6 +284,7 @@ pub(in crate::platform) async fn finish(
         end.id,
         end.bump_caster,
         end.reason == "expired",
+        was_suppression,
     )
     .await?;
     crate::platform::combat::retire_concentration(

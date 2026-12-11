@@ -1338,6 +1338,16 @@ async fn command(
     }
     let mut effects = decode_effects(sheet.state.get("effects"))?;
     let mut suppression_presence = None;
+    let suppression_audit = match &input.operation {
+        Operation::SetSuppression {
+            source_id,
+            target,
+            enabled,
+        } => {
+            Some(json!({"sourceId":source_id,"target":target,"enabled":enabled,"_dmDetails":true}))
+        }
+        _ => None,
+    };
     let attribution = match &input.operation {
         Operation::RecordExhaustionCause {
             exposure, total, ..
@@ -1663,7 +1673,10 @@ async fn command(
             character_id: Some(character),
             command_id: Some(meta.command_id),
             before: snapshot(previous.as_ref()),
-            after: if next.is_none() && attribution.is_some() {
+            after: if let Some(mut audit) = suppression_audit {
+                audit["effect"] = snapshot(next.as_ref());
+                audit
+            } else if next.is_none() && attribution.is_some() {
                 json!({"attribution":attribution,"exhaustionLevel":level})
             } else {
                 snapshot(next.as_ref())
@@ -1712,18 +1725,20 @@ pub(super) async fn remove_concentration_dependents(
     id: Uuid,
     bump_caster: bool,
     at_start: bool,
+    was_suppression: bool,
 ) -> Result<Vec<(Uuid, Uuid, bool)>> {
     let affected: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
         "SELECT character_id,account_id,state FROM grimoria.character_sheets
          WHERE campaign_id=$1 AND (
              state->'effects' @> jsonb_build_array(jsonb_build_object('concentrationId',$2::text))
-             OR state->'effects' @> jsonb_build_array(jsonb_build_object('suppressedBy',jsonb_build_array($2::text)))
-             OR state#>'{magicSuppression,character}' ? $2::text
-             OR EXISTS (SELECT FROM jsonb_each(COALESCE(state#>'{magicSuppression,items}','{}')) i WHERE i.value ? $2::text))
+             OR ($3 AND (state->'effects' @> jsonb_build_array(jsonb_build_object('suppressedBy',jsonb_build_array($2::text)))
+                 OR state#>'{magicSuppression,character}' ? $2::text
+                 OR EXISTS (SELECT FROM jsonb_each(COALESCE(state#>'{magicSuppression,items}','{}')) i WHERE i.value ? $2::text))))
          ORDER BY character_id FOR UPDATE",
     )
     .bind(campaign)
     .bind(id)
+    .bind(was_suppression)
     .fetch_all(&mut **tx)
     .await?;
     let mut modified = Vec::with_capacity(affected.len());
@@ -1740,22 +1755,24 @@ pub(super) async fn remove_concentration_dependents(
             at_start,
         )
         .await?;
-        let mut presence = suppression::Presence::read(&state)?;
-        let gear_affected = presence.character.contains_key(&id)
-            || presence.items.values().any(|links| links.contains(&id));
-        presence.remove(id);
-        presence.store(&mut state);
         let mut reenabled_incapacitation = false;
-        for effect in &mut effects {
-            if effect.suppressed_by.remove(&id) {
-                reenabled_incapacitation |= effect
-                    .rule()
-                    .and_then(QualifiedRule::condition)
-                    .is_some_and(Condition::prevents_actions);
+        if was_suppression {
+            let mut presence = suppression::Presence::read(&state)?;
+            let gear_affected = presence.character.contains_key(&id)
+                || presence.items.values().any(|links| links.contains(&id));
+            presence.remove(id);
+            presence.store(&mut state);
+            for effect in &mut effects {
+                if effect.suppressed_by.remove(&id) {
+                    reenabled_incapacitation |= effect
+                        .rule()
+                        .and_then(QualifiedRule::condition)
+                        .is_some_and(Condition::prevents_actions);
+                }
             }
-        }
-        if gear_affected {
-            changed_for_character(tx, campaign, owner, "inventory.changed").await?;
+            if gear_affected {
+                changed_for_character(tx, campaign, owner, "inventory.changed").await?;
+            }
         }
         state["effects"] = json!(effects);
         sqlx::query(
