@@ -113,6 +113,12 @@ async fn a_declared_death_ends_a_stabilized_form_even_with_positive_hp(db: PgPoo
     exercise(db, "retainedTemporary", "completeDeclared").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn extending_the_cast_changes_the_required_concentration_duration(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeExtended").await;
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -187,11 +193,34 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         catalog.pin(&db, &table, caster, pin, 1).await;
     }
     let slot = Uuid::new_v4();
+    let study = format!("{class}@official.phb-2024@1.3.0@1/spells-prepared");
+    let mut evaluation = json!({"spellSelectionTracks":{study:[sr]}});
+    let mut resources =
+        vec![json!({"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1})];
+    let mut metamagic = Vec::new();
+    if ending == "completeExtended" {
+        let points = "resource.phb-2024.fixture-form-extension-points";
+        let extended = "option.phb-2024.fixture-form-extension";
+        catalog
+            .entry(&db, points, "resource", 1, json!({}), true)
+            .await;
+        catalog.entry(&db, extended, "option", 1, json!({
+            "metamagic":{"version":1,"kind":"extended","edition":"2024","points":1,"resource":{"target":points}}
+        }), true).await;
+        sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES($1,$2,'/metamagic/resource/target',$1,$3)")
+            .bind(catalog.release).bind(extended).bind(points).execute(&db).await.unwrap();
+        for id in [points, extended] {
+            catalog.pin(&db, &table, caster, id, 1).await;
+        }
+        metamagic.push(reference(extended, 1));
+        evaluation["grants"] = json!([{"benefit":{"kind":"entry","entry":metamagic[0]}}]);
+        resources.push(json!({"id":Uuid::new_v4(),"key":points,"kind":"class","reference":reference(points,1),"current":1,"maximum":1}));
+    }
     sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
         .bind(caster)
         .bind(json!({"classes":[cl]}))
-        .bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[sr]}}))
-        .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
+        .bind(evaluation)
+        .bind(json!({"resources":resources}))
         .execute(&db).await.unwrap();
     sqlx::query("UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1")
         .bind(recipient)
@@ -291,7 +320,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     };
     let (status, prepared) = table.request(&table.player,Method::POST,&format!("{magic}/commands"),
         Some(&command(json!({"kind":"prepare","expectedTurn":null,"expectedConcentrationId":null,"selection":{
-            "spell":sr,"source":cl,"mode":"slot","level":1,"resourceId":slot,"targets":[target]
+            "spell":sr,"source":cl,"mode":"slot","level":1,"resourceId":slot,"targets":[target],"metamagic":metamagic
         }})))).await;
     assert_eq!(status, 200, "{prepared}");
     let (status, cast) = table
@@ -581,9 +610,15 @@ async fn check_completion(db: &PgPool, table: &Table, test: CompletionTest<'_>) 
     let target_path = format!("/characters/{}/effects", test.recipient);
     let view = read_dm(table, &caster_path).await;
     let focus = &view["concentration"]["id"];
+    let hours = if test.ending == "completeExtended" {
+        2
+    } else {
+        1
+    };
+    let rounds_required = hours * 600;
     assert_eq!(
         view["concentration"]["formCompletion"],
-        json!({"amount":1,"unit":"hour","rounds":600})
+        json!({"amount":hours,"unit":"hour","rounds":rounds_required})
     );
     assert!(view["concentration"]["duration"].is_null());
     let owner = table
@@ -602,9 +637,9 @@ async fn check_completion(db: &PgPool, table: &Table, test: CompletionTest<'_>) 
         "maintainedRounds":rounds,"confirmedAtTable":confirmed})
     };
     for (actor, view, rounds, confirmed, expected) in [
-        (&table.player, &owner, 600, true, 403),
-        (&table.dm, &view, 600, false, 400),
-        (&table.dm, &view, 599, true, 400),
+        (&table.player, &owner, rounds_required, true, 403),
+        (&table.dm, &view, rounds_required, false, 400),
+        (&table.dm, &view, rounds_required - 1, true, 400),
     ] {
         let input = command(view, completion(rounds, confirmed));
         let (status, error) = table
@@ -703,7 +738,7 @@ async fn check_completion(db: &PgPool, table: &Table, test: CompletionTest<'_>) 
     }
 
     let view = read_dm(table, &caster_path).await;
-    let input = command(&view, completion(600, true));
+    let input = command(&view, completion(rounds_required, true));
     let attempt = table.request(&table.dm, Method::POST, &caster_path, Some(&input));
     let (status, receipt) = match test.ending {
         "completeClassic" => {
@@ -847,6 +882,13 @@ async fn check_completion(db: &PgPool, table: &Table, test: CompletionTest<'_>) 
         )
         .await;
         assert_eq!(dead["life"]["state"], "pending");
+    } else if test.ending == "completeExtended" {
+        effect_command(
+            table,
+            &target_path,
+            json!({"kind":"end","effectId":test.effect}),
+        )
+        .await;
     } else if test.ending == "completeDeclared" {
         let route = format!("/characters/{}/death", test.recipient);
         let (status, response) = table

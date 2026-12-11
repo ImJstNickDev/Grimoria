@@ -25,10 +25,16 @@ pub(in crate::platform::game) async fn form_completion(
     concentration: Uuid,
 ) -> Result<Option<Value>> {
     let duration: Option<Value> = sqlx::query_scalar(
-        "SELECT e.entry#>'{data,duration}' FROM grimoria.character_concentrations f
+        "SELECT c.preview#>'{option,duration}' FROM grimoria.character_concentrations f
          JOIN grimoria.catalog_entries e ON (e.release_id,e.entry_id,e.revision)=
              (f.release_id,f.entry_id,f.source_revision)
+         JOIN grimoria.magic_casts c ON (c.campaign_id,c.character_id,c.spell_release_id)=
+             (f.campaign_id,f.character_id,f.release_id)
+             AND c.preview->>'concentrationAfter'=f.id::text
+             AND c.selection#>>'{spell,entryId}'=f.entry_id
+             AND c.selection#>>'{spell,revision}'=f.source_revision::text
          WHERE f.campaign_id=$1 AND f.character_id=$2 AND f.id=$3 AND f.ended_at IS NULL
+           AND c.status IN ('confirmed','resolved')
            AND e.entry#>>'{data,transformation,concentrationCompletion}'='untilDispelled'",
     )
     .bind(campaign)
