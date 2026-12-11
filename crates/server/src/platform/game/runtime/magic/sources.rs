@@ -375,6 +375,12 @@ pub(super) async fn options(
         .map(serde_json::from_value)
         .transpose()
         .map_err(|_| Problem::conflict("La formula acquisita non è valida."))?;
+    let damage_profile: Option<grimoria_compendium::magic::DamageProfile> = data
+        .get("castDamageProfile")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| Problem::conflict("Il profilo dei danni acquisito non è valido."))?;
     let exceptions = components::acquired(tx, &pins, &sheet.report).await?;
     let form = casting_form(&sheet.state)?;
     let trained: BTreeSet<_> = rest_rules::rest_choice::permanent_training(&sheet.report)
@@ -452,6 +458,8 @@ pub(super) async fn options(
                 formula: formula
                     .as_ref()
                     .and_then(|f| f.resolve(rank, char_level, modifier)),
+                damage_profile: Vec::new(),
+                damage_upcast: None,
                 casting_time: data["castingTime"].clone(),
                 components: data["components"].clone(),
                 range: data["range"].clone(),
@@ -552,6 +560,13 @@ pub(super) async fn options(
         crate::platform::game::effects::CheckScope::Attack,
     )?;
     for option in &mut rows {
+        option.damage_profile = damage_profile
+            .as_ref()
+            .and_then(|profile| profile.resolve(option.level))
+            .unwrap_or_default();
+        option.damage_upcast = damage_profile
+            .as_ref()
+            .and_then(|profile| profile.upcast(option.level, level));
         option.armor_training =
             armor_allows_casting(&training, core_edition(&sheet.report, option.edition));
         option.additional_casting_minutes = if option.mode == Mode::Ritual { 10 } else { 0 };

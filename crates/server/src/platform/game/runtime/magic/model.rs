@@ -85,6 +85,8 @@ pub(super) struct Selection {
     pub grant_choice_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub casting_time_variant: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damage_scaling_component: Option<usize>,
     #[serde(default)]
     pub targets: Vec<Target>,
     #[serde(default)]
@@ -133,6 +135,10 @@ pub(super) struct OptionView {
     pub attack_bonus_dice: Vec<crate::platform::game::effects::BonusDie>,
     pub attack_mode: &'static str,
     pub formula: Option<Roll>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub damage_profile: Vec<grimoria_compendium::magic::DamageRoll>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damage_upcast: Option<grimoria_compendium::magic::DamageUpcast>,
     pub casting_time: Value,
     pub additional_casting_minutes: u8,
     pub requires_casting_time_attestation: bool,

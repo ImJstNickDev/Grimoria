@@ -1,5 +1,6 @@
 //! Receipt linking a physical result to the Dungeon Master's normal HP command.
 use super::{consequences::Cast, *};
+use grimoria_compendium::hit_points::{DamageBasis, DamagePart};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -7,6 +8,8 @@ pub(in crate::platform) struct CastResultLink {
     cast_id: Uuid,
     result_index: u8,
     reported_total: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cast_revision: Option<i32>,
 }
 
 pub(in crate::platform) enum HealthRecipient {
@@ -189,12 +192,16 @@ async fn view(
             {
                 targets.retain(|candidate| !candidate["settled"].is_null());
             }
-            results.push(json!({"resultIndex":index,"kind":entry["kind"],"reportedTotal":entry["total"],"targets":targets}));
+            let mut result = json!({"resultIndex":index,"kind":entry["kind"],"reportedTotal":entry["total"],"targets":targets});
+            if let Some(parts) = entry.get("damageComponents") {
+                result["damageComponents"] = parts.clone();
+            }
+            results.push(result);
         }
     }
     tx.commit().await?;
     Ok(Json(
-        json!({"sessionId":session,"membershipEpoch":actor.membership_epoch,"results":results}),
+        json!({"sessionId":session,"membershipEpoch":actor.membership_epoch,"castRevision":cast.revision,"results":results}),
     ))
 }
 
@@ -215,6 +222,7 @@ pub(in crate::platform) struct HealthDecision {
     pub kind: &'static str,
     pub amount: u32,
     pub effective: u32,
+    pub damage: Option<(DamageBasis, Vec<DamagePart>)>,
 }
 
 impl CastResultLink {
@@ -246,6 +254,16 @@ impl CastResultLink {
             || entry["total"] != self.reported_total
         {
             return Err(stale());
+        }
+        if let Some((basis, parts)) = &decision.damage {
+            if let Some(components) = entry.get("damageComponents") {
+                if self.cast_revision != Some(cast.revision) {
+                    return Err(stale());
+                }
+                damage::require_amounts(components, *basis, parts)?;
+            } else if *basis != DamageBasis::Final {
+                return Err(Problem::bad("Conferma un danno finale deciso al tavolo."));
+            }
         }
         let targets = targets_for_result(&cast, entry)?;
         let allowed = match recipient {

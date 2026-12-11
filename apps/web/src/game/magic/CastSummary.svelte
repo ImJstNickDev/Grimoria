@@ -9,6 +9,7 @@
   const spell = $derived(preview.option);
   const alteration = $derived(preview.metamagicEffect);
   const formula = $derived(spell.formula);
+  const damageProfile = $derived(spell.damageProfile ?? []);
   const time = $derived([castTime(spell.castingTime), spell.additionalCastingMinutes ? `${spell.additionalCastingMinutes} min (rituale)` : '']
     .filter(Boolean).join(' + '));
   const duration = $derived(castTime(spell.duration));
@@ -52,6 +53,9 @@
           {#each results as entry, index (index)}
             <li><strong>{entry.total}</strong>
               {entry.kind ? ' · ' + resultKinds[entry.kind] : ''}
+              {#if entry.damageComponents?.length}
+                <small> · {entry.damageComponents.map(part => `${part.total} ${damageLabel(part.type)}`).join(' + ')}</small>
+              {/if}
               {#if entry.targetIndex != null && preview.targets[entry.targetIndex]} · {preview.targets[entry.targetIndex].name}{/if}
               {#if entry.reroll}<small> · Dopo il nuovo tiro, da {entry.reroll.originalTotal} a {entry.total}</small>{/if}
               {#if entry.success}<small> · Successo automatico{entry.noSaveDamage ? ', nessun danno' : ''}</small>{/if}
@@ -135,7 +139,7 @@
 
 <section class="cast-summary" class:cost-only={presentation === 'cost'} class:details-only={presentation === 'details'}
   aria-label={presentation === 'cost' ? 'Formula e costo' : 'Riepilogo del lancio'}>
-  {#if presentation === 'cost' || ((presentation === 'full' || presentation === 'ledger') && formula)}
+  {#if presentation === 'cost' || ((presentation === 'full' || presentation === 'ledger') && (formula || damageProfile.length))}
     <div class="cast-roll">
       {#if formula}
         <div>
@@ -143,6 +147,12 @@
           <strong>{castRoll(formula)}</strong>
         </div>
       {/if}
+      {#each damageProfile as roll, index (index)}
+        <div>
+          <span>{roll.types.map(damageLabel).join(' / ')}</span>
+          <strong>{castRoll({...roll, kind: 'damage'})}</strong>
+        </div>
+      {/each}
       {#if presentation === 'cost'}
         <div class="quick-cost">
           <span>Costo{balance != null ? ' e saldo' : ''}</span>

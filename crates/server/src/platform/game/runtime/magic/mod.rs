@@ -4,6 +4,7 @@ mod attack_defense;
 mod checks;
 mod components;
 mod consequences;
+mod damage;
 mod health;
 pub(in crate::platform) use health::{CastResultLink, HealthDecision, HealthRecipient};
 mod long_cast;
@@ -199,6 +200,8 @@ enum CastCommand {
         total: i32,
         #[serde(default)]
         dice: Vec<grimoria_compendium::magic::PhysicalDie>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        damage_components: Vec<damage::ComponentResult>,
         #[serde(default)]
         missed: bool,
     },
@@ -706,6 +709,7 @@ async fn command(
                     result_kind,
                     final_result,
                     dice,
+                    damage_components,
                     missed,
                     ..
                 } if row.status == "confirmed" => {
@@ -718,6 +722,7 @@ async fn command(
                             target_index: *target_index,
                             result_kind: result_kind.clone(),
                             dice: dice.clone(),
+                            damage_components: damage_components.clone(),
                             missed: *missed,
                         },
                     )?;

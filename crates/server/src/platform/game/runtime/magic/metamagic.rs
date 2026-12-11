@@ -160,6 +160,16 @@ pub(super) fn configure(
                     });
                     option.formula = formula.resolve(rank, level, modifier);
                 }
+                if let Some(profile) = data.get("castDamageProfile") {
+                    let profile: grimoria_compendium::magic::DamageProfile =
+                        serde_json::from_value(profile.clone()).map_err(|_| Problem::internal())?;
+                    let base = data["level"]
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(Problem::internal)?;
+                    option.damage_profile = profile.resolve(rank).ok_or_else(Problem::internal)?;
+                    option.damage_upcast = profile.upcast(rank, base);
+                }
                 effect["effectiveLevel"] = json!(rank);
             }
         }

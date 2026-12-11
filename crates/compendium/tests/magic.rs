@@ -2,6 +2,36 @@ use grimoria_compendium::domain_schema::validate_data;
 use serde_json::json;
 
 #[test]
+fn simultaneous_damage_profiles_fix_components_and_upcast_choices_at_import() {
+    let spell = json!({"level":5,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":60},"components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},"concentration":false,
+        "castDamageProfile":{"version":1,"components":[
+            {"types":["fire"],"steps":[{"at":5,"count":4,"sides":6}]},
+            {"types":["radiant"],"steps":[{"at":5,"count":4,"sides":6}]}
+        ],"upcastChoice":{"components":[0,1],"countPerLevel":1}}});
+    let errors = validate_data("spell", &spell, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (pointer, invalid) in [
+        ("/castDamageProfile/components/0/steps/0/at", json!(6)),
+        ("/castDamageProfile/components/1/steps/0/count", json!(0)),
+    ] {
+        let mut malformed = spell.clone();
+        *malformed.pointer_mut(pointer).unwrap() = invalid;
+        assert!(
+            !validate_data("spell", &malformed, "/data").is_empty(),
+            "{pointer}"
+        );
+    }
+    let mut invalid = spell.clone();
+    invalid["castDamageProfile"]["upcastChoice"]["components"][1] = json!(2);
+    assert!(!validate_data("spell", &invalid, "/data").is_empty());
+    let mut invalid = spell;
+    invalid["castDamageProfile"]["components"][1]["steps"][0]["bonus"] = json!(-4);
+    assert!(!validate_data("spell", &invalid, "/data").is_empty());
+}
+
+#[test]
 fn exhaustion_immunities_are_acquired_and_scoped_to_qualified_causes() {
     let data = |causes| json!({"exhaustionCauseImmunity":{"version":1,"causes":causes}});
     for kind in ["feature", "feat", "option", "trait"] {

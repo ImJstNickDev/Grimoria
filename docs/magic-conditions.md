@@ -74,6 +74,10 @@ Un oggetto con un tiro di controllo conserva il risultato per la sintonia in cor
 
 ## Dal risultato fisico ai PF
 
+Un incantesimo che infligge più tipi di danno simultanei conserva il dado, il totale fisico e il tipo di ciascuna componente. Quando la fonte prevede una scelta del tipo, la registra il lanciatore. Se la cerchia aggiunge dadi a una sola componente a scelta, il lanciatore la indica prima di confermare. Per esempio, Colpo infuocato 2014 aggiunge i dadi al fuoco o al radioso, mentre la revisione 2024 incrementa entrambi.
+
+Il tiro condiviso rimane unico anche quando Il Dungeon Master identifica più destinatari nell’area. Per ciascuno Il Dungeon Master stabilisce gli importi originali per tipo in base al tiro salvezza e alla situazione al tavolo. Il comando PF applica le difese ai tipi corrispondenti e usa il danno complessivo per i PF temporanei e l’eventuale tiro di concentrazione. In modalità manuale Il Dungeon Master può registrare gli importi finali già risolti al tavolo. Dopo il nuovo tiro di un dado, le decisioni usano la revisione aggiornata del risultato.
+
 Il giocatore comunica il risultato. Nel riepilogo privato Il Dungeon Master può aprire il risultato di danno o cura, scegliere il destinatario e confermare la quantità decisa al tavolo. Per esempio, un tiro di cura pari a 9 può portare al recupero di soli 2 PF per un personaggio quasi al massimo. Il riepilogo conserva il totale fisico, la decisione e la quantità effettiva. Se il gruppo ha già applicato al tavolo difese e riduzioni, il comando registra il danno finale.
 
 Gli aggiornamenti passano dai comandi PF della scheda e di Combat. Una ricevuta collega quel comando all’indice del risultato e al singolo destinatario. Anche se due Dungeon Master intervengono contemporaneamente, il medesimo risultato può essere applicato una sola volta a quel destinatario. Una successiva correzione utilizza lo storico e i comandi ordinari del dominio.

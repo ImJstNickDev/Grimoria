@@ -1,4 +1,5 @@
 //! Release-pinned spellcasting policy and tables for physical dice.
+use crate::hit_points::DamageType;
 use serde::{Deserialize, Serialize};
 mod metamagic;
 pub use metamagic::{PhysicalDie, SpellTraits, elemental, target_max};
@@ -110,21 +111,147 @@ pub struct Roll {
     pub bonus: i32,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DamageProfile {
+    version: u8,
+    components: Vec<DamageComponent>,
+    upcast_choice: Option<DamageUpcastChoice>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DamageComponent {
+    types: Vec<DamageType>,
+    steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageRoll {
+    pub types: Vec<DamageType>,
+    pub count: u16,
+    pub sides: u8,
+    pub bonus: i16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DamageUpcastChoice {
+    components: Vec<usize>,
+    count_per_level: u16,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DamageUpcast {
+    pub components: Vec<usize>,
+    pub additional_dice: u16,
+}
+
+impl DamageProfile {
+    pub fn valid(&self, base: u8) -> bool {
+        self.version == 1
+            && (2..=13).contains(&self.components.len())
+            && self.upcast_choice.as_ref().is_none_or(|choice| {
+                (1..9).contains(&base)
+                    && (1..=1000).contains(&choice.count_per_level)
+                    && choice.components.len() >= 2
+                    && choice
+                        .components
+                        .iter()
+                        .enumerate()
+                        .all(|(index, component)| {
+                            *component < self.components.len()
+                                && !choice.components[..index].contains(component)
+                        })
+            })
+            && self.components.iter().all(|component| {
+                (1..=13).contains(&component.types.len())
+                    && component
+                        .types
+                        .iter()
+                        .enumerate()
+                        .all(|(index, damage)| !component.types[..index].contains(damage))
+                    && valid_steps(&component.steps, base, 9)
+                    && component
+                        .steps
+                        .iter()
+                        .all(|step| i32::from(step.count) + i32::from(step.bonus) > 0)
+            })
+            && (base..=9).all(|rank| {
+                self.resolve(rank).is_some_and(|rolls| {
+                    let (extra_dice, extra_total) =
+                        self.upcast(rank, base).map_or((0, 0), |choice| {
+                            let sides = choice
+                                .components
+                                .iter()
+                                .map(|index| rolls[*index].sides)
+                                .max()
+                                .unwrap_or(0);
+                            (
+                                u32::from(choice.additional_dice),
+                                i32::from(choice.additional_dice) * i32::from(sides),
+                            )
+                        });
+                    rolls.iter().map(|roll| u32::from(roll.count)).sum::<u32>() + extra_dice <= 1000
+                        && rolls
+                            .iter()
+                            .map(|roll| {
+                                i32::from(roll.count) * i32::from(roll.sides)
+                                    + i32::from(roll.bonus)
+                            })
+                            .sum::<i32>()
+                            + extra_total
+                            <= 100_000
+                })
+            })
+    }
+
+    pub fn resolve(&self, rank: u8) -> Option<Vec<DamageRoll>> {
+        self.components
+            .iter()
+            .map(|component| {
+                let step = component.steps.iter().rev().find(|step| step.at <= rank)?;
+                Some(DamageRoll {
+                    types: component.types.clone(),
+                    count: step.count,
+                    sides: step.sides,
+                    bonus: step.bonus,
+                })
+            })
+            .collect()
+    }
+
+    pub fn upcast(&self, rank: u8, base: u8) -> Option<DamageUpcast> {
+        let choice = self.upcast_choice.as_ref()?;
+        if rank <= base {
+            return None;
+        }
+        Some(DamageUpcast {
+            components: choice.components.clone(),
+            additional_dice: choice.count_per_level.checked_mul(u16::from(rank - base))?,
+        })
+    }
+}
+
+fn valid_steps(steps: &[Step], first: u8, last: u8) -> bool {
+    steps.first().is_some_and(|step| step.at == first)
+        && steps.windows(2).all(|pair| pair[0].at < pair[1].at)
+        && steps.iter().all(|step| {
+            step.at <= last
+                && (1..=1000).contains(&step.count)
+                && matches!(step.sides, 4 | 6 | 8 | 10 | 12 | 20 | 100)
+        })
+}
+
 impl Formula {
     pub fn validate(&self, base: u8) -> Result<(), &'static str> {
         let (first, last) = match self.scale {
             Scale::CastLevel => (base, 9),
             Scale::CharacterLevel => (1, 20),
         };
-        if self.version != 1
-            || self.steps.first().is_none_or(|step| step.at != first)
-            || self.steps.windows(2).any(|pair| pair[0].at >= pair[1].at)
-            || self.steps.iter().any(|step| {
-                step.at > last
-                    || !(1..=1000).contains(&step.count)
-                    || !matches!(step.sides, 4 | 6 | 8 | 10 | 12 | 20 | 100)
-            })
-        {
+        if self.version != 1 || !valid_steps(&self.steps, first, last) {
             return Err(
                 "Controlla versione, dadi, livello iniziale e soglie crescenti della formula.",
             );

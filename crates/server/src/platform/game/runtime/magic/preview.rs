@@ -141,6 +141,31 @@ pub(super) async fn evaluate(
     if opts.data.get("castFormula").is_some() && option.formula.is_none() {
         missing.push("La formula del lancio richiede il livello o il modificatore della fonte.");
     }
+    if opts.data.get("castDamageProfile").is_some() && option.damage_profile.is_empty() {
+        missing.push("Il profilo dei danni richiede una cerchia valida per la fonte.");
+    }
+    match (
+        option.damage_upcast.as_ref(),
+        selection.damage_scaling_component,
+    ) {
+        (Some(rule), Some(index)) if rule.components.contains(&index) => {
+            let component = option
+                .damage_profile
+                .get_mut(index)
+                .ok_or_else(Problem::internal)?;
+            component.count = component
+                .count
+                .checked_add(rule.additional_dice)
+                .ok_or_else(Problem::internal)?;
+        }
+        (Some(_), None) => missing.push("Scegli quale componente riceve i dadi aggiuntivi."),
+        (_, Some(_)) => {
+            return Err(Problem::bad(
+                "Questo lancio non permette di potenziare la componente scelta.",
+            ));
+        }
+        (None, None) => {}
+    }
     let mut targets = Vec::new();
     if selection.targets.len() > 64 {
         return Err(Problem::bad("Troppi bersagli in questa dichiarazione."));

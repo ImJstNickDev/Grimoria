@@ -278,6 +278,28 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             )];
         }
     }
+    if let Some(damage) = data.get("castDamageProfile") {
+        let valid = data["level"]
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .zip(serde_json::from_value::<crate::magic::DamageProfile>(damage.clone()).ok())
+            .is_some_and(|(base, profile)| profile.valid(base));
+        if !valid
+            || data.get("castFormula").is_some()
+            || data["duration"]["kind"] != "instantaneous"
+            || data["castDurationSteps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|step| step["duration"]["kind"] != "instantaneous")
+        {
+            return vec![ValidationError::new(
+                format!("{path}/castDamageProfile"),
+                "invalid_cast_damage_profile",
+                "Il profilo richiede componenti simultanee, una durata istantanea e soglie valide senza una seconda formula.",
+            )];
+        }
+    }
     if matches!(
         kind,
         "magic-item" | "weapon" | "shield" | "armor" | "item" | "equipment"

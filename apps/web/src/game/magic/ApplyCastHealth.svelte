@@ -2,7 +2,7 @@
   import { ApiError, errorMessage } from '../../ui/api';
   import { newCommandId } from '../command';
   import { uncertainHitPointResult } from '../hp-api';
-  import { hpInteger, maxHitPoints, type CastResultLink, type PreparedOperation } from '../hp-model';
+  import { damageDraft, damageTypes, hpInteger, maxHitPoints, type CastResultLink, type DamageBasis, type DamageType, type PreparedOperation } from '../hp-model';
   import {
     applyCastHealth, castHealthOperation, readCastHealthOptions, type CastHealthOptions, type CastHealthTarget,
   } from './api';
@@ -18,6 +18,8 @@
   let pickedResult = $state(-1);
   let pickedTarget = $state('');
   let edit = $state<{key: string; amount?: number} | null>(null);
+  let typedEdit = $state<{key: string; amounts: Partial<Record<DamageType, number>>} | null>(null);
+  let basis = $state<DamageBasis>('original');
   let pending = $state<Attempt | null>(null);
   let busy = $state(false);
   let refreshing = $state(false);
@@ -31,8 +33,17 @@
   const protectedRecipients = $derived(result?.targets.filter(recipient => !recipient.settled && recipient.damageProtection) ?? []);
   const hasApplicableResult = $derived(openResults.some(row => row.targets.some(recipient => !recipient.settled && !recipient.damageProtection)));
   const target = $derived(recipients.length === 1 ? recipients[0] : recipients.find(row => targetKey(row) === pickedTarget));
-  const editKey = $derived(result && target ? `${result.resultIndex}/${result.reportedTotal}/${targetKey(target)}` : '');
+  const editKey = $derived(result && target ? `${view?.castRevision}/${result.resultIndex}/${result.reportedTotal}/${targetKey(target)}` : '');
   const amount = $derived(edit?.key === editKey ? edit.amount : result?.reportedTotal);
+  const parts = $derived.by(() => {
+    const sums = new Map<DamageType, number>();
+    for (const part of result?.damageComponents ?? []) sums.set(part.type, (sums.get(part.type) ?? 0) + part.total);
+    return [...sums].map(([type, reported]) => ({type, reported,
+      amount: (typedEdit?.key === editKey ? typedEdit.amounts[type] : undefined) ?? reported}));
+  });
+  const validParts = $derived(parts.every(part => hpInteger(part.amount) && (basis === 'final' || part.amount <= part.reported))
+    && hpInteger(parts.reduce((sum, part) => sum + part.amount, 0)));
+  const typedOperation = $derived(parts.length && validParts ? damageDraft(basis, parts, false) : null);
   const completed = $derived((view?.results ?? []).flatMap(row => row.targets.flatMap(recipient =>
     recipient.settled ? [{row, recipient, ...recipient.settled}] : [])));
 
@@ -62,14 +73,21 @@
     if (busy) return;
     let attempt = pending;
     if (!attempt) {
-      if (!result || !target || !view || refreshing || !hpInteger(amount)) return;
+      if (!result || !target || !view || refreshing) return;
+      const typed = typedOperation?.basis === 'original' ? {
+        ...typedOperation, confirmAssisted: true, provenance: {attackSource: 'notAttack' as const, magical: true},
+      } : typedOperation;
+      const operation = parts.length ? typed : hpInteger(amount) ? castHealthOperation(result.kind, amount) : null;
+      if (!operation) return;
       attempt = {
-        campaign: campaignId, target, link: {castId, resultIndex: result.resultIndex, reportedTotal: result.reportedTotal},
+        campaign: campaignId, target, link: {castId, resultIndex: result.resultIndex, reportedTotal: result.reportedTotal,
+          ...(parts.length ? {castRevision: view.castRevision} : {})},
         prepared: {
           revision: target.revision, sessionId: view.sessionId, membershipEpoch: view.membershipEpoch,
-          operation: castHealthOperation(result.kind, amount),
+          operation,
         },
-        commandId: newCommandId(), amount,
+        commandId: newCommandId(), amount: operation.kind === 'damage'
+          ? operation.parts.reduce((sum, part) => sum + part.amount, 0) : operation.kind === 'heal' ? operation.amount : 0,
       };
     }
     const command = attempt;
@@ -89,6 +107,7 @@
           ? {...recipient, settled: {amount: command.amount, commandId: command.commandId}} : recipient),
       } : row)};
       edit = null;
+      typedEdit = null;
       feedback = `Decisione registrata per ${command.target.name}.`;
       reload += 1;
     } catch (cause) {
@@ -149,6 +168,30 @@
           <p>Destinatario · <strong>{target.name}</strong></p>
         {/if}
         {#if recipients.length}
+          {#if parts.length}
+            <label>Danni registrati
+              <select bind:value={basis} disabled={busy || !target}>
+                <option value="original">Prima delle difese</option>
+                <option value="final">Danni finali al tavolo</option>
+              </select>
+            </label>
+            <div class="amounts">
+              {#each parts as part (part.type)}
+                <div class="reported"><span>{damageTypes[part.type]} · comunicato</span><strong>{part.reported}</strong></div>
+                <label>{damageTypes[part.type]} da applicare
+                  <input type="number" value={Number.isFinite(part.amount) ? part.amount : ''} min="0"
+                    max={basis === 'original' ? part.reported : maxHitPoints}
+                    step="1" inputmode="numeric" required disabled={busy || !target}
+                    oninput={event => typedEdit = {key: editKey, amounts: {
+                      ...(typedEdit?.key === editKey ? typedEdit.amounts : {}), [part.type]: event.currentTarget.valueAsNumber,
+                    }}} />
+                </label>
+              {/each}
+            </div>
+            <button type="submit" class="shell-button shell-primary" disabled={busy || refreshing || !target || !typedOperation}>
+              Conferma danni per tipo
+            </button>
+          {:else}
           <div class="amounts">
             <div class="reported"><span>{result.kind === 'damage' ? 'Danni comunicati' : 'Cura comunicata'}</span><strong>{result.reportedTotal}</strong></div>
             <label>{result.kind === 'damage' ? 'Danni finali' : 'Cura decisa'}
@@ -160,6 +203,7 @@
           <button type="submit" class="shell-button shell-primary" disabled={busy || refreshing || !target || !hpInteger(amount)}>
             {result.kind === 'damage' ? 'Conferma danni finali' : 'Conferma cura'}
           </button>
+          {/if}
         {/if}
       </form>
     {:else if pending}

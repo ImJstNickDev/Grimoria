@@ -834,6 +834,8 @@ mod casting_requirements;
 mod haste_concentration;
 #[path = "game_rest/magic_casting.rs"]
 mod magic_casting;
+#[path = "game_rest/simultaneous_damage.rs"]
+mod simultaneous_damage;
 #[path = "game_rest/spell_grants.rs"]
 mod spell_grants;
 

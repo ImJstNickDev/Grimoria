@@ -3,7 +3,7 @@ import { campaignPath } from '../../campaigns/api';
 import { postCombat } from '../../combat/api';
 import { api } from '../../ui/api';
 import { applyHitPoints } from '../hp-api';
-import type { CastResultLink, HitPointContext, HitPointOperation, PreparedOperation } from '../hp-model';
+import type { CastResultLink, DamageType, HitPointContext, HitPointOperation, PreparedOperation } from '../hp-model';
 
 export type CastMode = 'cantrip' | 'ritual' | 'slot' | 'pact' | 'resource' | 'item' | 'dmException';
 export type CastTarget =
@@ -36,6 +36,8 @@ type Component = {
 
 export type SpellComponents = {verbal?: boolean; somatic?: boolean; material?: Component | null};
 export type MagicRoll = {kind: 'damage' | 'healing'; count: number; sides: number; bonus: number};
+export type DamageRoll = Omit<MagicRoll, 'kind'> & {types: Exclude<DamageType, 'generic'>[]};
+export type CastDamageComponent = {type: Exclude<DamageType, 'generic'>; total: number; dice?: PhysicalDie[]};
 export type MagicTime = {amount?: number; unit?: string; kind?: string; trigger?: string};
 
 export type CastOption = {
@@ -46,6 +48,8 @@ export type CastOption = {
   requiresNoCastingAbilityAttestation?: boolean;
   cost: number; consumeItem: boolean; remaining: number | null; available: boolean;
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
+  damageProfile?: DamageRoll[];
+  damageUpcast?: {components: number[]; additionalDice: number};
   attackBonusDice?: {count: number; sides: number; sign: 'add' | 'subtract'}[];
   attackMode?: 'normal' | 'advantage' | 'disadvantage';
   metaProfile?: {requiresSave: boolean; damageDice: boolean; attackRoll: boolean; singleCreature: boolean;
@@ -81,6 +85,7 @@ export type CastSelection = {
   resourceId: string | null; itemId: string | null;
   grantChoiceId?: string;
   castingTimeVariant?: number;
+  damageScalingComponent?: number;
   metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
   materialParts?: MaterialPartSelection[];
@@ -132,6 +137,7 @@ export type CastResultEntry = {
   noSaveDamage?: boolean;
   rollMode?: 'disadvantage';
   damageSubstitution?: {from: string; to: string};
+  damageComponents?: CastDamageComponent[];
 
 };
 export type CastResult = CastResultEntry & {entries?: CastResultEntry[]};
@@ -166,7 +172,7 @@ export type CastOperation =
     nextTurnAttested: boolean; recordedAction?: string}
   | {kind: 'cancel'; intentId: string; intentRevision: number}
   | {kind: 'report'; intentId: string; intentRevision: number; total: number; targetIndex?: number;
-    resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean}
+    resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean; damageComponents?: CastDamageComponent[]}
   | {kind: 'reroll'; intentId: string; intentRevision: number; resultIndex: number; metamagic: EntryRef;
     replacements: {index: number; value: number}[]; finalResult?: boolean};
 
@@ -318,8 +324,9 @@ export type CastHealthTarget = {
 } & ({kind: 'character'} | {kind: 'creature'; encounterId: string});
 export type CastHealthResult = {
   resultIndex: number; kind: 'damage' | 'healing'; reportedTotal: number; targets: CastHealthTarget[];
+  damageComponents?: CastDamageComponent[];
 };
-export type CastHealthOptions = Omit<HitPointContext, 'revision'> & {results: CastHealthResult[]};
+export type CastHealthOptions = Omit<HitPointContext, 'revision'> & {castRevision: number; results: CastHealthResult[]};
 
 export function readCastHealthOptions(campaign: string, cast: string, signal?: AbortSignal) {
   return api<CastHealthOptions>(`${campaignPath(campaign)}/magic/${encodeURIComponent(cast)}/health`, {signal});

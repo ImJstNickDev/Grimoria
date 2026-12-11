@@ -11,12 +11,13 @@
   import {
     castCommand, previewCast, readCastOptions, readMagicSheet, spellReference,
     type Attestations, type CastResultKind, type PhysicalDie, type PostRollOption, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
-    type CastSelection, type CastTarget, type MaterialPartSelection,
+    type CastSelection, type CastTarget, type CastDamageComponent, type MaterialPartSelection,
   } from './api';
   import {
     castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, materialTiming, resultKinds, rollBounds, spellAbility,
   } from './presentation';
   import CastMaterialParts from './CastMaterialParts.svelte';
+  import CastDamageFields from './CastDamageFields.svelte';
   import CastSummary from './CastSummary.svelte';
   import MetamagicReroll from './MetamagicReroll.svelte';
   import PhysicalDice from './PhysicalDice.svelte';
@@ -38,6 +39,8 @@
   let distribute = $state(false);
   let allocations = $state<Record<string, number | undefined>>({});
   let resultKind = $state<CastResultKind | ''>('');
+  let damageComponents = $state<CastDamageComponent[] | undefined>();
+  let damageScalingComponent = $state<number | undefined>();
   let resultTarget = $state('');
   let moreResults = $state(false);
   let metamagic = $state('');
@@ -83,6 +86,7 @@
   const metamagicOptions = $derived(options?.metamagic.filter(row =>
     (chosen?.compatibleMetamagic ?? []).some(ref => referenceKey(ref) === referenceKey(row.reference))) ?? []);
   const meta = $derived(metamagicOptions.find(row => referenceKey(row.reference) === metamagic));
+  const damageUpcast = $derived((meta?.kind === 'twinned' ? preview?.option.damageUpcast : undefined) ?? chosen?.damageUpcast);
   const components = $derived((readingPreview ? chosen?.components : preview?.option.components) ?? chosen?.components);
   const material = $derived(components?.material);
   const usesMaterialParts = $derived(Boolean(chosen?.components.material?.parts?.length));
@@ -128,7 +132,12 @@
     target.kind !== 'area' && chosenMetaTargets.includes(targetIdentity(target)) ? [index] : []));
   const eligibleDamage = $derived(elements.filter(type => chosen?.metaProfile?.damageTypes.includes(type)));
   const damageOrigin = $derived(fromDamage || eligibleDamage[0]);
-  const activeResultKind = $derived(resultKind || record?.preview.option.formula?.kind || 'quantity');
+  const damageProfile = $derived(record?.preview.option.damageProfile ?? []);
+  const sharedDamageReported = $derived(Boolean(damageProfile.length && record?.result?.entries?.some(entry => entry.kind === 'damage')));
+  const defaultResultKind = $derived(record?.preview.option.formula?.kind
+    ?? (damageProfile.length ? sharedDamageReported ? 'saveTotal' : 'damage' : 'quantity'));
+  const activeResultKind = $derived(resultKind || defaultResultKind);
+  const reportingComponents = $derived(damageProfile.length > 0 && activeResultKind === 'damage' && !sharedDamageReported);
   const postRollOptions = $derived(record?.preview.postRollOptions ?? []);
   const mayRecordDice = $derived(postRollOptions.some(option =>
     (option.kind === 'seeking' && activeResultKind === 'attackTotal') || (option.kind === 'empowered' && activeResultKind === 'damage')));
@@ -150,6 +159,7 @@
       spell: spellReference(spell), source: chosen.source, mode: chosen.mode, level: chosen.level,
       resourceId: chosen.resourceId, itemId: chosen.itemId, grantChoiceId: chosen.grantChoiceId ?? undefined, targets: selectedTargets,
       castingTimeVariant: chosen.castingTimeVariant,
+      damageScalingComponent,
       allocations: distribute && targets?.kind === 'projectiles' && !missingAllocation
         ? selectedTargets.map(target => allocations[targetIdentity(target)]!) : undefined,
       attestations: {
@@ -176,6 +186,7 @@
 
   function selectSource(key: string) {
     source = key;
+    damageScalingComponent = undefined;
     metamagic = '';
     chosenMetaTargets = [];
     fromDamage = ''; toDamage = '';
@@ -197,6 +208,7 @@
 
   function selectMode(key: string) {
     option = key;
+    damageScalingComponent = undefined;
     distribute = false;
     allocations = {};
     metamagic = '';
@@ -218,6 +230,7 @@
   function restore(config: CastSelection) {
     selectSource(castSourceKey(config));
     option = castOptionKey(config);
+    damageScalingComponent = config.damageScalingComponent;
     distribute = Boolean(config.allocations?.length);
     allocations = Object.fromEntries(config.targets.map((target, index) => [targetIdentity(target), config.allocations?.[index]]));
     const storedOption = options?.options.find(row => castOptionKey(row) === option);
@@ -511,23 +524,26 @@
   async function report() {
     const previous = record;
     const context = options ?? runtime;
-    const total = result;
-    if (busy || !previous || previous.status !== 'confirmed' || !context || !validDice || !validResult(total, previous.preview)) return;
+    const components = reportingComponents ? damageComponents : undefined;
+    const total = reportingComponents ? components?.reduce((sum, part) => sum + part.total, 0) : result;
+    if (busy || !previous || previous.status !== 'confirmed' || !context
+      || (!reportingComponents && !validDice) || !validResult(total, previous.preview)) return;
     busy = true;
     error = '';
     try {
-      const targetIndex = resultTarget === '' ? undefined : Number(resultTarget);
+      const targetIndex = reportingComponents || resultTarget === '' ? undefined : Number(resultTarget);
       const kind = activeResultKind;
-      const dice = mayRecordDice && includeDice ? rollDice.map(die => ({...die})) : undefined;
+      const dice = !reportingComponents && mayRecordDice && includeDice ? rollDice.map(die => ({...die})) : undefined;
       const missed = dice && kind === 'attackTotal' ? attackMissed : undefined;
       const operation = {kind: 'report', intentId: previous.id, intentRevision: previous.intentRevision, total,
-        targetIndex, resultKind: kind, finalResult: !moreResults, dice, missed} as const;
+        targetIndex, resultKind: kind, finalResult: !moreResults, dice, missed, damageComponents: components} as const;
       const receipt = await send(operation, context.revision);
       const entry = {kind, total, targetIndex, dice, missed};
       const recorded = receipt.result ?? {...entry, entries: [...(previous.result?.entries ?? []), entry]};
       record = {...previous, status: receipt.status, intentRevision: receipt.intentRevision,
         result: recorded};
       result = undefined;
+      if (components) { damageComponents = undefined; resultKind = ''; }
       includeDice = false; rollDice = []; attackMissed = false;
       onCommitted();
     } catch (cause) {
@@ -658,6 +674,9 @@
       {@const formula = record.preview.option.formula}
       {@const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null)}
       <form class="cast-result" onsubmit={event => {event.preventDefault(); void report();}}>
+        {#if reportingComponents}
+          {#key record.id}<CastDamageFields profile={damageProfile} {busy} bind:results={damageComponents} />{/key}
+        {:else}
         <div class="result-fields">
           {#if record.preview.targets.length > 1}
             <label>Bersaglio del risultato
@@ -673,24 +692,26 @@
             <input type="number" step="1" min={minimum} max={maximum} bind:value={result} />
           </label>
         </div>
+        {/if}
         <details class="cast-window">
           <summary>Tipo di risultato e altre comunicazioni</summary>
           <label>Tipo di risultato
             <select aria-label="Tipo di risultato" bind:value={resultKind}
-              onchange={() => { includeDice = false; rollDice = []; attackMissed = false; }}>
-              <option value="">{formula ? resultKinds[formula.kind] : 'Risultato fisico'}</option>
+              onchange={() => { includeDice = false; rollDice = []; attackMissed = false; damageComponents = undefined; }}>
+              <option value="">{defaultResultKind === 'quantity' ? 'Risultato fisico' : resultKinds[defaultResultKind]}</option>
               {#each Object.entries(resultKinds) as [kind, caption] (kind)}
-                {#if formula?.kind !== kind}<option value={kind}>{caption}</option>{/if}
+                {#if defaultResultKind !== kind && (!sharedDamageReported || kind !== 'damage')}<option value={kind}>{caption}</option>{/if}
               {/each}
             </select>
           </label>
           <label class="check"><input type="checkbox" bind:checked={moreResults} /> Tieni aperta la risoluzione per altri risultati.</label>
         </details>
-        {#if mayRecordDice}
+        {#if mayRecordDice && !reportingComponents}
           <PhysicalDice sides={activeResultKind === 'attackTotal' ? 20 : formula?.sides ?? 6}
             bind:dice={rollDice} bind:enabled={includeDice} bind:missed={attackMissed} mayMiss={activeResultKind === 'attackTotal'} {busy} />
         {/if}
-        <button type="submit" class="shell-button shell-primary" disabled={busy || !validDice || !validResult(result, record.preview)}>Comunica al Dungeon Master</button>
+        <button type="submit" class="shell-button shell-primary" disabled={busy || (reportingComponents
+          ? !damageComponents : !validDice || !validResult(result, record.preview))}>Comunica al Dungeon Master</button>
       </form>
     {/if}
     {#if record.result?.entries?.length && postRollOptions.length}
@@ -731,6 +752,16 @@
             <select aria-label="Modalità e livello" value={option} onchange={event => selectMode(event.currentTarget.value)}>
               {#each rows as row (castOptionKey(row))}
                 <option value={castOptionKey(row)}>{castOptionLabel(row)}{hasAlternativeTimes ? ` · ${castTime(row.castingTime)}` : ''}{currentlyEnough(row)}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if damageUpcast}
+          <label>Componente con {damageUpcast.additionalDice} {damageUpcast.additionalDice === 1 ? 'dado aggiuntivo' : 'dadi aggiuntivi'}
+            <select bind:value={damageScalingComponent}>
+              <option value={undefined}>Scegli la componente</option>
+              {#each damageUpcast.components as index (index)}
+                <option value={index}>{chosen.damageProfile?.[index].types.map(type => damageTypes[type]).join(' / ')}</option>
               {/each}
             </select>
           </label>
@@ -798,7 +829,7 @@
           <label><span>Metamagia <span class="optional">facoltativo</span></span>
             <select aria-label="Metamagia" bind:value={metamagic} onchange={() => {
               component = ''; materialParts = []; recordedAction = undefined; turnPool = undefined;
-              chosenMetaTargets = []; fromDamage = ''; toDamage = '';
+              chosenMetaTargets = []; fromDamage = ''; toDamage = ''; damageScalingComponent = undefined;
             }}>
               <option value="">Nessuna</option>
               {#each metamagicOptions as row (referenceKey(row.reference))}

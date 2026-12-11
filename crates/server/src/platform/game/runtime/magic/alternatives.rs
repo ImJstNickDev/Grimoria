@@ -658,6 +658,8 @@ impl Alternative {
                         .map(|n| n as i32)
                         .or(bonus),
                     formula: formula.and_then(|f| f.resolve(level, char_level, modifier)),
+                    damage_profile: Vec::new(),
+                    damage_upcast: None,
                     casting_time: fixed_time.unwrap_or(&data["castingTime"]).clone(),
                     range: data["range"].clone(),
                     duration: duration.clone(),

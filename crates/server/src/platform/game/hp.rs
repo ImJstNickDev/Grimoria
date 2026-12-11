@@ -248,6 +248,15 @@ pub(in crate::platform) struct PartInput {
     amount: u32,
 }
 
+impl PartInput {
+    pub(in crate::platform) fn damage_part(&self) -> DamagePart {
+        DamagePart {
+            amount: self.amount,
+            damage_type: self.damage_type.typed(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(untagged)]
 enum PartType {
@@ -1002,9 +1011,10 @@ impl Operation {
                 amount: *amount,
                 effective: amount_of(&after["current"])?
                     .saturating_sub(amount_of(&before["current"])?),
+                damage: None,
             }),
             Self::Damage {
-                basis: DamageBasis::Final,
+                basis,
                 parts,
                 override_final: None,
                 ..
@@ -1017,6 +1027,7 @@ impl Operation {
                     kind: "damage",
                     amount,
                     effective: amount_of(damage)?,
+                    damage: Some((*basis, parts.iter().map(PartInput::damage_part).collect())),
                 })
             }
             _ => Err(Problem::bad(
@@ -1254,27 +1265,21 @@ fn damage(
     // parts before applying defenses, preserving order of first appearance.
     let mut subtotals: Vec<(DamagePart, u32)> = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
-        let damage_type = input.damage_type.typed();
-        let amount = override_final.map_or(input.amount, |amounts| amounts[index]);
+        let mut next = input.damage_part();
+        next.amount = override_final.map_or(next.amount, |amounts| amounts[index]);
         if let Some((part, original)) = subtotals
             .iter_mut()
-            .find(|(part, _)| part.damage_type == damage_type)
+            .find(|(part, _)| part.damage_type == next.damage_type)
         {
             part.amount = part
                 .amount
-                .checked_add(amount)
+                .checked_add(next.amount)
                 .ok_or_else(|| rule_problem(Error::DamageOverflow))?;
             *original = original
                 .checked_add(input.amount)
                 .ok_or_else(|| rule_problem(Error::DamageOverflow))?;
         } else {
-            subtotals.push((
-                DamagePart {
-                    amount,
-                    damage_type,
-                },
-                input.amount,
-            ));
+            subtotals.push((next, input.amount));
         }
     }
     let parts = subtotals.iter().map(|(part, _)| *part).collect();

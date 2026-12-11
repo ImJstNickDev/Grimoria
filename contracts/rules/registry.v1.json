@@ -154,6 +154,11 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/castFormula",
       "owner": "Magic"
     },
+    "simultaneousCastDamage": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castDamageProfile",
+      "owner": "Magic"
+    },
     "spellGrant": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellGrant",

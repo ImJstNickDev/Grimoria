@@ -1,5 +1,5 @@
 use super::*;
-use grimoria_compendium::magic::{Alteration, PhysicalDie, Roll};
+use grimoria_compendium::magic::{Alteration, DamageRoll, PhysicalDie, Roll};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +17,8 @@ pub(super) struct PhysicalResult {
     #[serde(default)]
     pub dice: Vec<PhysicalDie>,
     #[serde(default)]
+    pub damage_components: Vec<damage::ComponentResult>,
+    #[serde(default)]
     pub missed: bool,
 }
 
@@ -32,10 +34,17 @@ pub(super) fn record(
     }
     let formula: Option<Roll> = serde_json::from_value(snapshot["option"]["formula"].clone())
         .map_err(|_| Problem::internal())?;
-    let roll_kind = formula.map(|formula| match formula.kind {
-        grimoria_compendium::magic::RollKind::Healing => "healing",
-        grimoria_compendium::magic::RollKind::Damage => "damage",
-    });
+    let damage_profile: Option<Vec<DamageRoll>> = snapshot["option"]
+        .get("damageProfile")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|_| Problem::internal())?;
+    let roll_kind = formula
+        .map(|formula| match formula.kind {
+            grimoria_compendium::magic::RollKind::Healing => "healing",
+            grimoria_compendium::magic::RollKind::Damage => "damage",
+        })
+        .or(damage_profile.as_ref().map(|_| "damage"));
     let kind = report
         .result_kind
         .as_deref()
@@ -91,6 +100,27 @@ pub(super) fn record(
     }
     let mut entry = json!({"kind":kind,"total":total,"targetIndex":report.target_index,"dice":report.dice,"missed":report.missed});
     let effect = &snapshot["metamagicEffect"];
+    if let Some(profile) = &damage_profile
+        && kind == "damage"
+    {
+        if report.target_index.is_some() || !report.dice.is_empty() {
+            return Err(Problem::bad(
+                "Questo lancio usa un tiro per componenti condiviso fra i destinatari.",
+            ));
+        }
+        if entries.iter().any(|entry| entry["kind"] == "damage") {
+            return Err(Problem::conflict(
+                "Il tiro di danno condiviso è già stato comunicato.",
+            ));
+        }
+        let (parts, dice) = damage::record(profile, &report.damage_components, total, effect)?;
+        entry["damageComponents"] = json!(parts);
+        entry["dice"] = json!(dice);
+    } else if !report.damage_components.is_empty() {
+        return Err(Problem::bad(
+            "Le componenti del danno non sono previste per questo risultato.",
+        ));
+    }
     if kind == "saveTotal"
         && let Some(index) = report.target_index
         && effect["targets"]
@@ -214,6 +244,7 @@ pub(super) async fn reroll(
     payment::spend(tx, campaign, actor, sheet, &rights, &costs).await?;
     entry["reroll"] =
         json!({"kind":meta.kind,"originalTotal":entry["total"],"originalDice":original});
+    damage::reroll(entry, &original, &dice)?;
     entry["total"] = json!(total);
     entry["dice"] = json!(dice);
     let kind = entry["kind"].clone();
