@@ -121,6 +121,15 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/summon",
       "owner": "Combat"
     },
+    "physicalTableLookup": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/table/properties/physicalLookup",
+      "owner": "Compendium",
+      "input": "physicalTotal",
+      "printedInterval": "bounds",
+      "tablePolicyInterval": "houseRuleBounds",
+      "documentation": "../../docs/compendium.md"
+    },
     "physicalFormula": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castFormula",
