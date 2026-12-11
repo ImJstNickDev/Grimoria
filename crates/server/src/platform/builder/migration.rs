@@ -566,6 +566,7 @@ async fn apply(
     {
         return Err(selection_conflict());
     }
+    let active_form = sheet.state.pointer("/transformation/effectId").cloned();
     for effect in sheet.state["effects"].as_array_mut().into_iter().flatten() {
         let Some(old) = effect.get("reference").filter(|r| !r.is_null()) else {
             continue;
@@ -573,6 +574,11 @@ async fn apply(
         let Some(next) = mapping.get(&read_reference(old)?) else {
             continue;
         };
+        if active_form.as_ref().is_some_and(|id| id == &effect["id"]) {
+            return Err(Problem::conflict(
+                "Termina la forma prima di migrare la revisione che la sostiene.",
+            ));
+        }
         if effect["operational"] != true {
             continue;
         }
