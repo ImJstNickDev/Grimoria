@@ -5,6 +5,7 @@ mod builder;
 pub mod campaigns;
 pub mod catalog;
 mod combat;
+mod equipment_errata;
 pub mod events;
 mod game;
 pub mod live;

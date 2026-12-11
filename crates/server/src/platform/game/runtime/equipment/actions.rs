@@ -331,7 +331,7 @@ pub(in crate::platform::game) async fn apply(
             ..
         } => {
             let exception = authorized_reason(actor, override_reason.as_deref())?;
-            if exception.is_none() && !mechanics::can_equip(&item.definition) {
+            if equipped && exception.is_none() && !mechanics::can_equip(&item.definition) {
                 return Err(Problem::bad(
                     "Questo oggetto non dispone di una modalità di equipaggiamento.",
                 ));

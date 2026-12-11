@@ -73,7 +73,7 @@
   };
   const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify']);
   const choices = $derived([
-    ...(caps.equip && gear?.canEquip ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
+    ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
     ...(caps.attune && (gear?.attuned || (gear?.requiresAttunement && (gear?.attunementEligible !== false || view.isDm)))
       ? [['attune', gear.attuned ? 'Interrompi sintonia' : 'Sintonizza']]

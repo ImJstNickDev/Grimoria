@@ -2,7 +2,7 @@
 
 ## Verifica delle issue sul candidato
 
-Le prove sulle fonti e le ricevute HTTP dei pack rimangono nel workspace privato. La qualifica integrata usa quattordici archivi a digest fissato e un binario costruito dal candidato. Le issue di questa matrice rimangono aperte in attesa del gate di release.
+Le prove sulle fonti e le ricevute HTTP dei pack rimangono nel workspace privato. La qualifica integrata usa quattordici archivi a digest fissato. Il gate richiede l’infrastruttura funzionale e i comportamenti abilitati qualificati. Il censimento incrementale e il rapporto riproducibile fanno parte della consegna. La #457 conserva il completamento del censimento nella Development Pool.
 
 | Requisito | Implementazione | Prova | Esito e limite residuo |
 | --- | --- | --- | --- |
@@ -13,9 +13,9 @@ Le prove sulle fonti e le ricevute HTTP dei pack rimangono nel workspace privato
 | [#385](https://github.com/ImJstNickDev/Grimoria/issues/385) · Concentrazione e tiri fisici | Sostituzione dopo la conferma, richieste correlate al danno e termine selettivo degli effetti dipendenti. | Casi di immunità, PF temporanei, eventi distinti, correzione, risposta tardiva, privacy e richiesta pendente al riavvio. | Il candidato passa per i percorsi qualificati. Le creature con progressione richiedono [#466](https://github.com/ImJstNickDev/Grimoria/issues/466). |
 | [#420](https://github.com/ImJstNickDev/Grimoria/issues/420) · Esaurimento 2014 e 2024 | Livello, causa, modificatori e recupero dipendono dalla revisione applicata. | Verifiche HTTP e PostgreSQL con più livelli, cibo e acqua, cause separate, riposo, ritorno in vita e retry. | Il candidato passa per le due fonti verificate. Le circostanze ambientali restano attestate al tavolo. |
 | [#454](https://github.com/ImJstNickDev/Grimoria/issues/454) · Reazione prima dei PF | Apertura di un’intenzione correlata. Dopo la risposta, Combat contabilizza una reazione e PF applica il danno residuo. | Monaco 2024 acquisito dal Builder, riduzione con tiro fisico, rinuncia, risposta concorrente, retry, riavvio e revoca. | Il candidato passa. Il Dungeon Master può continuare a registrare direttamente il danno finale già deciso. |
-| [#457](https://github.com/ImJstNickDev/Grimoria/issues/457) · Censimento sistematico | Censimento per obbligo e revisione, evidenza di fonte, screening integrativo e raccordo individuale del registro storico. | Riesame delle 487 sezioni residue di Van Richten e verifiche analoghe sugli altri pack. Due generazioni confrontano la stabilità del rapporto e la perdita di una prova. | Il censimento non ha un denominatore meccanico verificato per l’intero dominio. L’issue resta aperta. |
+| Censimento incrementale · [#457](https://github.com/ImJstNickDev/Grimoria/issues/457) | Censimento per obbligo e revisione, screening integrativo, raccordo individuale del registro storico e inventario dei lotti residui. | Riesame delle 487 sezioni residue di Van Richten e verifiche analoghe sugli altri pack. Due generazioni confrontano la stabilità del rapporto e la perdita di una prova. | Il censimento sistematico prosegue nella Development Pool. I denominatori meccanici del dominio e del corpus rimangono indeterminati. |
 | [#458](https://github.com/ImJstNickDev/Grimoria/issues/458) · Dashboard offline | Il rapporto verificato alimenta viste progressive, filtri, confronto e dettagli delle evidenze. | Fixture sintetiche, navigazione da fotografia privata, prove renderizzate e misure del file locale. | Le prove del candidato riguardano il documento HTML privato e le fixture pubblicabili. |
-| [#459](https://github.com/ImJstNickDev/Grimoria/issues/459) · Qualifica integrata | Qualifiche funzionali e prova di ripristino dalla v0.5.9 con PostgreSQL e media. | I digest dei pack collegano le prove ai dati installati. Il ripristino verifica le impronte delle 92 tabelle e le proiezioni di una campagna. | Gate aperto per censimento e qualifica degli artefatti ufficiali. |
+| [#459](https://github.com/ImJstNickDev/Grimoria/issues/459) · Qualifica integrata | Qualifiche funzionali, verifica dei comportamenti abilitati e ripristino dalla v0.5.9 con PostgreSQL e media. | I digest dei pack collegano le prove ai dati installati. Il ripristino verifica le impronte delle 92 tabelle e le proiezioni di una campagna. | La pubblicazione e le verifiche di provenienza seguono il gate di release. |
 
 ### Confronto delle fotografie
 
@@ -32,6 +32,12 @@ Le prove sulle fonti e le ricevute HTTP dei pack rimangono nel workspace privato
 | Registro storico, raccordi parziali / fuori perimetro del raccordo / da raccordare | 6 / 0 / 45 | 41 / 10 / 0 | 41 / 10 / 0 |
 
 Gli 895 nuovi obblighi ampliano il censimento sullo stesso lock. Tutti gli obblighi già censiti conservano la propria identità e almeno il livello precedente. Quattro passano da L1 a L3 grazie alle prove rinnovate sui pack Z8 per ASI, Bladesong, Fey Step e Trance. Le due generazioni indipendenti restituiscono lo stesso rapporto, la stessa dashboard privata e lo stesso risultato dei controlli sulla perdita di una prova L4. I denominatori meccanici di Magia e Condizioni e del corpus complessivo restano indeterminati. [Aggregato del candidato riesaminato](../../../contracts/rules/coverage-v0510.aggregate.json)
+
+### Correzioni dei contributi degli oggetti
+
+La piattaforma interpreta le revisioni qualificate delle definizioni con una correzione in lettura. Il lock Z8, i riferimenti salvati e i digest degli archivi rimangono validi. I Bracers of Defense richiedono sintonia e uso senza armatura né scudo. La Bloodrage Greataxe usa metà dei PF massimi effettivi come soglia. I Bracers of Archery richiedono sintonia ed equipaggiamento e conferiscono competenza e danno aggiuntivo agli archi corti e lunghi.
+
+L’Arrow-Catching Shield conserva il bonus da scudo ordinario. La protezione contestuale e la deviazione del bersaglio si risolvono al tavolo. Defender, il gruppo Dragon Scale Mail e i modelli generici di armatura e scudo restano consultabili. È possibile disequipaggiare un modello già presente in una scheda storica. Le varianti concrete mantengono le proprie definizioni. L’aura della Rod of Alertness, l’orbita della Ioun Stone of Protection, lo scudo della Platinum Scarf, gli impianti dei Teeth of Dahlver-Nar e i contributi del bastone soggetti alle proprietà residue rimangono decisioni contestuali. Le modalità di lancio già qualificate degli oggetti conservano regole, risorse e requisiti. [Obblighi residui #467](https://github.com/ImJstNickDev/Grimoria/issues/467)
 
 ## Aggiornamento dalla distribuzione ufficiale
 

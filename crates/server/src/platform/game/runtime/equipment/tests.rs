@@ -156,3 +156,105 @@ fn alternate_armor_chooses_one_formula_and_preserves_a_shield_and_override() {
         assert_eq!(stats.values["armor.class"].value, expected);
     }
 }
+
+fn worn(definition: serde_json::Value, attuned: bool) -> CombatItem {
+    CombatItem {
+        id: Uuid::new_v4(),
+        canonical: true,
+        definition,
+        equipped: true,
+        attuned,
+        visible: true,
+        visible_reference: false,
+        name: "Oggetto di prova".into(),
+    }
+}
+
+#[test]
+fn conditional_ac_preserves_the_shield_and_requires_bracers_worn_and_attuned() {
+    use grimoria_compendium::builder::{DerivedValue, RuntimeStatistics};
+    let stats_with = |items: &[CombatItem]| {
+        let mut stats = RuntimeStatistics::default();
+        stats.values.insert(
+            "ability.dex.modifier".into(),
+            DerivedValue {
+                base: 2.0,
+                value: 2.0,
+                unit: None,
+                contributions: Vec::new(),
+                override_value: None,
+            },
+        );
+        mechanics::apply_statistics(&mut stats, items, None, &json!({}), &json!({}), &[]);
+        stats.values["armor.class"].value
+    };
+    let brace = json!({
+        "reference":{"packId":"official.dmg","packVersion":"1.5.0","entryId":"magic-item.dmg.bracers-of-defense","revision":5},
+        "mechanics":{"kind":"magic-item","data":{"attunement":true,"modifiers":[{"stat":"armorClass","operation":"add","value":2}]}}
+    });
+    assert_eq!(stats_with(&[worn(brace.clone(), true)]), 14.0);
+    assert_eq!(
+        stats_with(&[worn(brace.clone(), true), worn(brace.clone(), true)]),
+        14.0
+    );
+    assert_eq!(stats_with(&[worn(brace.clone(), false)]), 12.0);
+    let mut unworn = worn(brace.clone(), true);
+    unworn.equipped = false;
+    assert_eq!(stats_with(&[unworn]), 12.0);
+    let shield = worn(
+        json!({
+            "reference":{"packId":"official.dmg","packVersion":"1.4.0","entryId":"magic-item.dmg.arrow-catching-shield","revision":4},
+            "mechanics":{"kind":"magic-item","baseKind":"shield","baseData":{"armorBonus":2},
+                "data":{"attunement":true,"modifiers":[{"stat":"armorClass","operation":"add","value":2}]}}
+        }),
+        true,
+    );
+    assert_eq!(stats_with(&[worn(brace.clone(), true), shield]), 14.0);
+    let armor = worn(
+        json!({"mechanics":{"kind":"armor","data":{"armorClass":16,"category":"heavy"}}}),
+        false,
+    );
+    assert_eq!(stats_with(&[worn(brace, true), armor]), 16.0);
+}
+
+#[test]
+fn bloodrage_replaces_legacy_addends_only_below_the_qualified_threshold() {
+    let item = json!({
+        "reference":{"packId":"official.book-of-many-things","packVersion":"1.5.0",
+            "entryId":"magic-item.book-of-many-things.bloodrage-greataxe","revision":1},
+        "mechanics":{"kind":"magic-item","baseKind":"weapon","data":{"modifiers":[
+            {"stat":"attack","operation":"add","value":2},{"stat":"damage","operation":"add","value":2}
+        ]}}
+    });
+    let mut held = worn(item.clone(), false);
+    for statistic in ["attack", "damage"] {
+        assert_eq!(held.weapon_adjustment(statistic, false), 0);
+        assert_eq!(held.weapon_adjustment(statistic, true), 2);
+    }
+    held.equipped = false;
+    assert_eq!(held.weapon_adjustment("attack", true), 0);
+    let mut new_revision = item;
+    new_revision["reference"]["revision"] = json!(2);
+    assert_eq!(
+        worn(new_revision, false).weapon_adjustment("attack", false),
+        2
+    );
+}
+
+#[test]
+fn consultative_groups_neither_equip_nor_acquire_the_nominal_base_kind() {
+    for slug in ["defender", "dragon-scale-mail"] {
+        let group = json!({
+            "reference":{"packId":"official.dmg","packVersion":"1.5.0","entryId":format!("magic-item.dmg.{slug}"),"revision":5},
+            "mechanics":{"kind":"magic-item","baseKind":"armor","baseData":{"armorClass":16},
+                "data":{"attunement":true,"modifiers":[{"stat":"armorClass","operation":"add","value":1}]}}
+        });
+        assert_eq!(mechanics::kind(&group), Some("magic-item"));
+        assert!(!mechanics::can_equip(&group));
+        let rule = crate::platform::equipment_errata::EquipmentRule::for_item(&group).unwrap();
+        let mut projected = group["mechanics"].clone();
+        rule.project_mechanics(&mut projected);
+        assert!(projected["baseData"].is_null());
+        assert!(projected["data"]["modifiers"].is_null());
+    }
+}

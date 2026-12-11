@@ -49,7 +49,7 @@ Il Dungeon Master prepara una sequenza lineare nella Libreria e pubblica una rev
 
 ## Selezione v0.5.10 · Magic & Conditions
 
-La milestone 28 seleziona #99, #100, #103, #384, #385, #420 e #454 dalla Development Pool. Il censimento dei manuali (#457), la dashboard offline (#458) e la qualifica integrata (#459) completano la selezione. Ogni estensione del motore richiede una ricognizione delle definizioni compatibili nel corpus, pack versionati ed evidenze per obbligo. La #387 mantiene il criterio di conclusione del ciclo. [Contratto funzionale](magic-conditions.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
+La milestone 28 seleziona #99, #100, #103, #384, #385, #420 e #454 dalla Development Pool. La dashboard offline (#458) e la qualifica integrata (#459) completano la selezione. La pubblicazione richiede la qualifica dell’infrastruttura e dei comportamenti abilitati. La release consegna il censimento incrementale, i pack versionati, l’aggregato verificato e le evidenze per obbligo. Il completamento del censimento di Magia e Condizioni prosegue nella #457, nella Development Pool. La #387 mantiene i criteri di conclusione del ciclo, compresa la parità regolamentare qualificata del corpus concordato. [Contratto funzionale](magic-conditions.md) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
 
 ## Contratti trasversali
 

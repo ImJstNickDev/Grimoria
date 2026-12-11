@@ -11,6 +11,7 @@ use crate::platform::game::runtime::resources::{read_reference, rows};
 use crate::platform::{
     Result,
     builder::storage::SheetReference,
+    equipment_errata::EquipmentRule,
     game::{
         GameActor, Tx,
         inventory::{self, Field},
@@ -18,6 +19,9 @@ use crate::platform::{
 };
 
 pub(in crate::platform::game::runtime) fn kind(definition: &Value) -> Option<&str> {
+    if EquipmentRule::for_item(definition).is_some_and(EquipmentRule::catalog_only) {
+        return definition["mechanics"]["kind"].as_str();
+    }
     grimoria_compendium::semantic::effective_kind(&definition["mechanics"])
 }
 
@@ -26,13 +30,21 @@ pub(in crate::platform::game::runtime) fn base_data(definition: &Value) -> &Valu
 }
 
 pub(super) fn can_equip(definition: &Value) -> bool {
+    let rule = EquipmentRule::for_item(definition);
+    if let Some(rule) = rule {
+        if rule.catalog_only() {
+            return false;
+        }
+        if rule.wears_bracers() {
+            return true;
+        }
+    }
     matches!(kind(definition), Some("weapon" | "armor" | "shield"))
         || grimoria_compendium::semantic::casting_implement(&definition["mechanics"])
         || rows(&definition["mechanics"]["data"]["itemCasting"])
             .any(|row| row["requiresEquipped"] == true)
         || rows(&definition["mechanics"]["data"]["modifiers"])
-            .next()
-            .is_some()
+            .any(|modifier| !rule.is_some_and(|rule| rule.suppresses(modifier)))
 }
 
 pub(in crate::platform) struct CombatItem {
@@ -55,7 +67,7 @@ impl CombatItem {
             )
     }
 
-    pub(super) fn active(&self) -> bool {
+    pub(in crate::platform::game::runtime) fn active(&self) -> bool {
         self.equipped && (!attunement_required(&self.definition) || self.attuned)
     }
 
@@ -63,11 +75,27 @@ impl CombatItem {
         read_reference(&self.definition["reference"])
     }
 
-    pub(in crate::platform::game::runtime) fn weapon_adjustment(&self, statistic: &str) -> i32 {
+    pub(in crate::platform::game::runtime) fn weapon_adjustment(
+        &self,
+        statistic: &str,
+        at_half_hp: bool,
+    ) -> i32 {
         if !self.active() {
             return 0;
         }
-        modifiers(&self.definition, statistic).fold(0, i32::saturating_add)
+        let bonus = if at_half_hp
+            && self.rule() == Some(EquipmentRule::BloodrageGreataxe)
+            && matches!(statistic, "attack" | "damage")
+        {
+            2
+        } else {
+            0
+        };
+        modifiers(&self.definition, statistic).fold(bonus, i32::saturating_add)
+    }
+
+    pub(in crate::platform::game::runtime) fn rule(&self) -> Option<EquipmentRule> {
+        EquipmentRule::for_item(&self.definition)
     }
 }
 
@@ -83,11 +111,10 @@ pub(in crate::platform) async fn combat_items(
 ) -> Result<(bool, Vec<CombatItem>)> {
     let seeded = &inventory.seeded;
     let mut owned = Vec::new();
-    for item in inventory
-        .owned
-        .iter()
-        .filter(|item| item.runtime["equipped"] == true)
-    {
+    for item in inventory.owned.iter().filter(|item| {
+        item.runtime["equipped"] == true
+            && !EquipmentRule::for_item(&item.definition).is_some_and(EquipmentRule::catalog_only)
+    }) {
         let public = inventory::definition_visible(tx, campaign, actor, item).await?;
         let visible = public
             && inventory::has_property_access(tx, campaign, actor, item, Field::Mechanics).await?;
@@ -101,11 +128,17 @@ pub(in crate::platform) async fn combat_items(
             .filter(|name| !name.trim().is_empty())
             .unwrap_or("Oggetto")
             .to_owned();
+        let mut definition = item.definition.clone();
+        if let Some(rule) = EquipmentRule::for_item(&definition)
+            && let Some(mechanics) = definition.get_mut("mechanics")
+        {
+            rule.project_mechanics(mechanics);
+        }
         owned.push(CombatItem {
             id: item.id,
             canonical: true,
             name,
-            definition: item.definition.clone(),
+            definition,
             equipped: item.runtime["equipped"] == true,
             attuned: item.runtime["attuned"] == true
                 && super::attunement::meets_stored_requirement(tx, campaign, actor, item).await?,
@@ -134,6 +167,10 @@ pub(in crate::platform) async fn combat_items(
             let Some((name, mechanics)) = legacy.get(&reference) else {
                 continue;
             };
+            let definition = json!({"name":name,"reference":reference,"mechanics":mechanics});
+            if EquipmentRule::for_item(&definition).is_some_and(EquipmentRule::catalog_only) {
+                continue;
+            }
             let visible = pins
                 .iter()
                 .any(|pin| super::super::resources::same_reference(pin, &reference));
@@ -141,7 +178,7 @@ pub(in crate::platform) async fn combat_items(
                 id: seed::legacy_id(character, index, item),
                 canonical: false,
                 name: name.clone(),
-                definition: json!({"name":name,"reference":reference,"mechanics":mechanics}),
+                definition,
                 equipped: true,
                 attuned: false,
                 visible,
@@ -174,8 +211,13 @@ pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<Stri
 }
 
 fn modifiers<'a>(definition: &'a Value, stat: &'a str) -> impl Iterator<Item = i32> {
+    let rule = EquipmentRule::for_item(definition);
     rows(&definition["mechanics"]["data"]["modifiers"])
-        .filter(move |m| m["stat"] == stat && m["operation"] == "add")
+        .filter(move |m| {
+            m["stat"] == stat
+                && m["operation"] == "add"
+                && !rule.is_some_and(|rule| rule.suppresses(m))
+        })
         .filter_map(|m| m["value"].as_i64().and_then(|n| i32::try_from(n).ok()))
 }
 
@@ -415,7 +457,7 @@ pub(in crate::platform) fn apply_statistics(
             && kind(&item.definition) == Some("armor")
             && base_data(&item.definition)["armorClass"].is_number()
     });
-    let shield = items.iter().find(|item| {
+    let equipped_shield = items.iter().find(|item| {
         item.equipped
             && grimoria_compendium::semantic::equipment_has_tag(
                 &item.definition["mechanics"],
@@ -423,8 +465,9 @@ pub(in crate::platform) fn apply_statistics(
             )
     });
     let rules = report.unwrap_or(&Value::Null);
-    let shield =
-        shield.filter(|item| armor_training(&item.definition, rules, build) != Some(false));
+    let shield = equipped_shield
+        .filter(|item| armor_training(&item.definition, rules, build) != Some(false));
+    let unarmored = !items.iter().any(CombatItem::worn_armor);
     let untrained_armor =
         armor.filter(|item| armor_training(&item.definition, rules, build) == Some(false));
     let manual = report
@@ -451,13 +494,6 @@ pub(in crate::platform) fn apply_statistics(
                 },
             );
         }
-        let unarmored = !items.iter().any(|i| {
-            i.equipped
-                && grimoria_compendium::semantic::equipment_has_tag(
-                    &i.definition["mechanics"],
-                    grimoria_compendium::semantic::ARMOR,
-                )
-        });
         let alternative = unarmored
             .then(|| alternative_armor(stats, state, pins, dexterity))
             .flatten();
@@ -569,6 +605,21 @@ pub(in crate::platform) fn apply_statistics(
             _ => None,
         };
         if let Some(statistic) = statistic {
+            if statistic == "armorClass"
+                && unarmored
+                && equipped_shield.is_none()
+                && let Some(bracers) = items.iter().find(|item| {
+                    item.active() && item.rule() == Some(EquipmentRule::BracersOfDefense)
+                })
+            {
+                add(
+                    stat,
+                    Some(bracers),
+                    2.0,
+                    "Bonus dell’equipaggiamento",
+                    ModifierOperation::Add,
+                );
+            }
             for item in items.iter().filter(|item| item.active()) {
                 for amount in modifiers(&item.definition, statistic) {
                     add(

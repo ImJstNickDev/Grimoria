@@ -38,6 +38,8 @@ Puoi attestare che il tempo previsto è trascorso al tavolo oppure scegliere **R
 
 Per le classi con preparazione variabile il pack specifica il livello della classe da usare, la caratteristica e il minimo. Il Builder tiene conto degli aumenti già acquisiti. Al riposo ritrovi il numero di magie consentito dal livello e dal modificatore. Per il Mago la selezione resta limitata agli incantesimi del suo libro.
 
+Per Cavaliere Mistico e Mistificatore Arcano 2014, la scheda conserva le fonti acquisite e i contatori di slot. Per queste revisioni il Builder omette le scelte e le sostituzioni di repertorio secondo scuola. Le voci già trascritte rimangono consultabili e Il Dungeon Master può concordarne l’uso al tavolo. [Qualifica del repertorio 2014](https://github.com/ImJstNickDev/Grimoria/issues/468)
+
 ## Scegliere una modalità e la metamagia
 
 Lo stesso incantesimo può comparire come preparato dalla classe e concesso da un privilegio. Nel dettaglio scegli la fonte. L’uso gratuito legge gli utilizzi della concessione, il lancio da oggetto usa le cariche o consuma l’esemplare secondo il pack. Un trucchetto può aumentare il numero di dadi al livello del personaggio. Gli slot ordinari e di patto usano il livello effettivamente speso. Il Dungeon Master può autorizzare un’eccezione motivata dalla scheda.
