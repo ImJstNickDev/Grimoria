@@ -443,17 +443,27 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             "Il token deve riferirsi a un asset del pacchetto.",
         );
     }
-    walk(data, root, &mut |node, path| {
-        if let Some(levels) = node["levels"].as_array() {
-            for (index, pair) in levels.windows(2).enumerate() {
-                if pair[0]["level"].as_f64() >= pair[1]["level"].as_f64() {
-                    report(
-                        format!("{path}/levels/{}/level", index + 1),
-                        "I livelli devono essere univoci e in ordine crescente.",
-                    );
-                }
+    for (sequence, key) in [
+        ("/levels", "level"),
+        ("/transformation/activation/levels", "at"),
+    ] {
+        let Some(levels) = data.pointer(sequence).and_then(Value::as_array) else {
+            continue;
+        };
+        for (index, pair) in levels.windows(2).enumerate() {
+            if pair[0][key]
+                .as_f64()
+                .zip(pair[1][key].as_f64())
+                .is_some_and(|(earlier, later)| earlier >= later)
+            {
+                report(
+                    format!("{root}{sequence}/{}/{key}", index + 1),
+                    "I livelli devono essere univoci e in ordine crescente.",
+                );
             }
         }
+    }
+    walk(data, root, &mut |node, path| {
         let linked_equipment = matches!(
             node["kind"].as_str(),
             Some("gamingSet" | "equipmentFromProficiency"),

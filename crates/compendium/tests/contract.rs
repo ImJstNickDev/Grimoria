@@ -313,3 +313,48 @@ fn ritual_grants_validate_fixed_and_choice_targets_across_exact_dependencies() {
     pack.entries[0].data["ritual"] = json!(false);
     assert_eq!(validate_ritual_grants(&pack, &BTreeSet::new()).len(), 2);
 }
+
+#[test]
+fn feature_transformation_orders_thresholds_by_at_and_progressions_by_level() {
+    use grimoria_compendium::domain_schema::validate_data;
+    let profile = json!({
+        "transformation":{
+            "version":1,"hitPoints":"formWithOverflow","retain":[],
+            "creatureType":"beast","equipment":"melded",
+            "activation":{
+                "class":{"target":"class.demo.walker"},
+                "resource":{"target":"resource.demo.uses"},
+                "action":"action","learning":"seen",
+                "levels":[
+                    {"at":2,"maximumChallenge":0.25,"prohibits":["fly","swim"]},
+                    {"at":4,"maximumChallenge":0.5,"prohibits":["fly"]},
+                    {"at":8,"maximumChallenge":1}
+                ]
+            }
+        }
+    });
+    let progression = json!({
+        "resource":{"target":"resource.demo.uses"},
+        "levels":[{"level":2,"maximum":1},{"level":4,"maximum":2}]
+    });
+    assert!(validate_data("feature", &profile, "/data").is_empty());
+    assert!(validate_data("progression", &progression, "/data").is_empty());
+    for (first, next) in [(2, 2), (4, 3)] {
+        let mut feature = profile.clone();
+        feature["transformation"]["activation"]["levels"][0]["at"] = json!(first);
+        feature["transformation"]["activation"]["levels"][1]["at"] = json!(next);
+        let diagnostics = validate_data("feature", &feature, "/data");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].path,
+            "/data/transformation/activation/levels/1/at"
+        );
+    }
+    for level in [1, 2] {
+        let mut resource = progression.clone();
+        resource["levels"][1]["level"] = json!(level);
+        let diagnostics = validate_data("progression", &resource, "/data");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].path, "/data/levels/1/level");
+    }
+}
