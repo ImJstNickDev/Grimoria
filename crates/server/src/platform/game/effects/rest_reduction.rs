@@ -69,6 +69,8 @@ pub(super) struct Profile {
     maximum_amount: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     blocking_condition: Option<Condition>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    magic_restorable: bool,
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -82,6 +84,7 @@ impl Profile {
             && self.maximum_amount.is_none_or(|max| amount <= max)
             && (self.target == Target::HpMaximum || (self.minimum <= 30 && amount <= 30))
             && self.restoration.has_cause() == self.blocking_condition.is_some()
+            && (!self.magic_restorable || !self.restoration.has_cause())
     }
 
     fn reduce(self, base: u32, amount: u32) -> u32 {
@@ -156,6 +159,9 @@ pub(super) async fn hydrate(
         }
         *profile = Some(old.profile);
         *cause_source = old.cause_source;
+        if old.profile.magic_restorable {
+            next.source_release_id = prior.and_then(|effect| effect.source_release_id);
+        }
         return Ok(true);
     }
     let (release, mut declaration): (Uuid, Value) = sqlx::query_as(
@@ -187,9 +193,17 @@ pub(super) async fn hydrate(
         .as_object_mut()
         .ok_or_else(invalid)?
         .remove("blockingEffect");
-    let declared: Profile = serde_json::from_value(declaration).map_err(|_| invalid())?;
+    let remedies = declaration
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("restorableByMagic");
+    let mut declared: Profile = serde_json::from_value(declaration).map_err(|_| invalid())?;
+    declared.magic_restorable = remedies.is_some();
     if !declared.valid(*amount) {
         return Err(invalid());
+    }
+    if declared.magic_restorable {
+        next.source_release_id = Some(release);
     }
     if let Some(condition) = declared.blocking_condition {
         let invalid_cause =
@@ -270,7 +284,7 @@ pub(in crate::platform) fn migration_locked_instances(state: &Value) -> Result<B
     let effects = decode_effects(state.get("effects"))?;
     let mut locked = BTreeSet::new();
     for (effect, reduction) in effects.iter().filter_map(|row| Some((row, attached(row)?))) {
-        if reduction.profile.restoration.has_cause() {
+        if reduction.profile.magic_restorable || reduction.profile.restoration.has_cause() {
             locked.insert(effect.id);
             if reduction.cause_remains(&effects) {
                 locked.extend(reduction.cause_effect_id);
@@ -282,6 +296,98 @@ pub(in crate::platform) fn migration_locked_instances(state: &Value) -> Result<B
 
 pub(super) fn affects_maximum(effect: &Effect) -> bool {
     applied(effect).is_some_and(|entry| entry.profile.target == Target::HpMaximum)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform) struct MagicRemedy {
+    pub(in crate::platform) effect_id: Uuid,
+    name: String,
+    stat: Target,
+    amount: u32,
+    pub(in crate::platform) attest_equivalent: bool,
+}
+
+pub(in crate::platform) async fn magic_remedies(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    state: &Value,
+    spell: &EntryRef,
+    spell_release: Uuid,
+) -> Result<Vec<MagicRemedy>> {
+    let effects = decode_effects(state.get("effects"))?;
+    let sources: Vec<_> = effects
+        .iter()
+        .filter_map(|effect| {
+            let reduction = attached(effect)?;
+            reduction.profile.magic_restorable.then_some((
+                effect,
+                reduction,
+                effect.reference.as_ref()?,
+            ))
+        })
+        .collect();
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bindings: Vec<(Uuid, String, String, String, i32, bool)> = sqlx::query_as(
+        "SELECT r.id,r.pack_id,r.version,e.entry_id,p.revision,
+                bool_or(coalesce(remedy.value->'attestEquivalent' = 'true'::jsonb,false))
+         FROM grimoria.catalog_references p
+         JOIN grimoria.catalog_releases r ON p.release_id=r.id
+         JOIN grimoria.catalog_entries e USING(release_id,entry_id,revision)
+         CROSS JOIN LATERAL jsonb_array_elements(coalesce(e.entry#>'{data,restReduction,restorableByMagic}','[]'))
+              WITH ORDINALITY AS remedy(value,number)
+         JOIN grimoria.catalog_relations link ON (link.release_id,link.entry_id)=(e.release_id,e.entry_id)
+              AND link.kind='/restReduction/restorableByMagic/'||(remedy.number-1)||'/spell/target'
+         JOIN grimoria.catalog_entry_details spell ON (spell.release_id,spell.entry_id)=(link.target_release_id,link.target_entry_id)
+         WHERE (p.campaign_id,p.character_id)=($1,$2)
+              AND (spell.release_id,spell.pack_id,spell.version,spell.entry_id,spell.revision)=($3,$4,$5,$6,$7)
+              AND remedy.value#>>'{spell,target}'=spell.entry_id
+         GROUP BY r.id,r.pack_id,r.version,e.entry_id,p.revision",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(spell_release)
+    .bind(&spell.pack_id)
+    .bind(&spell.pack_version)
+    .bind(&spell.entry_id)
+    .bind(spell.revision)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(sources
+        .into_iter()
+        .filter_map(|(effect, reduction, reference)| {
+            let (_, _, _, _, _, attest_equivalent) = bindings.iter().find(|row| {
+                effect.source_release_id == Some(row.0)
+                    && (&row.1, &row.2, &row.3, row.4)
+                        == (
+                            &reference.pack_id,
+                            &reference.pack_version,
+                            &reference.entry_id,
+                            reference.revision,
+                        )
+            })?;
+            Some(MagicRemedy {
+                effect_id: effect.id,
+                name: effect.name.clone(),
+                stat: reduction.profile.target,
+                amount: reduction.amount,
+                attest_equivalent: *attest_equivalent,
+            })
+        })
+        .collect())
+}
+
+pub(in crate::platform) fn end_magic_reduction(
+    state: &mut Value,
+    remedy: &MagicRemedy,
+) -> Result<()> {
+    let mut effects = decode_effects(state.get("effects"))?;
+    effects.retain(|effect| effect.id != remedy.effect_id);
+    state["effects"] = json!(effects);
+    Ok(())
 }
 
 pub(super) fn maximum(base: u32, effects: &[Effect]) -> u32 {

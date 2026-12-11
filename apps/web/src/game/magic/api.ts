@@ -236,12 +236,16 @@ export type CastEffectCreature = {encounterId: string; participantId: string; na
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
 export type CastForm = {name: string; challenge: number; form: EntryRef};
 export type CastFormSelection = {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false};
+export type CastReduction = {effectId: string; name: string; stat: 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; amount: number; attestEquivalent: boolean};
+export type CastRestoration = {effectId: string; targetTouched: boolean; equivalenceNote?: string};
 export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   castRevision: number; available: boolean; targets: CastEffectTarget[]; creatures?: CastEffectCreature[];
   requiresWholeTargetInside?: boolean; requiredOutcome?: 'attackHit' | 'failedSave' | null;
   requiresForm?: boolean; permitsWilling?: boolean;
   requiresShapechangerAttestation?: boolean; offersTemporaryChoice?: boolean;
   requiresCurseTargetTouched?: boolean;
+  restoresReduction?: boolean;
+  restorableReductions?: Record<string, CastReduction[]>;
 };
 
 function castEffectsPath(campaign: string, cast: string) {
@@ -294,14 +298,15 @@ export function applyCastAttackDefense(campaign: string, cast: string, options: 
 
 export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
     target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean,
-    attestedOutcome?: CastEffectOptions['requiredOutcome'] | 'willing', transformation?: CastFormSelection, curseTargetTouched?: boolean) {
+    attestedOutcome?: CastEffectOptions['requiredOutcome'] | 'willing', transformation?: CastFormSelection, curseTargetTouched?: boolean,
+    restoration?: CastRestoration) {
   const scope = 'characterId' in target ? {characterId: target.characterId, expectedRevision: target.revision} :
     {encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision};
   return api<{effectId: string; revision: number}>(castEffectsPath(campaign, cast), {
     method: 'POST', body: {
       protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
       expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, attestedOutcome,
-      transformation, curseTargetTouched, ...scope,
+      transformation, curseTargetTouched, restoration, ...scope,
     },
   });
 }

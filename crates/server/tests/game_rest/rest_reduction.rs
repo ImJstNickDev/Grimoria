@@ -401,3 +401,229 @@ async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(
     assert_eq!(state["effects"][0]["id"], unrelated);
     assert_eq!(state["effects"][0]["reference"]["packVersion"], "1.4.0");
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn restoration_cast_removes_one_exact_reduction_with_source_specific_attestation(db: PgPool) {
+    const CLASS: &str = "class.phb-2024.fixture-restorer";
+    const SPELL: &str = "spell.phb-2024.fixture-magic-remedy";
+    let table = Table::new(&db).await;
+    let caster = table.character(&db, &table.player, 24).await;
+    let target = table.character(&db, &table.other, 24).await;
+    add_hit_dice(&db, target).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let declared = |stat, needs_note| {
+        let mut link = json!({"spell":{"target":SPELL}});
+        if needs_note {
+            link["attestEquivalent"] = json!(true);
+        }
+        json!({"restReduction":{"version":1,"stat":stat,"restoration":"manual",
+            "restorableByMagic":[link]}})
+    };
+    for (entry, kind, data) in [
+        (
+            CLASS,
+            "class",
+            json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),
+        ),
+        (
+            SPELL,
+            "spell",
+            json!({"level":5,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"touch"},
+            "components":{},"duration":{"kind":"instantaneous"},"restoresReduction":{"version":1},"removesItemCurses":{"version":1}}),
+        ),
+        (ORDINARY, "effect", declared("hpMaximum", false)),
+        (STRENGTH, "effect", declared("str", true)),
+        (
+            OUTSIDE,
+            "effect",
+            json!({"restReduction":{"version":1,"stat":"hpMaximum","restoration":"manual"}}),
+        ),
+    ] {
+        catalog.entry(&db, entry, kind, 1, data, true).await;
+    }
+    for effect in [ORDINARY, STRENGTH] {
+        sqlx::query("INSERT INTO grimoria.catalog_relations VALUES ($1,$2,'/restReduction/restorableByMagic/0/spell/target',$1,$3)")
+            .bind(catalog.release).bind(effect).bind(SPELL).execute(&db).await.unwrap();
+    }
+    for entry in [CLASS, SPELL] {
+        catalog.pin(&db, &table, caster, entry, 1).await;
+    }
+    let slot = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+        .bind(caster).bind(json!({"classes":[reference(CLASS,1)]}))
+        .bind(json!({"spellSelectionTracks":{format!("{CLASS}@official.phb-2024@1.3.0@1/spells-prepared"):[reference(SPELL,1)]}}))
+        .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":5,"current":2,"maximum":2}]}))
+        .execute(&db).await.unwrap();
+
+    let effects = format!("/characters/{target}/effects");
+    let hp = add(&table, &effects, reduction(ORDINARY, 3, None)).await;
+    let ability = add(&table, &effects, reduction(STRENGTH, 2, None)).await;
+    let protected = add(&table, &effects, reduction(OUTSIDE, 2, None)).await;
+    let target_sheet = async |strength, maximum| {
+        let (status, view) = table
+            .request(
+                &table.other,
+                Method::GET,
+                &format!("/characters/{target}/sheet"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 200, "{view}");
+        assert_eq!(view["state"]["hitPoints"]["maximum"], maximum);
+        assert_eq!(
+            view["runtimeStatistics"]["values"]["ability.str"]["value"].as_f64(),
+            Some(strength)
+        );
+        view
+    };
+    target_sheet(8.0, 19).await;
+
+    let magic = format!("/characters/{caster}/magic");
+    let cast = async || {
+        let (status, opts) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("{magic}/options"),
+                Some(&json!({"spell":reference(SPELL,1)})),
+            )
+            .await;
+        assert_eq!(status, 200, "{opts}");
+        assert_eq!(opts["options"][0]["appliesEffect"], true);
+        let (_, runtime) = table
+            .request(
+                &table.player,
+                Method::GET,
+                &format!("/characters/{caster}/runtime"),
+                None,
+            )
+            .await;
+        let person = opts["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "person")
+            .unwrap();
+        let base = |operation| {
+            json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
+          "expectedRevision":runtime["revision"],"expectedMembershipEpoch":opts["membershipEpoch"],"operation":operation})
+        };
+        let command = format!("{magic}/commands");
+        let (status, prepared) = table.request(&table.player,Method::POST,&command,Some(&base(json!({"kind":"prepare","expectedTurn":null,"expectedConcentrationId":null,
+            "selection":{"spell":reference(SPELL,1),"source":reference(CLASS,1),"mode":"slot","level":5,"resourceId":slot,"targets":[{"kind":"person","id":person["id"]}]}})))).await;
+        assert_eq!(status, 200, "{prepared}");
+        let (status, confirmed) = table.request(&table.player, Method::POST, &command, Some(&base(json!({
+            "kind":"confirm","intentId":prepared["intentId"],"intentRevision":prepared["intentRevision"]
+        })))).await;
+        assert_eq!(status, 200, "{confirmed}");
+        format!("/magic/{}/effects", confirmed["intentId"].as_str().unwrap())
+    };
+    let panel = async |route: &str| {
+        let (status, panel) = table.request(&table.dm, Method::GET, route, None).await;
+        assert_eq!(status, 200, "{panel}");
+        panel
+    };
+    let command = |view: &Value, id: &Value| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
+        "castRevision":view["castRevision"],"expectedMembershipEpoch":view["membershipEpoch"],
+        "expectedRevision":view["targets"][0]["revision"],"characterId":target,
+        "restoration":{"effectId":id,"targetTouched":true}})
+    };
+    let route = cast().await;
+    assert_eq!(
+        table
+            .request(&table.other, Method::GET, &route, None)
+            .await
+            .0,
+        403
+    );
+    let view = panel(&route).await;
+    let eligible = &view["restorableReductions"][target.to_string()];
+    assert_eq!(eligible.as_array().unwrap().len(), 2, "{view}");
+    assert_eq!(eligible[0]["effectId"], hp);
+    assert_eq!(eligible[1]["effectId"], ability);
+    assert_eq!(eligible[1]["attestEquivalent"], true);
+    assert_eq!(
+        table
+            .request(
+                &table.dm,
+                Method::POST,
+                &route,
+                Some(&command(&view, &protected))
+            )
+            .await
+            .0,
+        409
+    );
+    let mut invalid = command(&view, &hp);
+    invalid["restoration"]["targetTouched"] = json!(false);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &route, Some(&invalid))
+            .await
+            .0,
+        400
+    );
+    let mut mixed = command(&view, &hp);
+    mixed["curseTargetTouched"] = json!(true);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &route, Some(&mixed))
+            .await
+            .0,
+        400
+    );
+    let left = command(&view, &hp);
+    let right = command(&view, &hp);
+    let (a, b) = tokio::join!(
+        table.request(&table.dm, Method::POST, &route, Some(&left)),
+        table.request(&table.dm, Method::POST, &route, Some(&right)),
+    );
+    let (winner, success, rejected) = if a.0 == 200 {
+        (&left, a, b)
+    } else {
+        (&right, b, a)
+    };
+    assert_eq!(success.0, 200, "{}", success.1);
+    assert_eq!(rejected.0, 409, "{}", rejected.1);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &route, Some(winner))
+            .await,
+        success
+    );
+    assert_eq!(panel(&route).await["available"], false);
+    let after_hp = target_sheet(8.0, 22).await;
+    assert_eq!(after_hp["state"]["hitPoints"]["current"], 19);
+
+    let route = cast().await;
+    let view = panel(&route).await;
+    let mut reasoning = command(&view, &ability);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &route, Some(&reasoning))
+            .await
+            .0,
+        400
+    );
+    reasoning["restoration"]["equivalenceNote"] =
+        json!("Rimedio equivalente verificato dal Dungeon Master.");
+    let (status, result) = table
+        .request(&table.dm, Method::POST, &route, Some(&reasoning))
+        .await;
+    assert_eq!(status, 200, "{result}");
+    target_sheet(10.0, 22).await;
+    let notes: Value = sqlx::query_scalar("SELECT after_state #> '{_dmDetails,equivalenceNote}' FROM grimoria.game_events WHERE command_id=$1 AND kind='character.reduction_restored'")
+        .bind(Uuid::parse_str(reasoning["commandId"].as_str().unwrap()).unwrap()).fetch_one(&db).await.unwrap();
+    assert_eq!(notes, reasoning["restoration"]["equivalenceNote"]);
+    let (_, owner) = table
+        .request(
+            &table.other,
+            Method::GET,
+            &format!("/characters/{target}/sheet"),
+            None,
+        )
+        .await;
+    assert!(!owner.to_string().contains(notes.as_str().unwrap()));
+}

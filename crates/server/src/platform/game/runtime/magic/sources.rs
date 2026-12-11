@@ -580,7 +580,8 @@ pub(super) async fn options(
             value("ability.cha.modifier"),
         );
         option.applies_effect =
-            crate::platform::game::effects::cast_source_operational(spell, &data);
+            crate::platform::game::effects::cast_source_operational(spell, &data)
+                || super::consequences::restores_reduction(&data);
         option.attack_bonus = option
             .attack_bonus
             .map(|base| base.saturating_add(attack.value as i32));

@@ -5,6 +5,12 @@ use crate::platform::combat;
 use crate::platform::game::{effects, membership_epoch, require_session, transformation};
 use axum::extract::Query;
 
+mod restoration;
+
+pub(super) fn restores_reduction(data: &Value) -> bool {
+    restoration::qualified(data)
+}
+
 const PATH: &str = "/api/v1/campaigns/{campaign}/magic/{cast}/effects";
 
 pub(super) fn routes() -> Router<PgPool> {
@@ -114,6 +120,12 @@ impl Cast {
             .is_some_and(|data| effects::item_curse::removes(&self.selection.spell, &data.0))
     }
 
+    fn restores_reduction(&self) -> bool {
+        self.spell_data
+            .as_ref()
+            .is_some_and(|data| restores_reduction(&data.0))
+    }
+
     pub(super) fn awaits_attack(&self) -> bool {
         self.spell_release_id.is_some()
             && self.status == "confirmed"
@@ -134,6 +146,7 @@ impl Cast {
         if self.spell_release_id.is_none()
             || self.preview.pointer("/option/appliesEffect") != Some(&Value::Bool(true))
                 && !self.removes_item_curses()
+                && !self.restores_reduction()
             || !matches!(self.status.as_str(), "confirmed" | "resolved")
             || self.selection.reaction_id.is_some()
         {
@@ -210,27 +223,35 @@ async fn view(
         .ok_or_else(Problem::missing)?;
     let cast = read(&mut tx, campaign, id, session).await?;
     let removes_item_curses = cast.removes_item_curses();
-    let curse_removal_used = removes_item_curses
+    let restores_reduction = cast.restores_reduction();
+    let remedy_used = (removes_item_curses || restores_reduction)
         && sqlx::query_scalar(
             "SELECT EXISTS(SELECT FROM grimoria.magic_cast_effects WHERE cast_id=$1)",
         )
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let available = !curse_removal_used && cast.available(&mut tx, campaign).await?;
-    let targets = if available {
+    let available = !remedy_used && cast.available(&mut tx, campaign).await?;
+    let mut targets = if available {
         cast.recipients(&mut tx, campaign, id).await?
     } else {
         Vec::new()
     };
-    let creatures = if available && !removes_item_curses {
+    let restorable = if available && restores_reduction {
+        restoration::options(&mut tx, campaign, &cast, &targets).await?
+    } else {
+        Default::default()
+    };
+    if restores_reduction && !removes_item_curses {
+        targets.retain(|row| restorable.contains_key(&row.character_id));
+    }
+    let creatures = if available && !removes_item_curses && !restores_reduction {
         cast.creatures(&mut tx, &actor, campaign, id).await?
     } else {
         Vec::new()
     };
     tx.commit().await?;
-    Ok(Json(
-        json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
+    let mut view = json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
         "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,
         "requiresForm":cast.transformation.is_some(),
         "offersTemporaryChoice":cast.transformation.as_ref().is_some_and(|rule| rule.0.offers_temporary_choice()),
@@ -238,8 +259,12 @@ async fn view(
         "requiresShapechangerAttestation":cast.transformation.as_ref().is_some_and(|rule| rule.0.requires_shapechanger_attestation()),
         "requiredOutcome":cast.outcome.as_ref().map(|value|value.0).or_else(||
             cast.transformation.as_ref().filter(|rule|rule.0.requires_save()).map(|_|Outcome::FailedSave)),
-        "requiresCurseTargetTouched":removes_item_curses, "available":available}),
-    ))
+        "requiresCurseTargetTouched":removes_item_curses,"available":available});
+    if restores_reduction {
+        view["restoresReduction"] = json!(true);
+        view["restorableReductions"] = json!(restorable);
+    }
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -339,6 +364,8 @@ struct Apply {
     whole_target_inside: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     curse_target_touched: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restoration: Option<restoration::Selection>,
 }
 
 async fn apply(
@@ -412,7 +439,24 @@ async fn apply(
         ));
     }
     let removes_item_curses = cast.removes_item_curses();
+    let restores_reduction = cast.restores_reduction();
+    if input.restoration.is_some()
+        && (!restores_reduction
+            || input.curse_target_touched
+            || input.whole_target_inside
+            || input.character_id.is_none()
+            || input.encounter_id.is_some()
+            || input.participant_id.is_some())
+    {
+        return Err(Problem::bad(
+            "Seleziona un solo rimedio e il personaggio toccato.",
+        ));
+    }
+    if restores_reduction && !removes_item_curses && input.restoration.is_none() {
+        return Err(Problem::bad("Seleziona una riduzione da ripristinare."));
+    }
     if removes_item_curses
+        && input.restoration.is_none()
         && (!input.curse_target_touched
             || input.character_id.is_none()
             || input.encounter_id.is_some()
@@ -436,7 +480,7 @@ async fn apply(
         && !declarations
             .iter()
             .any(|t| matches!(t, Target::Area { .. }));
-    if removes_item_curses && applied >= 1
+    if (removes_item_curses || restores_reduction) && applied >= 1
         || max.is_some_and(|n| applied as u64 >= n)
         || bounded_list && applied as usize >= declarations.len()
     {
@@ -503,26 +547,32 @@ async fn apply(
             {
                 return Err(stale());
             }
-            let revision = save(&mut tx, campaign, character, None, None).await?;
-            effects::apply_cast_effect_with_form(
-                &mut tx,
-                &actor,
-                effects::CastEffect {
-                    campaign,
-                    character,
-                    source: &cast.selection.spell,
-                    release,
-                    session,
-                    command: meta.command_id,
-                    duration,
-                    concentration,
-                    whole_target_inside: input.whole_target_inside,
-                },
-                cast.transformation
-                    .map(|rule| rule.0)
-                    .zip(input.transformation.as_ref()),
-            )
-            .await?;
+            let consequence = effects::CastEffect {
+                campaign,
+                character,
+                source: &cast.selection.spell,
+                release,
+                session,
+                command: meta.command_id,
+                duration,
+                concentration,
+                whole_target_inside: input.whole_target_inside,
+            };
+            let revision = if let Some(selected) = input.restoration.as_ref() {
+                restoration::apply(&mut tx, &actor, &consequence, &sheet, selected).await?
+            } else {
+                let revision = save(&mut tx, campaign, character, None, None).await?;
+                effects::apply_cast_effect_with_form(
+                    &mut tx,
+                    &actor,
+                    consequence,
+                    cast.transformation
+                        .map(|rule| rule.0)
+                        .zip(input.transformation.as_ref()),
+                )
+                .await?;
+                revision
+            };
             sqlx::query("INSERT INTO grimoria.magic_cast_effects(cast_id,character_id,effect_id) VALUES($1,$2,$3)")
                 .bind(id).bind(character).bind(meta.command_id).execute(&mut *tx).await?;
             json!({"effectId":meta.command_id,"revision":revision})

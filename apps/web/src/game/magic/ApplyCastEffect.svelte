@@ -3,6 +3,7 @@
   import { newCommandId } from '../command';
   import { uncertainHitPointResult } from '../hp-api';
   import { referenceKey } from '../../builder/api';
+  import { reductionTargets } from '../runtime/effect-model';
   import { applyCastEffect, readCastEffectOptions, readCastForms, type CastEffectOptions, type CastEffectRecipient, type CastForm } from './api';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
@@ -16,7 +17,10 @@
   let query = $state('');
   let forms = $state<CastForm[]>([]);
   let formKey = $state('');
-  let curseTargetTouched = $state(false);
+  let targetTouched = $state(false);
+  let remedyKind = $state<'curse' | 'reduction' | ''>('');
+  let reductionId = $state('');
+  let equivalenceNote = $state('');
   let busy = $state(false);
   let error = $state('');
   let notice = $state('');
@@ -24,8 +28,15 @@
   const remaining = $derived([...(view?.targets ?? []), ...(view?.creatures ?? [])].filter(target => !target.applied));
   const target = $derived(remaining.length === 1 ? remaining[0] : remaining.find(row => recipientId(row) === picked));
   const form = $derived(forms.find(row => referenceKey(row.form) === formKey));
+  const chooseRemedy = $derived(view?.restoresReduction && view.requiresCurseTargetTouched);
+  const removesCurse = $derived(view?.requiresCurseTargetTouched && (!chooseRemedy || remedyKind === 'curse'));
+  const restoresReduction = $derived(view?.restoresReduction && (!chooseRemedy || remedyKind === 'reduction'));
+  const reductions = $derived(target && 'characterId' in target ? view?.restorableReductions?.[target.characterId] ?? [] : []);
+  const reduction = $derived(reductions.find(row => row.effectId === reductionId));
   const ready = $derived(!busy && !!target
-    && (!view?.requiresCurseTargetTouched || curseTargetTouched)
+    && (!chooseRemedy || !!remedyKind)
+    && (!(removesCurse || restoresReduction) || targetTouched)
+    && (!restoresReduction || (!!reduction && (!reduction.attestEquivalent || !!equivalenceNote.trim())))
     && (!view?.requiredOutcome || outcomeFor === recipientId(target) || (view.permitsWilling && willing))
     && (!view?.requiresForm || (!!form && (!view.requiresShapechangerAttestation || eligible)
       && (!view.offersTemporaryChoice || !!temporaryChoice))));
@@ -70,7 +81,10 @@
   });
 
   function resetChoice() {
-    curseTargetTouched = false;
+    targetTouched = false;
+    remedyKind = '';
+    reductionId = '';
+    equivalenceNote = '';
     wholeTargetInside = false;
     outcomeFor = '';
     willing = false;
@@ -96,14 +110,17 @@
       temporaryChoice: temporaryChoice || undefined,
       targetIsShapechanger: context.requiresShapechangerAttestation ? false as const : undefined,
     } : undefined;
-    const touched = context.requiresCurseTargetTouched ? curseTargetTouched : undefined;
-    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested, outcome, transformation, touched);
+    const touched = removesCurse ? targetTouched : undefined;
+    const restoration = restoresReduction && reduction ? {effectId: reduction.effectId, targetTouched,
+      equivalenceNote: reduction.attestEquivalent ? equivalenceNote.trim() : undefined} : undefined;
+    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested, outcome, transformation, touched, restoration);
     try {
       try { await send(); } catch (cause) {
         if (!uncertainHitPointResult(cause)) throw cause;
         await send();
       }
-      notice = context.requiresCurseTargetTouched ? `Rimozione della maledizione registrata per ${recipient.name}.` : `Effetto applicato a ${recipient.name}.`;
+      notice = restoration ? `Riduzione rimossa da ${recipient.name}.`
+        : touched ? `Rimozione della maledizione registrata per ${recipient.name}.` : `Effetto applicato a ${recipient.name}.`;
       const match = recipientId(recipient);
       view = {...context,
         targets:context.targets.map(row => recipientId(row) === match ? {...row, applied:true} : row),
@@ -171,10 +188,34 @@
           </label>
         {/if}
       {/if}
-      {#if view.requiresCurseTargetTouched && target}
-        <label class="attest"><input type="checkbox" bind:checked={curseTargetTouched} disabled={busy} /> Il lanciatore ha toccato il personaggio.</label>
+      {#if chooseRemedy && target}
+        <label>Rimedio
+          <select bind:value={remedyKind} disabled={busy}>
+            <option value="">Scegli un rimedio</option>
+            <option value="curse">Rimuovi maledizioni</option>
+            <option value="reduction" disabled={!reductions.length}>Ripristina una riduzione</option>
+          </select>
+        </label>
       {/if}
-      <button type="button" class="shell-button shell-primary" disabled={!ready} onclick={apply}>{view.requiresCurseTargetTouched ? 'Rimuovi maledizioni' : 'Applica effetto'}</button>
+      {#if restoresReduction && target}
+        <label>Riduzione da ripristinare
+          <select bind:value={reductionId} disabled={busy} onchange={() => equivalenceNote = ''}>
+            <option value="">Scegli una riduzione</option>
+            {#each reductions as row (row.effectId)}
+              <option value={row.effectId}>{row.name} · {reductionTargets[row.stat]} −{row.amount}</option>
+            {/each}
+          </select>
+        </label>
+        {#if reduction?.attestEquivalent}
+          <label>Motivo per cui il rimedio è equivalente
+            <input maxlength="240" bind:value={equivalenceNote} disabled={busy} />
+          </label>
+        {/if}
+      {/if}
+      {#if (removesCurse || restoresReduction) && target}
+        <label class="attest"><input type="checkbox" bind:checked={targetTouched} disabled={busy} /> Il lanciatore ha toccato il personaggio.</label>
+      {/if}
+      <button type="button" class="shell-button shell-primary" disabled={!ready} onclick={apply}>{restoresReduction ? 'Ripristina la riduzione' : removesCurse ? 'Rimuovi maledizioni' : 'Applica effetto'}</button>
     </div>
   </section>
 {/if}
