@@ -648,13 +648,14 @@ pub(super) async fn apply(
                 label(&member["statBlock"], action.section.key(), action.index).map(str::to_owned);
             let own_turn = stored.enc.is_acting(participant_id);
             if let Some(pool) = action.section.pool() {
-                rules::spell_payment(
+                rules::payment(
                     tx,
                     &context,
                     &mut stored.enc.participants[index],
                     pool,
                     None,
                     true,
+                    rules::PaymentPurpose::Ability,
                 )
                 .await?;
             }

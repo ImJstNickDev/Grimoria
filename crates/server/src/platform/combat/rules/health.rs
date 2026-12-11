@@ -192,12 +192,20 @@ fn apply_resolution(
     resolution: &mut Option<grimoria_compendium::hit_points::Resolution>,
 ) -> Result<(bool, Option<Value>)> {
     let mut phase = phase_transition(participant, operation, before, resolution)?;
-    let Some(result) = resolution else { return Ok((false, phase)); };
-    let change = creature::after_health_change(participant, result, operation.replaces_temporary())?;
+    let Some(result) = resolution else {
+        return Ok((false, phase));
+    };
+    let change =
+        creature::after_health_change(participant, result, operation.replaces_temporary())?;
     let ended = change.ended;
-    let original_before = change.life_resolution.as_ref().map(|original| original.before);
+    let original_before = change
+        .life_resolution
+        .as_ref()
+        .map(|original| original.before);
     creature::persist_health_change(participant, result, change)?;
-    if phase.is_none() && let Some(original) = original_before {
+    if phase.is_none()
+        && let Some(original) = original_before
+    {
         phase = phase_transition(participant, operation, original, resolution)?;
         if let Some(transition) = &phase {
             participant["hp"] = transition["restoredHp"].clone();
@@ -216,9 +224,12 @@ pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32)
     let blocked = matches!(operation, Operation::Heal { .. })
         && effects::prevents_healing(participant.get("ruleEffects"))?;
     let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
-    let (_, phase) = apply_resolution(&mut participant.clone(), operation, before, &mut resolution)?;
-    Ok(json!({"revision":revision,"resolution":resolution,"phase":phase,
-        "requiresConfirmation":operation.needs_confirmation(rules.mode)}))
+    let (_, phase) =
+        apply_resolution(&mut participant.clone(), operation, before, &mut resolution)?;
+    Ok(
+        json!({"revision":revision,"resolution":resolution,"phase":phase,
+        "requiresConfirmation":operation.needs_confirmation(rules.mode)}),
+    )
 }
 
 pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Value> {

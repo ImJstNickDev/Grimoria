@@ -335,6 +335,7 @@ pub(super) struct Window<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum PaymentPurpose {
+    Ability,
     Cast,
     Attack,
 }
@@ -493,6 +494,7 @@ impl Economy {
         purpose: PaymentPurpose,
     ) -> Result<(Value, Option<u32>)> {
         let valid = match purpose {
+            PaymentPurpose::Ability => matches!(pool, "action" | "bonusAction" | "reaction"),
             PaymentPurpose::Cast => {
                 matches!(pool, "action" | "actionSurge" | "bonusAction" | "reaction")
                     && (pool != "actionSurge"
@@ -502,6 +504,9 @@ impl Economy {
         };
         if !valid {
             return Err(Problem::conflict(match purpose {
+                PaymentPurpose::Ability => {
+                    "Questa disponibilità non consente l’uso della capacità."
+                }
                 PaymentPurpose::Cast => "Questa disponibilità non consente il lancio.",
                 PaymentPurpose::Attack => "Questa disponibilità non consente l’azione di Attacco.",
             }));
@@ -536,6 +541,9 @@ impl Economy {
         if let Some(id) = recorded {
             if existing != Some(id) || !current {
                 return Err(Problem::conflict(match purpose {
+                    PaymentPurpose::Ability => {
+                        "L’azione registrata non può più essere associata alla capacità."
+                    }
                     PaymentPurpose::Cast => {
                         "L’azione registrata non può più essere associata al lancio."
                     }

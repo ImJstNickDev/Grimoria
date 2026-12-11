@@ -202,13 +202,14 @@ pub(super) async fn grant(
         ));
     }
     let context = stored.context(scope);
-    rules::spell_payment(
+    rules::payment(
         tx,
         &context,
         &mut stored.enc.participants[index],
         "action",
         None,
         true,
+        rules::PaymentPurpose::Ability,
     )
     .await?;
     let help = Help {

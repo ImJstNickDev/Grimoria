@@ -257,13 +257,14 @@ async fn consume_action(
         return Ok(());
     };
     let ctx = s.context(scope);
-    rules::spell_payment(
+    rules::payment(
         tx,
         &ctx,
         &mut s.enc.participants[index],
         pool,
         recorded,
         true,
+        rules::PaymentPurpose::Ability,
     )
     .await?;
     Ok(())
