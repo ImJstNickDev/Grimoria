@@ -1,7 +1,9 @@
 WITH acquired AS (
-    SELECT e.release_id, e.entry_id, e.revision, e.pack_id, e.entry #> '{data,concentrationCheck}' AS policy
+    SELECT e.release_id, e.entry_id, e.revision, e.pack_id, e.source_id, e.entry #> '{data,concentrationCheck}' AS policy,
+           release.version, release.digest, (release.campaign_id IS NULL AND NOT release.homebrew) AS instance_source
     FROM unnest($1::uuid[], $2::text[]) AS p(release_id, entry_id)
     JOIN grimoria.catalog_entry_details e USING (release_id, entry_id)
+    JOIN grimoria.catalog_releases release ON release.id=e.release_id
 ), source AS (
     SELECT s.release_id, s.entry_id, s.entry #>> '{data,school}' AS school
     FROM grimoria.character_concentrations c
@@ -12,7 +14,12 @@ WITH acquired AS (
     SELECT a.policy->>'benefit' AS benefit
     FROM acquired a CROSS JOIN source s
     WHERE a.policy->>'on' IN ('anySave', CASE WHEN $6 THEN 'damage' END)
-      AND (a.policy->>'benefit' <> 'maintain' OR a.policy ?| ARRAY['school','spell'] OR a.policy @> '{"allSpells":true}'::jsonb)
+      AND (
+          a.policy->>'benefit' <> 'maintain' OR a.policy ?| ARRAY['school','spell'] OR a.policy @> '{"allSpells":true}'::jsonb
+          OR (a.instance_source AND a.policy = '{"version":1,"on":"damage","benefit":"maintain"}'::jsonb
+              AND (a.pack_id,a.source_id,a.entry_id)=($7::jsonb->>'pack',$7::jsonb->>'source',$7::jsonb->>'feature')
+              AND ($7::jsonb->'releases') @> jsonb_build_array(jsonb_build_object('version',a.version,'revision',a.revision,'digest',a.digest)))
+      )
       AND (NOT a.policy ? 'school' OR a.policy->>'school' = s.school)
       AND (NOT a.policy ? 'spell' OR EXISTS (
           SELECT FROM grimoria.catalog_relations r

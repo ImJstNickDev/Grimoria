@@ -382,6 +382,43 @@ fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
 }
 
 #[test]
+fn legacy_focused_casting_requires_the_original_pack_content() {
+    let feature = "feature.tasha.classfeature-spellcaster-sidekick-tce-20-focused-casting";
+    let mut pack = json!({
+        "manifest": {
+            "schemaVersion": 1, "id": "official.tasha", "name": "Synthetic pack",
+            "version": "1.6.0-alpha.3", "languages": ["en"], "dependencies": [],
+            "sources": [{"id":"tasha","name":"Synthetic source","edition":"2014","family":"tce"}]
+        },
+        "entries": [{
+            "id": feature, "kind": "feature", "source": "tasha", "revision": 8, "visibility": "public",
+            "data": {"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain"}},
+            "translations": {"en":{"name":"Steady hands","description":"An invented feature."}},
+            "relations": []
+        }]
+    });
+    for (pack_id, version, revision) in [
+        ("official.tasha", "1.6.0-alpha.2", 7),
+        ("official.tasha", "1.6.0-alpha.3", 8),
+        ("official.tasha", "1.6.0-alpha.4", 9),
+        ("homebrew.fixture", "1.6.0-alpha.3", 8),
+    ] {
+        pack["manifest"]["id"] = json!(pack_id);
+        pack["manifest"]["version"] = json!(version);
+        pack["entries"][0]["revision"] = json!(revision);
+        let errors = grimoria_compendium::parse_pack(&pack).unwrap_err();
+        assert!(
+            errors.iter().any(|error| {
+                error.code == "domain_schema" && error.path == "/entries/0/data/concentrationCheck"
+            }),
+            "{errors:?}"
+        );
+    }
+    pack["entries"][0]["data"]["concentrationCheck"]["allSpells"] = json!(true);
+    grimoria_compendium::parse_pack(&pack).unwrap();
+}
+
+#[test]
 fn a_ritual_grant_is_distinct_from_an_ordinary_free_cast() {
     let grant = json!({"version":1,"ritualOnly":true,"target":"spell.demo.whisper","minLevel":1,
         "edition":"2014","castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"});

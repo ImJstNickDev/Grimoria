@@ -306,6 +306,7 @@ async fn facts(tx: &mut Tx<'_>, check: &Check) -> Result<Option<SaveFacts>> {
                 .bind(character)
                 .bind(check.concentration)
                 .bind(matches!(check.trigger, Trigger::Damage))
+                .bind(grimoria_compendium::legacy::focused_casting_pins())
                 .fetch_one(&mut **tx)
                 .await?;
         if maintained {

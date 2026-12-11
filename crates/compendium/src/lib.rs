@@ -184,6 +184,7 @@ pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
 fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
     let mut errors = semantic::check_pack(pack);
     let manifest = &pack.manifest;
+    let legacy_focus = legacy::focused_casting_revision(pack);
     // The SemVer library also checks numeric overflow in a parsed version component.
     check_version(&manifest.version, "/manifest/version", &mut errors);
     let mut sources = BTreeSet::new();
@@ -339,11 +340,23 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
                 "Declare the VTT token asset in this pack's manifest.",
             ));
         }
-        errors.extend(domain_schema::validate_data(
-            &entry.kind,
-            &entry.data,
-            &format!("{path}/data"),
-        ));
+        let data_path = format!("{path}/data");
+        if legacy_focus == Some(entry.revision)
+            && legacy::focused_casting_pins()["feature"] == entry.id
+            && legacy::focused_casting_pins()["source"] == entry.source
+        {
+            // Validate the historical declaration's effective scope. Persist the
+            // original entry so reinstall and existing revision pins stay exact.
+            let mut data = entry.data.clone();
+            data["concentrationCheck"]["allSpells"] = Value::Bool(true);
+            errors.extend(domain_schema::validate_data(&entry.kind, &data, &data_path));
+        } else {
+            errors.extend(domain_schema::validate_data(
+                &entry.kind,
+                &entry.data,
+                &data_path,
+            ));
+        }
         errors.extend(relations::check_types(entry, &path));
     }
     errors

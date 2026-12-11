@@ -1,6 +1,7 @@
 //! Revision correspondence for already qualified, specialized 1.3.0 handlers.
 //! The private qualification checks the content of each selected source against both archives.
-use crate::builder::EntryRef;
+use crate::{Pack, builder::EntryRef};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
@@ -94,6 +95,44 @@ static EQUIPMENT_ALPHA_6_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock:
     ))
     .expect("validated alpha.6 equipment errata bindings")
 });
+
+static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
+    json!({
+        "pack": "official.tasha",
+        "source": "tasha",
+        "feature": "feature.tasha.classfeature-spellcaster-sidekick-tce-20-focused-casting",
+        "releases": [
+            {"version":"1.6.0-alpha.2", "revision":7,
+             "digest":"3f4c983c963cf326087f02e84a3c6765f8adda23a5e4bb405e0c4e9e251adc80"},
+            {"version":"1.6.0-alpha.3", "revision":8,
+             "digest":"c09e52574d00f1d29bf4fe7b86716461f017bbc75ecc43a30b74054fe36c1d18"},
+        ]
+    })
+});
+
+/// Pins match the canonical contents of the two published unscoped declarations.
+/// Both catalog import and the installed-release reader use these identities.
+pub fn focused_casting_pins() -> &'static Value {
+    &FOCUSED_CASTING_PINS
+}
+
+pub(crate) fn focused_casting_revision(pack: &Pack) -> Option<i32> {
+    let pins = focused_casting_pins();
+    if pins["pack"] != pack.manifest.id {
+        return None;
+    }
+    let pin = pins["releases"]
+        .as_array()?
+        .iter()
+        .find(|pin| pin["version"] == pack.manifest.version)?;
+    // Match the digest recorded by catalog storage without editing the payload.
+    let bytes = serde_json::to_vec(&serde_json::to_value(pack).ok()?).ok()?;
+    let digest = hex::encode(Sha256::digest(bytes));
+    if pin["digest"] != digest {
+        return None;
+    }
+    i32::try_from(pin["revision"].as_i64()?).ok()
+}
 
 pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option<i32> {
     let bindings = match version {

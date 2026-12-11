@@ -50,6 +50,7 @@ async fn progression_benefit(
         .bind(&state.school)
         .bind(state.release)
         .bind(&state.spell.entry_id)
+        .bind(grimoria_compendium::legacy::focused_casting_pins())
         .fetch_one(&mut **tx)
         .await?)
 }
