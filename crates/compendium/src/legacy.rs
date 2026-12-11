@@ -75,6 +75,13 @@ static PARITY_ALPHA_8_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::ne
     .expect("validated Rules Parity alpha.8 adapter bindings")
 });
 
+static PARITY_ALPHA_9_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.9.json"
+    ))
+    .expect("validated Rules Parity alpha.9 adapter bindings")
+});
+
 static EQUIPMENT_ALPHA_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.1.json"
@@ -122,6 +129,13 @@ static EQUIPMENT_ALPHA_8_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock:
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.8.json"
     ))
     .expect("validated alpha.8 equipment errata bindings")
+});
+
+static EQUIPMENT_ALPHA_9_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.9.json"
+    ))
+    .expect("validated alpha.9 equipment errata bindings")
 });
 
 static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
@@ -175,6 +189,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.6" => &PARITY_ALPHA_6_BINDINGS,
         "1.6.0-alpha.7" => &PARITY_ALPHA_7_BINDINGS,
         "1.6.0-alpha.8" => &PARITY_ALPHA_8_BINDINGS,
+        "1.6.0-alpha.9" => &PARITY_ALPHA_9_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -190,6 +205,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         "1.6.0-alpha.6" => &EQUIPMENT_ALPHA_6_BINDINGS,
         "1.6.0-alpha.7" => &EQUIPMENT_ALPHA_7_BINDINGS,
         "1.6.0-alpha.8" => &EQUIPMENT_ALPHA_8_BINDINGS,
+        "1.6.0-alpha.9" => &EQUIPMENT_ALPHA_9_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -395,6 +411,61 @@ mod tests {
             ("magic-item.dmg.sword-of-kas", 12),
         ] {
             assert_eq!(equipment_revision(dmg, version, item, revision), None);
+        }
+    }
+
+    #[test]
+    fn resolves_only_the_selected_releases_in_the_alpha_9_mixed_lock() {
+        let current = "1.6.0-alpha.9";
+        let retained = "1.6.0-alpha.8";
+        let revised = "official.phb-2024";
+        for spell in ["spell.phb-2024.n-3-haste", "spell.phb-2024.n-3-slow"] {
+            assert_eq!(revision(revised, retained, spell, 12), Some(3));
+            assert_eq!(revision(revised, current, spell, 13), Some(3));
+            assert_eq!(revision(revised, current, spell, 12), None);
+            assert_eq!(revision(revised, current, spell, 14), None);
+            assert_eq!(revision(revised, "1.6.0-alpha.10", spell, 13), None);
+        }
+        let classic = "official.phb-2014";
+        let haste = "spell.phb-2014.n-3-haste";
+        assert_eq!(revision(classic, retained, haste, 12), Some(3));
+        assert_eq!(revision(classic, current, haste, 12), None);
+        assert_eq!(revision(revised, current, haste, 13), None);
+    }
+
+    #[test]
+    fn alpha_9_preserves_declarations_and_exact_equipment_fallbacks() {
+        let current = "1.6.0-alpha.9";
+        let revised = "official.phb-2024";
+        assert_eq!(
+            revision(revised, current, "condition.phb-2024.condition-charmed", 2),
+            None
+        );
+        for feature in [
+            "feature.phb-2024.subclassfeature-wizard-xphb-diviner-xphb-3-portent",
+            "feature.phb-2024.subclassfeature-wizard-xphb-diviner-xphb-14-greater-portent",
+        ] {
+            assert_eq!(revision(revised, current, feature, 13), None);
+        }
+        let dmg = "official.dmg";
+        let staff = "magic-item.dmg.staff-of-power";
+        assert_eq!(equipment_revision(dmg, current, staff, 14), Some(5));
+        assert_eq!(equipment_revision(dmg, current, staff, 13), None);
+        assert_eq!(
+            equipment_revision(
+                dmg,
+                current,
+                "magic-item.dmg.armor-of-vulnerability-bludgeoning",
+                1
+            ),
+            Some(1)
+        );
+        for (item, revision) in [
+            ("magic-item.dmg.arrow-catching-shield", 14),
+            ("magic-item.dmg.shield-of-missile-attraction", 14),
+            ("magic-item.dmg.sword-of-kas", 13),
+        ] {
+            assert_eq!(equipment_revision(dmg, current, item, revision), None);
         }
     }
 }
