@@ -5,7 +5,7 @@ use super::{
 
 const CHARM: &str = "magic-item.timed-gear.flame-charm";
 const CROWN: &str = "magic-item.timed-gear.air-crown";
-const BASH_SHIELD: &str = "magic-item.timed-gear.fire-shield";
+const MANTLE: &str = "magic-item.timed-gear.frost-mantle";
 
 async fn setup(db: PgPool) -> Table {
     let table = Table::new(db).await;
@@ -28,14 +28,12 @@ async fn setup(db: PgPool) -> Table {
             "data":{"attunement":true,"timedItemEffect":{"version":1,"timing":"action","presence":"worn",
                 "durationRounds":10,"whileEquipped":true,"dismissible":true,"endsOnIncapacitated":true,"flySpeed":60,
                 "defenses":[{"kind":"resistance","damageType":"slashing"}]}}},
-            {"id":"shield.timed-gear.shield","kind":"shield","source":"timed-gear","revision":1,"visibility":"public",
-            "translations":{"en":{"name":"Shield","description":"Synthetic example."}},"relations":[],
-            "data":{"armorBonus":2}},
-            {"id":BASH_SHIELD,"kind":"magic-item","source":"timed-gear","revision":1,"visibility":"public",
-            "translations":{"en":{"name":"Fire Shield","description":"Synthetic example."}},"relations":[],
-            "data":{"base":{"target":"shield.timed-gear.shield"},"attunement":true,
-                "timedItemEffect":{"version":1,"timing":"bonusAction","presence":"held","durationRounds":10,
-                "whileEquipped":true,"defenses":[{"kind":"immunity","damageType":"fire"}],"shieldBash":{"rangeFeet":5}}}}
+            {"id":MANTLE,"kind":"magic-item","source":"timed-gear","revision":1,"visibility":"public",
+            "translations":{"en":{"name":"Frost Mantle","description":"Synthetic example."}},"relations":[],
+            "data":{"attunement":true,"timedItemEffect":{"version":1,"timing":"bonusAction","presence":"worn",
+                "durationRounds":10,"whileEquipped":true,"attackReplacement":{"rangeFeet":10,"saveAbility":"dex",
+                    "dcAbility":"wis","damage":[{"type":"cold","dice":{"count":2,"sides":8,"bonus":1}}],
+                    "successDamage":"none","failedCondition":"poisoned"}}}}
         ]
     });
     let mut invalid = pack.clone();
@@ -304,7 +302,7 @@ async fn timed_items_worn_profile_stops_on_suppression_or_dismissal(db: PgPool) 
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
-async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(db: PgPool) {
+async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequences(db: PgPool) {
     let table = setup(db).await;
     sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
         .bind(table.first.character)
@@ -315,7 +313,7 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
         .execute(&table.db)
         .await
         .unwrap();
-    let item = grant(&table, &reference(BASH_SHIELD)).await;
+    let item = grant(&table, &reference(MANTLE)).await;
     table
         .ok(
             &table.dm,
@@ -334,7 +332,7 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
     combat(
         &table,
         "startEncounter",
-        json!({"title":"Colpo di scudo",
+        json!({"title":"Attacco sostitutivo",
         "characters":[table.first.character,table.second.character],"creatures":[
             {"name":"Bersaglio sintetico","kind":"enemy","maxHp":24,"quantity":1}
         ]}),
@@ -372,40 +370,59 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
     combat(&table, "startTurns", json!({})).await;
     let turn = gear(&table, &table.first, &item).await["expectedTurn"].clone();
     table
-        .ok(&table.dm, &table.first, use_effect(&item, "held", &turn))
+        .ok(&table.dm, &table.first, use_effect(&item, "worn", &turn))
         .await;
     let view = combat_view(&table).await;
-    let bash = &view["active"]["itemAttackReplacements"]["available"][0];
-    assert_eq!(bash["dc"], 16, "{view}");
+    let profile = &view["active"]["itemAttackReplacements"]["available"][0];
+    assert_eq!(profile["dc"], 15, "{view}");
+    assert_eq!(profile["saveAbility"], "dex");
     let attempt = |target, feet| {
-        json!({"participantId":source,"itemId":item,"itemRevision":bash["itemRevision"],
-        "targetId":target,"pool":"action","attackNumber":2,"distanceFeet":feet,"visibleTarget":true,"shieldHeld":true})
+        json!({"participantId":source,"itemId":item,"itemRevision":profile["itemRevision"],
+        "targetId":target,"pool":"action","attackNumber":2,"attestedAttackCount":2,"distanceFeet":feet,"visibleTarget":true,"presence":"worn"})
     };
     assert_eq!(
-        combat_command(&table, "prepareShieldBash", attempt(&target, 6))
+        combat_command(&table, "prepareItemAttackReplacement", attempt(&target, 11))
             .await
             .0,
         StatusCode::BAD_REQUEST
     );
-    combat(&table, "prepareShieldBash", attempt(&target, 5)).await;
+    let mut invalid_ordinal = attempt(&target, 10);
+    invalid_ordinal["attestedAttackCount"] = json!(1);
     assert_eq!(
-        combat_command(&table, "prepareShieldBash", attempt(&creature, 5))
+        combat_command(&table, "prepareItemAttackReplacement", invalid_ordinal)
             .await
             .0,
+        StatusCode::BAD_REQUEST
+    );
+    combat(&table, "prepareItemAttackReplacement", attempt(&target, 10)).await;
+    assert_eq!(
+        combat_command(
+            &table,
+            "prepareItemAttackReplacement",
+            attempt(&creature, 10)
+        )
+        .await
+        .0,
         StatusCode::CONFLICT
     );
     let view = combat_view(&table).await;
     let pending = &view["active"]["itemAttackReplacements"]["pending"][0];
     assert_eq!(pending["attackNumber"], 2);
+    assert_eq!(pending["attestedAttackCount"], 2);
+    assert_eq!(
+        pending["damage"],
+        json!([{"type":"cold","dice":{"count":2,"sides":8,"bonus":1}}])
+    );
     let rolls_path = format!("narrative/rolls/{}", pending["rollId"].as_str().unwrap());
     let (status, roll) = table
         .request(&table.second, Method::GET, &rolls_path, Value::Null)
         .await;
     assert_eq!(status, StatusCode::OK, "{roll}");
+    assert_eq!(roll["stat"], "saving-throw.dex");
     assert!(roll["dc"].is_null());
-    let leave = json!({"replacementId":pending["id"],"bludgeoningTotal":9,"fireTotal":7});
+    let leave = json!({"replacementId":pending["id"],"damageTotals":[12]});
     assert_eq!(
-        combat_command(&table, "resolveShieldBash", leave.clone())
+        combat_command(&table, "resolveItemAttackReplacement", leave.clone())
             .await
             .0,
         StatusCode::CONFLICT
@@ -414,25 +431,32 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
     let (status, answer) = table.request(&table.second, Method::PUT,
         &format!("{rolls_path}/{}", table.second.character),
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
-            "expectedRevision":1,"action":"answer","total":15})).await;
+            "expectedRevision":1,"action":"answer","total":14})).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+    let mut invalid_damage = leave.clone();
+    invalid_damage["damageTotals"] = json!([18]);
     assert_eq!(
-        combat_view(&table).await["active"]["itemAttackReplacements"]["pending"][0]["saveRecorded"],
-        true
+        combat_command(&table, "resolveItemAttackReplacement", invalid_damage)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
     );
-    combat(&table, "resolveShieldBash", leave.clone()).await;
     assert_eq!(
-        combat_command(&table, "resolveShieldBash", leave).await.0,
+        combat_view(&table).await["active"]["itemAttackReplacements"]["pending"][0]["recordedSaveSucceeded"],
+        false
+    );
+    combat(&table, "resolveItemAttackReplacement", leave.clone()).await;
+    assert_eq!(
+        combat_command(&table, "resolveItemAttackReplacement", leave)
+            .await
+            .0,
         StatusCode::CONFLICT
     );
     let view = combat_view(&table).await;
     let linked = &view["active"]["creatureActionDamage"][0];
     assert_eq!(linked["targetId"], target);
     assert_eq!(linked["attackSource"], "notAttack");
-    assert_eq!(
-        linked["damage"],
-        json!([{"type":"bludgeoning","amount":9},{"type":"fire","amount":7}])
-    );
+    assert_eq!(linked["damage"], json!([{"type":"cold","amount":12}]));
     let (status, hp) = table
         .request(
             &table.dm,
@@ -450,7 +474,7 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
         .request(&table.dm, Method::POST, &path, apply.clone())
         .await;
     assert_eq!(status, StatusCode::OK, "{result}");
-    assert_eq!(result["resolution"]["after"]["current"], 2);
+    assert_eq!(result["resolution"]["after"]["current"], 6);
     assert_eq!(
         table.request(&table.dm, Method::POST, &path, apply).await,
         (status, result)
@@ -469,7 +493,7 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
             .as_array()
             .unwrap()
             .iter()
-            .any(|effect| effect["condition"] == "prone")
+            .any(|effect| effect["condition"] == "poisoned")
     );
     let (_status, public) = table
         .request(&table.first, Method::GET, "combat", Value::Null)
@@ -479,22 +503,33 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
     for _ in 0..3 {
         combat(&table, "nextTurn", json!({})).await;
     }
-    combat(&table, "prepareShieldBash", attempt(&creature, 5)).await;
+    combat(
+        &table,
+        "economy",
+        json!({"participantId":source,"poolId":"action",
+        "operation":"spend","amount":1,"confirm":true}),
+    )
+    .await;
+    let view = combat_view(&table).await;
+    let payment = &view["active"]["itemAttackReplacements"]["available"][0]["payments"][0];
+    assert_eq!(payment["available"], false);
+    assert!(payment["recordedActionId"].is_string());
+    let mut recorded = attempt(&creature, 10);
+    recorded["recordedActionId"] = payment["recordedActionId"].clone();
+    combat(&table, "prepareItemAttackReplacement", recorded).await;
     let view = combat_view(&table).await;
     let pending = &view["active"]["itemAttackReplacements"]["pending"][0];
     assert_eq!(pending["recordPhysicalSave"], true);
-    let hit = |fire| json!({"replacementId":pending["id"],"physicalSaveTotal":16,"bludgeoningTotal":9,"fireTotal":fire});
+    let hit = |damage_totals: Value| json!({"replacementId":pending["id"],"physicalSaveTotal":15,"damageTotals":damage_totals});
     assert_eq!(
-        combat_command(&table, "resolveShieldBash", hit(2)).await.0,
+        combat_command(&table, "resolveItemAttackReplacement", hit(json!([12])))
+            .await
+            .0,
         StatusCode::BAD_REQUEST
     );
-    combat(&table, "resolveShieldBash", hit(7)).await;
+    combat(&table, "resolveItemAttackReplacement", hit(json!([]))).await;
     let view = combat_view(&table).await;
-    let linked = &view["active"]["creatureActionDamage"][0];
-    assert_eq!(
-        linked["damage"],
-        json!([{"type":"bludgeoning","amount":4},{"type":"fire","amount":3}])
-    );
+    assert_eq!(view["active"]["creatureActionDamage"], json!([]));
     let member = view["active"]["participants"]
         .as_array()
         .unwrap()
@@ -506,6 +541,6 @@ async fn shield_bash_binds_a_physical_save_and_linked_damage_to_one_real_attack(
             .as_array()
             .into_iter()
             .flatten()
-            .any(|condition| condition == "prone")
+            .any(|condition| condition == "poisoned")
     );
 }

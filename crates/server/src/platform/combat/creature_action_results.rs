@@ -9,7 +9,10 @@ use crate::platform::{
 };
 use grimoria_compendium::{
     hit_points::{AttackSource, DamageBasis, DamageType},
-    rules::AttackMode,
+    rules::{
+        AttackMode,
+        timed_items::{AttackReplacement, SuccessDamage},
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -294,26 +297,36 @@ async fn insert(
     Ok(id)
 }
 
-pub(super) async fn shield_bash_damage(
+pub(super) async fn replacement_damage(
     tx: &mut Tx<'_>,
     context: &rules::Context<'_>,
     source: Uuid,
     target: &Value,
-    totals: [u32; 2],
+    profile: &AttackReplacement,
+    totals: &[u32],
     save_succeeded: bool,
-) -> Result<(Uuid, Value)> {
-    let formula = [DamageType::Bludgeoning, DamageType::Fire]
-        .into_iter()
-        .map(|kind| Formula {
-            kind,
+) -> Result<(Option<Uuid>, Value)> {
+    if save_succeeded && matches!(profile.success_damage, SuccessDamage::None) {
+        if !totals.is_empty() {
+            return Err(Problem::bad(
+                "Questo tiro salvezza riuscito annulla il danno.",
+            ));
+        }
+        return Ok((None, json!([])));
+    }
+    let formula = profile
+        .damage
+        .iter()
+        .map(|part| Formula {
+            kind: part.kind,
             dice: Dice {
-                count: 3,
-                sides: 6,
-                bonus: 0,
+                count: part.dice.count,
+                sides: part.dice.sides,
+                bonus: part.dice.bonus,
             },
         })
         .collect();
-    let mut damage = original_amounts(formula, &totals, false)?;
+    let mut damage = original_amounts(formula, totals, false)?;
     if save_succeeded {
         for part in &mut damage {
             part.amount /= 2;
@@ -324,7 +337,7 @@ pub(super) async fn shield_bash_damage(
         context.encounter,
         source,
         target,
-        "shieldBash",
+        "itemAttackReplacement",
         false,
         None,
         AttackSource::NotAttack,
@@ -333,7 +346,7 @@ pub(super) async fn shield_bash_damage(
         &damage,
     )
     .await?;
-    Ok((id, json!(damage)))
+    Ok((Some(id), json!(damage)))
 }
 
 pub(super) async fn attack(

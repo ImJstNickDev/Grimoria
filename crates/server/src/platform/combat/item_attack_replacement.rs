@@ -2,9 +2,13 @@ use super::{creature_action_results, model::uid, *};
 use crate::platform::{
     builder::storage::{CombatRuntime, combat_runtime},
     game::{
-        equipment::{meets_stored_requirement, timed_items::shield_bash},
+        equipment::{meets_stored_requirement, timed_items::attack_replacement},
         inventory::{self, Item},
     },
+};
+use grimoria_compendium::{
+    builder::Ability,
+    rules::timed_items::{AttackReplacement, Presence},
 };
 
 #[derive(Deserialize)]
@@ -15,11 +19,12 @@ struct Replacement {
     item_id: Uuid,
     item_revision: i32,
     attack_number: i32,
+    attested_attack_count: i32,
     pool: ActionPool,
     recorded_action_id: Option<Uuid>,
-    distance_feet: u8,
+    distance_feet: u16,
     visible_target: bool,
-    shield_held: bool,
+    presence: Presence,
 }
 
 #[derive(Deserialize)]
@@ -43,8 +48,7 @@ impl ActionPool {
 struct Resolution {
     replacement_id: Uuid,
     physical_save_total: Option<i32>,
-    bludgeoning_total: u32,
-    fire_total: u32,
+    damage_totals: Vec<u32>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -55,10 +59,11 @@ struct Pending {
     target_character_id: Option<Uuid>,
     save_dc: i32,
     save_roll_id: Option<Uuid>,
+    profile: DbJson<AttackReplacement>,
 }
 
-fn save_dc(runtime: &CombatRuntime) -> Option<i32> {
-    let stat = |key| {
+fn save_dc(runtime: &CombatRuntime, ability: Ability) -> Option<i32> {
+    let stat = |key: &str| {
         runtime
             .statistics
             .values
@@ -68,7 +73,7 @@ fn save_dc(runtime: &CombatRuntime) -> Option<i32> {
             .map(|value| value as i32)
     };
     let dc = 8_i32
-        .checked_add(stat("ability.str.modifier")?)?
+        .checked_add(stat(&format!("ability.{}.modifier", ability.key()))?)?
         .checked_add(stat("proficiency.bonus")?)?;
     (1..=40).contains(&dc).then_some(dc)
 }
@@ -110,18 +115,17 @@ pub(super) async fn prepare(
     let input: Replacement = serde_json::from_value(payload)
         .map_err(|_| Problem::bad("Controlla i dati dell’attacco sostituito."))?;
     if input.participant_id == input.target_id
-        || input.attack_number < 1
+        || !(1..=input.attested_attack_count).contains(&input.attack_number)
         || !input.visible_target
-        || !input.shield_held
     {
         return Err(Problem::bad(
-            "Attesta un attacco da sostituire, il bersaglio visibile e lo scudo impugnato.",
+            "Attesta il bersaglio visibile e indica quale degli attacchi ammessi sostituire.",
         ));
     }
     let context = stored.context(scope);
     if !context.running || !context.turn_members.contains(&input.participant_id) {
         return Err(Problem::conflict(
-            "Il colpo di scudo richiede il turno effettivo del portatore.",
+            "La sostituzione richiede il turno effettivo del portatore.",
         ));
     }
     let character = uid(target_present(stored, input.participant_id)?, "characterId")
@@ -139,18 +143,20 @@ pub(super) async fn prepare(
         .find(|item| item.id == input.item_id)
         .filter(|item| item.revision == input.item_revision)
         .ok_or_else(Problem::missing)?;
-    let (effect, rule) = shield_bash(item, &runtime.state)?
+    let (effect, presence, rule) = attack_replacement(item, &runtime.state)?
         .ok_or_else(|| Problem::conflict("Il profilo attivo dell’esemplare è cambiato."))?;
     if !item_available(tx, scope, item).await? {
         return Err(Problem::missing());
     }
-    if input.distance_feet > rule.range_feet {
+    if input.presence != presence || input.distance_feet > rule.range_feet {
         return Err(Problem::bad(
-            "Il bersaglio è oltre la portata del colpo di scudo.",
+            "Controlla la posizione dell’oggetto e la portata del bersaglio.",
         ));
     }
-    let dc = save_dc(&runtime).ok_or_else(|| {
-        Problem::conflict("Servono il modificatore di Forza e il bonus di competenza della scheda.")
+    let dc = save_dc(&runtime, rule.dc_ability).ok_or_else(|| {
+        Problem::conflict(
+            "La scheda deve indicare il modificatore previsto e il bonus di competenza.",
+        )
     })?;
     let release = uid(&item.definition["mechanics"], "releaseId").ok_or_else(Problem::missing)?;
     let command = scope.cmd.ok_or_else(Problem::internal)?;
@@ -159,18 +165,19 @@ pub(super) async fn prepare(
     let inserted = sqlx::query(
         "INSERT INTO grimoria.combat_item_attack_replacements
          (id,encounter_id,source_participant_id,source_character_id,target_participant_id,target_character_id,
-          visit,attack_action_id,attack_number,item_id,item_revision,effect_id,source_release_id,item_reference,save_dc)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-         ON CONFLICT (encounter_id,visit,source_character_id) DO NOTHING",
+          visit,attack_action_id,attack_number,attested_attack_count,item_id,item_revision,effect_id,
+          source_release_id,item_reference,profile,save_dc)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         ON CONFLICT DO NOTHING",
     )
     .bind(id).bind(stored.enc.id).bind(input.participant_id).bind(character)
     .bind(input.target_id).bind(target_character).bind(context.frontier).bind(attack_action)
-    .bind(input.attack_number).bind(item.id).bind(item.revision).bind(effect)
-    .bind(release).bind(&item.definition["reference"]).bind(dc)
+    .bind(input.attack_number).bind(input.attested_attack_count).bind(item.id).bind(item.revision).bind(effect)
+    .bind(release).bind(&item.definition["reference"]).bind(DbJson(&rule)).bind(dc)
     .execute(&mut **tx).await?;
     if inserted.rows_affected() != 1 {
         return Err(Problem::conflict(
-            "Il colpo di scudo è già stato usato in questo turno.",
+            "L’attacco è già stato sostituito o questa proprietà è già stata usata nel turno.",
         ));
     }
     let participant = stored
@@ -195,7 +202,7 @@ pub(super) async fn prepare(
             scope.campaign,
             scope.actor,
             target,
-            "saving-throw.str",
+            &format!("saving-throw.{}", rule.save_ability.key()),
             dc,
         )
         .await?;
@@ -212,8 +219,8 @@ pub(super) async fn prepare(
     };
     Ok(
         json!({"replacementId":id,"itemId":item.id,"effectId":effect,
-        "attackActionId":attack_action,"attackNumber":input.attack_number,"targetId":input.target_id,
-        "dc":dc,"rollId":roll,"_dmDetails":true}),
+        "attackActionId":attack_action,"attackNumber":input.attack_number,"attestedAttackCount":input.attested_attack_count,
+        "targetId":input.target_id,"dc":dc,"saveAbility":rule.save_ability,"rollId":roll,"_dmDetails":true}),
     )
 }
 
@@ -230,13 +237,13 @@ pub(super) async fn resolve(
         .map_err(|_| Problem::bad("Controlla i risultati dei dadi fisici."))?;
     let context = stored.context(scope);
     let pending: Pending = sqlx::query_as(
-        "SELECT id,source_participant_id,target_participant_id,target_character_id,save_dc,save_roll_id
+        "SELECT id,source_participant_id,target_participant_id,target_character_id,save_dc,save_roll_id,profile
          FROM grimoria.combat_item_attack_replacements
          WHERE encounter_id=$1 AND id=$2 AND resolution IS NULL FOR UPDATE",
     )
     .bind(context.encounter).bind(input.replacement_id)
     .fetch_optional(&mut **tx).await?
-    .ok_or_else(|| Problem::conflict("Il colpo di scudo non attende una risoluzione."))?;
+    .ok_or_else(|| Problem::conflict("L’attacco sostitutivo non attende una risoluzione."))?;
     let target = target_present(stored, pending.target_participant_id)?;
     if uid(target, "characterId") != pending.target_character_id {
         return Err(Problem::missing());
@@ -261,29 +268,31 @@ pub(super) async fn resolve(
         }
     };
     let succeeded = total >= pending.save_dc;
-    let (result_id, damage) = creature_action_results::shield_bash_damage(
+    let (result_id, damage) = creature_action_results::replacement_damage(
         tx,
         &context,
         pending.source_participant_id,
         target,
-        [input.bludgeoning_total, input.fire_total],
+        &pending.profile.0,
+        &input.damage_totals,
         succeeded,
     )
     .await?;
-    let prone = if succeeded {
-        None
-    } else {
-        let member = stored
-            .enc
-            .participants
-            .iter_mut()
-            .find(|row| uid(row, "id") == Some(pending.target_participant_id))
-            .ok_or_else(Problem::missing)?;
-        rules::apply_shield_bash_prone(tx, &context, member).await?
-    };
+    let condition_effect =
+        if let Some(condition) = pending.profile.0.failed_condition.filter(|_| !succeeded) {
+            let member = stored
+                .enc
+                .participants
+                .iter_mut()
+                .find(|row| uid(row, "id") == Some(pending.target_participant_id))
+                .ok_or_else(Problem::missing)?;
+            rules::apply_item_replacement_condition(tx, &context, member, condition).await?
+        } else {
+            None
+        };
     let result = json!({"replacementId":pending.id,"targetId":pending.target_participant_id,
         "dc":pending.save_dc,"total":total,"succeeded":succeeded,"damage":damage,"resultId":result_id,
-        "proneEffectId":prone,"_dmDetails":true});
+        "conditionEffectId":condition_effect,"_dmDetails":true});
     sqlx::query("UPDATE grimoria.combat_item_attack_replacements SET resolution=$2 WHERE id=$1")
         .bind(pending.id)
         .bind(&result)
@@ -305,23 +314,29 @@ pub(super) async fn projection(
             let Some(character) = uid(member, "characterId") else {
                 continue;
             };
-            let spent: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM grimoria.combat_item_attack_replacements
-                 WHERE encounter_id=$1 AND visit=$2 AND source_character_id=$3)",
+            let mut items = inventory::items(tx, scope.campaign, character).await?;
+            items.retain(|item| {
+                item.definition
+                    .pointer("/mechanics/data/timedItemEffect/attackReplacement")
+                    .is_some()
+            });
+            if items.is_empty() {
+                continue;
+            }
+            let spent: Vec<String> = sqlx::query_scalar(
+                "SELECT item_reference->>'entryId' FROM grimoria.combat_item_attack_replacements
+                 WHERE encounter_id=$1 AND visit=$2 AND source_character_id=$3",
             )
             .bind(context.encounter)
             .bind(context.frontier)
             .bind(character)
-            .fetch_one(&mut **tx)
+            .fetch_all(&mut **tx)
             .await?;
-            if spent {
-                continue;
-            }
-            let mut items = inventory::items(tx, scope.campaign, character).await?;
             items.retain(|item| {
                 item.definition
-                    .pointer("/mechanics/data/timedItemEffect/shieldBash")
-                    .is_some()
+                    .pointer("/reference/entryId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|entry| !spent.iter().any(|id| id == entry))
             });
             if items.is_empty() {
                 continue;
@@ -332,33 +347,33 @@ pub(super) async fn projection(
             else {
                 continue;
             };
-            let Some(dc) = save_dc(&runtime) else {
-                continue;
-            };
             let payments = rules::attack_replacement_payments(tx, &context, member).await?;
             if payments.is_empty() {
                 continue;
             }
             for item in &items {
-                if let Some((_, bash)) = shield_bash(item, &runtime.state)?
+                if let Some((_, presence, rule)) = attack_replacement(item, &runtime.state)?
+                    && let Some(dc) = save_dc(&runtime, rule.dc_ability)
                     && item_available(tx, scope, item).await?
                 {
                     let projected =
                         inventory::view_item(tx, scope.campaign, scope.actor, item).await?;
                     available.push(json!({"participantId":participant,"itemId":item.id,
-                        "itemRevision":item.revision,"name":projected["name"],"rangeFeet":bash.range_feet,
-                        "dc":dc,"payments":payments}));
+                        "itemRevision":item.revision,"name":projected["name"],"rangeFeet":rule.range_feet,
+                        "presence":presence,"dc":dc,"saveAbility":rule.save_ability,"payments":payments}));
                 }
             }
         }
     }
     let pending: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',r.id,'participantId',r.source_participant_id,
-                'targetId',r.target_participant_id,'attackNumber',r.attack_number,'dc',r.save_dc,
+                'targetId',r.target_participant_id,'attackNumber',r.attack_number,'attestedAttackCount',r.attested_attack_count,
+                'dc',r.save_dc,'saveAbility',r.profile->'saveAbility','successDamage',r.profile->'successDamage','damage',r.profile->'damage',
                 'rollId',r.save_roll_id,'recordPhysicalSave',r.target_character_id IS NULL,
-                'saveRecorded', EXISTS(SELECT 1 FROM grimoria.narrative_roll_targets n
-                  WHERE n.roll_id=r.save_roll_id AND n.character_id=r.target_character_id AND n.status='answered'))
+                'recordedSaveSucceeded', n.total >= r.save_dc)
          FROM grimoria.combat_item_attack_replacements r
+         LEFT JOIN grimoria.narrative_roll_targets n
+           ON n.roll_id=r.save_roll_id AND n.character_id=r.target_character_id AND n.status='answered'
          WHERE r.encounter_id=$1 AND r.resolution IS NULL ORDER BY r.visit,r.id",
     )
     .bind(context.encounter)

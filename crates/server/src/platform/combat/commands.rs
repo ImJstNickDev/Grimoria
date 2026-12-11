@@ -98,10 +98,10 @@ pub(super) async fn apply(
         "escapeCreatureGrapple" => {
             detail = grapples::escape(tx, scope, s, p.clone()).await?;
         }
-        "prepareShieldBash" => {
+        "prepareItemAttackReplacement" => {
             detail = item_attack_replacement::prepare(tx, scope, s, p.clone()).await?;
         }
-        "resolveShieldBash" => {
+        "resolveItemAttackReplacement" => {
             detail = item_attack_replacement::resolve(tx, scope, s, p.clone()).await?;
         }
         "escapeCreatureWeb" | "damageCreatureWeb" => {

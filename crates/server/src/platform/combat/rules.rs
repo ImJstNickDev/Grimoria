@@ -572,27 +572,8 @@ pub(super) async fn attack_replacement_payments(
 ) -> Result<Vec<Value>> {
     let mechanics = Mechanics::load(tx, context, participant, false).await?;
     let window = mechanics.window(context, participant);
-    let mut economy = Economy::read(participant)?;
     let id = uid(participant, "id").ok_or_else(Problem::internal)?;
-    let mut payments = Vec::new();
-    for pool in ["action", "actionSurge"] {
-        if pool == "actionSurge" && window.surge.is_none() {
-            continue;
-        }
-        let (options, _) = economy.payment(
-            id,
-            pool,
-            None,
-            context.frontier,
-            &window,
-            false,
-            PaymentPurpose::Attack,
-        )?;
-        if options["available"] == true || !options["recorded"].is_null() {
-            payments.push(json!({"pool":pool,"available":options["available"],"recordedActionId":options["recorded"]}));
-        }
-    }
-    Ok(payments)
+    Economy::read(participant)?.attack_replacement_payments(id, context.frontier, &window)
 }
 
 pub(super) async fn ability_bonus_available(
@@ -678,19 +659,20 @@ pub(super) async fn apply_web_restraint(
     uid(&detail["after"], "id").ok_or_else(Problem::internal)
 }
 
-pub(super) async fn apply_shield_bash_prone(
+pub(super) async fn apply_item_replacement_condition(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     member: &mut Value,
+    condition: grimoria_compendium::rules::timed_items::FailedCondition,
 ) -> Result<Option<Uuid>> {
-    if health::condition_immunity(member, "prone") {
+    if health::condition_immunity(member, condition.key()) {
         return Ok(None);
     }
     let detail = edit_effect(
         tx,
         context,
         member,
-        Edit::Apply(json!({"name":"Prono","condition":"prone",
+        Edit::Apply(json!({"name":"","condition":condition,
             "concentration":false,"description":"","modifiers":[]})),
         None,
     )

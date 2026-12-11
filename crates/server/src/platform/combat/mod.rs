@@ -396,9 +396,9 @@ async fn command(
             | "endCreatureForm"
             | "resolveCreatureEffectSave"
             | "resolveHitReaction"
-            | "prepareShieldBash"
-            | "resolveShieldBash"
             | "resolveDamageReaction"
+            | "prepareItemAttackReplacement"
+            | "resolveItemAttackReplacement"
     ) || creature_focus::is_command(&c.kind)
     {
         game::concentration::lock(&mut tx, campaign).await?;
@@ -410,7 +410,7 @@ async fn command(
         game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     } else if matches!(
         c.kind.as_str(),
-        "startTurns" | "nextTurn" | "skipTurn" | "prepareShieldBash"
+        "startTurns" | "nextTurn" | "skipTurn" | "prepareItemAttackReplacement"
     ) {
         game::inventory::lock_campaign(&mut tx, campaign, false).await?;
     }

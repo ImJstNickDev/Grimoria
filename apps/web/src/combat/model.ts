@@ -205,14 +205,16 @@ export type CreatureEffectSave = {
   visit: number;
 };
 export type LogEvent = { id?: string; kind: string; at: string; detail: unknown };
-export type ShieldBashPayment = { pool: 'action' | 'actionSurge'; available: boolean; recordedActionId: string | null };
-export type ShieldBashSource = {
-  participantId: string; itemId: string; itemRevision: number; name: string; rangeFeet: number;
-  dc: number; payments: ShieldBashPayment[];
+export type ReplacementPayment = { pool: 'action' | 'actionSurge'; available: boolean; recordedActionId: string | null };
+export type ReplacementSaveAbility = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+export type ItemReplacementSource = {
+  participantId: string; itemId: string; itemRevision: number; name: string; presence: 'held' | 'worn'; rangeFeet: number;
+  dc: number; saveAbility: ReplacementSaveAbility; payments: ReplacementPayment[];
 };
-export type ShieldBashPending = {
-  id: string; participantId: string; targetId: string; attackNumber: number; dc: number;
-  rollId: string | null; recordPhysicalSave: boolean; saveRecorded: boolean;
+export type ItemReplacementPending = {
+  id: string; participantId: string; targetId: string; attackNumber: number; attestedAttackCount: number; dc: number;
+  saveAbility: ReplacementSaveAbility; successDamage: 'half' | 'none'; damage: CreaturePhysicalSave['damage'];
+  rollId: string | null; recordPhysicalSave: boolean; recordedSaveSucceeded: boolean | null;
 };
 export type Encounter = {
   id: string;
@@ -238,7 +240,7 @@ export type Encounter = {
   retaliations?: CreatureRetaliation[];
   hitReactions?: CreatureHitReaction[];
   retaliationAttackRolls?: RetaliationAttackRoll[];
-  itemAttackReplacements?: { available: ShieldBashSource[]; pending: ShieldBashPending[] } | null;
+  itemAttackReplacements?: { available: ItemReplacementSource[]; pending: ItemReplacementPending[] } | null;
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

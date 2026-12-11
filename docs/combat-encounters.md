@@ -60,11 +60,11 @@ Per una reazione a danno tipizzato con un’area, Il Dungeon Master seleziona le
 
 Un attacco con ragnatela può trattenere il bersaglio e creare una ragnatela attaccabile con la propria CA, PF e difese. Il bersaglio può spendere un’azione nel proprio turno per registrare la prova fisica di Forza. Un successo o la distruzione della ragnatela rimuove il suo effetto. Il Dungeon Master vede i dati della ragnatela. Il bersaglio vede la prova per liberarsi.
 
-## Colpo di scudo
+## Attacco sostitutivo da oggetto
 
-Se il profilo attivo dell’esemplare abilita **Colpo di scudo**, Il Dungeon Master può sostituire un attacco dal dettaglio del portatore nel turno effettivo. Indica l’azione di Attacco, il numero dell’attacco sostituito e la distanza del bersaglio. Conferma che il portatore impugna lo scudo e vede il bersaglio. La capacità si può usare una volta nel turno. Combat registra la CD determinata dal modificatore di Forza e dal bonus di competenza correnti del portatore.
+Se il profilo attivo dell’esemplare abilita un **Attacco sostitutivo**, Il Dungeon Master può registrarlo dal dettaglio del portatore nel turno effettivo. Seleziona l’azione di Attacco e il bersaglio, attesta la distanza e indica quanti attacchi sono ammessi al tavolo. Sceglie il numero dell’attacco sostituito fra quelli disponibili. La stessa proprietà si può usare una volta nel turno. Combat associa la sostituzione all’azione registrata, conserva la dichiarazione del Dungeon Master e usa il modificatore di caratteristica previsto dalla fonte e il bonus di competenza del portatore per calcolare la CD.
 
-Un personaggio riceve il tiro salvezza di Forza in RTDungeon. Per una creatura Il Dungeon Master registra il totale fisico nel dettaglio del colpo. Immette i due totali fisici di 3d6 per i danni contundenti e da fuoco. Un fallimento applica Prono se il bersaglio può subire la condizione. Un successo dimezza i danni. Il risultato compare nel dettaglio del bersaglio per l’applicazione autorizzata dei danni ai PF. La rimozione di un partecipante o la conclusione dell’incontro ritira i colpi ancora in attesa.
+Un personaggio riceve il tiro salvezza fisico in RTDungeon. Per una creatura Il Dungeon Master registra il totale nel dettaglio dell’attacco. Inserisce i danni fisici secondo i dadi indicati dalla fonte. La CD e il profilo registrati all’apertura governano il risultato anche se cambiano le statistiche del portatore. Il risultato compare nel dettaglio del bersaglio per l’applicazione autorizzata dei danni ai PF. Se il fallimento applica una condizione, Combat verifica l’immunità del bersaglio. La rimozione di un partecipante o la conclusione dell’incontro ritira le richieste in attesa.
 
 ## Durata degli effetti
 

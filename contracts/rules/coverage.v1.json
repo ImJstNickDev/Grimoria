@@ -403,6 +403,13 @@
       "limit": "Il Dungeon Master può confermare l’anteprima assistita, usare un valore finale in modalità manuale, correggere e dichiarare la morte. Le difese che dipendono da requisiti testuali si risolvono al tavolo."
     },
     {
+      "id": "combat.timed-item-attack-replacement",
+      "state": "interactive",
+      "sources": ["inventory-table-packs", "combat-table-packs"],
+      "behavior": "Il Dungeon Master associa l’esemplare attivo e l’attacco sostituito all’azione disponibile o già registrata. Il server valida l’ordinale rispetto agli attacchi ammessi al tavolo, fissa CD e profilo, compara il tiro fisico e consegna al bersaglio danni tipizzati ed eventuale condizione.",
+      "integrationTests": ["item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequences"]
+    },
+    {
       "id": "combat.action-economy-turn-windows",
       "state": "interactive",
       "sources": ["combat-table-packs", "core-2024"],

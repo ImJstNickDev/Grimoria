@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hit_points::DamageType;
+use crate::{builder::Ability, hit_points::DamageType};
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,10 +33,76 @@ pub enum DefenseKind {
     Immunity,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ShieldBash {
-    pub range_feet: u8,
+pub struct AttackReplacement {
+    pub range_feet: u16,
+    pub save_ability: Ability,
+    pub dc_ability: Ability,
+    pub damage: Vec<ReplacementDamage>,
+    pub success_damage: SuccessDamage,
+    pub failed_condition: Option<FailedCondition>,
+}
+
+impl AttackReplacement {
+    fn valid(&self) -> bool {
+        self.range_feet > 0
+            && (1..=13).contains(&self.damage.len())
+            && self.damage.iter().all(|part| {
+                (1..=100).contains(&part.dice.count) && (2..=100).contains(&part.dice.sides)
+            })
+            && self
+                .damage
+                .iter()
+                .map(|part| part.kind)
+                .collect::<BTreeSet<_>>()
+                .len()
+                == self.damage.len()
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplacementDamage {
+    #[serde(rename = "type")]
+    pub kind: DamageType,
+    pub dice: DamageDice,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageDice {
+    pub count: u16,
+    pub sides: u16,
+    #[serde(default)]
+    pub bonus: i16,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SuccessDamage {
+    Half,
+    None,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FailedCondition {
+    Blinded,
+    Deafened,
+    Poisoned,
+    Prone,
+}
+
+impl FailedCondition {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Blinded => "blinded",
+            Self::Deafened => "deafened",
+            Self::Poisoned => "poisoned",
+            Self::Prone => "prone",
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -55,7 +121,7 @@ pub struct Definition {
     #[serde(default)]
     pub defenses: Vec<Defense>,
     pub fly_speed: Option<u16>,
-    pub shield_bash: Option<ShieldBash>,
+    pub attack_replacement: Option<AttackReplacement>,
 }
 
 impl Definition {
@@ -63,10 +129,13 @@ impl Definition {
         self.version == 1
             && matches!(self.duration_rounds, 1 | 10)
             && (!self.while_equipped || self.presence != Presence::Touch)
-            && (self.fly_speed.is_some() || !self.defenses.is_empty())
-            && self.shield_bash.is_none_or(|bash| {
-                bash.range_feet == 5 && self.presence == Presence::Held && self.while_equipped
-            })
+            && (self.fly_speed.is_some()
+                || !self.defenses.is_empty()
+                || self.attack_replacement.is_some())
+            && self
+                .attack_replacement
+                .as_ref()
+                .is_none_or(|attack| attack.valid() && self.while_equipped)
             && self
                 .fly_speed
                 .is_none_or(|feet| (5..=120).contains(&feet) && feet % 5 == 0)

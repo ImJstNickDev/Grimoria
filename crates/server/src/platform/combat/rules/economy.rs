@@ -565,6 +565,39 @@ impl Economy {
         }
     }
 
+    pub(super) fn attack_replacement_payments(
+        &mut self,
+        participant_id: Uuid,
+        frontier: i32,
+        window: &Window<'_>,
+    ) -> Result<Vec<Value>> {
+        let pools = self.resolve(
+            self.speed(window),
+            window.tags,
+            window.surge,
+            !window.playable,
+        );
+        let mut payments = Vec::new();
+        for pool in pools
+            .iter()
+            .filter(|pool| matches!(pool.id.as_str(), "action" | "actionSurge"))
+        {
+            let (options, _) = self.payment(
+                participant_id,
+                &pool.id,
+                None,
+                frontier,
+                window,
+                false,
+                PaymentPurpose::Attack,
+            )?;
+            if options["available"] == true || !options["recorded"].is_null() {
+                payments.push(json!({"pool":pool.id,"available":options["available"],"recordedActionId":options["recorded"]}));
+            }
+        }
+        Ok(payments)
+    }
+
     pub(super) fn payment(
         &mut self,
         participant_id: Uuid,

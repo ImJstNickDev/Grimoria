@@ -22,7 +22,7 @@
   import CreatureHitReactions from './CreatureHitReactions.svelte';
   import CreatureGrapples from './CreatureGrapples.svelte';
   import CombatHelp from './CombatHelp.svelte';
-  import ShieldBash from './ShieldBash.svelte';
+  import ItemAttackReplacement from './ItemAttackReplacement.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
   import CreatureConcentration from './CreatureConcentration.svelte';
   import CreatureFormExit from './CreatureFormExit.svelte';
@@ -130,7 +130,7 @@
 {#if participant.grapples?.length}{#key participant.id}<CreatureGrapples {participant} {session} />{/key}{/if}
 {#if participant.characterId && session.view?.active}
   {#key participant.id}<CombatHelp encounter={session.view.active} {participant} {session} />{/key}
-  {#key participant.id}<ShieldBash encounter={session.view.active} {participant} {session} />{/key}
+  {#key participant.id}<ItemAttackReplacement encounter={session.view.active} {participant} {session} />{/key}
 {/if}
 {#if participant.creatureActions && session.view?.active}
   {#key participant.id}

@@ -196,6 +196,14 @@
       "recovery": "attestedDawn",
       "owner": "Inventory, Effects and Combat"
     },
+    "timedItemAttackReplacement": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/timedItemAttackReplacement",
+      "actor": "dungeonMaster",
+      "requires": ["activeItemEffect", "availableOrRecordedCompatibleAttackAction", "attestedAttackCount"],
+      "resolution": "physicalSavingThrow",
+      "owner": "Inventory, Combat and RTDungeon"
+    },
     "removesItemCurses": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/removesItemCurses",

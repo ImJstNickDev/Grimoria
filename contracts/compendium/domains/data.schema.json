@@ -6796,15 +6796,45 @@
           }
         },
         "flySpeed": {"type": "integer", "minimum": 5, "maximum": 120, "multipleOf": 5},
-        "shieldBash": {
-          "type": "object",
-          "properties": {"rangeFeet": {"const": 5}},
-          "required": ["rangeFeet"],
-          "additionalProperties": false
-        }
+        "attackReplacement": {"$ref": "#/$defs/timedItemAttackReplacement"}
       },
       "required": ["version", "timing", "presence", "durationRounds"],
-      "anyOf": [{"required": ["defenses"]}, {"required": ["flySpeed"]}],
+      "anyOf": [{"required": ["defenses"]}, {"required": ["flySpeed"]}, {"required": ["attackReplacement"]}],
+      "dependentSchemas": {"attackReplacement": {
+        "properties": {"presence": {"enum": ["held", "worn"]}, "whileEquipped": {"const": true}},
+        "required": ["whileEquipped"]
+      }},
+      "additionalProperties": false
+    },
+    "timedItemAttackReplacement": {
+      "type": "object",
+      "properties": {
+        "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "saveAbility": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+        "dcAbility": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+        "successDamage": {"enum": ["half", "none"]},
+        "failedCondition": {"enum": ["blinded", "deafened", "poisoned", "prone"]},
+        "damage": {
+          "type": "array", "minItems": 1, "maxItems": 13,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {"$ref": "#/$defs/itemDamageType"},
+              "dice": {
+                "type": "object",
+                "properties": {
+                  "count": {"type": "integer", "minimum": 1, "maximum": 100},
+                  "sides": {"type": "integer", "minimum": 2, "maximum": 100},
+                  "bonus": {"type": "integer", "minimum": -32768, "maximum": 32767}
+                },
+                "required": ["count", "sides"], "additionalProperties": false
+              }
+            },
+            "required": ["type", "dice"], "additionalProperties": false
+          }
+        }
+      },
+      "required": ["rangeFeet", "saveAbility", "dcAbility", "successDamage", "damage"],
       "additionalProperties": false
     },
     "removesItemCurses": {
