@@ -42,6 +42,9 @@ def snapshots():
         current["provenance"] = {"date": "2026-12-04", "commit": "b" * 40, "dirty": True}
         expand(current, entries=202)
         current["entities"][1] = represented
+        current["batchProgress"] = {"schemaVersion": 1, "scope": "source-review-queue", "assigned": 3,
+                                    "accepted": 1, "partial": 1, "pending": 1,
+                                    "entries": {"total": 8, "accepted": 3, "pending": 5}}
 
         test.configuration["obligations"] = []
         test.configuration["sourceGaps"] = []

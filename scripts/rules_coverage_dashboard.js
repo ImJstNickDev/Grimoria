@@ -318,6 +318,7 @@
             'Fra tutti gli obblighi censiti', level.toLowerCase());
         }))),
       ], pageLink('Obblighi', 'obligations', {}, 'text-action', 'arrow'))),
+      batchReviewProgress(model.report),
       grid(section('Progresso per dominio', domainRows(model, 6), pageLink('Tutti i domini', 'domains', {}, 'text-action', 'arrow')),
       section('Lacune note', [
         text('p', `${decimal(uncovered)} obblighi con modalità Manuale da coprire.`, 'muted'),
@@ -469,6 +470,24 @@
         ],
       }),
     ];
+  }
+
+  function batchReviewProgress(report) {
+    const progress = report.batchProgress;
+    if (progress?.schemaVersion !== 1 || progress.scope !== 'source-review-queue' || !progress.entries) return null;
+    const {assigned, accepted, partial, pending, entries} = progress;
+    const counts = [assigned, accepted, partial, pending, entries.total, entries.accepted, entries.pending];
+    if (counts.some(count => !Number.isSafeInteger(count) || count < 0)
+      || assigned > accepted + partial + pending || entries.total !== entries.accepted + entries.pending) return null;
+    return section('Lotti di riesame', [
+      text('p', active.snapshot === 0 ? 'Coda della fotografia corrente' : 'Coda della fotografia storica', 'muted'),
+      facts([
+        ['Lotti assegnati', decimal(assigned)], ['Lotti accettati', decimal(accepted)],
+        ['Lotti parziali', decimal(partial)], ['Lotti in attesa', decimal(pending)],
+        ['Voci accettate nella coda', `${decimal(entries.accepted)} / ${decimal(entries.total)}`],
+        ['Voci in attesa nella coda', decimal(entries.pending)],
+      ]),
+    ]);
   }
 
   function entityDetail(model, entity) {

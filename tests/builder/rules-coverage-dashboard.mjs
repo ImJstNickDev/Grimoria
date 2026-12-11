@@ -20,6 +20,11 @@ try {
   page.on('request', request => assert.match(request.url(), /^(file|data):/u));
   await page.goto(pathToFileURL(fixture).href);
   await page.getByRole('heading', {name: 'Da determinare'}).waitFor({timeout: 3000});
+  await page.getByRole('heading', {name: 'Lotti di riesame', exact: true}).waitFor();
+  assert.match(await page.getByText('Voci accettate nella coda', {exact: true}).locator('..').textContent(), /3\s*\/\s*8/u);
+  await page.locator('#snapshot').selectOption({label: 'Atelier precedente'});
+  assert.equal(await page.getByRole('heading', {name: 'Lotti di riesame', exact: true}).count(), 0);
+  await page.locator('#snapshot').selectOption({label: 'Atelier corrente'});
   assert.equal(await page.locator('#workspace table').count(), 0);
   assert.match(await page.getByText('Voci strutturate', {exact: true}).first().locator('..').textContent(), /1\s*\/\s*202/);
   const nav = page.getByRole('navigation', {name: 'Copertura delle regole'});
