@@ -73,17 +73,7 @@
     "contributions": 8,
     "rounds": 1000
   },
-  "unsupported": {
-    "creatureRecharge": [
-      453
-    ],
-    "crossParticipantHelp": [
-      455
-    ],
-    "variableItemRecovery": [
-      456
-    ]
-  },
+  "unsupported": {},
   "domainAdapters": {
     "restChoice": {
       "schema": "../compendium/domains/data.schema.json#/$defs/restChoice",
@@ -188,6 +178,66 @@
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting",
       "owner": "Character Builder and Rest"
+    },
+    "knownRepertoire": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting/properties/knownRepertoire",
+      "owner": "Character Builder and Magic"
+    },
+    "slotRecovery": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/slotRecovery",
+      "owner": "Resources and Rest"
+    },
+    "restSong": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/restSong",
+      "owner": "Rest"
+    },
+    "restReduction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/restReduction",
+      "owner": "Effects and Rest"
+    },
+    "resourceRecovery": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/resourceRecovery",
+      "owner": "Resources"
+    },
+    "spellbookStudy": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellbookStudy",
+      "owner": "Inventory and Rest"
+    },
+    "creatureActionEconomy": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy",
+      "owner": "Combat"
+    },
+    "help": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/help",
+      "owner": "Combat and RTDungeon"
+    },
+    "chargeRecoveryRoll": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/chargeRecoveryRoll",
+      "owner": "Inventory"
+    },
+    "chargeLastUse": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/chargeLastUse",
+      "owner": "Inventory"
+    },
+    "magicSuppression": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/magicSuppression",
+      "owner": "Effects"
+    },
+    "transformation": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/transformation",
+      "owner": "Effects and Hit Points"
     }
   }
 }

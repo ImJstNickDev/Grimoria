@@ -113,3 +113,17 @@ Per esempio un trucchetto Homebrew può dichiarare questi due campi accanto al p
 ```
 
 Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum` e un’espressione costante compresa tra 1 e 30. La soglia si applica dopo i contributi additivi. Per esempio CA 12, scudo +2 e minimo 16 producono 16. Con CA 18 e lo stesso scudo il risultato è 20.
+
+## Adattatori in qualifica per Rules Parity
+
+| Proprietà della definizione | Evento e dominio responsabile |
+|---|---|
+| `slotRecovery`, `restSong` | Rest propone la scelta dopo aver verificato acquisizione, livello di classe e condizioni del riposo. |
+| `restReduction` | Effects conserva la riduzione per istanza. Rest verifica la condizione della fonte e termina le istanze ammesse. |
+| `resourceRecovery` | Resources risolve il riferimento alla riserva acquisita. La conversione confermata di uno slot aggiorna i due saldi nella stessa transazione. |
+| `knownRepertoire`, `spellbookStudy` | Builder verifica le scelte per livello di classe. Inventory e Rest registrano lo studio e la sostituzione a carico del grimorio effettivamente utilizzato. |
+| `actionEconomy`, `help` | Combat conserva la disponibilità per partecipante. RTDungeon usa il primo tiro fisico compatibile con l’aiuto dichiarato. |
+| `charges.recoveryRoll`, `charges.lastUse` | Inventory convalida il tiro fisico e tiene traccia dell’evento sul singolo esemplare. |
+| `magicSuppression`, `transformation` | Effects risolve la fonte e la durata. Il servizio PF applica il profilo dei punti ferita della forma. |
+
+I riferimenti nel registro identificano lo schema e il dominio proprietario. La fotografia privata specifica per ogni obbligo la revisione del pack, il livello dimostrato e le interazioni provate. [Registro delle primitive e degli adattatori](../contracts/rules/registry.v1.json)

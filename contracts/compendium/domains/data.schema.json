@@ -4,6 +4,261 @@
   "title": "Compendium v1 category data",
   "$comment": "Select the definition named by the entry kind. Content IDs used in mechanics always occupy a target property. Distances are in feet. The VTT projection is an explicit allowlist.",
   "$defs": {
+    "restReduction": {
+      "type": "object",
+      "required": [
+        "version",
+        "target",
+        "restoration"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "target": {
+          "enum": [
+            "hpMaximum",
+            "str",
+            "dex",
+            "con",
+            "int",
+            "wis",
+            "cha"
+          ]
+        },
+        "restoration": {
+          "enum": [
+            "shortOrLong",
+            "long",
+            "longOutsideSource",
+            "longAfterSourceCondition",
+            "manual"
+          ]
+        },
+        "minimum": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "maximumAmount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "blockingCondition": {
+          "const": "poisoned"
+        },
+        "blockingEffect": {
+          "type": "object",
+          "required": [
+            "target"
+          ],
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^effect\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "effect"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "restoration": {
+                "const": "longAfterSourceCondition"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "blockingCondition",
+              "blockingEffect"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "blockingCondition"
+                  ]
+                },
+                {
+                  "required": [
+                    "blockingEffect"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "not": {
+                  "const": "hpMaximum"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "minimum": {
+                "maximum": 30
+              },
+              "maximumAmount": {
+                "maximum": 30
+              }
+            }
+          }
+        }
+      ]
+    },
+    "resourceRecovery": {
+      "type": "object",
+      "required": [
+        "version",
+        "trigger",
+        "resource"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "trigger": {
+          "enum": [
+            "spendSpellSlot",
+            "bonusAction"
+          ]
+        },
+        "resource": {
+          "type": "object",
+          "required": [
+            "target"
+          ],
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(?:feature|resource)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "feature",
+                "resource"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "rearm": {
+          "const": "shortOrLong"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "trigger": {
+                "const": "bonusAction"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "rearm"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "rearm"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "spellbookStudy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "classes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "class"
+                ]
+              }
+            },
+            "required": [
+              "target"
+            ]
+          }
+        },
+        "spells": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "spell"
+                ]
+              }
+            },
+            "required": [
+              "target"
+            ]
+          }
+        },
+        "minutes": {
+          "const": 1
+        },
+        "charges": {
+          "const": 1
+        },
+        "extendsClassList": {
+          "type": "boolean"
+        },
+        "school": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        }
+      },
+      "required": [
+        "version",
+        "classes",
+        "spells",
+        "minutes",
+        "charges",
+        "extendsClassList"
+      ]
+    },
     "help": {
       "type": "object",
       "additionalProperties": false,
@@ -2037,6 +2292,7 @@
     "feature": {
       "type": "object",
       "properties": {
+        "resourceRecovery": {"$ref": "#/$defs/resourceRecovery"},
         "restSong": {"$ref":"#/$defs/restSong"},
         "slotRecovery": {
           "$ref": "#/$defs/slotRecovery"
@@ -4316,8 +4572,10 @@
       "additionalProperties": false
     },
     "magic-item": {
+      "dependentSchemas": {"spellbookStudy": {"required": ["charges", "attunement"], "properties": {"attunement": {"const": true}}}},
       "type": "object",
       "properties": {
+        "spellbookStudy": {"$ref": "#/$defs/spellbookStudy"},
         "cost": {
           "$ref": "#/$defs/cost"
         },
@@ -4974,6 +5232,7 @@
     "effect": {
       "type": "object",
       "properties": {
+        "restReduction": {"$ref": "#/$defs/restReduction"},
         "modifiers": {
           "type": "array",
           "items": {

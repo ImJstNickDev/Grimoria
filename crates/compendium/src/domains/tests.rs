@@ -258,3 +258,34 @@ fn creature_action_profiles_resolve_indices_and_identities_within_the_pinned_blo
         invalid("creature", &bad);
     }
 }
+
+#[test]
+fn study_and_recovery_profiles_require_their_authoritative_sources() {
+    let study = json!({
+        "version":1, "classes":[{"target":"class.lantern.keeper"}],
+        "spells":[{"target":"spell.lantern.pool"}], "extendsClassList":false,
+        "minutes":1, "charges":1
+    });
+    let book =
+        json!({"attunement":true,"charges":{"maximum":3,"recharge":"dawn"},"spellbookStudy":study});
+    assert!(validate_data("magic-item", &book, "/data").is_empty());
+    let mut broken = book;
+    broken["attunement"] = json!(false);
+    invalid("magic-item", &broken);
+    let mut source = json!({"resourceRecovery":{
+        "version":1,"trigger":"spendSpellSlot","resource":{"target":"feature.lantern.song"}
+    }});
+    assert!(validate_data("feature", &source, "/data").is_empty());
+    source["resourceRecovery"]["resource"]["target"] = json!("item.lantern.coins");
+    invalid("feature", &source);
+    let mut effect = json!({"restReduction":{
+        "version":1,"target":"str","restoration":"longAfterSourceCondition",
+        "blockingCondition":"poisoned","blockingEffect":{"target":"effect.lantern.cloud"}
+    }});
+    assert!(validate_data("effect", &effect, "/data").is_empty());
+    effect["restReduction"]
+        .as_object_mut()
+        .unwrap()
+        .remove("blockingEffect");
+    invalid("effect", &effect);
+}
