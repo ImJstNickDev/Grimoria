@@ -112,7 +112,7 @@ Per la v0.5.11 il release manager verifica la qualifica privata sul commit candi
 | `qualification.binarySha256` | Digest del binario effettivamente esercitato |
 | `qualification.evidenceSha256`, `audit.evidenceSha256` | Digest comune del fascicolo di prove usato anche per l’audit |
 
-Il gate legge l’aggregato dal commit indicato, controlla il perimetro dei quattordici archivi, il riesame delle voci, il raccordo storico, i conteggi e le prove L4. Un candidato di sviluppo con denominatore sconosciuto resta nella milestone aperta. Il fascicolo, gli ZIP dei manuali e la dashboard popolata restano locali. [Implementazione del gate](../scripts/release_gate.py)
+Il gate legge l’aggregato dal commit indicato, controlla il perimetro dei quattordici archivi, il riesame delle voci, il raccordo storico, i conteggi e le prove L4. Per il registro storico confronta le decisioni sulle 51 voci con il dettaglio dei singoli comportamenti. Una lacuna di fonte, una prova di esecuzione mancante o una regressione in quel dettaglio mantiene aperta la qualifica. Un candidato di sviluppo con denominatore sconosciuto resta nella milestone aperta. Il fascicolo, gli ZIP dei manuali e la dashboard popolata restano locali. [Implementazione del gate](../scripts/release_gate.py)
 
 ### Aggiornamento dalla v0.5.9 per Magic & Conditions
 

@@ -424,6 +424,17 @@ def require_complete_coverage(aggregate):
     ))
     if legacy_reviewed + excluded != 51 or partial or unresolved:
         raise GateError("Il raccordo delle 51 voci storiche è incompleto")
+    findings = aggregate["historicalRegisterReconciliation"]
+    total, reconciled, ignored, atoms = coverage_counts(findings, ("total", "reconciled", "excluded", "atoms"))
+    if (reconciled, ignored, total) != (legacy_reviewed, excluded, legacy_reviewed + excluded):
+        raise GateError("Le decisioni dettagliate non corrispondono alle 51 righe del registro storico")
+    resolutions = findings["resolutions"]
+    if not isinstance(resolutions, dict) or set(resolutions) - {"mapped", "workflow", "source-gap", "runtime-gap", "regression"}:
+        raise GateError("Il raccordo storico contiene un esito sconosciuto")
+    if atoms < total or sum(coverage_counts(resolutions, resolutions)) != atoms:
+        raise GateError("Il numero di riscontri storici differisce dal totale dichiarato")
+    if any(resolutions.get(key, 0) for key in ("source-gap", "runtime-gap", "regression")):
+        raise GateError("Il raccordo storico contiene lacune di fonte, di esecuzione o regressioni")
     modes = aggregate["modes"]
     mode_counts = coverage_counts(modes, (
         "automatic", "interactive", "assisted", "manual-uncovered", "not-applicable",

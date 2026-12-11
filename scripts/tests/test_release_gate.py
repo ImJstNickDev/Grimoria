@@ -33,6 +33,10 @@ def parity_aggregate():
         "entityReviews": {"reviewed": 5746, "consultative": 254, "unreviewed": 0, "stale": 0},
         "historicalReviewProgress": {"total": 5746, "complete": 5746, "partial": 0, "pending": 0},
         "legacyRegister": {"reviewed": 41, "out-of-scope": 10, "partly-linked": 0, "unreconciled": 0},
+        "historicalRegisterReconciliation": {
+            "total": 51, "reconciled": 41, "excluded": 10, "atoms": 55,
+            "resolutions": {"mapped": 43, "workflow": 12}, "linkedQualifiedObligations": 2,
+        },
         "modes": {"automatic": 1, "interactive": 1, "assisted": 1, "manual-uncovered": 0, "not-applicable": 1},
         "levels": {"L0": 1, "L1": 0, "L2": 0, "L3": 0, "L4": 3},
         "missingProofObligations": 0,
@@ -252,6 +256,26 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(section=section, key=key, value=value):
                 aggregate = parity_aggregate()
                 aggregate[section][key] = value
+                payload = json.dumps(aggregate).encode()
+                with patch("scripts.release_gate.read_candidate_coverage", return_value=payload):
+                    with self.assertRaises(GateError):
+                        self.select(parity_attestation=json.dumps(parity_attestation(payload)))
+
+    def test_v0511_checks_the_findings_under_each_historical_disposition(self):
+        self.github.versions[0]["title"] = PARITY_TAG
+        for changes in (None, {"reconciled": 40}, {"excluded": 11}, {"total": 50},
+                        {"atoms": 54}, {"atoms": 1, "resolutions": {"workflow": 1}},
+                        {"resolutions": {"mapped": 54, "source-gap": 1}},
+                        {"resolutions": {"mapped": 54, "runtime-gap": 1}},
+                        {"resolutions": {"mapped": 54, "regression": 1}},
+                        {"resolutions": {"mapped": 54, "unclassified": 1}},
+                        {"resolutions": {"mapped": 54, "workflow": True}}):
+            with self.subTest(changes=changes):
+                aggregate = parity_aggregate()
+                if changes is None:
+                    del aggregate["historicalRegisterReconciliation"]
+                else:
+                    aggregate["historicalRegisterReconciliation"].update(changes)
                 payload = json.dumps(aggregate).encode()
                 with patch("scripts.release_gate.read_candidate_coverage", return_value=payload):
                     with self.assertRaises(GateError):
