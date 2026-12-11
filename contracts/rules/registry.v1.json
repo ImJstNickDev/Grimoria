@@ -75,6 +75,34 @@
   },
   "unsupported": {},
   "domainAdapters": {
+    "creatureRetaliation": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/retaliations",
+      "trigger": [
+        "meleeHit",
+        "touchOrMeleeHit"
+      ],
+      "owner": "Combat, RTDungeon and Hit Points",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "formReselection": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/transformation/properties/reselection",
+      "owner": "Magic, Combat and Effects",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "antimagicAreaImmune": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spell/properties/antimagicAreaImmune",
+      "owner": "Magic and Effects",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "castTargetUsage": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellGrant/properties/targetUsage",
+      "owner": "Magic and Combat",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "restChoice": {
       "schema": "../compendium/domains/data.schema.json#/$defs/restChoice",
       "version": 1,

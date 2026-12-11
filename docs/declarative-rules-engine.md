@@ -142,11 +142,15 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 | `restReduction` | Effects conserva la riduzione per istanza. Rest verifica la condizione della fonte e termina le istanze ammesse. |
 | `resourceRecovery` | Resources risolve il riferimento alla riserva acquisita. La conversione confermata di uno slot aggiorna i due saldi nella stessa transazione. |
 | `knownRepertoire`, `spellbookStudy` | Builder verifica le scelte per livello di classe. Inventory e Rest registrano lo studio e la sostituzione a carico del grimorio effettivamente utilizzato. |
-| `d20Substitution` | Rest registra i risultati fisici per fonte. Il Dungeon Master può usare un risultato prima di un tiro normale pendente durante un turno osservabile. RTDungeon registra il naturale scelto, il modificatore e l’esito. I tiri con altri dadi, vantaggio o svantaggio e le richieste di concentrazione rimangono da qualificare. |
+| `d20Substitution` | Rest conserva il naturale per fonte. Prima del tiro, Il Dungeon Master può confermare la sostituzione nel turno di Combat o nel turno attestato al tavolo. RTDungeon risolve anche i tiri salvezza di concentrazione e fine effetto con il modificatore della richiesta. Vantaggio, svantaggio e dadi aggiuntivi richiedono ancora una risoluzione al tavolo. |
 | `prerequisite.kind = castingFeature` | Builder verifica il privilegio di Incantesimi o Magia del Patto effettivamente acquisito al livello della classe. |
 | `actionEconomy`, `help` | Combat conserva la disponibilità per partecipante. RTDungeon usa il primo tiro fisico compatibile con l’aiuto dichiarato. |
 | `charges.recoveryRoll`, `charges.lastUse` | Inventory convalida il tiro fisico e tiene traccia dell’evento sul singolo esemplare. |
 | `magicSuppression`, `transformation` | Effects risolve la fonte e la durata. Il servizio PF applica il profilo dei punti ferita della forma. |
+| `actionEconomy.retaliations` | Combat collega la capacità al colpo o al contatto attestato. Il Dungeon Master conferma distanza e circostanze richieste. Il servizio PF applica il risultato fisico al destinatario della ritorsione. |
+| `transformation.reselection` | Magia verifica il lancio, i destinatari già trasformati, la revisione corrente e il costo del turno. Il profilo determina i PF da usare al cambio della forma. |
+| `antimagicAreaImmune` | La revisione può preservare la propria area durante l’intersezione con un campo antimagia. Magia conserva i contatti al rilascio, Effects segue le intersezioni successive delle istanze persistenti. |
+| `spellGrant.targetUsage` | Magia lega l’uso al bersaglio e alla fonte acquisita. Quando il tipo della creatura è riservato, Il Dungeon Master riceve l’esito di ammissibilità. L’anteprima del giocatore conserva la riservatezza del bersaglio. |
 
 I riferimenti nel registro identificano lo schema e il dominio proprietario. La fotografia privata specifica per ogni obbligo la revisione del pack, il livello dimostrato e le interazioni provate. [Registro delle primitive e degli adattatori](../contracts/rules/registry.v1.json)
 
