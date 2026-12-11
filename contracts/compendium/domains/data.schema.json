@@ -4718,6 +4718,10 @@
             "gaming-set"
           ]
         },
+        "base": {
+          "$ref": "#/$defs/magic-item/properties/base"
+        },
+        "weaponProfile": {"$ref": "#/$defs/weaponProfile"},
         "cost": {
           "$ref": "#/$defs/cost"
         },
@@ -4786,7 +4790,37 @@
           }
         }
       },
+      "dependentRequired": {"base": ["weaponProfile"]},
+      "allOf": [{"$ref": "#/$defs/weaponProfileDeclaration"}],
       "additionalProperties": false
+    },
+    "weaponProfile": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "category": {"$ref": "#/$defs/weapon/properties/category"},
+        "mode": {"enum": ["melee", "ranged"]},
+        "damage": {"$ref": "#/$defs/weapon/properties/damage", "minItems": 1},
+        "alternateDamage": {"$ref": "#/$defs/weapon/properties/alternateDamage"},
+        "properties": {"$ref": "#/$defs/weapon/properties/properties"},
+        "rangeFeet": {"$ref": "#/$defs/weapon/properties/rangeFeet"},
+        "longRangeFeet": {"$ref": "#/$defs/weapon/properties/longRangeFeet"}
+      },
+      "required": ["version"],
+      "additionalProperties": false
+    },
+    "weaponProfileDeclaration": {
+      "if": {"required": ["weaponProfile"]},
+      "then": {
+        "if": {"required": ["base"]},
+        "then": {
+          "properties": {
+            "base": {"properties": {"target": {"pattern": "^weapon\\."}}},
+            "weaponProfile": {"not": {"anyOf": [{"required": ["mode"]}, {"required": ["category"]}]}}
+          }
+        },
+        "else": {"properties": {"weaponProfile": {"required": ["mode", "category", "damage"]}}}
+      }
     },
     "weapon": {
       "type": "object",
@@ -5051,6 +5085,7 @@
     },
     "magic-item": {
       "dependentSchemas": {"spellbookStudy": {"required": ["charges", "attunement"], "properties": {"attunement": {"const": true}}}},
+      "allOf": [{"$ref": "#/$defs/weaponProfileDeclaration"}],
       "type": "object",
       "properties": {
         "spellbookStudy": {"$ref": "#/$defs/spellbookStudy"},
@@ -5143,6 +5178,7 @@
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
         },
+        "weaponProfile": {"$ref": "#/$defs/weaponProfile"},
         "weaponBonusAllocation": {
           "$ref": "#/$defs/weaponBonusAllocation"
         },
