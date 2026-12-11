@@ -364,10 +364,10 @@ pub(super) async fn pending(
         let attacks = value["attacks"]
             .as_array_mut()
             .ok_or_else(Problem::internal)?;
-        let attacker_effects = rules::creature_effects(tx, context, source).await?;
+        let attacker_effects = rules::attack_effects(tx, context, source).await?;
         let attacker_rules = attacker_effects.attack_conditions();
         let (base_advantage, base_disadvantage) = attacker_effects.condition_modes("roll.attack");
-        let target_rules = rules::creature_effects(tx, context, target)
+        let target_rules = rules::attack_effects(tx, context, target)
             .await?
             .attack_conditions();
         for (choice, attack) in offer.profile.0.attacks.iter().zip(attacks) {
@@ -466,10 +466,10 @@ pub(super) async fn resolve(
         ));
     }
     let circumstances = circumstances(row.within_five_feet.or((reach == 5).then_some(true)));
-    let target_rules = rules::creature_effects(tx, context, target)
+    let target_rules = rules::attack_effects(tx, context, target)
         .await?
         .attack_conditions();
-    let attacker_effects = rules::creature_effects(tx, context, source).await?;
+    let attacker_effects = rules::attack_effects(tx, context, source).await?;
     let (base_advantage, base_disadvantage) = attacker_effects.condition_modes("roll.attack");
     let (advantage, disadvantage) = attacker_effects
         .attack_conditions()

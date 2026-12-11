@@ -612,21 +612,39 @@ pub(super) async fn spend_ability_bonus(
     Ok(detail)
 }
 
-pub(super) async fn creature_effects(
+pub(super) async fn attack_effects(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participant: &Value,
 ) -> Result<Effects> {
+    match encounter_effects(tx, context, participant).await? {
+        Some(effects) => Ok(effects),
+        None => Effects::read(None),
+    }
+}
+
+async fn creature_effects(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &Value,
+) -> Result<Effects> {
+    encounter_effects(tx, context, participant)
+        .await?
+        .ok_or_else(Problem::missing)
+}
+
+async fn encounter_effects(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &Value,
+) -> Result<Option<Effects>> {
     if let Some(character) = uid(participant, "characterId") {
-        let Some(sheet) = sheets(tx, context.campaign, &[character], false, None)
+        return Ok(sheets(tx, context.campaign, &[character], false, None)
             .await?
             .pop()
-        else {
-            return Err(Problem::missing());
-        };
-        return Ok(sheet.effects);
+            .map(|sheet| sheet.effects));
     }
-    Effects::read(participant.get("ruleEffects"))
+    Effects::read(participant.get("ruleEffects")).map(Some)
 }
 
 pub(super) fn immune_to_condition(participant: &Value, condition: &str) -> bool {

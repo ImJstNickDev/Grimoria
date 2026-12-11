@@ -1,0 +1,56 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.hit-reaction",
+    "version": "1.0.0",
+    "name": "Workshop Sentry",
+    "sources": [{"id":"workshop","name":"Workshop","family":"test","edition":"system"}],
+    "languages": ["en"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "damage-type.workshop.damagetype-bludgeoning",
+      "kind": "damage-type",
+      "source": "workshop",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Bludgeoning","description":"Synthetic damage type."}},
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "creature.workshop.sentry",
+      "kind": "creature",
+      "source": "workshop",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {"en":{"name":"Workshop Sentry","description":"Synthetic creature for combat tests."}},
+      "data": {
+        "statBlock": {
+          "type": "construct",
+          "size": "medium",
+          "armorClass": 12,
+          "hitPoints": 18,
+          "actions": [{
+            "name": "Copper Mallet",
+            "description": "A melee attack against a creature within 5 feet.",
+            "damage": [{"type":{"target":"damage-type.workshop.damagetype-bludgeoning"},"dice":{"count":1,"sides":6,"bonus":2}}]
+          }],
+          "reactions": [{"name":"Workshop Counter","description":"After a nearby creature hits the sentry, the sentry can attack it with its mallet."}],
+          "actionEconomy": {
+            "version": 1,
+            "hitReactions": [{
+              "id": "workshop-counter",
+              "index": 0,
+              "trigger": "attackHit",
+              "withinFiveFeet": true,
+              "attacks": [{"reachFeet":5,"definition":{"actionIndex":0,"modifier":4,"mode":"melee","source":"meleeWeapon"}}]
+            }]
+          }
+        }
+      },
+      "relations": []
+    }
+  ]
+}
