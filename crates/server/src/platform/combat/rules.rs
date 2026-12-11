@@ -623,7 +623,7 @@ pub(super) async fn attack_effects(
     }
 }
 
-async fn creature_effects(
+pub(super) async fn creature_effects(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
     participant: &Value,
