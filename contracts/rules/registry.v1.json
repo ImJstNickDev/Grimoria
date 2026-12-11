@@ -100,7 +100,7 @@
     "weaponBonusAllocation": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/weaponBonusAllocation",
-      "trigger": "firstWeaponAttackOnOwnTurn",
+      "triggers": ["firstAttackOnOwnTurn", "attackAction"],
       "ends": "startOfNextOwnTurn",
       "owner": "Inventory and Combat"
     },
