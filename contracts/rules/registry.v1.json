@@ -85,6 +85,12 @@
       "owner": "Combat, RTDungeon and Hit Points",
       "documentation": "../../docs/combat-encounters.md"
     },
+    "creatureGrapple": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/grapple",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
     "creatureHitReaction": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/hitReactions",
