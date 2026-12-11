@@ -21,6 +21,18 @@ async fn a_form_with_no_temporary_points_ends_before_reconnection(db: PgPool) {
     exercise(db, "formTemporary", "depleted").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn ending_concentration_releases_unspent_form_temporary_points(db: PgPool) {
+    exercise(db, "formTemporary", "owned").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_form_keeps_the_same_participant_and_reverts_with_overflow(db: PgPool) {
+    exercise(db, "formWithOverflow", "creature").await;
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -33,6 +45,8 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let cl = reference(class, 1);
     let fr = reference(form, 1);
     let original_effect = Uuid::new_v4();
+    let creature = Uuid::new_v4();
+    let encounter = Uuid::new_v4();
 
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
     catalog.entry(&db,spell,"spell",1,json!({
@@ -84,19 +98,36 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         )
         .await;
     assert_eq!(status, 200, "{opts}");
-    let target = &opts["targets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["kind"] == "person")
-        .unwrap()["id"];
+    let target = if ending == "creature" {
+        let participant = json!({
+            "id":creature,"presentationId":Uuid::new_v4(),"name":"Originale","kind":"enemy",
+            "hp":12,"maxHp":24,"temporaryHp":2,"armorClass":11,"speedFeet":30,
+            "statBlock":{"challenge":1,"type":"humanoid","armorClass":11},
+            "ruleEffects":[{"id":original_effect,"name":"Riferimento","description":"","concentration":false}]
+        });
+        sqlx::query("INSERT INTO grimoria.combat_encounters (id,campaign_id,session_id,state) VALUES($1,$2,$3,$4)")
+            .bind(encounter).bind(table.campaign).bind(table.session).bind(json!({
+                "id":encounter,"title":"Forma della creatura","notes":"","mode":"hidden","phase":"preparation",
+                "round":0,"rows":[],"participants":[participant],"discovered":[],
+                "cycle":0,"cursor":0,"frontier":0,"acted":[]
+            })).execute(&db).await.unwrap();
+        json!({"kind":"description","text":"Bersaglio sintetico"})
+    } else {
+        let target = &opts["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "person")
+            .unwrap()["id"];
+        json!({"kind":"person","id":target})
+    };
     let command = |operation| {
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
         "expectedSessionId":table.session,"expectedMembershipEpoch":opts["membershipEpoch"],"operation":operation})
     };
     let (status, prepared) = table.request(&table.player,Method::POST,&format!("{magic}/commands"),
         Some(&command(json!({"kind":"prepare","expectedTurn":null,"expectedConcentrationId":null,"selection":{
-            "spell":sr,"source":cl,"mode":"slot","level":1,"resourceId":slot,"targets":[{"kind":"person","id":target}]
+            "spell":sr,"source":cl,"mode":"slot","level":1,"resourceId":slot,"targets":[target]
         }})))).await;
     assert_eq!(status, 200, "{prepared}");
     let (status, cast) = table
@@ -124,7 +155,11 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(status, 200, "{panel}");
     assert_eq!(panel["requiresForm"], true);
     assert_eq!(panel["requiredOutcome"], "failedSave");
-    let forms = format!("{route}/forms?characterId={recipient}");
+    let forms = if ending == "creature" {
+        format!("{route}/forms?participantId={creature}&encounterId={encounter}")
+    } else {
+        format!("{route}/forms?characterId={recipient}")
+    };
     assert_eq!(
         table
             .request(&table.other, Method::GET, &forms, None)
@@ -139,6 +174,11 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let mut application = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
         "expectedSessionId":table.session,"expectedMembershipEpoch":panel["membershipEpoch"],"castRevision":cast["intentRevision"],
         "characterId":recipient,"attestedOutcome":"failedSave","transformation":{"form":fr}});
+    if ending == "creature" {
+        application.as_object_mut().unwrap().remove("characterId");
+        application["participantId"] = json!(creature);
+        application["encounterId"] = json!(encounter);
+    }
     if hit_points == "formTemporary" {
         application["transformation"]["temporaryChoice"] = json!("replace");
     }
@@ -169,6 +209,32 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             .1,
         applied
     );
+    if ending == "creature" {
+        let (status, combat) = table.request(&table.dm, Method::GET, "/combat", None).await;
+        assert_eq!(status, 200, "{combat}");
+        let target = &combat["active"]["participants"][0];
+        assert_eq!(target["id"], creature.to_string());
+        assert_eq!(target["armorClass"], 13);
+        assert_eq!(target["hp"], 8);
+        assert_eq!(target["transformation"]["form"], fr);
+        assert!(target.get("formOriginalBlock").is_none());
+        let command = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"encounterId":encounter,
+            "expectedSessionId":table.session,"expectedRevision":combat["active"]["revision"],
+            "expectedMembershipEpoch":combat["membershipEpoch"],"kind":"creatureHp",
+            "payload":{"participantId":creature,"operation":{"kind":"damage","basis":"final",
+                "parts":[{"type":"generic","amount":13}]}}});
+        let (status, damaged) = table
+            .request(&table.dm, Method::POST, "/combat/commands", Some(&command))
+            .await;
+        assert_eq!(status, 200, "{damaged}");
+        let (_, combat) = table.request(&table.dm, Method::GET, "/combat", None).await;
+        let reverted = &combat["active"]["participants"][0];
+        assert_eq!(reverted["hp"], 9);
+        assert_eq!(reverted["armorClass"], 11);
+        assert_eq!(reverted["statBlock"]["type"], "humanoid");
+        assert!(reverted["transformation"].is_null());
+        return;
+    }
 
     let hp = format!("/characters/{recipient}/hp");
     let effects = format!("/characters/{recipient}/effects");
@@ -212,18 +278,20 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             );
             json!({"current":9,"maximum":24,"temporary":0})
         }
-        "competing" => {
-            let (status, granted) = table
-                .request(
-                    &table.dm,
-                    Method::POST,
-                    &hp,
-                    Some(&hp_command(
-                        json!({"kind":"grantTemporary","amount":6,"replace":true}),
-                    )),
-                )
-                .await;
-            assert_eq!(status, 200, "{granted}");
+        "competing" | "owned" => {
+            if ending == "competing" {
+                let (status, granted) = table
+                    .request(
+                        &table.dm,
+                        Method::POST,
+                        &hp,
+                        Some(&hp_command(
+                            json!({"kind":"grantTemporary","amount":6,"replace":true}),
+                        )),
+                    )
+                    .await;
+                assert_eq!(status, 200, "{granted}");
+            }
             let (_, caster_effects) = table
                 .request(
                     &table.player,
@@ -237,7 +305,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
                     "expectedMembershipEpoch":caster_effects["membershipEpoch"],"expectedRevision":caster_effects["revision"],
                     "operation":{"kind":"endConcentration","concentrationId":caster_effects["concentration"]["id"]}}))).await;
             assert_eq!(status, 200, "{ended}");
-            json!({"current":12,"maximum":24,"temporary":6})
+            json!({"current":12,"maximum":24,"temporary":if ending == "owned" {0} else {6}})
         }
         _ => unreachable!(),
     };
@@ -249,4 +317,230 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(finished["effects"][0]["id"], original_effect.to_string());
     let (_, status) = table.request(&table.other, Method::GET, &hp, None).await;
     assert_eq!(status["hitPoints"], expected);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn seen_shapes_reject_ineligible_profiles_before_paying(db: PgPool) {
+    acquired_shape(db, false).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn known_shapes_persist_and_change_only_after_long_rest(db: PgPool) {
+    acquired_shape(db, true).await;
+}
+
+async fn acquired_shape(db: PgPool, revised: bool) {
+    let table = Table::new(&db).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let character = table.character(&db, &table.player, 12).await;
+    let class = "class.phb-2024.fixture-naturalist";
+    let feature = "feature.phb-2024.fixture-embodiment";
+    let resource = "resource.phb-2024.fixture-uses";
+    let walking = "creature.phb-2024.fixture-walker";
+    let flying = "creature.phb-2024.fixture-flyer";
+    let other = "creature.phb-2024.fixture-other";
+    let shape = reference(feature, 1);
+    let class_ref = reference(class, 1);
+    let resource_ref = reference(resource, 1);
+    let walking_ref = reference(walking, 1);
+    let flying_ref = reference(flying, 1);
+    let other_ref = reference(other, 1);
+
+    catalog.entry(&db, class, "class", 1, json!({}), true).await;
+    catalog
+        .entry(&db, resource, "resource", 1, json!({"unit":"uses"}), true)
+        .await;
+    let mut limits = json!({"at":2,"maximumChallenge":0.25,"prohibits":["fly"]});
+    if revised {
+        limits["knownForms"] = json!(1);
+    }
+    catalog.entry(&db,feature,"feature",1,json!({"transformation":{
+            "version":1,"hitPoints":if revised {"levelTemporary"} else {"formWithOverflow"},
+            "retain":["alignment","mentalAbilities","skillAndSaveProficiencies"],
+            "equipment":"chosen","creatureType":"beast","blocksCasting":true,"endsOnIncapacitated":revised,
+            "activation":{
+                "class":{"target":class},"resource":{"target":resource},
+                "action":if revised {"bonusAction"} else {"action"},
+                "learning":if revised {"known"} else {"seen"},"levels":[limits]
+            }
+        }}),true).await;
+    for (creature, mode) in [(walking, "walk"), (flying, "fly"), (other, "swim")] {
+        catalog
+            .entry(
+                &db,
+                creature,
+                "creature",
+                1,
+                json!({"statBlock":{
+                    "type":"beast","challenge":0.25,"size":"small","armorClass":13,"hitPoints":9,
+                    "abilities":{"str":8,"dex":16,"con":12,"int":4,"wis":13,"cha":8},
+                    "movement":[{"mode":mode,"feet":45}]
+                }}),
+                true,
+            )
+            .await;
+    }
+    for id in [class, feature, resource] {
+        catalog.pin(&db, &table, character, id, 1).await;
+    }
+    let uses = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
+            .bind(character).bind(json!({"classes":[class_ref,class_ref]}))
+            .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":shape}}]}))
+            .bind(json!({"resources":[{"id":uses,"kind":"class","key":resource,"reference":resource_ref,"current":2,"maximum":2}]}))
+            .execute(&db).await.unwrap();
+    let runtime = format!("/characters/{character}/runtime");
+    let (status, dm) = table.request(&table.dm, Method::GET, &runtime, None).await;
+    assert_eq!(status, 200, "{dm}");
+    assert_eq!(dm["transformations"][0]["classLevel"], 2);
+    let command = |view: &Value, operation| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedRevision":view["revision"],"expectedSessionId":table.session,
+            "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation})
+    };
+    let (status, options) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &format!("{runtime}/forms"),
+            Some(&json!({"reference":shape})),
+        )
+        .await;
+    assert_eq!(status, 200, "{options}");
+    assert!(
+        options["forms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["form"] != flying_ref)
+    );
+    let activate = |form: &Value| {
+        json!({"kind":"activateForm","input":{"reference":shape,
+             "expectedTurn":null,"confirmedAtTable":true,"seen":true,
+             "selection":if revised {json!({"form":form,"temporaryChoice":"replace"})} else {json!({"form":form})}}})
+    };
+    let (status, response) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &runtime,
+            Some(&command(&dm, activate(&flying_ref))),
+        )
+        .await;
+    assert_eq!(status, 409, "{response}");
+    let mut actor = &table.dm;
+    if revised {
+        let input = command(
+            &dm,
+            json!({"kind":"learnForms","reference":shape,"forms":[walking_ref]}),
+        );
+        let (status, response) = table
+            .request(&table.dm, Method::POST, &runtime, Some(&input))
+            .await;
+        assert_eq!(status, 200, "{response}");
+        assert_eq!(
+            table
+                .request(&table.dm, Method::POST, &runtime, Some(&input))
+                .await
+                .1,
+            response
+        );
+        let (_, updated) = table.request(&table.dm, Method::GET, &runtime, None).await;
+        let (status, response) = table
+            .request(
+                &table.dm,
+                Method::POST,
+                &runtime,
+                Some(&command(
+                    &updated,
+                    json!({"kind":"learnForms","reference":shape,"forms":[other_ref]}),
+                )),
+            )
+            .await;
+        assert_eq!(status, 409, "{response}");
+        actor = &table.player;
+    }
+    let (_, runtime_view) = table.request(actor, Method::GET, &runtime, None).await;
+    assert_eq!(runtime_view["resources"][0]["current"], 2);
+    let input = command(&runtime_view, activate(&walking_ref));
+    let (status, active) = table
+        .request(actor, Method::POST, &runtime, Some(&input))
+        .await;
+    assert_eq!(status, 200, "{active}");
+    assert_eq!(
+        table
+            .request(actor, Method::POST, &runtime, Some(&input))
+            .await
+            .1,
+        active
+    );
+    let (_, current) = table.request(actor, Method::GET, &runtime, None).await;
+    assert_eq!(current["resources"][0]["current"], 1);
+    assert!(current["transformations"][0]["activeEffectId"].is_string());
+    let hp = format!("/characters/{character}/hp");
+    let (_, health) = table.request(actor, Method::GET, &hp, None).await;
+    assert_eq!(health["hitPoints"]["current"], if revised { 12 } else { 9 });
+    let (status, departed) = table.request(actor,Method::POST,&runtime,Some(&command(&current,
+            json!({"kind":"leaveForm","reference":shape,"expectedTurn":null,"confirmedAtTable":true})))).await;
+    assert_eq!(status, 200, "{departed}");
+    let (_, health) = table.request(actor, Method::GET, &hp, None).await;
+    assert_eq!(
+        health["hitPoints"],
+        json!({"current":12,"maximum":24,"temporary":2})
+    );
+    if revised {
+        let declaration = table.declaration(&[character], "long").await;
+        let (status, rested) = table
+            .request(&table.dm, Method::POST, "/rests", Some(&declaration))
+            .await;
+        assert_eq!(status, 200, "{rested}");
+        let (_, runtime_view) = table.request(&table.dm, Method::GET, &runtime, None).await;
+        let replacement = command(
+            &runtime_view,
+            json!({"kind":"learnForms","reference":shape,"forms":[other_ref]}),
+        );
+        let (status, changed) = table
+            .request(&table.dm, Method::POST, &runtime, Some(&replacement))
+            .await;
+        assert_eq!(status, 200, "{changed}");
+        let (_, updated) = table
+            .request(&table.player, Method::GET, &runtime, None)
+            .await;
+        assert_eq!(updated["transformations"][0]["forms"][0]["form"], other_ref);
+        assert_eq!(
+            table
+                .request(
+                    &table.player,
+                    Method::POST,
+                    &runtime,
+                    Some(&command(&updated, activate(&walking_ref)))
+                )
+                .await
+                .0,
+            409
+        );
+        sqlx::query(
+            "UPDATE grimoria.memberships SET revoked_at=clock_timestamp()
+            WHERE campaign_id=$1 AND account_id=$2",
+        )
+        .bind(table.campaign)
+        .bind(table.player.id)
+        .execute(&db)
+        .await
+        .unwrap();
+        assert_eq!(
+            table
+                .request(
+                    &table.player,
+                    Method::POST,
+                    &runtime,
+                    Some(&command(&updated, activate(&other_ref)))
+                )
+                .await
+                .0,
+            404
+        );
+    }
 }

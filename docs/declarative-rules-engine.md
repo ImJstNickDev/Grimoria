@@ -127,3 +127,13 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 | `magicSuppression`, `transformation` | Effects risolve la fonte e la durata. Il servizio PF applica il profilo dei punti ferita della forma. |
 
 I riferimenti nel registro identificano lo schema e il dominio proprietario. La fotografia privata specifica per ogni obbligo la revisione del pack, il livello dimostrato e le interazioni provate. [Registro delle primitive e degli adattatori](../contracts/rules/registry.v1.json)
+
+## Profili di trasformazione
+
+`data.transformation` fissa il profilo sulla revisione dell’incantesimo o della capacità acquisita. Il Dungeon Master sceglie una creatura idonea nel bestiario della campagna e conferma l’esito previsto dalla fonte. La forma conserva il riferimento esatto al blocco scelto. La scheda e Combat mantengono l’identità del bersaglio nei turni e nello storico.
+
+`formWithOverflow` usa il saldo della forma e conserva i punti ferita ordinari precedenti. Il danno residuo oltre zero raggiunge la forma originale nello stesso evento PF. `formTemporary` mantiene i PF ordinari e concede una riserva temporanea. Al termine dell’effetto rimangono i temporanei di un’altra fonte. `levelTemporary` ricava i temporanei dal livello della classe della capacità. I temporanei seguono la normale scelta fra la riserva disponibile e quella nuova.
+
+Per le capacità acquisite, `activation.levels` specifica il grado di sfida, le modalità di movimento escluse e la capienza del repertorio ai livelli pertinenti. `seen` usa la conferma del Dungeon Master per la forma osservata. `known` usa il repertorio persistente. Il Dungeon Master può sostituire una forma dopo un riposo lungo. L’attivazione verifica la revisione della scheda e il turno, quindi coordina il costo, il profilo e l’effetto nella stessa transazione.
+
+L’Inventario conserva gli esemplari e considera indisponibili quelli fusi. Se la fonte consente equipaggiamento indossato, il Dungeon Master può attestare gli esemplari compatibili. Il servizio Effetti ripristina la forma quando termina l’istanza pertinente, incluse le cessazioni causate da Combat e dalla concentrazione. La ricevuta del comando permette di ripetere una richiesta con lo stesso identificativo.

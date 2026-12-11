@@ -163,6 +163,7 @@ pub(super) async fn command(
                 ));
             }
             if incapacitated(&stored.enc.participants[index])?
+                || game::transformation::blocks_casting(&stored.enc.participants[index])?
                 || !suppression::present(&stored.enc.participants[index])
             {
                 return Err(Problem::conflict(
