@@ -260,6 +260,43 @@ fn creature_action_profiles_resolve_indices_and_identities_within_the_pinned_blo
 }
 
 #[test]
+fn standard_physical_attacks_require_unique_typed_action_sources() {
+    let data = json!({"statBlock":{
+        "actions":[{"name":"Sintesi","description":"Attacco fisico.",
+            "damage":[{"dice":{"count":2,"sides":6},
+                "type":{"target":"damage-type.fixture.damagetype-force"}}]}],
+        "actionEconomy":{"version":1,"physicalAttacks":[{
+            "id":"synthetic","rangeFeet":30,
+            "attack":{"actionIndex":0,"modifier":4,"mode":"ranged","source":"spellAttack"}
+        }]}
+    }});
+    assert!(validate_data("creature", &data, "/data").is_empty());
+    for (field, value) in [
+        (
+            "/statBlock/actionEconomy/physicalAttacks/0/attack/actionIndex",
+            json!(1),
+        ),
+        (
+            "/statBlock/actionEconomy/physicalAttacks/0/attack/source",
+            json!("meleeWeapon"),
+        ),
+        (
+            "/statBlock/actionEconomy/physicalAttacks/0/rangeFeet",
+            json!(0),
+        ),
+        ("/statBlock/actions/0/damage", json!([])),
+    ] {
+        let mut bad = data.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        invalid("creature", &bad);
+    }
+    let mut conflicting = data;
+    conflicting["statBlock"]["actionEconomy"]["recharge"] =
+        json!([{"id":"other","section":"actions","index":0,"minimum":5}]);
+    invalid("creature", &conflicting);
+}
+
+#[test]
 fn study_and_recovery_profiles_require_their_authoritative_sources() {
     let study = json!({
         "version":1, "classes":[{"target":"class.lantern.keeper"}],

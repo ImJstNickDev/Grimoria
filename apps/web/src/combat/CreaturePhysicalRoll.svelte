@@ -10,7 +10,7 @@
   import { movementText } from './presentation';
 
   type PhysicalChoice =
-    | { kind: 'attack'; id: string; name: string; windowId?: string; visit?: number; rule: CreaturePhysicalAttack;
+    | { kind: 'attack'; id: string; name: string; windowId?: string; visit?: number; rangeFeet?: number; rule: CreaturePhysicalAttack;
         grapple?: CreatureGrappleAttack; temporaryHitPoints?: number; healingRoll?: {count: number; sides: number} }
     | { kind: 'disruption'; id: string; name: string; windowId: string; damage: CreatureDamageDice[] }
     | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave; spell: boolean }
@@ -67,6 +67,7 @@
           || within(healingTotal, choice.healingRoll.count, choice.healingRoll.count * choice.healingRoll.sides))
         && (choice.kind !== 'attack' || !choice.grapple
           || (within(distanceFeet, 0, choice.grapple.rangeFeet) && (!hit || !!selectedSize || !!targetSize)))
+        && (choice.kind !== 'attack' || choice.rangeFeet === undefined || within(distanceFeet, 0, choice.rangeFeet))
       : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id]))
         && (choice.kind !== 'damageReaction' || areaConfirmed))
   );
@@ -91,6 +92,8 @@
     const payload = choice.kind === 'attack' ? choice.windowId ? {
       operation: 'useLegendary', actionId: choice.id, windowId: choice.windowId, replaceTemporary, healingTotal,
       physicalAttack: attack, grapplePlacement,
+    } : choice.rangeFeet !== undefined ? {
+      operation: 'usePhysicalAttack', actionId: choice.id, visit: choice.visit, distanceFeet, physicalAttack: attack,
     } : {
       operation: 'useGrappleAttack', visit: choice.visit, physicalAttack: attack, grapplePlacement,
     } : choice.kind === 'disruption' ? {
@@ -120,7 +123,11 @@
         <option value="">Seleziona un partecipante</option>
         {#each participants as target (target.id)}<option value={target.id}>{target.name}</option>{/each}
       </select></label>
-      {#if choice.kind === 'attack' && choice.grapple}
+      {#if choice.kind === 'attack' && choice.rangeFeet !== undefined}
+        <label class="shell-field">Distanza al tavolo, in piedi
+          <input type="number" min="0" max={choice.rangeFeet} step="1" bind:value={distanceFeet} required />
+        </label>
+      {:else if choice.kind === 'attack' && choice.grapple}
         <label class="shell-field">Distanza al tavolo, in piedi
           <input type="number" min="0" max={choice.grapple.rangeFeet} step="1" bind:value={distanceFeet} required />
         </label>
@@ -172,7 +179,7 @@
           min={part.minimum} max={part.maximum} value={damage[index]} onchange={value => damage[index] = value} />
       {/each}
     {/if}
-    {#if (choice.kind === 'attack' && !choice.grapple) || ((choice.kind === 'web' || choice.kind === 'save') && !choice.spell)}
+    {#if (choice.kind === 'attack' && !choice.grapple && choice.rangeFeet === undefined) || ((choice.kind === 'web' || choice.kind === 'save') && !choice.spell)}
       <CreatureActionConcentration previous={previousFocus} onvalue={value => concentration = value} />
     {/if}
     <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || !ready || concentration === null}>Registra esito</button>

@@ -135,6 +135,7 @@ export type CreatureActionView = {
   retaliationNeedsDistance?: boolean;
   retaliationCanUseMeleeHit?: boolean;
   visit: number | null;
+  physicalAttacks?: {id: string; rangeFeet: number; rule: CreaturePhysicalAttack; canUse: boolean}[];
   recharge: { id: string; name: string; minimum: number | null; maximum: number; remaining: number;
     recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null;
     canRoll: boolean; canUse: boolean; physicalSave?: CreaturePhysicalSave | null; physicalWeb?: CreaturePhysicalWeb | null }[];

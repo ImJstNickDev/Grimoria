@@ -60,6 +60,8 @@ Per una reazione a danno tipizzato con un’area, Il Dungeon Master seleziona le
 
 Un attacco con ragnatela può trattenere il bersaglio e creare una ragnatela attaccabile con la propria CA, PF e difese. Il bersaglio può spendere un’azione nel proprio turno per registrare la prova fisica di Forza. Un successo o la distruzione della ragnatela rimuove il suo effetto. Il Dungeon Master vede i dati della ragnatela. Il bersaglio vede la prova per liberarsi.
 
+Gli attacchi ordinari dichiarati dal blocco si registrano nel turno effettivo dell’esemplare e consumano l’azione anche quando mancano. Il Dungeon Master attesta la distanza al tavolo e Combat la confronta con la portata del profilo.
+
 ## Attacco sostitutivo da oggetto
 
 Se il profilo attivo dell’esemplare abilita un **Attacco sostitutivo**, Il Dungeon Master può registrarlo dal dettaglio del portatore nel turno effettivo. Seleziona l’azione di Attacco e il bersaglio, attesta la distanza e indica quanti attacchi sono ammessi al tavolo. Sceglie il numero dell’attacco sostituito fra quelli disponibili. La stessa proprietà si può usare una volta nel turno. Combat associa la sostituzione all’azione registrata, conserva la dichiarazione del Dungeon Master e usa il modificatore di caratteristica previsto dalla fonte e il bonus di competenza del portatore per calcolare la CD.

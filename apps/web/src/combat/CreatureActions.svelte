@@ -109,6 +109,25 @@
   </section>
 {/if}
 
+{#if actions.physicalAttacks?.length}
+  <section class="cb-stat-section" aria-label="Attacchi della creatura">
+    <h4>Attacchi della creatura</h4>
+    <ul class="cb-list">
+      {#each actions.physicalAttacks as action (action.id)}
+        <li>
+          <strong>{action.rule.name}</strong>
+          {#if action.canUse && actions.visit !== null}
+            {@const visit = actions.visit}
+            <button type="button" class="shell-button" disabled={writing}
+              onclick={() => openPhysical({ kind: 'attack', id: action.id, name: action.rule.name,
+                visit, rangeFeet: action.rangeFeet, rule: action.rule })}>Registra attacco</button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
 {#if actions.recharge.length}
   <section class="cb-stat-section" aria-label="Ricariche della creatura">
     <h4>Ricariche della creatura</h4>

@@ -104,6 +104,31 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
     }
     let mut ids = HashSet::new();
     let mut positions = HashSet::new();
+    for (i, action) in economy["physicalAttacks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let path = format!("{base}/physicalAttacks/{i}");
+        if !ids.insert(action["id"].as_str()) {
+            report(
+                format!("{path}/id"),
+                "Identificatore di capacità duplicato nel profilo.",
+            );
+        }
+        let attack = &action["attack"];
+        let index = attack["actionIndex"].as_u64().unwrap_or_default() as usize;
+        if !positions.insert(("actions", index))
+            || economy.pointer("/grapple/actionIndex") == Some(&attack["actionIndex"])
+        {
+            report(
+                format!("{path}/attack/actionIndex"),
+                "L’azione ha già un altro comando operativo.",
+            );
+        }
+        physical_attack(block, attack, &format!("{path}/attack"), report);
+    }
     for (group, actions) in [
         ("recharge", &economy["recharge"]),
         ("legendary/actions", &economy["legendary"]["actions"]),
@@ -167,22 +192,7 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
                 );
             }
             if let Some(attack) = action.get("physicalAttack") {
-                let source = attack["actionIndex"].as_u64().unwrap_or_default() as usize;
-                if !physical_damage(&block["actions"][source]) {
-                    report(
-                        format!("{path}/physicalAttack/actionIndex"),
-                        "L’attacco deve riferirsi a un’azione con dadi di danno tipizzati.",
-                    );
-                }
-                if matches!(
-                    (attack["mode"].as_str(), attack["source"].as_str()),
-                    (Some("ranged"), Some("meleeWeapon")) | (Some("melee"), Some("rangedWeapon"))
-                ) {
-                    report(
-                        format!("{path}/physicalAttack/source"),
-                        "La fonte dell’arma deve corrispondere alla portata dell’attacco.",
-                    );
-                }
+                physical_attack(block, attack, &format!("{path}/physicalAttack"), report);
             }
             if let Some(save) = action.get("physicalSave") {
                 let effect = &block[section][index];
@@ -374,6 +384,30 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
         report(
             format!("{base}/legendary/lairMaximum"),
             "Il massimo nella tana deve essere almeno pari a quello ordinario.",
+        );
+    }
+}
+
+fn physical_attack(
+    block: &Value,
+    attack: &Value,
+    path: &str,
+    report: &mut impl FnMut(String, &str),
+) {
+    let source = attack["actionIndex"].as_u64().unwrap_or_default() as usize;
+    if !physical_damage(&block["actions"][source]) {
+        report(
+            format!("{path}/actionIndex"),
+            "L’attacco deve riferirsi a un’azione con dadi di danno tipizzati.",
+        );
+    }
+    if matches!(
+        (attack["mode"].as_str(), attack["source"].as_str()),
+        (Some("ranged"), Some("meleeWeapon")) | (Some("melee"), Some("rangedWeapon"))
+    ) {
+        report(
+            format!("{path}/source"),
+            "La fonte dell’arma deve corrispondere alla portata dell’attacco.",
         );
     }
 }

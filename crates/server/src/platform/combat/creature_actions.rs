@@ -184,8 +184,18 @@ impl Legendary {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StandardAttack {
+    id: String,
+    range_feet: u16,
+    attack: physical::Attack,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Profile {
     version: u8,
+    #[serde(default)]
+    physical_attacks: Vec<StandardAttack>,
     #[serde(default)]
     recharge: Vec<Recharge>,
     legendary: Option<Legendary>,
@@ -229,6 +239,7 @@ impl Profile {
         let states: BTreeSet<_> = data.states.iter().map(|state| state.id.as_str()).collect();
         let valid = data.version == 1
             && (!data.recharge.is_empty()
+                || !data.physical_attacks.is_empty()
                 || data.legendary.is_some()
                 || data.phase.is_some()
                 || !data.retaliations.is_empty()
@@ -241,6 +252,17 @@ impl Profile {
                 valid_id(&state.id)
                     && !state.label.trim().is_empty()
                     && state.label.chars().count() <= 100
+            })
+            && data.physical_attacks.len() <= 256
+            && data.physical_attacks.iter().all(|action| {
+                valid_id(&action.id)
+                    && ids.insert(&action.id)
+                    && (1..=52800).contains(&action.range_feet)
+                    && indices.insert((Section::Actions, action.attack.action_index))
+                    && data
+                        .grapple
+                        .is_none_or(|rule| rule.attack().action_index != action.attack.action_index)
+                    && action.attack.valid(block)
             })
             && data.recharge.iter().all(|action| {
                 valid_id(&action.id)
@@ -629,6 +651,23 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
     let block = &member["statBlock"];
     let unused = RechargeState::default();
     let active = enc.active_visit();
+    let standard_action = active
+        && enc.is_acting(participant)
+        && enc.legendary_window.is_none()
+        && ready
+        && economy["pools"].as_array().is_some_and(|pools| {
+            pools
+                .iter()
+                .any(|pool| pool["id"] == "action" && pool["available"] == true)
+        });
+    let physical_attacks: Vec<_> = profile
+        .physical_attacks
+        .iter()
+        .map(|action| {
+            json!({"id":action.id,"rangeFeet":action.range_feet,
+            "rule":action.attack.view(block),"canUse":standard_action})
+        })
+        .collect();
     let recharge: Vec<_> = profile.recharge.iter().map(|action| -> Result<_> {
         let row = state.recharge.get(&action.id).unwrap_or(&unused);
         let has_payment = action.section.pool().is_none_or(|pool| {
@@ -688,21 +727,21 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         .map(|rule| damage_reactions::view(enc, member, rule, economy))
         .transpose()?;
     let retaliation = active_retaliations(member)?;
-    Ok(Some(
-        json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary,
-        "states":states,"phase":phase,"canAttestContact":active && retaliation.iter().any(|rule|rule.recipe.takes_contact()),
-        "contactNeedsDistance":retaliation.iter().any(|rule|rule.recipe.takes_contact() && rule.recipe.needs_distance()),
-        "retaliationNeedsDistance":retaliation_needs_distance,
-        "retaliationCanUseMeleeHit":has_retaliation,"damageReaction":damage_reaction,
-        "grapple":profile.grapple.map(|rule| {
-            let mut view = rule.view(block);
-            let available = economy["pools"].as_array().is_some_and(|pools| pools.iter().any(|pool| {
-                pool["id"] == "action" && pool["available"] == true
-            }));
-            view["canUse"] = json!(active && enc.is_acting(participant) && enc.legendary_window.is_none() && ready && available);
-            view
-        })}),
-    ))
+    let mut result = json!({"visit":active.then_some(enc.frontier),"recharge":recharge,"legendary":legendary,
+    "states":states,"phase":phase,
+    "canAttestContact":active && retaliation.iter().any(|rule|rule.recipe.takes_contact()),
+    "contactNeedsDistance":retaliation.iter().any(|rule|rule.recipe.takes_contact() && rule.recipe.needs_distance()),
+    "retaliationNeedsDistance":retaliation_needs_distance,
+    "retaliationCanUseMeleeHit":has_retaliation,"damageReaction":damage_reaction,
+    "grapple":profile.grapple.map(|rule| {
+        let mut view = rule.view(block);
+        view["canUse"] = json!(standard_action);
+        view
+    })});
+    if !physical_attacks.is_empty() {
+        result["physicalAttacks"] = json!(physical_attacks);
+    }
+    Ok(Some(result))
 }
 
 #[derive(Deserialize)]
@@ -713,6 +752,12 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
     deny_unknown_fields
 )]
 enum Input {
+    UsePhysicalAttack {
+        action_id: String,
+        visit: i32,
+        distance_feet: u16,
+        physical_attack: physical::PhysicalAttack,
+    },
     UseRecharge {
         action_id: String,
         visit: i32,
@@ -805,6 +850,56 @@ pub(super) async fn apply(
     let mut state = State::read(member)?;
     let context = stored.context(scope);
     let detail = match input {
+        Input::UsePhysicalAttack {
+            action_id,
+            visit,
+            distance_feet,
+            mut physical_attack,
+        } => {
+            let rule = profile
+                .physical_attacks
+                .iter()
+                .find(|rule| rule.id == action_id)
+                .ok_or_else(Problem::missing)?;
+            if !scope.actor.is_dm
+                || !stored.enc.active_visit()
+                || !stored.enc.is_acting(participant_id)
+                || stored.enc.legendary_window.is_some()
+                || stored.enc.frontier != visit
+                || !can_act(member)?
+            {
+                return Err(unavailable());
+            }
+            if distance_feet > rule.range_feet {
+                return Err(Problem::conflict(
+                    "Il bersaglio è oltre la portata dell’attacco.",
+                ));
+            }
+            physical_attack.within_five_feet = Some(distance_feet <= 5);
+            rules::payment(
+                tx,
+                &context,
+                &mut stored.enc.participants[index],
+                "action",
+                None,
+                true,
+                rules::PaymentPurpose::Attack,
+            )
+            .await?;
+            let result = physical::attack(
+                tx,
+                &context,
+                stored,
+                participant_id,
+                &action_id,
+                rule.attack,
+                physical_attack,
+            )
+            .await?;
+            state.recharge_closed_visit = Some(visit);
+            json!({"operation":"usePhysicalAttack","actionId":action_id,
+                "visit":visit,"distanceFeet":distance_feet,"physicalAttack":result,"_dmDetails":true})
+        }
         Input::UseGrappleAttack {
             visit,
             physical_attack,
