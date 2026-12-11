@@ -75,6 +75,8 @@ La disponibilità per il Builder dipende dalle impostazioni di campagna e dall'a
 
 Il Compendium mostra le intestazioni complete e le note della fonte. Il Dungeon Master può inserire il totale ottenuto al tavolo nelle tabelle con profilo `physicalLookup` v1 e consultare la riga corrispondente nella revisione visualizzata. Se il totale cade in un intervallo privo di esito, la consultazione segnala l’assenza di una riga. Le celle con contenuto riservato seguono la proiezione autorizzata della voce. Il tavolo decide quale colonna, dado o variante usare quando la fonte richiede una scelta. L’esito consultato resta disponibile per l’applicazione delle conseguenze al tavolo.
 
+Ordine, indici e intervalli delle righe restano quelli della revisione. Un collegamento a una fonte esclusa dalla selezione di campagna viene omesso e la riga leggibile rimane disponibile. Se il riferimento punta a un contenuto riservato al destinatario, le celle dell’esito mostrano un’indicazione neutra e la vista omette le descrizioni e le note libere della tabella, che possono ripetere l’esito originale.
+
 Nell’editor Homebrew l’opzione **Consulta per totale fisico** abilita i limiti di ogni riga. Lasciare un estremo vuoto per una soglia illimitata da quel lato. Gli estremi dichiarati sono inclusivi salvo selezione di **Escludi il minimo** o **Escludi il massimo**. La validazione rifiuta intervalli vuoti e sovrapposti. Le righe storiche con `roll` restano consultabili nel loro formato. [Fixture di esempio](../contracts/compendium/domains/table.fixture.json) · [Qualifica #471](https://github.com/ImJstNickDev/Grimoria/issues/471)
 
 ## Rules Engine e autorità del Dungeon Master

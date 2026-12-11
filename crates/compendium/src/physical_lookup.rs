@@ -57,8 +57,8 @@ pub struct PhysicalLookup {
 }
 
 impl PhysicalLookup {
-    /// Reads the declared lookup from either source data or its authorized projection.
-    /// The projected table can contain no rows when all linked outcomes are restricted.
+    /// Reads the declared lookup from source data or from the projected rows.
+    /// A restricted outcome can hide its text while keeping the original bounds.
     pub fn from_data(data: &Value, path: &str) -> Result<Option<Self>, ValidationError> {
         let Some(profile) = data.get("physicalLookup") else {
             return Ok(None);
