@@ -387,6 +387,17 @@ class RulesCoverageTests(unittest.TestCase):
         self.assertEqual(parity["levels"]["L4"], 1)
         self.assertEqual(parity["scope"]["eligibleL4"], 0)
 
+    def test_parity_exposes_only_reconciled_historical_counts(self):
+        report = self.audit()
+        counts = {"total": 3, "complete": 1, "partial": 1, "pending": 1}
+        report["historicalReviewProgress"] = {**counts, "internalSources": ["private"]}
+        self.assertNotIn("historicalReviewProgress", coverage.public_summary(report))
+        self.assertEqual(coverage.public_summary(report, parity=True)["historicalReviewProgress"], counts)
+        for wrong in (True, -1, 0):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                report["historicalReviewProgress"]["pending"] = wrong
+                coverage.public_summary(report, parity=True)
+
     def test_structured_data_is_a_separate_gate(self):
         self.pack["entries"][0]["data"] = {}
         report = self.audit()

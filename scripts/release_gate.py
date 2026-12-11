@@ -413,6 +413,12 @@ def require_complete_coverage(aggregate):
     ))
     if packs != 14 or releases != packs or not entries or reviewed + consultative != entries or unreviewed or stale:
         raise GateError("Il censimento richiede 14 archivi e il riesame corrente di tutte le voci")
+    original, complete, partial, pending = coverage_counts(aggregate["historicalReviewProgress"], (
+        "total", "complete", "partial", "pending",
+    ))
+    # The 5,746 operational Z8 reviews originally attested only Magic & Conditions.
+    if original != 5746 or complete != original or partial or pending:
+        raise GateError("La parità richiede il riesame trasversale delle 5.746 revisioni operative Z8")
     legacy_reviewed, partial, unresolved, excluded = coverage_counts(aggregate["legacyRegister"], (
         "reviewed", "partly-linked", "unreconciled", "out-of-scope",
     ))

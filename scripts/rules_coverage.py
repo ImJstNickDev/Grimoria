@@ -257,6 +257,13 @@ def public_summary(report, *, parity=False):
         lock = [{key: row[key] for key in ("id", "version", "sha256")}
                 for row in sorted(packs, key=lambda row: (row["id"], row["version"]))]
         summary["lockSha256"] = sha256(json_text(lock).encode("utf-8")).hexdigest()
+        if "historicalReviewProgress" in report:
+            progress = report["historicalReviewProgress"]
+            counts = {key: progress[key] for key in ("total", "complete", "partial", "pending")}
+            if (any(type(value) is not int or value < 0 for value in counts.values())
+                    or counts["total"] != counts["complete"] + counts["partial"] + counts["pending"]):
+                raise ValueError("Historical source review counts do not reconcile")
+            summary["historicalReviewProgress"] = counts
         summary["scope"]["eligibleL4"] = sum(row["level"] == "L4" and row["mode"] != "not-applicable"
                                             for row in obligations)
     return summary
