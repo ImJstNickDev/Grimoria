@@ -52,6 +52,17 @@ pub(in crate::platform::game) enum Operation {
         maximum: u32,
         reason: String,
     },
+    RechargeItem {
+        item_id: Uuid,
+        event: charges::RecoveryEvent,
+        occurrence: u32,
+        physical_total: u32,
+    },
+    ResolveLastCharge {
+        item_id: Uuid,
+        physical_total: Option<u32>,
+        table_outcome: Option<String>,
+    },
 }
 
 impl Operation {
@@ -61,6 +72,8 @@ impl Operation {
             Self::Attune { .. } => "inventory.attunement_changed",
             Self::UseItem { .. } => "inventory.item_used",
             Self::CorrectCharges { .. } => "inventory.item_charges_corrected",
+            Self::RechargeItem { .. } => "inventory.item_recharged",
+            Self::ResolveLastCharge { .. } => "inventory.item_last_charge_resolved",
         }
     }
 
@@ -68,7 +81,10 @@ impl Operation {
         match self {
             Self::Equip { .. } => InventoryAction::Equip,
             Self::Attune { .. } => InventoryAction::Attune,
-            Self::UseItem { .. } | Self::CorrectCharges { .. } => InventoryAction::Use,
+            Self::UseItem { .. }
+            | Self::CorrectCharges { .. }
+            | Self::RechargeItem { .. }
+            | Self::ResolveLastCharge { .. } => InventoryAction::Use,
         }
     }
 
@@ -77,7 +93,9 @@ impl Operation {
             Self::Equip { item_id, .. }
             | Self::Attune { item_id, .. }
             | Self::UseItem { item_id, .. }
-            | Self::CorrectCharges { item_id, .. } => *item_id,
+            | Self::CorrectCharges { item_id, .. }
+            | Self::RechargeItem { item_id, .. }
+            | Self::ResolveLastCharge { item_id, .. } => *item_id,
         }
     }
 }
@@ -274,6 +292,8 @@ async fn item_view(
         && requirement.is_some()
         && !attunement::ignores_requirement(&item.definition, &attunement::capacity(&sheet.report));
     let reconciliation = charges && item.runtime["chargeReconciliationRequired"] == true;
+    let rule = charge_rule(&item.definition);
+    let blocked = charges::blocked(item);
     let armor = match mechanics::kind(&item.definition) {
         Some("armor" | "shield") => {
             let data = mechanics::base_data(&item.definition);
@@ -297,9 +317,12 @@ async fn item_view(
         "attunementEligible":eligible,
         "attunementRestId":rest,
         "charges":if charges { item.runtime["charges"].clone() } else { Value::Null },
-        "recharge":if charges { charge_rule(&item.definition)["recharge"].clone() } else { Value::Null },
+        "recharge":if charges { rule["recharge"].clone() } else { Value::Null },
+        "rechargeEvent":if charges { charges::recovery_view(item) } else { None },
+        "lastChargeResolution":if charges { charges::pending_view(item) } else { None },
+        "chargesDisabled":charges && item.runtime["chargeDisabled"] == true,
         "chargeReconciliationRequired":reconciliation,
-        "canUse":eligible && !reconciliation && (!attunes || item.runtime["attuned"] == true)
+        "canUse":eligible && !reconciliation && !blocked && (!attunes || item.runtime["attuned"] == true)
             && (charges && item.runtime["charges"]["current"].as_u64().unwrap_or_default()>0
                 || item.runtime["charges"].is_null() && is_consumable(&item.definition)),
         "healingRoll":healing_formula(&item.definition),
@@ -485,7 +508,11 @@ pub(in crate::platform::game) async fn apply(
             ..
         } => {
             let reason = authorized_reason(actor, Some(reason))?.ok_or_else(Problem::forbidden)?;
-            if item.runtime["charges"].is_null() || current > maximum {
+            if item.runtime["charges"].is_null()
+                || current > maximum
+                || charges::blocked(item)
+                || !charges::valid_correction(&charge_rule(&item.definition), maximum)
+            {
                 return Err(Problem::bad("Indica un saldo di cariche valido."));
             }
             let mut runtime = item.runtime.clone();
@@ -500,6 +527,40 @@ pub(in crate::platform::game) async fn apply(
                 json!({"itemId":item.id,"charges":before}),
                 json!({"itemId":item.id,"charges":runtime["charges"],"_dmReason":reason,"corrected":true}),
             ))
+        }
+        Operation::RechargeItem {
+            event,
+            occurrence,
+            physical_total,
+            ..
+        } => {
+            if !actor.is_dm {
+                return Err(Problem::forbidden());
+            }
+            charges::recharge_item(tx, campaign, item, event, occurrence, physical_total).await
+        }
+        Operation::ResolveLastCharge {
+            physical_total,
+            ref table_outcome,
+            ..
+        } => {
+            if !visible(tx, campaign, actor, item, Field::Charges).await? {
+                return Err(Problem::missing());
+            }
+            if !actor.is_dm
+                && (table_outcome.is_some()
+                    || charges::pending_view(item).is_some_and(|view| view["table"] == true))
+            {
+                return Err(Problem::forbidden());
+            }
+            charges::resolve_last_charge(
+                tx,
+                campaign,
+                item,
+                physical_total,
+                table_outcome.as_deref(),
+            )
+            .await
         }
         Operation::UseItem {
             amount,
@@ -525,7 +586,10 @@ pub(in crate::platform::game) async fn apply(
         let hidden = !visible(tx, campaign, &owner, item, Field::Mechanics).await?
             || (matches!(
                 operation,
-                Operation::CorrectCharges { .. } | Operation::UseItem { .. }
+                Operation::CorrectCharges { .. }
+                    | Operation::UseItem { .. }
+                    | Operation::RechargeItem { .. }
+                    | Operation::ResolveLastCharge { .. }
             ) && !visible(tx, campaign, &owner, item, Field::Charges).await?);
         if hidden {
             return Ok((

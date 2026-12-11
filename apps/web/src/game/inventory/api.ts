@@ -97,6 +97,16 @@ export type Gear = {
   attunementEligible?: boolean;
   requiresConfirmation?: boolean;
   recharge?: string;
+  rechargeEvent?: {
+    event: 'dawn' | 'daily';
+    roll: { count: number; sides: number; bonus: number };
+    minimum: number;
+    maximum: number;
+    lastOccurrence: number;
+    available: boolean;
+  };
+  lastChargeResolution?: { sides: number | null; table: boolean; tableRollTrigger: number | null };
+  chargesDisabled?: boolean;
   warnings?: string[];
 };
 export type Item = {
@@ -158,6 +168,12 @@ export type Preview = {
   before?: Wallet;
   after?: Wallet;
   allocations?: { recipientId: string; name?: string; reward: Reward }[];
+  changes?: { kind: string; after: ItemChange }[];
+};
+export type ItemChange = {
+  charges?: Charge & { lastCharge?: string };
+  lastCharge?: string;
+  _dmDetails?: Omit<ItemChange, '_dmDetails'>;
 };
 export type Result = {
   commandId: string;

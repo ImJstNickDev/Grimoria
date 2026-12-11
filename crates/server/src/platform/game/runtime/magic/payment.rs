@@ -85,16 +85,9 @@ pub(super) async fn spend(
             if !permissions.inventory[&policy::InventoryAction::Use] {
                 return Err(Problem::forbidden());
             }
-            equipment::apply_balance(
-                tx,
-                campaign,
-                actor,
-                character,
-                id,
-                BalanceChange::Spend(amount),
-            )
-            .await?
-            .ok_or_else(Problem::missing)?
+            equipment::apply_balance(tx, campaign, actor, sheet, id, BalanceChange::Spend(amount))
+                .await?
+                .ok_or_else(Problem::missing)?
         };
         ledger.push(json!({"kind":"resource","before":before,"after":after}));
     }

@@ -1,18 +1,130 @@
 use grimoria_compendium::rests::RestKind;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::super::{LockedSheet, activation};
 use super::{attunement_required, charge_rule, save_runtime, seed};
 use crate::platform::game::runtime::resources::{
     self, BalanceChange, Pool, charge_id, read_reference,
 };
 use crate::platform::{
-    Result,
+    Problem, Result,
     game::{
         GameActor, Tx,
         inventory::{self, Field, Item},
+        policy,
     },
 };
+
+const FACES: [u32; 8] = [3, 4, 6, 8, 10, 12, 20, 100];
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform::game) enum RecoveryEvent {
+    Dawn,
+    Daily,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RecoveryRoll {
+    count: u32,
+    sides: u32,
+    bonus: i32,
+}
+
+impl RecoveryRoll {
+    fn limits(self) -> Option<(u32, u32)> {
+        if !(1..=100).contains(&self.count)
+            || !FACES.contains(&self.sides)
+            || !(-99..=10_000).contains(&self.bonus)
+        {
+            return None;
+        }
+        let minimum = self.count.checked_add_signed(self.bonus)?;
+        let maximum = (self.count * self.sides).checked_add_signed(self.bonus)?;
+        Some((minimum, maximum))
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum DepletionEffect {
+    Destroy,
+    DisableCharges,
+    Table,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DepletionRoll {
+    sides: u32,
+    equals: u32,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LastUse {
+    effect: DepletionEffect,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roll: Option<DepletionRoll>,
+}
+
+impl LastUse {
+    fn valid(self) -> bool {
+        self.roll.is_none_or(|roll| {
+            FACES.contains(&roll.sides) && (1..=roll.sides).contains(&roll.equals)
+        })
+    }
+
+    fn requires_resolution(self) -> bool {
+        self.roll.is_some() || matches!(self.effect, DepletionEffect::Table)
+    }
+}
+
+fn recovery_event(rule: &Value) -> Option<RecoveryEvent> {
+    serde_json::from_value(rule["recharge"].clone()).ok()
+}
+
+fn recovery_rule(rule: &Value) -> Option<(RecoveryEvent, RecoveryRoll)> {
+    if rule.get("amount").is_some() {
+        return None;
+    }
+    let formula: RecoveryRoll = serde_json::from_value(rule["recoveryRoll"].clone()).ok()?;
+    formula.limits()?;
+    Some((recovery_event(rule)?, formula))
+}
+
+fn last_use(value: &Value) -> Option<LastUse> {
+    serde_json::from_value::<LastUse>(value.clone())
+        .ok()
+        .filter(|rule| rule.valid())
+}
+
+pub(super) fn recovery_view(item: &Item) -> Option<Value> {
+    let (event, roll) = recovery_rule(&charge_rule(&item.definition))?;
+    let latest = last_occurrence(item, event);
+    let (minimum, maximum) = roll.limits()?;
+    Some(json!({
+        "event":event,"roll":roll,"minimum":minimum,"maximum":maximum,"lastOccurrence":latest,
+        "available":!blocked(item) && item.runtime["charges"]["current"].as_u64()
+            .zip(item.runtime["charges"]["maximum"].as_u64()).is_some_and(|(current, cap)| current < cap)
+    }))
+}
+
+pub(super) fn pending_view(item: &Item) -> Option<Value> {
+    let rule = last_use(&item.runtime["lastChargePending"])?;
+    let table = matches!(rule.effect, DepletionEffect::Table);
+    Some(
+        json!({"sides":rule.roll.map(|roll| roll.sides),"table":table,
+        "tableRollTrigger":rule.roll.filter(|_| table).map(|roll| roll.equals)}),
+    )
+}
+
+pub(super) fn blocked(item: &Item) -> bool {
+    item.runtime["chargeDisabled"] == true || !item.runtime["lastChargePending"].is_null()
+}
 
 pub(super) fn authorized_pool(item: &Item, name: &str, reveal_reference: bool) -> Option<Pool> {
     if attunement_required(&item.definition) && item.runtime["attuned"] != true {
@@ -22,15 +134,27 @@ pub(super) fn authorized_pool(item: &Item, name: &str, reveal_reference: bool) -
 }
 
 fn pool(item: &Item, name: &str, reveal_reference: bool) -> Option<Pool> {
+    if item.runtime["chargeDisabled"] == true {
+        return None;
+    }
+    let rule = charge_rule(&item.definition);
+    let require_attestation = rule.get("recoveryRoll").is_some() || blocked(item);
     resources::inventory_charge_pool(
         item.id,
         name,
         reveal_reference
             .then(|| read_reference(&item.definition["reference"]))
             .flatten(),
-        &charge_rule(&item.definition),
+        &rule,
         &item.runtime["charges"],
     )
+    .map(|pool| {
+        if require_attestation {
+            pool.without_recovery()
+        } else {
+            pool
+        }
+    })
 }
 
 async fn visible_pool(
@@ -120,24 +244,186 @@ pub(super) async fn change_balance(
     pool: Pool,
     change: BalanceChange,
 ) -> Result<(Value, Value)> {
+    if blocked(item) {
+        return Err(Problem::conflict(
+            "Risolvi prima la conseguenza dell’ultima carica.",
+        ));
+    }
+    let rule = charge_rule(&item.definition);
+    if let BalanceChange::Correct { maximum, .. } = change
+        && !valid_correction(&rule, maximum)
+    {
+        return Err(Problem::bad(
+            "Il massimo supera il limite dichiarato dell’oggetto.",
+        ));
+    }
     let id = pool.id;
     let mut temporary = json!({"resources":[]});
-    let (before, after) = resources::update_balance(&[pool], &mut temporary, id, change)?;
+    let (before, mut after) = resources::update_balance(&[pool], &mut temporary, id, change)?;
     let mut runtime = item.runtime.clone();
     runtime["charges"] = json!({"current":after["current"],"maximum":after["maximum"]});
-    save_runtime(tx, campaign, item.id, &runtime).await?;
+    let mut destroyed = false;
+    if matches!(change, BalanceChange::Spend(_))
+        && after["current"] == 0
+        && let Some(rule) = last_use(&rule["lastUse"])
+    {
+        if rule.requires_resolution() {
+            runtime["lastChargePending"] = json!(rule);
+            after["lastCharge"] = json!("pending");
+        } else {
+            destroyed = consequence(rule.effect, &mut runtime, &mut after);
+        }
+    }
+    save_charge_state(tx, campaign, item.id, &runtime, destroyed).await?;
     Ok((before, after))
+}
+
+pub(super) fn valid_correction(rule: &Value, maximum: u32) -> bool {
+    !controls_charges(rule)
+        || rule["maximum"]
+            .as_u64()
+            .is_some_and(|cap| maximum > 0 && u64::from(maximum) <= cap)
+}
+
+fn controls_charges(rule: &Value) -> bool {
+    rule.get("recoveryRoll").is_some() || rule.get("lastUse").is_some()
+}
+
+fn last_occurrence(item: &Item, event: RecoveryEvent) -> u64 {
+    let last = &item.runtime["lastChargeRecovery"];
+    if last["event"] == json!(event) {
+        last["occurrence"].as_u64().unwrap_or_default()
+    } else {
+        0
+    }
+}
+
+pub(super) async fn recharge_item(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    item: &Item,
+    event: RecoveryEvent,
+    occurrence: u32,
+    total: u32,
+) -> Result<(Value, Value)> {
+    let (declared, roll) = recovery_rule(&charge_rule(&item.definition)).ok_or_else(|| {
+        Problem::bad("Questo esemplare non prevede una ricarica con tiro fisico.")
+    })?;
+    if event != declared || occurrence == 0 {
+        return Err(Problem::bad(
+            "Indica l’evento previsto e il suo progressivo.",
+        ));
+    }
+    if u64::from(occurrence) <= last_occurrence(item, event) {
+        return Err(Problem::conflict(
+            "L’evento è già stato registrato per questo esemplare.",
+        ));
+    }
+    let (minimum, maximum) = roll.limits().ok_or_else(Problem::internal)?;
+    if !(minimum..=maximum).contains(&total) {
+        return Err(Problem::bad(
+            "Il totale del tiro fisico non rientra nell’intervallo della formula.",
+        ));
+    }
+    let pool = pool(item, "", false)
+        .filter(|pool| pool.current < pool.maximum && !blocked(item))
+        .ok_or_else(|| Problem::conflict("L’esemplare non può recuperare cariche."))?;
+    let mut runtime = item.runtime.clone();
+    let next = pool
+        .current
+        .saturating_add(u64::from(total))
+        .min(pool.maximum);
+    runtime["charges"]["current"] = json!(next);
+    runtime["lastChargeRecovery"] = json!({"event":event,"occurrence":occurrence});
+    save_runtime(tx, campaign, item.id, &runtime).await?;
+    Ok((
+        json!({"itemId":item.id,"charges":item.runtime["charges"]}),
+        json!({"itemId":item.id,"charges":runtime["charges"],"event":event,"occurrence":occurrence,"physicalTotal":total}),
+    ))
+}
+
+pub(super) async fn resolve_last_charge(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    item: &Item,
+    total: Option<u32>,
+    table_outcome: Option<&str>,
+) -> Result<(Value, Value)> {
+    let rule = last_use(&item.runtime["lastChargePending"])
+        .ok_or_else(|| Problem::conflict("L’esemplare non ha un’ultima carica da risolvere."))?;
+    let triggered = match (rule.roll, total) {
+        (None, None) => true,
+        (Some(roll), Some(total)) if (1..=roll.sides).contains(&total) => total == roll.equals,
+        _ => {
+            return Err(Problem::bad(
+                "Inserisci il risultato del dado fisico previsto.",
+            ));
+        }
+    };
+    let mut runtime = item.runtime.clone();
+    runtime
+        .as_object_mut()
+        .ok_or_else(Problem::internal)?
+        .remove("lastChargePending");
+    let mut after = json!({"itemId":item.id,"lastCharge":"intact","physicalTotal":total});
+    if triggered && matches!(rule.effect, DepletionEffect::Table) {
+        let outcome = table_outcome
+            .map(str::trim)
+            .filter(|text| (1..=500).contains(&text.chars().count()))
+            .ok_or_else(|| Problem::bad("Registra l’esito deciso al tavolo."))?;
+        after["_dmReason"] = json!(outcome);
+    } else if table_outcome.is_some() {
+        return Err(Problem::bad(
+            "Questo risultato del dado non richiede un esito al tavolo.",
+        ));
+    }
+    let destroyed = triggered && consequence(rule.effect, &mut runtime, &mut after);
+    save_charge_state(tx, campaign, item.id, &runtime, destroyed).await?;
+    Ok((json!({"itemId":item.id,"lastCharge":"pending"}), after))
+}
+
+fn consequence(effect: DepletionEffect, runtime: &mut Value, after: &mut Value) -> bool {
+    after["lastCharge"] = json!(effect);
+    match effect {
+        DepletionEffect::Destroy => {
+            runtime["equipped"] = json!(false);
+            runtime["attuned"] = json!(false);
+            after["quantity"] = json!(0);
+            true
+        }
+        DepletionEffect::DisableCharges => {
+            runtime["chargeDisabled"] = json!(true);
+            false
+        }
+        DepletionEffect::Table => false,
+    }
+}
+
+async fn save_charge_state(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    item: Uuid,
+    runtime: &Value,
+    destroyed: bool,
+) -> Result<()> {
+    if destroyed {
+        sqlx::query("UPDATE grimoria.inventory_items SET quantity=0,runtime=$3,revision=revision+1 WHERE campaign_id=$1 AND id=$2")
+            .bind(campaign).bind(item).bind(runtime).execute(&mut **tx).await?;
+        Ok(())
+    } else {
+        save_runtime(tx, campaign, item, runtime).await
+    }
 }
 
 pub(in crate::platform::game::runtime) async fn apply_balance(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &GameActor,
-    character: Uuid,
+    sheet: &mut LockedSheet,
     resource_id: Uuid,
     change: BalanceChange,
 ) -> Result<Option<(Value, Value)>> {
-    for item in inventory::items(tx, campaign, character).await? {
+    for item in inventory::items(tx, campaign, sheet.character_id).await? {
         if charge_id(item.id) != resource_id {
             continue;
         }
@@ -148,9 +434,30 @@ pub(in crate::platform::game::runtime) async fn apply_balance(
                 ));
             }
         } else if let Some(pool) = visible_pool(tx, campaign, actor, &item).await? {
-            return Ok(Some(
-                change_balance(tx, campaign, &item, pool, change).await?,
-            ));
+            if controls_charges(&charge_rule(&item.definition)) {
+                let access = sheet.playable(tx).await?;
+                let permissions = policy::effective(tx, campaign, actor, &access).await?;
+                if !permissions.inventory[&policy::InventoryAction::Use] {
+                    return Err(Problem::forbidden());
+                }
+            }
+            let (before, mut after) = change_balance(tx, campaign, &item, pool, change).await?;
+            if after["quantity"] == 0 {
+                let removed = activation::prune_equipment_activations(
+                    tx,
+                    campaign,
+                    actor,
+                    sheet.character_id,
+                    &sheet.mode,
+                    &sheet.build,
+                    &mut sheet.state,
+                )
+                .await?;
+                if removed > 0 {
+                    after["abilitiesEnded"] = json!(removed);
+                }
+            }
+            return Ok(Some((before, after)));
         }
         break;
     }

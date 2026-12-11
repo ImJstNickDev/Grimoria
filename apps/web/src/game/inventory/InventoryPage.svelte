@@ -255,12 +255,18 @@
     splitStack: 'Separazione della quantità',
     mergeStacks: 'Unione delle quantità',
     correctCharges: 'Correzione delle cariche',
+    rechargeItem: 'Ricarica dell’esemplare',
+    resolveLastCharge: 'Esito dell’ultima carica',
     dropCoins: 'Deposito delle monete',
     saveDefinition: 'Salvataggio nel Compendium',
   };
   function operationLabel(kind: string) {
     return labels[kind] ?? 'Inventario';
   }
+  const lastChargeLabels: Record<string, string> = {
+    pending: 'Da risolvere', intact: 'Esemplare intatto', destroy: 'Esemplare distrutto',
+    disableCharges: 'Proprietà a cariche esaurita', table: 'Esito attestato al tavolo',
+  };
   function updateOp(value: Op | null) {
     op = value;
   }
@@ -341,6 +347,7 @@
                         >{[
                           row.gear.equipped ? 'Equipaggiato' : '',
                           row.gear.attunementEligible === false ? 'Sintonia da verificare' : row.gear.attuned ? 'In sintonia' : '',
+                          row.gear.lastChargeResolution ? 'Ultima carica da risolvere' : '',
                           row.gear.charges
                             ? 'Cariche ' +
                               (row.gear.charges.current ?? '—') +
@@ -481,6 +488,9 @@
           />{/if}
       </div>
       {#if confirmed}
+        {@const change = confirmed.preview.changes?.[0]?.after}
+        {@const itemChange = change?._dmDetails ?? change}
+        {@const lastCharge = itemChange?.lastCharge ?? itemChange?.charges?.lastCharge}
         <div class="inv-review" aria-live="polite">
           <h3>{operationLabel(confirmed.intent.operation.kind)}</h3>
           {#if confirmed.preview.before && confirmed.preview.after}
@@ -542,6 +552,14 @@
                   >{String(confirmed.intent.operation.healingRoll)}</strong
                 >
               </div>{/if}
+          {/if}
+          {#if confirmed.intent.operation.kind === 'rechargeItem' && itemChange?.charges}
+            <div class="inv-fact"><span>Cariche dopo la ricarica</span><strong>
+              {itemChange.charges.current} / {itemChange.charges.maximum}
+            </strong></div>
+          {/if}
+          {#if lastCharge && lastChargeLabels[lastCharge]}
+            <div class="inv-fact"><span>Ultima carica</span><strong>{lastChargeLabels[lastCharge]}</strong></div>
           {/if}
         </div>
       {/if}

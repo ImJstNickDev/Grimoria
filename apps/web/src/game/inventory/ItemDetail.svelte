@@ -33,6 +33,7 @@
   let action = $state(''),
     quantity = $state<number | undefined>(1),
     result = $state<number | undefined>(),
+    occurrence = $state<number | undefined>(),
     who = $state(''),
     context = $state(''),
     reason = $state(''),
@@ -45,6 +46,9 @@
     expand = $state(false);
   const gear = $derived(item.gear),
     caps = $derived(view.capabilities);
+  const recharge = $derived(gear?.rechargeEvent);
+  const lastCharge = $derived(gear?.lastChargeResolution);
+  const requiresTableOutcome = $derived(lastCharge?.table && (!lastCharge.sides || result === lastCharge.tableRollTrigger));
   let mergeId = $state(''),
     name = $state(''),
     description = $state(''),
@@ -71,10 +75,11 @@
     manual: 'Al tavolo',
     none: 'Nessun recupero',
   };
-  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify']);
+  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge']);
   const choices = $derived([
     ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
+    ...(caps.use && lastCharge && (!lastCharge.table || view.isDm) ? [['lastCharge', 'Risolvi l’ultima carica']] : []),
     ...(caps.attune && (gear?.attuned || (gear?.requiresAttunement && (gear?.attunementEligible !== false || view.isDm)))
       ? [['attune', gear.attuned ? 'Interrompi sintonia' : 'Sintonizza']]
       : []),
@@ -85,7 +90,8 @@
     ...(view.isDm && item.properties.some((p) => p.id) ? [['identify', 'Gestisci rivelazioni']] : []),
     ...(caps.offer && item.quantity > 1 ? [['split', 'Separa quantità']] : []),
     ...(caps.offer && sources.length ? [['merge', 'Unisci quantità']] : []),
-    ...(view.isDm && gear?.charges ? [['charges', 'Correggi cariche']] : []),
+    ...(view.isDm && gear?.charges && !lastCharge && !gear?.chargesDisabled ? [['charges', 'Correggi cariche']] : []),
+    ...(view.isDm && caps.use && recharge?.available ? [['recharge', 'Attesta la ricarica']] : []),
     ...(view.isDm
       ? [
           ['custom', 'Personalizza'],
@@ -131,6 +137,19 @@
       };
     if (action === 'reconcileAttunement' && view.isDm && reason.trim()) {
       op = {kind: 'attune', itemId: item.id, attuned: true, overrideReason: reason.trim()};
+    }
+    if (action === 'recharge' && recharge?.available && occurrence != null && Number.isInteger(occurrence)
+      && occurrence > recharge.lastOccurrence && occurrence <= 0xffffffff && result != null
+      && Number.isInteger(result) && result >= recharge.minimum && result <= recharge.maximum) {
+      op = { kind: 'rechargeItem', itemId: item.id, event: recharge.event, occurrence, physicalTotal: result };
+    }
+    if (action === 'lastCharge' && lastCharge && (!lastCharge.table || view.isDm)
+      && (!lastCharge.sides || (result != null && Number.isInteger(result) && result >= 1 && result <= lastCharge.sides))
+      && (!requiresTableOutcome || reason.trim())) {
+      op = { kind: 'resolveLastCharge', itemId: item.id,
+        ...(lastCharge.sides && { physicalTotal: result }),
+        ...(requiresTableOutcome && { tableOutcome: reason.trim() }),
+      };
     }
     if (
       action === 'use' &&
@@ -309,6 +328,8 @@
   {#if gear?.chargeReconciliationRequired}<p class="inv-notice">
       Le cariche precedenti richiedono l’attribuzione del Dungeon Master a questo esemplare.
     </p>{/if}
+  {#if lastCharge}<p class="inv-notice">L’ultima carica richiede una risoluzione.</p>{/if}
+  {#if gear?.chargesDisabled}<p class="inv-notice">La proprietà a cariche dell’esemplare è esaurita.</p>{/if}
   {#each gear?.warnings ?? [] as warning}<p class="inv-notice">{warning}</p>{/each}
   {#snippet actionButton(key: string, title: string)}
     <button
@@ -319,6 +340,8 @@
         action = key;
         exception = false;
         reason = '';
+        result = undefined;
+        occurrence = recharge ? recharge.lastOccurrence + 1 : undefined;
         quantity =
           key === 'correct' ? item.quantity : key === 'charges' ? (gear?.charges?.current ?? undefined) : 1;
         maximum = gear?.charges?.maximum;
@@ -386,6 +409,19 @@
   {#if action === 'charges'}<label
       >Massimo di cariche<input type="number" min="1" step="1" bind:value={maximum} /></label
     >{/if}
+  {#if action === 'recharge' && recharge}
+    {@const formula = recharge.roll}
+    {@const bonus = formula.bonus === 0 ? '' : formula.bonus > 0 ? ` + ${formula.bonus}` : ` − ${-formula.bonus}`}
+    <label>{rechargeNames[recharge.event]} · Progressivo dell’evento<input
+      type="number" min={recharge.lastOccurrence + 1} max="4294967295" step="1" bind:value={occurrence} /></label>
+    <label>Totale del tiro fisico ({formula.count}d{formula.sides}{bonus})<input
+      type="number" min={recharge.minimum} max={recharge.maximum} step="1" bind:value={result} /></label>
+  {/if}
+  {#if action === 'lastCharge' && lastCharge}
+    {#if lastCharge.sides}<label>Risultato del tiro fisico (d{lastCharge.sides})<input
+      type="number" min="1" max={lastCharge.sides} step="1" bind:value={result} /></label>{/if}
+    {#if requiresTableOutcome}<label>Esito deciso al tavolo<textarea rows="2" maxlength="500" bind:value={reason}></textarea></label>{/if}
+  {/if}
   {#if view.isDm && ['attune', 'equip'].includes(action)}<label class="inv-check"
       ><input type="checkbox" bind:checked={exception} />Applica un’eccezione del Dungeon Master</label
     >{/if}

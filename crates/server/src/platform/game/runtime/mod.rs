@@ -796,9 +796,9 @@ async fn apply(
             let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
             resources::update_balance(&pools, &mut sheet.state, resource_id, change)?
         } else if let Some(values) =
-            equipment::apply_balance(tx, campaign, actor, sheet.character_id, resource_id, change)
-                .await?
+            equipment::apply_balance(tx, campaign, actor, sheet, resource_id, change).await?
         {
+            changed_for_character(tx, campaign, sheet.account_id, "inventory.changed").await?;
             values
         } else {
             let legacy = equipment::legacy_pool_state(tx, sheet.character_id, &sheet.state).await?;

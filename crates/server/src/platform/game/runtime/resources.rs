@@ -70,6 +70,12 @@ pub(super) struct Pool {
 }
 
 impl Pool {
+    pub(super) fn without_recovery(mut self) -> Self {
+        self.recoverable = 0;
+        self.recoveries.clear();
+        self
+    }
+
     pub(super) fn derives_from(&self, source: &SheetReference) -> bool {
         self.key.as_deref() == Some(source.entry_id.as_str())
             && self

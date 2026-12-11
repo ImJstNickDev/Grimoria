@@ -298,6 +298,206 @@ async fn wallet_preview_transfer_retry_exact_change_and_race(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn physical_recharge_and_last_charge_are_per_instance_and_retry_safe(db: PgPool) {
+    let table = Table::new(db).await;
+    let dm = &table.dm;
+    let owner = &table.first;
+    let recipient = &table.second;
+    let item = |balance: u32, charges: Value, secrets: Value| {
+        json!({
+            "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,"item":{
+                "name":"Lanterna di vetro","initialCharges":balance,
+                "mechanics":{"kind":"magic-item","data":{"charges":charges}},"secrets":secrets
+            }}
+        })
+    };
+    let declared = json!({
+        "maximum":3,"recharge":"dawn","recoveryRoll":{"count":1,"sides":4,"bonus":-1},
+        "lastUse":{"effect":"destroy","roll":{"sides":20,"equals":1}}
+    });
+    let a = table
+        .ok(dm, owner, item(1, declared.clone(), json!([])))
+        .await["itemId"]
+        .clone();
+    let b = table
+        .ok(dm, owner, item(2, declared.clone(), json!([])))
+        .await["itemId"]
+        .clone();
+    let hidden = table
+        .ok(
+            dm,
+            owner,
+            item(
+                1,
+                declared.clone(),
+                json!([{"field":"charges","label":"Riserva riservata"}]),
+            ),
+        )
+        .await["itemId"]
+        .clone();
+    assert_ne!(a, b);
+    let select = |view: &Value, id: &Value| {
+        view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .map(|row| row["gear"].clone())
+            .unwrap_or_default()
+    };
+    let recharge = |id: &Value, occurrence: u32, total: u32| {
+        json!({
+            "kind":"rechargeItem","itemId":id,"event":"dawn","occurrence":occurrence,"physicalTotal":total
+        })
+    };
+    let denied = table.intent(owner, owner, recharge(&a, 1, 3)).await;
+    assert_eq!(
+        table.submit(owner, owner, denied, false).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let invalid = table.intent(dm, owner, recharge(&a, 1, 4)).await;
+    assert_eq!(
+        table.submit(dm, owner, invalid, false).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let zero = table.ok(dm, owner, recharge(&a, 1, 0)).await;
+    let view = table.view(owner, owner).await;
+    assert_eq!(select(&view, &a)["charges"]["current"], 1);
+    assert_eq!(select(&view, &a)["rechargeEvent"]["lastOccurrence"], 1);
+    assert!(select(&view, &hidden)["rechargeEvent"].is_null());
+
+    let (_, rests) = table.request(dm, Method::GET, "rests", Value::Null).await;
+    let declaration = json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":view["sessionId"],
+        "expectedMembershipEpoch":rests["membershipEpoch"],"kind":"long","requirementsConfirmed":true,
+        "participants":[{"characterId":owner.character,"expectedRevision":zero["revision"]}],
+    });
+    let (status, data) = table.request(dm, Method::POST, "rests", declaration).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let view = table.view(owner, owner).await;
+    assert_eq!(select(&view, &a)["charges"]["current"], 1);
+    assert_eq!(select(&view, &b)["charges"]["current"], 2);
+
+    let intent = table.intent(dm, owner, recharge(&a, 2, 3)).await;
+    let (status, preflight) = table.submit(dm, owner, intent.clone(), true).await;
+    assert_eq!(status, StatusCode::OK, "{preflight}");
+    assert_eq!(
+        preflight["preflight"]["changes"][0]["after"]["charges"]["current"],
+        3
+    );
+    assert_eq!(
+        select(&table.view(owner, owner).await, &a)["charges"]["current"],
+        1
+    );
+    let applied = table.submit(dm, owner, intent.clone(), false).await;
+    assert_eq!(applied.0, StatusCode::OK, "{}", applied.1);
+    assert_eq!(table.submit(dm, owner, intent, false).await, applied);
+    table.ok(dm, owner, recharge(&b, 2, 1)).await;
+    table
+        .ok(
+            owner,
+            owner,
+            json!({"kind":"useItem","itemId":b,"amount":1}),
+        )
+        .await;
+    let duplicate = table.intent(dm, owner, recharge(&b, 2, 1)).await;
+    assert_eq!(
+        table.submit(dm, owner, duplicate, false).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let path = format!("characters/{}/runtime", owner.character);
+    let (status, runtime) = table.request(owner, Method::GET, &path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{runtime}");
+    let pool = runtime["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["key"] == format!("item-charge.{}", a.as_str().unwrap()))
+        .unwrap();
+    assert_eq!(pool["recoverable"], 0);
+    let spend = Table::from_view(
+        &runtime,
+        json!({"kind":"spendResource","resourceId":pool["id"],"amount":3}),
+    );
+    let (status, data) = table.request(owner, Method::POST, &path, spend).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let pending = select(&table.view(owner, owner).await, &a);
+    assert_eq!(pending["lastChargeResolution"]["sides"], 20);
+    assert_eq!(pending["canUse"], false);
+
+    let view = table.view(owner, owner).await;
+    let revision = view["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == a)
+        .unwrap()["revision"]
+        .clone();
+    let to = table.token(recipient).await;
+    let offer = table.ok(owner, owner, json!({"kind":"offerItem","itemId":a,"expectedItemRevision":revision,"recipientId":to,"quantity":1})).await["offerId"].clone();
+    let offered = table.view(recipient, recipient).await;
+    let revision = offered["offers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == offer)
+        .unwrap()["revision"]
+        .clone();
+    table
+        .ok(
+            recipient,
+            recipient,
+            json!({"kind":"acceptOffer","offerId":offer,"expectedOfferRevision":revision}),
+        )
+        .await;
+    assert_eq!(
+        select(&table.view(recipient, recipient).await, &a)["lastChargeResolution"]["sides"],
+        20
+    );
+    let resolve = |total: u32| json!({"kind":"resolveLastCharge","itemId":a,"physicalTotal":total});
+    let invalid = table.intent(recipient, recipient, resolve(21)).await;
+    assert_eq!(
+        table.submit(recipient, recipient, invalid, false).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let intent = table.intent(recipient, recipient, resolve(1)).await;
+    let applied = table
+        .submit(recipient, recipient, intent.clone(), false)
+        .await;
+    assert_eq!(applied.0, StatusCode::OK, "{}", applied.1);
+    assert_eq!(
+        table.submit(recipient, recipient, intent, false).await,
+        applied
+    );
+    assert!(select(&table.view(recipient, recipient).await, &a).is_null());
+    let row: (i64, Value) =
+        sqlx::query_as("SELECT quantity,runtime FROM grimoria.inventory_items WHERE id=$1")
+            .bind(Uuid::parse_str(a.as_str().unwrap()).unwrap())
+            .fetch_one(&table.db)
+            .await
+            .unwrap();
+    assert_eq!(row.0, 0);
+    assert_eq!(row.1["lastChargeRecovery"]["occurrence"], 2);
+    assert!(row.1.get("lastChargePending").is_none());
+    assert_eq!(
+        select(&table.view(owner, owner).await, &b)["charges"]["current"],
+        2
+    );
+
+    let deterministic =
+        json!({"maximum":1,"recharge":"none","lastUse":{"effect":"disableCharges"}});
+    let spent = table.ok(dm, owner, item(1, deterministic, json!([]))).await["itemId"].clone();
+    table
+        .ok(owner, owner, json!({"kind":"useItem","itemId":spent}))
+        .await;
+    let view = table.view(owner, owner).await;
+    assert_eq!(select(&view, &spent)["chargesDisabled"], true);
+    assert_eq!(select(&view, &spent)["canUse"], false);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn distinct_charges_and_selective_grants_survive_offer_without_revealing_hidden_fields(
     db: PgPool,
 ) {
