@@ -130,7 +130,7 @@ struct Evaluation<'a> {
     replay: bool,
     starting_grants: Vec<StartingGrant<'a>>,
     starting_notes: Vec<(&'a EntryRef, String)>,
-    pending_sets: Vec<gaming::PendingSet<'a>>,
+    pending_equipment: Vec<gaming::PendingEquipment<'a>>,
     level: u8,
     issues: Vec<Diagnostic>,
     unavailable_grants: BTreeMap<String, BTreeSet<UnavailableGrant<'a>>>,
@@ -273,7 +273,7 @@ impl<'a> Evaluation<'a> {
             replay,
             starting_grants: Vec::new(),
             starting_notes: Vec::new(),
-            pending_sets: Vec::new(),
+            pending_equipment: Vec::new(),
             level: 1,
             issues: Vec::new(),
             unavailable_grants: BTreeMap::new(),
@@ -779,11 +779,20 @@ impl<'a> Evaluation<'a> {
     fn apply_grant(&mut self, source: &'a CatalogEntry, grant: Grant, scope: &str) {
         let grant_kind_expertise = matches!(grant, Grant::Expertise { .. });
         match grant {
-            Grant::GamingSet(definition) => self.pending_sets.push(gaming::PendingSet {
+            Grant::GamingSet(definition) => self.pending_equipment.push(gaming::PendingEquipment {
                 source,
                 scope: scope.to_owned(),
                 definition,
+                gaming_set: true,
             }),
+            Grant::EquipmentFromProficiency(definition) => {
+                self.pending_equipment.push(gaming::PendingEquipment {
+                    source,
+                    scope: scope.to_owned(),
+                    definition,
+                    gaming_set: false,
+                })
+            }
             Grant::Entry {
                 entry,
                 quantity,
@@ -1070,10 +1079,12 @@ impl<'a> Evaluation<'a> {
                 .iter()
                 .chain(&option.prerequisites)
                 .all(|rule| {
-                    rule["kind"] == "gamingSet"
-                        || crate::domain_schema::references(rule)
-                            .iter()
-                            .all(|(_, id)| self.catalog.target(&source.reference, id).is_some())
+                    matches!(
+                        rule["kind"].as_str(),
+                        Some("gamingSet" | "equipmentFromProficiency"),
+                    ) || crate::domain_schema::references(rule)
+                        .iter()
+                        .all(|(_, id)| self.catalog.target(&source.reference, id).is_some())
                 })
     }
 
@@ -1463,7 +1474,7 @@ impl<'a> Evaluation<'a> {
                     }
                 }
             }
-            if !changed && !self.resolve_starting_sets() {
+            if !changed && !self.resolve_linked_equipment() {
                 break;
             }
         }
@@ -1600,7 +1611,7 @@ impl<'a> Evaluation<'a> {
     }
 
     fn finalize_step(&mut self, first_choice: usize) {
-        for pending in std::mem::take(&mut self.pending_sets) {
+        for pending in std::mem::take(&mut self.pending_equipment) {
             self.starting_gear_note(pending.source, &pending.scope, pending.definition.note);
         }
         for pending in std::mem::take(&mut self.pending_specializations) {

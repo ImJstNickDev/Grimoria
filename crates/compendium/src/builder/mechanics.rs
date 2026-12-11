@@ -90,16 +90,16 @@ pub enum ModifierOperation {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct GamingSet {
+pub(super) struct EquipmentFromChoice {
     pub from_choice: String,
     pub quantity: u64,
-    pub options: Vec<GamingSetOption>,
+    pub options: Vec<EquipmentFromChoiceOption>,
     pub note: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct GamingSetOption {
+pub(super) struct EquipmentFromChoiceOption {
     pub entry: Target,
     pub proficiency: Target,
 }
@@ -107,7 +107,8 @@ pub(super) struct GamingSetOption {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Grant {
-    GamingSet(GamingSet),
+    GamingSet(EquipmentFromChoice),
+    EquipmentFromProficiency(EquipmentFromChoice),
     Entry {
         entry: Target,
         quantity: Option<u64>,

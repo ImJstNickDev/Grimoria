@@ -54,7 +54,7 @@ fn grant_step(source: &CatalogEntry, grant: &Value) -> Option<ChoiceStep> {
     match grant["kind"].as_str()? {
         "proficiency" | "expertise" => Some(ChoiceStep::Proficiencies),
         "weaponMastery" => Some(ChoiceStep::Options),
-        "gamingSet" => Some(ChoiceStep::Equipment),
+        "gamingSet" | "equipmentFromProficiency" => Some(ChoiceStep::Equipment),
         "entry" => target_step(grant["entry"]["target"].as_str()?),
         "modifier"
             if matches!(source.kind.as_str(), "species" | "lineage" | "background")
@@ -263,7 +263,7 @@ impl<'a> Evaluation<'a> {
     ) -> Option<ChoiceBenefit> {
         let target = |id: &str| self.catalog.target(&source.reference, id);
         let grant = serde_json::from_value::<Grant>(definition.clone()).ok()?;
-        if let Grant::GamingSet(set) = &grant {
+        if let Grant::GamingSet(set) | Grant::EquipmentFromProficiency(set) = &grant {
             let rule = || ChoiceBenefit {
                 benefit: Benefit::Rule {
                     description: set.note.clone(),
@@ -273,7 +273,7 @@ impl<'a> Evaluation<'a> {
                 proficiency_category: None,
             };
             return Some(
-                self.starting_set(source, scope, set)
+                self.linked_equipment(source, scope, set, matches!(grant, Grant::GamingSet(_)))
                     .map_or_else(rule, |item| self.entry_benefit(item, set.quantity)),
             );
         }
@@ -323,7 +323,7 @@ impl<'a> Evaluation<'a> {
                 },
                 None,
             ),
-            Grant::GamingSet(_) => return None,
+            Grant::GamingSet(_) | Grant::EquipmentFromProficiency(_) => return None,
         };
         Some(ChoiceBenefit {
             benefit,

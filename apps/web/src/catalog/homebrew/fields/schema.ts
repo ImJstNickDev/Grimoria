@@ -98,7 +98,8 @@ const fields: Record<string, string> = {
 };
 
 const options: Record<string, string> = {
-  historical: 'Regole precedenti', gamingSet: 'Set da gioco della competenza', 'gaming-set': 'Set da gioco',
+  historical: 'Regole precedenti', gamingSet: 'Set da gioco della competenza',
+  equipmentFromProficiency: 'Equipaggiamento della competenza', 'gaming-set': 'Set da gioco',
   up: 'Per eccesso', down: 'Per difetto', feat: 'Talento', spell: 'Incantesimo',
   action: 'Azione', 'bonus-action': 'Azione bonus', reaction: 'Reazione',
   'until-ended': 'Fino al termine', 'concentration-lost': 'Perdita di concentrazione',

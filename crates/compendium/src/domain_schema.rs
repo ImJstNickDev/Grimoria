@@ -434,15 +434,17 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
                 }
             }
         }
-        if node["kind"] == "gamingSet"
-            && let Some(options) = node["options"].as_array()
-        {
+        let linked_equipment = matches!(
+            node["kind"].as_str(),
+            Some("gamingSet" | "equipmentFromProficiency"),
+        );
+        if linked_equipment && let Some(options) = node["options"].as_array() {
             let mut proficiencies = HashSet::new();
             for (index, option) in options.iter().enumerate() {
                 if !proficiencies.insert(option["proficiency"]["target"].as_str()) {
                     report(
                         format!("{path}/options/{index}/proficiency"),
-                        "Una competenza può corrispondere a un solo set da gioco.",
+                        "Una competenza può corrispondere a un solo oggetto della dotazione.",
                     );
                 }
             }
@@ -454,7 +456,7 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             "replacements",
             "featChoices",
         ] {
-            if !(field == "options" && node["kind"] == "gamingSet")
+            if !(field == "options" && linked_equipment)
                 && let Some(rows) = node[field].as_array()
             {
                 let mut ids = HashSet::new();
