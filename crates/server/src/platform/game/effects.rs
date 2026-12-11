@@ -630,13 +630,17 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
     Ok(decode_effects(effects)?
         .iter()
         .flat_map(|effect| {
-            effect.modifiers().chain(item_curse::modifiers(effect)).chain(effect.area_defense()).chain(
-                effect
-                    .rule()
-                    .into_iter()
-                    .flat_map(QualifiedRule::modifiers)
-                    .copied(),
-            )
+            effect
+                .modifiers()
+                .chain(item_curse::modifiers(effect))
+                .chain(effect.area_defense())
+                .chain(
+                    effect
+                        .rule()
+                        .into_iter()
+                        .flat_map(QualifiedRule::modifiers)
+                        .copied(),
+                )
         })
         .filter_map(Modifier::damage_defense)
         .collect())
