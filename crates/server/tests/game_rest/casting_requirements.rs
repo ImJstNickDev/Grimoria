@@ -165,7 +165,10 @@ async fn alternative_time(db: PgPool, edition: &str) {
     assert_eq!(status, 200, "{started}");
     assert_eq!(started["status"], "casting");
     assert_eq!(caster.remaining(&db).await, 2);
-    let finish = |elapsed| json!({"kind":"finishLongCast","intentId":id,"intentRevision":started["intentRevision"],"elapsedAttested":elapsed});
+    let finish = |elapsed| {
+        json!({"kind":"finishLongCast","intentId":id,"intentRevision":started["intentRevision"],
+            "elapsedAttested":elapsed,"abandon":false})
+    };
     assert_eq!(send(&started["revision"], finish(false)).await.0, 409);
     let request = envelope(&options, &started["revision"], finish(true));
     let (status, complete) = table
