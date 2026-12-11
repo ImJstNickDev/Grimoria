@@ -40,7 +40,7 @@ pub(super) fn focuses(
     trained: &BTreeSet<EntryRef>,
 ) -> Vec<Value> {
     gear.iter()
-        .filter(|i| i.visible && i.equipped)
+        .filter(|i| i.visible && i.equipped && !i.magically_suppressed)
         .filter_map(|i| {
             let mechanics = &i.definition["mechanics"];
             let ordinary = tags

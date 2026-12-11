@@ -253,18 +253,21 @@ pub(in crate::platform) async fn finish(
     actor: &GameActor,
     end: End,
 ) -> Result<Option<Uuid>> {
-    let ended = sqlx::query(
-        "UPDATE grimoria.character_concentrations SET ended_at=clock_timestamp()
-         WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND ended_at IS NULL",
+    let ended: Option<bool> = sqlx::query_scalar(
+        "UPDATE grimoria.character_concentrations f SET ended_at=clock_timestamp()
+         WHERE f.campaign_id=$1 AND f.character_id=$2 AND f.id=$3 AND f.ended_at IS NULL
+         RETURNING EXISTS(SELECT FROM grimoria.catalog_entries e
+                          WHERE (e.release_id,e.entry_id,e.revision)=(f.release_id,f.entry_id,f.source_revision)
+                          AND e.entry#>'{data,magicSuppression}' IS NOT NULL)",
     )
     .bind(end.campaign)
     .bind(end.character)
     .bind(end.id)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    if ended.rows_affected() == 0 {
+    let Some(was_suppression) = ended else {
         return Ok(None);
-    }
+    };
 
     super::runtime::interrupt_casting_for_focus(
         tx,
@@ -290,6 +293,9 @@ pub(in crate::platform) async fn finish(
         end.reason == "expired",
     )
     .await?;
+    if was_suppression {
+        crate::platform::combat::suppression::retire(tx, end.campaign, end.id).await?;
+    }
     let owner: Uuid = sqlx::query_scalar(
         "SELECT account_id FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
     )

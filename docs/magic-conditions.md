@@ -134,3 +134,13 @@ Il censimento associa queste decisioni alla stampa indicata. La qualifica del co
 ## Qualifica della selezione
 
 Il censimento verifica le singole revisioni dei quattordici pack. Le prove dei manuali restano nel repository privato. Ogni nuova primitiva richiede una ricerca sistematica degli altri contenuti applicabili, la codifica dei casi verificati e la registrazione delle eccezioni. Il confronto storico separa il riesame delle entità dalla maturità dei loro obblighi. [Milestone Magic & Conditions](https://github.com/ImJstNickDev/Grimoria/milestone/28)
+
+## Soppressione magica durante una sessione
+
+Un lancio qualificato attiva una zona legata alla propria concentrazione. Nella scheda Effetti Il Dungeon Master può attestare ingresso e uscita di un personaggio o l’intersezione di uno specifico oggetto magico, dopo avere verificato la posizione al tavolo. Chi lancia occupa automaticamente il centro della propria zona. La scheda impedisce il lancio dentro la zona. Un oggetto con proprietà soppresse conserva quantità, cariche, sintonia ed equipaggiamento. Le proprietà ordinarie di arma, armatura e scudo restano disponibili.
+
+Per sospendere il contributo di un effetto già applicato, Il Dungeon Master sceglie la fonte e ne attesta origine e tipo di intersezione. L’attestazione riguarda quella sola istanza, ad esempio un destinatario nell’intersezione fra due aree. Le revisioni distinguono la soppressione degli incantesimi in corso da quella degli altri effetti magici e dalle eccezioni per artefatti e divinità. Più zone possono sospendere lo stesso bersaglio. Un’uscita o una fine della concentrazione libera i collegamenti della relativa zona. La durata dell’effetto continua a contare secondo i turni registrati. Un effetto scaduto termina durante la sospensione.
+
+In Combattimento Il Dungeon Master può sospendere un effetto sulla singola creatura. Una fonte che sopprime le evocazioni può registrare anche l’assenza temporanea di una creatura evocata. L’evocazione conserva la propria istanza, le risorse e i legami di controllo mentre è assente. I giocatori ricevono lo stato dei propri effetti e ciò che possono vedere dell’incontro. L’identità della fonte e le attestazioni sulle zone sono visibili al Dungeon Master.
+
+I confini geometrici, l’interferenza con portali e viaggi planari e i danni in arrivo che Il Dungeon Master risolve al tavolo restano decisioni del tavolo. [Soppressione temporanea #463](https://github.com/ImJstNickDev/Grimoria/issues/463)

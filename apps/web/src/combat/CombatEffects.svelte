@@ -4,7 +4,8 @@
   import { describeEffectModifier } from '../game/runtime/effect-model';
   import EffectEditor from '../game/runtime/EffectEditor.svelte';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
-  import type { EffectInput, RuntimeEffect } from '../game/effects-api';
+  import SuppressionEditor from '../game/runtime/SuppressionEditor.svelte';
+  import type { EffectInput, RuntimeEffect, SetSuppression } from '../game/effects-api';
   import Icon from '../ui/Icon.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import type { CombatEffect, CombatParticipant, CreatureEffectSave, EffectDuration } from './model';
@@ -24,7 +25,7 @@
     turnStart: 'Inizio del turno indicato',
     turnEnd: 'Fine del turno indicato',
   };
-  let editing = $state<'apply' | 'correct' | 'anchorEffect' | 'resumeEffect' | 'endEffect' | 'resolveCreatureEffectSave'>();
+  let editing = $state<'apply' | 'correct' | 'anchorEffect' | 'resumeEffect' | 'endEffect' | 'resolveCreatureEffectSave' | 'magicSuppression'>();
   let opportunity = $state<CreatureEffectSave>();
   let saveDc = $state<number | undefined>();
   let saveTotal = $state<number | undefined>();
@@ -47,7 +48,9 @@
   const title = $derived(editing === 'apply' ? 'Applica una condizione o un effetto'
     : editing === 'correct' ? 'Correggi effetto' : editing === 'anchorEffect' ? 'Durata nei turni'
       : editing === 'resumeEffect' ? 'Riprendi conteggio'
-      : editing === 'resolveCreatureEffectSave' ? 'Tiro salvezza di fine turno' : 'Termina effetto');
+      : editing === 'resolveCreatureEffectSave' ? 'Tiro salvezza di fine turno'
+      : editing === 'magicSuppression' ? 'Soppressione magica' : 'Termina effetto');
+  const suppressors = $derived((session.view?.active?.suppressionSources ?? []).filter(source => effect || source.suppressesSummons));
 
   async function openSave(entry: CombatEffect, next: CreatureEffectSave) {
     opportunity = next;
@@ -83,6 +86,11 @@
       effect: { ...input, ...(condition ? { condition } : {}) },
     }, openedRevision)) close();
   }
+  async function setSuppression(operation: SetSuppression) {
+    if (await session.command('magicSuppression', {
+      participantId: participant.id, sourceId: operation.sourceId, target: operation.target, enabled: operation.enabled,
+    }, openedRevision)) close();
+  }
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (!editing || !effect) return;
@@ -108,6 +116,11 @@
       <Icon name="plus" size={16} /> Applica
     </button>
   </div>
+  {#if participant.summonId && suppressors.length}
+    <button class="shell-button" type="button" disabled={session.busy || session.uncertain} onclick={() => open('magicSuppression')}>
+      {participant.magicSuppressedSummon?.length ? 'Evocazione temporaneamente assente' : 'Attesta posizione dell’evocazione'}
+    </button>
+  {/if}
   {#if participant.effects?.length}
     <ul class="cb-list">
       {#each participant.effects as entry (entry.id)}
@@ -130,6 +143,7 @@
           <details>
             <summary>Dettagli e durata di {entry.name}</summary>
             {#if entry.description}<p class="reading-prose">{entry.description}</p>{/if}
+            {#if entry.magicallySuppressed}<p class="shell-hint">Contributi sospesi dalla soppressione magica.</p>{/if}
             {#if entry.concentration}<p class="shell-hint">Concentrazione</p>{/if}
             {#if entry.modifiers?.length}<p class="shell-hint">{entry.modifiers.map(describeEffectModifier).join(' · ')}</p>{/if}
             {#if entry.duration}<p class="shell-hint">{anchorNames[entry.duration.anchor]} ·
@@ -137,6 +151,9 @@
             </p>{/if}
             <div class="cb-actions">
               <button type="button" class="shell-button" onclick={() => open('correct', entry)}>Correggi</button>
+              {#if !participant.characterId && entry.suppressible && session.view?.active?.suppressionSources?.length}
+                <button type="button" class="shell-button" onclick={() => open('magicSuppression', entry)}>Soppressione magica</button>
+              {/if}
               {#if entry.duration?.status === 'suspended'}
                 <button type="button" class="shell-button shell-plain" disabled={session.view?.active?.phase !== 'running'} onclick={() => open('resumeEffect', entry)}>Riprendi conteggio</button>
               {:else}
@@ -165,7 +182,11 @@
       <p class="shell-hint">Lo stato del partecipante è cambiato mentre il comando era aperto.</p>
       <button type="button" class="shell-button" onclick={captureRevision}>Usa lo stato aggiornato</button>
     {/if}
-    {#if editing === 'apply' || editing === 'correct'}
+    {#if editing === 'magicSuppression'}
+      <SuppressionEditor characterId={participant.id} effect={initial} sources={suppressors} summon={!effect}
+        zones={participant.magicSuppressedSummon} busy={session.busy || session.uncertain || stale}
+        onapply={setSuppression} oncancel={close} />
+    {:else if editing === 'apply' || editing === 'correct'}
       {#if !participant.characterId}
         <label class="shell-field">Condizione
           <select bind:value={condition} disabled={session.busy || session.uncertain}>

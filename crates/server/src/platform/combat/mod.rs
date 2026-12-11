@@ -9,6 +9,7 @@ mod model;
 mod projection;
 mod rules;
 mod spell_effects;
+pub(in crate::platform) mod suppression;
 mod turns;
 
 use super::{Problem, Result, events, game, narrative_rolls, options, runtime_timing};
@@ -149,6 +150,16 @@ async fn load(
     id: Option<Uuid>,
     lock: bool,
 ) -> Result<Option<Stored>> {
+    load_inner(tx, campaign, id, lock, true).await
+}
+
+async fn load_inner(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Option<Uuid>,
+    lock: bool,
+    reconcile_suppression: bool,
+) -> Result<Option<Stored>> {
     const FIELDS: &str = "SELECT revision,session_id,definition_id,definition_revision,roll_id,state FROM grimoria.combat_encounters WHERE campaign_id=$1 AND ((id=$2) OR ($2 IS NULL AND ended_at IS NULL))";
     let query = if lock {
         format!("{FIELDS} FOR UPDATE")
@@ -183,6 +194,9 @@ async fn load(
         && stored.enc.phase != Phase::Concluded
     {
         spell_effects::reconcile(tx, campaign, stored).await?;
+        if reconcile_suppression {
+            suppression::reconcile(tx, campaign, stored).await?;
+        }
     }
     Ok(stored)
 }
@@ -199,6 +213,9 @@ pub(super) async fn attack_conditions(
         .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
         .ok_or_else(Problem::missing)?;
     let target = active.enc.participant(participant)?;
+    if !suppression::present(target) {
+        return Err(Problem::missing());
+    }
     if target["kind"] == "character" {
         return Err(Problem::bad(
             "Per un personaggio usa la scheda come bersaglio.",
@@ -318,6 +335,7 @@ async fn command(
             | "condition"
             | "remove"
             | "conclude"
+            | "magicSuppression"
     ) {
         game::concentration::lock(&mut tx, campaign).await?;
     }

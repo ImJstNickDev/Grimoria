@@ -97,6 +97,7 @@ pub(in crate::platform) fn casting_restrictions(state: &Value) -> Result<Casting
     let mut restrictions = CastingRestrictions::default();
     for rule in effects
         .iter()
+        .filter(|effect| !effect.suppressed())
         .filter_map(|effect| effect.lifecycle.as_ref()?.casting_restriction)
     {
         match rule.kind {
@@ -113,6 +114,7 @@ pub(in crate::platform) fn recovery_restrictions(state: &Value) -> Result<Recove
     let mut restrictions = RecoveryRestrictions::default();
     for rule in effects
         .iter()
+        .filter(|effect| !effect.suppressed())
         .filter_map(|effect| effect.lifecycle.as_ref()?.recovery_restriction)
     {
         match rule.kind {
@@ -265,6 +267,9 @@ pub(in crate::platform) fn armor_formulas(state: &Value) -> Vec<(Uuid, String, i
     effects
         .into_iter()
         .filter_map(|effect| {
+            if effect.suppressed() {
+                return None;
+            }
             let formula = effect.lifecycle?.armor_class?;
             if !counted.insert(effect.reference?) {
                 return None;
@@ -308,6 +313,7 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
     let mut dice: Vec<_> = effects
         .iter()
         .rev()
+        .filter(|effect| !effect.suppressed())
         .filter_map(|effect| {
             let dice = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
             let reference = effect.reference.as_ref()?;
@@ -328,7 +334,12 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
 }
 
 pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effect> {
-    let rule = previous.lifecycle.as_ref()?.on_end.as_ref()?;
+    let rule = (!previous.suppressed())
+        .then_some(previous)?
+        .lifecycle
+        .as_ref()?
+        .on_end
+        .as_ref()?;
     Some(Effect {
         id: Uuid::new_v4(),
         name: "Recupero dall’effetto".into(),
@@ -347,6 +358,8 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         restrict_movement_and_actions: true,
         forced_incapacitation: matches!(rule.kind, EndKind::IncapacitatedAndZeroSpeed),
         whole_target_inside: false,
+        suppressed_by: Default::default(),
+        suppression_source: false,
     })
 }
 
@@ -402,6 +415,9 @@ pub(super) async fn on_end(
 }
 
 pub(super) fn display_dice(effect: &Effect) -> Option<Value> {
+    if effect.suppressed() {
+        return None;
+    }
     let bonus = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
     Some(json!({"scopes":bonus.scopes,"count":bonus.count,"sides":bonus.sides,"sign":bonus.sign}))
 }

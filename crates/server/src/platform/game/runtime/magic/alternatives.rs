@@ -249,6 +249,13 @@ pub(super) async fn available(
         .collect::<Vec<_>>();
     let mut objects = Vec::new();
     for item in inventory.owned() {
+        if crate::platform::game::effects::suppression::item_suppressed(
+            &sheet.state,
+            item.id,
+            &item.definition,
+        )? {
+            continue;
+        }
         let Some(id) = item
             .definition
             .pointer("/mechanics/releaseId")

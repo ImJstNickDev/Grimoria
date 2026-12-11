@@ -34,7 +34,7 @@ impl Conditions {
             rules: effects.iter().filter_map(Effect::rule).collect(),
             restricted: effects
                 .iter()
-                .any(|effect| effect.restrict_movement_and_actions),
+                .any(|effect| !effect.suppressed() && effect.restrict_movement_and_actions),
         }
     }
 

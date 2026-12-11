@@ -83,6 +83,9 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
             if !visible {
                 continue;
             }
+            if !super::suppression::present(p) {
+                continue;
+            }
             let identity = own || p["visibility"]["identity"] == true;
             let name = if !identity {
                 json!("Creatura")
@@ -226,6 +229,8 @@ pub(super) async fn read(
                 p.as_object_mut().unwrap().extend(fields.clone());
             }
         }
+        let suppression_sources =
+            game::effects::suppression::source_views(tx, scope.campaign, scope.actor).await?;
         let mut log = history(tx, scope.campaign, s.enc.id, 0).await?;
         log.truncate(30);
         let legendary_ends: Vec<_> = if include_mechanics {
@@ -245,7 +250,7 @@ pub(super) async fn read(
                 json!({"id":window.id,"participantId":window.participant,"name":member.and_then(|m| m["name"].as_str())})
             });
         return Ok(
-            json!({"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll}),
+            json!({"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources}),
         );
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;

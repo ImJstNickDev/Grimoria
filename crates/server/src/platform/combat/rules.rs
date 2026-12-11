@@ -195,6 +195,9 @@ pub(super) async fn command(
             let input: HealthInput = decode(payload)?;
             let participant =
                 &mut participants[participant_index(participants, input.participant_id)?];
+            if !super::suppression::present(participant) {
+                return Err(Problem::conflict("La creatura è temporaneamente assente."));
+            }
             let operation = health::decode(input.operation)?;
             let mut outcome = health::apply(participant, &operation)?;
             if let Some(link) = &input.cast_result {
@@ -253,11 +256,15 @@ pub(super) async fn command(
             Ok(json!({"before":{"dead":was_dead,"hitPoints":before},
                 "after":{"dead":input.dead,"hitPoints":health::points(participant)?},"reason":reason}))
         }
+        "magicSuppression" => super::suppression::apply(tx, context, participants, payload).await,
         "resolveCreatureEffectSave" => {
             let input: CreatureEffectSaveInput = decode(payload)?;
             let participant =
                 &mut participants[participant_index(participants, input.participant_id)?];
-            if uid(participant, "characterId").is_some() || is_dead(participant) || !context.running
+            if uid(participant, "characterId").is_some()
+                || !super::suppression::present(participant)
+                || is_dead(participant)
+                || !context.running
             {
                 return Err(Problem::conflict(
                     "Il tiro della creatura non è disponibile.",
@@ -893,7 +900,9 @@ impl Mechanics {
             number(participant, "armorClass"),
             number(participant, "speedFeet"),
         )?;
-        let playable = !is_dead(participant) && number(participant, "hp").is_none_or(|hp| hp > 0);
+        let playable = super::suppression::present(participant)
+            && !is_dead(participant)
+            && number(participant, "hp").is_none_or(|hp| hp > 0);
         Ok(Self {
             effects,
             tags,

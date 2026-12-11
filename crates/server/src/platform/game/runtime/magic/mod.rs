@@ -810,6 +810,23 @@ async fn command(
                 }
                 _ => return Err(stale()),
             };
+            if status == "confirmed"
+                && matches!(row.status.as_str(), "prepared" | "delayed" | "casting")
+                && updated["option"]["concentration"] == true
+                && let Some(focus) = updated["concentrationAfter"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+            {
+                crate::platform::game::effects::suppression::activate_center(
+                    &mut tx,
+                    campaign,
+                    character,
+                    *intent_id,
+                    &row.selection.spell,
+                    focus,
+                )
+                .await?;
+            }
             // Capture existing wards once, when the projectiles are actually released.
             if matches!(status, "announced" | "confirmed")
                 && matches!(row.status.as_str(), "prepared" | "delayed" | "casting")

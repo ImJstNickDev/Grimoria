@@ -81,6 +81,9 @@ impl Effect {
     }
 
     pub(super) fn stack_key(&self) -> Option<StackKey> {
+        if self.suppressed() {
+            return None;
+        }
         if let Some(rule) = self.rule().filter(|rule| rule.applies_mechanics()) {
             return Some(StackKey::Qualified(rule));
         }
@@ -225,6 +228,8 @@ pub(in crate::platform) fn attach_activation(
         restrict_movement_and_actions: false,
         forced_incapacitation: false,
         whole_target_inside: false,
+        suppressed_by: Default::default(),
+        suppression_source: false,
     });
     state["effects"] = json!(effects);
     Ok(id)
@@ -265,7 +270,7 @@ pub(in crate::platform) fn activation_incapacitated(state: &Value) -> Result<boo
     Ok(incapacitated(&effects)
         || effects
             .iter()
-            .any(|effect| effect.restrict_movement_and_actions))
+            .any(|effect| !effect.suppressed() && effect.restrict_movement_and_actions))
 }
 
 fn incapacitated(effects: &[Effect]) -> bool {
@@ -323,24 +328,26 @@ pub(super) async fn hydrate(
         next.definition = old.definition.clone();
         next.source_release_id = old.source_release_id;
         next.lifecycle = old.lifecycle.clone();
+        next.suppression_source = old.suppression_source;
         next.restrict_movement_and_actions = old.restrict_movement_and_actions;
         next.forced_incapacitation = old.forced_incapacitation;
     } else {
         // A transcribed effect becomes operational on confirmation, possibly after its pack
         // has left the campaign lock. In that case the existing sheet pin selects the release.
         let pinned_character = previous.and(character);
-        let data: Option<(Option<Value>,Option<Value>)> = sqlx::query_as(
+        let data: Option<(Option<Value>,Option<Value>,bool)> = sqlx::query_as(
             "WITH source AS (
                 SELECT e.release_id, 1 AS priority FROM grimoria.campaign_catalog_entries e
                 WHERE e.campaign_id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
                 UNION ALL
                 SELECT p.release_id, 0 FROM grimoria.catalog_references p JOIN grimoria.catalog_releases r ON r.id=p.release_id
                 WHERE p.campaign_id=$1 AND p.character_id=$6 AND (r.pack_id,r.version,p.entry_id,p.revision)=($2,$3,$4,$5)
-            ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}' FROM source s JOIN grimoria.catalog_entry_details e
+            ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}', (e.entry#>'{data,magicSuppression}' IS NOT NULL) FROM source s JOIN grimoria.catalog_entry_details e
               ON e.release_id=s.release_id AND e.entry_id=$4 AND e.revision=$5 ORDER BY s.priority LIMIT 1")
             .bind(campaign).bind(&reference.pack_id).bind(&reference.pack_version).bind(&reference.entry_id)
             .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?;
-        if let Some((rules, effect)) = data {
+        if let Some((rules, effect, suppression_source)) = data {
+            next.suppression_source = suppression_source;
             next.definition = rules.map(applied_definition).transpose()?;
             next.lifecycle = effect.map(lifecycle::definition).transpose()?;
         }

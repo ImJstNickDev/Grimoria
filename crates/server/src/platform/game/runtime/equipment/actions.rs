@@ -275,6 +275,11 @@ async fn item_view(
         return Ok(Value::Null);
     }
     let attunes = attunement_required(&item.definition);
+    let magically_suppressed = crate::platform::game::effects::suppression::item_suppressed(
+        &sheet.state,
+        item.id,
+        &item.definition,
+    )?;
     let charges = !item.runtime["charges"].is_null()
         && visible(tx, campaign, actor, item, Field::Charges).await?;
     let rest = if attunes {
@@ -322,7 +327,8 @@ async fn item_view(
         "lastChargeResolution":if charges { charges::pending_view(item) } else { None },
         "chargesDisabled":charges && item.runtime["chargeDisabled"] == true,
         "chargeReconciliationRequired":reconciliation,
-        "canUse":eligible && !reconciliation && !blocked && (!attunes || item.runtime["attuned"] == true)
+        "magicallySuppressed":magically_suppressed,
+        "canUse":!magically_suppressed && eligible && !blocked && !reconciliation && (!attunes || item.runtime["attuned"] == true)
             && (charges && item.runtime["charges"]["current"].as_u64().unwrap_or_default()>0
                 || item.runtime["charges"].is_null() && is_consumable(&item.definition)),
         "healingRoll":healing_formula(&item.definition),
@@ -612,6 +618,15 @@ async fn use_item(
     healing_roll: Option<u32>,
     resource_id: Option<Uuid>,
 ) -> Result<(Value, Value)> {
+    if crate::platform::game::effects::suppression::item_suppressed(
+        &sheet.state,
+        item.id,
+        &item.definition,
+    )? {
+        return Err(Problem::conflict(
+            "Le proprietà magiche dell’oggetto sono soppresse.",
+        ));
+    }
     if attunement_required(&item.definition) && item.runtime["attuned"] != true {
         return Err(Problem::conflict(
             "Il personaggio deve essere in sintonia con questo oggetto.",

@@ -50,7 +50,7 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
         "SELECT participant_id FROM grimoria.magic_cast_creature_effects WHERE cast_id=$1 AND encounter_id=$2",
     ).bind(cast_id).bind(stored.enc.id).fetch_all(&mut **tx).await?;
     Ok(stored.enc.participants.iter().filter_map(|row| {
-        if row["kind"] == "character" { return None; }
+        if row["kind"] == "character" || !super::suppression::present(row) { return None; }
         let id = uid(row,"id")?;
         let presentation = uid(row,"presentationId").unwrap_or(id);
         if let Some(allowed) = &allowed {
@@ -85,7 +85,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
         .iter_mut()
         .find(|row| uid(row, "id") == Some(effect.participant) && row["kind"] != "character")
         .ok_or_else(Problem::missing)?;
-    if target["dead"] == true {
+    if target["dead"] == true || !super::suppression::present(target) {
         return Err(Problem::conflict(
             "La creatura non è un bersaglio disponibile.",
         ));

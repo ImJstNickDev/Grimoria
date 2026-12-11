@@ -330,6 +330,7 @@
     </p>{/if}
   {#if lastCharge}<p class="inv-notice">L’ultima carica richiede una risoluzione.</p>{/if}
   {#if gear?.chargesDisabled}<p class="inv-notice">La proprietà a cariche dell’esemplare è esaurita.</p>{/if}
+  {#if gear?.magicallySuppressed}<p class="inv-notice">Proprietà magiche sospese.</p>{/if}
   {#each gear?.warnings ?? [] as warning}<p class="inv-notice">{warning}</p>{/each}
   {#snippet actionButton(key: string, title: string)}
     <button

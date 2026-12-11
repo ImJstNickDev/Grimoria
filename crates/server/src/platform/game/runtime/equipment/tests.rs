@@ -128,6 +128,7 @@ fn alternate_armor_chooses_one_formula_and_preserves_a_shield_and_override() {
         {"id":Uuid::new_v4(),"reference":{"packId":"fixture.arcana","packVersion":"1.0.0","entryId":"spell.fixture.second","revision":1},
         "operational":true,"lifecycle":{"version":1,"armorClass":{"base":12,"ability":"dex","requiresUnarmored":true}}}]});
     let shield = CombatItem {
+        magically_suppressed: false,
         id: Uuid::new_v4(),
         canonical: true,
         definition: json!({"mechanics":{"kind":"shield","data":{"armorBonus":3}}}),
@@ -159,6 +160,7 @@ fn alternate_armor_chooses_one_formula_and_preserves_a_shield_and_override() {
 
 fn worn(definition: serde_json::Value, attuned: bool) -> CombatItem {
     CombatItem {
+        magically_suppressed: false,
         id: Uuid::new_v4(),
         canonical: true,
         definition,

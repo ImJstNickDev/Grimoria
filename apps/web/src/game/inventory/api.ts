@@ -83,6 +83,7 @@ export type Weapon = {
 export type Gear = {
   weapon?: Weapon;
   chargeReconciliationRequired?: boolean;
+  magicallySuppressed?: boolean;
   kind?: string;
   equipped?: boolean;
   attuned?: boolean;

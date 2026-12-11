@@ -32,6 +32,7 @@ mod conditions;
 mod declarative;
 pub(in crate::platform) mod exhaustion;
 mod lifecycle;
+pub(in crate::platform) mod suppression;
 use declarative::StackKey;
 pub(in crate::platform) use declarative::{
     activation_incapacitated, active_activations, attach_activation, end_activation,
@@ -347,10 +348,28 @@ struct Effect {
     forced_incapacitation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     whole_target_inside: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    suppressed_by: BTreeSet<Uuid>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    suppression_source: bool,
 }
 
 impl Effect {
+    fn suppressed(&self) -> bool {
+        !self.suppressed_by.is_empty()
+    }
+
+    fn modifiers(&self) -> impl Iterator<Item = Modifier> + '_ {
+        self.declared_modifiers
+            .iter()
+            .copied()
+            .filter(|_| !self.suppressed())
+    }
+
     fn rule(&self) -> Option<QualifiedRule> {
+        if self.suppressed() {
+            return None;
+        }
         if self.operational && self.forced_incapacitation {
             return Some(QualifiedRule::Incapacitated2024(Condition::Incapacitated));
         }
@@ -381,13 +400,15 @@ impl Effect {
     }
 
     fn ends_on_damage(&self) -> bool {
-        self.lifecycle
-            .as_ref()
-            .is_some_and(|definition| definition.end_on_damage)
+        !self.suppressed()
+            && self
+                .lifecycle
+                .as_ref()
+                .is_some_and(|definition| definition.end_on_damage)
     }
 
     fn area_consequences(&self) -> Option<lifecycle::AreaConsequences> {
-        self.whole_target_inside.then_some(())?;
+        (self.whole_target_inside && !self.suppressed()).then_some(())?;
         self.lifecycle.as_ref()?.area_consequences()
     }
 
@@ -444,9 +465,7 @@ impl Effect {
         let qualified = stackable || self.lifecycle.is_some() || self.restrict_movement_and_actions;
         let counted = key.is_some_and(|key| active_rules.insert(key));
         let modifiers = self
-            .declared_modifiers
-            .iter()
-            .copied()
+            .modifiers()
             .chain(
                 rule.filter(|_| counted)
                     .into_iter()
@@ -466,6 +485,7 @@ impl Effect {
             "modifiers":if hidden {vec![]} else {modifiers.collect::<Vec<_>>()},
             "qualified":qualified && !hidden,
             "qualifiedContributionSuppressed":stackable && !counted && !hidden,
+            "magicallySuppressed":self.suppressed(),
             "condition":(!hidden).then_some(rule.and_then(QualifiedRule::condition)).flatten(),
         });
         if let Some(duration) = &self.duration {
@@ -499,8 +519,9 @@ impl Effect {
             "id": self.id,
             "name": self.reference.is_none().then_some(&self.name),
             "concentration": self.concentration,
+            "magicallySuppressed": self.suppressed(),
             "modifiers": if self.reference.is_none() {
-                self.declared_modifiers.iter().copied()
+                self.modifiers()
                     .chain(self.rule().into_iter().flat_map(QualifiedRule::modifiers).copied()).collect::<Vec<_>>()
             } else { Vec::new() },
             "duration":self.duration.as_ref().map(|duration| duration.view(false)),
@@ -520,6 +541,10 @@ pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
         obj.remove("definition");
         obj.remove("lifecycle");
         obj.remove("sourceReleaseId");
+        obj.remove("suppressionSource");
+        if obj.remove("suppressedBy").is_some() {
+            obj.insert("magicallySuppressed".into(), json!(true));
+        }
         if obj.remove("concentrationId").is_some() {
             obj.insert("dependsOnConcentration".into(), json!(true));
         }
@@ -532,6 +557,9 @@ pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
 }
 
 pub(in crate::platform) fn redact_turn_anchors(state: &mut Value) {
+    if let Some(state) = state.as_object_mut() {
+        state.remove("magicSuppression");
+    }
     if let Some(effects) = state.get_mut("effects").and_then(Value::as_array_mut) {
         for effect in effects {
             redact_turn_anchor(effect);
@@ -543,18 +571,13 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
     Ok(decode_effects(effects)?
         .iter()
         .flat_map(|effect| {
-            effect
-                .declared_modifiers
-                .iter()
-                .copied()
-                .chain(effect.area_defense())
-                .chain(
-                    effect
-                        .rule()
-                        .into_iter()
-                        .flat_map(QualifiedRule::modifiers)
-                        .copied(),
-                )
+            effect.modifiers().chain(effect.area_defense()).chain(
+                effect
+                    .rule()
+                    .into_iter()
+                    .flat_map(QualifiedRule::modifiers)
+                    .copied(),
+            )
         })
         .filter_map(Modifier::damage_defense)
         .collect())
@@ -563,6 +586,7 @@ pub(in crate::platform) fn damage_defenses(effects: Option<&Value>) -> Result<Ve
 pub(in crate::platform) fn prevents_healing(effects: Option<&Value>) -> Result<bool> {
     Ok(decode_effects(effects)?.iter().any(|effect| {
         effect.operational
+            && !effect.suppressed()
             && effect
                 .lifecycle
                 .as_ref()
@@ -709,9 +733,7 @@ pub(in crate::platform) fn apply_statistics(
         for (effect, (rule, rows)) in effects.iter().zip(&evaluated) {
             let pin = effect.visible_reference(pins);
             let adjustments = effect
-                .declared_modifiers
-                .iter()
-                .copied()
+                .modifiers()
                 .chain(
                     rule.iter()
                         .copied()
@@ -726,8 +748,10 @@ pub(in crate::platform) fn apply_statistics(
                         .and_then(|(_, exhaustion)| exhaustion.adjust(key)),
                 )
                 .chain(
-                    (effect.restrict_movement_and_actions && key.starts_with("movement."))
-                        .then_some((ModifierOperation::Maximum, 0.0)),
+                    (!effect.suppressed()
+                        && effect.restrict_movement_and_actions
+                        && key.starts_with("movement."))
+                    .then_some((ModifierOperation::Maximum, 0.0)),
                 );
             for (operation, amount) in adjustments {
                 let change = Contribution {
@@ -876,7 +900,7 @@ async fn view(
         && concentration_id.is_some()
         && crate::platform::options::module_available_tx(&mut tx, campaign, "rtdungeon").await?;
     let mut active_rules = BTreeSet::new();
-    let response = json!({
+    let mut response = json!({
         "revision":sheet.revision,
         "membershipEpoch":actor.membership_epoch,
         "sessionId":session_id,
@@ -885,6 +909,8 @@ async fn view(
         "canResolveExhaustion":actor.is_dm && exhaustion::active(&effects).is_some_and(|value|value.has_locked_cause()),
         "concentration":concentration,
         "concentrationTargets":concentration_targets,
+        "magicBlocked":suppression::blocks_casting(&sheet.state)?,
+        "magicActionBlocked":suppression::blocks_magic_action(&sheet.state)?,
         "exhaustionSources":exhaustion_sources,
         "effects":effects.iter().map(|effect| {
             let mut view = effect.view(&references, &mut active_rules, false);
@@ -893,7 +919,11 @@ async fn view(
             {
                 view["wholeTargetInside"] = json!(effect.whole_target_inside);
             }
-            if actor.is_dm && let Some(save) = effect.lifecycle.as_ref().and_then(|rule| rule.end_on_save) {
+            if actor.is_dm {
+                view["suppressible"] = json!(effect.operational && effect.exhaustion.is_none() && !effect.suppression_source);
+                view["suppressingSources"] = json!(effect.suppressed_by);
+            }
+            if actor.is_dm && !effect.suppressed() && let Some(save) = effect.lifecycle.as_ref().and_then(|rule| rule.end_on_save) {
                 view["endOnSave"] = json!(save);
                 let window = turn_saves.as_ref().and_then(|windows| windows.iter()
                     .find_map(|(id, window)| (*id == effect.id).then_some(*window)));
@@ -911,6 +941,25 @@ async fn view(
             view
         }).collect::<Vec<_>>(),
     });
+    if actor.is_dm && sheet.playable {
+        let sources = suppression::source_views(&mut tx, campaign, &actor).await?;
+        if !sources.is_empty() {
+            let presence = suppression::Presence::read(&sheet.state)?;
+            let mut items = Vec::new();
+            for item in super::inventory::items(&mut tx, campaign, character).await? {
+                if suppression::magical_item(&item.definition) {
+                    let item_view =
+                        super::inventory::view_item(&mut tx, campaign, &actor, &item).await?;
+                    items.push(json!({"id":item.id, "name":item_view["name"],
+                        "sources":presence.items.get(&item.id)}));
+                }
+            }
+            response["suppressionSources"] = json!(sources);
+            response["suppressingZones"] =
+                json!(presence.character.into_keys().collect::<Vec<_>>());
+            response["suppressibleItems"] = json!(items);
+        }
+    }
     tx.commit().await?;
     Ok(Json(response))
 }
@@ -988,6 +1037,8 @@ impl EffectInput {
             restrict_movement_and_actions: false,
             forced_incapacitation: false,
             whole_target_inside: self.whole_target_inside.unwrap_or_default(),
+            suppressed_by: BTreeSet::new(),
+            suppression_source: false,
         })
     }
 }
@@ -1009,6 +1060,11 @@ enum Operation {
     },
     End {
         effect_id: Uuid,
+    },
+    SetSuppression {
+        source_id: Uuid,
+        target: suppression::Target,
+        enabled: bool,
     },
     RecordExhaustionCause {
         effect_id: Option<Uuid>,
@@ -1281,6 +1337,7 @@ async fn command(
         return Ok(Json(outcome));
     }
     let mut effects = decode_effects(sheet.state.get("effects"))?;
+    let mut suppression_presence = None;
     let attribution = match &input.operation {
         Operation::RecordExhaustionCause {
             exposure, total, ..
@@ -1329,6 +1386,12 @@ async fn command(
                 &mut effect,
             )
             .await?;
+            if current.suppressed() && effect.reference != current.reference {
+                return Err(Problem::conflict(
+                    "Rimuovi la soppressione prima di sostituire la fonte dell’effetto.",
+                ));
+            }
+            effect.suppressed_by = current.suppressed_by.clone();
             let previous = std::mem::replace(current, effect.clone());
             ("character.effect_corrected", Some(previous), Some(effect))
         }
@@ -1338,6 +1401,87 @@ async fn command(
                 .position(|row| row.id == effect_id)
                 .ok_or_else(Problem::missing)?;
             ("character.effect_ended", Some(effects.remove(index)), None)
+        }
+        Operation::SetSuppression {
+            source_id,
+            target,
+            enabled,
+        } => {
+            let source = suppression::source(&mut tx, campaign, &actor, source_id).await?;
+            let mut presence = suppression::Presence::read(&sheet.state)?;
+            let (changed, previous, next) = match target {
+                suppression::Target::Character => {
+                    if source.caster == character {
+                        return Err(Problem::bad(
+                            "Il lanciatore occupa il centro della propria zona.",
+                        ));
+                    }
+                    let changed = if enabled {
+                        presence
+                            .character
+                            .insert(source.id, source.profile.0)
+                            .is_none()
+                    } else {
+                        presence.character.remove(&source.id).is_some()
+                    };
+                    // Exiting the zone also lifts any particular intersections on this recipient.
+                    let released = if enabled {
+                        false
+                    } else {
+                        effects.iter_mut().fold(false, |released, effect| {
+                            effect.suppressed_by.remove(&source.id) || released
+                        })
+                    };
+                    let item_released = !enabled
+                        && presence
+                            .items
+                            .values()
+                            .any(|links| links.contains(&source.id));
+                    if !enabled {
+                        presence.remove(source.id);
+                    }
+                    (changed || released || item_released, None, None)
+                }
+                suppression::Target::Item { item_id } => {
+                    if enabled
+                        && !super::inventory::items(&mut tx, campaign, character)
+                            .await?
+                            .iter()
+                            .any(|item| {
+                                item.id == item_id && suppression::magical_item(&item.definition)
+                            })
+                    {
+                        return Err(Problem::missing());
+                    }
+                    let links = presence.items.entry(item_id).or_default();
+                    let changed = suppression::update_links(links, source.id, enabled);
+                    if links.is_empty() {
+                        presence.items.remove(&item_id);
+                    }
+                    (changed, None, None)
+                }
+                suppression::Target::Effect {
+                    effect_id,
+                    origin,
+                    intersection,
+                } => {
+                    let target = effects
+                        .iter_mut()
+                        .find(|row| row.id == effect_id)
+                        .ok_or_else(Problem::missing)?;
+                    let previous = target.clone();
+                    let changed =
+                        suppression::set_effect(target, &source, origin, intersection, enabled)?;
+                    (changed, Some(previous), Some(target.clone()))
+                }
+            };
+            if !changed {
+                return Err(Problem::conflict(
+                    "La posizione attestata coincide con quella già registrata.",
+                ));
+            }
+            suppression_presence = Some(presence);
+            ("character.effect_suppression_changed", previous, next)
         }
         Operation::RecordExhaustionCause {
             effect_id,
@@ -1389,7 +1533,9 @@ async fn command(
             "Correggi l’effetto di Esaurimento già presente.",
         ));
     }
-    if let Some(next) = &next {
+    if suppression_presence.is_none()
+        && let Some(next) = &next
+    {
         if next.whole_target_inside && next.area_consequences().is_none() {
             return Err(Problem::bad(
                 "La fonte non definisce conseguenze per un bersaglio interamente nell’area.",
@@ -1432,7 +1578,11 @@ async fn command(
         false,
     )
     .await?;
+    let presence_changed = suppression_presence.is_some();
     let mut state = sheet.state;
+    if let Some(presence) = suppression_presence {
+        presence.store(&mut state);
+    }
     state["effects"] = json!(effects);
     let had_exhaustion = previous
         .as_ref()
@@ -1546,6 +1696,9 @@ async fn command(
         "character.sheet_changed",
     )
     .await?;
+    if presence_changed {
+        changed_for_character(&mut tx, campaign, sheet.account_id, "inventory.changed").await?;
+    }
     tx.commit().await?;
     Ok(Json(outcome))
 }
@@ -1562,8 +1715,11 @@ pub(super) async fn remove_concentration_dependents(
 ) -> Result<Vec<(Uuid, Uuid, bool)>> {
     let affected: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
         "SELECT character_id,account_id,state FROM grimoria.character_sheets
-         WHERE campaign_id=$1 AND state->'effects' @>
-               jsonb_build_array(jsonb_build_object('concentrationId',$2::text))
+         WHERE campaign_id=$1 AND (
+             state->'effects' @> jsonb_build_array(jsonb_build_object('concentrationId',$2::text))
+             OR state->'effects' @> jsonb_build_array(jsonb_build_object('suppressedBy',jsonb_build_array($2::text)))
+             OR state#>'{magicSuppression,character}' ? $2::text
+             OR EXISTS (SELECT FROM jsonb_each(COALESCE(state#>'{magicSuppression,items}','{}')) i WHERE i.value ? $2::text))
          ORDER BY character_id FOR UPDATE",
     )
     .bind(campaign)
@@ -1584,6 +1740,23 @@ pub(super) async fn remove_concentration_dependents(
             at_start,
         )
         .await?;
+        let mut presence = suppression::Presence::read(&state)?;
+        let gear_affected = presence.character.contains_key(&id)
+            || presence.items.values().any(|links| links.contains(&id));
+        presence.remove(id);
+        presence.store(&mut state);
+        let mut reenabled_incapacitation = false;
+        for effect in &mut effects {
+            if effect.suppressed_by.remove(&id) {
+                reenabled_incapacitation |= effect
+                    .rule()
+                    .and_then(QualifiedRule::condition)
+                    .is_some_and(Condition::prevents_actions);
+            }
+        }
+        if gear_affected {
+            changed_for_character(tx, campaign, owner, "inventory.changed").await?;
+        }
         state["effects"] = json!(effects);
         sqlx::query(
             "UPDATE grimoria.character_sheets
@@ -1596,7 +1769,11 @@ pub(super) async fn remove_concentration_dependents(
         .bind(i32::from(character != caster || bump_caster))
         .execute(&mut **tx)
         .await?;
-        modified.push((character, owner, breaks_concentration));
+        modified.push((
+            character,
+            owner,
+            breaks_concentration || reenabled_incapacitation,
+        ));
     }
     Ok(modified)
 }
@@ -1666,17 +1843,19 @@ pub(in crate::platform) struct CatalogEffect<'a> {
 }
 
 async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effect> {
-    let (data, lifecycle_data): (Option<Value>,Option<Value>) = sqlx::query_as(
-        "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}' FROM grimoria.catalog_entry_details e
+    let (data, lifecycle_data, suppression_source): (Option<Value>, Option<Value>, bool) =
+        sqlx::query_as(
+            "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}',
+            (e.entry#>'{data,magicSuppression}' IS NOT NULL) FROM grimoria.catalog_entry_details e
          WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
-    )
-    .bind(entry.release)
-    .bind(&entry.source.pack_id)
-    .bind(&entry.source.pack_version)
-    .bind(&entry.source.entry_id)
-    .bind(entry.source.revision)
-    .fetch_one(&mut **tx)
-    .await?;
+        )
+        .bind(entry.release)
+        .bind(&entry.source.pack_id)
+        .bind(&entry.source.pack_version)
+        .bind(&entry.source.entry_id)
+        .bind(entry.source.revision)
+        .fetch_one(&mut **tx)
+        .await?;
     let definition = data.map(declarative::applied_definition).transpose()?;
     let lifecycle = lifecycle_data.map(lifecycle::definition).transpose()?;
     let effect = Effect {
@@ -1697,6 +1876,8 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effec
         restrict_movement_and_actions: false,
         forced_incapacitation: false,
         whole_target_inside: entry.whole_target_inside,
+        suppressed_by: BTreeSet::new(),
+        suppression_source,
     };
     if effect.whole_target_inside && effect.area_consequences().is_none() {
         return Err(Problem::bad(

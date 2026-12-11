@@ -1,0 +1,180 @@
+//! Suppressed creature records keep their identity, placement and turn clocks.
+
+use std::collections::BTreeSet;
+
+use super::{model::uid, *};
+use crate::platform::game::effects::{combat::Effects, suppression as magic};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Edit {
+    participant_id: Uuid,
+    source_id: Uuid,
+    target: Target,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Target {
+    Effect {
+        effect_id: Uuid,
+        origin: Option<magic::Origin>,
+        #[serde(default)]
+        intersection: magic::Intersection,
+    },
+    Summon,
+}
+
+pub(super) fn present(participant: &Value) -> bool {
+    participant["magicSuppressedSummon"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+}
+
+pub(super) async fn apply(
+    tx: &mut Tx<'_>,
+    context: &rules::Context<'_>,
+    participants: &mut [Value],
+    payload: Value,
+) -> Result<Value> {
+    let edit: Edit = serde_json::from_value(payload)
+        .map_err(|_| Problem::bad("Comando di soppressione non valido."))?;
+    let source = magic::source(tx, context.campaign, context.actor, edit.source_id).await?;
+    let participant = participants
+        .iter_mut()
+        .find(|row| uid(row, "id") == Some(edit.participant_id) && row["kind"] != "character")
+        .ok_or_else(Problem::missing)?;
+    let target_id = match edit.target {
+        Target::Effect {
+            effect_id,
+            origin,
+            intersection,
+        } => {
+            let mut effects = Effects::read(participant.get("ruleEffects"))?;
+            if !effects.set_suppression(effect_id, &source, origin, intersection, edit.enabled)? {
+                return Err(already());
+            }
+            participant["ruleEffects"] = effects.value();
+            Some(effect_id)
+        }
+        Target::Summon => {
+            if participant["summonId"].is_null() {
+                return Err(Problem::bad(
+                    "Il partecipante non è un’evocazione registrata.",
+                ));
+            }
+            if edit.enabled && !source.profile.suppresses_summons {
+                return Err(Problem::conflict(
+                    "Questa fonte non sospende la presenza dell’evocazione.",
+                ));
+            }
+            let mut links = summon_links(participant)?;
+            if !magic::update_links(&mut links, source.id, edit.enabled) {
+                return Err(already());
+            }
+            store_summon_links(participant, links);
+            None
+        }
+    };
+    rules::advance_action_revision(participant)?;
+    Ok(
+        json!({"participantId":edit.participant_id,"effectId":target_id,"sourceId":source.id,
+        "enabled":edit.enabled,"_dmDetails":true}),
+    )
+}
+
+fn already() -> Problem {
+    Problem::conflict("La posizione attestata coincide con quella già registrata.")
+}
+
+fn summon_links(participant: &Value) -> Result<BTreeSet<Uuid>> {
+    participant.get("magicSuppressedSummon").map_or_else(
+        || Ok(BTreeSet::new()),
+        |raw| serde_json::from_value(raw.clone()).map_err(|_| Problem::internal()),
+    )
+}
+
+fn store_summon_links(participant: &mut Value, links: BTreeSet<Uuid>) {
+    if links.is_empty() {
+        if let Some(fields) = participant.as_object_mut() {
+            fields.remove("magicSuppressedSummon");
+        }
+    } else {
+        participant["magicSuppressedSummon"] = json!(links);
+    }
+}
+
+pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stored) -> Result<()> {
+    let mut ids = BTreeSet::new();
+    for participant in &stored.enc.participants {
+        ids.extend(summon_links(participant)?);
+        if let Some(raw) = participant.get("ruleEffects") {
+            ids.extend(Effects::read(Some(raw))?.suppressors());
+        }
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let active: BTreeSet<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM grimoria.character_concentrations
+         WHERE campaign_id=$1 AND id=ANY($2) AND ended_at IS NULL",
+    )
+    .bind(campaign)
+    .bind(ids.iter().copied().collect::<Vec<_>>())
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    for id in ids.difference(&active) {
+        release(stored, *id)?;
+    }
+    Ok(())
+}
+
+fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
+    let mut any = false;
+    for participant in &mut stored.enc.participants {
+        let mut summon = summon_links(participant)?;
+        let mut changed = summon.remove(&id);
+        if changed {
+            store_summon_links(participant, summon);
+        }
+        if let Some(raw) = participant.get("ruleEffects") {
+            let mut effects = Effects::read(Some(raw))?;
+            if effects.release_suppression(id) {
+                participant["ruleEffects"] = effects.value();
+                changed = true;
+            }
+        }
+        if changed {
+            rules::advance_action_revision(participant)?;
+            any = true;
+        }
+    }
+    if any {
+        stored.revision = stored
+            .revision
+            .checked_add(1)
+            .ok_or_else(Problem::internal)?;
+    }
+    Ok(any)
+}
+
+pub(in crate::platform) async fn retire(tx: &mut Tx<'_>, campaign: Uuid, id: Uuid) -> Result<()> {
+    // Do not write to the encounter from a sheet transaction. The usual
+    // encounter read and its next write reconcile against concentration.
+    if let Some(before) = super::load_inner(tx, campaign, None, false, false).await? {
+        let mut after = before.clone();
+        if release(&mut after, id)? {
+            return projection::notify(tx, campaign, Some(&before), Some(&after)).await;
+        }
+        return events::changed_for_dms(tx, campaign, "combat.changed").await;
+    }
+    Ok(())
+}

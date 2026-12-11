@@ -40,6 +40,13 @@ pub(super) async fn evaluate(
         .find(|r| r.matches(selection))
         .ok_or_else(|| Problem::conflict("La fonte non concede questa modalità di lancio."))?;
     let mut missing = Vec::new();
+    if opts.data.get("magicSuppression").is_some()
+        && (!option.concentration || option.duration["kind"] != "timed")
+    {
+        return Err(Problem::conflict(
+            "La fonte di soppressione richiede una concentrazione con durata.",
+        ));
+    }
     if option.mode == Mode::DmException {
         if !actor.is_dm {
             return Err(Problem::forbidden());
@@ -61,6 +68,9 @@ pub(super) async fn evaluate(
     }
     if !option.available {
         missing.push("Risorsa insufficiente.");
+    }
+    if crate::platform::game::effects::suppression::blocks_casting(&sheet.state)? {
+        missing.push("Una zona di soppressione magica impedisce il lancio.");
     }
     if crate::platform::game::effects::activation_incapacitated(&sheet.state)?
         || sheet

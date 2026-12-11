@@ -211,6 +211,7 @@ pub(super) async fn apply(
         "creatureHp"
         | "creatureLife"
         | "condition"
+        | "magicSuppression"
         | "economy"
         | "configureEconomy"
         | "anchorEffect"

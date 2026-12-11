@@ -234,6 +234,22 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             previous = at;
         }
     }
+    if kind == "spell"
+        && data.get("magicSuppression").is_some()
+        && (data["concentration"] != true
+            || data["duration"]["kind"] != "timed"
+            || data["castDurationSteps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|step| step["concentration"] != true || step["duration"]["kind"] != "timed"))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/magicSuppression"),
+            "missing_timed_concentration",
+            "Una fonte di soppressione richiede una concentrazione con durata per ogni cerchia.",
+        )];
+    }
     if let Some(formula) = data.get("castFormula") {
         let validated = serde_json::from_value::<crate::magic::Formula>(formula.clone())
             .map_err(|_| "Formula del tiro fisico non valida.")

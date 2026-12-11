@@ -1,3 +1,4 @@
+import type { SuppressionSource } from '../game/effects-api';
 import type { DeclaredEffectModifier } from '../game/effects-api';
 import type { Defense, RuleMode } from '../game/hp-model';
 import type { EntryRef } from '../builder/api';
@@ -59,6 +60,9 @@ export type CombatEffect = {
   modifiers: DeclaredEffectModifier[];
   condition?: string;
   duration?: EffectDuration;
+  magicallySuppressed?: boolean;
+  suppressible?: boolean;
+  suppressingSources?: string[];
 };
 export type EconomyPool = {
   id: string;
@@ -113,6 +117,8 @@ export type CombatParticipant = {
   effects?: CombatEffect[];
   effectSaves?: CreatureEffectSave[];
   creatureActions?: CreatureActionView;
+  summonId?: string;
+  magicSuppressedSummon?: string[];
   economy?: Economy;
   hpRules?: { mode: RuleMode; defenses: Defense[] };
 };
@@ -139,6 +145,7 @@ export type Encounter = {
   rollId?: string | null;
   legendaryEnds?: { id: string; name: string }[];
   legendaryWindow?: { id: string; participantId: string; name?: string } | null;
+  suppressionSources?: SuppressionSource[];
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

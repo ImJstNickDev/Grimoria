@@ -56,6 +56,34 @@ impl Effects {
         Ok(Self(decode_effects(value)?))
     }
 
+    pub(in crate::platform) fn suppressors(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.0
+            .iter()
+            .flat_map(|effect| effect.suppressed_by.iter().copied())
+    }
+
+    pub(in crate::platform) fn release_suppression(&mut self, source: Uuid) -> bool {
+        self.0.iter_mut().fold(false, |released, effect| {
+            effect.suppressed_by.remove(&source) || released
+        })
+    }
+
+    pub(in crate::platform) fn set_suppression(
+        &mut self,
+        id: Uuid,
+        source: &suppression::Source,
+        origin: Option<suppression::Origin>,
+        intersection: suppression::Intersection,
+        enabled: bool,
+    ) -> Result<bool> {
+        let effect = self
+            .0
+            .iter_mut()
+            .find(|row| row.id == id)
+            .ok_or_else(Problem::missing)?;
+        suppression::set_effect(effect, source, origin, intersection, enabled)
+    }
+
     pub(crate) fn value(&self) -> Value {
         json!(self.0)
     }
@@ -167,7 +195,7 @@ impl Effects {
         if self
             .0
             .iter()
-            .any(|effect| effect.restrict_movement_and_actions)
+            .any(|effect| !effect.suppressed() && effect.restrict_movement_and_actions)
         {
             tags.no_actions = true;
             tags.no_movement = true;
@@ -303,12 +331,25 @@ impl Effects {
         let mut rules = BTreeSet::new();
         self.0
             .iter()
-            .map(|row| row.view(pins, &mut rules, dm))
+            .map(|row| {
+                let mut view = row.view(pins, &mut rules, dm);
+                if dm {
+                    view["suppressible"] = json!(
+                        row.operational && row.exhaustion.is_none() && !row.suppression_source
+                    );
+                    view["suppressingSources"] = json!(row.suppressed_by);
+                }
+                view
+            })
             .collect()
     }
 
     pub(crate) fn names(&self) -> Vec<String> {
-        self.0.iter().map(|row| row.title(None)).collect()
+        self.0
+            .iter()
+            .filter(|row| !row.suppressed())
+            .map(|row| row.title(None))
+            .collect()
     }
 
     pub(crate) fn edit(&mut self, edit: Edit) -> Result<Change> {
@@ -340,6 +381,12 @@ impl Effects {
                     ));
                 }
                 after.duration = current.duration.clone();
+                if current.suppressed() && after.reference != current.reference {
+                    return Err(Problem::conflict(
+                        "Rimuovi la soppressione prima di sostituire la fonte dell’effetto.",
+                    ));
+                }
+                after.suppressed_by = current.suppressed_by.clone();
                 after.concentration_id = current.concentration_id;
                 after.concentration |= after.concentration_id.is_some();
                 *current = after;
@@ -416,6 +463,7 @@ impl Effects {
             applied.definition = next.definition.clone();
             applied.source_release_id = next.source_release_id;
             applied.lifecycle = next.lifecycle.clone();
+            applied.suppression_source = next.suppression_source;
             applied.restrict_movement_and_actions = next.restrict_movement_and_actions;
             applied.forced_incapacitation = next.forced_incapacitation;
         }
@@ -513,7 +561,10 @@ pub(in crate::platform) struct EffectSave {
 
 impl Effects {
     pub(in crate::platform) fn save_for(&self, id: Uuid) -> Option<EffectSave> {
-        let effect = self.0.iter().find(|effect| effect.id == id)?;
+        let effect = self
+            .0
+            .iter()
+            .find(|effect| effect.id == id && !effect.suppressed())?;
         Some(EffectSave {
             effect_id: id,
             reference: effect.reference.clone()?,

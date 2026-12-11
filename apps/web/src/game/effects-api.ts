@@ -38,6 +38,9 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   declaredModifiers: DeclaredEffectModifier[];
   qualified: boolean;
   qualifiedContributionSuppressed: boolean;
+  magicallySuppressed?: boolean;
+  suppressible?: boolean;
+  suppressingSources?: string[];
   duration?: EffectDuration;
   dependsOnConcentration?: boolean;
   edition?: '2014' | '2024';
@@ -49,11 +52,20 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
 export type Concentration = {id: string; title: string; reference?: EntryRef; edition: '2014' | '2024'; canEnd: boolean; duration?: EffectDuration};
 export type ConcentrationTarget = {id: string; title: string; characterId: string; characterName: string};
 export type ExhaustionSource = {reference: EntryRef; title: string; edition: '2014' | '2024'};
+export type SuppressionOrigin = 'ordinarySpell' | 'artifactOrDeitySpell' | 'ordinaryMagic' | 'artifactOrDeityMagic';
+export type SuppressionIntersection = 'ongoing' | 'area';
+export type SuppressionSource = {id: string; casterId: string; casterName: string; title: string; suppressesSummons: boolean};
+export type SuppressionItem = {id: string; name: string | null; sources: string[] | null};
+export type SuppressionTarget = {kind: 'character' | 'summon'} | {kind: 'item'; itemId: string}
+  | {kind: 'effect'; effectId: string; origin?: SuppressionOrigin; intersection?: SuppressionIntersection};
+export type SetSuppression = {kind: 'setSuppression'; sourceId: string; target: SuppressionTarget; enabled: boolean};
 export type EffectView = HitPointContext & {
   canManage: boolean; effects: RuntimeEffect[]; concentration?: Concentration | null;
   canRequestConcentrationCheck?: boolean;
   canResolveExhaustion?: boolean;
   concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
+  magicBlocked?: boolean; magicActionBlocked?: boolean;
+  suppressionSources?: SuppressionSource[]; suppressingZones?: string[]; suppressibleItems?: SuppressionItem[];
 };
 export type EffectOperation =
   | {kind: 'apply'; effect: EffectInput}
@@ -62,7 +74,8 @@ export type EffectOperation =
   | {kind: 'endConcentration' | 'resumeConcentration'; concentrationId: string}
   | {kind: 'recordExhaustionCause'; effectId?: string; reference?: EntryRef; exposure: ExhaustionExposure; total?: number}
   | {kind: 'resolveExhaustionCause'; effectId: string; cause: ExhaustionCause}
-  | {kind: 'requestConcentrationCheck'; concentrationId: string; dc: number; circumstance: string};
+  | {kind: 'requestConcentrationCheck'; concentrationId: string; dc: number; circumstance: string}
+  | SetSuppression;
 
 const path = (campaignId: string, characterId: string) =>
   `${campaignPath(campaignId)}/characters/${encodeURIComponent(characterId)}/effects`;

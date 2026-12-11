@@ -56,6 +56,7 @@ pub(in crate::platform) struct CombatItem {
     pub(in crate::platform::game::runtime) definition: Value,
     pub(in crate::platform::game::runtime) equipped: bool,
     pub(super) attuned: bool,
+    pub(in crate::platform::game::runtime) magically_suppressed: bool,
     pub(in crate::platform::game::runtime) visible: bool,
     pub(in crate::platform::game::runtime) visible_reference: bool,
     pub(in crate::platform::game::runtime) name: String,
@@ -71,7 +72,9 @@ impl CombatItem {
     }
 
     pub(in crate::platform::game::runtime) fn active(&self) -> bool {
-        self.equipped && (!attunement_required(&self.definition) || self.attuned)
+        self.equipped
+            && !self.magically_suppressed
+            && (!attunement_required(&self.definition) || self.attuned)
     }
 
     pub(in crate::platform::game::runtime) fn reference(&self) -> Option<EntryRef> {
@@ -133,6 +136,11 @@ pub(in crate::platform) async fn combat_items(
             name,
             definition,
             equipped: item.runtime["equipped"] == true,
+            magically_suppressed: crate::platform::game::effects::suppression::item_suppressed(
+                state,
+                item.id,
+                &item.definition,
+            )?,
             attuned: item.runtime["attuned"] == true
                 && super::attunement::meets_stored_requirement(tx, campaign, actor, item).await?,
             visible,
@@ -169,6 +177,11 @@ pub(in crate::platform) async fn combat_items(
                 .any(|pin| super::super::resources::same_reference(pin, &reference));
             owned.push(CombatItem {
                 id: seed::legacy_id(character, index, item),
+                magically_suppressed: crate::platform::game::effects::suppression::item_suppressed(
+                    state,
+                    seed::legacy_id(character, index, item),
+                    &definition,
+                )?,
                 canonical: false,
                 name: name.clone(),
                 definition,

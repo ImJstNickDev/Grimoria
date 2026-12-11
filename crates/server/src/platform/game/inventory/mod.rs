@@ -482,6 +482,13 @@ impl<'a> Mutation<'a> {
         before: Value,
         mut after: Value,
     ) -> Result<()> {
+        super::effects::suppression::retain_owned_items(
+            tx,
+            self.campaign,
+            sheet.id,
+            &mut sheet.state,
+        )
+        .await?;
         let abilities_ended = super::runtime::activation::end_on_equipment_change(
             tx,
             self.campaign,

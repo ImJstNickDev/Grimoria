@@ -10,6 +10,7 @@
   import EffectEditor from './EffectEditor.svelte';
   import EffectHud from './EffectHud.svelte';
   import EffectSource from './EffectSource.svelte';
+  import SuppressionEditor from './SuppressionEditor.svelte';
   import ExhaustionCauseEditor from './ExhaustionCauseEditor.svelte';
   import { companionEffect, effectDurationLabel, exhaustionCauseKeys, exhaustionCauseLabels } from './effect-model';
 
@@ -29,7 +30,7 @@
   let circumstance = $state('');
   type EditAction = {
     kind: 'apply' | 'correct' | 'end' | 'endConcentration' | 'resumeConcentration' | 'requestSave' | 'requestConcentrationCheck'
-      | 'recordExhaustionCause' | 'resolveExhaustionCause';
+      | 'recordExhaustionCause' | 'resolveExhaustionCause' | 'setSuppression';
     context: EffectView; effect?: RuntimeEffect;
     retry?: {key: string; id: string};
   };
@@ -127,6 +128,7 @@
       if (operation.kind === 'requestConcentrationCheck') feedback = 'Tiro ambientale inviato su RTDungeon.';
       if (operation.kind === 'recordExhaustionCause') feedback = 'Circostanza registrata.';
       if (operation.kind === 'resolveExhaustionCause') feedback = 'Risoluzione della causa registrata.';
+      if (operation.kind === 'setSuppression') feedback = 'Soppressione aggiornata.';
       onUpdate();
       await refresh();
       await finish();
@@ -186,6 +188,7 @@
     {@const causeKeys = exhaustionCauseKeys.filter(key => (causes?.[key]?.levels ?? 0) > 0)}
     {@const hasLockedCause = causeKeys.some(key => causes?.[key]?.locked)}
     {#if reference}<EffectSource {campaignId} {reference} {revision} />{/if}
+    {#if effect?.magicallySuppressed}<p>Contributi sospesi dalla soppressione magica.</p>{/if}
     {#if causeKeys.length}
       <h4>Cause di Esaurimento</h4>
       <ul class="exhaustion-causes">
@@ -207,6 +210,9 @@
         {#if view?.canManage}
           <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('correct', id)}>Correggi effetto</button>
           <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('end', id)}>Termina effetto</button>
+          {#if effect?.suppressible && view.suppressionSources?.length}
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('setSuppression', id)}>Soppressione magica</button>
+          {/if}
           {#if effect?.endOnSave?.available && view.sessionId}
             <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('requestSave', id)}>Richiedi tiro salvezza</button>
           {/if}
@@ -229,6 +235,9 @@
       <p class="campaign-problem" role="alert">{problem}</p>
     {/if}
     {#if feedback}<p role="status">{feedback}</p>{/if}
+    {#if view?.magicBlocked}
+      <p>{view.magicActionBlocked ? 'Lancio di incantesimi e azioni Magia sospesi nella zona.' : 'Lancio di incantesimi sospeso nella zona.'}</p>
+    {/if}
     {#if action?.kind === 'endConcentration' && action.context.concentration}
       {@const concentration = action.context.concentration}
       <h3>Terminare {concentration.title}?</h3>
@@ -262,7 +271,11 @@
       <ExhaustionCauseEditor kind={action.kind} effect={action.effect} sources={view.exhaustionSources ?? []}
         busy={busy || loading} {problem} oncancel={finish} onapply={commit} />
     {:else if view?.canManage}
-      {#if action?.kind === 'end' && action.effect}
+      {#if action?.kind === 'setSuppression' && action.context.suppressionSources?.length}
+        <SuppressionEditor {characterId} effect={action.effect} sources={action.context.suppressionSources}
+          items={action.context.suppressibleItems} zones={action.context.suppressingZones}
+          busy={busy || loading} oncancel={finish} onapply={commit} />
+      {:else if action?.kind === 'end' && action.effect}
         {@const effectId = action.effect.id}
         <h3>Terminare {action.effect.name}?</h3>
         <div class="effect-actions">
@@ -292,6 +305,9 @@
       {:else}
         <div class="effect-actions">
           <button type="button" class="shell-button" data-add-effect disabled={busy || loading} onclick={() => begin('apply')}>Applica effetto</button>
+          {#if view.suppressionSources?.length}
+            <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('setSuppression')}>Attesta posizione in una zona</button>
+          {/if}
           {#if !hasExhaustion && view.sessionId && view.exhaustionSources?.length}
             <button type="button" class="shell-button" disabled={busy || loading} onclick={() => begin('recordExhaustionCause')}>Registra causa di Esaurimento</button>
           {/if}
