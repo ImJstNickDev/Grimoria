@@ -484,7 +484,7 @@ async fn check_mythic_creature(
             table,
             encounter,
             creature,
-            10,
+            13,
             6,
             Some("Fase della forma"),
         )
@@ -492,6 +492,7 @@ async fn check_mythic_creature(
         assert_eq!(stayed["statBlock"]["type"], "beast");
         assert_eq!(stayed["creatureActionState"]["phaseUsed"], true);
         assert!(stayed["transformation"].is_object());
+        assert_eq!(stayed["transformation"]["original"]["current"], 12);
         assert_eq!(
             stayed["formOriginalBlock"]["creatureActionState"],
             *personal
