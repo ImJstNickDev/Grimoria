@@ -48,6 +48,26 @@ def snapshots():
 
         current["historicalReviewProgress"] = {"total": 12, "complete": 3, "partial": 2, "pending": 7}
 
+        current["historicalRegisterReconciliation"] = {
+            "total": 1, "reconciled": 1, "excluded": 0, "atoms": 2,
+            "resolutions": {"mapped": 1, "source-gap": 1}, "linkedQualifiedObligations": 0,
+            "sourceGaps": [{"claim": "atelier.history", "behavior": "Capienza della riserva",
+                            "remaining": "Verificare il limite sulla fonte."}],
+        }
+        linked = current["obligations"][0]["id"]
+        current["legacyRegister"] = [{
+            "id": "atelier.history", "mode": "interactive", "status": "reviewed",
+            "reason": "Confronto con la scheda della riserva.", "linkedObligations": [linked],
+            "reconciliation": {"scope": "Prima revisione della riserva.", "priorStatus": "partly-linked",
+                               "historicalLinkedObligations": [], "atoms": [
+                {"behavior": "Spesa della riserva", "resolution": "mapped",
+                 "correspondence": "Consumo collegato.", "remaining": "", "linkedObligations": [linked]},
+                {"behavior": "Capienza della riserva", "resolution": "source-gap",
+                 "correspondence": "Capienza precedente.", "remaining": "Verificare il limite sulla fonte.",
+                 "linkedObligations": []},
+            ]},
+        }]
+
         test.configuration["obligations"] = []
         test.configuration["sourceGaps"] = []
         test.configuration["mechanicalDenominatorKnown"] = True

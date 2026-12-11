@@ -1046,6 +1046,52 @@
     return typeof value === 'number' ? decimal(value) : code(value);
   }
 
+  function historicalRegisterSummary(model) {
+    const register = model.report.historicalRegisterReconciliation;
+    if (!register) return null;
+    const {resolutions = {}, sourceGaps = []} = register;
+    return section('Disposizione verificata del registro', [
+      facts([
+        ['Voci raccordate', decimal(register.reconciled)],
+        ['Voci fuori perimetro', decimal(register.excluded)],
+        ['Parti valutate', decimal(register.atoms)],
+        ['Parti collegate a obblighi', decimal(resolutions.mapped ?? 0)],
+        ['Operazioni di flusso', decimal(resolutions.workflow ?? 0)],
+        ['Riscontri runtime da completare', decimal(resolutions['runtime-gap'] ?? 0)],
+        ['Riscontri di fonte da completare', decimal(resolutions['source-gap'] ?? 0)],
+        ['Obblighi collegati già qualificati L4', decimal(register.linkedQualifiedObligations)],
+      ]),
+      sourceGaps.length ? list(sourceGaps.map(gap => node('div', {},
+        pageLink(gap.behavior, 'origin', {tab: 'legacy', detail: gap.claim}, 'line-button'),
+        text('p', gap.remaining, 'muted')))) : null,
+    ]);
+  }
+
+  function historicalRegisterDetails(row, model) {
+    const reconciliation = row.reconciliation;
+    if (!reconciliation) return null;
+    const disposition = {
+      mapped: 'Collegata a un obbligo', workflow: 'Operazione di flusso',
+      'runtime-gap': 'Riscontro runtime da completare', 'source-gap': 'Riscontro di fonte da completare',
+      regression: 'Regressione da verificare',
+    };
+    return section('Parti valutate', [
+      text('p', reconciliation.scope),
+      text('p', `Stato precedente ${labelFor(legacyStatuses, reconciliation.priorStatus)}.`, 'muted'),
+      ...reconciliation.atoms.map(atom => collapse(atom.behavior,
+        facts([
+          ['Raccordo', labelFor(disposition, atom.resolution)],
+          ['Riscontro', atom.correspondence],
+          ['Da completare', atom.remaining],
+        ]),
+        list(atom.linkedObligations.map(id => {
+          const obligation = model.obligationById.get(id);
+          return node('div', {}, obligationControl(id, model), pillLevel(obligation.level));
+        })),
+      )),
+    ]);
+  }
+
   function originView(model) {
     if (active.tab === 'legacy') {
       const row = model.legacy.find(record => record.id === active.detail);
@@ -1056,6 +1102,7 @@
           ['Fonti storiche', row.sources?.map(technical)], ['Test', row.tests?.map(technical)],
           ['Test di integrazione', row.integrationTests?.map(technical)],
         ]),
+        historicalRegisterDetails(row, model),
         section('Obblighi collegati', row.linkedObligations.length ?
           list(row.linkedObligations.map(id => obligationControl(id, model))) : empty('Nessun obbligo collegato.')),
       ];
@@ -1063,6 +1110,7 @@
         && model.includesTerm(item, tokens(active.query)));
       return [
         heading('Registro precedente', `${decimal(model.legacy.length)} voci storiche nella fotografia.`),
+        historicalRegisterSummary(model),
         segments('Raccordo', model.legacyCounts, legacyStatuses, legacyStatus => navigate('origin', {tab: 'legacy', legacyStatus})),
         active.legacyStatus ? action('Mostra tutti gli stati', () => update({legacyStatus: undefined, page: 0}), 'text-action') : null,
         ...paginate(rows, {

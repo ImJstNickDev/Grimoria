@@ -28,6 +28,14 @@ try {
   assert.equal(await page.getByRole('heading', {name: 'Lotti di riesame', exact: true}).count(), 0);
   await page.locator('#snapshot').selectOption({label: 'Atelier corrente'});
   assert.equal(await page.locator('#workspace table').count(), 0);
+  await page.getByRole('button', {name: 'Provenienza', exact: true}).click();
+  await page.getByRole('button', {name: 'Apri il registro precedente'}).click();
+  await page.getByRole('heading', {name: 'Disposizione verificata del registro'}).waitFor();
+  await page.getByRole('button', {name: 'Capienza della riserva'}).press('Enter');
+  await page.getByRole('heading', {name: 'Parti valutate'}).waitFor();
+  await page.getByText('Capienza della riserva', {exact: true}).press('Enter');
+  await page.getByText('Verificare il limite sulla fonte.', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Panoramica', exact: true}).click();
   assert.match(await page.getByText('Voci strutturate', {exact: true}).first().locator('..').textContent(), /1\s*\/\s*202/);
   const nav = page.getByRole('navigation', {name: 'Copertura delle regole'});
   await nav.getByRole('button', {name: 'Manuali e pack', exact: true}).click();
