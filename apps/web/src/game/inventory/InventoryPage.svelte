@@ -267,6 +267,7 @@
   const lastChargeLabels: Record<string, string> = {
     pending: 'Da risolvere', intact: 'Esemplare intatto', destroy: 'Esemplare distrutto',
     disableCharges: 'Proprietà a cariche esaurita', table: 'Esito attestato al tavolo',
+    recoverCharges: 'Cariche recuperate',
   };
   function updateOp(value: Op | null) {
     op = value;
@@ -558,7 +559,7 @@
                 >
               </div>{/if}
           {/if}
-          {#if confirmed.intent.operation.kind === 'rechargeItem' && itemChange?.charges}
+          {#if (confirmed.intent.operation.kind === 'rechargeItem' || lastCharge === 'recoverCharges') && itemChange?.charges}
             <div class="inv-fact"><span>Cariche dopo la ricarica</span><strong>
               {itemChange.charges.current} / {itemChange.charges.maximum}
             </strong></div>

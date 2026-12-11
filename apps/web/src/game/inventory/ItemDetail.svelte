@@ -33,6 +33,7 @@
   let action = $state(''),
     quantity = $state<number | undefined>(1),
     result = $state<number | undefined>(),
+    recovered = $state<number | undefined>(),
     occurrence = $state<number | undefined>(),
     who = $state(''),
     context = $state(''),
@@ -48,6 +49,7 @@
     caps = $derived(view.capabilities);
   const recharge = $derived(gear?.rechargeEvent);
   const lastCharge = $derived(gear?.lastChargeResolution);
+  const lastRecovery = $derived(lastCharge?.recovery?.trigger === result ? lastCharge?.recovery : undefined);
   let studyClass = $state(''), studyRemoved = $state(''), studyPrepared = $state('');
   const study = $derived(gear?.spellbookStudy?.find((plan) => referenceKey(plan.class) === studyClass) ?? gear?.spellbookStudy?.[0]);
   const requiresTableOutcome = $derived(lastCharge?.table && (!lastCharge.sides || result === lastCharge.tableRollTrigger));
@@ -152,9 +154,11 @@
     }
     if (action === 'lastCharge' && lastCharge && (!lastCharge.table || view.isDm)
       && (!lastCharge.sides || (result != null && Number.isInteger(result) && result >= 1 && result <= lastCharge.sides))
+      && (!lastRecovery || (recovered != null && Number.isInteger(recovered) && recovered >= lastRecovery.minimum && recovered <= lastRecovery.maximum))
       && (!requiresTableOutcome || reason.trim())) {
       op = { kind: 'resolveLastCharge', itemId: item.id,
         ...(lastCharge.sides && { physicalTotal: result }),
+        ...(lastRecovery && { recoveryTotal: recovered }),
         ...(requiresTableOutcome && { tableOutcome: reason.trim() }),
       };
     }
@@ -355,6 +359,7 @@
         exception = false;
         reason = '';
         result = undefined;
+        recovered = undefined;
         occurrence = recharge ? recharge.lastOccurrence + 1 : undefined;
         attest = false;
         studyRemoved = '';
@@ -437,6 +442,12 @@
   {#if action === 'lastCharge' && lastCharge}
     {#if lastCharge.sides}<label>Risultato del tiro fisico (d{lastCharge.sides})<input
       type="number" min="1" max={lastCharge.sides} step="1" bind:value={result} /></label>{/if}
+    {#if lastRecovery}
+      {@const formula = lastRecovery.roll}
+      {@const bonus = formula.bonus === 0 ? '' : formula.bonus > 0 ? ` + ${formula.bonus}` : ` − ${-formula.bonus}`}
+      <label>Totale del tiro di recupero ({formula.count}d{formula.sides}{bonus})<input
+        type="number" min={lastRecovery.minimum} max={lastRecovery.maximum} step="1" bind:value={recovered} /></label>
+    {/if}
     {#if requiresTableOutcome}<label>Esito deciso al tavolo<textarea rows="2" maxlength="500" bind:value={reason}></textarea></label>{/if}
   {/if}
   {#if action === 'study' && study}

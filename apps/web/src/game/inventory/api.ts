@@ -108,7 +108,12 @@ export type Gear = {
     lastOccurrence: number;
     available: boolean;
   };
-  lastChargeResolution?: { sides: number | null; table: boolean; tableRollTrigger: number | null };
+  lastChargeResolution?: {
+    sides: number | null;
+    table: boolean;
+    tableRollTrigger: number | null;
+    recovery?: { roll: { count: number; sides: number; bonus: number }; trigger: number; minimum: number; maximum: number };
+  };
   chargesDisabled?: boolean;
   spellbookStudy?: {
     class: EntryRef;

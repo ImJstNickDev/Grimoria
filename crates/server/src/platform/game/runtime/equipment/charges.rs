@@ -46,6 +46,15 @@ impl RecoveryRoll {
         let maximum = (self.count * self.sides).checked_add_signed(self.bonus)?;
         Some((minimum, maximum))
     }
+
+    fn validate(self, total: Option<u32>) -> Result<u32> {
+        let (minimum, maximum) = self.limits().ok_or_else(Problem::internal)?;
+        total
+            .filter(|total| (minimum..=maximum).contains(total))
+            .ok_or_else(|| {
+                Problem::bad("Il totale del tiro fisico non rientra nell’intervallo della formula.")
+            })
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -54,6 +63,7 @@ enum DepletionEffect {
     Destroy,
     DisableCharges,
     Table,
+    RecoverCharges,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -69,13 +79,19 @@ struct LastUse {
     effect: DepletionEffect,
     #[serde(skip_serializing_if = "Option::is_none")]
     roll: Option<DepletionRoll>,
+    #[serde(rename = "recoveryRoll", skip_serializing_if = "Option::is_none")]
+    recovery: Option<RecoveryRoll>,
 }
 
 impl LastUse {
     fn valid(self) -> bool {
         self.roll.is_none_or(|roll| {
             FACES.contains(&roll.sides) && (1..=roll.sides).contains(&roll.equals)
-        })
+        }) && if matches!(self.effect, DepletionEffect::RecoverCharges) {
+            self.roll.is_some() && self.recovery.and_then(RecoveryRoll::limits).is_some()
+        } else {
+            self.recovery.is_none()
+        }
     }
 
     fn requires_resolution(self) -> bool {
@@ -116,9 +132,13 @@ pub(super) fn recovery_view(item: &Item) -> Option<Value> {
 pub(super) fn pending_view(item: &Item) -> Option<Value> {
     let rule = last_use(&item.runtime["lastChargePending"])?;
     let table = matches!(rule.effect, DepletionEffect::Table);
+    let recovery = rule.recovery.zip(rule.roll).and_then(|(roll, trigger)| {
+        let (minimum, maximum) = roll.limits()?;
+        Some(json!({"roll":roll,"trigger":trigger.equals,"minimum":minimum,"maximum":maximum}))
+    });
     Some(
         json!({"sides":rule.roll.map(|roll| roll.sides),"table":table,
-        "tableRollTrigger":rule.roll.filter(|_| table).map(|roll| roll.equals)}),
+        "tableRollTrigger":rule.roll.filter(|_| table).map(|roll| roll.equals),"recovery":recovery}),
     )
 }
 
@@ -319,12 +339,7 @@ pub(super) async fn recharge_item(
             "L’evento è già stato registrato per questo esemplare.",
         ));
     }
-    let (minimum, maximum) = roll.limits().ok_or_else(Problem::internal)?;
-    if !(minimum..=maximum).contains(&total) {
-        return Err(Problem::bad(
-            "Il totale del tiro fisico non rientra nell’intervallo della formula.",
-        ));
-    }
+    roll.validate(Some(total))?;
     let pool = pool(item, "", false)
         .filter(|pool| pool.current < pool.maximum && !blocked(item))
         .ok_or_else(|| Problem::conflict("L’esemplare non può recuperare cariche."))?;
@@ -347,6 +362,7 @@ pub(super) async fn resolve_last_charge(
     campaign: Uuid,
     item: &Item,
     total: Option<u32>,
+    recovery_total: Option<u32>,
     table_outcome: Option<&str>,
 ) -> Result<(Value, Value)> {
     let rule = last_use(&item.runtime["lastChargePending"])
@@ -377,6 +393,22 @@ pub(super) async fn resolve_last_charge(
             "Questo risultato del dado non richiede un esito al tavolo.",
         ));
     }
+    if let Some(recovery) = rule.recovery.filter(|_| triggered) {
+        let amount = recovery.validate(recovery_total)?;
+        let maximum = item.runtime["charges"]["maximum"]
+            .as_u64()
+            .ok_or_else(Problem::internal)?;
+        if item.runtime["charges"]["current"] != 0 {
+            return Err(Problem::conflict("Il saldo dell’esemplare è cambiato."));
+        }
+        runtime["charges"]["current"] = json!(u64::from(amount).min(maximum));
+        after["charges"] = runtime["charges"].clone();
+        after["recoveryTotal"] = json!(amount);
+    } else if recovery_total.is_some() {
+        return Err(Problem::bad(
+            "Questo risultato del dado non prevede un tiro di recupero.",
+        ));
+    }
     let destroyed = triggered && consequence(rule.effect, &mut runtime, &mut after);
     save_charge_state(tx, campaign, item.id, &runtime, destroyed).await?;
     Ok((json!({"itemId":item.id,"lastCharge":"pending"}), after))
@@ -395,7 +427,7 @@ fn consequence(effect: DepletionEffect, runtime: &mut Value, after: &mut Value) 
             runtime["chargeDisabled"] = json!(true);
             false
         }
-        DepletionEffect::Table => false,
+        DepletionEffect::Table | DepletionEffect::RecoverCharges => false,
     }
 }
 

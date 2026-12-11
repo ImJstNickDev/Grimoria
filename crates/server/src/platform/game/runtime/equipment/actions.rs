@@ -66,6 +66,7 @@ pub(in crate::platform::game) enum Operation {
     ResolveLastCharge {
         item_id: Uuid,
         physical_total: Option<u32>,
+        recovery_total: Option<u32>,
         table_outcome: Option<String>,
     },
     StudySpellbook {
@@ -604,6 +605,7 @@ pub(in crate::platform::game) async fn apply(
         }
         Operation::ResolveLastCharge {
             physical_total,
+            recovery_total,
             ref table_outcome,
             ..
         } => {
@@ -621,6 +623,7 @@ pub(in crate::platform::game) async fn apply(
                 campaign,
                 item,
                 physical_total,
+                recovery_total,
                 table_outcome.as_deref(),
             )
             .await

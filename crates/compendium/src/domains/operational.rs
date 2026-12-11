@@ -3,16 +3,18 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 pub(super) fn charges(charges: &Value, root: &str, report: &mut impl FnMut(String, &str)) {
-    if let Some(roll) = charges.get("recoveryRoll")
-        && roll["count"]
-            .as_i64()
-            .zip(roll["bonus"].as_i64())
-            .is_some_and(|(count, bonus)| count + bonus < 0)
-    {
-        report(
-            format!("{root}/charges/recoveryRoll/bonus"),
-            "Il risultato minimo del recupero deve essere almeno zero.",
-        );
+    for path in ["/recoveryRoll", "/lastUse/recoveryRoll"] {
+        if let Some(roll) = charges.pointer(path)
+            && roll["count"]
+                .as_i64()
+                .zip(roll["bonus"].as_i64())
+                .is_some_and(|(count, bonus)| count.saturating_add(bonus) < 0)
+        {
+            report(
+                format!("{root}/charges{path}/bonus"),
+                "Il risultato minimo del recupero deve essere almeno zero.",
+            );
+        }
     }
     if let Some(roll) = charges.pointer("/lastUse/roll")
         && roll["equals"].as_u64() > roll["sides"].as_u64()

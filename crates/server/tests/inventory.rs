@@ -1057,5 +1057,66 @@ async fn policy_enrollment_and_session_reauthorize_before_applying_a_command(db:
     assert_eq!(view["ledger"], json!([]));
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn last_charge_can_recover_from_a_second_physical_roll(db: PgPool) {
+    let table = Table::new(db).await;
+    let owner = &table.first;
+    let item = table.ok(&table.dm, owner, json!({
+        "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,"item":{
+            "name":"Cilindro d’ambra","initialCharges":1,"mechanics":{"kind":"magic-item","data":{"charges":{
+                "maximum":3,"recharge":"dawn","recoveryRoll":{"count":4,"sides":6,"bonus":2},
+                "lastUse":{"effect":"recoverCharges","roll":{"sides":20,"equals":20},"recoveryRoll":{"count":1,"sides":12,"bonus":1}}
+            }}}
+        }}
+    })).await["itemId"].clone();
+    table
+        .ok(owner, owner, json!({"kind":"useItem","itemId":item}))
+        .await;
+    let pending = table.view(owner, owner).await;
+    assert_eq!(pending["items"][0]["gear"]["charges"]["current"], 0);
+    assert_eq!(
+        pending["items"][0]["gear"]["lastChargeResolution"]["recovery"],
+        json!({"roll":{"count":1,"sides":12,"bonus":1},"trigger":20,"minimum":2,"maximum":13})
+    );
+    for (roll, recovery) in [(20, None), (20, Some(1)), (20, Some(14)), (19, Some(13))] {
+        let intent = table
+            .intent(
+                owner,
+                owner,
+                json!({"kind":"resolveLastCharge","itemId":item,
+            "physicalTotal":roll,"recoveryTotal":recovery}),
+            )
+            .await;
+        let failure = table.submit(owner, owner, intent, false).await;
+        assert_eq!(failure.0, StatusCode::BAD_REQUEST, "{}", failure.1);
+    }
+    let intent = table
+        .intent(
+            owner,
+            owner,
+            json!({"kind":"resolveLastCharge","itemId":item,
+        "physicalTotal":20,"recoveryTotal":13}),
+        )
+        .await;
+    let preview = table.submit(owner, owner, intent.clone(), true).await;
+    assert_eq!(preview.0, StatusCode::OK, "{}", preview.1);
+    assert_eq!(
+        preview.1["preflight"]["changes"][0]["after"]["charges"]["current"],
+        3
+    );
+    assert_eq!(
+        table.view(owner, owner).await["items"][0]["gear"]["charges"]["current"],
+        0
+    );
+    let applied = table.submit(owner, owner, intent.clone(), false).await;
+    assert_eq!(applied.0, StatusCode::OK, "{}", applied.1);
+    assert_eq!(table.submit(owner, owner, intent, false).await, applied);
+    let view = table.view(owner, owner).await;
+    assert_eq!(view["items"][0]["id"], item);
+    assert_eq!(view["items"][0]["gear"]["charges"]["current"], 3);
+    assert!(view["items"][0]["gear"]["lastChargeResolution"].is_null());
+}
+
 #[path = "inventory/spellbook.rs"]
 mod spellbook;

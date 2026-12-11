@@ -613,9 +613,11 @@
           "enum": [
             "destroy",
             "disableCharges",
+            "recoverCharges",
             "table"
           ]
         },
+        "recoveryRoll": {"$ref": "#/$defs/chargeRecoveryRoll"},
         "roll": {
           "type": "object",
           "additionalProperties": false,
@@ -637,7 +639,10 @@
       },
       "required": [
         "effect"
-      ]
+      ],
+      "if": {"properties": {"effect": {"const": "recoverCharges"}}},
+      "then": {"required": ["roll", "recoveryRoll"]},
+      "else": {"not": {"required": ["recoveryRoll"]}}
     },
     "creatureActionEconomy": {
       "type": "object",
