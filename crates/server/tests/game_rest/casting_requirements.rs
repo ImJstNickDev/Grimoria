@@ -256,7 +256,7 @@ async fn physical_reaction(db: PgPool, edition: &str) {
         json!({"kind":"prepare","selection":selection,"expectedTurn":options["expectedTurn"],
             "expectedConcentrationId":options["concentrationId"]})
     };
-    let send = async |input| {
+    let send = async |input: &Value| {
         table
             .request(&table.player, Method::POST, &commands, Some(input))
             .await
