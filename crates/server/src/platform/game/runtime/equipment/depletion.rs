@@ -28,6 +28,8 @@ struct Target {
     data: Value,
     name: String,
     description: String,
+    previous_names: Vec<String>,
+    previous_descriptions: Vec<String>,
 }
 
 pub(super) async fn replace(
@@ -49,7 +51,11 @@ pub(super) async fn replace(
         .ok_or_else(unavailable)?;
     let target: Target = sqlx::query_as(
         "SELECT e.release_id,e.pack_id,e.version,e.entry_id,e.revision,e.kind,e.entry->'data' AS data,
-                tr.summary->>'name' AS name,tr.description
+                tr.summary->>'name' AS name,tr.description,
+                ARRAY(SELECT s.name FROM grimoria.catalog_translations s
+                      WHERE (s.release_id,s.entry_id)=(link.release_id,link.entry_id)) AS previous_names,
+                ARRAY(SELECT s.description FROM grimoria.catalog_translations s
+                      WHERE (s.release_id,s.entry_id)=(link.release_id,link.entry_id)) AS previous_descriptions
          FROM grimoria.catalog_relations link
          JOIN grimoria.catalog_entry_details e
            ON (e.release_id,e.entry_id)=(link.target_release_id,link.target_entry_id)
@@ -81,6 +87,12 @@ pub(super) async fn replace(
     )
     .await?;
     definition["reference"] = json!(reference);
+    let secrets = item.refresh_catalog_labels(
+        &target.previous_names,
+        &target.previous_descriptions,
+        &target.name,
+        &target.description,
+    )?;
     if definition["customName"] != true {
         definition["name"] = json!(target.name);
     }
@@ -100,13 +112,14 @@ pub(super) async fn replace(
         }
     }
     sqlx::query(
-        "UPDATE grimoria.inventory_items SET definition=$3,runtime=$4,revision=revision+1
+        "UPDATE grimoria.inventory_items SET definition=$3,runtime=$4,secrets=$5,revision=revision+1
                  WHERE campaign_id=$1 AND id=$2",
     )
     .bind(campaign)
     .bind(item.id)
     .bind(&definition)
     .bind(&runtime)
+    .bind(&secrets)
     .execute(&mut **tx)
     .await?;
     Ok(runtime["charges"].clone())

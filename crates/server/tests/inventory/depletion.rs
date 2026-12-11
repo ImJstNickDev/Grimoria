@@ -65,8 +65,8 @@ async fn last_charge_selects_the_linked_definition_or_alternate_recovery(db: PgP
                      VALUES ($1,$2,$3,'inventory','magic-item',1,'synthetic','public',$4)")
             .bind(release).bind(pack).bind(entry).bind(json!({"data":{"charges":charges}})).execute(&table.db).await.unwrap();
         sqlx::query("INSERT INTO grimoria.catalog_translations (release_id,entry_id,language,name,description,aliases)
-                     VALUES ($1,$2,'en',$3,'Contenuto sintetico','{}')")
-            .bind(release).bind(entry).bind(name).execute(&table.db).await.unwrap();
+                     VALUES ($1,$2,'en',$3,$4,'{}')")
+            .bind(release).bind(entry).bind(name).bind(format!("Scheda di {name}.")).execute(&table.db).await.unwrap();
     }
     sqlx::query("INSERT INTO grimoria.catalog_relations (release_id,entry_id,kind,target_release_id,target_entry_id)
                  VALUES ($1,$2,'/charges/lastUse/replacement/target',$1,$3)")
@@ -132,4 +132,104 @@ async fn last_charge_selects_the_linked_definition_or_alternate_recovery(db: PgP
     .await
     .unwrap();
     assert_eq!(origin, reference(original));
+
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET visibility='dm' WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(release)
+    .bind(original)
+    .execute(&table.db)
+    .await
+    .unwrap();
+    for (legacy, custom) in [(true, false), (false, false), (false, true)] {
+        let secrets = if custom {
+            json!([{"field":"name","label":"Nome identificato","value":"Fuso di rame"}])
+        } else {
+            json!([])
+        };
+        let instance = table.ok(&table.dm,actor,json!({
+            "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+                "item":{"reference":reference(original),"initialCharges":1,"secrets":secrets}}
+        })).await["itemId"].clone();
+        if legacy {
+            sqlx::query(
+                "UPDATE grimoria.inventory_items SET secrets=(
+                    SELECT jsonb_agg(property - 'catalogLabel' ORDER BY ordinal)
+                    FROM jsonb_array_elements(secrets) WITH ORDINALITY AS existing(property,ordinal)
+                 ) WHERE id=$1",
+            )
+            .bind(Uuid::parse_str(instance.as_str().unwrap()).unwrap())
+            .execute(&table.db)
+            .await
+            .unwrap();
+        }
+        let manager = table.view(&table.dm, actor).await;
+        let previous = manager["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == instance)
+            .unwrap();
+        let previous_name = previous["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|property| property["field"] == "name")
+            .unwrap();
+        let name_id = &previous_name["id"];
+        table
+            .ok(
+                &table.dm,
+                actor,
+                json!({"kind":"revealProperty","itemId":instance,
+            "expectedItemRevision":previous["revision"],"propertyId":name_id,
+            "recipientId":table.token(actor).await,"revealed":true}),
+            )
+            .await;
+        table
+            .ok(
+                &table.dm,
+                actor,
+                json!({"kind":"useItem","itemId":instance}),
+            )
+            .await;
+        table
+            .ok(
+                &table.dm,
+                actor,
+                json!({"kind":"resolveLastCharge","itemId":instance,"physicalTotal":1}),
+            )
+            .await;
+        let manager = table.view(&table.dm, actor).await;
+        let live = manager["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == instance)
+            .unwrap();
+        assert_eq!(live["reference"], reference(changed));
+        assert_eq!(live["description"], "Scheda di Fuso d’argento.");
+        assert!(
+            live["properties"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|property| &property["id"] == name_id
+                    && property["revealedTo"].as_array().unwrap().len() == 1)
+        );
+        let owner = table.view(actor, actor).await;
+        let known = owner["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == instance)
+            .unwrap();
+        let expected = if custom {
+            "Fuso di rame"
+        } else {
+            "Fuso d’argento"
+        };
+        assert_eq!(known["name"], expected);
+        assert_eq!(known["description"], "");
+    }
 }

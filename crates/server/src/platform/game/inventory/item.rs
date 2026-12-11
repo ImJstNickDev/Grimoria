@@ -50,6 +50,8 @@ pub(super) struct Secret {
     pub(super) field: Field,
     pub(super) label: String,
     pub(super) value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_label: Option<bool>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -68,6 +70,40 @@ pub(in crate::platform) struct Item {
 impl Item {
     pub(super) fn secret_rows(&self) -> Result<Vec<Secret>> {
         serde_json::from_value(self.secrets.clone()).map_err(|_| Problem::internal())
+    }
+
+    pub(in crate::platform::game) fn refresh_catalog_labels(
+        &self,
+        previous_names: &[String],
+        previous_descriptions: &[String],
+        name: &str,
+        description: &str,
+    ) -> Result<Value> {
+        let mut secrets = self.secret_rows()?;
+        for secret in &mut secrets {
+            let (label, previous, replacement) = match secret.field {
+                Field::Name => ("Nome identificato", previous_names, name),
+                Field::Description => (
+                    "Descrizione identificata",
+                    previous_descriptions,
+                    description,
+                ),
+                _ => continue,
+            };
+            // Legacy inventory rows stored catalog labels without explicit provenance.
+            let catalog_label = secret.catalog_label.unwrap_or_else(|| {
+                secret.label == label
+                    && secret
+                        .value
+                        .as_ref()
+                        .is_some_and(|value| previous.contains(value))
+            });
+            if catalog_label {
+                secret.value = Some(replacement.to_owned());
+                secret.catalog_label = Some(true);
+            }
+        }
+        serde_json::to_value(secrets).map_err(|_| Problem::internal())
     }
 
     pub(super) fn public_name(&self) -> &str {
@@ -222,6 +258,8 @@ pub(super) async fn prepare(
             field: secret.field,
             label: secret.label.trim().into(),
             value: secret.value.as_ref().map(|text| text.trim().into()),
+            catalog_label: matches!(secret.field, Field::Name | Field::Description)
+                .then_some(false),
         })
         .collect();
     let mut name = input
@@ -339,6 +377,7 @@ fn add_secret(secrets: &mut Vec<Secret>, field: Field, label: &str, value: Optio
             field,
             label: label.into(),
             value,
+            catalog_label: matches!(field, Field::Name | Field::Description).then_some(true),
         });
     }
 }
