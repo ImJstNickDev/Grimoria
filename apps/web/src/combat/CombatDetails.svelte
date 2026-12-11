@@ -115,7 +115,7 @@
 
 <header class="cb-stat-heading">
   <h3>{participant.name}</h3>
-  <p class="shell-hint">{participant.kind === 'character' ? 'Personaggio' : creatureKinds[participant.kind]}
+  <p class="shell-hint">{participant.transformedObject ? 'Oggetto trasformato' : participant.kind === 'character' ? 'Personaggio' : creatureKinds[participant.kind]}
     {subtype ? ' · ' + subtype : ''}{detail?.sourceName ? ' · ' + detail.sourceName : ''}
   </p>
 </header>

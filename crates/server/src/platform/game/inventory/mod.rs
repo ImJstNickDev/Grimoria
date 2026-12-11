@@ -23,6 +23,7 @@ use crate::platform::{Problem, Result, options::require_module_tx, people::Perso
 mod command;
 mod deposit;
 mod item;
+pub(in crate::platform) mod object_form;
 mod offer;
 mod reward;
 mod secret;

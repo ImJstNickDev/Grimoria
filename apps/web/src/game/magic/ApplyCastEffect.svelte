@@ -6,6 +6,7 @@
   import { reductionTargets } from '../runtime/effect-model';
   import ChangeCastForms from './ChangeCastForms.svelte';
   import FormGearChoices from './FormGearChoices.svelte';
+  import ApplyObjectForm from './ApplyObjectForm.svelte';
   import type { CastFormGear } from './api';
   import { applyCastEffect, readCastEffectOptions, readCastForms, type CastEffectOptions, type CastEffectRecipient, type CastForm } from './api';
 
@@ -149,6 +150,9 @@
   }
 </script>
 
+{#if view?.available && view.objectForm}
+  <ApplyObjectForm {campaignId} {castId} options={view} refresh={() => reload += 1} />
+{/if}
 {#if view?.available && (remaining.length || protectedTargets.length)}
   <section class="effect-application" aria-label="Applica l’effetto dell’incantesimo">
     <h4>Effetto dell’incantesimo</h4>

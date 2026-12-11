@@ -116,6 +116,21 @@ fn valid_form_concentration_duration(duration: &Value) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if data.get("objectToCreature").is_some()
+        && (kind != "spell"
+            || data["concentration"] != true
+            || data
+                .pointer("/transformation/concentrationCompletion")
+                .and_then(Value::as_str)
+                != Some("untilDispelled")
+            || data.pointer("/range/kind").and_then(Value::as_str) != Some("distance"))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/objectToCreature"),
+            "invalid_object_transformation",
+            "L’oggetto deve essere il bersaglio di un incantesimo a distanza con stabilizzazione della forma.",
+        )];
+    }
     if data
         .pointer("/transformation/concentrationCompletion")
         .is_some()

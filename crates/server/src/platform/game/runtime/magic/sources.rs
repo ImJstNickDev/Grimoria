@@ -663,6 +663,17 @@ pub(super) async fn options(
     if let Some(window) = combat {
         targets.extend(window.casting_targets(actor, sheet.character_id));
     }
+    if combat.is_some() && data.get("objectToCreature").is_some() {
+        targets.extend(
+            crate::platform::game::inventory::object_form::targets(
+                tx,
+                campaign,
+                actor,
+                sheet.character_id,
+            )
+            .await?,
+        );
+    }
     let tracked_targets =
         if combat.is_none() && actor.is_dm && rows.iter().any(|row| row.target_usage.is_some()) {
             crate::platform::combat::tracked_casting_targets(tx, campaign).await?

@@ -84,6 +84,7 @@ pub(in crate::platform::game) async fn complete_form(
     }
     let mut stabilized = stabilize_sheets(tx, &end).await?;
     stabilized.extend(combat::stabilize_concentration_forms(tx, end.campaign, end.id).await?);
+    stabilized.extend(combat::object_form::stabilize(tx, end.campaign, end.id).await?);
     let [effect] = stabilized.as_slice() else {
         return Err(Problem::conflict(
             "Verifica l’effetto ancora attivo sul destinatario.",

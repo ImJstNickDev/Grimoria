@@ -4520,6 +4520,8 @@
       "type": "object",
       "properties": {
         "transformation": {"$ref":"#/$defs/transformation"},
+        "objectToCreature": {"type":"object","additionalProperties":false,
+          "properties":{"initiative":{"const":"afterController"}},"required":["initiative"]},
         "magicSuppression": {
           "$ref": "#/$defs/magicSuppression"
         },

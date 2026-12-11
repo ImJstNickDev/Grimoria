@@ -110,7 +110,7 @@ pub(super) async fn lookup(
     .ok_or_else(Problem::missing)
 }
 
-async fn audience_accounts(
+pub(super) async fn audience_accounts(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     deposit: Uuid,
@@ -136,7 +136,11 @@ async fn audience_accounts(
     .collect())
 }
 
-async fn notify(tx: &mut Tx<'_>, campaign: Uuid, accounts: BTreeSet<Uuid>) -> Result<()> {
+pub(super) async fn notify(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    accounts: BTreeSet<Uuid>,
+) -> Result<()> {
     for account in accounts {
         events::changed_for(tx, campaign, account, "inventory.changed").await?;
     }
@@ -633,6 +637,7 @@ pub(super) async fn return_contents(
     let origin = deposit.origin_character_id.ok_or_else(Problem::missing)?;
     let sheet = super::target_mut(sheets, origin)?;
     let campaign = mutation.campaign;
+    super::object_form::require_deposit_returnable(tx, campaign, deposit.id).await?;
     let contents = item::in_deposit(tx, campaign, deposit.id).await?;
     let mut returned = Vec::new();
     for row in contents {

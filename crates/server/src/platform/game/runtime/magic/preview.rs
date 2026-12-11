@@ -245,6 +245,18 @@ pub(super) async fn evaluate(
                     .cloned()
                     .ok_or_else(Problem::missing)?
             }
+            Target::Object { id } => {
+                if opts.data.get("objectToCreature").is_none() || selection.targets.len() != 1 {
+                    return Err(Problem::bad(
+                        "Seleziona un solo oggetto per questa trasformazione.",
+                    ));
+                }
+                opts.targets
+                    .iter()
+                    .find(|row| row["kind"] == "object" && row["id"] == id.to_string())
+                    .cloned()
+                    .ok_or_else(Problem::missing)?
+            }
             Target::Description { text } | Target::Area { text } => {
                 if text.trim().is_empty()
                     || text.chars().count() > 500

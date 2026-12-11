@@ -7,6 +7,7 @@ use crate::platform::game::{
 };
 use axum::extract::Query;
 
+mod object_form;
 mod reselection;
 mod restoration;
 
@@ -17,10 +18,16 @@ pub(super) fn restores_reduction(data: &Value) -> bool {
 const PATH: &str = "/api/v1/campaigns/{campaign}/magic/{cast}/effects";
 
 pub(super) fn routes() -> Router<PgPool> {
-    Router::new().route(PATH, get(view).post(apply)).route(
-        "/api/v1/campaigns/{campaign}/magic/{cast}/effects/forms",
-        get(forms).post(reselection::apply),
-    )
+    Router::new()
+        .route(PATH, get(view).post(apply))
+        .route(
+            "/api/v1/campaigns/{campaign}/magic/{cast}/effects/forms",
+            get(forms).post(reselection::apply),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/magic/{cast}/effects/object-form",
+            get(object_form::forms).post(object_form::apply),
+        )
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -395,6 +402,11 @@ async fn view(
     } else {
         None
     };
+    let object_form = if available {
+        object_form::options(&mut tx, campaign, &actor, id, &cast).await?
+    } else {
+        None
+    };
     tx.commit().await?;
     let mut view = json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
         "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,
@@ -407,6 +419,9 @@ async fn view(
         "requiresShapechangerAttestation":cast.transformation.as_ref().is_some_and(|rule| rule.0.requires_shapechanger_attestation()),
         "requiredOutcome":cast.expected_outcome(),
         "requiresCurseTargetTouched":removes_item_curses,"available":available});
+    if let Some(target) = object_form {
+        view["objectForm"] = target;
+    }
     if restores_reduction {
         view["restoresReduction"] = json!(true);
         view["restorableReductions"] = json!(restorable);

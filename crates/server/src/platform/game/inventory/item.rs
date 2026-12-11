@@ -459,7 +459,9 @@ pub(super) async fn in_deposit(
 ) -> Result<Vec<Item>> {
     Ok(sqlx::query_as(
         "SELECT id,character_id,deposit_id,quantity,revision,definition,runtime,secrets,acquired_at
-         FROM grimoria.inventory_items WHERE campaign_id=$1 AND deposit_id=$2 AND quantity>0
+         FROM grimoria.inventory_items i WHERE campaign_id=$1 AND deposit_id=$2 AND quantity>0
+           AND NOT EXISTS (SELECT FROM grimoria.combat_summons s
+              WHERE s.campaign_id=i.campaign_id AND s.transformed_item_id=i.id AND s.ended_at IS NULL)
          ORDER BY acquired_at,id",
     )
     .bind(campaign)
@@ -502,6 +504,9 @@ pub(super) async fn move_item(
     count: i64,
     target: Location,
 ) -> Result<Uuid> {
+    if item.deposit_id.is_some() {
+        super::object_form::require_available(tx, campaign, item.id).await?;
+    }
     quantity(count)?;
     if item.quantity < count {
         return Err(Problem::conflict("La quantità disponibile è cambiata."));

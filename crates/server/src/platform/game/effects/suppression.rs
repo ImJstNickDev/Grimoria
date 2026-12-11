@@ -430,7 +430,7 @@ pub(in crate::platform) fn suppresses_ongoing_spell(state: &Value, origin: Origi
         .any(|profile| profile.suppresses_ongoing_spell(origin)))
 }
 
-pub(super) fn magical_item(definition: &Value) -> bool {
+pub(in crate::platform::game) fn magical_item(definition: &Value) -> bool {
     definition
         .pointer("/mechanics/kind")
         .is_some_and(|kind| kind == "magic-item")

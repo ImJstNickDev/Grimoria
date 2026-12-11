@@ -50,6 +50,7 @@ pub(in crate::platform) use spell_effects::{
     retire_concentration, stabilize_concentration_forms, transformation_challenge,
     visible_cast_attack_creatures,
 };
+pub(in crate::platform) use summons::object_form;
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -384,6 +385,7 @@ async fn command(
             | "endParkedSummon"
             | "dismissSummon"
             | "expireSummon"
+            | "dispelObjectForm"
             | "creatureHp"
             | "creatureAction"
             | "escapeCreatureWeb"

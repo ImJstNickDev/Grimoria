@@ -137,6 +137,7 @@
             <button type="submit" class="shell-button shell-primary" disabled={busy}>Riprendi nell’incontro</button>
           {/if}
           {#if parked.canDismiss}<button type="button" class="shell-button" disabled={busy} onclick={() => endParked('dismissed')}>Attesta congedo</button>{/if}
+          {#if parked.objectForm}<button type="button" class="shell-button" disabled={busy} onclick={() => endParked('dispelled')}>Attesta dissoluzione della forma</button>{/if}
           {#if parked.endsAtZero}<button type="button" class="shell-button" disabled={busy} onclick={() => endParked('zeroHitPoints')}>Attesta zero PF</button>{/if}
           {#if parked.endsOnDeath}<button type="button" class="shell-button" disabled={busy} onclick={() => endParked('dead')}>Attesta morte</button>{/if}
           {#if parked.remainingRounds !== null}

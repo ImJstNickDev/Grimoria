@@ -55,6 +55,13 @@ pub(super) async fn apply(
         Target::Creature => {
             let mut profiles = positions(participant)?;
             let mut effects = Effects::read(participant.get("ruleEffects"))?;
+            if let Some(origin) = object_form_origin(participant)? {
+                let mut links = summon_links(participant)?;
+                if !edit.enabled || source.profile.suppresses_ongoing_spell(origin) {
+                    magic::update_links(&mut links, source.id, edit.enabled);
+                    store_summon_links(participant, links);
+                }
+            }
             let changed = if edit.enabled {
                 effects.suppress_recorded_spells(source.id, source.profile.0);
                 profiles.insert(source.id, source.profile.0).is_none()
@@ -89,7 +96,11 @@ pub(super) async fn apply(
                     "Il partecipante non è un’evocazione registrata.",
                 ));
             }
-            if edit.enabled && !source.profile.suppresses_summons {
+            let applies = object_form_origin(participant)?
+                .map_or(source.profile.suppresses_summons, |origin| {
+                    source.profile.suppresses_ongoing_spell(origin)
+                });
+            if edit.enabled && !applies {
                 return Err(Problem::conflict(
                     "Questa fonte non sospende la presenza dell’evocazione.",
                 ));
@@ -107,6 +118,13 @@ pub(super) async fn apply(
         json!({"participantId":edit.participant_id,"effectId":target_id,"sourceId":source.id,
         "enabled":edit.enabled,"_dmDetails":true}),
     )
+}
+
+fn object_form_origin(participant: &Value) -> Result<Option<magic::Origin>> {
+    participant
+        .get("objectFormOrigin")
+        .map(|origin| serde_json::from_value(origin.clone()).map_err(|_| Problem::internal()))
+        .transpose()
 }
 
 fn already() -> Problem {

@@ -11,6 +11,8 @@ use grimoria_compendium::{
     summons::{Action, Definition, Initiative, SummonVariant},
 };
 
+pub(in crate::platform) mod object_form;
+
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -925,7 +927,17 @@ pub(super) async fn end(
     let (creator, DbJson(profile)): (Uuid, DbJson<Definition>) = sqlx::query_as(
         "SELECT creator_id,profile FROM grimoria.combat_summons WHERE encounter_id=$1 AND id=$2 AND ended_at IS NULL",
     ).bind(s.enc.id).bind(request.summon_id).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?;
-    let reason = if kind == "dismissSummon" {
+    let reason = if kind == "dispelObjectForm" {
+        if !scope.actor.is_dm
+            || uid(member, "transformedObject").is_none()
+            || request.participant_id != request.summon_id
+            || request.elapsed_minutes.is_some()
+            || request.recorded_action.is_some()
+        {
+            return Err(unavailable());
+        }
+        "dispelled"
+    } else if kind == "dismissSummon" {
         if !suppression::present(member) {
             return Err(Problem::missing());
         }
@@ -994,15 +1006,33 @@ async fn retire(
     reason: &str,
 ) -> Result<()> {
     despawn_focus(tx, scope, s, participant).await?;
-    sqlx::query(
+    let continuous: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "UPDATE grimoria.combat_summons SET ended_at=clock_timestamp(),end_reason=$3
-        WHERE encounter_id=$1 AND id=$2 AND ended_at IS NULL",
+        WHERE encounter_id=$1 AND id=$2 AND ended_at IS NULL
+        RETURNING creator_id,CASE WHEN transformed_item_id IS NOT NULL THEN concentration_id END",
     )
     .bind(s.enc.id)
     .bind(participant)
     .bind(reason)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
+    inventory::object_form::notify_returns(tx, scope.campaign, &[participant]).await?;
+    if let Some((character, Some(id))) = continuous {
+        game::concentration::finish(
+            tx,
+            scope.actor,
+            game::concentration::End {
+                campaign: scope.campaign,
+                character,
+                id,
+                session: Some(s.session),
+                command: scope.cmd.ok_or_else(Problem::internal)?,
+                reason: "targetEnded",
+                bump_caster: true,
+            },
+        )
+        .await?;
+    }
     reconcile(tx, scope.campaign, s).await
 }
 
@@ -1058,11 +1088,13 @@ struct Parked {
     profile: DbJson<Definition>,
     control_lost: bool,
     remaining_rounds: Option<i32>,
+    object_form: bool,
 }
 
 async fn parked(tx: &mut Tx<'_>, campaign: Uuid, summon: Uuid) -> Result<Parked> {
     sqlx::query_as(
-        "SELECT encounter_id,creator_id,concentration_id,profile,control_lost,remaining_rounds
+        "SELECT encounter_id,creator_id,concentration_id,profile,control_lost,remaining_rounds,
+                transformed_item_id IS NOT NULL AS object_form
          FROM grimoria.combat_summons
          WHERE id=$1 AND campaign_id=$2 AND parked_at IS NOT NULL AND ended_at IS NULL FOR UPDATE",
     )
@@ -1123,8 +1155,8 @@ async fn retire_parked(
     }
     despawn_focus(tx, scope, &mut previous, summon).await?;
     end_parked_row(tx, summon, reason).await?;
-    if reason == "expired"
-        && tracks_caster_duration(&saved.profile.0)
+    inventory::object_form::notify_returns(tx, scope.campaign, &[summon]).await?;
+    if (saved.object_form || reason == "expired" && tracks_caster_duration(&saved.profile.0))
         && let Some(id) = saved.concentration_id
     {
         let session = game::live_session(tx, scope.campaign).await?;
@@ -1137,7 +1169,11 @@ async fn retire_parked(
                 id,
                 session,
                 command: scope.cmd.ok_or_else(Problem::internal)?,
-                reason: "expired",
+                reason: if saved.object_form {
+                    "targetEnded"
+                } else {
+                    "expired"
+                },
                 bump_caster: true,
             },
         )
@@ -1155,6 +1191,7 @@ pub(super) async fn end_parked(tx: &mut Tx<'_>, scope: &Scope<'_>, body: &Value)
         "expired" if remaining(&saved, elapsed)? == Some(0) => {}
         "dead" if elapsed.is_none() && profile.ends_on_death => {}
         "zeroHitPoints" if elapsed.is_none() && profile.ends_at_zero => {}
+        "dispelled" if elapsed.is_none() && saved.object_form => {}
         "dismissed"
             if elapsed.is_none() && !saved.control_lost && profile.dismiss_action.is_some() => {}
         _ => return Err(unavailable()),
@@ -1353,6 +1390,13 @@ pub(super) async fn concentration_ended(
     .bind(concentration)
     .bind(expired)
     .fetch_all(&mut **tx).await?;
+    let returned = changes
+        .iter()
+        .filter_map(|(id, ended)| ended.then_some(*id))
+        .collect::<Vec<_>>();
+    if !returned.is_empty() {
+        inventory::object_form::notify_returns(tx, campaign, &returned).await?;
+    }
     if !changes.is_empty() {
         if let Some(stored) = current.as_mut() {
             let mut ended = Vec::new();
@@ -1410,6 +1454,9 @@ pub(super) async fn reconcile(tx: &mut Tx<'_>, campaign: Uuid, s: &mut Stored) -
             p["controller"] = Value::Null;
             p["summonCanDismiss"] = json!(false);
             p["summonControlLost"] = json!(true);
+            if uid(p, "transformedObject").is_some() {
+                p["initiativeFollows"] = Value::Null;
+            }
         }
     }
     if changed {
@@ -1503,6 +1550,7 @@ pub(super) async fn options(
                 'canDismiss',NOT s.control_lost AND member->>'controller'=s.creator_id::text
                   AND s.profile->>'dismissAction' IS NOT NULL,
                 'endsAtZero',COALESCE((s.profile->>'endsAtZero')::boolean,false),
+                'objectForm',s.transformed_item_id IS NOT NULL,
                 'endsOnDeath',COALESCE((s.profile->>'endsOnDeath')::boolean,false))
          FROM grimoria.combat_summons s JOIN grimoria.combat_encounters c ON c.id=s.encounter_id
          CROSS JOIN LATERAL jsonb_array_elements(c.state->'participants') AS member

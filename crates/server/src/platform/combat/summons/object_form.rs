@@ -1,0 +1,178 @@
+use super::*;
+use crate::platform::game::effects::suppression::Origin;
+use crate::platform::game::transformation::reselection::Size;
+use grimoria_compendium::summons::ConcentrationEnd;
+
+pub(in crate::platform) struct Form<'a> {
+    pub campaign: Uuid,
+    pub caster: Uuid,
+    pub cast: Uuid,
+    pub source: &'a EntryRef,
+    pub release: Uuid,
+    pub concentration: Uuid,
+    pub encounter: Uuid,
+    pub session: Uuid,
+    pub expected_revision: i32,
+    pub item: Uuid,
+    pub item_revision: i32,
+    pub size: Size,
+    pub appearance: &'a EntryRef,
+    pub range_feet: u32,
+    pub distance_feet: u32,
+    pub command: Uuid,
+    pub origin: Origin,
+}
+
+pub(in crate::platform) async fn materialize(
+    tx: &mut Tx<'_>,
+    actor: &game::GameActor,
+    form: Form<'_>,
+) -> Result<Value> {
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let mut stored = load(tx, form.campaign, Some(form.encounter), true)
+        .await?
+        .filter(|value| value.session == form.session && value.enc.phase != Phase::Concluded)
+        .ok_or_else(Problem::missing)?;
+    check_revision(stored.revision, form.expected_revision)?;
+    if form.distance_feet > form.range_feet || stored.enc.participants.len() >= 150 {
+        return Err(unavailable());
+    }
+    let scope = Scope {
+        campaign: form.campaign,
+        actor,
+        cmd: Some(form.command),
+    };
+    let caster_index = participant_index(tx, &scope, &stored, form.caster).await?;
+    let owner_row = required(&stored.enc.participants[caster_index], "rowId")?;
+    let (reference, name) = target(tx, &scope, form.appearance).await?;
+    let block: Value = sqlx::query_scalar(
+        "SELECT entry#>'{data,statBlock}' FROM grimoria.catalog_entries
+         WHERE (release_id,entry_id,revision)=($1,$2,$3) AND kind='creature'",
+    )
+    .bind(reference.release_id)
+    .bind(&reference.entry_id)
+    .bind(reference.revision)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !form.size.allows(&block)
+        || !block["challenge"]
+            .as_f64()
+            .is_some_and(|challenge| (0.0..=9.0).contains(&challenge))
+    {
+        return Err(Problem::conflict(
+            "La forma deve rientrare nella taglia attestata e avere GS massimo 9.",
+        ));
+    }
+    let ground =
+        inventory::object_form::select(tx, form.campaign, form.item, form.item_revision).await?;
+    let previous = stored.clone();
+    library::add_creatures_with_provider(
+        tx,
+        form.campaign,
+        actor,
+        &mut stored.enc,
+        vec![Seed {
+            name,
+            kind: "summon".into(),
+            quantity: 1,
+            max_hp: None,
+            armor_class: None,
+            speed_feet: None,
+            group: None,
+            controller: Some(form.caster),
+            creator_binding: None,
+            shared_turn: false,
+            reference: Some(reference),
+            visibility: Visibility::default(),
+            notes: String::new(),
+            creature_progression: None,
+        }],
+        None,
+        Some(block),
+    )
+    .await?;
+    let member = stored
+        .enc
+        .participants
+        .last_mut()
+        .ok_or_else(Problem::internal)?;
+    let participant = required(member, "id")?;
+    member["summonId"] = json!(participant);
+    member["summoner"] = json!(form.caster);
+    member["summonPlacement"] = json!(ground.context);
+    member["initiativeFollows"] = json!(owner_row);
+    member["transformedObject"] = json!(form.item);
+    member["objectFormOrigin"] = json!(form.origin);
+    order_followers(&mut stored.enc);
+    let profile = Definition {
+        version: 1,
+        stat_block: Some(form.appearance.clone()),
+        variants: Vec::new(),
+        initiative: Initiative::AfterController,
+        max_active: None,
+        range_feet: form.range_feet,
+        ends_at_zero: false,
+        ends_on_death: true,
+        persists_between_encounters: true,
+        duration_minutes: None,
+        dismiss_action: None,
+        concentration_end: Some(ConcentrationEnd::Dismiss),
+        item_activation: None,
+        variations: Default::default(),
+    };
+    let placement = Placement {
+        position: ground.context,
+        distance_feet: form.distance_feet,
+        unoccupied: true,
+    };
+    let linked = sqlx::query(
+        "INSERT INTO grimoria.combat_summons(id,campaign_id,encounter_id,creator_id,cast_id,
+             transformed_item_id,concentration_id,source_release_id,source_entry_id,source_revision,profile,placement)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT DO NOTHING",
+    ).bind(participant).bind(form.campaign).bind(form.encounter).bind(form.caster).bind(form.cast)
+        .bind(form.item).bind(form.concentration).bind(form.release).bind(&form.source.entry_id).bind(form.source.revision)
+        .bind(DbJson(profile)).bind(DbJson(placement)).execute(&mut **tx).await?;
+    if linked.rows_affected() != 1 {
+        return Err(unavailable());
+    }
+    stored.persist(tx).await?;
+    inventory::object_form::notify_deposit(tx, form.campaign, ground.deposit).await?;
+    scope
+        .log(
+            tx,
+            &stored,
+            "combat.object_transformed",
+            json!({"participantId":participant,"objectId":form.item}),
+        )
+        .await?;
+    projection::notify(tx, form.campaign, Some(&previous), Some(&stored)).await?;
+    Ok(
+        json!({"participantId":participant,"objectId":form.item,"encounterId":form.encounter,"revision":stored.revision}),
+    )
+}
+
+pub(in crate::platform) async fn stabilize(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    concentration: Uuid,
+) -> Result<Vec<Uuid>> {
+    let before = load(tx, campaign, None, false).await?;
+    let changed = sqlx::query_scalar(
+        "UPDATE grimoria.combat_summons SET concentration_id=NULL,control_lost=true,
+             profile=jsonb_set(profile,'{initiative}','\"independent\"'::jsonb)
+         WHERE campaign_id=$1 AND concentration_id=$2 AND transformed_item_id IS NOT NULL
+             AND ended_at IS NULL RETURNING id",
+    )
+    .bind(campaign)
+    .bind(concentration)
+    .fetch_all(&mut **tx)
+    .await?;
+    if !changed.is_empty() {
+        let next = load(tx, campaign, None, false).await?;
+        projection::notify(tx, campaign, before.as_ref(), next.as_ref()).await?;
+    }
+    Ok(changed)
+}

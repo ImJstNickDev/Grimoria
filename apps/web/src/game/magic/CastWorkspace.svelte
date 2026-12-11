@@ -131,6 +131,8 @@
   const selectedTargets = $derived.by<CastTarget[]>(() => {
     if (fixedSelfTarget) return [{kind: 'self'}];
     if (limitedTarget) return markedTargets.filter(target => target.kind === 'creature').slice(-1);
+    const object = markedTargets.find(target => target.kind === 'object');
+    if (object) return [object];
     const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
     const value = described.trim();
     return kind && value ? [...markedTargets, {kind, text: value}] : [...markedTargets];
@@ -358,13 +360,14 @@
 
   function changeTarget(value: string) {
     targetSelector = value;
+    if (value) markedTargets = markedTargets.filter(target => target.kind !== 'object');
     if (value === 'description' || value === 'area' || !value) return;
     if (value === 'self') {
       if (!markedTargets.some(target => target.kind === 'self')) markedTargets = [...markedTargets, {kind: 'self'}];
     } else {
       const row = targetRows.find(target => `${target.kind}/${target.id}` === value);
       if (row && !markedTargets.some(target => 'id' in target && target.id === row.id)) {
-        markedTargets = [...(limitedTarget ? [] : markedTargets), {kind: row.kind, id: row.id}];
+        markedTargets = [...(limitedTarget || row.kind === 'object' ? [] : markedTargets), {kind: row.kind, id: row.id}];
         attestations.trackedCreaturePresent = false;
       }
     }

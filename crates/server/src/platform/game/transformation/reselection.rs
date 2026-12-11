@@ -35,13 +35,20 @@ pub(in crate::platform) struct Rules {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-enum Size {
+pub(in crate::platform) enum Size {
     Tiny,
     Small,
     Medium,
     Large,
     Huge,
     Gargantuan,
+}
+
+impl Size {
+    pub(in crate::platform) fn allows(self, block: &Value) -> bool {
+        serde_json::from_value::<Size>(block["size"].clone())
+            .is_ok_and(|size| size as u8 <= self as u8)
+    }
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -60,6 +67,22 @@ pub(super) struct Criteria {
 }
 
 impl Definition {
+    pub(in crate::platform) async fn object_forms(
+        &self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        size: Size,
+        search: &str,
+    ) -> Result<Value> {
+        let mut definition = self.clone();
+        definition.creature_type = None;
+        definition.criteria = Some(Criteria {
+            maximum_size: Some(size),
+            ..Criteria::default()
+        });
+        definition.forms(tx, campaign, 9.0, search, &[]).await
+    }
+
     pub(super) fn challenge_limit(&self, original: f64) -> f64 {
         self.fixed_challenge_limit().unwrap_or(original)
     }

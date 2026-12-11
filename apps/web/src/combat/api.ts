@@ -48,6 +48,7 @@ export type SummonCast = SummonSource & {
 };
 export type ParkedSummon = Pick<SummonSource, 'characterId' | 'name' | 'initiative'> & {
   summonId: string; remainingRounds: number | null; canDismiss: boolean; endsAtZero: boolean; endsOnDeath: boolean;
+  objectForm?: boolean;
 };
 
 export function readSummons(campaignId: string, signal: AbortSignal) {

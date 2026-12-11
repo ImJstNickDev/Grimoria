@@ -167,6 +167,7 @@ export type CombatParticipant = {
   actionRevision?: number;
   formExit?: {effectId: string; available: boolean};
   summonId?: string;
+  transformedObject?: string;
   summoner?: string;
   summonCanDismiss?: boolean;
   summonControlLost?: boolean;

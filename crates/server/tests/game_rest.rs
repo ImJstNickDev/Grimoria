@@ -855,6 +855,9 @@ mod sentient_casting;
 #[path = "game_rest/transformations.rs"]
 mod transformations;
 
+#[path = "game_rest/object_forms.rs"]
+mod object_forms;
+
 #[cfg(feature = "private-corpus-qa")]
 #[path = "game_rest/physical_formula_matrix.rs"]
 mod physical_formula_matrix;

@@ -553,7 +553,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(status["hitPoints"], expected);
 }
 
-async fn start_suppressor(
+pub(super) async fn start_suppressor(
     db: &PgPool,
     table: &Table,
     catalog: &Catalog,

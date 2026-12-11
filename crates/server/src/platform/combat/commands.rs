@@ -162,7 +162,9 @@ pub(super) async fn apply(
         "attestSummonProperty" | "recoverSummon" => {
             detail = summons::item_change(tx, scope, s, kind, p).await?;
         }
-        "dismissSummon" | "expireSummon" => detail = summons::end(tx, scope, s, kind, p).await?,
+        "dismissSummon" | "expireSummon" | "dispelObjectForm" => {
+            detail = summons::end(tx, scope, s, kind, p).await?
+        }
         "remove" | "regroup" => {
             let pid = required(p, "participantId")?;
             let member = s.enc.participant(pid)?.clone();

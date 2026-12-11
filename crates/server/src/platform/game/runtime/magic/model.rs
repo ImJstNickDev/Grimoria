@@ -30,6 +30,9 @@ pub(super) enum Target {
     Creature {
         id: Uuid,
     },
+    Object {
+        id: Uuid,
+    },
     Description {
         text: String,
     },

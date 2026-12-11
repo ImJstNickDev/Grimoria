@@ -8,10 +8,10 @@ import type { CastResultLink, DamageType, HitPointContext, HitPointOperation, Pr
 export type CastMode = 'cantrip' | 'ritual' | 'slot' | 'pact' | 'resource' | 'item' | 'dmException';
 export type CastTarget =
   | {kind: 'self'}
-  | {kind: 'person' | 'creature'; id: string}
+  | {kind: 'person' | 'creature' | 'object'; id: string}
   | {kind: 'description' | 'area'; text: string};
 
-export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: string; tracked?: boolean; encounterName?: string; creatureType?: string};
+export type VisibleTarget = {kind: 'person' | 'creature' | 'object'; id: string; name: string; tracked?: boolean; encounterName?: string; creatureType?: string};
 type ResultTarget = {kind: CastTarget['kind']; id?: string; name: string};
 type Turn = {encounterId: string; participantId: string; actionRevision: number};
 export type MaterialTiming = 'effectEnd' | 'laterUse' | 'sequenceCompletion';
@@ -250,6 +250,9 @@ export type CastEffectTarget = {characterId: string; name: string; revision: num
 export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm | null};
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
 export type CastForm = {name: string; challenge: number; form: EntryRef};
+export type ObjectSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
+type AvailableObjectForm = {objectId: string; objectRevision: number; name: string;
+  encounterId: string; encounterRevision: number; available: true};
 export type CastFormGear = {worn?: string[]; dropped?: {itemId: string; revision: number}[]};
 export type CastFormSelection = CastFormGear & {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false; seen?: boolean};
 export type CastReduction = {effectId: string; name: string; stat: 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; amount: number; attestEquivalent: boolean};
@@ -260,6 +263,7 @@ export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   requiresForm?: boolean; permitsWilling?: boolean;
   requiresShapechangerAttestation?: boolean; offersTemporaryChoice?: boolean;
   requiresSeenForm?: boolean;
+  objectForm?: AvailableObjectForm | {objectId: string; available: false; applied?: boolean};
   gearChoices?: 'chosen' | 'adapted' | null;
   formReselection?: {casterId: string; expectedTurn: Turn | null; rule: {targets: 'caster' | 'affected'}} | null;
   requiresCurseTargetTouched?: boolean;
@@ -273,6 +277,20 @@ function castEffectsPath(campaign: string, cast: string) {
 
 export function readCastEffectOptions(campaign: string, cast: string, signal?: AbortSignal) {
   return api<CastEffectOptions>(castEffectsPath(campaign, cast), {signal});
+}
+
+export function readObjectCastForms(campaign: string, cast: string, size: ObjectSize, q: string, signal: AbortSignal) {
+  const query = new URLSearchParams({size,q});
+  return api<{forms: CastForm[]}>(`${castEffectsPath(campaign,cast)}/object-form?${query}`,{signal});
+}
+
+export function applyObjectCastForm(campaign: string, cast: string, options: CastEffectOptions,
+    target: AvailableObjectForm, choice: {form: EntryRef; size: ObjectSize; distanceFeet: number}, commandId: string) {
+  return api<{participantId: string}>(`${castEffectsPath(campaign,cast)}/object-form`,{method:'POST',body:{
+    protocolVersion:1,commandId,expectedMembershipEpoch:options.membershipEpoch,expectedSessionId:options.sessionId,
+    castRevision:options.castRevision,objectId:target.objectId,objectRevision:target.objectRevision,
+    encounterId:target.encounterId,encounterRevision:target.encounterRevision,confirmedAtTable:true,...choice,
+  }});
 }
 
 export function readCastForms(campaign: string, cast: string, target: CastEffectRecipient, q: string, signal: AbortSignal) {
