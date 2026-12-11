@@ -740,7 +740,7 @@ pub(super) async fn edit_effect(
         else {
             return Err(Problem::missing());
         };
-        let permits_unspecified = matches!(edit, Edit::Apply(_)) && expected_revision.is_none();
+        let permits_unspecified = edit.applies_new_effect() && expected_revision.is_none();
         if !permits_unspecified && expected_revision != Some(sheet.revision) {
             return Err(Problem::new(
                 axum::http::StatusCode::CONFLICT,
@@ -857,7 +857,8 @@ async fn check_creature_effect_source(
     if uid(participant, "characterId").is_some() {
         return Ok(());
     }
-    let (Edit::Apply(effect) | Edit::Correct(_, effect)) = edit else {
+    let (Edit::Apply(effect) | Edit::ApplyTimed(effect, _) | Edit::Correct(_, effect)) = edit
+    else {
         return Ok(());
     };
     if let Some(reference) = effect

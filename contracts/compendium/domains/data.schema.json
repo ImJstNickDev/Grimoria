@@ -931,9 +931,18 @@
               "items": {"$ref": "#/$defs/creatureWebDamageType"}
             },
             "radiusFeet": {"type": "integer", "minimum": 1, "maximum": 120},
-            "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"}
+            "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"},
+            "conditionOnFailure": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "condition": {"const": "deafened"},
+                "rounds": {"type": "integer", "minimum": 1, "maximum": 99999}
+              },
+              "required": ["condition", "rounds"]
+            }
           },
-          "required": ["id", "index", "incomingDamageTypes", "radiusFeet", "physicalSave"]
+          "required": ["id", "index", "radiusFeet", "physicalSave"]
         },
         "recharge": {
           "type": "array",

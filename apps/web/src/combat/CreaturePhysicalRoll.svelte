@@ -15,7 +15,8 @@
     | { kind: 'disruption'; id: string; name: string; windowId: string; damage: CreatureDamageDice[] }
     | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave; spell: boolean }
     | { kind: 'web'; id: string; name: string; visit: number; rule: CreaturePhysicalWeb; spell: boolean }
-    | { kind: 'damageReaction'; id: string; name: string; radiusFeet: number; eligibleTargets: string[]; rule: CreaturePhysicalSave };
+    | { kind: 'damageReaction'; id: string; name: string; radiusFeet: number; eligibleTargets: string[];
+        rule: CreaturePhysicalSave; conditionOnFailure?: {name: string; rounds: number} | null };
 
   let { choice, participantId, revision, temporaryHp, previousFocus, session, onclose }: {
     choice: PhysicalChoice; participantId: string; revision?: number; temporaryHp: number;
@@ -169,6 +170,9 @@
         {/each}
       </fieldset>
       {#if choice.kind === 'damageReaction'}
+        {#if choice.conditionOnFailure}
+          <p>Chi fallisce riceve la condizione {choice.conditionOnFailure.name} per {choice.conditionOnFailure.rounds} round</p>
+        {/if}
         <label><input type="checkbox" bind:checked={areaConfirmed} />
           Ho incluso tutte le creature coinvolte entro {movementText(choice.radiusFeet)} al momento del danno</label>
       {/if}

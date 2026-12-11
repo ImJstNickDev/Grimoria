@@ -46,7 +46,7 @@
   const phaseSummon = $derived(actions.phase?.summon);
 
   const damageReaction = $derived(actions.damageReaction);
-  const wound = $derived(damageReaction?.opportunity);
+  const damageOpportunity = $derived(damageReaction?.opportunity);
 
   async function summonPhase(event: SubmitEvent) {
     event.preventDefault();
@@ -101,11 +101,12 @@
       visit: actions.visit!, rule: grapple.rule, grapple })}>Registra {grapple.rule.name}</button>
 {/if}
 
-{#if damageReaction && wound?.canUse}
+{#if damageReaction && damageOpportunity?.canUse}
   <section class="cb-rule-group" aria-label="Reazione al danno">
     <button type="button" class="shell-button" disabled={writing}
-      onclick={() => openPhysical({ kind: 'damageReaction', id: wound.id, name: damageReaction.name,
-        radiusFeet: wound.radiusFeet, eligibleTargets: wound.eligibleTargets, rule: wound.physicalSave })}>{damageReaction.name}</button>
+      onclick={() => openPhysical({ kind: 'damageReaction', id: damageOpportunity.id, name: damageReaction.name,
+        radiusFeet: damageOpportunity.radiusFeet, eligibleTargets: damageOpportunity.eligibleTargets,
+        rule: damageOpportunity.physicalSave, conditionOnFailure: damageOpportunity.conditionOnFailure })}>{damageReaction.name}</button>
   </section>
 {/if}
 

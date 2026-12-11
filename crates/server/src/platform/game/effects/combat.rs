@@ -18,10 +18,17 @@ pub(crate) struct Effects(Vec<Effect>);
 
 pub(crate) enum Edit {
     Apply(Value),
+    ApplyTimed(Value, Duration),
     Correct(Uuid, Value),
     Anchor(Uuid, Duration),
     Resume(Uuid, Uuid, Uuid, Option<Uuid>),
     End(Uuid),
+}
+
+impl Edit {
+    pub(crate) fn applies_new_effect(&self) -> bool {
+        matches!(self, Self::Apply(_) | Self::ApplyTimed(..))
+    }
 }
 
 pub(crate) struct Change {
@@ -404,17 +411,21 @@ impl Effects {
             .collect()
     }
 
+    fn apply_declared(&mut self, input: Value, duration: Option<Duration>) -> Result<Change> {
+        let mut effect = declared(input, Uuid::new_v4())?;
+        effect.duration = duration;
+        self.0.push(effect.clone());
+        Ok(Change {
+            kind: "character.effect_applied",
+            previous: None,
+            next: Some(effect),
+        })
+    }
+
     pub(crate) fn edit(&mut self, edit: Edit) -> Result<Change> {
         let affected = match edit {
-            Edit::Apply(input) => {
-                let effect = declared(input, Uuid::new_v4())?;
-                self.0.push(effect.clone());
-                return Ok(Change {
-                    kind: "character.effect_applied",
-                    previous: None,
-                    next: Some(effect),
-                });
-            }
+            Edit::Apply(input) => return self.apply_declared(input, None),
+            Edit::ApplyTimed(input, duration) => return self.apply_declared(input, Some(duration)),
             Edit::Correct(id, _) | Edit::Anchor(id, _) | Edit::Resume(id, ..) | Edit::End(id) => id,
         };
         let index = self
@@ -480,7 +491,7 @@ impl Effects {
                     next: None,
                 });
             }
-            Edit::Apply(_) => unreachable!(),
+            Edit::Apply(_) | Edit::ApplyTimed(..) => unreachable!(),
         };
         Ok(Change {
             kind,
@@ -496,7 +507,7 @@ impl Effects {
         character: Option<Uuid>,
         edit: Edit,
     ) -> Result<Vec<Change>> {
-        let changes_definition = matches!(edit, Edit::Apply(_) | Edit::Correct(..));
+        let changes_definition = edit.applies_new_effect() || matches!(edit, Edit::Correct(..));
         let mut primary = self.edit(edit)?;
         if changes_definition && let Some(next) = primary.next.as_mut() {
             declarative::hydrate(tx, campaign, character, primary.previous.as_ref(), next).await?;

@@ -1,6 +1,12 @@
 //! Reactions that occur after the encounter records effective typed damage.
 use super::{Stored, Tx, creature_action_results as physical, creature_actions, model, rules};
-use crate::platform::{Problem, Result};
+use crate::platform::{
+    Problem, Result,
+    game::effects::{
+        combat::Edit,
+        timing::{Anchor, Duration},
+    },
+};
 use grimoria_compendium::hit_points::DamageType;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,9 +20,37 @@ pub(super) const STATE: &str = "observedDamageReaction";
 pub(super) struct Recipe {
     pub id: String,
     pub index: usize,
-    incoming_damage_types: BTreeSet<DamageType>,
+    incoming_damage_types: Option<BTreeSet<DamageType>>,
     radius_feet: u16,
     physical_save: physical::Save,
+    condition_on_failure: Option<FailureCondition>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FailureCondition {
+    condition: Condition,
+    rounds: u32,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Condition {
+    Deafened,
+}
+
+impl Condition {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Deafened => "deafened",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Deafened => "Assordato",
+        }
+    }
 }
 
 impl Recipe {
@@ -27,7 +61,13 @@ impl Recipe {
     pub(super) fn valid(&self, block: &Value) -> bool {
         self.index <= 255
             && (1..=120).contains(&self.radius_feet)
-            && !self.incoming_damage_types.is_empty()
+            && self
+                .incoming_damage_types
+                .as_ref()
+                .is_none_or(|types| !types.is_empty())
+            && self
+                .condition_on_failure
+                .is_none_or(|effect| (1..=99_999).contains(&effect.rounds))
             && self.ability(block)["name"]
                 .as_str()
                 .is_some_and(|name| !name.trim().is_empty())
@@ -72,7 +112,10 @@ pub(super) fn observe(
     let observed = if context.running
         && context.frontier > 0
         && creature_actions::can_act(source)?
-        && physical::has_effective_type(parts, &rule.incoming_damage_types)
+        && rule
+            .incoming_damage_types
+            .as_ref()
+            .is_none_or(|types| physical::has_effective_type(parts, types))
     {
         let source_id = model::required(source, "id")?;
         let eligible_targets = participants
@@ -129,6 +172,9 @@ pub(super) fn view(
             "radiusFeet":rule.radius_feet,
             "eligibleTargets":observed.eligible_targets,
             "physicalSave":rule.physical_save.view(ability),
+            "conditionOnFailure":rule.condition_on_failure.map(|effect| {
+                json!({"name":effect.condition.label(),"rounds":effect.rounds})
+            }),
         });
     }
     Ok(value)
@@ -189,7 +235,7 @@ pub(super) async fn resolve(
         rules::PaymentPurpose::Ability,
     )
     .await?;
-    let result = physical::saving_throws(
+    let mut result = physical::saving_throws(
         tx,
         context,
         stored,
@@ -200,6 +246,52 @@ pub(super) async fn resolve(
         input.physical_save,
     )
     .await?;
+    if let Some(effect) = rule.condition_on_failure {
+        let anchor = stored
+            .enc
+            .turn_members
+            .iter()
+            .copied()
+            .find_map(|id| {
+                stored
+                    .enc
+                    .participant(id)
+                    .ok()
+                    .filter(|member| super::suppression::present(member))
+            })
+            .unwrap_or(&stored.enc.participants[index]);
+        let duration = Duration::new(
+            context.encounter,
+            model::required(anchor, "id")?,
+            model::uid(anchor, "characterId"),
+            Anchor::TurnStart,
+            effect.rounds,
+        );
+        let failures = result["results"]
+            .as_array_mut()
+            .ok_or_else(Problem::internal)?;
+        for failure in failures
+            .iter_mut()
+            .filter(|attempt| attempt["success"] == false)
+        {
+            let target = model::required(failure, "targetId")?;
+            let recipient = stored
+                .enc
+                .participants
+                .iter_mut()
+                .find(|member| model::uid(member, "id") == Some(target))
+                .ok_or_else(Problem::missing)?;
+            if rules::immune_to_condition(recipient, effect.condition.code()) {
+                continue;
+            }
+            let change = rules::edit_effect(tx, context, recipient, Edit::ApplyTimed(
+                json!({"name":effect.condition.label(),"description":"","condition":effect.condition,
+                    "modifiers":[],"concentration":false}),
+                duration.clone(),
+            ), None).await?;
+            failure["conditionEffectId"] = change["after"]["id"].clone();
+        }
+    }
     stored.enc.participants[index]
         .as_object_mut()
         .ok_or_else(Problem::internal)?

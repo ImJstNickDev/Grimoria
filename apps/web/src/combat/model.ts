@@ -129,7 +129,8 @@ export type RetaliationAttackRoll = {rollId: string; revision: number; attackerI
   critical: boolean; attackSource: CreatureAttackSource | null; withinFiveFeet: boolean | null};
 export type CreatureActionView = {
   damageReaction?: { id: string; name: string; opportunity?: { id: string; canUse: boolean;
-    radiusFeet: number; eligibleTargets: string[]; physicalSave: CreaturePhysicalSave } } | null;
+    radiusFeet: number; eligibleTargets: string[]; physicalSave: CreaturePhysicalSave;
+    conditionOnFailure?: {name: string; rounds: number} | null } } | null;
   canAttestContact?: boolean;
   contactNeedsDistance?: boolean;
   retaliationNeedsDistance?: boolean;
