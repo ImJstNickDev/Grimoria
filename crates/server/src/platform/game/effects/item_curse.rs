@@ -119,15 +119,19 @@ pub(in crate::platform) async fn attach_on_attunement(
 }
 
 pub(super) fn modifiers(effect: &Effect) -> impl Iterator<Item = Modifier> + use<'_> {
-    effect.item_curse.iter().flat_map(|source| {
-        source
-            .definition
-            .vulnerabilities
-            .iter()
-            .map(|damage_type| Modifier::Vulnerability {
-                damage_type: Some(*damage_type),
-            })
-    })
+    effect
+        .item_curse
+        .iter()
+        .filter(|_| !effect.suppressed())
+        .flat_map(|source| {
+            source
+                .definition
+                .vulnerabilities
+                .iter()
+                .map(|damage_type| Modifier::Vulnerability {
+                    damage_type: Some(*damage_type),
+                })
+        })
 }
 
 pub(super) fn protect(effect: &Effect) -> Result<()> {
@@ -186,6 +190,11 @@ pub(super) async fn remove_with_cast(
     if cast.whole_target_inside || cast.concentration.is_some() {
         return Err(Problem::bad(
             "La fonte rimuove la maledizione sul personaggio toccato.",
+        ));
+    }
+    if suppression::blocks_casting(state)? {
+        return Err(Problem::conflict(
+            "L’area di antimagia impedisce all’incantesimo di raggiungere il personaggio.",
         ));
     }
     let (ended, effects): (Vec<_>, Vec<_>) = decode_effects(state.get("effects"))?
@@ -248,23 +257,10 @@ pub(in crate::platform) enum Attraction {
     },
 }
 
-#[derive(sqlx::FromRow)]
 pub(in crate::platform) struct Bearer {
     pub character_id: Uuid,
     pub name: String,
-    effects: Value,
-}
-
-impl Bearer {
-    pub(in crate::platform) fn active_attractions(&self) -> Result<Vec<(Uuid, u8)>> {
-        Ok(decode_effects(Some(&self.effects))?
-            .into_iter()
-            .filter_map(|effect| {
-                let range = effect.item_curse?.definition.ranged_weapon_attraction?;
-                Some((effect.id, range))
-            })
-            .collect())
-    }
+    pub active_attractions: Vec<(Uuid, u8)>,
 }
 
 pub(in crate::platform) async fn bearers(
@@ -272,7 +268,7 @@ pub(in crate::platform) async fn bearers(
     campaign: Uuid,
     exclude: Option<Uuid>,
 ) -> Result<Vec<Bearer>> {
-    Ok(sqlx::query_as(
+    let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(
         "SELECT c.id AS character_id,c.name,s.state->'effects' AS effects
          FROM grimoria.characters c JOIN grimoria.character_sheets s
            ON (s.campaign_id,s.character_id)=(c.campaign_id,c.id)
@@ -288,7 +284,26 @@ pub(in crate::platform) async fn bearers(
     .bind(campaign)
     .bind(exclude)
     .fetch_all(&mut **tx)
-    .await?)
+    .await?;
+    let mut bearers = Vec::new();
+    for (character_id, name, effects) in rows {
+        let active_attractions: Vec<_> = decode_effects(Some(&effects))?
+            .into_iter()
+            .filter(|effect| !effect.suppressed())
+            .filter_map(|effect| {
+                let range = effect.item_curse?.definition.ranged_weapon_attraction?;
+                Some((effect.id, range))
+            })
+            .collect();
+        if !active_attractions.is_empty() {
+            bearers.push(Bearer {
+                character_id,
+                name,
+                active_attractions,
+            });
+        }
+    }
+    Ok(bearers)
 }
 
 pub(in crate::platform) fn resolve_attraction(
@@ -311,8 +326,9 @@ pub(in crate::platform) fn resolve_attraction(
                 .find(|row| row.character_id == *character_id)
                 .ok_or_else(Problem::missing)?;
             let range = bearer
-                .active_attractions()?
-                .into_iter()
+                .active_attractions
+                .iter()
+                .copied()
                 .find(|(id, _)| id == effect_id)
                 .map(|(_, range)| range)
                 .ok_or_else(Problem::missing)?;

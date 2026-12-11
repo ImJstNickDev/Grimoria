@@ -61,7 +61,7 @@ async fn missile_attraction(
     }
     let mut candidates = Vec::new();
     for bearer in game::effects::item_curse::bearers(&mut tx, campaign, None).await? {
-        for (effect_id, _) in bearer.active_attractions()? {
+        for (effect_id, _) in bearer.active_attractions {
             candidates.push(
                 json!({"characterId":bearer.character_id,"name":bearer.name,"effectId":effect_id}),
             );

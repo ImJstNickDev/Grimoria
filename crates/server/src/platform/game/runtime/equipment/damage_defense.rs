@@ -9,7 +9,7 @@ use super::{attunement, mechanics};
 use crate::platform::{
     Problem, Result,
     equipment_errata::EquipmentRule,
-    game::{GameActor, Tx, hp::DamageProvenance, inventory},
+    game::{GameActor, Tx, effects::suppression, hp::DamageProvenance, inventory, transformation},
 };
 
 pub(super) fn definition(item: &Value) -> Option<ItemDamageDefense> {
@@ -32,12 +32,17 @@ async fn active(
     campaign: Uuid,
     actor: &GameActor,
     item: &inventory::Item,
+    state: &Value,
 ) -> Result<Option<ItemDamageDefense>> {
     if item.quantity != 1 || item.runtime["equipped"] != true || item.runtime["attuned"] != true {
         return Ok(None);
     }
     let rule = definition(&item.definition);
-    if rule.is_some() && !attunement::meets_stored_requirement(tx, campaign, actor, item).await? {
+    if rule.is_some()
+        && (!transformation::equipment_available(state, Some(item.id))?
+            || suppression::item_suppressed(state, item.id, &item.definition)?
+            || !attunement::meets_stored_requirement(tx, campaign, actor, item).await?)
+    {
         return Ok(None);
     }
     Ok(rule)
@@ -48,11 +53,12 @@ pub(in crate::platform) async fn shields(
     campaign: Uuid,
     actor: &GameActor,
     character: Uuid,
+    state: &Value,
 ) -> Result<Vec<Value>> {
     let mut shields = Vec::new();
     for item in inventory::items(tx, campaign, character).await? {
         if matches!(
-            active(tx, campaign, actor, &item).await?,
+            active(tx, campaign, actor, &item, state).await?,
             Some(ItemDamageDefense::HeldRangedWeaponResistance { .. })
         ) {
             shields.push(serde_json::json!({"itemId":item.id,"itemRevision":item.revision,"name":item.definition["name"]}));
@@ -66,6 +72,7 @@ pub(in crate::platform) async fn defenses(
     campaign: Uuid,
     actor: &GameActor,
     character: Uuid,
+    state: &Value,
     source: Option<&DamageProvenance>,
 ) -> Result<Vec<Defense>> {
     let items = inventory::items(tx, campaign, character).await?;
@@ -79,7 +86,7 @@ pub(in crate::platform) async fn defenses(
     let mut matched_shield = false;
     let mut defenses = Vec::new();
     for item in &items {
-        let Some(rule) = active(tx, campaign, actor, item).await? else {
+        let Some(rule) = active(tx, campaign, actor, item, state).await? else {
             continue;
         };
         let (damage_type, applicability) = match rule {

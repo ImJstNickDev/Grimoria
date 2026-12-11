@@ -26,7 +26,7 @@ pub(super) fn capacity(context: &HpContext<'_>) -> Result<Option<Capacity>> {
         return Ok(None);
     }
     let mut state = json!({});
-    if let Some(rows) = &context.effect_rows {
+    if let Some(rows) = context.state.get("effects") {
         state["effects"] = rows.clone();
     }
     let previous = exhaustion::level(&state)?;

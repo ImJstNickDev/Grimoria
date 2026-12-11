@@ -299,7 +299,7 @@ struct HpContext<'a> {
     revision: i32,
     hit_points: HitPoints,
     base_maximum: u32,
-    effect_rows: Option<Value>,
+    state: Value,
     transformation: Option<Active>,
     life: Life,
     rules: Rules,
@@ -333,11 +333,11 @@ impl<'a> HpContext<'a> {
         } else {
             "FOR SHARE OF c, s"
         };
-        let (account_id, active, revision, DbJson(mut hit_points), effect_rows, form): (
-            Uuid, bool, i32, DbJson<HitPoints>, Option<Value>, Option<Value>,
+        let (account_id, active, revision, DbJson(mut hit_points), state): (
+            Uuid, bool, i32, DbJson<HitPoints>, Value,
         ) = sqlx::query_as(AssertSqlSafe(format!(
                 "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints',
-                        s.state -> 'effects', s.state -> 'transformation'
+                        s.state
                  FROM grimoria.characters c
                  JOIN grimoria.character_sheets s ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
                  WHERE c.campaign_id = $1 AND c.id = $2 AND ($3 OR c.account_id = $4)
@@ -373,7 +373,7 @@ impl<'a> HpContext<'a> {
         .await?;
         let base_maximum = hit_points.maximum;
         hit_points.maximum =
-            super::effects::exhaustion::maximum(base_maximum, effect_rows.as_ref())?;
+            super::effects::exhaustion::maximum(base_maximum, state.get("effects"))?;
         hit_points.current = hit_points.current.min(hit_points.maximum);
         let life = Life::from_status(hit_points, &status, stable, successes as u8, failures as u8);
         Ok(Self {
@@ -389,8 +389,8 @@ impl<'a> HpContext<'a> {
             revision,
             hit_points,
             base_maximum,
-            effect_rows,
-            transformation: Active::read(form.as_ref())?,
+            transformation: Active::read(state.get("transformation"))?,
+            state,
             life,
             rules: rules.map(|DbJson(rules)| rules).unwrap_or_default(),
         })
@@ -442,7 +442,7 @@ impl<'a> HpContext<'a> {
             Operation::DeathSave { natural, total } => {
                 let (life, recovers) = self.life.record(*natural, *total).map_err(life_problem)?;
                 let blocked =
-                    recovers && super::effects::prevents_healing(self.effect_rows.as_ref())?;
+                    recovers && super::effects::prevents_healing(self.state.get("effects"))?;
                 let resolution = if recovers {
                     Operation::Heal { amount: 1 }.resolve(
                         self.hit_points,
@@ -472,7 +472,7 @@ impl<'a> HpContext<'a> {
             }
             Operation::SetMaximum { maximum } if *maximum > 0 => {
                 let effective =
-                    super::effects::exhaustion::maximum(*maximum, self.effect_rows.as_ref())?;
+                    super::effects::exhaustion::maximum(*maximum, self.state.get("effects"))?;
                 Operation::SetMaximum { maximum: effective }.resolve(
                     self.hit_points,
                     &self.rules,
@@ -490,8 +490,8 @@ impl<'a> HpContext<'a> {
                     }
                 ) && self.rules.mode != Mode::Manual
                 {
-                    let (species, grants, effects): (Option<Value>, Option<Value>, Option<Value>) = sqlx::query_as(
-                        "SELECT build->'species', evaluation->'grants', state->'effects'
+                    let (species, grants): (Option<Value>, Option<Value>) = sqlx::query_as(
+                        "SELECT build->'species', evaluation->'grants'
                          FROM grimoria.character_sheets WHERE campaign_id = $1 AND character_id = $2",
                     )
                     .bind(self.campaign)
@@ -506,7 +506,7 @@ impl<'a> HpContext<'a> {
                         },
                         Active::defenses,
                     );
-                    qualified.extend(super::effects::damage_defenses(effects.as_ref())?);
+                    qualified.extend(super::effects::damage_defenses(self.state.get("effects"))?);
                     let Operation::Damage { provenance, .. } = operation else {
                         unreachable!()
                     };
@@ -516,6 +516,7 @@ impl<'a> HpContext<'a> {
                             self.campaign,
                             &self.actor,
                             self.character.id,
+                            &self.state,
                             provenance.as_ref(),
                         )
                         .await?,
@@ -525,14 +526,14 @@ impl<'a> HpContext<'a> {
                     Vec::new()
                 };
                 let blocked = matches!(operation, Operation::Heal { .. })
-                    && super::effects::prevents_healing(self.effect_rows.as_ref())?;
+                    && super::effects::prevents_healing(self.state.get("effects"))?;
                 operation.resolve(self.hit_points, &self.rules, &defenses, blocked)?
             }
         };
         let form = if let Some(result) = &mut resolution {
             transformation::after_health(
                 self.transformation.as_ref(),
-                self.effect_rows.as_ref(),
+                self.state.get("effects"),
                 result,
                 operation.replaces_temporary(),
                 self.life,
@@ -608,7 +609,7 @@ impl<'a> HpContext<'a> {
             && matches!(life.state, life::State::Dying | life::State::Pending);
         let damaged = resolution.is_some_and(|value| value.total_damage > 0);
         let (effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
-            &self.effect_rows
+            self.state.get("effects")
             && (incapacitated || damaged || form.ended)
         {
             let mut state = json!({"effects":rows});
@@ -696,6 +697,7 @@ async fn view(
             campaign,
             &context.actor,
             character,
+            &context.state,
         )
         .await?
     } else {

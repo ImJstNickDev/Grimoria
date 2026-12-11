@@ -76,6 +76,29 @@
         "removesItemCurses":{"version":1}
       },
       "relations": []
+    },
+    {
+      "id": "spell.curse.silent-room",
+      "kind": "spell",
+      "source": "curse",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Silent Room","description":"An experimental zone suspends ordinary magic."}},
+      "data": {
+        "level":8,
+        "castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"self"},
+        "components":{"verbal":true},
+        "duration":{"kind":"timed","amount":1,"unit":"hour"},
+        "concentration":true,
+        "magicSuppression":{
+          "ongoingEffects":"spellAndOtherMagic",
+          "artifactOrDeityExemption":"spellAndOtherMagic",
+          "blocksMagicAction":false,
+          "suppressesSummons":true
+        }
+      },
+      "relations": []
     }
   ]
 }

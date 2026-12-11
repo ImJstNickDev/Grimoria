@@ -337,6 +337,99 @@ async fn persistent_item_curses_use_exact_attunement_and_authoritative_roll_dama
         6
     );
 
+    let active_form = json!({
+        "effectId":Uuid::new_v4(),
+        "form":{"packId":"demo.curse","packVersion":"1.0.0","entryId":"creature.curse.test-form","revision":1},
+        "release":installed["releaseId"],
+        "definition":{"version":1,"hitPoints":"retain","retain":[],"creatureType":"beast","equipment":"melded"},
+        "profile":{"type":"beast","size":"medium","abilities":{},"armorClass":12,"hitPoints":25,"challenge":1},
+        "ownsTemporary":false
+    });
+    let set_form = async |form: Value| {
+        sqlx::query("UPDATE grimoria.character_sheets SET state=jsonb_set(state,'{transformation}',$2) WHERE character_id=$1")
+            .bind(bearer.character).bind(form).execute(&db).await.unwrap();
+    };
+    set_form(active_form.clone()).await;
+    let melded = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+    assert!(melded.get("rangedWeaponShields").is_none());
+    assert_eq!(
+        success(preview("original", &["cold", "thunder"], None).await).await["resolution"]["totalDamage"],
+        18
+    );
+    assert_eq!(get_effects().await["effects"].as_array().unwrap().len(), 2);
+    let mut worn = active_form.clone();
+    worn["definition"]["equipment"] = json!("chosen");
+    worn["worn"] = json!([shield]);
+    set_form(worn).await;
+    assert_eq!(
+        success(preview("original", &["cold", "thunder"], held(true)).await).await["resolution"]["totalDamage"],
+        9
+    );
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET state=state-'transformation' WHERE character_id=$1",
+    )
+    .bind(bearer.character)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let field_id = Uuid::new_v4();
+    let field_cast = Uuid::new_v4();
+    let field_ref = json!({"packId":"demo.curse","packVersion":"1.0.0","entryId":"spell.curse.silent-room","revision":1});
+    let release = serde_json::from_value::<Uuid>(installed["releaseId"].clone()).unwrap();
+    sqlx::query("INSERT INTO grimoria.character_concentrations (campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+        VALUES ($1,$2,$3,$4,'spell.curse.silent-room',1,'2014')")
+        .bind(f.campaign).bind(original.character).bind(field_id).bind(release).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.magic_casts (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+        VALUES ($1,$2,$3,$4,$5,'confirmed',$6,$7,$8)")
+        .bind(field_cast).bind(f.campaign).bind(original.character)
+        .bind(serde_json::from_value::<Uuid>(f.program(original).await["membershipEpoch"].clone()).unwrap())
+        .bind(serde_json::from_value::<Uuid>(session["id"].clone()).unwrap())
+        .bind(json!({"spell":field_ref})).bind(json!({"concentrationAfter":field_id})).bind(release)
+        .execute(&db).await.unwrap();
+    let occupy = |enabled| {
+        json!({"kind":"setSuppression","sourceId":field_id,
+        "target":{"kind":"character"},"enabled":enabled})
+    };
+    success(command(&effect_path, occupy(true)).await).await;
+    let suppressed_gear = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+    assert!(suppressed_gear.get("rangedWeaponShields").is_none());
+    assert_eq!(
+        success(preview("original", &["cold", "thunder"], None).await).await["resolution"]["totalDamage"],
+        18
+    );
+    for curse in stored["effects"].as_array().unwrap() {
+        success(command(&effect_path, json!({"kind":"setSuppression","sourceId":field_id,
+            "target":{"kind":"effect","effectId":curse["id"],"origin":"ordinaryMagic"},"enabled":true})).await).await;
+    }
+    let suppressed_effects = get_effects().await;
+    assert_eq!(suppressed_effects["effects"].as_array().unwrap().len(), 2);
+    assert!(suppressed_effects["effects"].as_array().unwrap().iter().all(|effect|
+        effect["magicallySuppressed"] == true && effect["modifiers"] == json!([])));
+    let suppressed_candidates = success(
+        f.api(&f.dm, Method::GET, "/rolls/missile-attraction", None)
+            .await,
+    )
+    .await;
+    assert_eq!(suppressed_candidates["candidates"], json!([]));
+    assert_eq!(
+        success(preview("original", &["cold", "thunder"], None).await).await["resolution"]["totalDamage"],
+        12
+    );
+    success(command(&effect_path, occupy(false)).await).await;
+    assert_eq!(
+        success(
+            preview(
+                "original",
+                &["cold", "thunder"],
+                Some(json!({"attackSource":"spellAttack"}))
+            )
+            .await
+        )
+        .await["resolution"]["totalDamage"],
+        15
+    );
+
     equip(&shield, false).await;
     attune(&shield, false).await;
     attune(&shield, true).await;
@@ -460,6 +553,7 @@ async fn persistent_item_curses_use_exact_attunement_and_authoritative_roll_dama
         .bind(serde_json::from_value::<Uuid>(installed["releaseId"].clone()).unwrap())
         .execute(&db).await.unwrap();
     let cast_path = format!("{}/magic/{cast}/effects", f.base);
+    success(command(&effect_path, occupy(true)).await).await;
     let options = success(call(&f.app, &f.dm, Method::GET, &cast_path, None).await).await;
     assert_eq!(options["requiresCurseTargetTouched"], true);
     assert_eq!(
@@ -477,6 +571,16 @@ async fn persistent_item_curses_use_exact_attunement_and_authoritative_roll_dama
         StatusCode::BAD_REQUEST
     );
     cure["curseTargetTouched"] = json!(true);
+    assert_eq!(
+        call(&f.app, &f.dm, Method::POST, &cast_path, Some(cure.clone()))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(get_effects().await["effects"].as_array().unwrap().len(), 2);
+    success(command(&effect_path, occupy(false)).await).await;
+    let outside = success(call(&f.app, &f.dm, Method::GET, &cast_path, None).await).await;
+    cure["expectedRevision"] = outside["targets"][0]["revision"].clone();
     let removed =
         success(call(&f.app, &f.dm, Method::POST, &cast_path, Some(cure.clone())).await).await;
     assert_eq!(
