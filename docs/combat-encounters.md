@@ -46,6 +46,8 @@ Una fase dichiarata dalla revisione interviene se un danno ridurrebbe la creatur
 
 Una forma con PF propri può attivare la propria fase prima di tornare al corpo originale. Se la forma cessa, il danno eccedente può attivare la fase del corpo originale. Quando esaurire i PF temporanei termina la trasformazione, la fase si valuta sul corpo originale. Ogni profilo conserva il proprio saldo delle azioni e gli usi della fase.
 
+Quando la scelta assegna PF temporanei fino al turno seguente, Il Dungeon Master può conservare il saldo precedente oppure sostituirlo con quello della scelta. All’inizio del turno dell’esemplare scade il residuo assegnato dalla scelta. I danni assorbono quei PF secondo la normale risoluzione e un saldo sostituito successivamente segue la durata della nuova fonte.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.

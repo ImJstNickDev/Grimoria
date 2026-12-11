@@ -119,7 +119,7 @@
 {/if}
 {#if participant.creatureActions && session.view?.active}
   {#key participant.id}
-    <CreatureActions participantId={participant.id} actions={participant.creatureActions} {session} />
+    <CreatureActions participantId={participant.id} actions={participant.creatureActions} temporaryHp={participant.temporaryHp} {session} />
   {/key}
 {/if}
 {#if participant.summonId}

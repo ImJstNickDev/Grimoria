@@ -3,6 +3,8 @@ use super::{model::*, *};
 use game::effects::combat::{Edit, Effects};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(in crate::platform) const TEMPORARY_DURATION: &str = "creatureActionTemporaryUntilStart";
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Section {
@@ -138,6 +140,7 @@ struct LegendaryAction {
     #[serde(default)]
     next_choices: Vec<String>,
     healing_roll: Option<HealingRoll>,
+    temporary_hit_points: Option<u32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -261,6 +264,9 @@ impl Profile {
                             && action.healing_roll.as_ref().is_none_or(|roll| {
                                 (1..=20).contains(&roll.count) && (2..=100).contains(&roll.sides)
                             })
+                            && action
+                                .temporary_hit_points
+                                .is_none_or(|amount| (1..=1_000_000).contains(&amount))
                             && action.next_choices.iter().all(|choice| {
                                 choice != &action.id
                                     && legendary.actions.iter().any(|other| other.id == *choice)
@@ -356,6 +362,10 @@ pub(super) fn validate(member: &Value) -> Result<()> {
 }
 
 pub(super) fn on_start(member: &mut Value) -> Result<()> {
+    if member[TEMPORARY_DURATION] == true {
+        member["temporaryHp"] = json!(0);
+        clear_temporary_duration(member);
+    }
     if member.get("creatureActionState").is_some() {
         let mut state = State::read(member)?;
         state.legendary_spent = 0;
@@ -363,6 +373,12 @@ pub(super) fn on_start(member: &mut Value) -> Result<()> {
         state.store(member);
     }
     Ok(())
+}
+
+pub(in crate::platform) fn clear_temporary_duration(member: &mut Value) {
+    if let Some(fields) = member.as_object_mut() {
+        fields.remove(TEMPORARY_DURATION);
+    }
 }
 
 pub(super) fn on_return(member: &mut Value) -> Result<()> {
@@ -514,6 +530,7 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         let actions: Vec<_> = legendary.actions.iter().map(|action| {
             json!({"id":action.id,"name":label(block,action.section.key(),action.index),"cost":action.cost,
                 "mythic":action.section==LegendarySection::MythicActions,"healingRoll":action.healing_roll,
+                "temporaryHitPoints":action.temporary_hit_points,
                 "usedThisCycle":state.legendary_repeated.contains(&action.id),
                 "canUse":window.is_some() && ready && legendary_allowed(&legendary,action,&state)})
         }).collect();
@@ -559,6 +576,8 @@ enum Input {
         action_id: String,
         window_id: Uuid,
         healing_total: Option<u16>,
+        #[serde(default)]
+        replace_temporary: bool,
     },
     CorrectRecharge {
         action_id: String,
@@ -704,6 +723,7 @@ pub(super) async fn apply(
             action_id,
             window_id,
             healing_total,
+            replace_temporary,
         } => {
             let legendary = profile.legendary.as_ref().ok_or_else(Problem::missing)?;
             let action = legendary
@@ -734,6 +754,22 @@ pub(super) async fn apply(
                 (None, None) => None,
                 _ => return Err(Problem::bad("Controlla il totale fisico della guarigione.")),
             };
+            let temporary_hit_points = match action.temporary_hit_points {
+                Some(amount) => {
+                    let takes_award =
+                        replace_temporary || member["temporaryHp"].as_u64().unwrap_or(0) == 0;
+                    let change =
+                        rules::grant_creature_temporary(member, amount, replace_temporary)?;
+                    if takes_award {
+                        member[TEMPORARY_DURATION] = json!(true);
+                    }
+                    Some(change)
+                }
+                None if replace_temporary => {
+                    return Err(Problem::bad("La scelta non assegna PF temporanei."));
+                }
+                None => None,
+            };
             for (id, enabled) in [
                 (action.enter_state.as_ref(), true),
                 (action.leave_state.as_ref(), false),
@@ -758,7 +794,8 @@ pub(super) async fn apply(
             let detail = json!({"operation":"useLegendary","actionId":action_id,
                 "actionName":action_name,
                 "windowId":window_id,"afterParticipantId":after_participant,"visit":stored.enc.frontier,
-                "amount":action.cost,"before":before,"after":maximum-state.legendary_spent,"healing":healing});
+                "amount":action.cost,"before":before,"after":maximum-state.legendary_spent,
+                "healing":healing,"temporaryHitPoints":temporary_hit_points});
             stored
                 .enc
                 .legendary_window

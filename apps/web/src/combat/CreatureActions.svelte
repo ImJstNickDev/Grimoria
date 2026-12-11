@@ -5,15 +5,16 @@
   import type { CreatureActionView } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { participantId, actions, session }: {
-    participantId: string; actions: CreatureActionView; session: CombatSession;
+  let { participantId, actions, session, temporaryHp = 0 }: {
+    participantId: string; actions: CreatureActionView; session: CombatSession; temporaryHp?: number;
   } = $props();
   type Dialog =
     | { kind: 'rollRecharge'; id: string; name: string; minimum: number; visit: number }
     | { kind: 'correctRecharge'; id: string; name: string; maximum: number }
     | { kind: 'attestState'; id: string; name: string }
     | { kind: 'recover'; name: string }
-    | { kind: 'useLegendary'; id: string; name: string; windowId: string; count: number; sides: number }
+    | { kind: 'useLegendary'; id: string; name: string; windowId: string;
+        healingRoll?: { count: number; sides: number }; temporaryHitPoints?: number }
     | { kind: 'recordPhaseTime'; name: string }
     | { kind: 'correctLegendary'; name: string }
     | { kind: 'setLair'; name: string };
@@ -30,6 +31,7 @@
   let reason = $state('');
   let unlockAction = $state('');
   let reopenWindow = $state(false);
+  let replaceTemporary = $state(false);
   const spentWindow = $derived(actions.legendary?.spentWindowId);
   const usedOptions = $derived(actions.legendary?.actions.filter(row => row.usedThisCycle) ?? []);
   const writing = $derived(session.busy || session.uncertain);
@@ -43,6 +45,7 @@
     reason = '';
     unlockAction = '';
     reopenWindow = false;
+    replaceTemporary = false;
   }
   function close() { dialog = undefined; }
   function apply(operation: string, detail: object, expectedRevision?: number) {
@@ -56,7 +59,7 @@
       : current.kind === 'correctRecharge' ? { actionId: current.id, remaining, reason: reason.trim() }
       : current.kind === 'attestState' ? { stateId: current.id, active: enabled, reason: reason.trim() }
       : current.kind === 'recover' ? { rest }
-      : current.kind === 'useLegendary' ? { actionId: current.id, windowId: current.windowId, healingTotal: face }
+      : current.kind === 'useLegendary' ? { actionId: current.id, windowId: current.windowId, healingTotal: face, replaceTemporary }
       : current.kind === 'recordPhaseTime' ? { elapsedMinutes: minutes }
       : current.kind === 'correctLegendary' ? { remaining, reason: reason.trim(), unlockActionId: unlockAction || undefined,
         reopenWindowId: reopenWindow ? spentWindow : undefined }
@@ -108,8 +111,9 @@
           {#if action.canUse}
             <button type="button" class="shell-button" disabled={writing} aria-label={'Registra ' + action.name}
               onclick={() => {
-                if (action.healingRoll && legendary.windowId) {
-                  open({ kind: 'useLegendary', id: action.id, name: action.name, windowId: legendary.windowId, ...action.healingRoll });
+                if ((action.healingRoll || action.temporaryHitPoints) && legendary.windowId) {
+                  open({ kind: 'useLegendary', id: action.id, name: action.name, windowId: legendary.windowId,
+                    healingRoll: action.healingRoll ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined });
                 } else void apply('useLegendary', { actionId: action.id, windowId: legendary.windowId });
               }}>Registra</button>
           {/if}
@@ -157,8 +161,17 @@
       {#if dialog.kind === 'rollRecharge'}
         <NumberKeypad label="Risultato fisico del d6" min={1} max={6} value={face} onchange={value => face = value} />
       {:else if dialog.kind === 'useLegendary'}
-        <NumberKeypad label={`Totale fisico di ${dialog.count}d${dialog.sides}`} min={dialog.count}
-          max={dialog.count*dialog.sides} value={face} onchange={value => face = value} />
+        {#if dialog.healingRoll}
+          <NumberKeypad label={`Totale fisico di ${dialog.healingRoll.count}d${dialog.healingRoll.sides}`}
+            min={dialog.healingRoll.count} max={dialog.healingRoll.count * dialog.healingRoll.sides}
+            value={face} onchange={value => face = value} />
+        {/if}
+        {#if dialog.temporaryHitPoints}
+          <p>Assegna {dialog.temporaryHitPoints} PF temporanei fino all’inizio del prossimo turno.</p>
+          {#if temporaryHp > 0}
+            <label><input type="checkbox" bind:checked={replaceTemporary} /> Sostituisci i {temporaryHp} PF temporanei attuali</label>
+          {/if}
+        {/if}
       {:else}
         {#if dialog.kind === 'correctRecharge'}
           <NumberKeypad label="Usi rimanenti" min={0} max={dialog.maximum} value={remaining} onchange={value => remaining = value} />
@@ -189,7 +202,8 @@
         {/if}
       {/if}
       <button type="submit" class="shell-button shell-primary" disabled={writing || revision !== session.view?.active?.revision
-        || ((dialog.kind === 'rollRecharge' || dialog.kind === 'useLegendary') ? face === undefined : (dialog.kind !== 'recover' && dialog.kind !== 'recordPhaseTime' && !reason.trim())
+        || (dialog.kind === 'useLegendary' ? Boolean(dialog.healingRoll && face === undefined)
+          : dialog.kind === 'rollRecharge' ? face === undefined : (dialog.kind !== 'recover' && dialog.kind !== 'recordPhaseTime' && !reason.trim())
           || ((dialog.kind === 'correctLegendary' || dialog.kind === 'correctRecharge') && remaining === undefined)
           || (dialog.kind === 'recordPhaseTime' && minutes === undefined))}>Conferma</button>
     </form>

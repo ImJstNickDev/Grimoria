@@ -166,6 +166,17 @@ pub(super) fn heal_creature(participant: &mut Value, amount: u16) -> Result<Valu
     )
 }
 
+pub(super) fn grant_creature_temporary(
+    participant: &mut Value,
+    amount: u32,
+    replace: bool,
+) -> Result<Value> {
+    health::apply(
+        participant,
+        &game::hp::Operation::GrantTemporary { amount, replace },
+    )
+}
+
 pub(super) fn preview(participants: &[Value], payload: Value, revision: i32) -> Result<Value> {
     let input: HealthInput = decode(payload)?;
     let index = participant_index(participants, input.participant_id)?;
@@ -265,6 +276,7 @@ pub(super) async fn command(
                 game::transformation::creature::reconcile(participant, true)?;
                 participant["hp"] = json!(0);
                 participant["temporaryHp"] = json!(0);
+                super::creature_actions::clear_temporary_duration(participant);
             }
             participant["dead"] = json!(input.dead);
             advance_action_revision(participant)?;

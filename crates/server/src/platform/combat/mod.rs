@@ -30,6 +30,7 @@ use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
 pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
+pub(in crate::platform) use creature_actions::clear_temporary_duration;
 pub(in crate::platform) use spell_effects::{
     CastAttackCreature, CastCreatureEffect, apply_cast_creature_effect,
     cast_creature_effect_targets, retire_concentration, transformation_challenge,

@@ -25,6 +25,30 @@ mod tests {
     }
 
     #[test]
+    fn temporary_health_expires_only_while_the_timed_award_owns_it() {
+        use super::super::super::creature_actions::{TEMPORARY_DURATION, on_start};
+
+        let timed = json!({"hp":20,"maxHp":30,"temporaryHp":8,TEMPORARY_DURATION:true});
+        let damage =
+            decode(json!({"kind":"damage","basis":"final","parts":[{"type":"force","amount":3}]}))
+                .unwrap();
+        let mut unchanged_source = timed.clone();
+        apply(&mut unchanged_source, &damage).unwrap();
+        assert_eq!(unchanged_source["temporaryHp"], 5);
+        on_start(&mut unchanged_source).unwrap();
+        assert_eq!(unchanged_source["temporaryHp"], 0);
+
+        let mut same_value_replacement = timed;
+        let replace = Operation::GrantTemporary {
+            amount: 8,
+            replace: true,
+        };
+        apply(&mut same_value_replacement, &replace).unwrap();
+        on_start(&mut same_value_replacement).unwrap();
+        assert_eq!(same_value_replacement["temporaryHp"], 8);
+    }
+
+    #[test]
     fn creature_compendium_damage_and_condition_references_stay_typed() {
         let mut creature = json!({"hp":20,"maxHp":30,"statBlock":{"defenses":{
             "resistances":[{"target":"damage-type.phb-2024.damagetype-fire"},{"target":"damage-type.phb-2014.damagetype-fire"}],
@@ -415,6 +439,9 @@ pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Va
         && effects::prevents_healing(participant.get("ruleEffects"))?;
     let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
     let (ended, phase) = apply_resolution(participant, operation, before, &mut resolution)?;
+    if operation.replaces_temporary() || participant["temporaryHp"] == 0 {
+        super::super::creature_actions::clear_temporary_duration(participant);
+    }
     if let Operation::ConfigureRules { mode, defenses } = operation {
         participant["hpRules"] = json!(Rules {
             mode: *mode,

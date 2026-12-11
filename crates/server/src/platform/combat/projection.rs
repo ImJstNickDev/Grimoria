@@ -251,6 +251,7 @@ pub(super) async fn read(
                 "ruleEffects",
                 "creatureActionState",
                 "creatureConcentration",
+                creature_actions::TEMPORARY_DURATION,
             ] {
                 p.as_object_mut().unwrap().remove(key);
             }

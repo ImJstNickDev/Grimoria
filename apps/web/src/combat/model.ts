@@ -91,7 +91,8 @@ export type CreatureActionView = {
     recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null; canRoll: boolean; canUse: boolean }[];
   legendary: {
     maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
-    actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean; healingRoll: {count: number; sides: number} | null }[];
+    actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean;
+      healingRoll: {count: number; sides: number} | null; temporaryHitPoints?: number | null }[];
   } | null;
   states: { id: string; label: string; active: boolean }[];
   phase: { name: string; active: boolean; used: boolean; elapsedMinutes: number; maximumMinutes: number | null;

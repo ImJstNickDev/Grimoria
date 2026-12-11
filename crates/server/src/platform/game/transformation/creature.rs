@@ -80,6 +80,9 @@ pub(in crate::platform) async fn start(
         limit,
         temporary_grant,
     )?;
+    if state["transformation"]["ownsTemporary"] == true {
+        crate::platform::combat::clear_temporary_duration(participant);
+    }
     write_points(participant, &state["hitPoints"]);
     let action_state = participant
         .as_object_mut()
