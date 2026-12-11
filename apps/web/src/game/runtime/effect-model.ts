@@ -15,6 +15,7 @@ export const reductionRestoration = {
   long: 'Termina al riposo lungo',
   longOutsideSource: 'Termina al riposo lungo fuori dall’area della fonte',
   longAfterSourceCondition: 'Termina al riposo lungo dopo la fine della condizione associata',
+  sourceConditionEnds: 'Termina insieme alla condizione associata',
   manual: 'Termina secondo i requisiti della fonte',
 } satisfies Record<ReductionProfile['restoration'], string>;
 export const exhaustionCauseLabels = {
@@ -70,6 +71,8 @@ export function companionEffect(effect: RuntimeEffect): CompanionEffect {
     duration: effect.duration,
     modifiers,
     ruling: effect.dependsOnConcentration ? 'Dipende dalla concentrazione.'
+      : effect.endOnRest === 'shortOrLong' ? 'Termina al prossimo riposo breve o lungo.'
+      : effect.endOnRest === 'long' ? 'Termina al prossimo riposo lungo.'
       : effect.exhaustionLevel ? `Livello di Esaurimento secondo le regole ${effect.edition ?? ''}.`
       : effect.qualifiedContributionSuppressed ? 'Il modificatore della fonte è già applicato da un altro effetto.'
       : effect.qualified ? 'Regola qualificata dalla fonte. Le altre regole si risolvono al tavolo.'

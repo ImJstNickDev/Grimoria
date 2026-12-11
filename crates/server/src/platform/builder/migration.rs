@@ -14,7 +14,7 @@ use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 
 use super::{catalog, lifecycle, policy, storage};
-use crate::platform::{Problem, Result, events, options};
+use crate::platform::{Problem, Result, events, game::effects::rest_reduction, options};
 
 type Tx<'a> = Transaction<'a, Postgres>;
 type Mapping = BTreeMap<EntryRef, EntryRef>;
@@ -567,6 +567,7 @@ async fn apply(
         return Err(selection_conflict());
     }
     let active_form = sheet.state.pointer("/transformation/effectId").cloned();
+    let locked_effects = rest_reduction::migration_locked_instances(&sheet.state)?;
     for effect in sheet.state["effects"].as_array_mut().into_iter().flatten() {
         let Some(old) = effect.get("reference").filter(|r| !r.is_null()) else {
             continue;
@@ -577,6 +578,15 @@ async fn apply(
         if active_form.as_ref().is_some_and(|id| id == &effect["id"]) {
             return Err(Problem::conflict(
                 "Termina la forma prima di migrare la revisione che la sostiene.",
+            ));
+        }
+        if effect["id"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .is_some_and(|id| locked_effects.contains(&id))
+        {
+            return Err(Problem::conflict(
+                "Termina la riduzione per migrare la sua fonte o la condizione collegata.",
             ));
         }
         if effect["operational"] != true {

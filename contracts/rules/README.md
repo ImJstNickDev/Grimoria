@@ -58,6 +58,8 @@ Il Dungeon Master può indicare a ciascun beneficiario un solo Canto del Riposo 
 
 Il Dungeon Master registra in Effetti l’entità osservata di una riduzione dei PF massimi o di una caratteristica e seleziona la fonte qualificata. Il server conserva il valore di base e ricalcola il valore effettivo con le riduzioni individuali in corso. Ogni riduzione segue la propria scadenza. I riposi fuori da un’area richiedono la conferma per l’istanza pertinente. Un vincolo legato a una condizione controlla l’istanza originaria della condizione. Gli esiti a zero, le nuove riduzioni periodiche e le risoluzioni per magia specifica richiedono la risoluzione al tavolo. [Riduzioni temporanee #423](https://github.com/ImJstNickDev/Grimoria/issues/423)
 
+Una riduzione può terminare insieme alla propria condizione originaria. Il Dungeon Master collega le due istanze in Effetti dopo aver risolto il valore al tavolo. La rimozione della condizione termina soltanto le riduzioni dipendenti. Se la fonte fa terminare la condizione con il riposo, il server ricalcola il massimo prima di applicare la cura prevista dal riposo. Una fonte che richiede un ulteriore riposo lungo mantiene la riduzione fino a quella dichiarazione.
+
 Dal repository locale dei manuali eseguire `python mapping/audit_rest_recovery.py` per riprodurre `verifiche/rest-recovery-v0.5.2.json`. Il rapporto verifica manifesti e digest dei dodici archivi selezionati e identifica le revisioni delle meccaniche riesaminate. Eseguire `cargo test --locked -p grimoria-compendium --test rests` per le regole pure e `cargo test --locked -p grimoria-server --test game_rest -- --ignored` con il PostgreSQL di prova per i flussi autorizzati, il rientro e la persistenza.
 
 ## Effetti operativi

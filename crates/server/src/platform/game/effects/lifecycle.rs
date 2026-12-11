@@ -1,4 +1,4 @@
-use grimoria_compendium::{builder::Ability, magic::Edition};
+use grimoria_compendium::{builder::Ability, magic::Edition, rests::RestKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -20,6 +20,8 @@ pub(super) struct Lifecycle {
     whole_target_inside: Option<AreaConsequences>,
     pub(super) condition: Option<GrantedCondition>,
     pub(super) end_on_save: Option<SaveEnd>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) end_on_rest: Option<RestBoundary>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) end_on_damage: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -44,6 +46,26 @@ pub(super) struct SaveEnd {
 #[serde(rename_all = "camelCase")]
 enum SaveBoundary {
     EndOfTargetTurn,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum RestBoundary {
+    ShortOrLong,
+    Long,
+}
+
+pub(super) fn ends_at_rest(effect: &Effect, kind: RestKind) -> bool {
+    effect.operational
+        && effect.concentration_id.is_none()
+        && effect
+            .lifecycle
+            .as_ref()
+            .is_some_and(|lifecycle| match lifecycle.end_on_rest {
+                Some(RestBoundary::ShortOrLong) => true,
+                Some(RestBoundary::Long) => kind == RestKind::Long,
+                None => false,
+            })
 }
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -212,6 +234,8 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
     let bad = || Problem::bad("Regola degli effetti non valida.");
     let definition: Lifecycle = serde_json::from_value(data).map_err(|_| bad())?;
     if definition.version != 1
+        || definition.end_on_rest.is_some()
+            && (definition.condition.is_none() || definition.on_end.is_some())
         || (definition.armor_class.is_none()
             && definition.on_end.is_none()
             && definition.physical_roll_bonus.is_none()
@@ -364,6 +388,11 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
     })
 }
 
+pub(super) struct EndOutcome {
+    pub(super) breaks_concentration: bool,
+    pub(super) linked_reductions: Vec<Uuid>,
+}
+
 /// Transforms an ended instance into its qualified consequence. A creature
 /// without an anchored turn keeps a suspended consequence for the table.
 pub(super) async fn on_end(
@@ -373,7 +402,7 @@ pub(super) async fn on_end(
     effects: &mut Vec<Effect>,
     ended: Vec<&Effect>,
     at_boundary: bool,
-) -> Result<bool> {
+) -> Result<EndOutcome> {
     let mut breaks_concentration = false;
     for previous in ended {
         if previous
@@ -412,7 +441,10 @@ pub(super) async fn on_end(
             effects.push(after);
         }
     }
-    Ok(breaks_concentration)
+    Ok(EndOutcome {
+        breaks_concentration,
+        linked_reductions: super::rest_reduction::remove_without_cause(effects),
+    })
 }
 
 pub(super) fn display_dice(effect: &Effect) -> Option<Value> {

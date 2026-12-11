@@ -529,6 +529,11 @@ impl Effect {
             view["duration"] = duration.view(show_anchor);
         }
         if !hidden {
+            if self.concentration_id.is_none()
+                && let Some(boundary) = self.lifecycle.as_ref().and_then(|rule| rule.end_on_rest)
+            {
+                view["endOnRest"] = json!(boundary);
+            }
             if let Some(bonus) = lifecycle::display_dice(self) {
                 view["physicalRollBonus"] = bonus;
             }
@@ -568,7 +573,12 @@ impl Effect {
 
 fn decode_effects(effects: Option<&Value>) -> Result<Vec<Effect>> {
     match effects {
-        Some(value) => serde_json::from_value(value.clone()).map_err(|_| Problem::internal()),
+        Some(value) => {
+            let mut rows: Vec<Effect> =
+                serde_json::from_value(value.clone()).map_err(|_| Problem::internal())?;
+            rest_reduction::remove_without_cause(&mut rows);
+            Ok(rows)
+        }
         None => Ok(Vec::new()),
     }
 }
@@ -644,7 +654,7 @@ pub(super) async fn end_on_damage(
     if ended.is_empty() {
         return Ok((0, false));
     }
-    let breaks_concentration = lifecycle::on_end(
+    let outcome = lifecycle::on_end(
         tx,
         campaign,
         character,
@@ -654,7 +664,10 @@ pub(super) async fn end_on_damage(
     )
     .await?;
     state["effects"] = json!(kept);
-    Ok((ended.len(), breaks_concentration))
+    Ok((
+        ended.len() + outcome.linked_reductions.len(),
+        outcome.breaks_concentration,
+    ))
 }
 
 pub(in crate::platform) fn automatic_save_failure(state: &Value, key: &str) -> Result<bool> {
@@ -1654,6 +1667,16 @@ async fn command(
             ));
         }
         if let Some(id) = next.concentration_id {
+            if next
+                .lifecycle
+                .as_ref()
+                .and_then(|rule| rule.end_on_rest)
+                .is_some()
+            {
+                return Err(Problem::bad(
+                    "Registra la condizione che termina al riposo senza collegarla alla concentrazione.",
+                ));
+            }
             let active: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT FROM grimoria.character_concentrations
                  WHERE campaign_id=$1 AND id=$2 AND ended_at IS NULL)",
@@ -1678,7 +1701,7 @@ async fn command(
         require_unarmored(&mut tx, campaign, &actor, character, &sheet.state, next).await?;
     }
     let ended = declarative::end_incompatible(&mut effects);
-    lifecycle::on_end(
+    let linked = lifecycle::on_end(
         &mut tx,
         campaign,
         character,
@@ -1689,7 +1712,8 @@ async fn command(
             .collect(),
         false,
     )
-    .await?;
+    .await?
+    .linked_reductions;
     let presence_changed = suppression_presence.is_some();
     let mut state = sheet.state;
     if let Some(presence) = suppression_presence {
@@ -1795,6 +1819,10 @@ async fn command(
                 audit
             } else if next.is_none() && attribution.is_some() {
                 json!({"attribution":attribution,"exhaustionLevel":level})
+            } else if !linked.is_empty() {
+                let mut after = snapshot(next.as_ref());
+                after["linkedReductionsEnded"] = json!(linked.len());
+                after
             } else {
                 snapshot(next.as_ref())
             },
@@ -1803,7 +1831,7 @@ async fn command(
     )
     .await?;
     let mut details = json!({"before":previous,"after":next,
-        "endedEffectIds":ended.iter().map(|e|e.id).collect::<Vec<_>>(),"gameEventId":event_id});
+        "endedEffectIds":ended.iter().map(|e|e.id).chain(linked.iter().copied()).collect::<Vec<_>>(),"gameEventId":event_id});
     if let Some(attribution) = attribution {
         details["attribution"] = attribution;
     }
@@ -1871,7 +1899,8 @@ pub(super) async fn remove_concentration_dependents(
             ended.iter().collect(),
             at_start,
         )
-        .await?;
+        .await?
+        .breaks_concentration;
         let mut reenabled_incapacitation = false;
         if was_suppression {
             let mut presence = suppression::Presence::read(&state)?;

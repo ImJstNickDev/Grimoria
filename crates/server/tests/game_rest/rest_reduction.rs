@@ -190,3 +190,191 @@ async fn rest_recovers_only_source_bound_health_and_ability_reductions(db: PgPoo
     assert_eq!(state["effects"].as_array().unwrap().len(), 1);
     assert_eq!(state["effects"][0]["id"], unrelated);
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn condition_expiry_ends_the_exact_linked_reductions_before_rest_recovery(db: PgPool) {
+    const TIMED: &str = "effect.phb-2024.fixture-rest-expiring-poison";
+    const LINKED: &str = "effect.phb-2024.fixture-rest-linked-hp";
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 24).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let entries = [
+        (
+            TIMED,
+            json!({"effectLifecycle":{
+                "version":1,"condition":{"kind":"poisoned","edition":"2024"},"endOnRest":"shortOrLong"
+            }}),
+        ),
+        (
+            UNRELATED,
+            json!({"effectLifecycle":{
+                "version":1,"condition":{"kind":"poisoned","edition":"2024"}
+            }}),
+        ),
+        (
+            LINKED,
+            json!({"restReduction":{
+                "version":1,"stat":"hpMaximum","restoration":"sourceConditionEnds",
+                "blockingCondition":"poisoned","blockingEffect":{"target":TIMED}
+            }}),
+        ),
+        (
+            BLOCKED,
+            json!({"restReduction":{
+                "version":1,"stat":"hpMaximum","restoration":"longAfterSourceCondition",
+                "blockingCondition":"poisoned","blockingEffect":{"target":TIMED}
+            }}),
+        ),
+    ];
+    for (source, data) in &entries {
+        catalog
+            .entry(&db, source, "effect", 1, data.clone(), true)
+            .await;
+    }
+    for linked in [LINKED, BLOCKED] {
+        sqlx::query("INSERT INTO grimoria.catalog_relations VALUES ($1,$2,'/restReduction/blockingEffect/target',$1,$3)")
+            .bind(catalog.release).bind(linked).bind(TIMED).execute(&db).await.unwrap();
+    }
+    let effects = format!("/characters/{character}/effects");
+    let sheet = format!("/characters/{character}/sheet");
+    let points = async || {
+        let (status, view) = table
+            .request(&table.player, Method::GET, &sheet, None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        let hp = &view["state"]["hitPoints"];
+        (
+            hp["current"].as_u64().unwrap(),
+            hp["maximum"].as_u64().unwrap(),
+        )
+    };
+    let one = add(&table, &effects, effect(TIMED, &[])).await;
+    let two = add(&table, &effects, effect(TIMED, &[])).await;
+    let unrelated = add(&table, &effects, effect(UNRELATED, &[])).await;
+    let first = add(&table, &effects, reduction(LINKED, 3, Some(&one))).await;
+    let second = add(&table, &effects, reduction(LINKED, 4, Some(&two))).await;
+    let at_long_rest = add(&table, &effects, reduction(BLOCKED, 2, Some(&two))).await;
+    assert_eq!(points().await, (15, 15));
+
+    let successor = catalog.successor(&db, &table).await;
+    for (source, data) in entries {
+        successor.entry(&db, source, "effect", 2, data, true).await;
+    }
+    let migration = format!("/characters/{character}/migration");
+    let mut migration_input = json!({
+        "packId":"official.phb-2024","fromVersion":"1.3.0","toVersion":"1.4.0"
+    });
+    let (status, preview) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &format!("{migration}/preview"),
+            Some(&migration_input),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    migration_input["expectedSheetRevision"] = preview["sheetRevision"].clone();
+    migration_input["expectedLockRevision"] = preview["lockRevision"].clone();
+    for source in [TIMED, LINKED] {
+        migration_input["selectedRefs"] = json!([reference(source, 1)]);
+        let (status, reply) = table
+            .request(
+                &table.dm,
+                Method::POST,
+                &format!("{migration}/apply"),
+                Some(&migration_input),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+        assert!(
+            reply.to_string().contains("Termina la riduzione"),
+            "{reply}"
+        );
+    }
+    migration_input["selectedRefs"] = json!([reference(UNRELATED, 1)]);
+    let (status, reply) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &format!("{migration}/apply"),
+            Some(&migration_input),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(points().await, (15, 15));
+
+    let (status, reply) = post_effect(&table, &effects, json!({"kind":"end","effectId":one})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(points().await, (15, 18));
+    let history: Value = sqlx::query_scalar(
+        "SELECT details FROM grimoria.character_sheet_history
+         WHERE character_id=$1 AND action='character.effect_ended' ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(character)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(history["endedEffectIds"], json!([first]));
+    let view = table
+        .request(&table.player, Method::GET, &effects, None)
+        .await
+        .1;
+    assert!(
+        view["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == second)
+    );
+    assert!(
+        view["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == two && row["endOnRest"] == "shortOrLong")
+    );
+
+    let (short, receipt) = declare(&table, character, "short", None).await;
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, "/rests", Some(&short))
+            .await,
+        (StatusCode::OK, receipt)
+    );
+    assert_eq!(points().await, (15, 22));
+    let state: Value =
+        sqlx::query_scalar("SELECT state FROM grimoria.character_sheets WHERE character_id=$1")
+            .bind(character)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let ids = state["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec![unrelated.clone(), at_long_rest]);
+    let rest = format!("/characters/{character}/rests");
+    let pending = table
+        .request(&table.player, Method::GET, &rest, None)
+        .await
+        .1;
+    let changes = &pending["pending"][0]["changes"];
+    assert_eq!(changes["before"]["hitPoints"]["maximum"], 18);
+    assert_eq!(changes["after"]["hitPoints"]["maximum"], 22);
+    assert_eq!(changes["after"]["hitPoints"]["current"], 15);
+
+    declare(&table, character, "long", None).await;
+    assert_eq!(points().await, (24, 24));
+    let state: Value =
+        sqlx::query_scalar("SELECT state FROM grimoria.character_sheets WHERE character_id=$1")
+            .bind(character)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(state["effects"].as_array().unwrap().len(), 1);
+    assert_eq!(state["effects"][0]["id"], unrelated);
+    assert_eq!(state["effects"][0]["reference"]["packVersion"], "1.4.0");
+}

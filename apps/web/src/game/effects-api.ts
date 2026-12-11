@@ -7,7 +7,7 @@ export type ReductionTarget = 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis
 export type ReductionProfile = {
   version: 1;
   stat: ReductionTarget;
-  restoration: 'shortOrLong' | 'long' | 'longOutsideSource' | 'longAfterSourceCondition' | 'manual';
+  restoration: 'shortOrLong' | 'long' | 'longOutsideSource' | 'longAfterSourceCondition' | 'sourceConditionEnds' | 'manual';
   minimum?: number;
   maximumAmount?: number;
   blockingCondition?: string;
@@ -54,6 +54,7 @@ export type RuntimeEffect = Omit<EffectInput, 'reference' | 'modifiers'> & {
   suppressible?: boolean;
   suppressingSources?: string[];
   duration?: EffectDuration;
+  endOnRest?: 'shortOrLong' | 'long';
   dependsOnConcentration?: boolean;
   edition?: '2014' | '2024';
   exhaustionCauses?: ExhaustionCauses;

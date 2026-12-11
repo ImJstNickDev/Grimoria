@@ -56,6 +56,41 @@ impl Catalog {
         Self { pack, release }
     }
 
+    pub(super) async fn successor(&self, db: &PgPool, table: &Table) -> Self {
+        let release = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_releases (id,pack_key,pack_id,version,name,manifest,digest)
+             VALUES ($1,$2,'official.phb-2024','1.4.0','Sintetico','{}',repeat('1',64))",
+        )
+        .bind(release)
+        .bind(self.pack)
+        .execute(db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
+             SELECT $1,source_id,name,edition,family FROM grimoria.catalog_sources WHERE release_id=$2",
+        )
+        .bind(release)
+        .bind(self.release)
+        .execute(db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE grimoria.campaign_catalog_packs SET release_id=$2
+             WHERE campaign_id=$1 AND pack_id='official.phb-2024'",
+        )
+        .bind(table.campaign)
+        .bind(release)
+        .execute(db)
+        .await
+        .unwrap();
+        Self {
+            pack: self.pack,
+            release,
+        }
+    }
+
     pub(super) async fn entry(
         &self,
         db: &PgPool,

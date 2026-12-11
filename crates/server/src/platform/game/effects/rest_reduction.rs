@@ -44,9 +44,18 @@ enum Restoration {
     Long,
     LongOutsideSource,
     LongAfterSourceCondition,
+    SourceConditionEnds,
     Manual,
 }
 
+impl Restoration {
+    fn has_cause(self) -> bool {
+        matches!(
+            self,
+            Self::LongAfterSourceCondition | Self::SourceConditionEnds
+        )
+    }
+}
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Profile {
@@ -72,8 +81,7 @@ impl Profile {
             && amount > 0
             && self.maximum_amount.is_none_or(|max| amount <= max)
             && (self.target == Target::HpMaximum || (self.minimum <= 30 && amount <= 30))
-            && (self.restoration == Restoration::LongAfterSourceCondition)
-                == self.blocking_condition.is_some()
+            && self.restoration.has_cause() == self.blocking_condition.is_some()
     }
 
     fn reduce(self, base: u32, amount: u32) -> u32 {
@@ -226,6 +234,50 @@ fn source_identity(source: &EntryRef) -> Uuid {
     let mut id = [0; 16];
     id.copy_from_slice(&digest[..16]);
     Uuid::from_bytes(id)
+}
+
+impl Applied {
+    fn cause_remains(self, effects: &[Effect]) -> bool {
+        effects.iter().any(|cause| {
+            Some(cause.id) == self.cause_effect_id
+                && cause.operational
+                && (cause.condition == self.profile.blocking_condition
+                    || cause
+                        .lifecycle
+                        .as_ref()
+                        .and_then(|rule| rule.condition)
+                        .is_some_and(|grant| Some(grant.kind) == self.profile.blocking_condition))
+                && cause.reference.as_ref().map(source_identity) == self.cause_source
+        })
+    }
+}
+
+pub(super) fn remove_without_cause(effects: &mut Vec<Effect>) -> Vec<Uuid> {
+    let ended: BTreeSet<_> = effects
+        .iter()
+        .filter_map(|effect| {
+            let entry = attached(effect)?;
+            (entry.profile.restoration == Restoration::SourceConditionEnds
+                && !entry.cause_remains(effects))
+            .then_some(effect.id)
+        })
+        .collect();
+    effects.retain(|effect| !ended.contains(&effect.id));
+    ended.into_iter().collect()
+}
+
+pub(in crate::platform) fn migration_locked_instances(state: &Value) -> Result<BTreeSet<Uuid>> {
+    let effects = decode_effects(state.get("effects"))?;
+    let mut locked = BTreeSet::new();
+    for (effect, reduction) in effects.iter().filter_map(|row| Some((row, attached(row)?))) {
+        if reduction.profile.restoration.has_cause() {
+            locked.insert(effect.id);
+            if reduction.cause_remains(&effects) {
+                locked.extend(reduction.cause_effect_id);
+            }
+        }
+    }
+    Ok(locked)
 }
 
 pub(super) fn affects_maximum(effect: &Effect) -> bool {
@@ -446,6 +498,9 @@ pub(in crate::platform) fn recover(
             "Conferma soltanto le riduzioni che dipendono dal luogo del riposo lungo.",
         ));
     }
+    let before = effects.len();
+    effects.retain(|effect| !super::lifecycle::ends_at_rest(effect, kind));
+    remove_without_cause(&mut effects);
     let ended: BTreeSet<_> = effects
         .iter()
         .filter_map(|effect| {
@@ -457,28 +512,14 @@ pub(in crate::platform) fn recover(
                     kind == RestKind::Long && confirmed.contains(&effect.id)
                 }
                 Restoration::LongAfterSourceCondition => {
-                    kind == RestKind::Long
-                        && !effects.iter().any(|cause| {
-                            Some(cause.id) == entry.cause_effect_id
-                                && cause.operational
-                                && (cause.condition == entry.profile.blocking_condition
-                                    || cause
-                                        .lifecycle
-                                        .as_ref()
-                                        .and_then(|rule| rule.condition)
-                                        .is_some_and(|grant| {
-                                            Some(grant.kind) == entry.profile.blocking_condition
-                                        }))
-                                && cause.reference.as_ref().map(source_identity)
-                                    == entry.cause_source
-                        })
+                    kind == RestKind::Long && !entry.cause_remains(&effects)
                 }
-                Restoration::Manual => false,
+                Restoration::SourceConditionEnds | Restoration::Manual => false,
             };
             eligible.then_some(effect.id)
         })
         .collect();
-    if !ended.is_empty() {
+    if before != effects.len() || !ended.is_empty() {
         effects.retain(|effect| !ended.contains(&effect.id));
         state["effects"] = json!(effects);
     }
