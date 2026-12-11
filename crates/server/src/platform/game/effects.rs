@@ -1947,6 +1947,16 @@ pub(in crate::platform) async fn apply_cast_effect(
     actor: &GameActor,
     cast: CastEffect<'_>,
 ) -> Result<()> {
+    let instance = cast.command;
+    apply_cast_effect_instance(tx, actor, cast, instance).await
+}
+
+pub(in crate::platform) async fn apply_cast_effect_instance(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    cast: CastEffect<'_>,
+    instance: Uuid,
+) -> Result<()> {
     let (owner, mut state, revision): (Uuid, Value, i32) = sqlx::query_as(
         "SELECT account_id,state,revision FROM grimoria.character_sheets
          WHERE campaign_id=$1 AND character_id=$2 FOR UPDATE",
@@ -1960,7 +1970,7 @@ pub(in crate::platform) async fn apply_cast_effect(
         CatalogEffect {
             source: cast.source,
             release: cast.release,
-            instance: cast.command,
+            instance,
             concentration: cast.concentration,
             duration: cast.duration,
             whole_target_inside: cast.whole_target_inside,

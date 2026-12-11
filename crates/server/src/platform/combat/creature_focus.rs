@@ -364,13 +364,17 @@ async fn attach(
         if let Some(character) = uid(participant, "characterId") {
             let revision: i32 = sqlx::query_scalar(
                 "UPDATE grimoria.character_sheets SET revision=revision+1
-                 WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",
+                 WHERE campaign_id=$1 AND character_id=$2
+                   AND NOT COALESCE(state->'effects' @> jsonb_build_array(jsonb_build_object('concentrationId',$3::uuid)),false)
+                 RETURNING revision",
             )
             .bind(context.campaign)
             .bind(character)
-            .fetch_one(&mut **tx)
-            .await?;
-            effects::apply_cast_effect(
+            .bind(state.id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(|| Problem::conflict("Il destinatario deve avere una scheda e un solo effetto di questa concentrazione."))?;
+            effects::apply_cast_effect_instance(
                 tx,
                 context.actor,
                 CastEffect {
@@ -379,11 +383,12 @@ async fn attach(
                     source: &state.spell,
                     release: state.release,
                     session: context.session,
-                    command: effect,
+                    command: context.command_id.ok_or_else(Problem::internal)?,
                     duration: None,
                     concentration: Some(state.id),
                     whole_target_inside: false,
                 },
+                effect,
             )
             .await?;
             effects.push(json!({"participantId":id,"effectId":effect,"sheetRevision":revision}));
