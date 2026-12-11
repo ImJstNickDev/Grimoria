@@ -341,7 +341,13 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
     if let Some(raw) = data.get("timedItemEffect")
         && (data.get("charges").is_some()
             || !serde_json::from_value::<crate::rules::timed_items::Definition>(raw.clone())
-                .is_ok_and(|rule| rule.valid()))
+                .is_ok_and(|rule| {
+                    rule.valid()
+                        && (rule.shield_bash.is_none()
+                            || data["base"]["target"]
+                                .as_str()
+                                .is_some_and(|id| id.starts_with("shield.")))
+                }))
     {
         return vec![ValidationError::new(
             format!("{path}/timedItemEffect"),

@@ -92,6 +92,13 @@ pub(in crate::platform::game) fn active(state: &Value, item: Uuid) -> Result<Opt
         .map(|row| row.id))
 }
 
+pub(in crate::platform::game) fn usable(state: &Value, item: Uuid) -> Result<Option<Uuid>> {
+    Ok(for_projection(state)?
+        .into_iter()
+        .find(|row| !row.suppressed() && row.timed_item.is_some_and(|source| source.item == item))
+        .map(|row| row.id))
+}
+
 pub(in crate::platform::game) fn dismiss(state: &mut Value, item: Uuid) -> Result<Uuid> {
     let mut effects = decode_effects(state.get("effects"))?;
     let index = effects

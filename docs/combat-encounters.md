@@ -58,6 +58,12 @@ Se la fonte prevede un contrattacco dopo un colpo, la creatura può reagire dura
 
 Un attacco con ragnatela può trattenere il bersaglio e creare una ragnatela attaccabile con la propria CA, PF e difese. Il bersaglio può spendere un’azione nel proprio turno per registrare la prova fisica di Forza. Un successo o la distruzione della ragnatela rimuove il suo effetto. Il Dungeon Master vede i dati della ragnatela. Il bersaglio vede la prova per liberarsi.
 
+## Colpo di scudo
+
+Se il profilo attivo dell’esemplare abilita **Colpo di scudo**, Il Dungeon Master può sostituire un attacco dal dettaglio del portatore nel turno effettivo. Indica l’azione di Attacco, il numero dell’attacco sostituito e la distanza del bersaglio. Conferma che il portatore impugna lo scudo e vede il bersaglio. La capacità si può usare una volta nel turno. Combat registra la CD determinata dal modificatore di Forza e dal bonus di competenza correnti del portatore.
+
+Un personaggio riceve il tiro salvezza di Forza in RTDungeon. Per una creatura Il Dungeon Master registra il totale fisico nel dettaglio del colpo. Immette i due totali fisici di 3d6 per i danni contundenti e da fuoco. Un fallimento applica Prono se il bersaglio può subire la condizione. Un successo dimezza i danni. Il risultato compare nel dettaglio del bersaglio per l’applicazione autorizzata dei danni ai PF. La rimozione di un partecipante o la conclusione dell’incontro ritira i colpi ancora in attesa.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.

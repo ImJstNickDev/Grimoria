@@ -19,7 +19,7 @@ pub(super) mod spellbooks;
 pub(super) mod styles;
 #[cfg(test)]
 mod tests;
-mod timed_items;
+pub(in crate::platform) mod timed_items;
 pub(in crate::platform) mod weapon_allocation;
 
 pub(in crate::platform::game) use actions::{Operation, apply, item_views};

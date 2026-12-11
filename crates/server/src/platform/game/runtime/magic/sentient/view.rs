@@ -76,7 +76,12 @@ pub(super) async fn view(
         if actor.is_dm
             && let Some(roll) = row.cast.roll_id
         {
-            detail["recordedTotal"] = json!(roll_total(&mut tx, campaign, character, roll).await?);
+            detail["recordedTotal"] = json!(
+                crate::platform::narrative_rolls::answered_item_save_total(
+                    &mut tx, campaign, character, roll,
+                )
+                .await?
+            );
         }
         if !actor.is_dm {
             let Some(item) = owned.iter().find(|item| item.id == row.cast.item_id) else {

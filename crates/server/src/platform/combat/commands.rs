@@ -94,6 +94,12 @@ pub(super) async fn apply(
         "escapeCreatureGrapple" => {
             detail = grapples::escape(tx, scope, s, p.clone()).await?;
         }
+        "prepareShieldBash" => {
+            detail = item_attack_replacement::prepare(tx, scope, s, p.clone()).await?;
+        }
+        "resolveShieldBash" => {
+            detail = item_attack_replacement::resolve(tx, scope, s, p.clone()).await?;
+        }
         "escapeCreatureWeb" | "damageCreatureWeb" => {
             detail = webs::command(tx, scope, s, kind, p.clone()).await?;
         }
@@ -176,6 +182,7 @@ pub(super) async fn apply(
                 ));
             }
             if kind == "remove" {
+                item_attack_replacement::retire(tx, scope.campaign, s.enc.id, Some(pid)).await?;
                 if uid(&member, "characterId").is_some() {
                     close_character_entries(tx, s.enc.id, Some(pid)).await?;
                 }
@@ -392,6 +399,7 @@ pub(super) async fn apply(
     scope.log(tx, s, "combat.command", detail).await
 }
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    item_attack_replacement::retire(tx, scope.campaign, s.enc.id, None).await?;
     close_character_entries(tx, s.enc.id, None).await?;
     let context = s.context(scope);
     summons::conclude(tx, scope, s).await?;

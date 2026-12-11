@@ -1,6 +1,6 @@
 use grimoria_compendium::rules::{
     Truth,
-    timed_items::{Definition, Presence, Timing},
+    timed_items::{Definition, Presence, ShieldBash, Timing},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +43,24 @@ pub(super) fn definition(item: &Item) -> Option<Definition> {
     let definition: Definition =
         serde_json::from_value(data.get("timedItemEffect")?.clone()).ok()?;
     definition.valid().then_some(definition)
+}
+
+pub(in crate::platform) fn shield_bash(
+    item: &Item,
+    state: &Value,
+) -> Result<Option<(Uuid, ShieldBash)>> {
+    let rule = definition(item)
+        .and_then(|profile| profile.shield_bash)
+        .filter(|_| {
+            super::mechanics::kind(&item.definition) == Some("shield")
+                && item.quantity == 1
+                && item.runtime["equipped"] == true
+                && (!attunement_required(&item.definition) || item.runtime["attuned"] == true)
+        });
+    Ok(match rule {
+        Some(rule) => effects::timed_items::usable(state, item.id)?.map(|effect| (effect, rule)),
+        None => None,
+    })
 }
 
 pub(super) fn view(

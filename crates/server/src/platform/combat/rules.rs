@@ -559,6 +559,36 @@ pub(super) async fn payment(
     Ok(details)
 }
 
+pub(super) async fn attack_replacement_payments(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participant: &Value,
+) -> Result<Vec<Value>> {
+    let mechanics = Mechanics::load(tx, context, participant, false).await?;
+    let window = mechanics.window(context, participant);
+    let mut economy = Economy::read(participant)?;
+    let id = uid(participant, "id").ok_or_else(Problem::internal)?;
+    let mut payments = Vec::new();
+    for pool in ["action", "actionSurge"] {
+        if pool == "actionSurge" && window.surge.is_none() {
+            continue;
+        }
+        let (options, _) = economy.payment(
+            id,
+            pool,
+            None,
+            context.frontier,
+            &window,
+            false,
+            PaymentPurpose::Attack,
+        )?;
+        if options["available"] == true || !options["recorded"].is_null() {
+            payments.push(json!({"pool":pool,"available":options["available"],"recordedActionId":options["recorded"]}));
+        }
+    }
+    Ok(payments)
+}
+
 pub(super) async fn ability_bonus_available(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
@@ -622,6 +652,26 @@ pub(super) async fn apply_web_restraint(
     )
     .await?;
     uid(&detail["after"], "id").ok_or_else(Problem::internal)
+}
+
+pub(super) async fn apply_shield_bash_prone(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    member: &mut Value,
+) -> Result<Option<Uuid>> {
+    if health::condition_immunity(member, "prone") {
+        return Ok(None);
+    }
+    let detail = edit_effect(
+        tx,
+        context,
+        member,
+        Edit::Apply(json!({"name":"Prono","condition":"prone",
+            "concentration":false,"description":"","modifiers":[]})),
+        None,
+    )
+    .await?;
+    Ok(uid(&detail["after"], "id"))
 }
 
 pub(super) async fn web_restraint_active(

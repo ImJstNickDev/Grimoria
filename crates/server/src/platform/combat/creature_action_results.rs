@@ -283,6 +283,48 @@ async fn insert(
     Ok(id)
 }
 
+pub(super) async fn shield_bash_damage(
+    tx: &mut Tx<'_>,
+    context: &rules::Context<'_>,
+    source: Uuid,
+    target: &Value,
+    totals: [u32; 2],
+    save_succeeded: bool,
+) -> Result<(Uuid, Value)> {
+    let formula = [DamageType::Bludgeoning, DamageType::Fire]
+        .into_iter()
+        .map(|kind| Formula {
+            kind,
+            dice: Dice {
+                count: 3,
+                sides: 6,
+                bonus: 0,
+            },
+        })
+        .collect();
+    let mut damage = original_amounts(formula, &totals, false)?;
+    if save_succeeded {
+        for part in &mut damage {
+            part.amount /= 2;
+        }
+    }
+    let id = insert(
+        tx,
+        context.encounter,
+        source,
+        target,
+        "shieldBash",
+        false,
+        None,
+        AttackSource::NotAttack,
+        None,
+        None,
+        &damage,
+    )
+    .await?;
+    Ok((id, json!(damage)))
+}
+
 pub(super) async fn attack(
     tx: &mut Tx<'_>,
     context: &rules::Context<'_>,

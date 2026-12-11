@@ -10,6 +10,7 @@ mod grapples;
 pub(in crate::platform) mod help;
 pub(in crate::platform) mod hit_reactions;
 mod initiative;
+mod item_attack_replacement;
 mod library;
 pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
@@ -393,6 +394,8 @@ async fn command(
             | "endCreatureForm"
             | "resolveCreatureEffectSave"
             | "resolveHitReaction"
+            | "prepareShieldBash"
+            | "resolveShieldBash"
     ) || creature_focus::is_command(&c.kind)
     {
         game::concentration::lock(&mut tx, campaign).await?;
@@ -402,7 +405,10 @@ async fn command(
         "summon" | "attestSummonProperty" | "recoverSummon"
     ) {
         game::inventory::lock_campaign(&mut tx, campaign, true).await?;
-    } else if matches!(c.kind.as_str(), "startTurns" | "nextTurn" | "skipTurn") {
+    } else if matches!(
+        c.kind.as_str(),
+        "startTurns" | "nextTurn" | "skipTurn" | "prepareShieldBash"
+    ) {
         game::inventory::lock_campaign(&mut tx, campaign, false).await?;
     }
     let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");

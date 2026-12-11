@@ -6744,7 +6744,13 @@
             "additionalProperties": false
           }
         },
-        "flySpeed": {"type": "integer", "minimum": 5, "maximum": 120, "multipleOf": 5}
+        "flySpeed": {"type": "integer", "minimum": 5, "maximum": 120, "multipleOf": 5},
+        "shieldBash": {
+          "type": "object",
+          "properties": {"rangeFeet": {"const": 5}},
+          "required": ["rangeFeet"],
+          "additionalProperties": false
+        }
       },
       "required": ["version", "timing", "presence", "durationRounds"],
       "anyOf": [{"required": ["defenses"]}, {"required": ["flySpeed"]}],

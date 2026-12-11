@@ -203,6 +203,15 @@ export type CreatureEffectSave = {
   visit: number;
 };
 export type LogEvent = { id?: string; kind: string; at: string; detail: unknown };
+export type ShieldBashPayment = { pool: 'action' | 'actionSurge'; available: boolean; recordedActionId: string | null };
+export type ShieldBashSource = {
+  participantId: string; itemId: string; itemRevision: number; name: string; rangeFeet: number;
+  dc: number; payments: ShieldBashPayment[];
+};
+export type ShieldBashPending = {
+  id: string; participantId: string; targetId: string; attackNumber: number; dc: number;
+  rollId: string | null; recordPhysicalSave: boolean; saveRecorded: boolean;
+};
 export type Encounter = {
   id: string;
   title: string;
@@ -227,6 +236,7 @@ export type Encounter = {
   retaliations?: CreatureRetaliation[];
   hitReactions?: CreatureHitReaction[];
   retaliationAttackRolls?: RetaliationAttackRoll[];
+  itemAttackReplacements?: { available: ShieldBashSource[]; pending: ShieldBashPending[] } | null;
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

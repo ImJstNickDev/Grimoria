@@ -774,24 +774,6 @@ async fn end(
     notify_wielder(tx, action, row).await
 }
 
-async fn roll_total(
-    tx: &mut Tx<'_>,
-    campaign: Uuid,
-    character: Uuid,
-    roll: Uuid,
-) -> Result<Option<i32>> {
-    Ok(sqlx::query_scalar(
-        "SELECT total FROM grimoria.narrative_roll_targets
-        WHERE campaign_id=$1 AND character_id=$2 AND roll_id=$3 AND status='answered'",
-    )
-    .bind(campaign)
-    .bind(character)
-    .bind(roll)
-    .fetch_optional(&mut **tx)
-    .await?
-    .flatten())
-}
-
 async fn commit(
     State(pool): State<PgPool>,
     Path((campaign, character)): Path<(Uuid, Uuid)>,
@@ -973,9 +955,11 @@ async fn commit(
             let dc = row.cast.definition.save_dc.ok_or_else(stale)?;
             let instruction = instruction.trim();
             let total = match (row.cast.roll_id, physical_total) {
-                (Some(roll), None) => roll_total(&mut tx, campaign, character, roll)
-                    .await?
-                    .ok_or_else(stale)?,
+                (Some(roll), None) => crate::platform::narrative_rolls::answered_item_save_total(
+                    &mut tx, campaign, character, roll,
+                )
+                .await?
+                .ok_or_else(stale)?,
                 (None, Some(total)) => *total,
                 _ => return Err(stale()),
             };

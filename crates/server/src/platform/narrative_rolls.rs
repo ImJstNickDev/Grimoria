@@ -590,6 +590,24 @@ pub(in crate::platform) async fn request_item_save(
     serde_json::from_value(response["id"].clone()).map_err(|_| Problem::internal())
 }
 
+pub(in crate::platform) async fn answered_item_save_total(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    roll: Uuid,
+) -> Result<Option<i32>> {
+    Ok(sqlx::query_scalar(
+        "SELECT total FROM grimoria.narrative_roll_targets
+         WHERE campaign_id=$1 AND character_id=$2 AND roll_id=$3 AND status='answered'",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(roll)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten())
+}
+
 pub(super) struct ConcentrationRoll {
     pub campaign: Uuid,
     pub character: Uuid,
@@ -1489,6 +1507,15 @@ async fn change(
     let done = json!({"id":id,"revision":revision+1});
     game::complete(&mut tx, campaign, &actor, &meta, &done).await?;
     super::narrative::changed(&mut tx, campaign, &[owner], "narrative.rolls").await?;
+    let linked_replacement: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM grimoria.combat_item_attack_replacements WHERE save_roll_id=$1 AND resolution IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if linked_replacement {
+        super::events::changed_for_dms(&mut tx, campaign, "combat.changed").await?;
+    }
     tx.commit().await?;
     Ok(Json(done))
 }
