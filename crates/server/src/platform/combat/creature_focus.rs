@@ -413,6 +413,7 @@ async fn attach(
                         duration: None,
                         whole_target_inside: false,
                     },
+                    false,
                 )
                 .await?;
             if active

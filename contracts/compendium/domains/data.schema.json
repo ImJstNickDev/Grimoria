@@ -320,7 +320,8 @@
           "enum": [
             "formWithOverflow",
             "formTemporary",
-            "retain"
+            "retain",
+            "levelTemporary"
           ]
         },
         "retain": {
@@ -333,7 +334,12 @@
               "creatureType",
               "hitDice",
               "mentalAbilities",
-              "skillAndSaveProficiencies"
+              "skillAndSaveProficiencies",
+              "memories",
+              "speech",
+              "classFeatures",
+              "languages",
+              "feats"
             ]
           }
         },
@@ -345,7 +351,8 @@
         "equipment": {
           "enum": [
             "melded",
-            "retained"
+            "retained",
+            "chosen"
           ]
         },
         "blocksCasting": {
@@ -368,6 +375,115 @@
             "failedSave",
             "willingOrFailedSave"
           ]
+        },
+        "endsOnUnconscious": {
+          "type": "boolean"
+        },
+        "activation": {
+          "type": "object",
+          "properties": {
+            "class": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "class"
+                  ]
+                }
+              },
+              "required": [
+                "target"
+              ],
+              "additionalProperties": false
+            },
+            "resource": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^resource\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "resource"
+                  ]
+                }
+              },
+              "required": [
+                "target"
+              ],
+              "additionalProperties": false
+            },
+            "action": {
+              "enum": [
+                "action",
+                "bonusAction"
+              ]
+            },
+            "learning": {
+              "enum": [
+                "seen",
+                "known"
+              ]
+            },
+            "unlimitedAt": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 20
+            },
+            "levels": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 20
+                  },
+                  "maximumChallenge": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 30
+                  },
+                  "prohibits": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "walk",
+                        "fly",
+                        "climb",
+                        "swim",
+                        "burrow",
+                        "hover"
+                      ]
+                    }
+                  },
+                  "knownForms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  }
+                },
+                "required": [
+                  "at",
+                  "maximumChallenge"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "class",
+            "resource",
+            "action",
+            "learning",
+            "levels"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2294,6 +2410,7 @@
     "feature": {
       "type": "object",
       "properties": {
+        "transformation": {"$ref": "#/$defs/transformation"},
         "resourceRecovery": {"$ref": "#/$defs/resourceRecovery"},
         "restSong": {"$ref":"#/$defs/restSong"},
         "slotRecovery": {
@@ -2405,6 +2522,7 @@
     "trait": {
       "type": "object",
       "properties": {
+        "transformation": {"$ref": "#/$defs/transformation"},
         "prerequisites": {
           "type": "array",
           "items": {
