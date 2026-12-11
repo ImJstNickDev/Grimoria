@@ -126,12 +126,22 @@
   </header>
   {#if roll.instructions}<p class="n-prose n-plain">{roll.instructions}</p>{/if}
   {#if isDm && roll.attackTargetName}<p>Bersaglio · <strong>{roll.attackTargetName}</strong></p>{/if}
+  {#if isDm && roll.attackContext?.contextualArmorClass}
+    <p>CA per questo attacco · <strong>{roll.attackContext.contextualArmorClass.value}</strong>
+      <small>Contributo contestuale {roll.attackContext.contextualArmorClass.bonus >= 0 ? '+' : ''}{roll.attackContext.contextualArmorClass.bonus}</small>
+    </p>
+  {/if}
   {#if isDm && roll.attackContext && (roll.attackContext.withinFiveFeet !== undefined
     || roll.attackContext.attackerSeesTarget !== undefined || roll.attackContext.targetSeesAttacker !== undefined
-    || roll.attackContext.grappleSource)}
+    || roll.attackContext.grappleSource || roll.attackContext.attackMode
+    || roll.attackContext.targetShieldHeld !== undefined)}
     <details class="n-attack-context">
       <summary>Circostanze attestate</summary>
       <ul>
+        {#if roll.attackContext.attackMode}<li>{roll.attackContext.attackMode === 'ranged'
+          ? 'Attacco a distanza' : 'Attacco in mischia'}</li>{/if}
+        {#if roll.attackContext.targetShieldHeld !== undefined}<li>{roll.attackContext.targetShieldHeld
+          ? 'Il bersaglio impugna lo scudo equipaggiato' : 'Il bersaglio non impugna lo scudo equipaggiato'}</li>{/if}
         {#if roll.attackContext.withinFiveFeet !== undefined}<li>{roll.attackContext.withinFiveFeet
           ? 'Bersaglio entro 5 piedi' : 'Bersaglio oltre 5 piedi'}</li>{/if}
         {#if roll.attackContext.attackerSeesTarget !== undefined}<li>{roll.attackContext.attackerSeesTarget

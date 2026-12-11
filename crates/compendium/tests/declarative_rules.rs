@@ -237,6 +237,18 @@ fn imports_only_supported_item_contexts_and_unconditional_static_modifiers() {
             "{pointer}"
         );
     }
+    input["entries"][0]["data"]["rules"]["requires"] =
+        json!({"op":"incomingAttackMode","mode":"ranged"});
+    assert!(parse_pack(&input).is_err());
+    input["entries"][0]["data"]["rules"]["contributions"] = json!([{
+        "stat":"defense.armorClass","operation":"add","value":{"op":"constant","value":2}
+    }]);
+    assert!(parse_pack(&input).is_ok());
+    input["entries"][0]["data"]["rules"]["requires"] = json!({"op":"itemState","state":"held"});
+    assert!(parse_pack(&input).is_err());
+    input["entries"][0]["data"]["base"] = json!({"target":"shield.testatelier.bronze"});
+    let pack = parse_pack(&input).unwrap();
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
 }
 
 #[test]

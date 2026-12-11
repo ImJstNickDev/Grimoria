@@ -3,18 +3,31 @@ use std::collections::BTreeSet;
 use grimoria_compendium::{
     builder::{Ability, RuntimeStatistics},
     hit_points::HitPoints,
-    rules::{Context, Definition, ItemState, Stat, Trigger, Truth},
-    semantic::equipment_has_tag,
+    rules::{AttackMode, Context, Definition, ItemState, Stat, Trigger, Truth},
+    semantic::{SHIELD, equipment_has_tag},
 };
+use uuid::Uuid;
 
 use super::{CombatItem, attunement_required};
 use crate::platform::equipment_errata::BOW_TAG;
 
+#[derive(Clone, Copy)]
+enum Window<'a> {
+    Sheet,
+    Weapon {
+        item: &'a CombatItem,
+        legacy_bow: bool,
+    },
+    Defense {
+        mode: AttackMode,
+        held_shield: Option<(Uuid, Truth)>,
+    },
+}
+
 struct Facts<'a, 'stats> {
     items: &'a [CombatItem],
     source: &'a CombatItem,
-    weapon: Option<&'a CombatItem>,
-    legacy_bow: bool,
+    window: Window<'a>,
     hit_points: Option<HitPoints>,
     stats: &'stats RuntimeStatistics,
 }
@@ -50,31 +63,47 @@ impl Context for Facts<'_, '_> {
             ItemState::Equipped => self.source.equipped.into(),
             ItemState::Attuned if self.source.canonical => self.source.attuned.into(),
             ItemState::Attuned => Truth::Unknown,
-            // This preview assumes the selected weapon is the weapon being held.
-            ItemState::Held if self.attack_with_source() == Truth::True => Truth::True,
-            ItemState::Held => Truth::Unknown,
+            ItemState::Held => match self.window {
+                // This preview assumes the selected weapon is the weapon being held.
+                Window::Weapon { item, .. } if item.id == self.source.id => Truth::True,
+                Window::Defense {
+                    held_shield: Some((id, held)),
+                    ..
+                } if id == self.source.id => held,
+                _ => Truth::Unknown,
+            },
         }
     }
 
     fn attack_weapon_tag(&self, tag: &str) -> Truth {
-        self.weapon.map_or(Truth::Unknown, |weapon| {
-            (equipment_has_tag(&weapon.definition["mechanics"], tag)
-                || (tag == BOW_TAG && self.legacy_bow))
+        if let Window::Weapon { item, legacy_bow } = self.window {
+            (equipment_has_tag(&item.definition["mechanics"], tag)
+                || (tag == BOW_TAG && legacy_bow))
                 .into()
-        })
+        } else {
+            Truth::Unknown
+        }
     }
 
     fn attack_with_source(&self) -> Truth {
-        self.weapon.map_or(Truth::Unknown, |weapon| {
-            (weapon.id == self.source.id).into()
-        })
+        if let Window::Weapon { item, .. } = self.window {
+            (item.id == self.source.id).into()
+        } else {
+            Truth::Unknown
+        }
+    }
+
+    fn incoming_attack_mode(&self) -> Option<AttackMode> {
+        match self.window {
+            Window::Defense { mode, .. } => Some(mode),
+            _ => None,
+        }
     }
 }
 
 fn rules<'a, 'stats>(
     items: &'a [CombatItem],
-    weapon: Option<&'a CombatItem>,
-    legacy_bow: bool,
+    window: Window<'a>,
     hit_points: Option<HitPoints>,
     stats: &'stats RuntimeStatistics,
 ) -> impl Iterator<Item = (Facts<'a, 'stats>, Definition)> {
@@ -83,8 +112,7 @@ fn rules<'a, 'stats>(
         let facts = Facts {
             items,
             source: item,
-            weapon,
-            legacy_bow,
+            window,
             hit_points,
             stats,
         };
@@ -117,12 +145,47 @@ pub(super) fn armor_bonuses<'a>(
     hit_points: Option<HitPoints>,
     stats: &RuntimeStatistics,
 ) -> Vec<(&'a CombatItem, i32)> {
-    rules(items, None, false, hit_points, stats)
+    armor_contributions(items, Window::Sheet, Stat::ArmorClass, hit_points, stats)
+}
+
+pub(super) fn defense_bonuses<'a>(
+    items: &'a [CombatItem],
+    mode: AttackMode,
+    shield_held: Option<bool>,
+    hit_points: Option<HitPoints>,
+    stats: &RuntimeStatistics,
+) -> Vec<(&'a CombatItem, i32)> {
+    let held_shield = shield_held.and_then(|held| {
+        let mut shields = items.iter().filter(|item| {
+            item.equipped && equipment_has_tag(&item.definition["mechanics"], SHIELD)
+        });
+        let first = shields.next();
+        first
+            .filter(|item| item.canonical && shields.next().is_none())
+            .map(|item| (item.id, held.into()))
+    });
+    armor_contributions(
+        items,
+        Window::Defense { mode, held_shield },
+        Stat::DefenseArmorClass,
+        hit_points,
+        stats,
+    )
+}
+
+fn armor_contributions<'a>(
+    items: &'a [CombatItem],
+    window: Window<'a>,
+    stat: Stat,
+    hit_points: Option<HitPoints>,
+    stats: &RuntimeStatistics,
+) -> Vec<(&'a CombatItem, i32)> {
+    rules(items, window, hit_points, stats)
         .filter_map(|(facts, definition)| {
             let row = definition
                 .contributions
                 .iter()
-                .find(|row| row.stat == Stat::ArmorClass)?;
+                .find(|row| row.stat == stat)?;
             let amount = row.value.as_ref()?.evaluate(&facts).ok()?;
             Some((facts.source, amount))
         })
@@ -144,7 +207,11 @@ pub(in crate::platform::game::runtime) fn weapon_bonuses(
     stats: &RuntimeStatistics,
 ) -> WeaponBonuses {
     let mut bonuses = WeaponBonuses::default();
-    for (facts, definition) in rules(items, Some(weapon), legacy_bow, hit_points, stats) {
+    let window = Window::Weapon {
+        item: weapon,
+        legacy_bow,
+    };
+    for (facts, definition) in rules(items, window, hit_points, stats) {
         for row in definition.contributions {
             let total = match row.stat {
                 Stat::WeaponAttack => &mut bonuses.attack,

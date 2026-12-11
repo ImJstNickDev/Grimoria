@@ -126,7 +126,10 @@ impl Applied {
             Stat::AllSpeeds => key.starts_with("movement."),
             Stat::Acrobatics => key == "skill.acrobatics",
             Stat::Concentration => key == "save.concentration",
-            Stat::WeaponAttack | Stat::WeaponDamage | Stat::WeaponProficiency => false,
+            Stat::WeaponAttack
+            | Stat::WeaponDamage
+            | Stat::WeaponProficiency
+            | Stat::DefenseArmorClass => false,
         };
         matches.then_some((self.operation, f64::from(self.amount)))
     }

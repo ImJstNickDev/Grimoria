@@ -9,7 +9,7 @@ Una voce di tipo privilegio, tratto, talento, incantesimo, effetto o oggetto mag
 | `version` | Intero 1. Una versione sconosciuta produce un errore in importazione. |
 | `trigger: "activate"` | Il giocatore o Il Dungeon Master conferma una capacità acquisita. L’operazione rivaluta permessi, revisione, requisiti, saldo, sessione e turno. |
 | `trigger: "effectApplied"` | Il dominio Effetti carica la definizione alla conferma dell’applicazione. I contributi devono essere determinabili anche per una creatura dell’incontro. L’effetto usa il lifecycle della propria istanza. |
-| `trigger: "itemPassive"` | Inventario valuta la definizione dell’oggetto posseduto durante la proiezione della CA o dell’attacco con un’arma. |
+| `trigger: "itemPassive"` | Inventario valuta la definizione dell’oggetto posseduto durante la proiezione della CA, dell’attacco con un’arma o della difesa contestuale da un attacco. |
 | `requires` | Predicato composto con `all`, `any`, `not`, `equippedTag` e `incapacitated`. Un fatto vero, falso o sconosciuto ha un esito distinto. Un dato di equipaggiamento sconosciuto può richiedere un’attestazione. |
 | `cost` | Un riferimento esatto a una risorsa, l’importo positivo ed eventualmente `bonusAction`. La progressione deve concedere la risorsa. Il conteggio degli usi rimane nel dominio Risorse. |
 | `durationRounds` | Durata in round secondo le transizioni autorevoli di Combat. Fuori combattimento si applica la sospensione del tavolo. Il Dungeon Master decide la ripresa. |
@@ -30,18 +30,21 @@ La valutazione usa le caratteristiche correnti e applica i contributi temporanei
 
 ### Contributi passivi degli oggetti
 
-`itemPassive` aggiunge valori a `armor.class`, `weapon.attack` e `weapon.damage` con `add`. `weapon.proficiency` usa `grant` per concedere competenza nell’attacco proiettato. I predicati risolvono fatti distinti sull’istanza della fonte e sul contesto dell’attacco.
+`itemPassive` aggiunge valori a `armor.class`, `weapon.attack`, `weapon.damage` e `defense.armorClass` con `add`. `weapon.proficiency` usa `grant` per concedere competenza nell’attacco proiettato. I predicati risolvono fatti distinti sull’istanza della fonte e sul contesto dell’attacco.
 
 | Predicato | Fatto valutato |
 | --- | --- |
 | `itemState` con `possessed`, `equipped` o `attuned` | L’inventario legge possesso, equipaggiamento e sintonia. Una sintonia richiesta dalla definizione dell’oggetto deve essere valida anche quando il predicato è omesso. |
-| `itemState` con `held` | L’anteprima considera impugnata l’istanza equipaggiata selezionata per quell’attacco. Lo stato di impugnatura degli altri beni resta sconosciuto. |
+| `itemState` con `held` | L’anteprima considera impugnata l’istanza equipaggiata selezionata per quell’attacco. In difesa il server usa l’attestazione del Dungeon Master per l’unico scudo equipaggiato nell’inventario operativo. Negli altri casi l’impugnatura resta sconosciuta. |
 | `hpThreshold` | Confronta i PF attuali con `percent` dei PF massimi effettivi. `below` usa una soglia stretta e `atOrBelow` include l’uguaglianza. I PF temporanei non cambiano la frazione. |
 | `attackWithSource` e `attackWeaponTag` | Il primo identifica l’istanza esatta dell’arma della fonte. Il secondo verifica la categoria semantica dell’arma usata nell’anteprima. Entrambi richiedono contributi al solo attacco con arma. |
+| `incomingAttackMode` | La richiesta di tiro fisico distingue `melee` e `ranged` quando Il Dungeon Master attesta il tipo. Contribuisce alla sola difesa contestuale. |
 
 Il server applica il contributo quando il predicato è vero e l’espressione ha un valore determinabile. Una negazione conserva lo stato sconosciuto. Il totale può includere una fonte riservata e il dettaglio segue i permessi di identificazione. I modificatori statici dell’equipaggiamento richiedono un valore incondizionato all’importazione. Le clausole dipendenti da un tiro, una soglia o una scelta richiedono una primitiva qualificata.
 
-Il resolver traduce le revisioni storiche qualificate dei bracciali di difesa, dei bracciali di tiro con l’arco e dell’ascia con soglia di PF nello stesso formato durante il calcolo. La correzione conserva il riferimento acquisito e sopprime gli addendi estratti impropriamente nelle revisioni riconosciute. Le finestre difensive a distanza, le scelte di trasferimento della CA e gli stati di impugnatura fuori dall’anteprima restano nel censimento. [Contributi contestuali #467](https://github.com/ImJstNickDev/Grimoria/issues/467)
+Il resolver traduce le revisioni storiche qualificate dei bracciali di difesa, dei bracciali di tiro con l’arco, dell’ascia con soglia di PF e dello scudo con difesa a distanza nello stesso formato durante il calcolo. La correzione conserva il riferimento acquisito e sopprime gli addendi estratti impropriamente nelle revisioni riconosciute.
+
+Il Dungeon Master può attestare il tipo di attacco e l’impugnatura dello scudo quando invia una richiesta di tiro fisico. La CA contestuale si somma alla base e agli addendi ordinari prima di applicare i minimi e le correzioni finali. La vista del Dungeon Master conserva la CA calcolata per quella richiesta. Il Dungeon Master conferma l’esito del tiro e registra separatamente eventuali danni. La deviazione del bersaglio, le scelte di trasferimento della CA e gli stati di impugnatura fuori dalle finestre qualificate restano nel censimento. [Contributi contestuali #467](https://github.com/ImJstNickDev/Grimoria/issues/467)
 
 ## Comandi, persistenza e proiezioni
 

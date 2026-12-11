@@ -91,6 +91,32 @@
 {#if target}<details>
   <summary>Circostanze del tiro <small>(facoltative)</small></summary>
   <div class="n-stack attack-facts">
+    <label>
+      Tipo di attacco
+      <select value={circumstances.attackMode ?? ''} onchange={event => {
+        const mode = event.currentTarget.value;
+        circumstances.attackMode = mode === 'melee' || mode === 'ranged' ? mode : undefined;
+        if (!circumstances.attackMode) circumstances.targetShieldHeld = undefined;
+      }}>
+        <option value="">Non verificato al tavolo</option>
+        <option value="melee">In mischia</option>
+        <option value="ranged">A distanza</option>
+      </select>
+    </label>
+    {#if target.kind === 'character' && circumstances.attackMode}
+      <label>
+        Il bersaglio impugna lo scudo equipaggiato
+        <select value={circumstances.targetShieldHeld === undefined ? '' : String(circumstances.targetShieldHeld)}
+          onchange={event => {
+            const value = event.currentTarget.value;
+            circumstances.targetShieldHeld = value ? value === 'true' : undefined;
+          }}>
+          <option value="">Non verificato al tavolo</option>
+          <option value="true">Sì</option>
+          <option value="false">No</option>
+        </select>
+      </label>
+    {/if}
     {#each fields as field (field.key)}
       <label>
         {field.title}

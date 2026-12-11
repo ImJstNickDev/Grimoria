@@ -2,7 +2,7 @@
 
 use grimoria_compendium::{
     rules::{
-        Definition, Expr, ItemState, Operation, Predicate, RuleContribution, Stat,
+        AttackMode, Definition, Expr, ItemState, Operation, Predicate, RuleContribution, Stat,
         ThresholdComparison, Trigger,
     },
     semantic::{ARMOR, SHIELD},
@@ -99,6 +99,17 @@ impl EquipmentRule {
         let equipped = item_state(ItemState::Equipped);
         let attuned = item_state(ItemState::Attuned);
         let (terms, contributions) = match self {
+            Self::ArrowCatchingShield => (
+                vec![
+                    equipped,
+                    attuned,
+                    item_state(ItemState::Held),
+                    Predicate::IncomingAttackMode {
+                        mode: AttackMode::Ranged,
+                    },
+                ],
+                vec![add_two(Stat::DefenseArmorClass)],
+            ),
             Self::BracersOfDefense => (
                 vec![equipped, attuned, not_equipped(ARMOR), not_equipped(SHIELD)],
                 vec![add_two(Stat::ArmorClass)],

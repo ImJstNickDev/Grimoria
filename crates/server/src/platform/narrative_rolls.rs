@@ -364,7 +364,7 @@ pub(super) async fn create_tx(
         {
             return Err(physical_attack::stale());
         }
-        Some(context.prepare(tx, campaign, active, ids[0]).await?)
+        Some(context.prepare(tx, campaign, active, ids[0], actor).await?)
     } else {
         None
     };

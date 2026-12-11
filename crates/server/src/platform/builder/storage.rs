@@ -399,6 +399,7 @@ pub(in crate::platform) struct CombatRuntime {
     pub movement_without_effects: Option<f64>,
     pub revision: i32,
     pub playable: bool,
+    contextual_armor_bonus: Option<i32>,
 }
 
 pub(in crate::platform) async fn combat_runtime(
@@ -407,6 +408,54 @@ pub(in crate::platform) async fn combat_runtime(
     actor: &crate::platform::game::GameActor,
     character: Uuid,
     write: bool,
+) -> Result<Option<CombatRuntime>> {
+    load_combat_runtime(tx, campaign, actor, character, write, None).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform) struct ContextualArmorClass {
+    value: f64,
+    bonus: i32,
+}
+
+pub(in crate::platform) async fn attack_armor_context(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    actor: &crate::platform::game::GameActor,
+    character: Uuid,
+    mode: grimoria_compendium::rules::AttackMode,
+    shield_held: Option<bool>,
+) -> Result<Option<ContextualArmorClass>> {
+    match require_module_tx(tx, campaign, "character-builder").await {
+        Ok(()) => (),
+        Err(problem) if problem.status.as_u16() == 404 => return Ok(None),
+        Err(problem) => return Err(problem),
+    }
+    let runtime = load_combat_runtime(
+        tx,
+        campaign,
+        actor,
+        character,
+        false,
+        Some((mode, shield_held)),
+    )
+    .await?;
+    Ok(runtime.and_then(|runtime| {
+        Some(ContextualArmorClass {
+            value: runtime.statistics.values.get("armor.class")?.value,
+            bonus: runtime.contextual_armor_bonus?,
+        })
+    }))
+}
+
+async fn load_combat_runtime(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    actor: &crate::platform::game::GameActor,
+    character: Uuid,
+    write: bool,
+    attack: Option<(grimoria_compendium::rules::AttackMode, Option<bool>)>,
 ) -> Result<Option<CombatRuntime>> {
     use crate::platform::game::equipment;
     let lock = if write {
@@ -455,6 +504,9 @@ pub(in crate::platform) async fn combat_runtime(
         active,
         &gear,
     );
+    let contextual_armor_bonus = attack.and_then(|(mode, shield_held)| {
+        equipment::apply_attack_defense(&mut statistics, &gear, mode, shield_held, &state)
+    });
     let movement_without_effects = statistics
         .values
         .get("movement.walk")
@@ -470,6 +522,7 @@ pub(in crate::platform) async fn combat_runtime(
         movement_without_effects,
         revision,
         playable,
+        contextual_armor_bonus,
     }))
 }
 

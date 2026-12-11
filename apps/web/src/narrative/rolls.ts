@@ -12,12 +12,17 @@ export type AttackTarget = { kind: 'character'; characterId: string }
   | { kind: 'creature'; encounterId: string; participantId: string };
 export type AttackContext = {
   target: AttackTarget;
+  attackMode?: 'melee' | 'ranged';
+  targetShieldHeld?: boolean;
   withinFiveFeet?: boolean;
   attackerSeesTarget?: boolean;
   targetSeesAttacker?: boolean;
   grappleSource?: 'targetOnly' | 'another';
 };
 export type AttackCircumstances = Omit<AttackContext, 'target'>;
+type ProjectedAttackContext = AttackContext & {
+  contextualArmorClass?: { value: number; bonus: number };
+};
 export type PhysicalDie = {count: number; sides: number; sign: 'add' | 'subtract'};
 export type RollPerson = {
   characterId: string;
@@ -58,7 +63,7 @@ export type Roll = {
   deadline: string | null;
   createdAt: string;
   reason?: 'concentration';
-  attackContext?: AttackContext;
+  attackContext?: ProjectedAttackContext;
   attackTargetName?: string;
   sessionId: string | null;
   recipients: RollPerson[];

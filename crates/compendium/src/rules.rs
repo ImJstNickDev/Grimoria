@@ -32,6 +32,16 @@ pub trait Context {
     fn attack_with_source(&self) -> Truth {
         Truth::Unknown
     }
+    fn incoming_attack_mode(&self) -> Option<AttackMode> {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttackMode {
+    Melee,
+    Ranged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -68,6 +78,9 @@ pub enum Predicate {
         tag: String,
     },
     AttackWithSource,
+    IncomingAttackMode {
+        mode: AttackMode,
+    },
     All {
         terms: Vec<Self>,
     },
@@ -88,6 +101,9 @@ impl Predicate {
             Self::ItemState { state } => ctx.item_state(*state),
             Self::AttackWeaponTag { tag } => ctx.attack_weapon_tag(tag),
             Self::AttackWithSource => ctx.attack_with_source(),
+            Self::IncomingAttackMode { mode } => ctx
+                .incoming_attack_mode()
+                .map_or(Unknown, |observed| (observed == *mode).into()),
             Self::HpThreshold {
                 percent,
                 comparison,
@@ -254,6 +270,8 @@ pub enum Stat {
     WeaponDamage,
     #[serde(rename = "weapon.proficiency")]
     WeaponProficiency,
+    #[serde(rename = "defense.armorClass")]
+    DefenseArmorClass,
 }
 
 impl Stat {
@@ -306,13 +324,32 @@ impl Definition {
             .map_or(Truth::True, |predicate| predicate.evaluate(ctx))
     }
 
+    pub(crate) fn requires_held_shield_context(&self) -> bool {
+        self.contributions
+            .iter()
+            .any(|row| row.stat == Stat::DefenseArmorClass)
+            && self.requires.as_ref().is_some_and(|predicate| {
+                predicate.contains(|p| {
+                    matches!(
+                        p,
+                        Predicate::ItemState {
+                            state: ItemState::Held
+                        }
+                    )
+                })
+            })
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.version != 1 {
             return Err("Versione del contratto regole non supportata.");
         }
         if self.trigger == Trigger::ItemPassive {
             self.validate_item()?;
-        } else if self.contributions.iter().any(|row| row.stat.for_weapon())
+        } else if self
+            .contributions
+            .iter()
+            .any(|row| row.stat.for_weapon() || row.stat == Stat::DefenseArmorClass)
             || self.requires.as_ref().is_some_and(|predicate| {
                 predicate.contains(|p| {
                     matches!(
@@ -321,6 +358,7 @@ impl Definition {
                             | Predicate::HpThreshold { .. }
                             | Predicate::AttackWeaponTag { .. }
                             | Predicate::AttackWithSource
+                            | Predicate::IncomingAttackMode { .. }
                     )
                 })
             })
@@ -392,10 +430,10 @@ impl Definition {
             return Err("Il bonus d’inventario usa lo stato corrente dell’oggetto.");
         }
         if self.contributions.is_empty()
-            || self
-                .contributions
-                .iter()
-                .any(|row| row.stat != Stat::ArmorClass && !row.stat.for_weapon())
+            || self.contributions.iter().any(|row| {
+                !matches!(row.stat, Stat::ArmorClass | Stat::DefenseArmorClass)
+                    && !row.stat.for_weapon()
+            })
         {
             return Err("Il contributo d’inventario richiede una statistica supportata.");
         }
@@ -410,15 +448,34 @@ impl Definition {
                 && predicate.contains(|p| {
                     matches!(
                         p,
-                        Predicate::AttackWeaponTag { .. }
-                            | Predicate::AttackWithSource
-                            | Predicate::ItemState {
-                                state: ItemState::Held
-                            }
+                        Predicate::AttackWeaponTag { .. } | Predicate::AttackWithSource
                     )
                 })
             {
                 return Err("Il predicato richiede il contesto dell’attacco con arma.");
+            }
+            if self
+                .contributions
+                .iter()
+                .any(|row| row.stat != Stat::DefenseArmorClass)
+                && predicate.contains(|p| matches!(p, Predicate::IncomingAttackMode { .. }))
+            {
+                return Err("Il predicato richiede il contesto di difesa dall’attacco.");
+            }
+            if self
+                .contributions
+                .iter()
+                .any(|row| row.stat == Stat::ArmorClass)
+                && predicate.contains(|p| {
+                    matches!(
+                        p,
+                        Predicate::ItemState {
+                            state: ItemState::Held
+                        }
+                    )
+                })
+            {
+                return Err("L’impugnatura richiede il contesto di un attacco.");
             }
         }
         Ok(())

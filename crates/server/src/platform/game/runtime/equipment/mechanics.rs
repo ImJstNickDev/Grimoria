@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use grimoria_compendium::builder::{
     Contribution, DerivedValue, EntryRef, ModifierOperation, RuntimeStatistics,
 };
+use grimoria_compendium::rules::AttackMode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -248,6 +249,37 @@ fn add(
     if item.is_some_and(|item| !item.visible) {
         stat.contributions.pop();
     }
+}
+
+pub(in crate::platform) fn apply_attack_defense(
+    stats: &mut RuntimeStatistics,
+    items: &[CombatItem],
+    mode: AttackMode,
+    shield_held: Option<bool>,
+    state: &Value,
+) -> Option<i32> {
+    let ac = stats.values.get("armor.class")?;
+    if ac.override_value.is_some() {
+        return None;
+    }
+    let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
+    let bonuses = passive::defense_bonuses(items, mode, shield_held, hit_points, stats);
+    if bonuses.is_empty() {
+        return None;
+    }
+    let ac = stats.values.get_mut("armor.class")?;
+    let mut total = 0i32;
+    for (item, amount) in bonuses {
+        add(
+            ac,
+            Some(item),
+            f64::from(amount),
+            "Bonus alla CA contro l’attacco",
+            ModifierOperation::Add,
+        );
+        total = total.saturating_add(amount);
+    }
+    Some(total)
 }
 
 struct AlternativeArmor {

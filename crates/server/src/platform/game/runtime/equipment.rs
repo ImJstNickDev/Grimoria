@@ -23,7 +23,7 @@ pub(super) use charges::{
 };
 pub(in crate::platform) use mechanics::combat_items;
 pub(in crate::platform) use mechanics::{
-    CombatItem, apply_statistics, bonus_action_options, effective_build,
+    CombatItem, apply_attack_defense, apply_statistics, bonus_action_options, effective_build,
 };
 pub(in crate::platform::game) use seed::catalog_mechanics;
 pub(in crate::platform) use seed::{migrate_seeded, seed};

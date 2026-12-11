@@ -1,11 +1,13 @@
 use super::{Problem, Result, Tx};
 use crate::platform::{
+    builder::storage::{ContextualArmorClass, attack_armor_context},
     combat,
     game::{
         self,
         effects::attacks::{Circumstances, Conditions, GrappleSource},
     },
 };
+use grimoria_compendium::rules::AttackMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -32,6 +34,10 @@ enum Target {
 pub(super) struct Context {
     target: Target,
     #[serde(skip_serializing_if = "Option::is_none")]
+    attack_mode: Option<AttackMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_shield_held: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     within_five_feet: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attacker_sees_target: Option<bool>,
@@ -45,6 +51,7 @@ pub(super) struct Prepared {
     target_name: String,
     target: Conditions,
     circumstances: Circumstances,
+    armor: Option<ContextualArmorClass>,
 }
 
 impl Prepared {
@@ -68,6 +75,9 @@ impl Context {
     pub(super) fn snapshot(&self, attack: &Prepared) -> Value {
         let mut context = json!(self);
         context["targetName"] = json!(attack.target_name);
+        if let Some(armor) = &attack.armor {
+            context["contextualArmorClass"] = json!(armor);
+        }
         context
     }
 
@@ -77,10 +87,11 @@ impl Context {
         campaign: Uuid,
         session: Uuid,
         attacker: Uuid,
+        actor: &game::GameActor,
     ) -> Result<Prepared> {
         crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
         game::concentration::lock(tx, campaign).await?;
-        let (target_name, target) = match self.target {
+        let (target_name, target, armor) = match self.target {
             Target::Character { character_id } if character_id != attacker => {
                 let (name, effects): (String, Option<Value>) = sqlx::query_as(
                     "SELECT c.name,s.state->'effects' FROM grimoria.characters c
@@ -91,7 +102,20 @@ impl Context {
                 .bind(character_id)
                 .fetch_one(&mut **tx)
                 .await?;
-                (name, Conditions::read(effects.as_ref())?)
+                let armor = if let Some(mode) = self.attack_mode {
+                    attack_armor_context(
+                        tx,
+                        campaign,
+                        actor,
+                        character_id,
+                        mode,
+                        self.target_shield_held,
+                    )
+                    .await?
+                } else {
+                    None
+                };
+                (name, Conditions::read(effects.as_ref())?, armor)
             }
             Target::Character { .. } => {
                 return Err(Problem::bad(
@@ -102,13 +126,16 @@ impl Context {
                 encounter_id,
                 participant_id,
             } => {
-                combat::attack_conditions(tx, campaign, session, encounter_id, participant_id)
-                    .await?
+                let (name, target) =
+                    combat::attack_conditions(tx, campaign, session, encounter_id, participant_id)
+                        .await?;
+                (name, target, None)
             }
         };
         Ok(Prepared {
             target_name,
             target,
+            armor,
             circumstances: Circumstances {
                 within_five_feet: self.within_five_feet,
                 attacker_sees_target: self.attacker_sees_target,

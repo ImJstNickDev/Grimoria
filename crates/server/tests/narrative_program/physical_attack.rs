@@ -156,6 +156,135 @@ async fn effects(db: &PgPool, f: &Fixture, member: &Member, effects: Vec<Value>)
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn ranged_attack_projects_held_shield_defense_only_to_the_dm(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let [attacker, defender, _] = &f.players;
+    success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{}/sessions", f.base),
+            Some(json!({})),
+        )
+        .await,
+    )
+    .await;
+    effects(&db, &f, defender, vec![]).await;
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(defender.character)
+        .bind(json!({"level":1,"hitPoints":{"current":10,"maximum":10},"abilityScores":{
+            "strength":10,"dexterity":14,"constitution":10,"intelligence":10,"wisdom":10,"charisma":10}}))
+        .execute(&db).await.unwrap();
+    let shield = Uuid::new_v4();
+    let definition = json!({
+        "reference":{"packId":"official.dmg","packVersion":"1.5.0","entryId":"magic-item.dmg.arrow-catching-shield","revision":5},
+        "mechanics":{"kind":"magic-item","baseKind":"shield","baseData":{"armorBonus":2},
+            "data":{"attunement":true,"modifiers":[{"stat":"armorClass","operation":"add","value":2}]}}
+    });
+    sqlx::query("INSERT INTO grimoria.inventory_items (id,campaign_id,character_id,quantity,definition,runtime)
+        VALUES ($1,$2,$3,1,$4,$5)")
+        .bind(shield).bind(f.campaign).bind(defender.character).bind(definition)
+        .bind(json!({"equipped":true,"attuned":true}))
+        .execute(&db).await.unwrap();
+    let attack = async |mode: Option<&str>, shield_held: Option<bool>| {
+        let mut context = json!({"target":{"kind":"character","characterId":defender.character}});
+        if let Some(mode) = mode {
+            context["attackMode"] = json!(mode);
+        }
+        if let Some(held) = shield_held {
+            context["targetShieldHeld"] = json!(held);
+        }
+        let create = request(&f, &f.dm, json!({
+            "kind":"attack","label":"Tiro fisico","mode":"normal","recipients":[attacker.character],
+            "attackContext":context
+        })).await;
+        let saved = success(
+            f.api(&f.dm, Method::POST, "/rolls", Some(create.clone()))
+                .await,
+        )
+        .await;
+        assert_eq!(
+            saved,
+            success(f.api(&f.dm, Method::POST, "/rolls", Some(create)).await).await
+        );
+        format!("/rolls/{}", saved["id"].as_str().unwrap())
+    };
+    for (mode, held, expected) in [
+        (None, Some(true), Value::Null),
+        (Some("melee"), Some(true), Value::Null),
+        (Some("ranged"), None, Value::Null),
+        (Some("ranged"), Some(false), Value::Null),
+        (Some("ranged"), Some(true), json!({"value":16.0,"bonus":2})),
+    ] {
+        let detail = attack(mode, held).await;
+        let dm = success(f.api(&f.dm, Method::GET, &detail, None).await).await;
+        assert_eq!(dm["attackContext"]["contextualArmorClass"], expected);
+        let own = success(f.api(attacker, Method::GET, &detail, None).await).await;
+        assert!(own.get("attackContext").is_none());
+    }
+
+    // The contextual addend precedes a floor instead of adding to it.
+    let floor = json!({
+        "id":Uuid::new_v4(),"operational":true,
+        "reference":{"packId":"qa.attack","packVersion":"1.0.0","entryId":"spell.qa.ward","revision":1},
+        "definition":{"version":1,"trigger":"effectApplied","contributions":[
+            {"stat":"armor.class","operation":"minimum","value":{"op":"constant","value":17}}
+        ]}
+    });
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(defender.character)
+        .bind(json!({"effects":[floor]}))
+        .execute(&db)
+        .await
+        .unwrap();
+    let detail = attack(Some("ranged"), Some(true)).await;
+    let dm = success(f.api(&f.dm, Method::GET, &detail, None).await).await;
+    assert_eq!(
+        dm["attackContext"]["contextualArmorClass"],
+        json!({"value":17.0,"bonus":2})
+    );
+
+    let change = format!("{detail}/{}", attacker.character.unwrap());
+    let answer = request(
+        &f,
+        attacker,
+        json!({"action":"answer","expectedRevision":1,"total":17}),
+    )
+    .await;
+    success(f.api(attacker, Method::PUT, &change, Some(answer)).await).await;
+    let resolve = request(
+        &f,
+        &f.dm,
+        json!({"action":"resolveAttack","expectedRevision":2,"attackHit":true}),
+    )
+    .await;
+    let resolved = success(f.api(&f.dm, Method::PUT, &change, Some(resolve)).await).await;
+    assert_eq!(resolved["attackOutcome"], "hit");
+    let hp = format!("{}/characters/{}/hp", f.base, defender.character.unwrap());
+    let view = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+    assert_eq!(view["hitPoints"]["current"], 10);
+    let final_damage = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+        "expectedMembershipEpoch":view["membershipEpoch"],"operation":{
+            "kind":"damage","basis":"final","parts":[{"type":"piercing","amount":3}]
+    }});
+    let damage = success(call(&f.app, &f.dm, Method::POST, &hp, Some(final_damage)).await).await;
+    assert_eq!(damage["resolution"]["after"]["current"], 7);
+
+    sqlx::query("UPDATE grimoria.inventory_items SET runtime=runtime || $2 WHERE id=$1")
+        .bind(shield)
+        .bind(json!({"attuned":false}))
+        .execute(&db)
+        .await
+        .unwrap();
+    let detail = attack(Some("ranged"), Some(true)).await;
+    let dm = success(f.api(&f.dm, Method::GET, &detail, None).await).await;
+    assert!(dm["attackContext"].get("contextualArmorClass").is_none());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn qualified_editions_use_relative_sight_distance_and_grapple_source(db: PgPool) {
     let f = Fixture::new(&db).await;
     let [a, b, outsider] = &f.players;

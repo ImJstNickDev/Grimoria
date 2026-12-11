@@ -300,6 +300,13 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
                 {
                     return Err("Il trigger d’inventario è riservato agli oggetti magici.");
                 }
+                if definition.requires_held_shield_context()
+                    && !data["base"]["target"]
+                        .as_str()
+                        .is_some_and(|target| target.starts_with("shield."))
+                {
+                    return Err("Il contesto difensivo di impugnatura richiede uno scudo di base.");
+                }
                 definition.validate()
             });
         if let Err(message) = result {
