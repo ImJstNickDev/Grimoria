@@ -524,6 +524,19 @@ pub(super) async fn move_item(
     Ok(id)
 }
 
+pub(super) fn authorize_transfer(actor: &super::GameActor, item: &Item) -> Result<()> {
+    if !actor.is_dm
+        && item.character_id.is_some_and(|character| {
+            super::super::runtime::prevents_voluntary_detuning(item, character)
+        })
+    {
+        return Err(Problem::conflict(
+            "Il Dungeon Master deve confermare il trasferimento di questo esemplare.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn set_quantity(
     tx: &mut Tx<'_>,
     campaign: Uuid,

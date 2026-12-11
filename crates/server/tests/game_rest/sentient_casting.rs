@@ -486,6 +486,24 @@ async fn sentient_item_control_requires_its_own_charm_and_holds_its_own_focus(db
             .contains("volontariamente"),
         "{denied}"
     );
+    let drop_item = json!({"kind":"dropItem","itemId":instance,"expectedItemRevision":player["items"][0]["revision"],
+        "quantity":1,"name":"Deposito di prova","context":"Incontro sintetico"});
+    let (status, denied) = table
+        .request(
+            &table.player,
+            Method::POST,
+            &inventory,
+            Some(&command(&player, drop_item)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{denied}");
+    assert!(
+        denied["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("confermare il trasferimento"),
+        "{denied}"
+    );
     for _ in 0..2 {
         let current = cast_view(&table, &table.dm, &route).await;
         let cast = command(
@@ -556,4 +574,24 @@ async fn sentient_item_control_requires_its_own_charm_and_holds_its_own_focus(db
     .await
     .unwrap();
     assert_eq!(effects.as_array().unwrap().len(), 1);
+    let dm = cast_view(&table, &table.dm, &inventory).await;
+    let drop_item = json!({"kind":"dropItem","itemId":instance,"expectedItemRevision":dm["items"][0]["revision"],
+        "quantity":1,"name":"Deposito di prova","context":"Incontro sintetico"});
+    let (status, dropped) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &inventory,
+            Some(&command(&dm, drop_item)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{dropped}");
+    let effects: Value = sqlx::query_scalar(
+        "SELECT state->'effects' FROM grimoria.character_sheets WHERE character_id=$1",
+    )
+    .bind(wielder)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(effects, json!([]));
 }

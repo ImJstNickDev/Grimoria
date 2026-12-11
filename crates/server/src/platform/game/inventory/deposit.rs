@@ -492,6 +492,7 @@ pub(super) async fn drop_item(
 ) -> Result<()> {
     let campaign = mutation.campaign;
     let item = item::owned(tx, campaign, sheet.id, id, item_revision).await?;
+    item::authorize_transfer(mutation.actor, &item)?;
     let (deposit, _) =
         drop_target(tx, mutation, sheet, existing, name, context, description).await?;
     let new = item::move_item(tx, campaign, &item, count, item::Location::Deposit(deposit)).await?;
