@@ -923,6 +923,19 @@ async fn shield_redirection_shares_reaction_authority_across_physical_and_magic_
         json!(interceptor.character)
     );
     assert_eq!(retargeted["contextualArmorClass"]["value"], 16.0);
+
+    combat::apply(&f, &f.dm, "conclude", json!({})).await;
+    let scene =
+        prepared_attack(json!({"kind":"description","text":"Una persona alla porta"})).await;
+    let named = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":options["membershipEpoch"],"expectedSessionId":session["id"],
+        "castRevision":1,"targetIndex":0,"attackMode":"ranged",
+        "attestedTarget":{"kind":"character","id":original.character,"withinRange":true}
+    });
+    let attested = success(call(&f.app, &f.dm, Method::POST, &scene, Some(named)).await).await;
+    assert_eq!(attested["target"]["characterId"], json!(original.character));
+    let rejected = call(&f.app, &f.dm, Method::POST, &scene, Some(magic(2))).await;
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
 }
 
 #[sqlx::test(migrations = false)]
