@@ -138,6 +138,17 @@ class ParameterizedQualificationTests(unittest.TestCase):
         self.trace["frames"][2]["response"]["body"] = {"current": 1, "capacity": 5}
         self.assertEqual(self.result()["level"], "L3")
 
+    def test_lookup_query_is_bound_to_the_raw_request_and_permission_evidence(self):
+        query = {"releaseId": "{id}", "revision": "1", "physicalTotal": "5"}
+        actual = {**query, "releaseId": "candidate-release-3"}
+        for capture in self.case["captures"]:
+            capture["query"] = query
+        for capture in self.trace["frames"]:
+            capture["request"]["query"] = actual.copy()
+        self.assertEqual(self.result()["level"], "L4")
+        self.trace["frames"][1]["request"]["query"]["physicalTotal"] = "4"
+        self.assertEqual(self.result()["level"], "L3")
+
     def test_interaction_requires_an_actual_check_and_an_exact_reference(self):
         self.obligation["interactions"] = ["foundry.interaction"]
         self.configuration["obligations"].append({**self.obligation, "id": "foundry.interaction", "interactions": [], "requirements": {}})

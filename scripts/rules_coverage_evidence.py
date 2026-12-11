@@ -181,6 +181,13 @@ def path_matches(path, template):
     )
 
 
+
+def query_matches(query, expected):
+    return (query.keys() == expected.keys()
+            and all(isinstance(value, str) and (re.fullmatch(r"[a-zA-Z0-9._-]+", value)
+                                                 if expected[key] == "{id}" else value == expected[key])
+                    for key, value in query.items()))
+
 def observed_fact(frame, pointer, value):
     if not 200 <= frame["response"]["status"] < 300:
         return False
@@ -201,8 +208,10 @@ def http_frames_match(actual, expected):
     return (
         set(actor) == {"kind", "identity"} and actor["kind"] == expected["role"]
         and isinstance(actor["identity"], str) and bool(actor["identity"].strip())
-        and set(request) == {"method", "path", "body"} and request["method"] in HTTP_METHODS
+        and {"method", "path", "body"} <= set(request) <= {"method", "path", "body", "query"}
+        and request["method"] in HTTP_METHODS
         and request["method"] == expected["method"] and path_matches(request["path"], expected["path"])
+        and isinstance(request.get("query", {}), dict) and query_matches(request.get("query", {}), expected.get("query", {}))
         and set(response) == {"status", "body"} and type(response["status"]) is int
         and response["status"] == expected["status"]
     )
