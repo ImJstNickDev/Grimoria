@@ -212,6 +212,54 @@ fn distinguishes_variant_history_grants_prerequisites_and_citations() {
     }
 }
 
+#[test]
+fn a_homebrew_casting_exception_links_to_its_beast_form_feature() {
+    let mut input = fixture(SUPPLEMENT);
+    let form = "feature.mirror.reflected-beast";
+    let exception = "feature.mirror.reflected-speech";
+    let resource = "resource.mirror.reflected-forms";
+    let class = "class.glass2024.prism-keeper";
+    let entry = |id, kind, data| {
+        json!({"id":id,"kind":kind,"source":"mirror","revision":1,"visibility":"public",
+            "translations":{"en":{"name":"Mirror aptitude","description":"Synthetic feature.","aliases":[]}},
+            "data":data,"relations":[]})
+    };
+    input["entries"] = json!([
+        entry(
+            form,
+            "feature",
+            json!({"transformation":{"version":1,"hitPoints":"levelTemporary",
+            "retain":["classFeatures"],"creatureType":"beast","equipment":"chosen","blocksCasting":true,"activation":{
+                "class":{"target":class},"resource":{"target":resource},"action":"bonusAction",
+                "learning":"known","levels":[{"at":2,"maximumChallenge":0.25,"knownForms":1}]
+            }}})
+        ),
+        entry(
+            exception,
+            "feature",
+            json!({"castingException":{"version":1,"kind":"beastCasting2024","form":{"target":form}}})
+        ),
+        entry(
+            resource,
+            "resource",
+            json!({"unit":"uses","maximum":2,"recovery":"long-rest"})
+        ),
+    ]);
+    let installed = BTreeMap::from([(class.to_string(), "class".to_string())]);
+    let pack = parse_pack(&input).unwrap();
+    assert!(validate_relations(&pack, &installed).is_empty());
+    input["entries"][1]["data"]["castingException"]["form"]["target"] =
+        json!("feature.mirror.unavailable");
+    let unresolved = parse_pack(&input).unwrap();
+    assert!(
+        validate_relations(&unresolved, &installed)
+            .iter()
+            .any(|error| error.path.ends_with("/castingException/form/target"))
+    );
+    input["entries"][1]["data"]["castingException"]["kind"] = json!("somaticWithOccupiedHands");
+    assert!(parse_pack(&input).is_err());
+}
+
 fn illustrated_entry() -> Value {
     let mut pack = fixture(ALMANAC);
     pack["manifest"]["assets"] = json!([{

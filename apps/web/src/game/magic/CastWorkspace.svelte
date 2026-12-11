@@ -92,7 +92,8 @@
   const requiredFocuses = $derived(requiredFocus ? chosen?.focuses ?? [] : []);
   const selectedFocus = $derived(requiredFocuses.find(row => row.id === requiredFocusId));
   const exceptions = $derived(activeOption?.componentExceptions ?? []);
-  const canWildShape = $derived(exceptions.some(kind => kind === 'beastCasting2014' || kind === 'beastCasting2024'));
+  const canWildShape = $derived(!options?.inBeastForm
+    && exceptions.some(kind => kind === 'beastCasting2014' || kind === 'beastCasting2024'));
   const occupiedHands = $derived(components?.somatic && !material && exceptions.includes('somaticWithOccupiedHands'));
   const consumesMaterial = $derived(material?.optionalConsumption ? consumeOptionalMaterial : Boolean(material?.consumed));
   const requiresMaterial = $derived(Boolean(material && !material.parts?.length

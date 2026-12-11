@@ -77,8 +77,9 @@ pub(super) async fn evaluate(
     if crate::platform::game::effects::suppression::blocks_casting(&sheet.state)? {
         missing.push("Una zona di soppressione magica impedisce il lancio.");
     }
+    use crate::platform::game::transformation::CastingForm;
     if crate::platform::game::effects::activation_incapacitated(&sheet.state)?
-        || crate::platform::game::transformation::blocks_casting(&sheet.state)?
+        || matches!(opts.form, CastingForm::Prohibited)
         || sheet
             .state
             .pointer("/hitPoints/current")
@@ -205,7 +206,12 @@ pub(super) async fn evaluate(
         };
         targets.push(row);
     }
-    components::apply_exceptions(&mut option, selection, &mut missing);
+    let beast = match opts.form {
+        CastingForm::AcquiredBeast(_) => true,
+        CastingForm::Ordinary => selection.attestations.wild_shape,
+        CastingForm::Prohibited => false,
+    };
+    components::apply_exceptions(&mut option, selection, beast, &mut missing);
     if option.components["material"].is_null() {
         option.required_focus = None;
     }

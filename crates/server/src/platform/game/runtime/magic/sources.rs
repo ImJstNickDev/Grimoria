@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform::game::transformation::{CastingForm, casting_form};
 use grimoria_compendium::magic::{CastPolicy, Edition, Formula, Ritual};
 
 fn armor_allows_casting(training: &[(&str, Option<bool>)], edition: Edition) -> Option<bool> {
@@ -250,6 +251,7 @@ pub(in super::super) async fn has_nonitem_spell(
 }
 
 pub(super) struct Options {
+    pub form: CastingForm,
     pub rows: Vec<OptionView>,
     pub targets: Vec<Value>,
     pub metamagic: Vec<alternatives::Meta>,
@@ -374,6 +376,7 @@ pub(super) async fn options(
         .transpose()
         .map_err(|_| Problem::conflict("La formula acquisita non è valida."))?;
     let exceptions = components::acquired(tx, &pins, &sheet.report).await?;
+    let form = casting_form(&sheet.state)?;
     let trained: BTreeSet<_> = rest_rules::rest_choice::permanent_training(&sheet.report)
         .chain(rest_rules::rest_choice::temporary_training(
             &sheet.state,
@@ -567,8 +570,8 @@ pub(super) async fn options(
         }
         option.component_exceptions = exceptions
             .iter()
-            .filter(|(class, _)| class.as_ref().is_none_or(|r| r == &option.source))
-            .map(|(_, kind)| kind.clone())
+            .filter(|rule| rule.applicable(&option.source, &form))
+            .map(|rule| rule.kind.clone())
             .collect();
         option.meta_profile = grimoria_compendium::magic::SpellTraits::read(
             &data,
@@ -639,6 +642,7 @@ pub(super) async fn options(
         }
     }
     Ok(Options {
+        form,
         rows,
         targets,
         materials,

@@ -26,6 +26,8 @@ Se una classe consente rituali dal libro, puoi scegliere un rituale presente nel
 
 Se l’incantesimo ha più tempi di lancio, il dialogo propone quelli consentiti dalla fonte. Per *Crescita Vegetale* puoi scegliere un’azione per la crescita immediata o otto ore per arricchire il terreno. La bozza conserva il tempo scelto. Se la fonte impone un tempo proprio, il dialogo usa quello.
 
+Durante una Forma Selvatica registrata, un privilegio di lancio acquisito vale se la sua definizione collega proprio quella forma. Nella revisione 2014 *Incantesimi Bestiali* consente le componenti verbali e somatiche degli incantesimi del Druido. *Arcidruido* consente anche di omettere le componenti ordinarie. Nella revisione 2024 *Incantesimi Bestiali* consente il lancio in forma con materiali senza valore indicato e senza consumo. *Metamorfosi* impedisce il lancio. Se la Forma Selvatica è stata giocata al tavolo, resta disponibile la relativa attestazione.
+
 Anche un privilegio acquisito può concedere un rituale specifico. In quel caso il dialogo propone soltanto il rituale al livello base. Aggiungi i dieci minuti al tempo ordinario e usa le componenti richieste dalla fonte. Puoi registrare l’inizio per mantenere la concentrazione durante il lancio oppure attestare il tempo già trascorso al tavolo. Una fonte che omette la caratteristica di lancio lascia vuoti il modificatore e la CD.
 
 Con le regole 2024, un incantesimo che un tratto ti fa avere sempre preparato compare anche nella modalità rituale se porta quel contrassegno. Puoi così conservare l’uso gratuito. Per il rituale valgono le componenti, i bersagli e la concentrazione ordinari dell’incantesimo.

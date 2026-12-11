@@ -313,9 +313,38 @@ pub(in crate::platform) fn equipment_available(state: &Value, id: Option<Uuid>) 
     )
 }
 
+pub(in crate::platform) enum CastingForm {
+    Ordinary,
+    Prohibited,
+    AcquiredBeast(EntryRef),
+}
+
 pub(in crate::platform) fn blocks_casting(state: &Value) -> Result<bool> {
     Ok(Active::read(state.get("transformation"))?
         .is_some_and(|active| active.definition.blocks_casting))
+}
+
+pub(in crate::platform) fn casting_form(state: &Value) -> Result<CastingForm> {
+    let Some(active) = Active::read(state.get("transformation"))? else {
+        return Ok(CastingForm::Ordinary);
+    };
+    if !active.definition.blocks_casting {
+        return Ok(CastingForm::Ordinary);
+    }
+    if active.definition.activation.is_none() || active.definition.creature_type != "beast" {
+        return Ok(CastingForm::Prohibited);
+    }
+    let effect = state["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|effect| {
+            effect["id"].as_str().and_then(|id| id.parse().ok()) == Some(active.effect_id)
+        });
+    Ok(effect
+        .and_then(|effect| effect.get("reference"))
+        .and_then(|reference| serde_json::from_value(reference.clone()).ok())
+        .map_or(CastingForm::Prohibited, CastingForm::AcquiredBeast))
 }
 
 pub(in crate::platform) fn project(state: &mut Value, references: &[SheetReference]) -> Result<()> {

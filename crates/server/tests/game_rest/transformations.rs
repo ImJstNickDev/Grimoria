@@ -88,6 +88,55 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         .bind(json!({"effects":[{"id":original_effect,"name":"Riferimento","description":"","concentration":false}]}))
         .execute(&db).await.unwrap();
 
+    let check_spell = "spell.phb-2024.fixture-polymorph-check";
+    let beast_spell = "feature.phb-2024.fixture-form-casting";
+    let beast_form = "feature.phb-2024.fixture-form-casting-shape";
+    let probe = async || {
+        let route = format!("/characters/{recipient}/magic/preview");
+        let (status, result) = table
+            .request(
+                &table.other,
+                Method::POST,
+                &route,
+                Some(&json!({"selection":{
+                    "spell":reference(check_spell,1),"source":cl,"mode":"cantrip","level":0,
+                    "attestations":{"wildShape":true,"voice":true}
+                }})),
+            )
+            .await;
+        assert_eq!(status, 200, "{result}");
+        result
+    };
+    if ending == "overflow" {
+        catalog.entry(&db,check_spell,"spell",1,json!({"level":0,"castingTime":{"amount":1,"unit":"action"},
+            "range":{"kind":"self"},"components":{"verbal":true},"duration":{"kind":"instantaneous"}}),true).await;
+        catalog
+            .entry(&db, beast_form, "feature", 1, json!({}), true)
+            .await;
+        catalog
+            .entry(
+                &db,
+                beast_spell,
+                "feature",
+                1,
+                json!({"castingException":{"version":1,"kind":"beastCasting2024",
+            "form":{"target":beast_form}}}),
+                true,
+            )
+            .await;
+        for id in [class, check_spell, beast_spell, beast_form] {
+            catalog.pin(&db, &table, recipient, id, 1).await;
+        }
+        sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,'/castingException/form/target',$1,$3)")
+            .bind(catalog.release).bind(beast_spell).bind(beast_form).execute(&db).await.unwrap();
+        sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3 WHERE character_id=$1")
+            .bind(recipient).bind(json!({"classes":[cl]}))
+            .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":reference(beast_spell,1)}}],
+                "spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spell-cantrips"):[reference(check_spell,1)]}}))
+            .execute(&db).await.unwrap();
+        assert_eq!(probe().await["ready"], true);
+    }
+
     let magic = format!("/characters/{caster}/magic");
     let (status, opts) = table
         .request(
@@ -202,6 +251,9 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         .request(&table.dm, Method::POST, &route, Some(&application))
         .await;
     assert_eq!(status, 200, "{applied}");
+    if ending == "overflow" {
+        assert_eq!(probe().await["ready"], false);
+    }
     assert_eq!(
         table
             .request(&table.dm, Method::POST, &route, Some(&application))
@@ -341,6 +393,13 @@ async fn acquired_shape(db: PgPool, revised: bool) {
     let walking = "creature.phb-2024.fixture-walker";
     let flying = "creature.phb-2024.fixture-flyer";
     let other = "creature.phb-2024.fixture-other";
+    let exception = "feature.phb-2024.fixture-beast-components";
+    let arch = "feature.phb-2024.fixture-free-components";
+    let alternate = "feature.phb-2024.fixture-alternate-transformation";
+    let voice_hands = "spell.phb-2024.fixture-voice-hands";
+    let ordinary = "spell.phb-2024.fixture-ordinary-component";
+    let priced = "spell.phb-2024.fixture-valued-component";
+    let consumed = "spell.phb-2024.fixture-consumed-component";
     let shape = reference(feature, 1);
     let class_ref = reference(class, 1);
     let resource_ref = reference(resource, 1);
@@ -348,7 +407,18 @@ async fn acquired_shape(db: PgPool, revised: bool) {
     let flying_ref = reference(flying, 1);
     let other_ref = reference(other, 1);
 
-    catalog.entry(&db, class, "class", 1, json!({}), true).await;
+    let edition = if revised { "2024" } else { "2014" };
+    catalog
+        .entry(
+            &db,
+            class,
+            "class",
+            1,
+            json!({"spellcasting":{"ability":"wis",
+        "castPolicy":{"version":1,"edition":edition,"ritual":"none","focusTags":[]}}}),
+            true,
+        )
+        .await;
     catalog
         .entry(&db, resource, "resource", 1, json!({"unit":"uses"}), true)
         .await;
@@ -366,6 +436,79 @@ async fn acquired_shape(db: PgPool, revised: bool) {
                 "learning":if revised {"known"} else {"seen"},"levels":[limits]
             }
         }}),true).await;
+    catalog
+        .entry(&db, alternate, "feature", 1, json!({}), true)
+        .await;
+    let mut permission = json!({"version":1,"kind":if revised {"beastCasting2024"} else {"beastCasting2014"},
+        "form":{"target":feature}});
+    if !revised {
+        permission["class"] = json!({"target":class});
+    }
+    catalog
+        .entry(
+            &db,
+            exception,
+            "feature",
+            1,
+            json!({"castingException":permission}),
+            true,
+        )
+        .await;
+    if !revised {
+        catalog
+            .entry(
+                &db,
+                arch,
+                "feature",
+                1,
+                json!({"castingException":{"version":1,"kind":"ignoreOrdinaryComponents",
+            "class":{"target":class},"form":{"target":feature}}}),
+                true,
+            )
+            .await;
+        catalog.pin(&db, &table, character, arch, 1).await;
+    }
+    for (owner, key, target) in [
+        (exception, "/castingException/form/target", feature),
+        (exception, "/castingException/class/target", class),
+        (arch, "/castingException/form/target", feature),
+        (arch, "/castingException/class/target", class),
+    ] {
+        if revised && (key.ends_with("class/target") || owner == arch) {
+            continue;
+        }
+        sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES ($1,$2,$3,$1,$4)")
+            .bind(catalog.release).bind(owner).bind(key).bind(target).execute(&db).await.unwrap();
+    }
+    for (spell, material) in [
+        (voice_hands, Value::Null),
+        (ordinary, json!({"description":"Filo sintetico"})),
+        (
+            priced,
+            json!({"description":"Scaglia sintetica","cost":{"amount":10,"currency":{"target":"currency.fixture.token"}}}),
+        ),
+        (
+            consumed,
+            json!({"description":"Foglio sintetico","consumed":true}),
+        ),
+    ] {
+        let mut components = json!({"verbal":true,"somatic":true});
+        if !material.is_null() {
+            components["material"] = material;
+        }
+        catalog
+            .entry(
+                &db,
+                spell,
+                "spell",
+                1,
+                json!({"level":0,"castingTime":{"amount":1,"unit":"action"},
+            "components":components,"range":{"kind":"self"},"duration":{"kind":"instantaneous"}}),
+                true,
+            )
+            .await;
+        catalog.pin(&db, &table, character, spell, 1).await;
+    }
     for (creature, mode) in [(walking, "walk"), (flying, "fly"), (other, "swim")] {
         catalog
             .entry(
@@ -382,16 +525,45 @@ async fn acquired_shape(db: PgPool, revised: bool) {
             )
             .await;
     }
-    for id in [class, feature, resource] {
+    for id in [class, feature, resource, exception, alternate] {
         catalog.pin(&db, &table, character, id, 1).await;
     }
     let uses = Uuid::new_v4();
+    let track = format!("{class}@official.phb-2024@1.3.0@1/spell-cantrips");
+    let cantrips = [voice_hands, ordinary, priced, consumed].map(|id| reference(id, 1));
+    let grants = |extra: &str| {
+        json!([{"benefit":{"kind":"entry","entry":shape}},
+        {"benefit":{"kind":"entry","entry":reference(extra,1)}}])
+    };
     sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
             .bind(character).bind(json!({"classes":[class_ref,class_ref]}))
-            .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":shape}}]}))
+            .bind(json!({"grants":grants(exception),"spellSelectionTracks":{(track):cantrips}}))
             .bind(json!({"resources":[{"id":uses,"kind":"class","key":resource,"reference":resource_ref,"current":2,"maximum":2}]}))
             .execute(&db).await.unwrap();
     let runtime = format!("/characters/{character}/runtime");
+    let preview = async |spell, attestations| {
+        let path = format!("/characters/{character}/magic/preview");
+        let selection = json!({"spell":reference(spell,1),"source":class_ref,"mode":"cantrip","level":0,"attestations":attestations});
+        let (status, result) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &path,
+                Some(&json!({"selection":selection})),
+            )
+            .await;
+        assert_eq!(status, 200, "{result}");
+        result
+    };
+    let physical = json!({"voice":true,"hands":true,"material":true});
+    assert_eq!(
+        preview(
+            voice_hands,
+            json!({"voice":true,"hands":true,"wildShape":true})
+        )
+        .await["ready"],
+        true
+    );
     let (status, dm) = table.request(&table.dm, Method::GET, &runtime, None).await;
     assert_eq!(status, 200, "{dm}");
     assert_eq!(dm["transformations"][0]["classLevel"], 2);
@@ -479,6 +651,32 @@ async fn acquired_shape(db: PgPool, revised: bool) {
     let (_, current) = table.request(actor, Method::GET, &runtime, None).await;
     assert_eq!(current["resources"][0]["current"], 1);
     assert!(current["transformations"][0]["activeEffectId"].is_string());
+    assert_eq!(preview(voice_hands, physical.clone()).await["ready"], true);
+    assert_eq!(preview(ordinary, physical.clone()).await["ready"], revised);
+    assert_eq!(preview(priced, physical.clone()).await["ready"], false);
+    assert_eq!(preview(consumed, physical.clone()).await["ready"], false);
+    assert_eq!(
+        preview(voice_hands, json!({"hands":true})).await["ready"],
+        false
+    );
+    sqlx::query("UPDATE grimoria.catalog_relations SET target_entry_id=$1 WHERE release_id=$2 AND entry_id=$3 AND kind='/castingException/form/target'")
+        .bind(alternate).bind(catalog.release).bind(exception).execute(&db).await.unwrap();
+    assert_eq!(
+        preview(
+            voice_hands,
+            json!({"voice":true,"hands":true,"wildShape":true})
+        )
+        .await["ready"],
+        false
+    );
+    sqlx::query("UPDATE grimoria.catalog_relations SET target_entry_id=$1 WHERE release_id=$2 AND entry_id=$3 AND kind='/castingException/form/target'")
+        .bind(feature).bind(catalog.release).bind(exception).execute(&db).await.unwrap();
+    if !revised {
+        sqlx::query("UPDATE grimoria.character_sheets SET evaluation=jsonb_set(evaluation,'{grants}',$2) WHERE character_id=$1")
+            .bind(character).bind(grants(arch)).execute(&db).await.unwrap();
+        assert_eq!(preview(ordinary, json!({})).await["ready"], true);
+        assert_eq!(preview(priced, physical.clone()).await["ready"], false);
+    }
     let hp = format!("/characters/{character}/hp");
     let (_, health) = table.request(actor, Method::GET, &hp, None).await;
     assert_eq!(health["hitPoints"]["current"], if revised { 12 } else { 9 });

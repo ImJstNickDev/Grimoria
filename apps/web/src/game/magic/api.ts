@@ -94,6 +94,7 @@ export type CastContext = HitPointContext & {
 
 export type CastOptions = CastContext & {
   canCast: boolean; options: CastOption[]; targets: VisibleTarget[];
+  inBeastForm?: boolean;
   materials: CastMaterial[]; metamagic: Metamagic[];
   materialPartItems?: CastMaterial[][];
   requiresInventoryMaterial?: boolean;

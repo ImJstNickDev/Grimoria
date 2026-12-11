@@ -7515,6 +7515,18 @@
             "target"
           ],
           "additionalProperties": false
+        },
+        "form": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(feature|trait)\\.",
+              "x-target-kinds": ["feature", "trait"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -7543,6 +7555,12 @@
           ]
         }
       },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "somaticWithOccupiedHands"}}},
+          "then": {"not": {"required": ["form"]}}
+        }
+      ],
       "additionalProperties": false
     }
   },

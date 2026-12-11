@@ -98,6 +98,7 @@ async fn options(
     let current = concentration::current(&mut tx, campaign, character).await?;
     let view = json!({"revision":sheet.revision,"sessionId":rights.session_id,"membershipEpoch":actor.membership_epoch,
         "expectedTurn":combat.as_ref().map(AbilityCombat::turn),"concentrationId":current,
+        "inBeastForm":matches!(opts.form, crate::platform::game::transformation::CastingForm::AcquiredBeast(_)),
         "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"materialPartItems":opts.material_part_items,"requiresInventoryMaterial":opts.materials_required,"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
     tx.commit().await?;
     Ok(Json(view))
