@@ -418,6 +418,7 @@ struct Snapshot {
     portent: Vec<u8>,
     rest_choices: Vec<rest_choice::Summary>,
     rest_reductions: Vec<rest_reduction::Summary>,
+    used_recoveries: BTreeSet<EntryRef>,
 }
 
 impl Snapshot {
@@ -434,6 +435,7 @@ impl Snapshot {
             portent: private.portent.clone(),
             rest_choices: rest_choice::summarize(&sheet.state),
             rest_reductions: rest_reduction::summaries(&sheet.state)?,
+            used_recoveries: private.resource_recovery_used.clone(),
         })
     }
 
@@ -469,6 +471,9 @@ impl Snapshot {
         }
         if self.rest_reductions != other.rest_reductions {
             summary["restReductions"] = json!(self.rest_reductions);
+        }
+        if self.used_recoveries != other.used_recoveries {
+            summary["usedResourceRecoveries"] = json!(self.used_recoveries);
         }
         summary
     }
@@ -541,6 +546,7 @@ pub(super) fn begin_attested(
         pending.push(choice);
     }
     rest_reduction::recover(kind, &mut sheet.state, confirmed_reductions)?;
+    private.resource_recovery_used.clear();
     let prevents_healing =
         crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))?;
     match kind {
@@ -623,6 +629,7 @@ pub(super) fn preview(
         wild_shape_to_slot_used: private.wild_shape_to_slot_used,
         sorcerous_restoration_used: private.sorcerous_restoration_used,
         slot_recovery_uses: private.slot_recovery_uses.clone(),
+        resource_recovery_used: private.resource_recovery_used.clone(),
         portent: private.portent.clone(),
         favorites: Default::default(),
         action_surge_used: private.action_surge_used,

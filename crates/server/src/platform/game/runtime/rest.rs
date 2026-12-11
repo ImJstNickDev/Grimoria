@@ -756,6 +756,15 @@ impl RestHistoryVisibility {
                     .is_some_and(|reference| self.visible_references.contains(&reference))
             });
         }
+        if let Some(uses) = delta
+            .get_mut("usedResourceRecoveries")
+            .and_then(Value::as_array_mut)
+        {
+            uses.retain(|row| {
+                resources::read_reference(row)
+                    .is_some_and(|reference| self.visible_references.contains(&reference))
+            });
+        }
         if !self.portent {
             delta.remove("portent");
         }

@@ -42,6 +42,8 @@ Rinascita Selvatica mantiene il limite di una conversione da Forma Selvatica ver
 
 Con Fonte di Ispirazione del 2024, il personaggio può spendere uno slot disponibile, ordinario o di Pact Magic, per recuperare un uso di Ispirazione Bardica. La conversione non richiede un’azione. Costo e recupero avvengono insieme e rimangono vincolati al saldo e al privilegio qualificato. [Fonte di Ispirazione #424](https://github.com/ImJstNickDev/Grimoria/issues/424)
 
+I dadi psionici delle due sottoclassi di Tasha hanno riserve separate pari a due volte il bonus di competenza. Il riposo breve riabilita il recupero con azione bonus. Il personaggio usa l’azione bonus per accreditare un dado speso. Il riposo lungo riabilita la capacità e riempie la riserva. Il Dungeon Master può ripristinare separatamente l’uso della capacità. I privilegi base 2024 accreditano direttamente un dado speso al riposo breve. [Dadi psionici #425](https://github.com/ImJstNickDev/Grimoria/issues/425)
+
 Il rapporto privato `verifiche/character-runtime-uses-v0.5.1.json` identifica dodici riferimenti esatti di risorse, conversioni e Ispirazione eroica nel manuale base 2024. Verifica inoltre digest e dati sulle cariche dei dodici archivi selezionati. Fra le 154 voci con capienza dichiarata, 32 non richiedono sintonia. La v0.5.1 esponeva il saldo per gli esemplari singoli. La v0.5.7 registra le cariche di ciascuna istanza e la sintonia. Dal repository locale dei manuali riprodurre il rapporto con `python mapping/audit_character_runtime_uses.py`. Eseguire `cargo test --locked -p grimoria-server --test game_hp runtime_ -- --ignored` sul PostgreSQL dedicato alla qualifica.
 
 ## Riposo breve e lungo

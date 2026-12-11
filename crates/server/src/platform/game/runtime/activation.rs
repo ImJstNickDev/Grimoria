@@ -143,7 +143,7 @@ impl Context for Facts<'_> {
     }
 }
 
-fn incapacitated(state: &Value) -> Result<Truth> {
+pub(super) fn incapacitated(state: &Value) -> Result<Truth> {
     if effects::activation_incapacitated(state)? {
         return Ok(Truth::True);
     }

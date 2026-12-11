@@ -1444,10 +1444,14 @@ fn add_resource_grants(
                 )
             });
             if resource.data["maximumByProficiency"] == true {
+                let multiplier = resource.data["proficiencyMultiplier"]
+                    .as_u64()
+                    .filter(|value| (1..=10).contains(value))
+                    .unwrap_or(1);
                 if let Some(bonus) = proficiency.filter(|bonus| {
                     *bonus >= 0.0 && bonus.fract() == 0.0 && *bonus < u64::MAX as f64
                 }) {
-                    value.maximum = bonus as u64;
+                    value.maximum = (bonus as u64).saturating_mul(multiplier);
                 }
             } else {
                 value.maximum = value.maximum.saturating_add(*amount);
@@ -1796,6 +1800,35 @@ mod tests {
             }
             assert!(evaluate(18, &[]).resources.is_empty());
         }
+    }
+
+    #[test]
+    fn proficiency_based_resource_keeps_distinct_multipliers() {
+        let entries = [1, 2].map(|multiplier| {
+            let mut data = serde_json::json!({"maximumByProficiency":true});
+            if multiplier != 1 {
+                data["proficiencyMultiplier"] = serde_json::json!(multiplier);
+            }
+            catalog_entry(
+                "demo.core",
+                &format!("resource.demo.pool-{multiplier}"),
+                data,
+            )
+        });
+        let grants = entries.each_ref().map(|entry| AppliedGrant {
+            source: entry.reference.clone(),
+            level: 3,
+            also_granted_by: Vec::new(),
+            benefit: Benefit::Resource {
+                entry: entry.reference.clone(),
+                amount: 1,
+            },
+        });
+        let catalog = Catalog::new(&entries);
+        let mut resources = BTreeMap::new();
+        add_resource_grants(&catalog, &mut resources, &grants, Some(4.0));
+        assert_eq!(resources["resource.demo.pool-1"].maximum, 4);
+        assert_eq!(resources["resource.demo.pool-2"].maximum, 8);
     }
 
     #[test]

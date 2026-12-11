@@ -19,7 +19,7 @@
   import Balances from './rest/Balances.svelte';
   import ChoiceForm from './rest/ChoiceForm.svelte';
   import type { CharacterRests } from './rest/model';
-  import type { RuntimeActivation, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
+  import type { RuntimeActivation, RuntimeBonusRecovery, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
   import CastLedger from './magic/CastLedger.svelte';
   import OpenSpellReaction from './magic/OpenSpellReaction.svelte';
@@ -152,6 +152,14 @@
   let writing = $state(false);
   let savedDefinition = $state('');
   let selectedConversion = $state<RuntimeConversion | null>(null);
+  let selectedBonusRecovery = $state<RuntimeBonusRecovery | null>(null);
+  const recoveryBlocked: Record<NonNullable<RuntimeBonusRecovery['blockedReason']>, string> = {
+    expended: 'Disponibile dopo un riposo breve o lungo.',
+    full: 'Riserva al massimo.',
+    permission: 'La policy della campagna limita l’uso della capacità.',
+    requirements: 'Il personaggio non può usare un’azione bonus.',
+    combatTurn: 'Serve un’azione bonus disponibile durante il tuo turno.',
+  };
   let correctionCurrent = $state<number | undefined>();
   let correctionMaximum = $state<number | undefined>();
   const conversions = $derived((runtime?.conversions ?? []).flatMap(operation => {
@@ -274,6 +282,7 @@
     details.cancel();
     selected = null;
     selectedConversion = null;
+    selectedBonusRecovery = null;
     detail = null;
   }
 
@@ -302,6 +311,16 @@
     } else {
       void command({kind: 'convert', conversionId: operation.id, fromResourceId: from.id});
     }
+  }
+
+  function recoverWithAbility(recovery: RuntimeBonusRecovery, opener: HTMLButtonElement) {
+    const pool = resources.find(resource => resource.id === recovery.resourceId);
+    if (!pool) return;
+    openDetail({
+      id: pool.id, name: recovery.name, icon: 'spell-slot',
+      summary: `Usa l’azione bonus per recuperare un uso di ${resourceName(pool)}.`,
+    }, opener);
+    selectedBonusRecovery = recovery;
   }
 
   function favoriteClick(entry: PageEntry, opener: HTMLButtonElement) {
@@ -451,6 +470,23 @@
         <button type="button" class="shell-button" disabled={writing}
           onclick={() => command({kind: 'resetConversion'})}>Ripristina l’uso della conversione</button>
       {/if}
+    </section>
+  {/if}
+  {#if runtime?.bonusRecoveries?.length}
+    <section class="rest-options"><h3>Recupero con azione bonus</h3>
+      {#each runtime.bonusRecoveries as recovery (referenceKey(recovery.source))}
+        <p>{recovery.name}</p>
+        {#if recovery.blockedReason}
+          <p>{recoveryBlocked[recovery.blockedReason]}</p>
+        {:else}
+          <button type="button" class="shell-button" disabled={writing}
+            onclick={event => recoverWithAbility(recovery, event.currentTarget)}>Recupera un uso</button>
+        {/if}
+        {#if recovery.canRearm}
+          <button type="button" class="shell-button" disabled={writing}
+            onclick={() => command({kind:'rearmRecovery', source: recovery.source})}>Ripristina l’uso della capacità</button>
+        {/if}
+      {/each}
     </section>
   {/if}
 {:else if page === 'magic'}
@@ -844,6 +880,16 @@
             source: conversion.id === 'slotToResource' ? conversion.source : undefined,
           }, true)}>
           {conversion.id === 'slotToWildShape' ? 'Conferma conversione per il turno' : 'Conferma conversione'}
+        </button>
+      {/if}
+      {#if selectedBonusRecovery && runtime?.capabilities.activateAbility}
+        {@const recovery = selectedBonusRecovery}
+        <button type="button" class="shell-button shell-primary" disabled={writing}
+          onclick={() => command({
+            kind:'recoverWithAbility', source: recovery.source, expectedTurn: recovery.expectedTurn,
+            confirmBonusAction: recovery.confirmBonusAction,
+          }, true)}>
+          {recovery.confirmBonusAction ? 'Conferma l’azione bonus al tavolo' : 'Usa l’azione bonus'}
         </button>
       {/if}
       {#if page === 'magic' && detail && entry.pin?.kind === 'spell' && isDm && runtime}

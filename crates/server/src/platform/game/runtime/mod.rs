@@ -74,6 +74,7 @@ struct PrivateState {
     wild_shape_to_slot_used: bool,
     sorcerous_restoration_used: bool,
     slot_recovery_uses: rest_rules::slot_recovery::Uses,
+    resource_recovery_used: BTreeSet<EntryRef>,
     portent: Vec<u8>,
     favorites: BTreeSet<String>,
     action_surge_used: u32,
@@ -279,6 +280,8 @@ struct View {
     favorites: Vec<Favorite>,
     eligible_favorites: Vec<Favorite>,
     conversions: Vec<Conversion>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    bonus_recoveries: Vec<resource_recovery::BonusView>,
     can_reset_conversion: bool,
     can_grant_resourceful: bool,
     activations: Vec<activation::View>,
@@ -323,9 +326,8 @@ async fn view(
         .filter(|_| permissions.runtime[&RuntimeAction::Convert] && !rest_conversion_pending)
         .map(|source| resources::conversions(&resources, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
+    let recovery = resource_recovery::qualified(&mut tx, &sheet, &references, &resources).await?;
     if permissions.runtime[&RuntimeAction::Convert] {
-        let recovery =
-            resource_recovery::qualified(&mut tx, &sheet, &references, &resources).await?;
         for conversion in resource_recovery::slot_conversions(&recovery, &resources) {
             if !rest::pending_resource_choice(
                 &mut tx,
@@ -346,6 +348,16 @@ async fn view(
             }
         }
     }
+    let bonus_recoveries = resource_recovery::bonus_views(
+        &mut tx,
+        campaign,
+        &actor,
+        &sheet,
+        &private,
+        &permissions,
+        &recovery,
+    )
+    .await?;
     let has_resourceful =
         active_capability(&sheet.report, &references, resources::RESOURCEFUL).is_some();
     let activations = activation::view(
@@ -412,6 +424,7 @@ async fn view(
         favorites,
         eligible_favorites,
         conversions,
+        bonus_recoveries,
         can_reset_conversion: permissions.runtime[&RuntimeAction::CorrectResource]
             && wild_resurgence.is_some()
             && private.wild_shape_to_slot_used
@@ -468,6 +481,14 @@ enum Operation {
         confirm_turn: bool,
     },
     ResetConversion,
+    RecoverWithAbility {
+        source: EntryRef,
+        expected_turn: Option<crate::platform::combat::AbilityTurn>,
+        confirm_bonus_action: bool,
+    },
+    RearmRecovery {
+        source: EntryRef,
+    },
     GrantInspiration {
         #[serde(default)]
         from_resourceful: bool,
@@ -501,7 +522,9 @@ impl Operation {
         match self {
             Self::SpendResource { .. } => RuntimeAction::SpendResource,
             Self::RecoverResource { .. } => RuntimeAction::RecoverResource,
-            Self::CorrectResource { .. } | Self::ResetConversion => RuntimeAction::CorrectResource,
+            Self::CorrectResource { .. } | Self::ResetConversion | Self::RearmRecovery { .. } => {
+                RuntimeAction::CorrectResource
+            }
             Self::Convert { .. } => RuntimeAction::Convert,
             Self::GrantInspiration { .. } => RuntimeAction::GrantInspiration,
             Self::SpendInspiration => RuntimeAction::SpendInspiration,
@@ -509,7 +532,9 @@ impl Operation {
                 RuntimeAction::AssignInspiration
             }
             Self::SetFavorite { .. } => RuntimeAction::SetFavorite,
-            Self::ActivateAbility { .. } => RuntimeAction::ActivateAbility,
+            Self::ActivateAbility { .. } | Self::RecoverWithAbility { .. } => {
+                RuntimeAction::ActivateAbility
+            }
             Self::EndAbility { .. } => RuntimeAction::EndAbility,
         }
     }
@@ -521,6 +546,8 @@ impl Operation {
             Self::CorrectResource { .. } => "character.resource_corrected",
             Self::Convert { .. } => "character.resource_converted",
             Self::ResetConversion => "character.resource_conversion_recovered",
+            Self::RecoverWithAbility { .. } => "character.resource_ability_used",
+            Self::RearmRecovery { .. } => "character.resource_ability_rearmed",
             Self::GrantInspiration { .. } => "character.inspiration_granted",
             Self::SpendInspiration => "character.inspiration_spent",
             Self::AssignInspiration { .. } => "character.inspiration_assigned",
@@ -595,7 +622,10 @@ async fn command_tx(
 ) -> Result<Value> {
     crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     require_module_tx(tx, campaign, "character-builder").await?;
-    let combat = if matches!(input.operation, Operation::ActivateAbility { .. }) {
+    let combat = if matches!(
+        input.operation,
+        Operation::ActivateAbility { .. } | Operation::RecoverWithAbility { .. }
+    ) {
         crate::platform::combat::AbilityCombat::read(tx, campaign, character, actor, true).await?
     } else {
         None
@@ -748,6 +778,30 @@ async fn command_tx(
         }
         Operation::EndAbility { reference, event } => {
             activation::end(&mut sheet, &references, reference, *event)?
+        }
+        Operation::RecoverWithAbility {
+            source,
+            expected_turn,
+            confirm_bonus_action,
+        } => {
+            resource_recovery::apply_bonus(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                &mut private,
+                &references,
+                combat,
+                resource_recovery::BonusCommand {
+                    source,
+                    expected_turn: *expected_turn,
+                    confirmed: *confirm_bonus_action,
+                },
+            )
+            .await?
+        }
+        Operation::RearmRecovery { source } => {
+            resource_recovery::rearm(tx, &sheet, &mut private, &references, source).await?
         }
         _ => {
             apply(
@@ -1018,6 +1072,8 @@ async fn apply(
         Operation::AssignInspiration { .. }
         | Operation::ActivateAbility { .. }
         | Operation::EndAbility { .. }
+        | Operation::RecoverWithAbility { .. }
+        | Operation::RearmRecovery { .. }
         | Operation::SpendResource { .. }
         | Operation::RecoverResource { .. }
         | Operation::CorrectResource { .. } => Err(Problem::internal()),

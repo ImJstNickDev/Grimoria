@@ -40,6 +40,10 @@
         values.push({name:reductionTargets[reduction.target], from:`Riduzione di ${reduction.amount}`, to:'Riduzione terminata'});
       }
     }
+    if (before.usedResourceRecoveries?.length && after.usedResourceRecoveries?.length === 0) {
+      values.push({name:'Capacità di recupero con azione bonus',
+        from:String(before.usedResourceRecoveries.length) + ' usate', to:'Disponibili'});
+    }
     return values;
   });
 </script>

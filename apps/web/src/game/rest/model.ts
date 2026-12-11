@@ -91,6 +91,7 @@ export type Delta = {
   inspiration?: {available: boolean; excess: boolean}; portent?: number[]; exhaustionLevel?: number;
   restChoices?: {source: EntryRef; option: EntryRef | null; proficiencyCount: number}[];
   restReductions?: {effectId:string; source:EntryRef; target:ReductionTarget; amount:number}[];
+  usedResourceRecoveries?: EntryRef[];
 };
 export type Changes = {before: Delta; after: Delta};
 export type Preview = {changes: Changes; choices: Choice[]};

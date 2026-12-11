@@ -71,6 +71,16 @@ export type RuntimeConversion = {
   fromResourceId: string;
   toResourceId: string;
 };
+export type RuntimeBonusRecovery = {
+  source: EntryRef;
+  name: string;
+  resourceId: string;
+  expended: boolean;
+  canRearm: boolean;
+  blockedReason?: 'expended' | 'full' | 'permission' | 'requirements' | 'combatTurn';
+  expectedTurn: AbilityTurn | null;
+  confirmBonusAction: boolean;
+};
 export type RuntimeView = HitPointContext & {
   resources: RuntimeResource[];
   portent: number[];
@@ -81,6 +91,7 @@ export type RuntimeView = HitPointContext & {
     origin?: 'dungeonMaster' | 'resourceful' | 'assignment'; recipients: {id: string; name: string}[];
   };
   conversions: RuntimeConversion[];
+  bonusRecoveries?: RuntimeBonusRecovery[];
   canResetConversion: boolean;
   canGrantResourceful: boolean;
   favorites: RuntimeFavorite[];
@@ -93,6 +104,8 @@ export type RuntimeOperation =
   | {kind: 'correctResource'; resourceId: string; current: number; maximum: number}
   | {kind: 'setFavorite'; favoriteId: string; selected: boolean}
   | {kind: 'activateAbility'; reference: EntryRef; expectedTurn: AbilityTurn | null; confirmBonusAction: boolean; confirmRequirements: boolean}
+  | {kind: 'recoverWithAbility'; source: EntryRef; expectedTurn: AbilityTurn | null; confirmBonusAction: boolean}
+  | {kind: 'rearmRecovery'; source: EntryRef}
   | {kind: 'endAbility'; reference: EntryRef; event?: AbilityTableEvent}
   | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true; source?: EntryRef}
   | {kind: 'grantInspiration'; fromResourceful?: true}
