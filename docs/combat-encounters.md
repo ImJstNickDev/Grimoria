@@ -52,6 +52,14 @@ Nel dettaglio dell’istanza, **Configura progressione** registra per quella cre
 
 Ogni evento di danno effettivo può aprire una richiesta fisica separata, anche quando viene assorbito interamente dai PF temporanei. In RTDungeon soltanto il Dungeon Master vede la CD e può registrare, correggere o confermare l’esito secondo la modalità PF. Il controllore autorizzato può inviare il totale. Il server collega la richiesta all’istanza, alla concentrazione e all’iscrizione valida al momento della richiesta. Un cambio di controllore, una sostituzione o la chiusura dell’incontro ritira le richieste pendenti. Dopo un riavvio restano disponibili quelle ancora valide. Se la creatura esce dall’iniziativa o l’incontro si conclude, la concentrazione resta attiva e il conteggio si sospende. Richiama la stessa creatura per riprendere il conteggio.
 
+## Evocazioni
+
+In **Evocazioni**, Il Dungeon Master sceglie un lancio confermato o una proprietà dell’oggetto disponibile. Registra la posizione e attesta la distanza e lo spazio libero. Per l’iniziativa indipendente può inserire il totale fisico. Se la fonte assegna lo stesso turno o il turno successivo a quello del controllore, Combat compone l’ordine dall’iniziativa del personaggio.
+
+Il giocatore ritrova la creatura tra i partecipanti controllati. Il comando **Congeda** usa l’azione prevista dalla fonte durante i turni. La creatura può sparire a 0 PF, alla morte, per scadenza, a fine concentrazione o con la conclusione dell’incontro. Alcune fonti prevedono che l’interruzione della concentrazione lasci la creatura in combattimento e faccia cessare il controllo del giocatore.
+
+Il Dungeon Master può registrare il tempo di gioco trascorso o l’avvenuta alba quando la fonte lo richiede. Le proprietà variabili si attestano sull’esemplare che le possiede. [Definizione per i Content Pack](../contracts/compendium/README.md#creature-evocate)
+
 ## Contratti di integrazione
 
 Le definizioni revisionate appartengono alla campagna. Un solo incontro può essere aperto per campagna e richiede una sessione attiva. L’istanza registra ordine, gruppi, partecipanti, visite e transizioni in PostgreSQL. Il limite è di 150 partecipanti. Una transizione effettiva identifica incontro, giro interno, partecipante e confine di inizio o fine. La correzione del numero di round visualizzato conserva questa identità. Il registro degli eventi conserva autore e correlazione del comando.

@@ -210,7 +210,37 @@ async fn summoned_items_preserve_instance_uses_control_and_turns(db: PgPool) {
     let rows = combat["active"]["rows"].as_array().unwrap();
     assert_eq!(rows[1]["total"], 17);
     assert_eq!(rows[1]["members"], json!([mine_id]));
-    let owned = snapshot(&f, &f.players[0]).await;
+    let account = f.players[0].id;
+    sqlx::query("DELETE FROM grimoria.sessions WHERE account_id=$1")
+        .bind(account)
+        .execute(&db)
+        .await
+        .unwrap();
+    let disconnected = call(
+        &f.app,
+        &f.players[0],
+        Method::GET,
+        &format!("{}/combat", f.base),
+        None,
+    )
+    .await;
+    assert_eq!(disconnected.status(), StatusCode::UNAUTHORIZED);
+    let still_active = snapshot(&f, &f.dm).await;
+    assert!(
+        summons(&still_active)
+            .iter()
+            .any(|creature| creature["id"] == mine_id && creature["controller"] == json!(creator))
+    );
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    sqlx::query("INSERT INTO grimoria.sessions(token_hash,account_id,expires_at) VALUES($1,$2,now()+interval '1 hour')")
+        .bind(Sha256::digest(token.as_bytes()).to_vec()).bind(account).execute(&db).await.unwrap();
+    let reconnected = Member {
+        id: account,
+        character: creator,
+        cookie: format!("__Host-grimoria_session={token}"),
+    };
+    let owned = snapshot(&f, &reconnected).await;
+    assert_eq!(summons(&owned)[0]["id"], mine_id);
     let character = participants(&owned)
         .iter()
         .find(|p| p["characterId"] == json!(creator))
@@ -222,7 +252,7 @@ async fn summoned_items_preserve_instance_uses_control_and_turns(db: PgPool) {
     );
     dismiss["expectedRevision"] = character["actionRevision"].clone();
     for _ in 0..2 {
-        let response = send(&f, &f.players[0], &dismiss).await;
+        let response = send(&f, &reconnected, &dismiss).await;
         assert_eq!(
             response.status(),
             StatusCode::OK,
@@ -230,7 +260,7 @@ async fn summoned_items_preserve_instance_uses_control_and_turns(db: PgPool) {
             body(response).await
         );
     }
-    assert!(summons(&snapshot(&f, &f.players[0]).await).is_empty());
+    assert!(summons(&snapshot(&f, &reconnected).await).is_empty());
     let remaining = snapshot(&f, &f.dm).await;
     assert_eq!(summons(&remaining)[0]["id"], hers_id);
     assert_eq!(

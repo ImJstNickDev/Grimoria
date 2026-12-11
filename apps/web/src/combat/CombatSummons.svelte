@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { campaignOverlays } from '../ui/overlay-session';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import { combatError, readSummons, type SummonCast, type SummonItem } from './api';
@@ -19,6 +21,8 @@
   const cast = $derived(sources?.casts.find(c => c.castId === selected));
   const source = $derived(item ?? cast);
   const busy = $derived(session.busy || session.uncertain);
+
+  onMount(() => campaignOverlays.register(() => { open = false; }));
 
   $effect(() => {
     if (!open) return;

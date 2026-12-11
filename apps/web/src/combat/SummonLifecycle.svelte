@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { campaignOverlays } from '../ui/overlay-session';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import type { CombatParticipant } from './model';
@@ -10,6 +12,8 @@
   let operation = $state<'dismissSummon' | 'expireSummon'>();
   const controller = $derived(participants.find(p => p.characterId && p.characterId === participant.controller));
   const busy = $derived(session.busy || session.uncertain);
+
+  onMount(() => campaignOverlays.register(() => { operation = undefined; }));
 
   async function confirm() {
     if (!operation) return;
