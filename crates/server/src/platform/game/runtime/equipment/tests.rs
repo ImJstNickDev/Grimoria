@@ -219,6 +219,8 @@ fn conditional_ac_preserves_the_shield_and_requires_bracers_worn_and_attuned() {
 
 #[test]
 fn bloodrage_replaces_legacy_addends_only_below_the_qualified_threshold() {
+    use grimoria_compendium::{builder::RuntimeStatistics, hit_points::HitPoints};
+
     let item = json!({
         "reference":{"packId":"official.book-of-many-things","packVersion":"1.5.0",
             "entryId":"magic-item.book-of-many-things.bloodrage-greataxe","revision":1},
@@ -226,19 +228,180 @@ fn bloodrage_replaces_legacy_addends_only_below_the_qualified_threshold() {
             {"stat":"attack","operation":"add","value":2},{"stat":"damage","operation":"add","value":2}
         ]}}
     });
-    let mut held = worn(item.clone(), false);
+    let held = worn(item.clone(), false);
     for statistic in ["attack", "damage"] {
-        assert_eq!(held.weapon_adjustment(statistic, false), 0);
-        assert_eq!(held.weapon_adjustment(statistic, true), 2);
+        assert_eq!(held.weapon_adjustment(statistic), 0);
     }
-    held.equipped = false;
-    assert_eq!(held.weapon_adjustment("attack", true), 0);
+    let other = worn(json!({"mechanics":{"kind":"weapon","data":{}}}), false);
+    let items = [held, other];
+    let stats = RuntimeStatistics::default();
+    for (points, index, expected) in [
+        (Some(6), 0, 0),
+        (Some(5), 0, 2),
+        (Some(5), 1, 0),
+        (None, 0, 0),
+    ] {
+        let hit_points = points.map(|current| HitPoints {
+            current,
+            maximum: 11,
+            temporary: 20,
+        });
+        let bonuses =
+            mechanics::passive::weapon_bonuses(&items, &items[index], false, hit_points, &stats);
+        assert_eq!((bonuses.attack, bonuses.damage), (expected, expected));
+    }
     let mut new_revision = item;
     new_revision["reference"]["revision"] = json!(2);
-    assert_eq!(
-        worn(new_revision, false).weapon_adjustment("attack", false),
-        2
+    assert_eq!(worn(new_revision, false).weapon_adjustment("attack"), 2);
+}
+
+#[test]
+fn equipped_passive_armor_class_uses_the_imported_expression_and_visible_source() {
+    use grimoria_compendium::builder::{DerivedValue, RuntimeStatistics};
+
+    let item_data = json!({
+        "attunement": true,
+        "rules": {
+            "version": 1,
+            "trigger": "itemPassive",
+            "requires": {"op":"all","terms":[
+                {"op":"itemState","state":"possessed"},
+                {"op":"itemState","state":"equipped"},
+                {"op":"itemState","state":"attuned"},
+                {"op":"hpThreshold","percent":50,"comparison":"atOrBelow"}
+            ]},
+            "contributions": [{
+                "stat": "armor.class",
+                "operation": "add",
+                "value": {"op":"maximum","left":{"op":"constant","value":1},
+                    "right":{"op":"abilityModifier","ability":"int"}}
+            }]
+        }
+    });
+    let archive: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../../../contracts/rules/fixtures/resonance.json"
+    ))
+    .unwrap();
+    let mut catalog = archive;
+    catalog["entries"].as_array_mut().unwrap().push(json!({
+        "id": "magic-item.testatelier.sigil",
+        "kind": "magic-item",
+        "source": "testatelier",
+        "revision": 1,
+        "visibility": "public",
+        "translations": {"en":{"name":"Training sigil","description":"Synthetic example."}},
+        "data": item_data,
+        "relations": []
+    }));
+    let pack = grimoria_compendium::parse_pack(&catalog).unwrap();
+    let entry = pack.entries.last().unwrap();
+    let mut item = worn(
+        json!({
+            "reference":{"packId":pack.manifest.id,"packVersion":pack.manifest.version,
+                "entryId":entry.id,"revision":entry.revision},
+            "mechanics":{"kind":entry.kind,"data":entry.data}
+        }),
+        true,
     );
+    assert!(mechanics::can_equip(&item.definition));
+    for (points, equipped, attuned, visible, override_value, expected) in [
+        (Some(10), true, true, true, None, 18.0),
+        (Some(10), true, true, false, None, 18.0),
+        (Some(10), false, true, true, None, 15.0),
+        (Some(10), true, false, true, None, 15.0),
+        (Some(11), true, true, true, None, 15.0),
+        (None, true, true, true, None, 15.0),
+        (Some(10), true, true, true, Some(21.0), 21.0),
+    ] {
+        item.equipped = equipped;
+        item.attuned = attuned;
+        item.visible = visible;
+        item.visible_reference = visible;
+        let mut stats = RuntimeStatistics::default();
+        for (key, value, correction) in [
+            ("ability.dex.modifier", 2.0, None),
+            ("ability.int.modifier", 3.0, None),
+            ("armor.class", 12.0, override_value),
+        ] {
+            stats.values.insert(
+                key.into(),
+                DerivedValue {
+                    base: value,
+                    value,
+                    unit: None,
+                    contributions: Vec::new(),
+                    override_value: correction,
+                },
+            );
+        }
+        let mut state = json!({"effects":[{"id":Uuid::new_v4(),
+            "reference":{"packId":"fixture.arcana","packVersion":"1.0.0","entryId":"spell.fixture.first","revision":1},
+            "operational":true,"lifecycle":{"version":1,"armorClass":{"base":13,"ability":"dex","requiresUnarmored":true}}
+        }]});
+        if let Some(current) = points {
+            state["hitPoints"] = json!({"current":current,"maximum":20,"temporary":100});
+        }
+        mechanics::apply_statistics(
+            &mut stats,
+            std::slice::from_ref(&item),
+            None,
+            &json!({}),
+            &state,
+            &[],
+        );
+        let ac = &stats.values["armor.class"];
+        assert_eq!(ac.value, expected);
+        assert_eq!(
+            ac.contributions
+                .iter()
+                .any(|row| row.source == item.reference()),
+            visible && equipped && attuned && points == Some(10)
+        );
+    }
+}
+
+#[test]
+fn legacy_conditional_addends_never_apply_as_static_equipment_bonuses() {
+    let item = worn(
+        json!({"mechanics":{"kind":"magic-item","baseKind":"weapon","data":{"modifiers":[
+            {"stat":"damage","operation":"add","value":2,"condition":{"kind":"level","minimum":2}},
+            {"stat":"damage","operation":"add","value":1}
+        ]}}}),
+        false,
+    );
+    assert_eq!(item.weapon_adjustment("damage"), 1);
+}
+
+#[test]
+fn legacy_archery_training_requires_the_qualified_weapon_and_attunement() {
+    use grimoria_compendium::builder::RuntimeStatistics;
+
+    let brace = json!({
+        "reference":{"packId":"official.dmg","packVersion":"1.3.0",
+            "entryId":"magic-item.dmg.bracers-of-archery","revision":3},
+        "mechanics":{"kind":"magic-item","data":{"attunement":true,"modifiers":[
+            {"stat":"damage","operation":"add","value":2}
+        ]}}
+    });
+    for (equipped, attuned, legacy_bow, expected) in [
+        (true, true, true, (2, true)),
+        (true, true, false, (0, false)),
+        (true, false, true, (0, false)),
+        (false, true, true, (0, false)),
+    ] {
+        let mut item = worn(brace.clone(), attuned);
+        item.equipped = equipped;
+        let weapon = worn(json!({"mechanics":{"kind":"weapon","data":{}}}), false);
+        let items = [item, weapon];
+        let bonuses = mechanics::passive::weapon_bonuses(
+            &items,
+            &items[1],
+            legacy_bow,
+            None,
+            &RuntimeStatistics::default(),
+        );
+        assert_eq!((bonuses.damage, bonuses.proficiency), expected);
+    }
 }
 
 #[test]

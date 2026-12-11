@@ -104,6 +104,142 @@ fn three_values_preserve_undecided_facts_and_arithmetic_checks_overflow() {
 }
 
 #[test]
+fn hp_thresholds_require_effective_totals_and_compare_without_rounding() {
+    use grimoria_compendium::{
+        builder::Ability,
+        hit_points::HitPoints,
+        rules::{Context, Predicate, Truth},
+    };
+
+    struct Health(Option<HitPoints>);
+    impl Context for Health {
+        fn ability_modifier(&self, _: Ability) -> Option<i32> {
+            None
+        }
+        fn equipped_tag(&self, _: &str) -> Truth {
+            Truth::Unknown
+        }
+        fn incapacitated(&self) -> Truth {
+            Truth::Unknown
+        }
+        fn hit_points(&self) -> Option<HitPoints> {
+            self.0
+        }
+    }
+
+    let strict: Predicate =
+        serde_json::from_value(json!({"op":"hpThreshold","percent":50,"comparison":"below"}))
+            .unwrap();
+    let inclusive: Predicate =
+        serde_json::from_value(json!({"op":"hpThreshold","percent":50,"comparison":"atOrBelow"}))
+            .unwrap();
+    for (points, below, at_or_below) in [
+        (None, Truth::Unknown, Truth::Unknown),
+        (Some((0, 0)), Truth::Unknown, Truth::Unknown),
+        (Some((5, 10)), Truth::False, Truth::True),
+        (Some((5, 11)), Truth::True, Truth::True),
+        (Some((6, 11)), Truth::False, Truth::False),
+        (Some((u32::MAX, u32::MAX)), Truth::False, Truth::False),
+    ] {
+        let context = Health(points.map(|(current, maximum)| HitPoints {
+            current,
+            maximum,
+            temporary: 100,
+        }));
+        assert_eq!(strict.evaluate(&context), below);
+        assert_eq!(inclusive.evaluate(&context), at_or_below);
+    }
+}
+
+#[test]
+fn imports_only_supported_item_contexts_and_unconditional_static_modifiers() {
+    let mut input = fixture();
+    let items = input["entries"].as_array_mut().unwrap();
+    items.insert(
+        0,
+        json!({
+            "id": "magic-item.testatelier.sigil",
+            "kind": "magic-item",
+            "source": "testatelier",
+            "revision": 1,
+            "visibility": "public",
+            "translations": {"en":{"name":"Training sigil","description":"Synthetic example."}},
+            "data": {
+                "attunement": true,
+                "rules": {
+                    "version": 1,
+                    "trigger": "itemPassive",
+                    "requires": {"op":"all","terms":[
+                        {"op":"itemState","state":"attuned"},
+                        {"op":"attackWeaponTag","tag":"grimoria:weapon/bow"}
+                    ]},
+                    "contributions": [
+                        {"stat":"weapon.damage","operation":"add","value":{"op":"constant","value":2}},
+                        {"stat":"weapon.proficiency","operation":"grant"}
+                    ]
+                },
+                "modifiers":[{"stat":"armorClass","operation":"add","value":1}]
+            },
+            "relations": []
+        }),
+    );
+    assert!(parse_pack(&input).is_ok());
+    for (pointer, value, code) in [
+        (
+            "/entries/0/data/rules/requires/terms/1/tag",
+            json!("grimoria:equipment/unknown"),
+            "unknown_tag",
+        ),
+        (
+            "/entries/0/data/rules/requires/terms/1",
+            json!({"op":"hpThreshold","percent":101,"comparison":"below"}),
+            "invalid_rule",
+        ),
+        (
+            "/entries/0/data/rules/durationRounds",
+            json!(1),
+            "invalid_rule",
+        ),
+        (
+            "/entries/0/data/rules/contributions/0/stat",
+            json!("armor.class"),
+            "invalid_rule",
+        ),
+        (
+            "/entries/0/data/modifiers/0/condition",
+            json!({"kind":"level","minimum":2}),
+            "unsupported_item_modifier_condition",
+        ),
+        (
+            "/entries/0/data/rules/trigger",
+            json!("activate"),
+            "invalid_rule",
+        ),
+        (
+            "/entries/1/data/rules/requires",
+            json!({"op":"itemState","state":"equipped"}),
+            "invalid_rule",
+        ),
+    ] {
+        let mut candidate = input.clone();
+        let (parent, field) = pointer.rsplit_once('/').unwrap();
+        let parent = candidate.pointer_mut(parent).unwrap();
+        if parent.is_array() {
+            parent[field.parse::<usize>().unwrap()] = value;
+        } else {
+            parent[field] = value;
+        }
+        assert!(
+            parse_pack(&candidate)
+                .unwrap_err()
+                .iter()
+                .any(|error| error.code == code),
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
 fn shields_share_classification_and_keep_their_own_numeric_profiles() {
     use grimoria_compendium::semantic::{SHIELD, base_data, equipment_has_tag};
     let pack = parse_pack(&fixture()).unwrap();
@@ -183,7 +319,7 @@ fn published_registry_and_import_grammar_agree() {
     );
     assert_eq!(
         registry["primitives"]["trigger"],
-        json!(["activate", "effectApplied"])
+        json!(["activate", "effectApplied", "itemPassive"])
     );
     for (name, kind) in [("predicate", "rulePredicate"), ("expression", "ruleExpr")] {
         let operations: std::collections::BTreeSet<_> = defs[kind]["oneOf"]
