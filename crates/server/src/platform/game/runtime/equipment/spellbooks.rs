@@ -52,6 +52,9 @@ pub(in super::super) async fn attuned_sources(
     sheet: &LockedSheet,
     inventory: &[Item],
 ) -> Result<BTreeSet<Uuid>> {
+    if crate::platform::game::transformation::melds_equipment(&sheet.state)? {
+        return Ok(BTreeSet::new());
+    }
     let bound = rest_rules::study_sources(sheet);
     let mut active = BTreeSet::new();
     for item in inventory {
@@ -120,7 +123,8 @@ async fn options(
     item: &Item,
 ) -> Result<Vec<StudyPlan>> {
     let rule = &item.definition["mechanics"]["data"]["spellbookStudy"];
-    if !held(item)
+    if crate::platform::game::transformation::melds_equipment(&sheet.state)?
+        || !held(item)
         || !declared(&item.definition)
         || crate::platform::game::effects::suppression::item_suppressed(
             &sheet.state, item.id, &item.definition,

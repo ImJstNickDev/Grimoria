@@ -514,6 +514,18 @@ async fn apply(
         let offer = deps.offer.as_ref().ok_or_else(Problem::missing)?;
         return offer::respond(tx, mutation, sheets, offer, response, revision).await;
     }
+    if matches!(
+        operation,
+        Operation::SplitStack { .. }
+            | Operation::MergeStacks { .. }
+            | Operation::OfferItem { .. }
+            | Operation::DropItem { .. }
+            | Operation::TransferCoins { .. }
+            | Operation::ConvertCoins { .. }
+            | Operation::DropCoins { .. }
+    ) {
+        super::super::transformation::require_equipment_available(&target(sheets, anchor)?.state)?;
+    }
     match operation {
         Operation::WalletEntry {
             direction,

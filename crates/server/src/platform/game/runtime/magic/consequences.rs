@@ -2,12 +2,16 @@
 //! Master resolves the declared targets before applying each consequence.
 use super::*;
 use crate::platform::combat;
-use crate::platform::game::{effects, membership_epoch, require_session};
+use crate::platform::game::{effects, membership_epoch, require_session, transformation};
+use axum::extract::Query;
 
 const PATH: &str = "/api/v1/campaigns/{campaign}/magic/{cast}/effects";
 
 pub(super) fn routes() -> Router<PgPool> {
-    Router::new().route(PATH, get(view).post(apply))
+    Router::new().route(PATH, get(view).post(apply)).route(
+        "/api/v1/campaigns/{campaign}/magic/{cast}/effects/forms",
+        get(forms),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -15,6 +19,7 @@ pub(super) fn routes() -> Router<PgPool> {
 enum Outcome {
     AttackHit,
     FailedSave,
+    Willing,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +57,7 @@ pub(super) struct Cast {
     outcome: Option<DbJson<Outcome>>,
     effect_boundary: Option<DbJson<EffectBoundary>>,
     effect_rounds: Option<DbJson<u32>>,
+    transformation: Option<DbJson<transformation::Definition>>,
 }
 
 pub(super) async fn read(
@@ -65,6 +71,7 @@ pub(super) async fn read(
             e.entry#>'{data,castEffectWindow,on}' AS outcome,
             e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
             e.entry#>'{data,castEffectWindow,rounds}' AS effect_rounds,
+            e.entry#>'{data,transformation}' AS transformation,
             v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
             FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
@@ -177,7 +184,7 @@ async fn view(
     } else {
         Vec::new()
     };
-    let creatures = if available {
+    let creatures = if available && cast.transformation.is_none() {
         cast.creatures(&mut tx, &actor, campaign, id).await?
     } else {
         Vec::new()
@@ -185,8 +192,60 @@ async fn view(
     tx.commit().await?;
     Ok(Json(
         json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
-        "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,"requiredOutcome":cast.outcome,"available":available}),
+        "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,
+        "requiresForm":cast.transformation.is_some(),
+        "offersTemporaryChoice":cast.transformation.as_ref().is_some_and(|rule| rule.0.offers_temporary_choice()),
+        "permitsWilling":cast.transformation.as_ref().is_some_and(|rule| rule.0.permits_willing()),
+        "requiresShapechangerAttestation":cast.transformation.as_ref().is_some_and(|rule| rule.0.requires_shapechanger_attestation()),
+        "requiredOutcome":cast.outcome.as_ref().map(|value|value.0).or_else(||
+            cast.transformation.as_ref().filter(|rule|rule.0.requires_save()).map(|_|Outcome::FailedSave)),
+        "available":available}),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FormQuery {
+    character_id: Uuid,
+    #[serde(default)]
+    q: String,
+}
+
+async fn forms(
+    State(pool): State<PgPool>,
+    Path((campaign, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Query(input): Query<FormQuery>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let session = live_session(&mut tx, campaign)
+        .await?
+        .ok_or_else(Problem::missing)?;
+    let cast = read(&mut tx, campaign, id, session).await?;
+    let definition = cast.transformation.as_ref().ok_or_else(Problem::missing)?;
+    if !cast.available(&mut tx, campaign).await?
+        || !cast
+            .recipients(&mut tx, campaign, id)
+            .await?
+            .iter()
+            .any(|recipient| recipient.character_id == input.character_id && !recipient.applied)
+    {
+        return Err(Problem::missing());
+    }
+    if input.q.chars().count() > 80 {
+        return Err(Problem::bad(
+            "La ricerca può contenere al massimo 80 caratteri.",
+        ));
+    }
+    let forms = definition
+        .0
+        .forms(&mut tx, campaign, input.character_id, input.q.trim())
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"forms":forms})))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -202,6 +261,8 @@ struct Apply {
     encounter_id: Option<Uuid>,
     participant_id: Option<Uuid>,
     attested_outcome: Option<Outcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transformation: Option<transformation::Selection>,
     #[serde(default)]
     whole_target_inside: bool,
 }
@@ -250,9 +311,25 @@ async fn apply(
     {
         return Err(stale());
     }
-    if input.attested_outcome != cast.outcome.as_ref().map(|value| value.0) {
+    let expected_outcome = cast.outcome.as_ref().map(|value| value.0).or_else(|| {
+        cast.transformation
+            .as_ref()
+            .filter(|rule| rule.0.requires_save())
+            .map(|_| Outcome::FailedSave)
+    });
+    let attended_willing = input.attested_outcome == Some(Outcome::Willing)
+        && cast
+            .transformation
+            .as_ref()
+            .is_some_and(|rule| rule.0.permits_willing());
+    if input.attested_outcome != expected_outcome && !attended_willing {
         return Err(Problem::conflict(
             "Conferma l’esito previsto dalla fonte per questo destinatario.",
+        ));
+    }
+    if input.transformation.is_some() != cast.transformation.is_some() {
+        return Err(Problem::bad(
+            "Seleziona un profilo soltanto per una fonte di trasformazione.",
         ));
     }
     if input.whole_target_inside && !cast.whole_target_inside {
@@ -336,7 +413,7 @@ async fn apply(
                 return Err(stale());
             }
             let revision = save(&mut tx, campaign, character, None, None).await?;
-            effects::apply_cast_effect(
+            effects::apply_cast_effect_with_form(
                 &mut tx,
                 &actor,
                 effects::CastEffect {
@@ -350,6 +427,9 @@ async fn apply(
                     concentration,
                     whole_target_inside: input.whole_target_inside,
                 },
+                cast.transformation
+                    .map(|rule| rule.0)
+                    .zip(input.transformation.as_ref()),
             )
             .await?;
             sqlx::query("INSERT INTO grimoria.magic_cast_effects(cast_id,character_id,effect_id) VALUES($1,$2,$3)")
@@ -357,6 +437,11 @@ async fn apply(
             json!({"effectId":meta.command_id,"revision":revision})
         }
         (None, Some(encounter), Some(participant)) => {
+            if cast.transformation.is_some() {
+                return Err(Problem::conflict(
+                    "Questa trasformazione richiede la scheda del destinatario.",
+                ));
+            }
             let recipients = cast.creatures(&mut tx, &actor, campaign, id).await?;
             if !recipients.iter().any(|r| {
                 r["encounterId"] == encounter.to_string()

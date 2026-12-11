@@ -734,6 +734,7 @@ pub(in crate::platform) fn apply_statistics(
     state: &Value,
     pins: &[SheetReference],
 ) -> Result<()> {
+    super::transformation::apply_statistics(statistics, state)?;
     let effects = decode_effects(state.get("effects"))?;
     if effects.is_empty() {
         return Ok(());
@@ -946,6 +947,8 @@ async fn view(
         "canRequestConcentrationCheck":can_request_concentration_check,
         "canResolveExhaustion":actor.is_dm && exhaustion::active(&effects).is_some_and(|value|value.has_locked_cause()),
         "concentration":concentration,
+        "transformation":super::transformation::Active::read(sheet.state.get("transformation"))?
+            .map(|form| form.view(&references)),
         "concentrationTargets":concentration_targets,
         "magicBlocked":suppression::blocks_casting(&sheet.state)?,
         "magicActionBlocked":suppression::blocks_magic_action(&sheet.state)?,
@@ -1416,6 +1419,13 @@ async fn command(
             ("character.effect_applied", None, Some(effect))
         }
         Operation::Correct { effect_id, effect } => {
+            if super::transformation::Active::read(sheet.state.get("transformation"))?
+                .is_some_and(|form| form.belongs_to(effect_id))
+            {
+                return Err(Problem::conflict(
+                    "Termina la forma prima di modificare il suo effetto.",
+                ));
+            }
             let current = effects
                 .iter_mut()
                 .find(|row| row.id == effect_id)
@@ -1697,6 +1707,8 @@ async fn command(
         }
         state["hitPoints"]["current"] = json!(points.current);
     }
+    let incapacitated = concentration_incapacitated(&state)?;
+    super::transformation::reconcile_effects(&mut state, incapacitated)?;
     if level == Some(6) && !fatal_exhaustion {
         sqlx::query(
             "INSERT INTO grimoria.character_sheet_lifecycle (character_id,death_state)
@@ -1868,6 +1880,7 @@ pub(super) async fn remove_concentration_dependents(
             }
         }
         state["effects"] = json!(effects);
+        super::transformation::reconcile_effects(&mut state, breaks_concentration)?;
         sqlx::query(
             "UPDATE grimoria.character_sheets
              SET state=$3, revision=revision+$4, updated_at=clock_timestamp()
@@ -1928,6 +1941,7 @@ pub(in crate::platform) fn cast_source_operational(source: &EntryRef, data: &Val
     data.pointer("/rules/trigger")
         .is_some_and(|trigger| trigger == "effectApplied")
         || data.get("effectLifecycle").is_some()
+        || data.get("transformation").is_some()
         || QualifiedRule::for_reference(source).is_some()
 }
 
@@ -1952,11 +1966,11 @@ pub(in crate::platform) struct CatalogEffect<'a> {
     pub whole_target_inside: bool,
 }
 
-async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effect> {
-    let (data, lifecycle_data, suppression_source): (Option<Value>, Option<Value>, bool) =
+async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>, has_form: bool) -> Result<Effect> {
+    let (data, lifecycle_data, suppression_source, transformation): (Option<Value>, Option<Value>, bool, bool) =
         sqlx::query_as(
             "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}',
-            (e.entry#>'{data,magicSuppression}' IS NOT NULL) FROM grimoria.catalog_entry_details e
+                e.entry#>'{data,magicSuppression}' IS NOT NULL, e.entry#>'{data,transformation}' IS NOT NULL FROM grimoria.catalog_entry_details e
          WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
         )
         .bind(entry.release)
@@ -1966,6 +1980,11 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effec
         .bind(entry.source.revision)
         .fetch_one(&mut **tx)
         .await?;
+    if transformation != has_form {
+        return Err(Problem::conflict(
+            "L’effetto richiede il profilo della sua trasformazione.",
+        ));
+    }
     let definition = data.map(declarative::applied_definition).transpose()?;
     let lifecycle = lifecycle_data.map(lifecycle::definition).transpose()?;
     let effect = Effect {
@@ -1994,7 +2013,11 @@ async fn exact_effect(tx: &mut Tx<'_>, entry: CatalogEffect<'_>) -> Result<Effec
             "La fonte non definisce conseguenze per un bersaglio interamente nell’area.",
         ));
     }
-    if effect.rule().is_none() && effect.definition.is_none() && effect.lifecycle.is_none() {
+    if effect.rule().is_none()
+        && effect.definition.is_none()
+        && effect.lifecycle.is_none()
+        && !transformation
+    {
         return Err(Problem::conflict(
             "La fonte del lancio non contiene un effetto operativo.",
         ));
@@ -2006,6 +2029,18 @@ pub(in crate::platform) async fn apply_cast_effect(
     tx: &mut Tx<'_>,
     actor: &GameActor,
     cast: CastEffect<'_>,
+) -> Result<()> {
+    apply_cast_effect_with_form(tx, actor, cast, None).await
+}
+
+pub(in crate::platform) async fn apply_cast_effect_with_form(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    cast: CastEffect<'_>,
+    transformation: Option<(
+        super::transformation::Definition,
+        &super::transformation::Selection,
+    )>,
 ) -> Result<()> {
     let (owner, mut state, revision): (Uuid, Value, i32) = sqlx::query_as(
         "SELECT account_id,state,revision FROM grimoria.character_sheets
@@ -2025,6 +2060,7 @@ pub(in crate::platform) async fn apply_cast_effect(
             duration: cast.duration,
             whole_target_inside: cast.whole_target_inside,
         },
+        transformation.is_some(),
     )
     .await?;
     pin_reference(
@@ -2040,6 +2076,21 @@ pub(in crate::platform) async fn apply_cast_effect(
     let mut effects = decode_effects(state.get("effects"))?;
     effects.push(effect.clone());
     state["effects"] = json!(effects);
+    if let Some((definition, selected)) = transformation {
+        super::transformation::start(
+            tx,
+            &mut state,
+            super::transformation::Start {
+                campaign: cast.campaign,
+                character: cast.character,
+                owner,
+                effect: cast.command,
+                definition,
+                selected,
+            },
+        )
+        .await?;
+    }
     sqlx::query(
         "UPDATE grimoria.character_sheets SET state=$3,updated_at=clock_timestamp()
         WHERE campaign_id=$1 AND character_id=$2",

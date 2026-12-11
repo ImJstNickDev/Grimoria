@@ -27,6 +27,8 @@ use crate::platform::{Problem, Result, options::require_module_tx};
 mod reaction;
 mod resurrection;
 
+use super::transformation::{self, Active, HealthChange};
+
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route(
@@ -275,6 +277,7 @@ struct HpContext<'a> {
     hit_points: HitPoints,
     base_maximum: u32,
     effect_rows: Option<Value>,
+    transformation: Option<Active>,
     life: Life,
     rules: Rules,
 }
@@ -307,10 +310,11 @@ impl<'a> HpContext<'a> {
         } else {
             "FOR SHARE OF c, s"
         };
-        let (account_id, active, revision, DbJson(mut hit_points), effect_rows): (
-            Uuid, bool, i32, DbJson<HitPoints>, Option<Value>,
+        let (account_id, active, revision, DbJson(mut hit_points), effect_rows, form): (
+            Uuid, bool, i32, DbJson<HitPoints>, Option<Value>, Option<Value>,
         ) = sqlx::query_as(AssertSqlSafe(format!(
-                "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints', s.state -> 'effects'
+                "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints',
+                        s.state -> 'effects', s.state -> 'transformation'
                  FROM grimoria.characters c
                  JOIN grimoria.character_sheets s ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
                  WHERE c.campaign_id = $1 AND c.id = $2 AND ($3 OR c.account_id = $4)
@@ -363,6 +367,7 @@ impl<'a> HpContext<'a> {
             hit_points,
             base_maximum,
             effect_rows,
+            transformation: Active::read(form.as_ref())?,
             life,
             rules: rules.map(|DbJson(rules)| rules).unwrap_or_default(),
         })
@@ -403,11 +408,14 @@ impl<'a> HpContext<'a> {
         Ok(())
     }
 
-    async fn resolve(&mut self, operation: &Operation) -> Result<(Option<Resolution>, Life)> {
+    async fn resolve(
+        &mut self,
+        operation: &Operation,
+    ) -> Result<(Option<Resolution>, Life, HealthChange)> {
         if !self.character.alive {
             return Err(Problem::forbidden());
         }
-        let resolution = match operation {
+        let mut resolution = match operation {
             Operation::DeathSave { natural, total } => {
                 let (life, recovers) = self.life.record(*natural, *total).map_err(life_problem)?;
                 let blocked =
@@ -422,7 +430,11 @@ impl<'a> HpContext<'a> {
                 } else {
                     None
                 };
-                return Ok((resolution, if blocked { self.life } else { life }));
+                return Ok((
+                    resolution,
+                    if blocked { self.life } else { life },
+                    HealthChange::default(),
+                ));
             }
             Operation::CorrectDeathSaves {
                 successes,
@@ -433,7 +445,7 @@ impl<'a> HpContext<'a> {
                     .life
                     .correct(*successes, *failures, *stable)
                     .map_err(life_problem)?;
-                return Ok((None, life));
+                return Ok((None, life, HealthChange::default()));
             }
             Operation::SetMaximum { maximum } if *maximum > 0 => {
                 let effective =
@@ -463,10 +475,14 @@ impl<'a> HpContext<'a> {
                     .bind(self.character.id)
                     .fetch_one(&mut *self.tx)
                     .await?;
-                    let mut qualified =
-                        crate::platform::builder::runtime_statistics::damage_defenses(
-                            species, grants,
-                        );
+                    let mut qualified = self.transformation.as_ref().map_or_else(
+                        || {
+                            crate::platform::builder::runtime_statistics::damage_defenses(
+                                species, grants,
+                            )
+                        },
+                        Active::defenses,
+                    );
                     qualified.extend(super::effects::damage_defenses(effects.as_ref())?);
                     qualified
                 } else {
@@ -477,10 +493,30 @@ impl<'a> HpContext<'a> {
                 operation.resolve(self.hit_points, &self.rules, &defenses, blocked)?
             }
         };
-        let life = resolution.as_ref().map_or(self.life, |result| {
-            self.life.after_hit_points(result, operation.critical())
-        });
-        Ok((resolution, life))
+        let form = if let Some(result) = &mut resolution {
+            transformation::after_health(
+                self.transformation.as_ref(),
+                self.effect_rows.as_ref(),
+                result,
+                matches!(
+                    operation,
+                    Operation::GrantTemporary { replace: true, .. }
+                        | Operation::SetTemporary { .. }
+                ),
+                self.life,
+                operation.critical(),
+            )?
+        } else {
+            HealthChange::default()
+        };
+        let life = form
+            .life_resolution
+            .as_ref()
+            .or(resolution.as_ref())
+            .map_or(self.life, |result| {
+                self.life.after_hit_points(result, operation.critical())
+            });
+        Ok((resolution, life, form))
     }
 
     async fn save(
@@ -488,6 +524,7 @@ impl<'a> HpContext<'a> {
         operation: &Operation,
         resolution: Option<&Resolution>,
         life: Life,
+        form: &HealthChange,
     ) -> Result<(i32, usize, usize, bool)> {
         let previous_stable = self.life.state == life::State::Stable;
         let stable = life.state == life::State::Stable;
@@ -540,9 +577,14 @@ impl<'a> HpContext<'a> {
         let damaged = resolution.is_some_and(|value| value.total_damage > 0);
         let (effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
             &self.effect_rows
-            && (incapacitated || damaged)
+            && (incapacitated || damaged || form.ended)
         {
             let mut state = json!({"effects":rows});
+            if form.ended
+                && let Some(active) = &self.transformation
+            {
+                transformation::remove_form_effect(&mut state["effects"], active)?;
+            }
             let (damage_ended, consequence_incapacitated) = if damaged {
                 super::effects::end_on_damage(
                     &mut self.tx,
@@ -560,7 +602,7 @@ impl<'a> HpContext<'a> {
                 0
             };
             (
-                (ended > 0 || damage_ended > 0).then(|| state["effects"].clone()),
+                (ended > 0 || damage_ended > 0 || form.ended).then(|| state["effects"].clone()),
                 ended,
                 damage_ended,
                 consequence_incapacitated,
@@ -569,19 +611,21 @@ impl<'a> HpContext<'a> {
             (None, 0, 0, false)
         };
         let stored_points = resolution.map(|value| HitPoints {
-            maximum: match operation {
+            maximum: form.stored_maximum.unwrap_or(match operation {
                 Operation::SetMaximum { maximum } => *maximum,
                 _ => self.base_maximum,
-            },
+            }),
             ..value.after
         });
         let revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets
-             SET state = state
+             SET state = (CASE WHEN $5 THEN state - 'transformation' ELSE state END)
                  || CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb
                     ELSE jsonb_build_object('hitPoints', (state -> 'hitPoints') || $3) END
                  || CASE WHEN $4::jsonb IS NULL THEN '{}'::jsonb
-                    ELSE jsonb_build_object('effects', $4) END,
+                    ELSE jsonb_build_object('effects', $4) END
+                 || CASE WHEN $6::jsonb IS NULL THEN '{}'::jsonb
+                    ELSE jsonb_build_object('transformation', $6) END,
                  revision = revision + 1, updated_at = clock_timestamp()
              WHERE campaign_id = $1 AND character_id = $2
              RETURNING revision",
@@ -590,6 +634,8 @@ impl<'a> HpContext<'a> {
         .bind(self.character.id)
         .bind(stored_points.map(DbJson))
         .bind(effects)
+        .bind(form.ended)
+        .bind(&form.active)
         .fetch_one(&mut *self.tx)
         .await?;
         Ok((revision, ended, damage_ended, consequence_incapacitated))
@@ -652,7 +698,7 @@ async fn preview(
         .await?;
     require_enrollment(&context.actor, input.expected_membership_epoch)?;
     context.require_revision(input.expected_revision)?;
-    let (resolution, life) = context.resolve(&input.operation).await?;
+    let (resolution, life, _) = context.resolve(&input.operation).await?;
     let result = Preview {
         revision: context.revision,
         requires_confirmation: input.operation.needs_confirmation(context.rules.mode),
@@ -762,15 +808,16 @@ async fn apply(
     let campaign = context.campaign;
     let character = context.character.id;
     let kind = operation.kind();
-    let (resolution, life) = context.resolve(operation).await?;
+    let (resolution, life, form) = context.resolve(operation).await?;
     if operation.needs_confirmation(context.rules.mode) && !operation.confirmed() {
         return Err(conflict(
             "confirmation_required",
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
-    let (revision, abilities_ended, damage_ended, consequence_incapacitated) =
-        context.save(operation, resolution.as_ref(), life).await?;
+    let (revision, abilities_ended, damage_ended, consequence_incapacitated) = context
+        .save(operation, resolution.as_ref(), life, &form)
+        .await?;
     super::concentration::after_hit_points(
         &mut context.tx,
         &context.actor,
@@ -802,6 +849,9 @@ async fn apply(
     }
     if damage_ended > 0 {
         after["effectsEndedOnDamage"] = json!(damage_ended);
+    }
+    if form.ended {
+        after["transformationEnded"] = json!(true);
     }
     let event_id = record_event(
         &mut context.tx,

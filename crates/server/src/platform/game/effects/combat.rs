@@ -115,7 +115,7 @@ impl Effects {
         tx: &mut Tx<'_>,
         request: CatalogEffect<'_>,
     ) -> Result<()> {
-        let effect = exact_effect(tx, request).await?;
+        let effect = exact_effect(tx, request, false).await?;
         if effect
             .lifecycle
             .as_ref()
@@ -784,6 +784,38 @@ impl SheetEffects {
         command_id: Option<Uuid>,
         changes: &[Change],
     ) -> Result<()> {
+        let mut state: Option<Value> = if changes.is_empty() {
+            None
+        } else {
+            sqlx::query_scalar(
+                "SELECT state FROM grimoria.character_sheets
+                 WHERE campaign_id=$1 AND character_id=$2 AND state ? 'transformation'",
+            )
+            .bind(campaign)
+            .bind(self.character)
+            .fetch_optional(&mut **tx)
+            .await?
+        };
+        let rows = json!(self.effects.0);
+        if let Some(state) = &mut state {
+            if let Some(form) =
+                super::super::transformation::Active::read(state.get("transformation"))?
+                && changes.iter().any(|change| {
+                    change.kind == "character.effect_corrected"
+                        && change
+                            .previous
+                            .as_ref()
+                            .is_some_and(|effect| form.belongs_to(effect.id))
+                })
+            {
+                return Err(Problem::conflict(
+                    "Termina la forma prima di modificare il suo effetto.",
+                ));
+            }
+            state["effects"] = rows.clone();
+            let incapacitated = concentration_incapacitated(state)?;
+            super::super::transformation::reconcile_effects(state, incapacitated)?;
+        }
         for change in changes {
             if let Some(next) = &change.next {
                 bind_source(
@@ -797,13 +829,14 @@ impl SheetEffects {
                 .await?;
             }
             let revision: i32 = sqlx::query_scalar(
-                "UPDATE grimoria.character_sheets SET state=jsonb_set(state,'{effects}',$3),
+                "UPDATE grimoria.character_sheets SET state=COALESCE($4,jsonb_set(state,'{effects}',$3)),
                         revision=revision+1, updated_at=clock_timestamp()
                  WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",
             )
             .bind(campaign)
             .bind(self.character)
-            .bind(DbJson(&self.effects.0))
+            .bind(&rows)
+            .bind(&state)
             .fetch_one(&mut **tx)
             .await?;
             let event_id = record_event(

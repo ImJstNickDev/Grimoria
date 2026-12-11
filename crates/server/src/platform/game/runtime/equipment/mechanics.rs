@@ -105,6 +105,9 @@ pub(in crate::platform) async fn combat_items(
     pins: &[SheetReference],
     inventory: &SheetItems,
 ) -> Result<(bool, Vec<CombatItem>)> {
+    if crate::platform::game::transformation::melds_equipment(state)? {
+        return Ok((true, Vec::new()));
+    }
     let seeded = &inventory.seeded;
     let mut owned = Vec::new();
     for item in inventory.owned.iter().filter(|item| {

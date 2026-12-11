@@ -308,9 +308,10 @@ async fn item_view(
         && requirement.is_some()
         && !attunement::ignores_requirement(&item.definition, &attunement::capacity(&sheet.report));
     let reconciliation = charges && item.runtime["chargeReconciliationRequired"] == true;
+    let melded = crate::platform::game::transformation::melds_equipment(&sheet.state)?;
     let rule = charge_rule(&item.definition);
     let blocked = charges::blocked(item);
-    let study = if charges && eligible {
+    let study = if !melded && charges && eligible {
         spellbooks::view(tx, campaign, actor, sheet, item).await?
     } else {
         Vec::new()
@@ -332,7 +333,8 @@ async fn item_view(
     Ok(json!({
         "weapon":weapon,"armor":armor,
         "kind":mechanics::kind(&item.definition),
-        "canEquip":can_equip(item), "equipped":item.runtime["equipped"] == true,
+        "canEquip":!melded && can_equip(item),
+        "equipped":item.runtime["equipped"] == true, "melded":melded,
         "requiresAttunement":attunes, "attuned":item.runtime["attuned"] == true,
         "requiresConfirmation":confirmation, "attunementRequirement":requirement,
         "attunementEligible":eligible,
@@ -345,7 +347,7 @@ async fn item_view(
         "chargesDisabled":charges && item.runtime["chargeDisabled"] == true,
         "chargeReconciliationRequired":reconciliation,
         "magicallySuppressed":magically_suppressed,
-        "canUse":!magically_suppressed && eligible && !blocked && !reconciliation && (!attunes || item.runtime["attuned"] == true)
+        "canUse":!melded && !magically_suppressed && eligible && !blocked && !reconciliation && (!attunes || item.runtime["attuned"] == true)
             && (charges && item.runtime["charges"]["current"].as_u64().unwrap_or_default()>0
                 || item.runtime["charges"].is_null() && is_consumable(&item.definition)),
         "healingRoll":healing_formula(&item.definition),
@@ -373,6 +375,9 @@ pub(in crate::platform::game) async fn apply(
         .ok_or_else(Problem::missing)?;
     if !visible(tx, campaign, actor, item, Field::Mechanics).await? {
         return Err(Problem::missing());
+    }
+    if !matches!(operation, Operation::CorrectCharges { .. }) {
+        crate::platform::game::transformation::require_equipment_available(&sheet.state)?;
     }
     let change = match *operation {
         Operation::Equip {

@@ -306,6 +306,7 @@ pub(super) async fn sheet(
     if !mechanics_suspended {
         crate::platform::game::effects::exhaustion::project_hit_points(&mut state)?;
     }
+    crate::platform::game::transformation::project(&mut state, &references)?;
     projection.redact(&mut state);
     crate::platform::game::effects::redact_turn_anchors(&mut state);
     if let Some(report) = &mut evaluation {
@@ -554,6 +555,7 @@ pub(super) async fn project_state(
     crate::platform::game::equipment::project_sheet_items(tx, campaign, &viewer, character, state)
         .await?;
     let references = sheet_references(tx, campaign, account, is_dm, character).await?;
+    crate::platform::game::transformation::project(state, &references)?;
     projection::visible(
         tx,
         campaign,

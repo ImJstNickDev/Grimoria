@@ -197,6 +197,9 @@ pub(super) async fn respond(
                 "L’esemplare offerto non è più disponibile.",
             ));
         }
+        super::super::transformation::require_equipment_available(
+            &sender.ok_or_else(Problem::missing)?.state,
+        )?;
         let moved = item::move_item(
             tx,
             campaign,

@@ -73,6 +73,7 @@ pub(super) async fn evaluate(
         missing.push("Una zona di soppressione magica impedisce il lancio.");
     }
     if crate::platform::game::effects::activation_incapacitated(&sheet.state)?
+        || crate::platform::game::transformation::blocks_casting(&sheet.state)?
         || sheet
             .state
             .pointer("/hitPoints/current")
