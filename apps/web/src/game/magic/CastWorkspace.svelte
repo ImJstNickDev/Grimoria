@@ -926,6 +926,7 @@
               <label class="check"><input type="checkbox" bind:checked={attestations.castingTime} /> Confermo che è trascorso il tempo di lancio richiesto.</label>
             {/if}
             {#if movement === 'reaction' && !reactionId}
+              {#if activeOption?.castingTime.trigger}<p class="support">{activeOption.castingTime.trigger}</p>{/if}
               <label class="check"><input type="checkbox" bind:checked={attestations.tableTurn} /> Il tavolo conferma l’evento e la disponibilità della reazione.</label>
             {/if}
           </section>
