@@ -58,7 +58,7 @@ Quando è in corso il combattimento puoi associare un’azione già registrata a
 
 ## Lanci decisi dagli oggetti
 
-Il Dungeon Master apre **Lanci degli oggetti** in Magia per consultare gli esemplari qualificati del personaggio. La singola istanza conserva la propria disponibilità. Il Dungeon Master attesta l’alba quando la fonte ricarica un uso. La sezione conserva l’origine del lancio, il portatore che lo riceve e la durata prevista. La concentrazione dell’oggetto ha un legame distinto da quella del personaggio.
+Il Dungeon Master apre **Lanci degli oggetti** in Magia per consultare gli esemplari qualificati del personaggio. La singola istanza conserva la propria disponibilità. Il Dungeon Master attesta l’alba quando la fonte ricarica un uso. La sezione conserva l’origine del lancio, il portatore che lo riceve e la durata prevista. La concentrazione dell’oggetto ha un legame distinto da quella del personaggio. Quando l’oggetto inizia un nuovo lancio a concentrazione, la concentrazione precedente termina anche se il destinatario supera il nuovo tiro salvezza.
 
 Il Dungeon Master può programmare un lancio che scatta al prossimo inizio effettivo del turno del portatore. Se la fonte consente di anticiparne la fine, la decisione presa durante il turno entra in vigore quando quello stesso turno termina. La cronologia dell’incontro conserva i due confini anche dopo il retry del comando o la navigazione fra turni già trascorsi.
 

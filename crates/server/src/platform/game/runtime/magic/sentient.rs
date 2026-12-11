@@ -542,6 +542,37 @@ struct Action<'a> {
     command: Uuid,
 }
 
+async fn start_item_concentration(
+    tx: &mut Tx<'_>,
+    action: &Action<'_>,
+    row: &Row,
+    turn: Option<i32>,
+) -> Result<()> {
+    if !row.cast.definition.concentration {
+        return Ok(());
+    }
+    let query = format!("SELECT {ROW} FROM grimoria.magic_casts WHERE campaign_id=$1 AND id<>$3
+        AND (status='confirmed' OR (status='prepared' AND preview #>> '{{sentientCasting,state}}'='pendingSave'))
+        AND preview #>> '{{sentientCasting,itemId}}'=$2
+        AND preview #> '{{sentientCasting,definition,concentration}}'='true'::jsonb FOR UPDATE");
+    let previous: Vec<Row> = sqlx::query_as(AssertSqlSafe(query))
+        .bind(action.campaign)
+        .bind(row.cast.item_id.to_string())
+        .bind(row.id)
+        .fetch_all(&mut **tx)
+        .await?;
+    for mut prior in previous {
+        if prior.cast.state == Lifecycle::PendingSave {
+            prior.cast.state = Lifecycle::Cancelled;
+            prior.cast.end_reason = Some("concentrationReplaced".to_owned());
+            save_cast(tx, &mut prior).await?;
+        } else {
+            end(tx, action, &mut prior, "concentrationReplaced", turn).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn activate(
     tx: &mut Tx<'_>,
     action: &Action<'_>,
@@ -549,21 +580,8 @@ async fn activate(
     clock: Option<Duration>,
     turn: Option<i32>,
 ) -> Result<()> {
-    if row.cast.definition.concentration {
-        // Item focus is independent of every character's concentration record.
-        let query = format!(
-            "SELECT {ROW} FROM grimoria.magic_casts WHERE campaign_id=$1 AND status='confirmed'
-            AND preview #>> '{{sentientCasting,itemId}}'=$2
-            AND preview #> '{{sentientCasting,definition,concentration}}'='true'::jsonb FOR UPDATE"
-        );
-        let previous: Vec<Row> = sqlx::query_as(AssertSqlSafe(query))
-            .bind(action.campaign)
-            .bind(row.cast.item_id.to_string())
-            .fetch_all(&mut **tx)
-            .await?;
-        for mut prior in previous {
-            end(tx, action, &mut prior, "concentrationReplaced", turn).await?;
-        }
+    if row.cast.definition.save_dc.is_none() {
+        start_item_concentration(tx, action, row, turn).await?;
     }
     let cast = &mut row.cast.0;
     let triggered = cast.state == Lifecycle::PendingSave && cast.definition.save_dc.is_some();
@@ -882,6 +900,7 @@ async fn commit(
                         .as_ref()
                         .and_then(AbilityCombat::casting_boundary)
                         .map(|v| v.1);
+                    start_item_concentration(&mut tx, &action, &row, row.cast.start).await?;
                     save_cast(&mut tx, &mut row).await?;
                     ledger(
                         &mut tx,

@@ -504,7 +504,7 @@ async fn sentient_item_control_requires_its_own_charm_and_holds_its_own_focus(db
             .contains("confermare il trasferimento"),
         "{denied}"
     );
-    for _ in 0..2 {
+    for (physical_total, failed_save) in [(10, true), (20, false), (10, true)] {
         let current = cast_view(&table, &table.dm, &route).await;
         let cast = command(
             &current,
@@ -515,16 +515,24 @@ async fn sentient_item_control_requires_its_own_charm_and_holds_its_own_focus(db
             .await;
         assert_eq!(status, StatusCode::OK, "{pending}");
         let pending = &pending["result"];
+        let current = cast_view(&table, &table.dm, &route).await;
+        assert!(
+            current["casts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["state"] != "active")
+        );
         let resolve = command(
             &current,
             json!({"kind":"resolve","castId":pending["id"],"castRevision":pending["castRevision"],
-            "physicalTotal":10,"instruction":"Azione sintetica"}),
+            "physicalTotal":physical_total,"instruction":"Azione sintetica"}),
         );
         let (status, active) = table
             .request(&table.dm, Method::POST, &route, Some(&resolve))
             .await;
         assert_eq!(status, StatusCode::OK, "{active}");
-        assert_eq!(active["result"]["concentration"], true);
+        assert_eq!(active["result"]["concentration"], failed_save);
     }
     let active = cast_view(&table, &table.dm, &route).await;
     let events = active["casts"].as_array().unwrap();

@@ -266,6 +266,7 @@ async fn command(
             | CastCommand::FinishDelayed { .. }
     ) {
         concentration::lock(&mut tx, campaign).await?;
+        inventory::lock_campaign(&mut tx, campaign, false).await?;
     }
     let mut combat = AbilityCombat::read(
         &mut tx,
@@ -859,12 +860,13 @@ async fn command(
                 .bind(intent_id).bind(status).bind(updated).bind((!result.is_null()).then_some(result))
                 .bind(turn.map(|v|v.0)).bind(turn.map(|v|v.1)).bind(turn.map(|v|DbJson(v.2))).fetch_one(&mut *tx).await?;
             if status == "confirmed"
+                && row.selection.mode == Mode::Item
                 && matches!(
                     row.status.as_str(),
                     "prepared" | "announced" | "delayed" | "casting"
                 )
             {
-                sentient::after_wielder_cast(
+                if sentient::after_wielder_cast(
                     &mut tx,
                     &actor,
                     *intent_id,
@@ -876,7 +878,15 @@ async fn command(
                     meta.command_id,
                     &row.selection,
                 )
-                .await?;
+                .await?
+                {
+                    sheet.revision = sqlx::query_scalar(
+                        "SELECT revision FROM grimoria.character_sheets WHERE character_id=$1",
+                    )
+                    .bind(character)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                }
             }
             (*intent_id, next, status)
         }

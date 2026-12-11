@@ -12,14 +12,15 @@ pub(in crate::platform::game::runtime::magic) async fn after_wielder_cast(
     boundary: Option<(Uuid, i32)>,
     command: Uuid,
     selection: &Selection,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(item_id) = selection.item_id.filter(|_| selection.mode == Mode::Item) else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(item) = item(tx, campaign, sheet.character_id, item_id).await? else {
-        return Ok(());
+        return Ok(false);
     };
     let abilities = &item.definition["mechanics"]["data"][MARKER];
+    let mut affects_concentration = false;
     for (index, data) in resources::rows(abilities).enumerate() {
         if data["trigger"] != "afterWielderCast" {
             continue;
@@ -46,6 +47,21 @@ pub(in crate::platform::game::runtime::magic) async fn after_wielder_cast(
         )
         .await?;
         row.cast.start = boundary.map(|value| value.1);
+        if row.cast.definition.concentration {
+            start_item_concentration(
+                tx,
+                &Action {
+                    campaign,
+                    session,
+                    actor,
+                    command,
+                },
+                &row,
+                row.cast.start,
+            )
+            .await?;
+            affects_concentration = true;
+        }
         save_cast(tx, &mut row).await?;
         ledger(
             tx,
@@ -59,7 +75,7 @@ pub(in crate::platform::game::runtime::magic) async fn after_wielder_cast(
         )
         .await?;
     }
-    Ok(())
+    Ok(affects_concentration)
 }
 
 pub(in crate::platform) struct ItemTurn<'a> {
