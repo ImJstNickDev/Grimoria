@@ -6,6 +6,7 @@ use super::*;
 async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(db: PgPool) {
     let table = Table::new(&db).await;
     let character = table.character(&db, &table.player, 15).await;
+    let additional = table.character(&db, &table.other, 15).await;
     let catalog = Catalog::install(&db, &table).await;
     let class = "class.phb-2024.fixture-caster";
     let spell = "spell.phb-2024.fixture-pulse";
@@ -14,6 +15,7 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"prepared","focusTags":[]}}}),true).await;
     catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
         "range":{"kind":"touch"},"components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false,
+        "castTargetLimit":{"version":1,"scale":"castLevel","kind":"recipients","steps":[{"at":1,"maximum":1}]},
         "castFormula":{"version":1,"kind":"healing","scale":"castLevel","addCastingModifier":false,
         "steps":[{"at":1,"count":1,"sides":6},{"at":2,"count":2,"sides":6}]}}),true).await;
     for id in [class, spell] {
@@ -38,7 +40,7 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
     assert_eq!(option["level"], 2);
     assert_eq!(option["formula"]["count"], 2);
     let choice = json!({"spell":spell_ref,"source":class_ref,"mode":"slot","level":2,"resourceId":charge,
-        "targets":[{"kind":"description","text":"Il ferito al tavolo"}],"attestations":{"voice":true}});
+        "targets":[{"kind":"area","text":"I feriti al tavolo"}],"attestations":{"voice":true}});
     let prepare = json!({"kind":"prepare","selection":choice,"expectedTurn":null,"expectedConcentrationId":null});
     let cmd = |op: Value| {
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
@@ -104,17 +106,34 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
         )
         .await;
     assert!(invalid.get("status").is_none());
+    let wrong_kind = cmd(
+        json!({"kind":"report","intentId":next["intentId"],"intentRevision":2,
+        "total":9,"resultKind":"damage"}),
+    );
+    let (status, _) = table
+        .request(&table.player, Method::POST, &commands, Some(&wrong_kind))
+        .await;
+    assert_eq!(status, 400);
+
     let (status, reported) = table
         .request(
             &table.player,
             Method::POST,
             &commands,
             Some(&cmd(
-                json!({"kind":"report","intentId":next["intentId"],"intentRevision":2,"total":9}),
+                json!({"kind":"report","intentId":next["intentId"],"intentRevision":2,"total":9,"finalResult":false}),
             )),
         )
         .await;
     assert_eq!(status, 200, "{reported}");
+    let second_report = cmd(
+        json!({"kind":"report","intentId":next["intentId"],"intentRevision":reported["intentRevision"],"total":9}),
+    );
+    let (status, result) = table
+        .request(&table.player, Method::POST, &commands, Some(&second_report))
+        .await;
+    assert_eq!(status, 200, "{result}");
+
     let (status, private) = table.request(&table.dm, Method::GET, "/magic", None).await;
     assert_eq!(status, 200, "{private}");
     assert_eq!(private["casts"].as_array().unwrap().len(), 1);
@@ -178,6 +197,29 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
             .0,
         409
     );
+    let other = panel["results"][1]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(additional))
+        .unwrap();
+    settle["commandId"] = json!(Uuid::new_v4());
+    settle["expectedRevision"] = other["revision"].clone();
+    settle["castResult"]["resultIndex"] = json!(1);
+    let other_hp = format!("/characters/{additional}/hp");
+    let (status, refused) = table
+        .request(&table.dm, Method::POST, &other_hp, Some(&settle))
+        .await;
+    assert_eq!(status, 409, "{refused}");
+    let other_health: i32 = sqlx::query_scalar(
+        "SELECT (state #>> '{hitPoints,current}')::integer
+        FROM grimoria.character_sheets WHERE character_id=$1",
+    )
+    .bind(additional)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(other_health, 15);
     let (_, after) = table
         .request(&table.dm, Method::GET, &settlement_path, None)
         .await;

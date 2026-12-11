@@ -841,3 +841,7 @@ mod magic_suppression;
 mod sentient_casting;
 #[path = "game_rest/transformations.rs"]
 mod transformations;
+
+#[cfg(feature = "private-corpus-qa")]
+#[path = "game_rest/physical_formula_matrix.rs"]
+mod physical_formula_matrix;
