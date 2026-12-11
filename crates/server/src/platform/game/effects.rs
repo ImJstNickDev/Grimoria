@@ -2342,5 +2342,24 @@ pub(in crate::platform::game) async fn end_item_cast(
         .await?;
     sheet
         .persist(tx, campaign, session, actor, Some(command), &[change])
-        .await
+        .await?;
+    if sheet.effects.breaks_concentration()
+        && let Some(id) = concentration::current(tx, campaign, character).await?
+    {
+        concentration::finish(
+            tx,
+            actor,
+            concentration::End {
+                campaign,
+                character,
+                id,
+                session: Some(session),
+                command,
+                reason: "incapacitated",
+                bump_caster: false,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }

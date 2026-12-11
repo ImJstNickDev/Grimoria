@@ -44,10 +44,15 @@ struct Definition {
     #[serde(default)]
     requires_equipped: bool,
     save_dc: Option<i32>,
-    condition: Option<String>,
+    condition: Option<ConditionTarget>,
     instruction_word_limit: Option<u16>,
     #[serde(default)]
     end_events: Vec<EndCause>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct ConditionTarget {
+    target: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -189,6 +194,7 @@ struct Outcome {
 struct Row {
     id: Uuid,
     character_id: Uuid,
+    session_id: Option<Uuid>,
     revision: i32,
     membership_epoch: Uuid,
     encounter_id: Option<Uuid>,
@@ -196,7 +202,7 @@ struct Row {
     cast: DbJson<Cast>,
 }
 
-const ROW: &str = "id,character_id,revision,membership_epoch,encounter_id,spell_release_id,preview->'sentientCasting' AS cast";
+const ROW: &str = "id,character_id,session_id,revision,membership_epoch,encounter_id,spell_release_id,preview->'sentientCasting' AS cast";
 
 fn spell_ref(spell: &Spell) -> EntryRef {
     EntryRef {
@@ -421,8 +427,8 @@ async fn insert(
             condition_pin(
                 tx,
                 item,
-                format!("/sentientCasting/{}/condition", intent.ability),
-                condition,
+                format!("/sentientCasting/{}/condition/target", intent.ability),
+                &condition.target,
             )
             .await?,
         )
@@ -465,6 +471,7 @@ async fn insert(
     Ok(Row {
         id,
         character_id: intent.character,
+        session_id: intent.session,
         revision: 1,
         membership_epoch: intent.epoch,
         encounter_id: intent.encounter,
@@ -641,7 +648,7 @@ async fn end(
             action.actor,
             action.campaign,
             row.character_id,
-            action.session,
+            action.session.or(row.session_id),
             action.command,
             row.id,
             turn.is_some() && matches!(reason, "dismissed" | "elapsed"),
@@ -1053,7 +1060,7 @@ async fn commit(
             if control["checkSucceeded"] == false
                 && let Some(condition) = item
                     .definition
-                    .pointer("/mechanics/data/sentientControl/condition")
+                    .pointer("/mechanics/data/sentientControl/condition/target")
                     .and_then(Value::as_str)
             {
                 let session = session.ok_or_else(|| {
@@ -1062,7 +1069,7 @@ async fn commit(
                 let condition = condition_pin(
                     &mut tx,
                     &item,
-                    "/sentientControl/condition".to_owned(),
+                    "/sentientControl/condition/target".to_owned(),
                     condition,
                 )
                 .await?;

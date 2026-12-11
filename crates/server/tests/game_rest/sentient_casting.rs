@@ -1,6 +1,7 @@
 use super::qualified::{Catalog, reference};
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 async fn fixture_item(
     db: &PgPool,
     table: &Table,
@@ -11,6 +12,18 @@ async fn fixture_item(
     runtime: Value,
     edges: &[(&str, &str)],
 ) -> Uuid {
+    let diagnostics =
+        grimoria_compendium::domain_schema::validate_data("magic-item", &data, "/fixture");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let extracted = grimoria_compendium::domain_schema::references(&data);
+    for (path, target) in edges {
+        assert!(
+            extracted
+                .iter()
+                .any(|edge| edge.0 == *path && edge.1 == *target),
+            "Missing embedded edge {path} to {target}"
+        );
+    }
     catalog
         .entry(db, entry, "magic-item", 1, data.clone(), true)
         .await;
@@ -349,10 +362,10 @@ async fn sentient_item_control_requires_its_own_charm_and_holds_its_own_focus(db
         .entry(&db, condition, "condition", 1, json!({}), true)
         .await;
     let instance = fixture_item(&db,&table,&catalog,wielder,source,json!({"attunement":true,
-        "sentientControl":{"saveDc":15,"condition":condition},"sentientCasting":[
-        {"target":spell,"condition":condition,"trigger":"whileControllingWielder","concentration":true,"audience":"wielder","saveDc":18}
-    ]}),json!({"attuned":true}),&[("/sentientCasting/0/target",spell),("/sentientCasting/0/condition",condition),
-        ("/sentientControl/condition",condition)]).await;
+        "sentientControl":{"saveDc":15,"condition":{"target":condition}},"sentientCasting":[
+        {"target":spell,"condition":{"target":condition},"trigger":"whileControllingWielder","concentration":true,"audience":"wielder","saveDc":18}
+    ]}),json!({"attuned":true}),&[("/sentientCasting/0/target",spell),("/sentientCasting/0/condition/target",condition),
+        ("/sentientControl/condition/target",condition)]).await;
     let route = format!("/characters/{wielder}/magic/sentient");
     let before = cast_view(&table, &table.dm, &route).await;
     assert_eq!(before["items"][0]["abilities"][0]["available"], false);

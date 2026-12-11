@@ -44,6 +44,8 @@
   let endCause = $state<EndCause | ''>('');
   let busy = $state(false);
   let error = $state('');
+  let expanded = $state(false);
+  const seenPending = new Set<string>();
   let prepared: {fingerprint: string; commandId: string} | undefined;
   const states = {
     scheduled: 'Al prossimo inizio turno', pendingSave: 'Tiro salvezza da registrare',
@@ -67,6 +69,15 @@
       if (!controller.signal.aborted && isDm) error = errorMessage(cause, 'Lanci degli oggetti non disponibili.');
     });
     return () => controller.abort();
+  });
+
+  $effect(() => {
+    for (const cast of projection?.casts ?? []) {
+      if (cast.state === 'pendingSave' && !seenPending.has(cast.id)) {
+        seenPending.add(cast.id);
+        expanded = true;
+      }
+    }
   });
 
   function open(selection: NonNullable<typeof pending>) {
@@ -123,7 +134,7 @@
 </script>
 
 {#if (projection?.casts.length || projection?.items.length) || error}
-  <details class="sentient-casts" open={projection?.casts.some(cast => cast.state === 'pendingSave') || undefined}>
+  <details class="sentient-casts" open={expanded} ontoggle={event => expanded = event.currentTarget.open}>
     <summary>Lanci degli oggetti</summary>
     {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
     {#each projection?.items ?? [] as item (item.itemId)}

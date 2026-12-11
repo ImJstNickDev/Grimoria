@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::platform::game::runtime::magic) async fn after_wielder_cast(
     tx: &mut Tx<'_>,
     actor: &GameActor,
@@ -102,6 +103,11 @@ pub(in crate::platform) async fn sentient_turn(
         .bind(&characters)
         .fetch_all(&mut **tx)
         .await?;
+    let enabled = !rows
+        .iter()
+        .any(|row| row.cast.state == Lifecycle::Scheduled)
+        || crate::platform::options::module_available_tx(tx, turn.campaign, "character-builder")
+            .await?;
     for mut row in rows {
         let Some((_, member)) = turn
             .members
@@ -130,6 +136,7 @@ pub(in crate::platform) async fn sentient_turn(
                     == Some(&row.cast.source)
             }) && access.active
                 && access.alive
+                && enabled
                 && owner_epoch == Some(row.membership_epoch)
             {
                 spend(
