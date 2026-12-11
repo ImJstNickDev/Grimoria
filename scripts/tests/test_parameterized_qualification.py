@@ -131,6 +131,15 @@ class ParameterizedQualificationTests(unittest.TestCase):
         self.trace["frames"][1]["actor"]["identity"] = self.trace["frames"][0]["actor"]["identity"]
         self.assertEqual(self.result()["level"], "L3")
 
+    def test_role_can_have_multiple_real_accounts_without_swapping_reads(self):
+        self.case["captures"].append({**self.case["captures"][-1], "id": "second-player"})
+        other_player = deepcopy(self.trace["frames"][-1])
+        other_player.update(id="second-player", actor={"kind": "player", "identity": "second-player"})
+        self.trace["frames"].append(other_player)
+        self.assertEqual(self.result()["level"], "L4")
+        self.trace["frames"][4]["actor"]["identity"] = "second-player"
+        self.assertEqual(self.result()["level"], "L3")
+
     def test_denial_applies_to_the_same_operation_and_resource(self):
         self.trace["frames"][1]["request"]["path"] = "/api/players/beta/uses"
         self.assertEqual(self.result()["level"], "L3")

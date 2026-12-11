@@ -304,7 +304,7 @@ def http_case_matches(declared, captured, entries, root):
     for capture in frames.values():
         actor = capture["actor"]
         roles.setdefault(actor["kind"], set()).add(actor["identity"])
-    if any(len(identities) != 1 for identities in roles.values()) or len(set.union(*roles.values())) != len(roles):
+    if len(set.union(*roles.values())) != sum(map(len, roles.values())):
         return False
     checks = indexed(declared["checks"], lambda row: row["id"])
     if not http_checks_match(checks, frames, parameters):
